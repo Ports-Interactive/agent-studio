@@ -473,6 +473,15 @@ struct Turn {
     quiet_since: Option<Instant>,
     warned: bool,
 }
+/// Whether `conversation` holds a landing turn now, so that Git's landing steps it runs are light
+/// (`light::is_landing_light`): a held turn holds up every chat waiting to land.
+fn landing_in(turns: &[Turn], conversation: &str) -> bool {
+    turns
+        .iter()
+        .any(|t| t.landing && t.granted.is_some() && t.conversation == conversation)
+}
+/// What a chat refused a Git landing step hears, when it holds no landing turn.
+const LANDING_STEPS: &str = " Git's landing steps (add, commit, fetch, merge, pull and push) run even then for a chat that holds its repository's landing turn: once your pipeline has passed and you land, take it with pc_reserve and landing: true, then run them.";
 /// A chat whose build waits for a slot (`builds`), or whose run waits for room.
 struct SlotWait {
     conversation: String,
@@ -1033,7 +1042,12 @@ impl Broker {
                 }
                 let light = match tool.connected() {
                     Some((server, _)) => light::remote_server(server),
-                    None => !command.is_empty() && light::is_light(&command),
+                    None => {
+                        !command.is_empty()
+                            && (light::is_light(&command)
+                                || (landing_in(&state.turns, &run.conversation)
+                                    && light::is_landing_light(&command)))
+                    }
                 };
                 let weight = (!light).then(|| builds::weight(&command)).flatten();
                 // A server's tool may drive a program that renders, as unreal-mcp drives an
@@ -2401,10 +2415,12 @@ impl Broker {
         wait: &str,
     ) -> Option<String> {
         let own = light::own(command);
-        let light = light::is_light(&own);
+        let landing = landing_in(&self.lock().turns, conversation);
+        let steps = !light::is_light(&own) && light::is_landing_light(&own);
+        let light = light::is_light(&own) || (landing && steps);
         let renders = !light && builds::renders(&own);
         let asked = || command_label(&own);
-        if let Some(reason) = self.hold(
+        if let Some(mut reason) = self.hold(
             conversation,
             light,
             renders,
@@ -2413,6 +2429,9 @@ impl Broker {
             wait,
             asked,
         ) {
+            if steps {
+                reason.push_str(LANDING_STEPS);
+            }
             return Some(reason);
         }
         let weight = (!light).then(|| builds::weight(&own)).flatten()?;
@@ -4243,9 +4262,10 @@ impl Broker {
             .join(", ")
     }
 
-    /// Queues the branch `conversation`'s folder has checked out on its repository's merge train
-    /// (`pc_land`). The answer says where it stands. The car needs no reply of its chat: it rides
-    /// whether or not one still runs, and what became of it waits for the chat's next tool call.
+    /// Queues the branch the checkout `folder` is in has checked out on its repository's merge train
+    /// (`pc_land`): the worktree the chat works in, as `tools` chooses it, else its folder. The
+    /// answer says where it stands. The car needs no reply of its chat: it rides whether or not one
+    /// still runs, and what became of it waits for the chat's next tool call.
     pub fn land(&self, conversation: &str, folder: &Path, purpose: &str) -> Result<String, String> {
         let repository = named::repository(folder)
             .ok_or("This chat's folder is not in a Git repository, so it has no branch to land.")?;
@@ -4259,7 +4279,8 @@ impl Broker {
         )?;
         if branch == config.branch {
             return Err(format!(
-                "This chat's checkout is on {branch} itself: a train lands a branch onto {branch}, so commit your work on a branch of its own."
+                "This chat's checkout ({}) is on {branch} itself: a train lands a branch onto {branch}, so commit your work on a branch of its own. If it is on a worktree's branch, call pc_land with path set to that worktree.",
+                head.top.display()
             ));
         }
         let sha = head

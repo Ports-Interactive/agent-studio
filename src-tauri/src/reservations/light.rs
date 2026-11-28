@@ -4,8 +4,11 @@
 //! test is about load, not side effects, and leans towards waiting: a command substitution or a
 //! program this list does not name makes the whole command wait. A script block does too, unless
 //! it is one a loop or a filter runs for each item and every statement in it is light (requested
-//! 2026-11-27, after a PowerShell loop that only read files waited out a measurement), and so is
-//! a PowerShell variable set to a light command or to a read-only .NET call.
+//! 2026-11-27, after a PowerShell loop that only read files waited out a measurement), or an `if`'s
+//! whose condition and blocks are (2026-11-28: Windows PowerShell has no `&&`, so its agents write
+//! `git status; if ($?) { git log -1 }`), and so is a PowerShell variable set to a light command or
+//! to a read-only .NET call. For a chat holding its repository's landing turn, Git's landing steps
+//! are light as well (`is_landing_light`).
 
 /// Programs that only read or print, by the name a command line calls them.
 const PROGRAMS: &[&str] = &[
@@ -62,6 +65,22 @@ const GIT: &[&str] = &[
     "tag",
     "whatchanged",
 ];
+/// Git's steps of landing a branch -- staging and committing it, fetching and merging the main
+/// branch, pulling, pushing -- which a chat holding its repository's landing turn runs even while
+/// another chat measures (requested 2026-11-28, after a bluevox landing waited 16.6 minutes behind
+/// a measurement for a commit and a push of seconds, and its main branch moved meanwhile, which
+/// cost it its whole pipeline again): a held turn holds up every chat waiting to land, and these
+/// end in moments. They change the checkout and may run its hooks, so no other chat's run them.
+const LANDING_GIT: &[&str] = &["add", "commit", "fetch", "merge", "pull", "push"];
+/// The words an `if` leaves once its condition and blocks were read as light (`without_blocks`).
+const KEYWORDS: &[&str] = &["if", "elseif", "else"];
+
+/// What a command may run and still be light.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// Git's landing steps too (`LANDING_GIT`).
+    landing: bool,
+}
 
 /// Whether a line is one a CLI hook put before the agent's command, running a script under a
 /// hooks folder, as `primaryCommand` in `src/lib/tool-presentation.ts` tells them: a Codex
@@ -96,6 +115,16 @@ pub fn own(command: &str) -> String {
 /// Whether every part of `command` is light. Parts are what `&&`, `||`, `;`, `|` and line
 /// breaks separate.
 pub fn is_light(command: &str) -> bool {
+    light(command, Rules { landing: false })
+}
+
+/// Whether every part of `command` is light or one of Git's landing steps (`LANDING_GIT`): what a
+/// chat holding its repository's landing turn runs while another chat measures.
+pub fn is_landing_light(command: &str) -> bool {
+    light(command, Rules { landing: true })
+}
+
+fn light(command: &str, rules: Rules) -> bool {
     let command = command.trim();
     if command.is_empty() {
         return false;
@@ -108,11 +137,11 @@ pub fn is_light(command: &str) -> bool {
     {
         return false;
     }
-    let Some(flat) = without_blocks(command) else {
+    let Some(flat) = without_blocks(command, rules) else {
         return false;
     };
     let parts = parts(&flat);
-    !parts.is_empty() && parts.iter().all(|part| light_part(part))
+    !parts.is_empty() && parts.iter().all(|part| light_part(part, rules))
 }
 
 /// Whether `&` runs what a variable holds, `& $exe build`, which names no program this can judge.
@@ -136,10 +165,11 @@ const BLOCK_OWNERS: &[&str] = &[
 
 /// `command` with its script blocks taken out once each reads as light: the block a
 /// `ForEach-Object` or a `Where-Object` runs for each item (`%`, `?`, `foreach` and `where` too),
-/// and a `foreach (...)` loop's with its head, each of whose statements is itself light. None
-/// when a block is anything else, such as an `if`, a function or a hashtable, or holds what is not
-/// light, or when its braces do not match.
-fn without_blocks(command: &str) -> Option<String> {
+/// a `foreach (...)` loop's with its head, and an `if (...)`'s, an `elseif (...)`'s and an
+/// `else`'s with their conditions, each of whose statements is itself light; the keywords stay,
+/// light themselves. None when a block is anything else, such as a `while`, a function or a
+/// hashtable, or holds what is not light, or when its braces do not match.
+fn without_blocks(command: &str, rules: Rules) -> Option<String> {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::new();
     let mut quote: Option<char> = None;
@@ -171,24 +201,31 @@ fn without_blocks(command: &str) -> Option<String> {
         }
         let end = matching_brace(&chars, index)?;
         let body: String = chars[index + 1..end].iter().collect();
-        if !body.trim().is_empty() && !is_light(&body) {
+        if !body.trim().is_empty() && !light(&body, rules) {
             return None;
         }
         let before = out.trim_end();
         if let Some(head) = before.strip_suffix(')') {
-            // `foreach ($item in $list) { ... }`: its head and block go once both read as light,
-            // and its keyword stays, light itself, for the statement to have a word.
+            // `foreach ($item in $list) { ... }` and `if ($?) { ... }`: the head and the block go
+            // once both read as light, and the keyword stays, light itself, for the statement to
+            // have a word.
             let open = head.rfind('(')?;
             let (word, inside) = (head[..open].trim_end(), &head[open + 1..]);
             let keyword = word.rsplit(char::is_whitespace).next().unwrap_or(word);
-            if !keyword.eq_ignore_ascii_case("foreach") || !light_loop_head(inside) {
+            let light_head = match keyword.to_ascii_lowercase().as_str() {
+                "foreach" => light_loop_head(inside, rules),
+                "if" | "elseif" => light_condition(inside, rules),
+                _ => false,
+            };
+            if !light_head {
                 return None;
             }
             let kept = word.len();
             out.truncate(kept);
         } else {
             let owner = before.rsplit(char::is_whitespace).next().unwrap_or(before);
-            if !BLOCK_OWNERS.contains(&owner.to_ascii_lowercase().as_str()) {
+            let owner = owner.to_ascii_lowercase();
+            if !BLOCK_OWNERS.contains(&owner.as_str()) && owner != "else" {
                 return None;
             }
         }
@@ -222,9 +259,44 @@ fn matching_brace(chars: &[char], open: usize) -> Option<usize> {
     None
 }
 
+/// An `if`'s or an `elseif`'s condition that runs nothing heavy, `not` or `!` before it or not:
+/// a variable read or compared, such as whether the last command succeeded (`$?`) or its exit
+/// code (`$LASTEXITCODE -eq 0`), or a light command (`Test-Path out.txt`). Never one that calls,
+/// groups or assigns.
+fn light_condition(inside: &str, rules: Rules) -> bool {
+    let text = inside.trim();
+    let text = match text.strip_prefix('!') {
+        Some(rest) => rest.trim_start(),
+        None if text
+            .get(..5)
+            .is_some_and(|not| not.eq_ignore_ascii_case("-not ")) =>
+        {
+            text[5..].trim_start()
+        }
+        None => text,
+    };
+    if text.is_empty() || text.contains(['(', ')', '{', '}']) {
+        return false;
+    }
+    let read = match parts(text).as_slice() {
+        [words] => words.split_first().is_some_and(|(first, rest)| {
+            first.strip_prefix('$').is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '?'))
+            }) && rest
+                .first()
+                .is_none_or(|operator| OPERATORS.contains(&operator.to_ascii_lowercase().as_str()))
+        }),
+        _ => false,
+    };
+    read || light(text, rules)
+}
+
 /// A `foreach` loop's head, `$item in what`, that runs nothing heavy: what it walks is a variable,
 /// a list of quoted words, or a light command.
-fn light_loop_head(inside: &str) -> bool {
+fn light_loop_head(inside: &str, rules: Rules) -> bool {
     // Lower case keeps every byte where it was, so where ` in ` stands holds in `inside` too.
     let Some(at) = inside.to_ascii_lowercase().find(" in ") else {
         return false;
@@ -239,7 +311,7 @@ fn light_loop_head(inside: &str) -> bool {
         })
     };
     variable(item)
-        && (variable(what) || quoted_list(what) || (!what.contains('(') && is_light(what)))
+        && (variable(what) || quoted_list(what) || (!what.contains('(') && light(what, rules)))
 }
 
 /// `'a', "b"`: quoted words separated by commas, which name things rather than run them.
@@ -365,7 +437,14 @@ fn reads_a_variable(words: &[String]) -> bool {
             .is_none_or(|operator| OPERATORS.contains(&operator.to_ascii_lowercase().as_str()))
 }
 
-fn light_part(words: &[String]) -> bool {
+fn light_part(words: &[String], rules: Rules) -> bool {
+    // What an `if` left once its condition and blocks read as light (`without_blocks`).
+    if words
+        .iter()
+        .all(|word| KEYWORDS.contains(&word.to_ascii_lowercase().as_str()))
+    {
+        return true;
+    }
     // A PowerShell variable set to what follows: `$text = Get-Content log.txt -Raw`.
     let words = match words {
         [name, equals, rest @ ..] if name.starts_with('$') && equals == "=" => rest,
@@ -391,6 +470,9 @@ fn light_part(words: &[String]) -> bool {
         }
         return rest.next().is_some_and(|sub| {
             let sub = sub.to_ascii_lowercase();
+            if rules.landing && LANDING_GIT.contains(&sub.as_str()) {
+                return true;
+            }
             GIT.contains(&sub.as_str())
                 // A branch, tag or remote that lists rather than changes.
                 && match sub.as_str() {
@@ -542,6 +624,64 @@ mod tests {
         ] {
             assert!(!is_light(command), "{command}");
         }
+    }
+
+    #[test]
+    fn an_if_whose_condition_and_blocks_are_light_is_light() {
+        // Windows PowerShell has no `&&`: its agents chain with `; if ($?) { ... }`.
+        for command in [
+            "git status; if ($?) { git log --oneline -1 }",
+            "Set-Location C:/work/game; git status --short; if ($?) { git log -3 }; git diff --stat",
+            "if ($LASTEXITCODE -eq 0) { Write-Output ok } else { Write-Output failed }",
+            "if (-not $?) { echo failed } elseif ($x.Count -gt 0) { echo some } else { echo none }",
+            "if (!$?) { Get-Content error.log -Tail 20 }",
+            "if (Test-Path out.txt) { Get-Content out.txt }",
+            "if($?){git log -1}",
+        ] {
+            assert!(is_light(command), "{command}");
+        }
+        for command in [
+            "if ($?) { cargo build }",
+            "if (Test-Path x) { Remove-Item x }",
+            "if ((Get-Item x).Length -gt 0) { cat x }",
+            "if ($r = cargo build) { ls }",
+            "if (cargo build) { ls }",
+            "if ($?) { ls } else { npm run verify }",
+            "while ($true) { ls }",
+            "if ($?) { & $exe }",
+            "if cargo build; then ls; fi",
+        ] {
+            assert!(!is_light(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn git_s_landing_steps_are_light_only_for_a_chat_landing() {
+        // What a bluevox landing ran on 2026-11-28, which waited 16.6 minutes behind a measurement.
+        let landing = "Set-Location \"D:\\Unreal Projects\\bluevox\\.claude\\worktrees\\train\"; git add -- Docs/CurrentState.md; if ($?) { git -c user.name=\"Vinicius Portela\" -c user.email=\"v@example.com\" commit -q -m \"CurrentState: checked again\" }; git log --oneline -1; git status --short";
+        for command in [
+            landing,
+            "git add -A && git commit -q -F message.txt",
+            "git fetch origin; git merge-base --is-ancestor origin/main HEAD; if ($LASTEXITCODE -eq 0) { git push origin HEAD:main }",
+            "git merge --no-edit origin/main",
+            "git -C ../worktree pull --ff-only",
+            "git push origin HEAD:refs/heads/development",
+        ] {
+            assert!(!is_light(command), "{command}");
+            assert!(is_landing_light(command), "{command}");
+        }
+        for command in [
+            "git checkout main",
+            "git rebase origin/main",
+            "git lfs pull",
+            "git gc",
+            "git push origin HEAD:main; cargo test",
+            "git commit -m wip && npm run verify",
+        ] {
+            assert!(!is_landing_light(command), "{command}");
+        }
+        // What is light is light for a landing chat too.
+        assert!(is_landing_light("git status"));
     }
 
     #[test]

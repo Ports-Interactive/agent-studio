@@ -2505,3 +2505,133 @@ async fn a_car_waiting_for_its_train_can_be_brought_up_to_date_or_taken_off() {
     let none = broker.land("bench", &worktrees[0], "x").unwrap_err();
     assert!(none.contains("has no merge train"), "{none}");
 }
+
+/// A Claude SDK call of `pc_land` with `arguments`, and its answer: whether it is an error, and its text.
+fn land_call(arguments: serde_json::Value) -> serde_json::Value {
+    json!({"type":"control_request","request_id":"r-1","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":tools::LAND,"arguments":arguments}}}})
+}
+fn answered(value: &serde_json::Value) -> (bool, String) {
+    let result = &value["response"]["response"]["mcp_response"]["result"];
+    (
+        result["isError"] == true,
+        result["content"][0]["text"].as_str().unwrap().to_string(),
+    )
+}
+
+#[tokio::test]
+async fn a_chat_begun_in_the_main_checkout_lands_the_worktree_it_works_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let broker = broker_with(vec![], None);
+    let (main, worktrees) = repository_with_train(folder.path(), &["worktree-rivers"]);
+    broker.run_started("run-bench", "bench");
+    let mut session = tools::Session::new(broker.clone(), "bench", "run-bench");
+    session.folder(Some(main.clone()));
+    // Nothing reported yet: the chat's folder, on main itself, is refused, with how to name a worktree.
+    session
+        .claude(&land_call(json!({"purpose":"Fed rivers"})))
+        .unwrap();
+    let (error, refused) = answered(&session.rx.recv().await.unwrap());
+    assert!(
+        error && refused.contains("is on main itself") && refused.contains("with path set to"),
+        "{refused}"
+    );
+    // The session entered the worktree, as each hook of its own agent says (a sub-agent's does
+    // not count), and pc_land lands that worktree's branch.
+    let hook = |cwd: &Path, agent: Option<&str>| {
+        let mut input = json!({"hook_event_name":"PreToolUse","tool_name":"mcp__agent_studio__pc_land","tool_input":{"purpose":"Fed rivers"},"tool_use_id":"toolu_1","cwd":cwd.to_string_lossy()});
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+        }
+        json!({"type":"control_request","request_id":"hook-1","request":{"subtype":"hook_callback","callback_id":"studio-pc-gate","input":input,"tool_use_id":"toolu_1"}})
+    };
+    let allowed = session.gate(&hook(&worktrees[0], None)).unwrap();
+    assert_eq!(allowed["response"]["response"], json!({}));
+    session.gate(&hook(&main, Some("agent-1"))).unwrap();
+    session
+        .claude(&land_call(json!({"purpose":"Fed rivers"})))
+        .unwrap();
+    let (error, queued) = answered(&session.rx.recv().await.unwrap());
+    assert!(
+        !error && queued.starts_with("Queued worktree-rivers (aaaaaaaaaa) on the merge train of github.com/simpx-tech/bluevox"),
+        "{queued}"
+    );
+    assert_eq!(
+        broker.snapshot().trains[0].cars[0].branch,
+        "worktree-rivers"
+    );
+    // A path names the checkout instead: the main checkout is still on main, and a folder that is
+    // not there is no checkout.
+    session
+        .claude(&land_call(
+            json!({"purpose":"Fed rivers","path":main.to_string_lossy()}),
+        ))
+        .unwrap();
+    let (error, named) = answered(&session.rx.recv().await.unwrap());
+    assert!(error && named.contains("is on main itself"), "{named}");
+    session
+        .claude(&land_call(
+            json!({"purpose":"Fed rivers","path":folder.path().join("gone").to_string_lossy()}),
+        ))
+        .unwrap();
+    let (error, gone) = answered(&session.rx.recv().await.unwrap());
+    assert!(
+        error && gone.contains("is no folder on this computer"),
+        "{gone}"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_holding_its_landing_turn_runs_git_s_landing_steps_while_another_measures() {
+    let broker = broker_with(vec![], None);
+    broker.reserve("run-bench", "bench", "Profile", None);
+    let push = "git fetch origin; git merge-base --is-ancestor origin/main HEAD; if ($LASTEXITCODE -eq 0) { git push origin HEAD:main }";
+    // Without the landing turn a landing step waits, and its chat hears how to land; other work
+    // hears nothing of it.
+    let refused = broker.gate("ui", push, None, "pc_wait").unwrap();
+    assert!(
+        refused.contains("take it with pc_reserve and landing: true"),
+        "{refused}"
+    );
+    let build = broker.gate("ui", "cargo build", None, "pc_wait").unwrap();
+    assert!(!build.contains("landing"), "{build}");
+    // Holding the turn, its landing steps run, and nothing else of its does, nor another chat's.
+    broker.run_started("run-ui", "ui");
+    broker.take_turn(
+        "run-ui",
+        "ui",
+        "landing:github.com/simpx-tech/bluevox",
+        "the landing of github.com/simpx-tech/bluevox",
+        true,
+        "Push",
+    );
+    assert!(broker.gate("ui", push, None, "pc_wait").is_none());
+    assert!(broker
+        .gate(
+            "ui",
+            "git push origin HEAD:main; cargo test",
+            None,
+            "pc_wait"
+        )
+        .is_some());
+    assert!(broker
+        .gate("art", "git push origin HEAD:main", None, "pc_wait")
+        .is_some());
+    // Running, the push is light, so it is no work that ran beside the measurement, unlike
+    // another chat's test run.
+    let (pushing, _) = command("push", "git push origin HEAD:main");
+    broker.tool("run-ui", &pushing);
+    broker.run_started("run-art", "art");
+    let (testing, _) = command("test", "npm test");
+    broker.tool("run-art", &testing);
+    // Its turn given back, the steps wait again.
+    broker.release_turns("ui", Some("landing:github.com/simpx-tech/bluevox"));
+    assert!(broker
+        .gate("ui", "git push origin HEAD:main", None, "pc_wait")
+        .is_some());
+    let report = broker.release("bench").unwrap();
+    assert!(
+        report.text.contains("`npm test`") && !report.text.contains("git push"),
+        "{}",
+        report.text
+    );
+}

@@ -107,6 +107,22 @@ pub fn main_checkout(folder: &Path) -> Option<PathBuf> {
         .flatten()
 }
 
+/// The checkout whose branch a chat lands (`pc_land`): the folder its session works in now, as
+/// its CLI reports it with each hook (`working`) -- a worktree it entered, or a folder its shell
+/// moved to -- when that is in a repository and the chat's own folder is in the same one or in
+/// none; else the chat's folder (requested 2026-11-28, after bluevox chats begun in the main
+/// checkout and working in a worktree of it were refused, their folder being on main).
+pub fn working_checkout(folder: &Path, working: Option<&Path>) -> PathBuf {
+    if let Some(working) = working.filter(|w| w.is_dir()) {
+        if let Some(theirs) = repository(working) {
+            if repository(folder).is_none_or(|own| own == theirs) {
+                return working.to_path_buf();
+            }
+        }
+    }
+    folder.to_path_buf()
+}
+
 /// What a checkout has checked out, read from Git's own files: its top folder, the branch (None
 /// when its head is detached) and the commit.
 #[derive(Clone, Debug, PartialEq)]
@@ -330,5 +346,39 @@ mod tests {
         let detached = super::head(&worktree).unwrap();
         assert_eq!((detached.branch, detached.sha), (None, Some(a)));
         assert!(super::head(tempfile::tempdir().unwrap().path()).is_none());
+    }
+
+    #[test]
+    fn a_chat_lands_the_worktree_its_session_works_in_when_it_is_of_its_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main");
+        let git = main.join(".git");
+        let own = git.join("worktrees").join("feature");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("commondir"), "../..\n").unwrap();
+        let worktree = root.path().join("worktrees").join("feature");
+        std::fs::create_dir_all(worktree.join("Source")).unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", own.display()),
+        )
+        .unwrap();
+        // A chat begun in the main checkout that entered a worktree of it lands the worktree.
+        let working = worktree.join("Source");
+        assert_eq!(working_checkout(&main, Some(&working)), working);
+        // With nothing reported, or a folder gone, its own folder.
+        assert_eq!(working_checkout(&main, None), main);
+        assert_eq!(
+            working_checkout(&main, Some(&root.path().join("gone"))),
+            main
+        );
+        // Another repository, or a folder in none, is not what its landing is about.
+        let other = root.path().join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        assert_eq!(working_checkout(&main, Some(&other)), main);
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(working_checkout(&main, Some(outside.path())), main);
+        // A chat whose folder is in no repository lands where it works.
+        assert_eq!(working_checkout(outside.path(), Some(&working)), working);
     }
 }

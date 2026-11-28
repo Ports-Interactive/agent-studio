@@ -147,7 +147,19 @@ or its reply ends.
   2026-11-27, after a loop that only read files waited out a measurement); a statement reading a
   variable's property (`$_.FullName`, `$_.Length -gt 100`), a PowerShell variable set to a light
   command (`$text = Get-Content log.txt -Raw`) and read-only .NET calls (`[IO.File]::ReadAllText`,
-  `[IO.Path]::`, `[regex]::`) are light too.
+  `[IO.Path]::`, `[regex]::`) are light too. So is an `if (...) { ... }`, with its `elseif`s and
+  `else`, whose condition reads a variable (`$?`, `$LASTEXITCODE -eq 0`, `-not` or `!` before it)
+  or is a light command (`Test-Path out.txt`), and every statement of whose blocks is light
+  (requested 2026-11-28: Windows PowerShell has no `&&`, so its agents chain with
+  `git status; if ($?) { git log -1 }`); a condition that calls, groups or assigns waits.
+- **Git's landing steps** -- `add`, `commit`, `fetch`, `merge`, `pull` and `push` -- are light for
+  a chat that holds its repository's landing turn (`light::is_landing_light`, `landing_in`;
+  requested 2026-11-28, after a bluevox landing waited 16.6 minutes behind a measurement for a
+  commit and a push of seconds, and the main branch moved meanwhile, which cost it its whole
+  pipeline again under the turn). A held turn holds up every chat waiting to land, and those steps
+  end in moments; they change a checkout and may run its hooks, so they are never light for other
+  chats, whose refusal of one says so, and a running one of the holder's is light too, so it does not
+  count as work beside the measurement unless its processes use a core (`machine::Window::beside`).
 - **MCP tool calls** wait like commands (requested 2026-11-25, since a chat driving an open
   editor through unreal-mcp loads the computer as much as a command does). Both agents name an MCP
   tool `mcp__<server>__<tool>` to their hooks (`activity::mcp_tool`), and the broker decides by
@@ -349,7 +361,14 @@ train** lands the branches queued together instead (requested 2026-11-27, `reser
 - **A chat queues its branch** with `pc_land` and a purpose, once the branch, merged with a freshly
   fetched main branch, passed its own pipeline and is committed. The car carries the commit its
   checkout's branch is on, read from Git's own files (`named::head`); a checkout on the main branch
-  itself or with a detached head is refused. Calling it again brings a waiting car up to date in its
+  itself or with a detached head is refused. The checkout is **the one the chat works in now**
+  (`named::working_checkout`, requested 2026-11-28, after bluevox chats begun in the main checkout
+  and working in a worktree of it through `EnterWorktree` were refused, their folder being on main):
+  a Claude chat's CLI reports its working folder with each hook (`cwd`), which the session keeps from
+  its own agent's hooks, not a sub-agent's (`Session::working`); when that is in the repository of the
+  chat's folder, or the folder is in none, its branch lands, else the folder's. `path` names another
+  checkout or worktree (relative to where the chat works), as a Codex chat, whose CLI reports none,
+  needs to. Calling it again brings a waiting car up to date in its
   place, a landing turn the chat held or waited for at that repository goes, and `pc_release` with
   `landing: true` takes a car that has not left off the train (`Broker::withdraw`). A car needs no
   running reply; closing its chat takes it off.

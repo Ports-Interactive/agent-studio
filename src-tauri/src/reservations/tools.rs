@@ -44,10 +44,10 @@ pub fn guidance_added() -> String {
 }
 
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
-const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU, such as frame times or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new commands and MCP tool calls wait, except light commands such as git status, while what they already run finishes first. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
+const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU, such as frame times or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new commands and MCP tool calls wait, except light commands such as git status, while what they already run finishes first. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
 const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once no other chat holds the computer: call it when a command or MCP tool call of yours was refused because another chat reserved the computer, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
 const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio closes the programs this chat left running, and its commands and MCP tool calls wait until that measurement ends.";
-const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
+const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The branch is the one checked out where this chat works now, a worktree it entered included, when that is in this chat's repository, else in its folder; path names another checkout or worktree. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
 const STOP_DESCRIPTION: &str = "Stop programs a chat left running on this computer outside its CLI, such as an editor, a game or a server, by the program numbers pc_status lists for it, and with background: true the background work its CLI keeps. Only for a chat that is not replying now, or this chat's own programs: ask a replying chat to hand over instead, with chat_message and hand_over: true. A program with a window is asked to close as its close button asks, so it may still ask about unsaved work; one without a window is ended. Programs the user started are never a chat's: ask the user about those.";
 const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it with its next tool call, not the user. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then closes the programs it left running. Name the chat by its title or its id, as pc_status names it.";
 
@@ -91,7 +91,8 @@ pub fn tools() -> Vec<Value> {
             LAND,
             LAND_DESCRIPTION,
             json!({
-                "purpose":{"type":"string","minLength":1,"description":"What the branch changes, in one line, for the train's merge commit and record, such as \"Fed rivers carve their banks\"."}
+                "purpose":{"type":"string","minLength":1,"description":"What the branch changes, in one line, for the train's merge commit and record, such as \"Fed rivers carve their banks\"."},
+                "path":{"type":"string","minLength":1,"description":"The checkout or worktree whose branch to land, when it is not the one this chat works in now."}
             }),
             &["purpose"],
         ),
@@ -157,6 +158,10 @@ pub struct Session {
     run_id: String,
     /// The chat's folder as this computer reads it, whose repository a landing turn is.
     folder: Option<std::path::PathBuf>,
+    /// Where the chat's own agent works now, as its CLI reports it with each hook (`cwd`): the
+    /// worktree its session entered, or a folder its shell moved to. `pc_land` lands its branch
+    /// (`named::working_checkout`).
+    working: std::sync::Mutex<Option<std::path::PathBuf>>,
     held: Option<Held>,
     tx: mpsc::UnboundedSender<Value>,
     /// Answers to the reply's calls, to write to its CLI as they come.
@@ -181,6 +186,7 @@ impl Session {
             conversation: conversation.into(),
             run_id: run_id.into(),
             folder: None,
+            working: std::sync::Mutex::new(None),
             held: None,
             tx,
             rx,
@@ -223,6 +229,17 @@ impl Session {
         let input = &request["input"];
         // A sub-agent's call names its agent: messages are for the chat's own.
         let own = input["agent_id"].as_str().is_none_or(str::is_empty);
+        // Where the chat's own agent works now, which each hook tells: a worktree it entered.
+        if let Some(cwd) = input["cwd"]
+            .as_str()
+            .map(str::trim)
+            .filter(|cwd| own && !cwd.is_empty())
+        {
+            *self
+                .working
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cwd.into());
+        }
         let output = if callback == GATE {
             let refusal = if input["hook_event_name"] == "PreToolUse" {
                 // The call's activity identity, as the tool decoder names a Claude call.
@@ -336,6 +353,11 @@ impl Session {
         let (tx, cancel, name) = (self.tx.clone(), self.cancel.clone(), name.to_string());
         let context = Context {
             folder: self.folder.clone(),
+            working: self
+                .working
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
             held: self.held.clone(),
         };
         tauri::async_runtime::spawn(async move {
@@ -355,6 +377,8 @@ impl Session {
 /// What a reply's calls act with besides their arguments.
 struct Context {
     folder: Option<std::path::PathBuf>,
+    /// Where the chat's own agent worked when it called (`Session::working`).
+    working: Option<std::path::PathBuf>,
     held: Option<Held>,
 }
 
@@ -363,7 +387,7 @@ fn fields(name: &str) -> &'static [&'static str] {
     match name {
         RESERVE => &["purpose", "minutes", "scope", "name", "landing"],
         RELEASE => &["name", "landing"],
-        LAND => &["purpose"],
+        LAND => &["purpose", "path"],
         STOP => &["chat", "programs", "background"],
         // `text` too, as an agent may name the message.
         MESSAGE => &["chat", "message", "hand_over", "text"],
@@ -502,11 +526,37 @@ async fn act(
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
                 .ok_or("Say in purpose what the branch changes, in one line.")?;
-            let folder = context
-                .folder
-                .as_deref()
-                .ok_or("This chat has no project folder, so no branch to land.")?;
-            broker.land(conversation, folder, purpose)
+            // The checkout named, else the worktree the chat works in, else its folder.
+            let checkout = match args["path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                Some(path) => {
+                    let path = std::path::Path::new(path);
+                    let path = match context.working.as_deref().or(context.folder.as_deref()) {
+                        Some(base) if path.is_relative() => base.join(path),
+                        _ => path.to_path_buf(),
+                    };
+                    if !path.is_dir() {
+                        return Err(format!(
+                            "{} is no folder on this computer: path names the checkout or worktree whose branch to land.",
+                            path.display()
+                        ));
+                    }
+                    path
+                }
+                None => match context.folder.as_deref() {
+                    Some(folder) => {
+                        super::named::working_checkout(folder, context.working.as_deref())
+                    }
+                    None => context
+                        .working
+                        .clone()
+                        .ok_or("This chat has no project folder, so no branch to land.")?,
+                },
+            };
+            broker.land(conversation, &checkout, purpose)
         }
         STOP => {
             let programs = match &args["programs"] {

@@ -5,6 +5,36 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.4.4 - 2026-11-28
+
+### Added
+
+- A chat waiting on the computer shows a card in place of its `pc_wait` row saying why it waits,
+  on whose work and what it waits to run, and the Reservations window shows each thing waited for
+  as a card of who holds it, what that holder waits on and who waits for it
+- `pc_land` lands the branch of the worktree a chat works in, one its session entered included,
+  even when the chat began in the repository's main checkout, and takes a `path` to name another
+  checkout or worktree
+
+### Changed
+
+- Weekly pace is counted by day, so a night without use costs nothing, and Start on the least used
+  account gives a new chat to the account with the most left for each day until its reset
+- A chat holding a repository's landing turn commits, fetches, merges and pushes while another chat
+  measures the computer, so a landing no longer waits out a measurement for a push of seconds;
+  another chat refused one of those steps hears that the turn lets them run
+- An `if` whose condition and blocks only read, such as `git status; if ($?) { git log -1 }`, runs
+  while a measurement holds the computer, as other light commands do
+- A reply that took over one waiting for its background work lists that work's commands and
+  monitors still running under its own Background work, and the reply that started them lists none
+
+### Fixed
+
+- A chat that starts a workflow run can wait for its result: `workflow_status` with `wait: true`
+  answers once the run ends, so its reply no longer simply ends while the run goes on
+- After a restart, a desktop that reaches its relay later shows the relay's workflows instead of an
+  empty list
+
 ## 1.4.3 - 2026-11-27
 
 ### Added

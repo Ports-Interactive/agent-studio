@@ -1339,7 +1339,8 @@
       !!subagentReply &&
       !!findSubagent(replyTools(subagentReply), subagentView.agentId),
   );
-  // The sub-agents of replies a running reply took over, which it waits for while they run.
+  // The sub-agents and background work of replies a running reply took over, which it waits
+  // for while they run.
   const carriedWork = $derived(active ? carriedSubagents(active.messages) : undefined);
   // The shells a console on this computer runs for the open chat, which is where its code
   // blocks offer Run in console. A chat another computer runs, and the Viewer, only copy them.
@@ -9142,7 +9143,10 @@
                     idle={waitsForWork(m)}
                     onHold={m.status === 'running' ? activeHold : undefined}
                     {holdChats}
-                    background={messageBackgroundWork(m, hostBackground[active.id])}
+                    background={messageBackgroundWork(m, hostBackground[active.id], {
+                      earlier: carriedWork?.earlier.get(m.id),
+                      carried: carriedWork?.carried.has(m.id),
+                    })}
                     {chatChanges}
                     folder={active.location?.path}
                     timeTotal={timeTotals.get(m.id)}

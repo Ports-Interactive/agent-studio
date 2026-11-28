@@ -166,6 +166,107 @@ test('the reply that took over lists the sub-agents it waits for, which their re
   await expect(row).toContainText('Completed');
 });
 
+test('the reply that took over lists the background commands it waits for', async ({ page }) => {
+  const { input, first } = await waitingReply(page);
+  const command = (id: string, detail: string, line: string) => ({
+    id,
+    name: 'Run command',
+    category: 'tool',
+    operation: 'command',
+    commandRun: true,
+    command: line,
+    detail,
+    background: true,
+    revision: 1,
+    status: 'running',
+    elapsedMs: 2000,
+    startMs: 1000,
+    facts: [],
+    sources: [],
+    agents: [],
+  });
+  const suite = command('claude:suite', 'Run the whole suite', '& .\\Tools\\Run-Tests.ps1');
+  const server = command('claude:server', 'Serve the preview', 'npm run preview');
+  await page.evaluate(
+    (tools) => tools.forEach((tool) => (window as any).emitCapability({ kind: 'tool', tool })),
+    [suite, server],
+  );
+  const messages = page.getByTestId('message');
+  const toggle = (index: number) =>
+    messages.nth(index).locator('.reply-footer .progress-toggle', { hasText: 'Background work' });
+  await expect(toggle(1)).toHaveText(/Background work\s*2/);
+  await input.fill('Also note the flaky spawner test');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => runCount(page)).toBe('2');
+  await expect(messages.nth(3)).toHaveAttribute('data-status', 'running');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitCapability({ kind: 'text', text: 'Noted. Waiting for the suite.' });
+    w.emitCapability({ kind: 'backgroundwait', wait: 1 });
+  });
+  await expect(messages.nth(3).getByText('Waiting for background work', { exact: true })).toBeVisible();
+  // The reply that waits for the work lists it, timed from when each call began; the reply that
+  // started it lists nothing meanwhile.
+  await expect(toggle(1)).toHaveCount(0);
+  await expect(toggle(3)).toHaveText(/Background work\s*2/);
+  await toggle(3).click();
+  const card = messages.nth(3).locator('.background-work');
+  await expect(card.locator('li')).toHaveText([
+    /Run the whole suite\s*Command\s*\d+s/,
+    /Serve the preview\s*Command\s*\d+s/,
+  ]);
+  await page.screenshot({ path: 'artifacts/take-over/background-work.png' });
+  // This computer's list gives their time.
+  const snapshot = (runs: unknown[]) =>
+    page.evaluate((payload) => (window as any).hostBackground(payload), {
+      kind: 'snapshot',
+      conversationId: first.conversationId,
+      runs,
+    });
+  const listed = (call: typeof suite, elapsedMs: number) => ({
+    id: call.id,
+    runId: first.runId,
+    kind: 'command',
+    label: call.detail,
+    elapsedMs,
+  });
+  await snapshot([listed(suite, 65_000), listed(server, 70_000)]);
+  await expect(card.locator('li')).toHaveText([
+    /Run the whole suite\s*Command\s*1m 5s/,
+    /Serve the preview\s*Command\s*1m 10s/,
+  ]);
+  // The earlier reply's history says its commands work on in the background, not that they
+  // were left running.
+  await messages.nth(1).getByLabel('Work history', { exact: true }).click();
+  await messages.nth(1).locator('.activity-group > summary').first().click();
+  const call = (detail: string) =>
+    messages.nth(1).locator('.tool-card', { hasText: detail }).locator('summary');
+  await expect(call('Run the whole suite')).toContainText('In background');
+  await expect(call('Serve the preview')).toContainText('In background');
+  // The suite's outcome reaches the earlier reply, and the waiting reply lists the server alone.
+  await page.evaluate((payload) => (window as any).hostBackground(payload), {
+    kind: 'tool',
+    conversationId: first.conversationId,
+    runId: first.runId,
+    tool: { ...suite, revision: 2, status: 'complete', elapsedMs: 600_000 },
+  });
+  await snapshot([listed(server, 75_000)]);
+  await expect(toggle(3)).toHaveText(/Background work\s*1/);
+  await expect(card.locator('li')).toHaveText([/Serve the preview\s*Command\s*1m 15s/]);
+  await expect(call('Run the whole suite')).toContainText('Completed');
+  // Once the reply that took over ends, the server it did not wait for is its own reply's again.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitCapability({ kind: 'backgroundwait', wait: null });
+    w.emitCapability({ kind: 'text', text: 'The suite passed.' });
+    w.finishCapabilities('complete');
+  });
+  await expect(messages.nth(3)).toHaveAttribute('data-status', 'complete');
+  await expect(toggle(3)).toHaveCount(0);
+  await expect(toggle(1)).toHaveText(/Background work\s*1/);
+  await expect(call('Serve the preview')).toContainText('Left running');
+});
+
 test('a refused take-over keeps the message queued for the reply', async ({ page }) => {
   const { input, first } = await waitingReply(page);
   await page.evaluate(

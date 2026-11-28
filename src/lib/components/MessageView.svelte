@@ -107,11 +107,11 @@
     openArtifact: (artifact: Artifact, mode?: 'modal' | 'panel') => void;
     fork?: () => void;
     forkDisabled?: boolean;
-    /** Background work this reply started that still runs. */
+    /** Background work this reply, or a reply it took over, started that still runs. */
     background?: BackgroundRun[];
     /** Sub-agents of replies this one took over, which it waits for while they run. */
     inherited?: RunningSubagent[];
-    /** A later reply that took this one over runs, and waits for its sub-agents. */
+    /** A running reply took this one over and waits for its sub-agents and background work. */
     carried?: boolean;
     /** Opens a sub-agent in the side panel: one of this reply's, or of the reply named. */
     openSubagent?: (agentId: string, messageId?: string) => void;

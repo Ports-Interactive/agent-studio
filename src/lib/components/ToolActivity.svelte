@@ -96,7 +96,10 @@
     limited?: boolean;
     /** The sub-agent whose conversation this is; its own calls need no attribution. */
     owner?: string;
-    /** A later reply that took this one over runs, so the sub-agents still running work on. */
+    /**
+     * A later reply that took this one over runs, so the sub-agents and background work still
+     * running work on.
+     */
     carried?: boolean;
     /** Opens a sub-agent's conversation in the side panel. */
     openSubagent?: (agentId: string) => void;
@@ -256,7 +259,7 @@
   }
   function backgroundNote(tool: ToolActivity) {
     if (tool.status !== 'running') return 'Ran in the background.';
-    return replyStatus === 'running'
+    return replyStatus === 'running' || carried
       ? 'Running in the background.'
       : 'Left running; its outcome was not recorded.';
   }
@@ -307,8 +310,9 @@
   </span>
 {/snippet}
 
+<!-- A background call of a reply that a running reply took over works on for that reply. -->
 {#snippet toolCard(tool: ToolActivity)}
-  {@const status = toolDisplayStatus(tool, replyStatus)}
+  {@const status = toolDisplayStatus(tool, carried && tool.background ? 'running' : replyStatus)}
   {@const visual = toolVisual(tool, { folder, newFile: newFile(tool) })}
   <details
     class="tool-card"

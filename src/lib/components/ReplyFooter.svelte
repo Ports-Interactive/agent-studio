@@ -45,7 +45,7 @@
     responseMemory: ChangeSummary;
     chatMemory: ChangeSummary;
     folder?: string;
-    /** Background work this reply started that still runs. */
+    /** Background work this reply, or a reply it took over, started that still runs. */
     background?: BackgroundRun[];
     /** Sub-agents this reply still runs or waits for. */
     subagents?: RunningSubagent[];

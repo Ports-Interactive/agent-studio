@@ -92,6 +92,65 @@ describe('background work', () => {
     expect(messageBackgroundWork({ ...earlier, role: 'user' } as Message, host)).toEqual([]);
   });
 
+  it('lists the work of the replies a running reply took over after its own, and only there', () => {
+    const call = (id: string, extra: Partial<ToolActivity> = {}) => ({
+      type: 'activity',
+      text: 'Run command',
+      tool: tool(id, { commandRun: true, background: true, ...extra }),
+    });
+    const reply = (runId: string, status: string, createdAt: string, blocks: unknown[]) =>
+      ({ role: 'assistant', runId, status, createdAt, blocks }) as unknown as Message;
+    // The first reply waited for its suite and was taken over by the second, which went on
+    // waiting with its preview server and was taken over in turn by the running third.
+    const first = reply('run-1', 'complete', '2026-11-28T12:00:00.000Z', [
+      call('suite', { detail: 'Run the suite', startMs: 60_000, elapsedMs: 5000 }),
+      call('built', { detail: 'Build', status: 'complete' }),
+      call('watch', { name: 'Monitor', operation: 'monitor', detail: 'Watch the log' }),
+    ]);
+    const second = reply('run-2', 'complete', '2026-11-28T12:05:00.000Z', [
+      call('server', { detail: 'Serve the preview', startMs: 1000 }),
+    ]);
+    const third = reply('run-3', 'running', '2026-11-28T12:08:00.000Z', [
+      call('lint', { detail: 'Lint', elapsedMs: 4000 }),
+    ]);
+    const now = Date.parse('2026-11-28T12:10:00.000Z');
+    const lint = { id: 'lint', kind: 'command', label: 'Lint', elapsedMs: 4000 };
+    // Without the host's list, as on another device, each counts from when its call began.
+    expect(messageBackgroundWork(third, undefined, { earlier: [second, first] }, now)).toEqual([
+      lint,
+      { id: 'server', kind: 'command', label: 'Serve the preview', elapsedMs: 299_000, since: now },
+      { id: 'suite', kind: 'command', label: 'Run the suite', elapsedMs: 540_000, since: now },
+      { id: 'watch', kind: 'monitor', label: 'Watch the log' },
+    ]);
+    // The host's list keeps their time, and lists what the records do not show; another
+    // reply's work stays with that reply.
+    const at = now - 2000;
+    const run = (id: string, runId: string, label: string, elapsedMs: number) => ({
+      id,
+      runId,
+      kind: 'command' as const,
+      label,
+      elapsedMs,
+    });
+    const host = {
+      at,
+      runs: [
+        run('suite', 'run-1', 'Suite', 538_000),
+        run('extra', 'run-1', 'Extra', 10),
+        run('older', 'run-0', 'Older', 9),
+      ],
+    };
+    expect(messageBackgroundWork(third, host, { earlier: [first] }, now)).toEqual([
+      lint,
+      { id: 'suite', kind: 'command', label: 'Suite', elapsedMs: 538_000, since: at },
+      { id: 'extra', kind: 'command', label: 'Extra', elapsedMs: 10, since: at },
+      { id: 'watch', kind: 'monitor', label: 'Watch the log' },
+    ]);
+    // A reply that was taken over lists none of it meanwhile, and all of it again after.
+    expect(messageBackgroundWork(first, host, { carried: true })).toEqual([]);
+    expect(messageBackgroundWork(first, host).map((run) => run.id)).toEqual(['suite', 'extra']);
+  });
+
   it('accepts well-formed host lists of any length and outcomes', () => {
     const snapshot = {
       kind: 'snapshot',

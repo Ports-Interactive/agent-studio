@@ -20,25 +20,29 @@ export type BackgroundRun = {
  */
 export function runningBackgroundWork(tools: ToolActivity[]): BackgroundRun[] {
   const runs: BackgroundRun[] = [];
-  for (const tool of tools) {
-    if (!tool.background || tool.status !== 'running') continue;
-    const monitor = tool.operation === 'monitor';
-    runs.push({
-      id: tool.id,
-      kind: monitor ? 'monitor' : 'command',
-      label: tool.detail || (monitor ? 'Monitor' : 'Background command'),
-      elapsedMs: tool.elapsedMs,
-    });
-  }
+  for (const tool of tools) if (stillRuns(tool)) runs.push(backgroundRun(tool));
   return runs;
 }
+
+const stillRuns = (tool: ToolActivity) => !!tool.background && tool.status === 'running';
+
+function backgroundRun(tool: ToolActivity): BackgroundRun {
+  const monitor = tool.operation === 'monitor';
+  return {
+    id: tool.id,
+    kind: monitor ? 'monitor' : 'command',
+    label: tool.detail || (monitor ? 'Monitor' : 'Background command'),
+    elapsedMs: tool.elapsedMs,
+  };
+}
+
+const replyCalls = (message: Message) =>
+  message.blocks.flatMap((b) => (b.type === 'activity' && b.tool ? [b.tool] : []));
 
 /** Background work of a reply while it runs, from its reported calls. */
 export function replyBackgroundWork(message?: Message): BackgroundRun[] {
   if (message?.status !== 'running') return [];
-  return runningBackgroundWork(
-    message.blocks.flatMap((b) => (b.type === 'activity' && b.tool ? [b.tool] : [])),
-  );
+  return runningBackgroundWork(replyCalls(message));
 }
 
 const identity = z.string().min(1);
@@ -76,29 +80,79 @@ export type HostBackgroundWork = { runs: z.infer<typeof hostRunSchema>[]; at: nu
 
 const none: BackgroundRun[] = [];
 
+/** Where a reply stands in a take-over (`carriedSubagents` in src/lib/subagents.ts). */
+export type BackgroundTakeOver = {
+  /** The replies this running reply took over, nearest first. */
+  earlier?: readonly Message[];
+  /** A later running reply took this one over. */
+  carried?: boolean;
+};
+
 /**
  * Background work a reply started: its own calls while it runs, then what the host still
- * runs for it, including after the reply ended.
+ * runs for it, including after the reply ended. A running reply that took over a reply waiting
+ * for background work goes on waiting for what that reply and the replies it took over still
+ * run, listed after its own, and those replies list none of it meanwhile, so the work shows
+ * with the reply that waits for it.
  */
 export function messageBackgroundWork(
   message: Message,
   host?: HostBackgroundWork,
+  takeOver: BackgroundTakeOver = {},
+  now = Date.now(),
 ): BackgroundRun[] {
-  if (message.role !== 'assistant') return none;
+  if (message.role !== 'assistant' || takeOver.carried) return none;
   const own = replyBackgroundWork(message);
   const listed = new Set(own.map((run) => run.id));
-  const later = (host?.runs ?? []).filter(
-    (run) => message.runId && run.runId === message.runId && !listed.has(run.id),
+  const later = hostRuns(host, message.runId, listed);
+  const carried = (takeOver.earlier ?? []).flatMap((earlier) =>
+    carriedRuns(earlier, host, listed, now),
   );
-  if (!own.length && !later.length) return none;
-  return [
-    ...own,
-    ...later.map((run) => ({
+  if (!own.length && !later.length && !carried.length) return none;
+  return [...own, ...later, ...carried];
+}
+
+// What the host still runs for a reply, with the time it measured, apart from what is listed.
+function hostRuns(
+  host: HostBackgroundWork | undefined,
+  runId: string | undefined,
+  listed: Set<string>,
+): BackgroundRun[] {
+  const runs: BackgroundRun[] = [];
+  if (!host || !runId) return runs;
+  for (const run of host.runs) {
+    if (run.runId !== runId || listed.has(run.id)) continue;
+    listed.add(run.id);
+    runs.push({
       id: run.id,
       kind: run.kind,
       label: run.label,
       elapsedMs: run.elapsedMs,
-      since: host!.at,
-    })),
-  ];
+      since: host.at,
+    });
+  }
+  return runs;
+}
+
+// What a reply that was taken over still runs: what the host lists for it, then what its calls
+// still show running. No reply reports their time any more, so each counts from when it began.
+function carriedRuns(
+  earlier: Message,
+  host: HostBackgroundWork | undefined,
+  listed: Set<string>,
+  now: number,
+): BackgroundRun[] {
+  const runs = hostRuns(host, earlier.runId, listed);
+  const began = Date.parse(earlier.createdAt);
+  for (const tool of replyCalls(earlier)) {
+    if (!stillRuns(tool) || listed.has(tool.id)) continue;
+    listed.add(tool.id);
+    const start = tool.startMs != null && Number.isFinite(began) ? began + tool.startMs : null;
+    runs.push({
+      ...backgroundRun(tool),
+      elapsedMs: start == null ? undefined : Math.max(0, now - start),
+      ...(start == null ? {} : { since: now }),
+    });
+  }
+  return runs;
 }

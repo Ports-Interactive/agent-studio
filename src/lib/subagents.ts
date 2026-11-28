@@ -91,27 +91,40 @@ export function runningSubagents(
 export type CarriedSubagents = {
   /** The sub-agents that earlier replies started and still run, by the reply that waits for them. */
   inherited: ReadonlyMap<string, RunningSubagent[]>;
-  /** The replies whose sub-agents run on for a later reply that took them over. */
+  /** Replies a later running reply took over, whose sub-agents and background work it waits for. */
   carried: ReadonlySet<string>;
+  /** The replies each running reply took over, nearest first, whose background work it lists. */
+  earlier: ReadonlyMap<string, readonly Message[]>;
 };
 
-const nothingCarried: CarriedSubagents = { inherited: new Map(), carried: new Set() };
+const nothingCarried: CarriedSubagents = {
+  inherited: new Map(),
+  carried: new Set(),
+  earlier: new Map(),
+};
 
 /**
  * What the running replies of a conversation wait for that earlier replies started. A message
  * that takes over a reply waiting for background work goes on waiting for that reply's
- * sub-agents, whose records stay with that reply: each running reply names the reply it took
- * over (`tookOver`), which may have taken over another in turn. A running reply in that chain
- * lists its own.
+ * sub-agents and background work, whose records stay with that reply: each running reply names
+ * the reply it took over (`tookOver`), which may have taken over another in turn. A running
+ * reply in that chain lists its own.
  */
 export function carriedSubagents(messages: Message[]): CarriedSubagents {
   let byId: Map<string, Message> | undefined;
-  let found: { inherited: Map<string, RunningSubagent[]>; carried: Set<string> } | undefined;
+  let found:
+    | {
+        inherited: Map<string, RunningSubagent[]>;
+        carried: Set<string>;
+        earlier: Map<string, Message[]>;
+      }
+    | undefined;
   for (const reply of messages) {
     if (reply.status !== 'running' || !reply.tookOver) continue;
     byId ??= new Map(messages.map((message) => [message.id, message]));
-    found ??= { inherited: new Map(), carried: new Set() };
+    found ??= { inherited: new Map(), carried: new Set(), earlier: new Map() };
     const agents: RunningSubagent[] = [];
+    const chain: Message[] = [];
     const seen = new Set([reply.id]);
     for (
       let earlier = byId.get(reply.tookOver);
@@ -120,10 +133,12 @@ export function carriedSubagents(messages: Message[]): CarriedSubagents {
     ) {
       seen.add(earlier.id);
       found.carried.add(earlier.id);
+      chain.push(earlier);
       for (const agent of runningSubagents(replyTools(earlier), 'running'))
         agents.push({ ...agent, messageId: earlier.id });
     }
     if (agents.length) found.inherited.set(reply.id, agents);
+    if (chain.length) found.earlier.set(reply.id, chain);
   }
   return found ?? nothingCarried;
 }

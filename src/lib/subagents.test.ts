@@ -140,9 +140,12 @@ describe('sub-agents', () => {
     ).toEqual([{ id: 'skill', messageId: id(1), calls: 1 }]);
     expect(carried.inherited.get(id(5))?.[0].latest?.id).toBe('s1');
     expect([...carried.carried]).toEqual([id(3), id(1)]);
+    // The running reply's background work list reads the replies it took over, nearest first.
+    expect(carried.earlier.get(id(5))?.map((reply) => reply.id)).toEqual([id(3), id(1)]);
     // Once the reply that waits for them ends, nothing is carried, whatever the records say.
     const ended = { ...third, status: 'complete' as const };
     expect(carriedSubagents([first, second, ended]).carried.size).toBe(0);
+    expect(carriedSubagents([first, second, ended]).earlier.size).toBe(0);
     // A reply that took nothing over inherits nothing, and a running reply in the chain lists
     // its own.
     expect(carriedSubagents([first, reply(6, 'running')]).inherited.size).toBe(0);

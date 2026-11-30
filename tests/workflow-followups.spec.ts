@@ -205,6 +205,53 @@ test('Review requests reviews each pull request in a chat of yours and follows i
   ).toContain('triggers.json');
 });
 
+test('a watch reads one pull request alone, and starts its run at the next look when the store could not take it', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mockDesktop(page, 'capabilities');
+  await page.addInitScript(() => {
+    const w = window as any;
+    // One JSON value a line: with one pull request, one object alone.
+    w.workflowCommandResult = () => ({
+      stdout: (w.pulls ?? []).map((pull: unknown) => JSON.stringify(pull)).join('\n'),
+    });
+    // The store cannot take the first run.
+    w.failWorkflowWrite = (name: string) => {
+      if (!name.startsWith('events-') || w.refusedOnce) return false;
+      w.refusedOnce = true;
+      return true;
+    };
+  });
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await listPulls(page, [{ number: 7, title: 'Fix cache', head: 'h7' }]);
+  await newWorkflowChat(page);
+  await page
+    .getByRole('group', { name: 'Start from' })
+    .getByRole('button', { name: 'Review requests' })
+    .click();
+  const graph = page.locator('.workflow-main');
+  await expect(graph.locator('.workflow-card')).toHaveCount(5);
+  // Its first look reads the pull request, whose run the store refuses: the trigger says so.
+  await graph.locator('.workflow-card').first().click();
+  const inspector = page.locator('.workflow-inspector');
+  await expect(inspector).toContainText(
+    'Could not start a run: The workflow store could not be reached.',
+    { timeout: 20_000 },
+  );
+  expect(await requests(page)).toHaveLength(0);
+  // The next look starts it, its item still new.
+  await page.clock.fastForward('05:10');
+  await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(1);
+  expect(lastText((await requests(page))[0])).toContain('o/app #7 by ana: Fix cache');
+  await expect(inspector).toContainText('1 item');
+  // And no other look starts it again.
+  await page.clock.fastForward('05:10');
+  await expect(inspector).toContainText('1 item');
+  expect(await requests(page)).toHaveLength(1);
+});
+
 test('a Command step runs its script with values as variables and hands on its output', async ({
   page,
 }) => {
@@ -268,6 +315,8 @@ test('a Command step runs its script with values as variables and hands on its o
 test('a trigger that waits for its earlier run starts the next once that run ended', async ({
   page,
 }) => {
+  // Its waits for the trigger to see each reply take 15 of the usual 30 seconds.
+  test.slow();
   await mockDesktop(page, 'capabilities');
   await page.goto('/');
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible({ timeout: 20_000 });

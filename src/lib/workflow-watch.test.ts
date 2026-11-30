@@ -27,6 +27,29 @@ describe('a Watch trigger’s items', () => {
     expect(watchItems('not json', 'id', '').problem).toBe('Its output is not a JSON list.');
   });
 
+  it('read a lone object with an id of its own as one item, as one line of a value a line', () => {
+    // A command printing a value a line with one item to list prints one object.
+    const one = '{"url":"https://github.com/o/app/pull/1","version":"h1 "}\n';
+    expect(watchItems(one, 'url', 'version')).toEqual({
+      items: [
+        {
+          id: 'https://github.com/o/app/pull/1',
+          version: 'h1 ',
+          item: { url: 'https://github.com/o/app/pull/1', version: 'h1 ' },
+        },
+      ],
+    });
+    // Even when the item holds a list of its own.
+    const labelled = '{"url":"u1","labels":["bug"],"version":"h1"}';
+    expect(watchItems(labelled, 'url', 'version').items.map((i) => i.id)).toEqual(['u1']);
+    // An object without an id of its own is the list it holds.
+    expect(watchItems('{"items":[{"url":"u1"},{"url":"u2"}]}', 'url', '').items).toHaveLength(2);
+    expect(watchItems('{"url":"","items":[{"url":"u1"}]}', 'url', '').items.map((i) => i.id)).toEqual(
+      ['u1'],
+    );
+    expect(watchItems('{"total":1}', 'url', '').problem).toBe('Its output is not a JSON list.');
+  });
+
   it('name each item by its id, once, and tell its changes by its version', () => {
     const read = watchItems(
       JSON.stringify([

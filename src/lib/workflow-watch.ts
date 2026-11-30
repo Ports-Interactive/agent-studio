@@ -42,9 +42,12 @@ export function stableText(value: unknown): string {
 }
 
 /**
- * The items a command printed: a JSON list, the one list inside a JSON object, or one JSON value
- * a line. Each needs an id at `idPath`; its version is the value at `versionPath`, or the whole
- * item. An id listed twice counts once, as first listed.
+ * The items a command printed: a JSON list, one JSON value a line, or the one list inside a JSON
+ * object. Each needs an id at `idPath`; its version is the value at `versionPath`, or the whole
+ * item. An id listed twice counts once, as first listed. A lone object with an id of its own is
+ * one item, as a command printing a value a line prints a list of one, never a list around
+ * items (2026-11-30: a review watch whose one pull request was read as a list holding none
+ * failed every look, while two read right).
  */
 export function watchItems(
   stdout: string,
@@ -57,8 +60,11 @@ export function watchItems(
   const whole = parse(text);
   if (Array.isArray(whole)) list = whole;
   else if (whole && typeof whole === 'object') {
-    const lists = Object.values(whole).filter(Array.isArray);
-    if (lists.length === 1) list = lists[0];
+    if (idOf(valueAt(whole, pathOf(idPath)))) list = [whole];
+    else {
+      const lists = Object.values(whole).filter(Array.isArray);
+      if (lists.length === 1) list = lists[0];
+    }
   }
   if (!list && whole === undefined) {
     const values = text

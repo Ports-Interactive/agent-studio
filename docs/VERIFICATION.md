@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## A watch listing one item reads it, and an event whose run could not be saved is not lost — 2026-11-30
+
+Asked by the user: "I noticed it didn't triggered yet, even though there is a PR for me as reviewer."
+
+- Reading: their Review requests workflow looked every five minutes. Its script, run in WSL as the app runs it, listed edvisor-io/olympus#5400. A copy of a look's job log taken before the look removed it showed the app's look got that same line, with exit code 0. Yet no run existed, under any id its event could take (`eventRunId`, computed and read with `workflow_status`), and no chat existed for the pull request.
+- Cause: with one pull request, the script printed one object alone. `watchItems` read a lone object as a list's wrapper, found no list inside, and failed every look with "Its output is not a JSON list". A failed look keeps its time, so the five-minute rhythm went on. The tests always listed two items, whose lines do not parse as one value.
+- Fix: a lone object with an id of its own is one item (`watchItems`), and an object without one is still the list it holds. The Review requests preset prints one JSON list. Its `set -e` fails a look whose `gh` call failed, which then keeps what it saw, rather than print part of the list and forget the rest. The user's workflow got the same script (revision 6), and its next look started the review.
+- Found on the way: `startTriggered` swallowed a failed save of a new run and the event counted as handled, so a relay that stopped answering at that moment lost it. Now a Watch item whose run could not be saved stays new, and its look shows "Could not start a run" with the store's reason. A schedule's slot starts again at the next tick under the same id. Other triggers' events are kept for the next tick, and a waiting event keeps its place in the queue. A store's refusal of an existing or deleted run still counts as handled.
+- Unit: `workflow-watch.test.ts` (a lone object, one with a list of its own, a wrapper, an object with neither), `workflow-presets.test.ts` (`set -e`, the list).
+- Browser: `workflow-followups.spec.ts` "a watch reads one pull request alone, and starts its run at the next look when the store could not take it". A command lists one pull request and the store refuses its run's first write. The trigger then says Could not start a run, the next look starts the run, and a later look starts no other. "a trigger that waits for its earlier run…" takes the slow allowance: its waits take 15 of its 30 seconds, and with four workers it ran out of time.
+- Pipeline (over 1e6d28a, which `origin/development` held): `cargo fmt --check`; `npm run check` (0 errors and 0 warnings in 5,531 files); 1,126 Vitest tests in 128 files; the build; 533 of 535 browser tests in one run (10.2 minutes), then the other two at their rerun (chat places and the 300-message sub-agent budget, both load-sensitive). No Rust changed.
+- Not verified: a relay that fails a save in the user's app.
+
 ## Workflows keep to the accounts Settings keeps, and reviews post against the commit they cover — 2026-11-30
 
 Asked by the user about their Review requests workflow: "One important thing to confirm, the accounts used should be from Edvisor (the ones configured for WSL). Also how the "trigger.json.reviewed" value works under the hood?"

@@ -16,14 +16,17 @@ export const presets = [{ id: 'reviews', name: 'Review requests' }] as const;
 export type PresetId = (typeof presets)[number]['id'];
 
 /**
- * The pull requests waiting for your review on GitHub, one JSON object a line: those you are
- * asked to review, and those you reviewed that changed since (new commits, or comments and
- * replies from people after your latest). It runs `gh`, signed in where the trigger runs, and
- * `gh`'s own jq; a version changes with new commits and with others' new comments.
+ * The pull requests waiting for your review on GitHub, as one JSON list: those you are asked to
+ * review, and those you reviewed that changed since (new commits, or comments and replies from
+ * people after your latest). It runs `gh`, signed in where the trigger runs, and `gh`'s own jq; a
+ * version changes with new commits and with others' new comments. A failed `gh` call fails the
+ * look, which then keeps what it saw, rather than print part of the list (requested 2026-11-30).
  */
-export const REVIEWS_SCRIPT = `# Pull requests waiting for your review, one JSON object a line: those you are asked to review,
-# and those you reviewed that changed since (new commits, or comments and replies from people
-# after your latest). A version changes with new commits and with their new comments.
+export const REVIEWS_SCRIPT = `# Pull requests waiting for your review: those you are asked to review, and those you reviewed
+# that changed since (new commits, or comments and replies from people after your latest). A
+# version changes with new commits and with their new comments. It prints one JSON list, and a
+# failed gh call fails the whole look, so a partial answer never drops a pull request.
+set -e
 query='query($q: String!, $endCursor: String) {
   viewer { login }
   search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
@@ -53,10 +56,13 @@ pick='.data.viewer.login as $me | .data.search.nodes[] | select(.url != null)
   | {url, number, title, draft: .isDraft, repository: .repository.nameWithOwner,
      author: .author.login, head: .headRefOid, requested: $requested,
      reviewed: ($review.commit.oid // ""), version: "\\(.headRefOid) \\(\$theirs)"}'
+lines=$(mktemp)
+trap 'rm -f "$lines"' EXIT
 for wanted in review-requested:@me reviewed-by:@me; do
   gh api graphql --paginate -f q="is:pr is:open archived:false -author:@me $wanted" \\
-    -f query="$query" --jq "$pick"
-done`;
+    -f query="$query" --jq "$pick" >> "$lines"
+done
+printf '[%s]\\n' "$(paste -sd, "$lines")"`;
 
 const REVIEW_PROMPT = `A pull request you review on GitHub needs you: {{trigger.json.url}}
 {{trigger.json.repository}} #{{trigger.json.number}} by {{trigger.json.author}}: {{trigger.json.title}}

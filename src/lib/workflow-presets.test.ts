@@ -45,5 +45,8 @@ describe('ready-made workflows', () => {
     expect(REVIEWS_SCRIPT).toContain('-author:@me $wanted" \\\n');
     expect(REVIEWS_SCRIPT).toContain('for wanted in review-requested:@me reviewed-by:@me; do');
     expect(REVIEWS_SCRIPT).not.toContain('\r');
+    // One JSON list, and none at all once a gh call failed.
+    expect(REVIEWS_SCRIPT.split('\n')).toContain('set -e');
+    expect(REVIEWS_SCRIPT).toContain(`printf '[%s]\\n' "$(paste -sd, "$lines")"`);
   });
 });

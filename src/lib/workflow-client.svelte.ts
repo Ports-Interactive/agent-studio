@@ -998,7 +998,7 @@ export class WorkflowClient {
     events: EventInput[],
     backend: Backend,
     extra: { item?: string; slot?: { scheduleId: string; at: string } } = {},
-  ): Promise<'start' | 'queue' | 'skip' | 'none'> {
+  ): Promise<'start' | 'queue' | 'skip' | 'none' | { failed: string }> {
     const memory = this.memory;
     const overlap = await this.overlapOf(summary, nodeId);
     const track = trackOf(summary.id, nodeId, extra.item);
@@ -1034,8 +1034,14 @@ export class WorkflowClient {
     );
     if (!run) return 'none';
     if (extra.slot) run.slot = extra.slot;
-    // Another computer that saw the same event already holds its run.
-    await backend.put({ id, kind: 'run', expected: null, body: run, events }).catch(() => {});
+    // Another computer that saw the same event already holds its run, or it was deleted: either
+    // way the event is handled. A store that could not take it leaves the event to start again,
+    // which its caller does, rather than lose it.
+    try {
+      await backend.put({ id, kind: 'run', expected: null, body: run, events });
+    } catch (error) {
+      return { failed: String(error).replace(/^Error: /, '') };
+    }
     if (memory && overlap !== 'parallel') {
       memory.state.runs[track] = { runId: id, at: iso(now) };
       void memory.save();
@@ -1052,7 +1058,8 @@ export class WorkflowClient {
         const slot = latestSlot({ ...(schedule as Schedule), enabled: true }, now);
         if (slot == null) continue;
         const key = `${summary.id}:${schedule.id}`;
-        if ((this.fired.get(key) ?? 0) >= slot) continue;
+        const fired = this.fired.get(key) ?? 0;
+        if (fired >= slot) continue;
         this.fired.set(key, slot);
         // A slot more than a day old is not started late.
         if (slot < now - 24 * 60 * 60 * 1000) continue;
@@ -1063,7 +1070,7 @@ export class WorkflowClient {
             (n) => n.type === 'start',
           )?.id;
         if (!nodeId) continue;
-        await this.startTriggered(
+        const done = await this.startTriggered(
           summary,
           nodeId,
           await slotRunId(summary.id, schedule.id, slot),
@@ -1073,27 +1080,34 @@ export class WorkflowClient {
           backend,
           { slot: { scheduleId: schedule.id, at } },
         );
+        // A slot whose run the store could not take starts at the next tick, under the same id.
+        if (typeof done === 'object') this.fired.set(key, fired);
       }
     }
     void this.refresh();
   }
   private triggerWatch = new TriggerWatch();
+  /** Trigger events whose run the store could not take, started again at the next tick. */
+  private unstarted: ReturnType<TriggerWatch['observe']> = [];
   /** Starts the runs that chat, workflow, computer and usage triggers call for. */
   private async fireTriggers(host: WorkflowHost, backend: Backend) {
     const summaries = [...this.summaries.values()];
     const watched = summaries.filter(
       (s) => s.kind === 'definition' && s.triggers.length && this.triggersHere(s, host),
     );
-    const fires = this.triggerWatch.observe(
-      host,
-      watched,
-      summaries.filter((s) => s.kind === 'run'),
-      this.chats,
-    );
+    const fires = [
+      ...this.unstarted.splice(0),
+      ...this.triggerWatch.observe(
+        host,
+        watched,
+        summaries.filter((s) => s.kind === 'run'),
+        this.chats,
+      ),
+    ];
     for (const fire of fires) {
       const summary = this.summaries.get(fire.definitionId);
       if (!summary) continue;
-      await this.startTriggered(
+      const done = await this.startTriggered(
         summary,
         fire.nodeId,
         await eventRunId(fire.definitionId, fire.nodeId, fire.key),
@@ -1107,6 +1121,7 @@ export class WorkflowClient {
         ],
         backend,
       );
+      if (typeof done === 'object') this.unstarted.push(fire);
     }
     if (fires.length) void this.refresh();
   }
@@ -1225,6 +1240,7 @@ export class WorkflowClient {
     for (const item of items)
       if (!changing.has(item.id)) next[item.id] = item.version;
       else if (seen?.[item.id] !== undefined) next[item.id] = seen[item.id];
+    let unsaved = '';
     for (const change of changes) {
       const done = await this.startTriggered(
         summary,
@@ -1242,9 +1258,12 @@ export class WorkflowClient {
         backend,
         { item: change.id },
       );
-      // A change whose run waits starts it later; a skipped one is looked at again.
+      // A change whose run waits starts it later; a skipped one is looked at again, and so is one
+      // whose run the store could not take.
       if (done === 'start' || done === 'queue') next[change.id] = change.version;
+      else if (typeof done === 'object') unsaved = done.failed;
     }
+    const error = unsaved ? `Could not start a run: ${unsaved}` : problem;
     const checkedAt = iso(this.now);
     memory.state.watches[key] = {
       seen: next,
@@ -1252,13 +1271,13 @@ export class WorkflowClient {
       checkedAt,
       lookedWith: signature,
       items: items.length,
-      ...(problem ? { error: problem } : {}),
+      ...(error ? { error } : {}),
     };
     this.watches[key] = {
       looking: false,
       checkedAt,
       items: items.length,
-      ...(problem ? { error: problem } : {}),
+      ...(error ? { error } : {}),
     };
     void memory.save();
     if (changes.length) void this.refresh();
@@ -1299,15 +1318,19 @@ export class WorkflowClient {
       );
       if (!run) continue;
       if (event.slot) run.slot = event.slot;
-      await backend
-        .put({
+      try {
+        await backend.put({
           id: event.runId,
           kind: 'run',
           expected: null,
           body: run,
           events: [{ kind: 'started', text: 'Started once the run before it ended' }],
-        })
-        .catch(() => {});
+        });
+      } catch {
+        // The store could not take it: it waits first in line for the next tick.
+        memory.state.queue.unshift(event);
+        continue;
+      }
       memory.state.runs[event.track] = { runId: event.runId, at: iso(now) };
     }
     if (changed) {

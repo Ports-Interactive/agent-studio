@@ -263,6 +263,10 @@ export async function mockDesktop(page: Page, mode = 'success') {
             );
             if (command === 'workflow_file_names') return Object.keys(files);
             if (command === 'workflow_file_read') return files[args.name] ?? null;
+            // A test refuses the writes `failWorkflowWrite(name)` names, as a store that cannot
+            // be reached does.
+            if (command === 'workflow_file_write' && (window as any).failWorkflowWrite?.(args.name))
+              throw 'The workflow store could not be reached.';
             if (command === 'workflow_file_write') files[args.name] = args.text;
             if (command === 'workflow_file_remove') delete files[args.name];
             localStorage.setItem('test-workflow-files', JSON.stringify(files));

@@ -790,8 +790,8 @@
         {/if}
       </div>
     </header>
-    {#if error || client.error}<div class="error-banner" role="alert">
-        <CircleAlert size={15} aria-hidden="true" />{error || client.error}
+    {#if error || client.error || client.memoryError}<div class="error-banner" role="alert">
+        <CircleAlert size={15} aria-hidden="true" />{error || client.error || client.memoryError}
       </div>{/if}
     <div
       class="workflow-body"

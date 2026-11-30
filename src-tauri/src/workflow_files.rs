@@ -1,19 +1,21 @@
 //! The files of this computer's own workflow store (docs/WORKFLOWS.md), under app data
 //! `workflows/`: a desktop without a relay that keeps workflows reads and writes its definitions
 //! and runs here, through the same store code the relay runs (`src/lib/workflow-store.ts`).
-//! Only names of the store's own shape are accepted, never a path.
+//! Beside them, `triggers.json` keeps what this computer's triggers saw and started
+//! (`TriggerMemory` in `src/lib/workflow-watch.ts`), whichever store the workflows live in.
+//! Only names of these shapes are accepted, never a path.
 use std::{io::Write, path::PathBuf, sync::Mutex};
 use tauri::Manager;
 
 #[derive(Default)]
 pub struct WorkflowFiles(Mutex<()>);
 
-/// `index.json`, `doc-<uuid>.json` and `events-<uuid>-<n>.json`.
+/// `index.json`, `doc-<uuid>.json`, `events-<uuid>-<n>.json` and `triggers.json`.
 fn valid(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".json") else {
         return false;
     };
-    if stem == "index" {
+    if stem == "index" || stem == "triggers" {
         return true;
     }
     if let Some(id) = stem.strip_prefix("doc-") {
@@ -142,6 +144,7 @@ mod tests {
         let id = "8f0c2a4e-1b2c-4d5e-8f90-1234567890ab";
         for name in [
             "index.json".to_string(),
+            "triggers.json".into(),
             format!("doc-{id}.json"),
             format!("events-{id}-0.json"),
             format!("events-{id}-12.json"),
@@ -156,6 +159,8 @@ mod tests {
             format!("events-{id}-1a.json"),
             format!("doc-{id}/../x.json"),
             "doc-x.json".into(),
+            "triggers.json.tmp".into(),
+            "Triggers.json".into(),
         ] {
             assert!(!valid(&name), "{name}");
         }

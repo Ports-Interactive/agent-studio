@@ -190,6 +190,19 @@ test('Review requests reviews each pull request in a chat of yours and follows i
   await graph.getByRole('button', { name: 'Back to the workflow' }).click();
   await graph.locator('.workflow-card').first().click();
   await expect(page.locator('.workflow-inspector')).toContainText('2 items');
+  // What it saw stays on this computer: a reload still shows its last look.
+  await page.reload();
+  await expect(workflowMode(page)).toBeVisible({ timeout: 20_000 });
+  if ((await workflowMode(page).getAttribute('aria-selected')) !== 'true')
+    await workflowMode(page).click();
+  await page.locator('.workflow-item').filter({ hasText: 'Review requests' }).click();
+  await graph.locator('.workflow-card').first().click();
+  await expect(page.locator('.workflow-inspector')).toContainText('2 items');
+  expect(
+    await page.evaluate(() =>
+      Object.keys(JSON.parse(localStorage.getItem('test-workflow-files') ?? '{}')),
+    ),
+  ).toContain('triggers.json');
 });
 
 test('a Command step runs its script with values as variables and hands on its output', async ({

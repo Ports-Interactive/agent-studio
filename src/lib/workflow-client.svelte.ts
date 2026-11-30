@@ -190,6 +190,8 @@ export class WorkflowClient {
   /** The Watch triggers looking now, by `<workflow>:<trigger step>`. */
   private looking = new Map<string, Promise<void>>();
   private definitions = new Map<string, { body: WorkflowDefinition; revision: number }>();
+  /** Why this computer cannot keep what its triggers saw, or ''. */
+  memoryError = $state('');
   /** Each Watch trigger's last look on this computer, by `<workflow>:<trigger step>`. */
   watches = $state<
     Record<string, { looking: boolean; checkedAt?: string; items?: number; error?: string }>
@@ -277,7 +279,9 @@ export class WorkflowClient {
         : []),
     );
     if (this.options.drives && desktop()) {
-      this.memory ??= new TriggerMemory(workflowFiles);
+      this.memory ??= new TriggerMemory(workflowFiles, (error) => {
+        this.memoryError = error ? `Triggers cannot keep what they saw on this computer: ${error}` : '';
+      });
       void watchWorkflowCalls((call) => void this.answer(call)).then((stop) =>
         this.stops.push(stop),
       );

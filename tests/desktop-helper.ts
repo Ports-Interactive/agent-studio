@@ -248,8 +248,16 @@ export async function mockDesktop(page: Page, mode = 'success') {
           }
           if (command === 'relay_resume') return null;
           if (command === 'plugin:window|is_maximized') return false;
-          // This computer's workflow store (src-tauri/src/workflow_files.rs), kept across reloads.
+          // This computer's workflow store (src-tauri/src/workflow_files.rs), kept across reloads,
+          // taking only the names the app takes.
           if (command.startsWith('workflow_file_')) {
+            if (
+              command !== 'workflow_file_names' &&
+              !/^(?:index|triggers|doc-[0-9a-f-]{36}|events-[0-9a-f-]{36}-\d+)\.json$/.test(
+                args.name,
+              )
+            )
+              throw 'Invalid workflow file';
             const files: Record<string, string> = JSON.parse(
               localStorage.getItem('test-workflow-files') ?? '{}',
             );

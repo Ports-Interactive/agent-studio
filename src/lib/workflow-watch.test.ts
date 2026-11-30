@@ -122,4 +122,25 @@ describe('what a computer keeps of its triggers', () => {
     await fresh.load();
     expect(fresh.state).toEqual({ version: 1, watches: {}, runs: {}, queue: [] });
   });
+
+  it('says why it cannot read or keep what it saw, and when it keeps it again', async () => {
+    const reports: string[] = [];
+    let refuse = true;
+    const memory = new TriggerMemory(
+      {
+        read: async () => {
+          throw new Error('Invalid workflow file');
+        },
+        write: async () => {
+          if (refuse) throw new Error('Invalid workflow file');
+        },
+      },
+      (error) => reports.push(error),
+    );
+    await memory.load();
+    await memory.save();
+    refuse = false;
+    await memory.save();
+    expect(reports).toEqual(['Invalid workflow file', 'Invalid workflow file', '']);
+  });
 });

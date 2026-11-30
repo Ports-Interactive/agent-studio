@@ -208,12 +208,20 @@ export class TriggerMemory {
       read(name: string): Promise<string | undefined>;
       write(name: string, text: string): Promise<void>;
     },
+    /** Hears why the memory could not be read or kept, and '' once it is kept again. */
+    private report: (error: string) => void = () => {},
     private name = 'triggers.json',
   ) {}
   load(): Promise<void> {
     this.loading ??= (async () => {
+      let text: string | undefined;
       try {
-        const text = await this.files.read(this.name);
+        text = await this.files.read(this.name);
+      } catch (error) {
+        this.report(String(error).replace(/^Error: /, ''));
+        return;
+      }
+      try {
         const saved = text ? memorySchema.safeParse(JSON.parse(text)) : undefined;
         if (saved?.success) this.state = saved.data;
       } catch {
@@ -231,7 +239,12 @@ export class TriggerMemory {
     this.writing = (async () => {
       do {
         this.again = false;
-        await this.files.write(this.name, JSON.stringify(this.state)).catch(() => {});
+        try {
+          await this.files.write(this.name, JSON.stringify(this.state));
+          this.report('');
+        } catch (error) {
+          this.report(String(error).replace(/^Error: /, ''));
+        }
       } while (this.again);
     })().finally(() => (this.writing = undefined));
     return this.writing;

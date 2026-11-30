@@ -454,6 +454,86 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   await expect(page.locator('.workflow-run-item')).toHaveCount(0);
 });
 
+test('a step keeps to the accounts Settings keeps, waiting for one rather than taking another', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await savedWorkflow(
+    page,
+    'Reviewer',
+    (start) => [
+      start,
+      { key: 'review', type: 'agent', title: 'Review', config: { prompt: 'Review it.' } },
+      { key: 'end', type: 'end', config: { output: '{{review.output}}' } },
+    ],
+    (start) => [
+      { source: start, target: 'review' },
+      { source: 'review', target: 'end' },
+    ],
+  );
+  // A second Claude account beside the CLI login, which Settings leaves out of balancing.
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add account', exact: true });
+  await dialog.getByRole('combobox', { name: 'Account provider' }).click();
+  await page.getByRole('option', { name: 'Claude', exact: true }).click();
+  await dialog.getByRole('textbox', { name: 'Account name', exact: true }).fill('Second Claude');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const second = await page.evaluate(() => {
+    const fleet = JSON.parse(localStorage.getItem('test-workspace')!).fleet;
+    const account = fleet.accounts.find((a: { name: string }) => a.name === 'Second Claude');
+    return fleet.connections.find((c: { accountId: string }) => c.accountId === account.id)
+      .id as string;
+  });
+  await page.evaluate((id) => (window as any).finishSignIn(id, 'connected'), second);
+  const row = page
+    .locator('.fleet-account')
+    .filter({ has: page.getByRole('heading', { name: 'Second Claude', exact: true }) });
+  await expect(row).not.toContainText('Sign-in needed');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const option = page.getByRole('checkbox', { name: 'Start on the least used account' });
+  await option.setChecked(true);
+  await expect(option).toBeEnabled();
+  const login = page
+    .getByRole('group', { name: 'Accounts new chats start on' })
+    .getByRole('group', { name: 'Claude', exact: true })
+    .getByRole('group', { name: 'Desktop', exact: true })
+    .getByRole('checkbox', { name: 'Claude CLI login', exact: true });
+  await login.setChecked(false);
+  await expect(login).toBeEnabled();
+  // The account it keeps needs signing in.
+  const signedIn = async (auth: string) => {
+    await page.evaluate(
+      ([id, auth]) => localStorage.setItem(`test-auth-connection-${id}`, auth),
+      [second, auth],
+    );
+    await page.getByRole('button', { name: 'Connections', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh connections', exact: true }).click();
+    if (auth === 'login') await expect(row).toContainText('Sign-in needed');
+    else await expect(row).not.toContainText('Sign-in needed');
+    await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  };
+  await signedIn('login');
+  await (await workflowList(page)).locator('.workflow-item').filter({ hasText: 'Reviewer' }).click();
+  const graph = page.locator('.workflow-main');
+  await graph.getByRole('button', { name: 'Run', exact: true }).click();
+  // Its step waits for that account and names it, rather than run on the one left out.
+  await expect(graph.locator('.run-status')).toHaveText('Running');
+  await expect(graph).toContainText('Second Claude needs sign-in');
+  expect(await requests(page)).toHaveLength(1);
+  // Signed in again, the step takes it at its next try.
+  await signedIn('ready');
+  await page.clock.fastForward('00:31');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const review = (await requests(page))[1] as Request & { agent: { connectionId: string } };
+  expect(review.agent.connectionId).toBe(second);
+  await reply(page, review.runId, 'Looks right.');
+});
+
 test('a reply waits for a workflow run it started and goes on with what the run did', async ({
   page,
 }) => {

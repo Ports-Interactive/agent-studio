@@ -1,5 +1,26 @@
 # Verification — 2026-09-08
 
+## Workflows keep to the accounts Settings keeps, and reviews post against the commit they cover — 2026-11-30
+
+Asked by the user about their Review requests workflow: "One important thing to confirm, the accounts used should be from Edvisor (the ones configured for WSL). Also how the "trigger.json.reviewed" value works under the hood?"
+
+- Reading: WSL · Ubuntu holds ten Claude connections, since the Windows accounts joined it, and with Start on the least used account on, Settings keeps only Edvisor and Edvisor 2 there. A step without an account took the least used kept one. But `workflowLeastUsed` let the accounts left out take part "only when no other can": with both kept accounts signed out, or one used up while the other was signed out, the review ran on a personal account. That went against what the user asked of new chats on 2026-11-10 ("load balancer should consider only what was checked").
+- Fix: `workflowCandidates` (`src/lib/account-balance.ts`) keeps a step to the accounts Settings keeps on its computer. All of them take part only where it keeps none. `workflowReadiness` then names the kept account the step waits for ("Edvisor needs sign-in") rather than "No Claude account". A dynamic workflow's agent spawned while no account could take it kept none and waited on "No account" for good. `startAgent` now chooses again at each try.
+- Review requests: Post gives the review the commit its draft covers as `commit_id`. Without it GitHub records the pull request's newest commit, so commits pushed while a draft waited for Post counted as reviewed. `reviewed`, the commit of the user's latest review that the next look hands over, then equalled the head, and the pull request left the list unreviewed. The user's own workflow got the same text (revision 4).
+- Unit: `account-balance.test.ts` (kept accounts only; none answering gives none; every account where none is kept), `workflow-mission.test.ts` (an agent spawned without an account takes one once one can), `workflow-presets.test.ts` (`commit_id`).
+- Browser: `workflows.spec.ts` "a step keeps to the accounts Settings keeps, waiting for one rather than taking another". With the CLI login left out and Second Claude signed out, the step waits on "Second Claude needs sign-in" and starts nothing; once Second Claude is signed in again, it starts there at its next try. Run against the previous page, the step started on the CLI login instead.
+- Pipeline (on the change over 24039e7, which `origin/development` held): `cargo fmt --check`; `npm run check` (0 errors and 0 warnings in 5,531 files); 1,125 Vitest tests in 128 files; the build; all 534 browser tests in one run (9.0 minutes). No Rust changed since 24039e7, whose clippy and 784 Rust tests passed.
+- Not verified: a real review posted with `commit_id` (no pull request waits for the user); the installed 1.4.4 keeps the fallback until a release.
+
+## Watch triggers keep what they saw across restarts — 2026-11-30
+
+Found while making the user's Review requests workflow in their app (1.4.4).
+
+- Cause: `workflow_files.rs` took only the store's own names (`index`, `doc-…`, `events-…`), so the trigger memory (what each Watch trigger saw, the run each trigger and item started, events waiting for an earlier run) was never written, and `TriggerMemory` swallowed the refusal. Releases 1.4.2 to 1.4.4 began every start without it: the first look listed every item again, and run ids derived from the event kept only items seen at the same version by an earlier first look from running again.
+- Fix (24039e7): the native command takes `triggers.json`, a failed read or write shows in the workflow page's banner (`memoryError`) until a write succeeds, and the desktop mock refuses the names the app refuses.
+- Tests: `workflow-watch.test.ts` (reports and their clearing), `workflow_files.rs` (the name taken, its temporary and case variants refused), `workflow-followups.spec.ts` (after a reload the trigger still shows its last look, and `triggers.json` is written).
+- Pipeline: `npm run check`, Vitest (one load-sensitive test passing at its rerun), the build, `cargo fmt --check`, clippy, 784 Rust tests, and the browser suite, its 300-message sub-agent budget passing at its rerun.
+
 ## A reply that took over lists the commands it waits for — 2026-11-28
 
 Asked by the user, with a screenshot of a reply waiting on its test suite: "it has a background work for waiting on something, like a test suite but the test suite itself doesn't show up the background work, should it show there?", then "Yes" to listing an earlier reply's commands in the reply that took it over.

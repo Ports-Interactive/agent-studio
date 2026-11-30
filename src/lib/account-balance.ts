@@ -333,6 +333,23 @@ export function excludedConnections(
 }
 
 /**
+ * The accounts a workflow's step or agent may take where it runs, of `here` (that computer's
+ * accounts of its agent), that `usable` says can answer now. Balancing never gives one Settings
+ * leaves out while it keeps another there (requested 2026-11-30, when a review workflow had to
+ * keep to the two accounts Settings keeps in WSL): the step waits for a kept one, for its sign-in
+ * or its reset, rather than take another. Where Settings keeps none, every account there takes
+ * part. `left` is empty while balancing is off.
+ */
+export function workflowCandidates<T extends { id: string }>(
+  here: readonly T[],
+  left: ReadonlySet<string>,
+  usable: (connection: T) => boolean = () => true,
+) {
+  const kept = here.filter((connection) => !left.has(connection.id));
+  return (kept.length ? kept : here).filter(usable);
+}
+
+/**
  * What the saved chats say about each account, by account: the replies running on it now and
  * when a reply last started on it. Each chat counts for the account that answered it last.
  */

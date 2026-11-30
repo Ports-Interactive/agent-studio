@@ -387,6 +387,7 @@
     balanceGroups,
     balancedAccount,
     excludedConnections,
+    workflowCandidates,
     type PoolReading,
   } from '$lib/account-balance';
   import { expectedLimits, rememberShownLimits } from '$lib/shown-limits';
@@ -3097,6 +3098,16 @@
     addUserMessage(conversation, { text: spec.text, images: [], sentBy: 'workflow' }, now);
     return { replyId: beginWorkflowReply(conversation, now, spec.mission) };
   }
+  // Where a workflow's step or agent runs when it names no place: this computer.
+  const workflowPlace = (location?: ChatLocation) =>
+    location ??
+    (installation
+      ? { computerId: installation.computerId, environmentId: installation.id, path: '' }
+      : undefined);
+  const balancingLeftOut = () =>
+    workspace.preferences.balanceAccounts
+      ? excludedConnections(workspace.preferences, workspace.fleet)
+      : new Set<string>();
   function workflowReadiness(settings: ChatSettings, location?: ChatLocation): Readiness {
     const connection = workspace.fleet.connections.find((c) => c.id === settings.connectionId);
     const environment =
@@ -3104,11 +3115,22 @@
       (location ? (location.executionEnvironmentId ?? location.environmentId) : installation?.id);
     if (environment && !environmentOnline(environment))
       return { ready: false, reason: `Waiting for ${computerNameOf(environment)}` };
-    if (!settings.connectionId)
+    if (!settings.connectionId) {
+      // None of the accounts that may take it can answer: name one it waits for.
+      const may = workflowCandidates(
+        locationConnections(workspace.fleet, workflowPlace(location), settings.provider),
+        balancingLeftOut(),
+      );
+      const waiting = may.find((c) => needsSignIn(c.id)) ?? may[0];
       return {
         ready: false,
-        reason: `No ${providers[settings.provider].name} account on ${computerNameOf(environment)}`,
+        reason: !waiting
+          ? `No ${providers[settings.provider].name} account on ${computerNameOf(environment)}`
+          : needsSignIn(waiting.id)
+            ? `${accountNameOf(waiting.id)} needs sign-in`
+            : `Waiting for ${accountNameOf(waiting.id) || 'its account'}`,
       };
+    }
     if (needsSignIn(settings.connectionId))
       return { ready: false, reason: `${accountNameOf(settings.connectionId)} needs sign-in` };
     if (!readyToSend({ settings, location } as Conversation))
@@ -3121,20 +3143,12 @@
     model: string,
     exclude: string[] = [],
   ) {
-    const at =
-      location ??
-      (installation
-        ? { computerId: installation.computerId, environmentId: installation.id, path: '' }
-        : undefined);
-    const usable = locationConnections(workspace.fleet, at, provider).filter(
+    // With balancing on, only the accounts Settings keeps there take part, wherever it keeps one.
+    const candidates = workflowCandidates(
+      locationConnections(workspace.fleet, workflowPlace(location), provider),
+      balancingLeftOut(),
       (c) => !exclude.includes(c.id) && canChooseConnection(c.id) && !needsSignIn(c.id),
     );
-    // With balancing on, the accounts Settings leaves out take part only when no other can.
-    const left = workspace.preferences.balanceAccounts
-      ? excludedConnections(workspace.preferences, workspace.fleet)
-      : new Set<string>();
-    const kept = usable.filter((c) => !left.has(c.id));
-    const candidates = kept.length ? kept : usable;
     const ready = candidates.filter((c) => connectionStatus(c.id)?.auth === 'ready');
     const pool = ready.length ? ready : candidates;
     if (!pool.length) return undefined;

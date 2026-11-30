@@ -26,6 +26,8 @@ describe('ready-made workflows', () => {
     });
     expect(nodeConfig(approve, 'confirm').approve).toBe('Post');
     expect(nodeConfig(post, 'message')).toMatchObject({ target: 'step', step: 'review' });
+    // Posted against the commit its draft covers, which the next look reads as `reviewed`.
+    expect(nodeConfig(post, 'message').text).toContain('the commit your draft covers as its commit_id');
     expect(definition.graph.edges.map((e) => [e.source, e.sourcePort, e.target])).toEqual([
       [watch.id, 'out', review.id],
       [review.id, 'out', needed.id],

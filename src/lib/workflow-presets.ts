@@ -66,7 +66,7 @@ Use the GitHub CLI (gh). Read what changed since your last pass in this chat: ne
 
 Draft what to post, but post nothing yet: comments on lines, replies to the threads that ask you something, and a summary with your verdict (approve, comment or request changes). Show the draft in full. When nothing needs a response from me, reply with exactly: Nothing to post.`;
 
-const POST_PROMPT = `Approved. Post what you drafted now with gh, as one review with its line comments and verdict, and the replies in their threads. Then reply with what you posted.`;
+const POST_PROMPT = `Approved. Post what you drafted now with gh, as one review with its line comments and verdict, and the replies in their threads. Give the review the commit your draft covers as its commit_id, even when the pull request moved on since, so its comments land on the lines you meant and the next pass starts from there. Then reply with what you posted.`;
 
 /** Review requests: a Watch trigger that finds pull requests waiting for your review. */
 function reviews(actor: Actor, now: string): WorkflowDefinition {

@@ -275,6 +275,11 @@ async function startAgent(driver: RunDriver, agent: RunAgent) {
         ...(agent.connectionId ? { connectionId: agent.connectionId } : {}),
       };
   const location = existing?.location ?? agent.location;
+  // An agent spawned while no account could take it takes one once one can.
+  if (!existing && !settings.connectionId) {
+    const chosen = host.leastUsed(agent.provider, location, agent.model);
+    if (chosen) settings.connectionId = chosen;
+  }
   const ready = host.readiness(settings, location);
   if (!ready.ready) return set({ wait: ready.reason, waitUntil: iso(driver.now + 30_000) });
   const until = exhaustedUntil(

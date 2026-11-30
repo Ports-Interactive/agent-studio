@@ -6,6 +6,7 @@ import {
   excludedConnections,
   levelPoints,
   poolUsage,
+  workflowCandidates,
   type BalanceCandidate,
   type PoolReading,
 } from './account-balance';
@@ -766,5 +767,27 @@ describe('where Settings narrows balancing', () => {
     expect([
       ...excludedConnections({ balanceExcluded: [id(1)], balanceExcludedConnections: [] }, fleet),
     ]).toEqual([]);
+  });
+
+  it('keeps workflows to the accounts it keeps, waiting rather than taking another', () => {
+    const here = fleet.connections.filter((c) => c.environmentId === id(wsl));
+    const claude = [here[0], here[1]];
+    const ids = (list: { id: string }[]) => list.map((c) => c.id);
+    // Off, or with nothing left out, every account there takes part.
+    expect(ids(workflowCandidates(claude, new Set()))).toEqual([id(103), id(104)]);
+    const left = new Set([id(103)]);
+    expect(ids(workflowCandidates(claude, left))).toEqual([id(104)]);
+    // The kept account cannot answer (signed out, used up and given way, its CLI missing): the
+    // step waits for it, and the one left out never takes its place.
+    expect(workflowCandidates(claude, left, (c) => c.id !== id(104))).toEqual([]);
+    // Where Settings keeps none of them, they all take part.
+    expect(ids(workflowCandidates(claude, new Set([id(103), id(104)])))).toEqual([
+      id(103),
+      id(104),
+    ]);
+    expect(
+      ids(workflowCandidates(claude, new Set([id(103), id(104)]), (c) => c.id === id(104))),
+    ).toEqual([id(104)]);
+    expect(workflowCandidates([], left)).toEqual([]);
   });
 });

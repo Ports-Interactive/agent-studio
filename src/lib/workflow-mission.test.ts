@@ -231,6 +231,27 @@ describe('dynamic workflows', () => {
     expect(t.sent[0].text).toContain('interrupted');
   });
 
+  it('gives an agent spawned while no account could take it one once one can', async () => {
+    const { t, driver, tick } = await mission();
+    await tick();
+    // No account it may take can answer: the page says why it waits.
+    const accounts = t.connections.splice(0);
+    t.notReady.set('', 'Work needs sign-in');
+    const spawned = JSON.parse(
+      await missionCall(driver, 'dynamic_spawn', { title: 'Sword', task: 'Model the sword.' }),
+    );
+    const agent = driver.run.agents.find((a) => a.conversationId === spawned.agent)!;
+    expect(agent).toMatchObject({ status: 'waiting', wait: 'Work needs sign-in' });
+    expect(agent.connectionId).toBeUndefined();
+    expect(t.started).toHaveLength(1);
+    t.connections.push(...accounts);
+    t.advance(31_000);
+    await tick();
+    expect(t.started).toHaveLength(2);
+    expect(t.started[1].settings.connectionId).toBe(accounts[0]);
+    expect(agent).toMatchObject({ status: 'running', connectionId: accounts[0] });
+  });
+
   it('starts a new session when another computer takes the workflow over', async () => {
     const pc = testHost();
     const first = await mission(pc);

@@ -5,6 +5,26 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.4.5 - 2026-12-01
+
+### Changed
+
+- Every chat a workflow starts stays with its workflow and never shows among your chats: Review
+  requests keeps each pull request's chat under it, and the Agent step's Show in your chats is gone
+- A run a chat starts, such as one that gives an agent another account's model, works in the
+  background like a sub-agent: its end raises no alert, chime or phone push and it counts on no
+  badge, while what it asks you still alerts
+
+### Fixed
+
+- The app's icon counts the same pending chats as the sidebar, so a finished workflow's chats no
+  longer stay on it
+- A Watch trigger whose command lists a single item reads it, and an event whose run could not be
+  saved starts again at the next look instead of being lost
+- Watch triggers keep what they saw across restarts, and a workflow's page says when they cannot
+- Workflows keep to the accounts Settings keeps for balancing, waiting for one of them rather than
+  taking another, and Review requests posts each review against the commit its draft covers
+
 ## 1.4.4 - 2026-11-28
 
 ### Added

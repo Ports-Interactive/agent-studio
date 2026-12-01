@@ -220,9 +220,9 @@ export const configSchemas = {
     chat: z.enum(['continue', 'new']).default('continue'),
     // A template naming what the chat is for, such as {{trigger.id}}: the step continues the
     // chat it had for the same value in any run of the workflow, and starts it the first time.
+    // Its chat belongs to the run, as every chat a workflow starts does (requested 2026-12-01);
+    // `yours`, which steps saved before then may hold, listed it with your chats.
     chatKey: z.string().default(''),
-    // Its chat is listed with yours and takes your messages, instead of belonging to the run.
-    yours: z.boolean().default(false),
     title: z.string().default(''),
     instructions: z.string().default(''),
   }),
@@ -559,7 +559,8 @@ export const runAgentSchema = z.object({
   location: locationSchema.optional(),
   // A chat of yours a dynamic workflow writes to, which stays yours: listed and answering you.
   // The chats a workflow starts belong to it alone, as do those runs before 2026-10-19 marked
-  // `listed` when an Agent step or an orchestrator asked to list them.
+  // `listed` when an Agent step or an orchestrator asked to list them, and those an Agent step
+  // kept yours until 2026-12-01, the only ones a static run marks (`runOwnsChat`).
   external: z.boolean().optional(),
   status: z.enum(agentStatuses),
   // What its chat asks you now, until you answer it.
@@ -802,6 +803,9 @@ export const summarySchema = z.object({
   // What started a run.
   trigger: z.string().optional(),
   pending: z.boolean().optional(),
+  // A run that works in the background (`backgroundRun`); stores older than 2026-12-01 leave it
+  // out.
+  background: z.boolean().optional(),
 });
 export type WorkflowSummary = z.infer<typeof summarySchema>;
 export type SummaryTrigger = WorkflowSummary['triggers'][number];
@@ -817,6 +821,32 @@ export function triggerOf(node: { config?: unknown }): TriggerKind {
 
 const active = (status?: string) => status === 'running' || status === 'paused';
 export const runActive = (status?: string) => active(status);
+
+/**
+ * Whether a run's agent's chat belongs to the run: every chat a workflow starts does (requested
+ * 2026-12-01), and only a chat of yours a dynamic workflow writes to stays yours. A static run's
+ * chats marked `external` are those an Agent step kept yours before then.
+ */
+export const runOwnsChat = (run: { mode?: unknown }, agent: { external?: unknown }) =>
+  agent.external !== true || run.mode !== 'dynamic';
+
+/**
+ * Whether a run works in the background for what started it, as a sub-agent works for its chat
+ * (requested 2026-12-01, after the static runs chats start to work on another account, as the
+ * cuboid-assets skill does for Fable, rang, pushed and kept their workflow counted as they ended):
+ * a static run a chat's tool call started, and any run another run started. The chat or run that
+ * started it hears what came of it, so it tells you only what it asks you, and is counted with the
+ * workflows in progress only while it waits for you. A dynamic workflow a chat started is its
+ * orchestrator's to report, and alerts as any.
+ */
+export function backgroundRun(run: {
+  mode?: unknown;
+  parent?: unknown;
+  createdBy?: unknown;
+}): boolean {
+  const by = (run.createdBy as { kind?: unknown } | undefined)?.kind;
+  return !!run.parent || by === 'workflow' || (run.mode !== 'dynamic' && by === 'agent');
+}
 
 /**
  * The summary of a document, read defensively: the store keeps bodies as written, and a summary
@@ -913,7 +943,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
   const listed: string[] = [];
   for (const agent of agents) {
     if (typeof agent?.conversationId !== 'string') continue;
-    (agent.external === true ? listed : conversations).push(agent.conversationId);
+    (runOwnsChat(body, agent) ? conversations : listed).push(agent.conversationId);
   }
   const driver = (body.driver ?? {}) as {
     preferred?: unknown;
@@ -952,6 +982,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
     ...(trigger ? { trigger } : {}),
     ...(body.pending === true ? { pending: true } : {}),
     ...(text(parent.runId) ? { parent: text(parent.runId) } : {}),
+    background: backgroundRun(body),
     alerts: list(body.alerts)
       .map((alert) => alertSchema.safeParse(alert).data)
       .filter((alert): alert is RunAlert => !!alert)

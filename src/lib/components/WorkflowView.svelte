@@ -50,6 +50,7 @@
     readDefinition,
     readRun,
     runActive,
+    runOwnsChat,
     triggerLabels,
     triggerOf,
     webhookSecret,
@@ -466,6 +467,8 @@
   });
   // ---- A run being followed --------------------------------------------------------------------
   const runDoc = $derived(open?.doc.kind === 'run' ? readRun(open.doc.body) : undefined);
+  // The chats that belong to the run, which deleting it may delete too.
+  const runChats = $derived(runDoc ? runDoc.agents.filter((a) => runOwnsChat(runDoc, a)) : []);
   // The workflow's runs, newest first: this workflow's, or the runs of the workflow whose run
   // this is, which the Runs picker moves between.
   const owner = $derived(kind === 'definition' ? id : back ? runDoc?.definition?.id : undefined);
@@ -1120,9 +1123,7 @@
         if (confirming === 'stop') void act(() => client.command(id, 'stop'));
         else if (confirming === 'delete')
           void act(async () => {
-            const chats = runDoc
-              ? runDoc.agents.filter((a) => !a.external).map((a) => a.conversationId)
-              : [];
+            const chats = runChats.map((a) => a.conversationId);
             await client.remove(id);
             if (alsoChats && chats.length) await deleteChats(chats);
             closed();
@@ -1141,10 +1142,8 @@
         {:else if confirming === 'delete'}Delete the run <strong>{title}</strong> and its history?
         {:else}Delete <strong>{title}</strong>? Its runs stay.{/if}
       </p>
-      {#if confirming === 'delete' && runDoc?.agents.some((a) => !a.external)}<label class="checkbox"
-          ><input type="checkbox" bind:checked={alsoChats} />Also delete its {runDoc.agents.filter(
-            (a) => !a.external,
-          ).length}
+      {#if confirming === 'delete' && runChats.length}<label class="checkbox"
+          ><input type="checkbox" bind:checked={alsoChats} />Also delete its {runChats.length}
           chats</label
         >{/if}
       {#if confirming === 'deleteDefinition' && draft?.assistant}<label class="checkbox"

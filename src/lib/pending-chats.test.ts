@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { applyAppBadge, pendingChatCount } from './notifications';
 import type { Conversation, Message } from './domain';
+import { listedPendingCount } from './comparisons';
 
 function chat(status?: Message['status'], archived = false) {
   return {
@@ -67,4 +68,27 @@ it('sets exact web counts, clears zero, and tolerates unsupported browser APIs',
   expect(target.setAppBadge).toHaveBeenCalledExactlyOnceWith(12);
   expect(target.clearAppBadge).toHaveBeenCalledTimes(1);
   await expect(applyAppBadge({}, 3)).resolves.toBeUndefined();
+});
+it('counts what the chat lists show: never a workflow chat, and a comparison once', () => {
+  // Requested 2026-12-01, after the app's icon counted every chat a workflow had started.
+  const listed = (id: string, status?: Message['status']) => ({ id, ...chat(status) });
+  const chats = [
+    listed('mine', 'complete'),
+    listed('art', 'complete'),
+    listed('first', 'complete'),
+    listed('second', 'complete'),
+  ];
+  const comparison = {
+    id: '66666666-6666-4666-8666-666666666666',
+    createdAt: '2026-12-01T12:00:00.000Z',
+    isolation: 'standalone' as const,
+    runs: [{ conversationId: 'first' }, { conversationId: 'second' }],
+    at: '2026-12-01T12:00:00.000Z',
+  };
+  expect(listedPendingCount(chats, [], new Set())).toBe(4);
+  expect(listedPendingCount(chats, [comparison], new Set(['art']))).toBe(2);
+  // A comparison waits while a run of it works.
+  chats[3].messages[0].status = 'running';
+  expect(listedPendingCount(chats, [comparison], new Set(['art']))).toBe(1);
+  expect(listedPendingCount(chats, undefined, new Set(['art', 'mine']))).toBe(1);
 });

@@ -35,11 +35,13 @@ import {
   type StoreAccess,
 } from './workflow-tools';
 import {
+  backgroundRun,
   mayContinue,
   nodeConfig,
   readDefinition,
   readRun,
   runActive,
+  runOwnsChat,
   triggerLabels,
   triggerOf,
   type Actor,
@@ -137,6 +139,15 @@ type RunWait = {
 /** How long a waited run may be missing before the wait says so. */
 const MISSING_MS = 60_000;
 
+/**
+ * The chats a summary says belong to its workflow or run. A store older than 2026-12-01 lists
+ * apart the chats an Agent step of a static run kept yours, which belong to their run now too.
+ */
+const ownedChats = (summary: WorkflowSummary) =>
+  summary.kind === 'run' && summary.mode !== 'dynamic' && summary.listed.length
+    ? [...summary.conversations, ...summary.listed]
+    : summary.conversations;
+
 /** How long a lease lasts, and how often its driver renews it. */
 const LEASE_MS = 60_000;
 const RENEW_MS = 15_000;
@@ -201,11 +212,14 @@ export class WorkflowClient {
     this.firstPass = new Promise((resolve) => (this.settleFirst = resolve));
   }
 
-  /** Chats the chat lists leave out: workflows' assistants and every chat a run started. */
+  /**
+   * Chats the chat lists and their counts leave out: workflows' assistants and every chat a run
+   * started, so those lists hold only the chats you started (requested 2026-12-01).
+   */
   get chats(): Set<string> {
     const chats = new Set(this.ownChats);
     for (const summary of this.summaries.values())
-      for (const id of summary.conversations) chats.add(id);
+      for (const id of ownedChats(summary)) chats.add(id);
     return chats;
   }
   /**
@@ -215,8 +229,19 @@ export class WorkflowClient {
   get isolated(): Set<string> {
     const chats = new Set(this.ownChats);
     for (const summary of this.summaries.values())
-      if (summary.kind === 'run') for (const id of summary.conversations) chats.add(id);
+      if (summary.kind === 'run') for (const id of ownedChats(summary)) chats.add(id);
     return chats;
+  }
+  /**
+   * Whether a run works in the background for the chat or run that started it (`backgroundRun`).
+   * A store older than 2026-12-01 leaves that out of its summaries: a run this page drives or
+   * follows answers from its own copy, and any other by whether another run started it.
+   */
+  background(summary: WorkflowSummary): boolean {
+    if (summary.kind !== 'run') return false;
+    if (summary.background !== undefined) return summary.background;
+    const run = this.knownRun(summary.id);
+    return run ? backgroundRun(run) : !!summary.parent;
   }
   /** Keeps a chat a run is starting out of the chat lists before its run is written. */
   own(conversationId: string) {
@@ -240,13 +265,14 @@ export class WorkflowClient {
     const yours = (mode?: string, parent?: unknown, chat?: string) =>
       mode === 'dynamic' && !parent && chat === conversationId;
     for (const summary of this.summaries.values())
-      if (summary.kind === 'run' && summary.conversations.includes(conversationId))
+      if (summary.kind === 'run' && ownedChats(summary).includes(conversationId))
         return !yours(summary.mode, summary.parent, summary.chat);
     if (!this.ownChats.includes(conversationId)) return false;
     // A chat a run driven here started a moment ago, before the store lists it.
     for (const { driver } of this.drivers.values()) {
       const run = driver.run;
-      if (!run.agents.some((a) => a.conversationId === conversationId && !a.external)) continue;
+      if (!run.agents.some((a) => a.conversationId === conversationId && runOwnsChat(run, a)))
+        continue;
       const session = run.sessions.filter((s) => !s.endedAt).at(-1) ?? run.sessions.at(-1);
       return !yours(run.mode, run.parent, session?.conversationId);
     }
@@ -730,7 +756,7 @@ export class WorkflowClient {
     const own = new Set(this.ownChats);
     let added = false;
     for (const agent of driver.run.agents)
-      if (!agent.external && !own.has(agent.conversationId)) {
+      if (runOwnsChat(driver.run, agent) && !own.has(agent.conversationId)) {
         own.add(agent.conversationId);
         added = true;
       }

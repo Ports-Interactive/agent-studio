@@ -3,8 +3,9 @@ import { mockDesktop } from './desktop-helper';
 
 // Workflows that follow things up over many runs (docs/WORKFLOWS.md): the Review requests
 // template's Watch trigger looks at a command's list of pull requests, starts a run for each that
-// is new or changed, reviews each in a chat of yours kept for it across runs, and skips a change
-// while that pull request's run still waits; and a Command step's output reaches the next step.
+// is new or changed, reviews each in a chat of its own kept for it across runs, which stays with
+// the workflow, and skips a change while that pull request's run still waits; and a Command
+// step's output reaches the next step.
 
 type Request = {
   runId: string;
@@ -99,7 +100,7 @@ async function savedWorkflow(
   return workflowId;
 }
 
-test('Review requests reviews each pull request in a chat of yours and follows it up', async ({
+test('Review requests reviews each pull request in a chat of its own and follows it up', async ({
   page,
 }) => {
   await page.clock.install();
@@ -126,7 +127,7 @@ test('Review requests reviews each pull request in a chat of yours and follows i
   await expect(graph.locator('.workflow-card').first()).toContainText('Every 5 minutes');
 
   // Its trigger looks at once and starts a run for each pull request already waiting, whose
-  // review chat is one of yours.
+  // review chat stays with the workflow, out of your chats (requested 2026-12-01).
   await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(2);
   const commands = await page.evaluate(() => (window as any).workflowCommands);
   expect(commands[0]).toMatchObject({ op: 'command', shell: 'bash', folder: '' });
@@ -137,13 +138,20 @@ test('Review requests reviews each pull request in a chat of yours and follows i
   expect(lastText(first)).toContain('o/app #1 by ana: Fix login');
   expect(first.conversationId).not.toBe(second.conversationId);
   await agentMode(page).click();
-  const listed = page.locator('#conversation-panel-active .conversation-item:not(.workflow-run-item)');
-  await expect(listed.filter({ hasText: '#1 Fix login' })).toHaveCount(1);
-  await expect(listed.filter({ hasText: '#2 Add cache' })).toHaveCount(1);
+  const active = page.locator('#conversation-panel-active');
+  await expect(active.locator('.workflow-run-item')).toHaveCount(2);
+  await expect(active.locator('.conversation-item:not(.workflow-run-item)')).toHaveCount(0);
 
-  // The first has something to post and waits for approval; the second has nothing.
+  // The first has something to post and waits for approval; the second has nothing. Neither
+  // chat counts as pending, on the sidebar or the app's icon.
   await reply(page, first.runId, 'Draft: a comment on line 3.');
   await reply(page, second.runId, 'Nothing to post.');
+  await expect(active.locator('.workflow-run-item')).toHaveCount(1);
+  await expect(active.locator('.conversation-item:not(.workflow-run-item)')).toHaveCount(0);
+  await expect(page.getByRole('status', { name: '0 pending chats', exact: true })).toHaveCount(1);
+  await expect
+    .poll(() => page.evaluate(() => Number(localStorage.getItem('test-badge-count'))))
+    .toBe(0);
   await workflowMode(page).click();
   await page.locator('.workflow-item').filter({ hasText: 'Review requests' }).click();
   await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();

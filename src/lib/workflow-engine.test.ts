@@ -766,3 +766,114 @@ describe('static workflow runs', () => {
     expect(driver.run.status).toBe('completed');
   });
 });
+
+describe('runs that work in the background', () => {
+  // Requested 2026-12-01, after the runs chats start to work on another account, as the
+  // cuboid-assets skill does for Fable, rang and pushed as they ended.
+  const steps = workflow(
+    [
+      ['start', 'start'],
+      ['art', 'agent', { prompt: 'Make the quarters.' }],
+      ['tell', 'notify', { title: 'Quarters', text: '{{art.output}}' }],
+      ['end', 'end', { output: '{{art.output}}' }],
+    ],
+    [
+      ['start', 'art'],
+      ['art', 'tell'],
+      ['tell', 'end'],
+    ],
+  );
+  const chat = '44444444-4444-4444-8444-444444444444';
+  async function run(actor: Parameters<typeof staticRun>[5], parent?: string) {
+    const t = testHost();
+    const body = staticRun(
+      crypto.randomUUID(),
+      steps,
+      1,
+      {},
+      { preferred: t.environmentId, elsewhere: true },
+      actor,
+      t.now(),
+    );
+    if (parent) body.parent = { runId: parent };
+    return { t, driver: await t.driver(body) };
+  }
+  /** Asks a question in the run's agent's chat, then answers it and ends the run. */
+  async function finish(t: ReturnType<typeof testHost>, driver: RunDriver) {
+    await driver.tick();
+    const reply = t.conversations.get(t.started[0].id)!.messages.at(-1)!;
+    reply.questions = [
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        status: 'pending',
+        questions: [
+          { id: 'q', header: '', question: 'Which wood?', options: [], multiSelect: false },
+        ],
+      },
+    ];
+    await driver.tick();
+    t.answer(t.started[0].id, 'Seven quarters made.');
+    await driver.tick();
+    expect(driver.run.status).toBe('completed');
+    return driver.run.alerts.map((a) => [a.kind, a.text]);
+  }
+  const summary = (driver: RunDriver) =>
+    summarize({
+      id: driver.id,
+      kind: 'run',
+      revision: 1,
+      updatedAt: 'now',
+      body: driver.run as never,
+    });
+
+  it('tells only what it asks when a chat started it: its Notify steps and its end alert no one', async () => {
+    const { t, driver } = await run({ kind: 'agent', conversationId: chat, title: 'Quarter logs' });
+    expect(await finish(t, driver)).toEqual([['question', 'art: Which wood?']]);
+    // Its Notify step still says what it would have, in its history.
+    const saved = await t.store.read([driver.id], { [driver.id]: 0 });
+    expect(saved.events[driver.id].map((e) => e.text)).toContain('Quarters: Seven quarters made.');
+    expect(summary(driver)).toMatchObject({ background: true, conversations: [t.started[0].id] });
+  });
+
+  it('tells only what it asks when another run started it', async () => {
+    const { t, driver } = await run(
+      { kind: 'workflow', runId: '55555555-5555-4555-8555-555555555555' },
+      '55555555-5555-4555-8555-555555555555',
+    );
+    expect(await finish(t, driver)).toEqual([['question', 'art: Which wood?']]);
+    expect(summary(driver).background).toBe(true);
+  });
+
+  it('alerts at its end when you or a trigger started it', async () => {
+    for (const actor of [
+      { kind: 'user' as const },
+      { kind: 'trigger' as const, nodeId: 'start', trigger: 'watch' },
+      { kind: 'schedule' as const, scheduleId: 's1' },
+    ]) {
+      const { t, driver } = await run(actor);
+      expect(await finish(t, driver)).toEqual([
+        ['question', 'art: Which wood?'],
+        ['notify', 'Quarters: Seven quarters made.'],
+        ['completed', 'Seven quarters made.'],
+      ]);
+      expect(summary(driver).background).toBe(false);
+    }
+  });
+
+  it('alerts at its end as a dynamic workflow a chat started, its orchestrator reporting', async () => {
+    const t = testHost();
+    const body = newMission({
+      title: 'Assets',
+      text: 'Make every asset.',
+      orchestrator: { provider: 'claude', connectionId: '', model: '', reasoning: '' },
+      driver: { preferred: t.environmentId, elsewhere: true },
+      actor: { kind: 'agent', conversationId: chat, title: 'Game' },
+      now: t.now(),
+    });
+    const driver = await t.driver(body);
+    driver.alert('completed', 'All assets made.');
+    expect(driver.run.alerts.map((a) => a.kind)).toEqual(['completed']);
+    expect(summary(driver).background).toBe(false);
+  });
+});

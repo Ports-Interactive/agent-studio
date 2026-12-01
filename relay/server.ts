@@ -12,8 +12,7 @@ import { sharedSchema, emptyShared, type Presence, type RelayJob } from '../src/
 import { readState, stateParts, writeState, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
-import { pendingChatCount } from '../src/lib/notifications.ts';
-import { listedChats, quietRun } from '../src/lib/comparisons.ts';
+import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
 import { steeringInputSchema } from '../src/lib/steering.ts';
@@ -377,12 +376,10 @@ export function createRelay({
       // A workflow's chats stay out of the count, as they stay out of the chat lists, and a
       // comparison counts once.
       pendingCount: () =>
-        pendingChatCount(
-          ((chats) =>
-            listedChats(
-              state.workspace.conversations.filter((c) => !chats.has(c.id)),
-              state.workspace.comparisons,
-            ))(workflows.workflowChats()),
+        listedPendingCount(
+          state.workspace.conversations,
+          state.workspace.comparisons,
+          workflows.workflowChats(),
           new Map(
             [...jobs.values()]
               .filter((job) => job.method === 'run')

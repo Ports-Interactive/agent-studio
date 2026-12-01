@@ -23,10 +23,10 @@ import {
   applyAppBadge,
   asksTheUser,
   closeNotifications,
-  pendingChatCount,
   readSince,
   staleAlerts,
 } from './notifications';
+import { listedPendingCount } from './comparisons';
 import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
@@ -547,6 +547,19 @@ export async function recordIpcFallback(fallback: IpcFallback): Promise<void> {
 }
 let badgeQueue = Promise.resolve();
 let lastBadgeCount: number | undefined;
+// The chats the chat lists leave out, a workflow's, which the app's icon leaves out of its count as
+// the sidebar does (docs/WORKFLOWS.md).
+let unlistedChats: () => ReadonlySet<string> = () => new Set();
+export function setUnlistedChats(chats: () => ReadonlySet<string>) {
+  unlistedChats = chats;
+}
+/** The pending count the app's icon shows: the sidebar's (`listedPendingCount`). */
+const iconCount = (workspace: Pick<Workspace, 'conversations' | 'comparisons'>) =>
+  listedPendingCount(workspace.conversations, workspace.comparisons, unlistedChats());
+/** Shows the sidebar's pending count on the app's icon as it changes, as between saves. */
+export function showPendingCount(count: number) {
+  updatePendingBadge(count);
+}
 function updatePendingBadge(count: number) {
   if (serverHost()) return;
   // Serialize writes so an older count cannot land after a newer checkpoint.
@@ -3753,7 +3766,7 @@ export async function saveWorkspace(
       unpublishedHere(),
     );
   }
-  updatePendingBadge(pendingChatCount(workspace.conversations));
+  updatePendingBadge(iconCount(workspace));
 }
 // Unsent drafts stay on this device: never in the workspace, exports, or relay sync.
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {

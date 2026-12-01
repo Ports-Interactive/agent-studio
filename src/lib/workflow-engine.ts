@@ -16,9 +16,11 @@ import {
   KEPT_ALERTS,
   WORKFLOW_ACCOUNT,
   answerText,
+  backgroundRun,
   keyedChatId,
   nodeConfig,
   readRun,
+  runOwnsChat,
   triggerOf,
   type Activation,
   type Actor,
@@ -61,8 +63,6 @@ export type ChatSpec = {
   settings: ChatSettings;
   text: string;
   mission?: { runId: string; role: 'orchestrator' };
-  /** Listed with your chats and taking your messages, instead of belonging to the run. */
-  yours?: boolean;
 };
 export type ScreenOutcome = { exitCode: number | null; stdout: string; stderr: string };
 /** A command a Command step or a Watch trigger runs, as a job on its computer. */
@@ -228,6 +228,10 @@ export class RunDriver {
     return this.recentEvents.map(({ at, kind, text }) => ({ at, kind, text }));
   }
   alert(kind: RunAlert['kind'], text: string) {
+    // A run working in the background for the chat or run that started it, as a sub-agent
+    // works, tells you only what it asks you (requested 2026-12-01): that chat or run hears its
+    // end, and its Notify steps stay in its history.
+    if (kind !== 'question' && backgroundRun(this.run)) return;
     this.run.alerts = [
       ...this.run.alerts,
       { id: crypto.randomUUID(), kind, title: this.run.title, text, at: iso(this.now) },
@@ -437,7 +441,7 @@ export class RunDriver {
         if (this.run.handled.includes(key)) continue;
         this.run.handled = [...this.run.handled, key];
         // A chat of yours alerts for itself.
-        if (!agent.external) this.alert('question', `${agent.title}: ${ask.text}`);
+        if (runOwnsChat(this.run, agent)) this.alert('question', `${agent.title}: ${ask.text}`);
         const step = agent.activationId
           ? this.run.activations.find((a) => a.id === agent.activationId)
           : undefined;
@@ -1152,8 +1156,6 @@ export class RunDriver {
         : undefined;
     const conversationId = activation.conversationId ?? keyed ?? previous?.conversationId;
     const existing = conversationId ? this.host.conversation(conversationId) : undefined;
-    // A chat kept yours is listed with your chats, as a chat of yours a run writes to is.
-    const yours: { external?: true } = config.yours && !screen ? { external: true } : {};
     let connectionId = existing?.settings.connectionId ?? config.connectionId;
     // An account the step names; following the workflow chat's, the one it finds where the step
     // runs; otherwise the least used, which gives way to another with room.
@@ -1213,7 +1215,7 @@ export class RunDriver {
     if (existing) {
       if (replying(existing))
         return this.wait(activation, 'chat', 'Waiting for its chat', this.now + 5_000);
-      // A chat an earlier run kept for this key joins this run too.
+      // A chat an earlier run kept for this key joins this run too, as its own.
       if (!this.run.agents.some((a) => a.conversationId === existing.id))
         this.trackAgent({
           conversationId: existing.id,
@@ -1227,7 +1229,6 @@ export class RunDriver {
           connectionId: existing.settings.connectionId,
           provider: existing.settings.provider,
           model: existing.settings.model,
-          ...yours,
         });
       const { replyId } = await this.host.sendToChat(existing.id, text);
       this.update(activation, { conversationId: existing.id, replyId, resume: undefined });
@@ -1246,7 +1247,6 @@ export class RunDriver {
       connectionId: settings.connectionId,
       provider: settings.provider,
       model: settings.model,
-      ...yours,
     });
     // The chat's id is saved before the chat exists, so a driver that stops in between reuses it.
     await this.flush();
@@ -1256,7 +1256,6 @@ export class RunDriver {
       location: location.path ? location : { ...location, path: '' },
       settings,
       text,
-      ...(yours.external ? { yours: true } : {}),
     });
     this.update(activation, { replyId });
   }

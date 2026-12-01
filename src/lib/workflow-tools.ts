@@ -394,7 +394,8 @@ export async function generalCall(
       );
       const id = crypto.randomUUID();
       await host.createRun(id, run);
-      return `Started run ${id} of "${definition.name}". ${waitHint}`;
+      // It works for this chat in the background, as a sub-agent would (`backgroundRun`).
+      return `Started run ${id} of "${definition.name}". It works for you in the background: the user hears only what it asks them, not its end, so tell them what came of it. ${waitHint}`;
     }
     case 'workflow_status': {
       const { id } = parsed.data as z.infer<typeof inputs.workflow_status>;

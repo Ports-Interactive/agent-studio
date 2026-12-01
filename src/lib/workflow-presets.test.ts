@@ -17,7 +17,9 @@ describe('ready-made workflows', () => {
       watch: { shell: 'bash', every: 5, unit: 'minutes', id: 'url', version: 'version', initial: true },
     });
     expect(nodeConfig(watch, 'start').watch.script).toBe(REVIEWS_SCRIPT);
-    expect(nodeConfig(review, 'agent')).toMatchObject({ chatKey: '{{trigger.id}}', yours: true });
+    expect(nodeConfig(review, 'agent')).toMatchObject({ chatKey: '{{trigger.id}}' });
+    // Its chats stay with the workflow, out of your chats.
+    expect(review.config).not.toHaveProperty('yours');
     expect(nodeConfig(review, 'agent').prompt).toContain('post nothing yet');
     expect(nodeConfig(needed, 'condition')).toMatchObject({
       left: '{{review.output}}',

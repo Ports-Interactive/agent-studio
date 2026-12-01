@@ -1043,7 +1043,6 @@
             onchange={(value) => set('chat', value)}
           />
         </div>{/if}
-      {@render toggle('Show in your chats', 'yours')}
       {@render toggle('Reply with JSON', 'json')}
       {#if config.json}{@render text('JSON Schema', 'schema', 4, '{"type": "object", …}', true)}{/if}
       {@render text('Chat instructions', 'instructions', 3)}

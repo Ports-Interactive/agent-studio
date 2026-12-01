@@ -12,8 +12,8 @@ import { testHost } from './workflow-test-host';
 
 /**
  * What workflows need to follow things up over many runs (docs/WORKFLOWS.md): a chat kept per
- * value of a key, chats kept with yours, Command steps, and what Watch triggers and webhooks hand
- * their runs.
+ * value of a key, which stays the workflow's, Command steps, and what Watch triggers and webhooks
+ * hand their runs.
  */
 
 /** A workflow from steps given as [key, type, config] and connections as [from, to, port]. */
@@ -141,8 +141,32 @@ describe('a chat kept per key', () => {
   });
 });
 
-describe('a chat kept yours', () => {
-  it('is listed with your chats, alerts for itself and stays when the run ends', async () => {
+describe('a chat a step kept yours', () => {
+  // Requested 2026-12-01: every chat a workflow starts stays under it, and your chats are only
+  // those you started. `yours`, which listed an Agent step's chat with yours, is gone.
+  const asked = (t: ReturnType<typeof testHost>, id: string) => {
+    const reply = t.conversations.get(id)!.messages.at(-1)!;
+    reply.questions = [
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        status: 'pending',
+        questions: [
+          { id: 'q', header: '', question: 'Which branch?', options: [], multiSelect: false },
+        ],
+      } as never,
+    ];
+  };
+  const summary = (driver: { id: string; run: unknown }) =>
+    summarize({
+      id: driver.id,
+      kind: 'run',
+      revision: 1,
+      updatedAt: 'now',
+      body: driver.run as Record<string, unknown>,
+    });
+
+  it('belongs to its run now, a step saved with it included, and the run alerts for it', async () => {
     const t = testHost();
     const definition = workflow(
       [
@@ -162,31 +186,54 @@ describe('a chat kept yours', () => {
     );
     const driver = await t.driver(run);
     await driver.tick();
-    expect(t.started[0].yours).toBe(true);
-    expect(driver.run.agents[0].external).toBe(true);
-    // Its chat is one the run writes to, not one of the run's own.
-    const summary = summarize({
-      id: driver.id,
-      kind: 'run',
-      revision: 1,
-      updatedAt: 'now',
-      body: driver.run as unknown as Record<string, unknown>,
-    });
-    expect(summary.conversations).toEqual([]);
-    expect(summary.listed).toEqual([t.started[0].id]);
-    // A question in it alerts as the chat, not again as the run.
-    const reply = t.conversations.get(t.started[0].id)!.messages.at(-1)!;
-    reply.questions = [
-      {
-        id: crypto.randomUUID(),
-        revision: 1,
-        status: 'pending',
-        questions: [{ id: 'q', header: '', question: 'Which branch?', options: [], multiSelect: false }],
-      } as never,
-    ];
+    expect(t.started[0]).not.toHaveProperty('yours');
+    expect(driver.run.agents[0].external).toBeUndefined();
+    expect(summary(driver)).toMatchObject({ conversations: [t.started[0].id], listed: [] });
+    // What it asks you, the run asks, under the workflow.
+    asked(t, t.started[0].id);
     await driver.tick();
     expect(driver.run.agents[0].asking).toBe('Which branch?');
-    expect(driver.run.alerts.filter((a) => a.kind === 'question')).toEqual([]);
+    expect(driver.run.alerts.filter((a) => a.kind === 'question').map((a) => a.text)).toEqual([
+      'review: Which branch?',
+    ]);
+  });
+
+  it('belongs to its run also as a run before then recorded it, and joins later runs as theirs', async () => {
+    const t = testHost();
+    const definition = workflow(
+      [
+        ['start', 'start', { trigger: 'watch', watch: { script: 'gh pr list' } }],
+        ['review', 'agent', { prompt: 'Review {{trigger.json.url}}.', chatKey: '{{trigger.id}}' }],
+      ],
+      [['start', 'review']],
+    );
+    const first = await t.driver(watched(t, definition, { url: 'pr/1' }));
+    await first.tick();
+    // As a run of an earlier release recorded it.
+    first.run.agents[0].external = true;
+    expect(summary(first)).toMatchObject({ conversations: [t.started[0].id], listed: [] });
+    asked(t, t.started[0].id);
+    await first.tick();
+    expect(first.run.alerts.filter((a) => a.kind === 'question')).toHaveLength(1);
+    t.answer(t.started[0].id, 'Reviewed.');
+    await first.tick();
+    const second = await t.driver(watched(t, definition, { url: 'pr/1' }, 'v1'));
+    await second.tick();
+    expect(t.sent.map((s) => s.conversationId)).toEqual([t.started[0].id]);
+    expect(second.run.agents[0].external).toBeUndefined();
+    // A chat of yours a dynamic workflow writes to stays yours.
+    expect(
+      summarize({
+        id: crypto.randomUUID(),
+        kind: 'run',
+        revision: 1,
+        updatedAt: 'now',
+        body: {
+          mode: 'dynamic',
+          agents: [{ conversationId: t.started[0].id, external: true }],
+        },
+      }),
+    ).toMatchObject({ conversations: [], listed: [t.started[0].id] });
   });
 });
 

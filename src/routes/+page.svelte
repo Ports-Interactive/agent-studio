@@ -15,12 +15,7 @@
   } from '$lib/rewind';
   import { trackMobileViewport } from '$lib/mobileViewport';
   import { trackDrawerSwipe } from '$lib/drawerSwipe';
-  import {
-    asksTheUser,
-    notificationConversation,
-    requestsAttention,
-    pendingChatCount,
-  } from '$lib/notifications';
+  import { asksTheUser, notificationConversation, requestsAttention } from '$lib/notifications';
   import { createFinishedChatTracker, type FinishedChats } from '$lib/finished-chats';
   import { createChangeMarks } from '$lib/change-marks';
   import { createChatSnapshots } from '$lib/chat-snapshots';
@@ -254,6 +249,8 @@
     workflowCommandOutcome,
     setQuietChats,
     setShownTogether,
+    setUnlistedChats,
+    showPendingCount,
     createComparisonWorktrees,
     removeComparisonWorktrees,
     workflowHookUrl as webhookUrl,
@@ -356,6 +353,7 @@
     laterRuns,
     leadChat,
     listedChats,
+    listedPendingCount,
     quietRun,
     waitingRuns,
     withComparison,
@@ -2090,13 +2088,14 @@
   });
   const snoozeOf = (c: Conversation) => snoozeState(snoozesByChat.get(c.id), c, lastStart);
   const heldChat = (id: string) => workspace.conversations.find((c) => c.id === id);
+  // The app's icon counts the same (`setUnlistedChats`), also as the workflows that leave chats
+  // out load or change between saves.
   const pendingChats = $derived(
-    pendingChatCount(
-      listedChats(workspace.conversations, workspace.comparisons).filter(
-        (c) => !workflows.chats.has(c.id),
-      ),
-    ),
+    listedPendingCount(workspace.conversations, workspace.comparisons, workflows.chats),
   );
+  $effect(() => {
+    if (loaded) showPendingCount(pendingChats);
+  });
   // Chats whose reply finished while the reader was elsewhere keep a dot in the sidebar until
   // they are opened. Reading state belongs to this window: never saved, exported or synced.
   let finishedChats = $state<FinishedChats>({});
@@ -2623,19 +2622,26 @@
 
   // ---- Workflows (docs/WORKFLOWS.md) -----------------------------------------------------------
   const activeWorkflow = $derived(active ? workflows.runOf(active.id) : undefined);
-  // Workflows that run now lead the Active list: each run you or a trigger started, without the
-  // runs another run started, which that run shows.
-  const listedRuns = $derived.by(() => {
-    const search = query.trim().toLowerCase();
-    return [...workflows.summaries.values()]
+  // Workflows that run now lead the Active list and are counted on the Workflow tab: each run you
+  // or a trigger started, without the runs another run started, which that run shows, and those a
+  // chat started to work in the background, as its sub-agents, unless they wait for you
+  // (requested 2026-12-01).
+  const runsInProgress = $derived(
+    [...workflows.summaries.values()]
       .filter(
         (s) =>
           s.kind === 'run' &&
           runActive(s.status) &&
           !s.parent &&
-          (!search || s.title.toLowerCase().includes(search)),
+          (s.questions > 0 || !workflows.background(s)),
       )
-      .sort((a, b) => (b.createdAt ?? b.updatedAt).localeCompare(a.createdAt ?? a.updatedAt));
+      .sort((a, b) => (b.createdAt ?? b.updatedAt).localeCompare(a.createdAt ?? a.updatedAt)),
+  );
+  const listedRuns = $derived.by(() => {
+    const search = query.trim().toLowerCase();
+    return search
+      ? runsInProgress.filter((s) => s.title.toLowerCase().includes(search))
+      : runsInProgress;
   });
   /** Whether a run is on screen: its page, its chat, or the panel beside a chat. */
   function runShown(id: string) {
@@ -2686,11 +2692,7 @@
   });
   // A workflow chat keeps the workflows' own remembered agent.
   const workflowChat = $derived(!!currentScratch?.workflow || !!chatWorkflow);
-  const workflowsInProgress = $derived(
-    [...workflows.summaries.values()].filter(
-      (s) => s.kind === 'run' && (s.status === 'running' || s.status === 'paused'),
-    ).length,
-  );
+  const workflowsInProgress = $derived(runsInProgress.length);
   const workflowsWaiting = $derived(
     [...workflows.summaries.values()].some((s) => s.kind === 'run' && s.questions > 0),
   );
@@ -3082,8 +3084,8 @@
       return sendWorkflowMessage(spec.id, spec.text);
     const now = new Date().toISOString();
     const location = spec.location ? insideDistribution(workspace.fleet, spec.location) : undefined;
-    // A chat kept yours is listed with your chats from the start.
-    if (!spec.yours) workflows.own(spec.id);
+    // It stays out of the chat lists from the start, before its run is written.
+    workflows.own(spec.id);
     workspace.conversations.unshift({
       id: spec.id,
       settings: { ...spec.settings },
@@ -3441,6 +3443,8 @@
       },
       () => workflows.isolated,
     );
+    // The app's icon leaves a workflow's chats out of its count, as the chat lists do.
+    setUnlistedChats(() => workflows.chats);
     // A comparison on screen shows every run: none needs an alert of its own.
     setShownTogether((id) => {
       const comparison = comparisonsByChat.get(id);

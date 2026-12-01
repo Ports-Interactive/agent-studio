@@ -592,6 +592,105 @@ test('a reply waits for a workflow run it started and goes on with what the run 
   await reply(page, reply2.runId, 'The quarters are in.');
 });
 
+test('a run a chat starts works in the background: it alerts only for what it asks and counts nowhere', async ({
+  page,
+}) => {
+  // Requested 2026-12-01, after the runs chats start to work on another account, as the
+  // cuboid-assets skill does for Fable, rang, pushed and stayed on the app's icon as they ended.
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { workflowId } = await savedWorkflow(
+    page,
+    'Quarter logs',
+    (start) => [
+      start,
+      { key: 'art', type: 'agent', title: 'Art', config: { prompt: 'Make the quarters.' } },
+      { key: 'done', type: 'end', config: { output: 'made' } },
+    ],
+    (start) => [
+      { source: start, target: 'art' },
+      { source: 'art', target: 'done' },
+    ],
+  );
+  // A chat of yours runs it for its art, as a sub-agent.
+  await agentMode(page).click();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await send(page, 'Make the quarter logs, their art on Fable.');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const mine = (await requests(page))[1];
+  const started = await call(page, mine, 'workflow_run', { id: workflowId });
+  expect(started.text).toContain('the user hears only what it asks them');
+  const runId = started.text.match(/Started run ([0-9a-f-]{36})/)![1];
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const art = (await requests(page))[2];
+  const wait = await emitCall(page, mine, 'workflow_status', { id: runId, wait: true });
+  // It runs, shown with its workflow, yet counts nowhere: the Workflow tab has no count, and the
+  // Active list holds neither the run nor its chat.
+  const item = (await workflowList(page))
+    .locator('.workflow-item')
+    .filter({ hasText: 'Quarter logs' });
+  await expect(item.locator('.conversation-running')).toBeVisible();
+  await expect(workflowMode(page).locator('.nav-count')).toHaveCount(0);
+  await agentMode(page).click();
+  const active = page.locator('#conversation-panel-active');
+  await expect(active.locator('.conversation-item')).toHaveCount(1);
+  await expect(active.locator('.conversation-item')).toContainText('Make the quarter logs');
+  // What its agent asks reaches you: the run alerts and waits in the Active list for you.
+  await page.evaluate((runId) => {
+    const w = window as any;
+    w.testQuestion = {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        {
+          id: 'wood',
+          header: 'Wood',
+          question: 'Which wood?',
+          multiSelect: false,
+          options: [{ label: 'Oak', description: '' }],
+        },
+      ],
+    };
+    w.capabilityRuns[runId].emit({ kind: 'question', question: w.testQuestion });
+  }, art.runId);
+  const notices = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('test-notices') ?? '[]') as any[]);
+  const alerted = async () =>
+    (await notices()).filter((n) => n.workflowId === runId).map((n) => n.kind);
+  await expect.poll(alerted, { timeout: 20_000 }).toEqual(['attention']);
+  await expect(
+    active.locator('.workflow-run-item').filter({ hasText: 'Quarter logs' }),
+  ).toBeVisible({ timeout: 20_000 });
+  // Its end alerts no one: the chat that started it hears it.
+  await reply(page, art.runId, 'Made all seven quarters.');
+  await expect.poll(() => answerOf(page, wait), { timeout: 20_000 }).toBeTruthy();
+  expect(JSON.parse((await answerOf(page, wait))!.text).status).toBe('completed');
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0, { timeout: 20_000 });
+  // Its workflow's row reads it ended once the page took in its end, and with it any alert.
+  await workflowList(page);
+  await expect(item.locator('.conversation-running')).toHaveCount(0, { timeout: 20_000 });
+  expect(await alerted()).toEqual(['attention']);
+  // Your chat ends: the app's icon counts it alone, as the sidebar does, never the run's chat.
+  await agentMode(page).click();
+  await reply(page, mine.runId, 'The quarters are in.');
+  await expect(page.getByRole('status', { name: '1 pending chats', exact: true })).toHaveCount(1);
+  await expect
+    .poll(() => page.evaluate(() => Number(localStorage.getItem('test-badge-count'))))
+    .toBe(1);
+  await expect(active.locator('.conversation-item')).toHaveCount(1);
+  // The run's chat stays with its workflow, to read from its run.
+  await workflowList(page);
+  await item.click();
+  const graph = page.locator('.workflow-main');
+  await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();
+  await page.getByRole('option').filter({ hasText: 'Completed' }).click();
+  await graph.getByRole('button', { name: 'Open the chat of Art' }).click();
+  await expect(page.locator('.page-title')).toHaveText('Quarter logs · Art');
+  await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
+});
+
 test('the graph has right-click menus, and step settings colour the values they name @webkit', async ({
   page,
 }) => {

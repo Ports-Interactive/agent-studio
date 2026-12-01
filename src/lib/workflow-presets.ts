@@ -98,10 +98,10 @@ function reviews(actor: Actor, now: string): WorkflowDefinition {
     // A pull request's next change waits for its run before it, which may wait for you.
     overlap: 'skip',
   });
+  // Each pull request's chat stays with the workflow, as every chat a workflow starts does.
   const review = step('agent', 'review', 'Review', {
     prompt: REVIEW_PROMPT,
     chatKey: '{{trigger.id}}',
-    yours: true,
     title: '#{{trigger.json.number}} {{trigger.json.title}}',
   });
   const needed = step('condition', 'needed', 'Anything to post?', {

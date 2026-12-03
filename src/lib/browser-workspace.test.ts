@@ -65,15 +65,17 @@ it('moves caches that earlier releases kept in localStorage into the store, keep
   storage.setItem(`${key}:sync`, checkpoint(workspace));
   storage.setItem(`${key}:backup`, 'backup');
   storage.setItem(`${key}:drafts`, 'drafts');
+  storage.setItem(`${key}:usage`, 'usage');
   storage.setItem('agent-studio.installation', 'installation');
   await adoptBrowserStorage(store, storage);
   expect([...data.keys()].sort()).toEqual([key, `${key}:backup`, `${key}:sync`]);
   expect(data.get(`${key}:backup`)).toBe('backup');
-  expect([storage.getItem(`${key}:drafts`), storage.getItem('agent-studio.installation')]).toEqual([
-    'drafts',
-    'installation',
-  ]);
-  expect(storage.length).toBe(2);
+  expect(
+    [`${key}:drafts`, `${key}:usage`, 'agent-studio.installation'].map((item) =>
+      storage.getItem(item),
+    ),
+  ).toEqual(['drafts', 'usage', 'installation']);
+  expect(storage.length).toBe(3);
   expect((await readBrowserWorkspace(store, scope))?.workspace.fleet.computers[0].name).toBe(
     'Saved computer',
   );
@@ -131,6 +133,7 @@ it('clears previous private caches, backups and drafts without clearing browser 
     for (const suffix of ['', ':sync', ':backup'])
       data.set(`${browserScopeKey(current)}${suffix}`, '{}');
     storage.setItem(`${browserScopeKey(current)}:drafts`, '{}');
+    storage.setItem(`${browserScopeKey(current)}:usage`, '{}');
   }
   // A copy an earlier release saved in localStorage leaves with its workspace too.
   storage.setItem(browserScopeKey(scope), '{}');
@@ -140,8 +143,10 @@ it('clears previous private caches, backups and drafts without clearing browser 
     ['', ':sync', ':backup'].map((suffix) => `${browserScopeKey(other)}${suffix}`),
   );
   expect(storage.getItem(browserScopeKey(scope))).toBeNull();
-  expect(storage.getItem(`${browserScopeKey(scope)}:drafts`)).toBeNull();
-  expect(storage.getItem(`${browserScopeKey(other)}:drafts`)).toBe('{}');
+  for (const suffix of [':drafts', ':usage']) {
+    expect(storage.getItem(`${browserScopeKey(scope)}${suffix}`)).toBeNull();
+    expect(storage.getItem(`${browserScopeKey(other)}${suffix}`)).toBe('{}');
+  }
   await clearBrowserWorkspace(store, storage, other);
   expect(data.size).toBe(0);
   expect(storage.length).toBe(1);

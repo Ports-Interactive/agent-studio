@@ -10,6 +10,7 @@
   import type { ModelInfo } from '$lib/models';
   import { contextPace, quotaPace, recommendation, recommendationTitle } from '$lib/pace';
   import {
+    checkedLabel,
     compactTokens,
     creditReading,
     contextFor,
@@ -26,6 +27,7 @@
     model,
     snapshot,
     loading,
+    renewing = false,
     error,
     preview = false,
     accountName = 'this Codex account',
@@ -41,6 +43,11 @@
     model: ModelInfo;
     snapshot?: UsageSnapshot;
     loading: boolean;
+    /**
+     * A newer reading of the account is under way or can be had, so its last one, however old,
+     * shows as it was read until that arrives.
+     */
+    renewing?: boolean;
     error: string;
     preview?: boolean;
     accountName?: string;
@@ -62,7 +69,8 @@
   const limits = $derived(
     visibleLimits(snapshot, settings, loading).map((window) => ({
       ...window,
-      pace: quotaPace(window, snapshot, now, !!error),
+      pace: quotaPace(window, snapshot, now, !!error, renewing),
+      old: !!error || isStale(snapshot, window, now, renewing),
     })),
   );
   const contextHealth = $derived(contextPace(conversation, settings, context));
@@ -81,9 +89,7 @@
         : state === 'unknown'
           ? 'unknown'
           : 'up';
-  const stale = $derived(
-    !!snapshot && (!!error || limits.some((w) => isStale(snapshot, w, now))),
-  );
+  const stale = $derived(!!snapshot && (!!error || limits.some((w) => w.old)));
   const contextValue = $derived(
     context.reported == null
       ? 'Not measured yet'
@@ -113,7 +119,7 @@
     aria-valuenow={window.usedPercent == null ? undefined : clampPercent(window.usedPercent)}
     aria-valuetext={window.usedPercent == null
       ? 'Checking usage'
-      : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${isStale(snapshot, window, now) || error ? ', last reported' : ''}`}
+      : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${window.old ? ', last reported' : ''}`}
   >
     {#if window.usedPercent != null}<i
         class={`quota-fill tone-${window.pace.tone}`}
@@ -173,7 +179,7 @@
         onclick={() => (expanded = !expanded)}
         title={window.usedPercent == null
           ? undefined
-          : `${isStale(snapshot, window, now) || error ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${window.pace.label}. ${window.pace.advice}`}
+          : `${window.old ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${window.pace.label}. ${window.pace.advice}`}
         aria-expanded={expanded}
         aria-controls="usage-details"
         aria-label={`Show ${window.label} usage details. ${window.pace.label}`}
@@ -204,11 +210,7 @@
         <div>
           <strong>{providers[settings.provider].name} usage</strong>
         </div>
-        <span
-          >{snapshot
-            ? `Checked ${new Date(snapshot.checkedAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-            : 'No account reading yet'}</span
-        >
+        <span>{snapshot ? checkedLabel(snapshot.checkedAt, now) : 'No account reading yet'}</span>
         <button
           class="icon-button"
           aria-label="Close usage details"
@@ -287,9 +289,7 @@
             data-testid={`limit-${window.label.toLowerCase().replaceAll(' ', '-')}`}
           >
             <div class="usage-card-heading">
-              <span>{window.label}</span
-              >{#if isStale(snapshot, window, now) || (error && snapshot)}<small
-                  >Last reported</small
+              <span>{window.label}</span>{#if snapshot && window.old}<small>Last reported</small
                 >{/if}
             </div>
             <strong

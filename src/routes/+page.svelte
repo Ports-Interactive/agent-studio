@@ -389,6 +389,7 @@
     type PoolReading,
   } from '$lib/account-balance';
   import { expectedLimits, rememberShownLimits } from '$lib/shown-limits';
+  import { loadUsageReadings, saveUsageReadings } from '$lib/usage-cache';
   import AccountMark from '$lib/components/AccountMark.svelte';
   import ChatUses from '$lib/components/ChatUses.svelte';
   import { chatUses } from '$lib/chat-uses';
@@ -521,6 +522,9 @@
   // When each connection's sign-in was last checked, so opening the Agent picker often stays cheap.
   const connectionCheckedAt = new Map<string, number>();
   let presence = $state<Presence[]>([]);
+  // Whether the relay reported the computers since this window loaded or paired: until then, an
+  // account of another computer may still turn out readable, so its last reading stands.
+  let presenceHeard = $state(false);
   let paired = $state(false);
   let workspaceSession = $state(0);
   let syncStatus = $state('');
@@ -675,6 +679,19 @@
   let usageSnapshots = $state<Record<string, UsageSnapshot>>({});
   let usageLoading = $state<Record<string, boolean>>({});
   let usageErrors = $state<Record<string, string>>({});
+  // The accounts' readings are kept on this device a moment after they change, so the next start
+  // shows them while it reads the accounts again (src/lib/usage-cache.ts).
+  let usageSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  const knownConnections = () => new Set(workspace.fleet.connections.map((c) => c.id));
+  function keepUsageSoon() {
+    if (usageSaveTimer) return;
+    const scope = workspaceStorageScope();
+    usageSaveTimer = setTimeout(() => {
+      usageSaveTimer = undefined;
+      if (scope === workspaceStorageScope())
+        saveUsageReadings(scope, $state.snapshot(usageSnapshots), knownConnections());
+    }, 1000);
+  }
   let prompt = $state('');
   let templatesOpen = $state(false);
   $effect(() => {
@@ -1571,22 +1588,29 @@
       });
   });
   // An account's latest usage reading, whether a reading of it is under way or due, and whether
-  // it can be read now (`ready`), without which its last reading is only what it was. An account
-  // on this computer whose check has not answered yet (`awaiting`) is read once it does, so its
-  // first reading is due too. Until one arrives, its bars wait in the places its last reading
-  // here filled (`expected`).
+  // it can be read now (`ready`), without which its last reading is only what it was (`failed`).
+  // An account this window is still finding out about (`awaiting`), on this computer until its
+  // check answers or on another until the relay first reports it, is read once it can be, so its
+  // last reading stands meanwhile, and its first one is due. Until one arrives, its bars wait in
+  // the places its last reading here filled (`expected`). While a newer reading is under way or
+  // due (`pending`), as for a reading kept from an earlier start, what the accounts used together
+  // keeps what it showed.
   function usageReading(provider: ProviderId, connectionId: string) {
     const settings = { provider, model: '', connectionId };
     const key = usageKey(settings);
     const snapshot = snapshotFor(usageSnapshots, settings);
     const ready = canQueryConnection(connectionId, provider);
-    const awaiting = !ready && !snapshot && awaitingCheck(connectionId);
+    const awaiting = !ready && awaitingAccount(connectionId);
+    const loading = !!usageLoading[key] || ((ready || awaiting) && !snapshot && !usageErrors[key]);
+    const failed = !!usageErrors[key] || (!ready && !awaiting);
     return {
+      connectionId,
       snapshot,
       ready,
       awaiting,
-      loading: !!usageLoading[key] || ((ready || awaiting) && !snapshot && !usageErrors[key]),
-      failed: !!usageErrors[key] || (!ready && !awaiting),
+      loading,
+      failed,
+      pending: !failed && (loading || awaiting || !!snapshot?.kept),
       expected: expectedLimits(provider, connectionId),
     };
   }
@@ -1598,6 +1622,34 @@
       desktop() &&
       executionHost(workspace.fleet, connection.environmentId) === installation?.id &&
       !connectionStatuses[connection.id]
+    );
+  }
+  // An account this window does not know yet whether it can read: one on this computer whose first
+  // check has not answered, or one of another computer while the relay has not reported the
+  // computers since this window loaded or paired, and is not failing.
+  function awaitingAccount(connectionId: string | undefined) {
+    if (awaitingCheck(connectionId)) return true;
+    const connection = workspace.fleet.connections.find((c) => c.id === connectionId);
+    return (
+      !!connection &&
+      !(
+        desktop() && executionHost(workspace.fleet, connection.environmentId) === installation?.id
+      ) &&
+      !presenceHeard &&
+      (paired || relayRestorePending) &&
+      !syncError &&
+      online
+    );
+  }
+  // Whether an account's last reading stands as current, however old, until a newer one arrives:
+  // one is under way or can be had, and the last one did not fail.
+  function usageRenewing(settings: Pick<ChatSettings, 'provider' | 'model' | 'connectionId'>) {
+    const key = usageKey(settings);
+    return (
+      !usageErrors[key] &&
+      (!!usageLoading[key] ||
+        canQueryConnection(settings.connectionId, settings.provider) ||
+        awaitingAccount(settings.connectionId))
     );
   }
   // The kinds of limit an account's bars showed after a reading of all its limits, which they
@@ -1620,9 +1672,12 @@
   function listedUsage(id: string) {
     const option = agentOptions.find((option) => option.id === id);
     if (!option?.connectionId || option.attention) return undefined;
-    const { ready, awaiting, ...reading } = usageReading(option.provider, option.connectionId);
-    return reading.snapshot || ready || awaiting
-      ? { provider: option.provider, ...reading }
+    const { snapshot, ready, awaiting, loading, failed, expected } = usageReading(
+      option.provider,
+      option.connectionId,
+    );
+    return snapshot || ready || awaiting
+      ? { provider: option.provider, snapshot, loading, failed, expected }
       : undefined;
   }
   // The kinds of limit those bars show, each in its own column, so every account's bars sit in
@@ -1929,6 +1984,9 @@
     // An account here is read as soon as its check answers.
     return awaitingCheck(connectionId);
   });
+  // Whether the selected account's last reading, which may be one this device kept from an
+  // earlier start, stands as current until the newer one arrives.
+  const selectedUsageRenewing = $derived(usageRenewing(selectedSettings));
   const accountUsageTargets = $derived.by(() =>
     workspace.fleet.connections.flatMap((connection) => {
       const account = workspace.fleet.accounts.find((a) => a.id === connection.accountId);
@@ -3690,6 +3748,8 @@
           (l) => locationConnections(workspace.fleet, l).length,
         );
         draftSettings = settingsFor(workspace.preferences);
+        // The readings this device kept, shown until the accounts are read again.
+        usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
         await loadSavedDrafts();
         loaded = true;
         // What chats deleted while this computer was away held here goes (src-tauri/src/leases.rs).
@@ -3737,11 +3797,16 @@
               connectionStatuses = {};
               cliInventories = {};
               presence = [];
+              presenceHeard = false;
               modelGeneration++;
               modelCache.clear();
               modelRequests.clear();
               models = structuredClone(fallbackModels);
-              usageSnapshots = {};
+              // The readings this workspace kept on this device, shown until its accounts are
+              // read again; none for a workspace this browser left.
+              clearTimeout(usageSaveTimer);
+              usageSaveTimer = undefined;
+              usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
               usageLoading = {};
               usageErrors = {};
               draftComputerId = '';
@@ -4020,6 +4085,7 @@
         // The open chat's work, when reading it failed before.
         void showWork();
         presence = peers;
+        presenceHeard = true;
         // An account signed in on another computer reads connected once that computer says so.
         if (pendingSignIns.size) noteSignIn();
         syncError = '';
@@ -4064,6 +4130,7 @@
     paired = false;
     relayRestorePending = false;
     presence = [];
+    presenceHeard = false;
     syncError = '';
     syncNotice = '';
     syncStatus = '';
@@ -5038,6 +5105,7 @@
       snapshot.live = snapshotFor(usageSnapshots, settings)?.live;
       usageSnapshots[key] = { ...snapshot, connectionId: settings.connectionId };
       usageErrors[key] = '';
+      keepUsageSoon();
       if (!settings.model && settings.connectionId)
         rememberLimitsShown(settings.provider, settings.connectionId);
     } catch (e) {
@@ -5086,6 +5154,7 @@
       });
       usageSnapshots[key] = mergeLiveUsage(undefined, update);
     }
+    keepUsageSoon();
     if (accountChanged) {
       const scope = workspaceStorageScope();
       const connection = workspace.fleet.connections.find((c) => c.id === update.connectionId);
@@ -9624,6 +9693,7 @@
               model={currentModel}
               snapshot={selectedUsage}
               loading={selectedUsageChecking}
+              renewing={selectedUsageRenewing}
               error={usageErrors[selectedUsageKey] ?? ''}
               preview={!desktop() && !paired}
               accountName={workspace.fleet.accounts.find(a => a.id === workspace.fleet.connections.find(c => c.id === selectedSettings.connectionId)?.accountId)?.name}
@@ -9731,6 +9801,8 @@
           running={localRunning}
           highlight={connectionsHighlight}
           {usedTogether}
+          usageRenewing={(provider, connectionId) =>
+            usageRenewing({ provider, model: '', connectionId })}
         />
       {/key}
       </div>

@@ -30,6 +30,11 @@ export type UsageSnapshot = {
    * not say which limits its account has. A read-only reading lists them all.
    */
   partial?: boolean;
+  /**
+   * Read in an earlier start of the app and kept on this device (`src/lib/usage-cache.ts`), so a
+   * newer reading is due. A reading made since replaces it, and live updates keep the mark.
+   */
+  kept?: boolean;
   live?: {
     accountChanged: string;
     authMode: string | null;
@@ -290,13 +295,33 @@ export const limitSlot = (window: LimitWindow): LimitSlot =>
     : window.model?.toLowerCase() === 'fable'
       ? 'fable-weekly'
       : 'weekly';
-export function isStale(snapshot: UsageSnapshot | undefined, window: LimitWindow, now: number) {
+/**
+ * Whether a reading of a limit is only what it was: its limit reset since it was read, or it is
+ * more than three minutes old. A reading whose account is being read again or can be
+ * (`renewing`) stands, however old, until the newer one arrives (requested 2026-12-03, when the
+ * readings this device kept from an earlier start showed gray while the app read them again).
+ */
+export function isStale(
+  snapshot: UsageSnapshot | undefined,
+  window: LimitWindow,
+  now: number,
+  renewing = false,
+) {
   if (!snapshot) return false;
   const reset = resetTime(window.resetsAt);
-  return (
-    now - (window.checkedAt ?? snapshot.checkedAt) * 1000 > 180_000 ||
-    (reset != null && now >= reset && (window.checkedAt ?? snapshot.checkedAt) * 1000 < reset)
-  );
+  const read = (window.checkedAt ?? snapshot.checkedAt) * 1000;
+  return (!renewing && now - read > 180_000) || (reset != null && now >= reset && read < reset);
+}
+/** When a reading was taken: its time today, else its weekday within the week, else its date. */
+export function checkedLabel(checkedAt: number, now: number) {
+  const date = new Date(checkedAt * 1000);
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === new Date(now).toDateString()) return `Checked ${time}`;
+  const day =
+    now - date.getTime() < 6 * 86_400_000
+      ? date.toLocaleDateString([], { weekday: 'long' })
+      : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `Checked ${day}, ${time}`;
 }
 // An account view has no selected chat model. Keep model-specific quotas explicitly labelled,
 // and like the chat's bars, only those the reading reports.

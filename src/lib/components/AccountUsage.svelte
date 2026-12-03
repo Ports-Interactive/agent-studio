@@ -5,6 +5,7 @@
   import { quotaPace, recommendation, recommendationTitle } from '$lib/pace';
   import {
     accountLimits,
+    checkedLabel,
     isStale,
     percentage,
     resetLabel,
@@ -21,6 +22,7 @@
     name,
     snapshot,
     loading,
+    renewing = false,
     error,
     unavailable = '',
   }: {
@@ -29,6 +31,11 @@
     name: string;
     snapshot?: UsageSnapshot;
     loading: boolean;
+    /**
+     * A newer reading of the account is under way or can be had, also while its check or its
+     * computer has not answered yet, so its last one, however old, shows as it was read.
+     */
+    renewing?: boolean;
     error: string;
     unavailable?: string;
   } = $props();
@@ -40,16 +47,18 @@
   // Only the limits a reading reports show. Until the account's first reading, which a connected
   // account is about to have, the limits it may have wait as Checking…, though not while one
   // that failed is tried again.
+  // An account that cannot be read now has only what it last reported.
+  const failed = $derived(!!error || (!!unavailable && !renewing));
   const limits = $derived(
     accountLimits(snapshot, provider, !error && (loading || (!snapshot && !unavailable))).map(
       (window) => ({
         ...window,
-        pace: quotaPace(window, snapshot, now, !!error || !!unavailable),
+        pace: quotaPace(window, snapshot, now, failed, renewing),
       }),
     ),
   );
   const stale = $derived(
-    !!snapshot && (!!error || !!unavailable || limits.some((w) => isStale(snapshot, w, now))),
+    !!snapshot && (failed || limits.some((w) => isStale(snapshot, w, now, renewing))),
   );
   const checked = $derived(snapshot ? new Date(snapshot.checkedAt * 1000) : null);
   const clamp = (value: number) => Math.max(0, Math.min(100, value));
@@ -63,10 +72,7 @@
           ? 'Updating…'
           : 'Checking usage…'}
       {:else if stale}Last reported
-      {:else if checked}Checked {checked.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })}
+      {:else if snapshot}{checkedLabel(snapshot.checkedAt, now)}
       {:else}No reading yet{/if}
     </span>
   </div>

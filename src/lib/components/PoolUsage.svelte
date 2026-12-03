@@ -1,24 +1,30 @@
 <script lang="ts">
   import type { ProviderId } from '$lib/domain';
   import { clock } from '$lib/clock';
-  import { poolUsage, type PoolLimit, type PoolReading } from '$lib/account-balance';
+  import { poolHold, type PoolLimit, type PoolReading } from '$lib/account-balance';
   import { percentage } from '$lib/usage';
   import PaceIndicator from './PaceIndicator.svelte';
 
   // What the accounts balanced on a computer used together, drawn as the bars below the composer
   // draw one account's: each limit they report, the average share used against the average of
-  // their even-use guides, with its pace.
+  // their even-use guides, with its pace. It changes once for each round of readings (`poolHold`),
+  // and with nothing to show it draws nothing, its label included.
   let {
     provider,
     readings,
     columns = false,
+    label,
   }: {
     provider: ProviderId;
     readings: PoolReading[];
     /** Lays the limits side by side, as Connections lays out each account's, while they fit. */
     columns?: boolean;
+    /** Names the bars in a region of their own beside them, as Connections shows them. */
+    label?: string;
   } = $props();
-  const limits = $derived(poolUsage(provider, readings, clock.now));
+  const id = $props.id();
+  const hold = poolHold();
+  const limits = $derived(hold(provider, readings, clock.now));
   const accounts = (limit: PoolLimit) =>
     limit.unread
       ? `${limit.counted} of ${limit.counted + limit.unread} accounts`
@@ -26,7 +32,16 @@
   const clamp = (value: number) => Math.max(0, Math.min(100, value));
 </script>
 
-{#if limits.length}
+{#if limits.length && label}
+  <section class="overall-usage" aria-labelledby={`${id}-label`}>
+    <span class="overall-label" id={`${id}-label`}>{label}</span>
+    {@render bars()}
+  </section>
+{:else if limits.length}
+  {@render bars()}
+{/if}
+
+{#snippet bars()}
   <div class="pool-usage" class:columns>
     <div class="pool-limits">
       {#each limits as limit (limit.id)}
@@ -83,9 +98,28 @@
       {/each}
     </div>
   </div>
-{/if}
+{/snippet}
 
 <style>
+  .overall-usage {
+    display: grid;
+    grid-template-columns: minmax(160px, 0.7fr) minmax(0, 2fr);
+    align-items: start;
+    gap: 24px;
+    padding: 14px 16px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .overall-label {
+    color: var(--text-secondary);
+    font-size: var(--text-base);
+    font-weight: 600;
+  }
+  @media (max-width: 1000px) {
+    .overall-usage {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+  }
   .pool-usage {
     justify-self: stretch;
     min-width: 0;

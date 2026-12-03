@@ -108,11 +108,17 @@ export function guidePace(
   };
 }
 
+/**
+ * A limit's pace at its reading. A reading that could not be refreshed has none, nor one more than
+ * three minutes old, unless a newer reading of its account is under way or can be had
+ * (`renewing`), until which it stands as it was read.
+ */
 export function quotaPace(
   window: LimitWindow,
   snapshot: UsageSnapshot | undefined,
   now: number,
   refreshFailed = false,
+  renewing = false,
 ): QuotaPace {
   const unknown = (detail: string): QuotaPace => ({
     state: 'unknown',
@@ -128,7 +134,7 @@ export function quotaPace(
   });
   if (!snapshot || window.usedPercent == null || !Number.isFinite(window.usedPercent))
     return unknown('A reported usage percentage is needed to compare pace.');
-  if (refreshFailed || isStale(snapshot, window, now))
+  if (refreshFailed || isStale(snapshot, window, now, renewing))
     return unknown('Waiting for a current usage reading to compare pace.');
   const reset = resetTime(window.resetsAt);
   const duration = (window.windowMinutes ?? 0) * 60_000;

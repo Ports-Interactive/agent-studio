@@ -3131,10 +3131,18 @@
           : needsSignIn(waiting.id)
             ? `${accountNameOf(waiting.id)} needs sign-in`
             : `Waiting for ${accountNameOf(waiting.id) || 'its account'}`,
+        account: true,
       };
     }
+    // An account that cannot answer until someone acts on it, which another may take over from.
+    if (!connection)
+      return { ready: false, reason: 'Its account is no longer connected', account: true };
     if (needsSignIn(settings.connectionId))
-      return { ready: false, reason: `${accountNameOf(settings.connectionId)} needs sign-in` };
+      return {
+        ready: false,
+        reason: `${accountNameOf(settings.connectionId)} needs sign-in`,
+        account: true,
+      };
     if (!readyToSend({ settings, location } as Conversation))
       return { ready: false, reason: `Waiting for ${accountNameOf(settings.connectionId) || 'its account'}` };
     return { ready: true };

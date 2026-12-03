@@ -74,8 +74,11 @@ Draft what to post, but post nothing yet: comments on lines, replies to the thre
 
 const POST_PROMPT = `Approved. Post what you drafted now with gh, as one review with its line comments and verdict, and the replies in their threads. Give the review the commit your draft covers as its commit_id, even when the pull request moved on since, so its comments land on the lines you meant and the next pass starts from there. Then reply with what you posted.`;
 
-/** Review requests: a Watch trigger that finds pull requests waiting for your review. */
-function reviews(actor: Actor, now: string): WorkflowDefinition {
+/**
+ * Review requests: a Watch trigger that finds pull requests waiting for your review, looking only
+ * from 08:00 to 20:00 on the clock of the computer that adds it (requested 2026-12-03).
+ */
+function reviews(actor: Actor, now: string, timezone: string): WorkflowDefinition {
   const taken: string[] = [];
   const step = (type: NodeType, key: string, title: string, config: Record<string, unknown>) => {
     const node: WorkflowNode = { ...newNode(type, { x: 0, y: 0 }, taken), key, title };
@@ -137,6 +140,8 @@ function reviews(actor: Actor, now: string): WorkflowDefinition {
     description:
       'Reviews the pull requests waiting for you on GitHub and follows them up as they change.',
     graph: { nodes, edges },
+    automatic: 'hours',
+    hours: { from: '08:00', to: '20:00', timezone },
     createdAt: now,
     updatedAt: now,
     createdBy: actor,
@@ -144,14 +149,15 @@ function reviews(actor: Actor, now: string): WorkflowDefinition {
   });
 }
 
-/** A ready-made workflow, as a new definition. */
+/** A ready-made workflow, as a new definition; its hours are on the clock of `timezone`. */
 export function presetDefinition(
   id: PresetId,
   actor: Actor,
   now = new Date().toISOString(),
+  timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
 ): WorkflowDefinition {
   switch (id) {
     case 'reviews':
-      return reviews(actor, now);
+      return reviews(actor, now, timezone);
   }
 }

@@ -8,7 +8,7 @@ import { createRelay } from '../../relay/server.ts';
 import { pushService } from '../../relay/push';
 import { recentAlerts } from '../../relay/workflows';
 import { emptyShared } from './sync';
-import { newDefinition, webhookSecret } from './workflow-model';
+import { newDefinition, webhookSecret, type WorkflowDefinition } from './workflow-model';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -175,6 +175,37 @@ describe('relay webhooks', () => {
     });
     const refused = await r.hook(`/v1/hooks/${id}/${definition.graph.nodes[0].id}/${secret}`, '{}');
     expect(refused.status).toBe(409);
+  });
+
+  it('refuse requests while its automatic runs are off or outside its hours', async () => {
+    const r = await relay();
+    const hour = new Date(r.advance(0)).getUTCHours();
+    const clock = (h: number) => `${String(h % 24).padStart(2, '0')}:00`;
+    const hook = async (automatic: Partial<WorkflowDefinition>) => {
+      const id = crypto.randomUUID();
+      const secret = webhookSecret();
+      const definition = { ...newDefinition('Deploy', { kind: 'user' }), ...automatic };
+      definition.graph.nodes[0].config = { trigger: 'webhook', webhook: { secret } };
+      definition.runsOn = r.desktop;
+      await r.call('PUT', `workflows/${id}`, {
+        kind: 'definition',
+        expected: null,
+        body: definition,
+      });
+      return r.hook(`/v1/hooks/${id}/${definition.graph.nodes[0].id}/${secret}`, '{}');
+    };
+    expect(await hook({ automatic: 'off' })).toMatchObject({
+      status: 409,
+      body: { error: 'Automatic runs off.' },
+    });
+    const later = { from: clock(hour + 1), to: clock(hour + 2), timezone: 'UTC' };
+    expect(await hook({ automatic: 'hours', hours: later })).toMatchObject({
+      status: 409,
+      body: { error: `Automatic runs ${later.from}–${later.to}.` },
+    });
+    const now = { from: clock(hour), to: clock(hour + 1), timezone: 'UTC' };
+    expect((await hook({ automatic: 'hours', hours: now })).status).toBe(202);
+    expect((await hook({ automatic: 'on' })).status).toBe(202);
   });
 });
 

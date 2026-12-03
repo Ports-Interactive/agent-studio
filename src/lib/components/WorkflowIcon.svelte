@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowLeftRight,
     Bell,
     BookOpen,
     Bot,
@@ -78,6 +79,7 @@
     'event:workflow': Workflow,
     'event:computer': Monitor,
     'event:usage': Gauge,
+    'event:account': ArrowLeftRight,
     'event:error': CircleAlert,
     'event:command': SlidersHorizontal,
     'event:driver': Laptop,

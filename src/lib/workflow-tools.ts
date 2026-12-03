@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { providerIds, type ProviderId } from './domain';
+import { jsonEqual } from './json-equal';
 import { staticRun, type WorkflowHost } from './workflow-engine';
 import { arrangeSteps } from './workflow-layout';
 import {
+  automaticModes,
+  clockTime,
   configSchemas,
   freshNodeId,
   graphIssues,
@@ -14,6 +17,7 @@ import {
   nodeSchema,
   readDefinition,
   readRun,
+  restartSchedules,
   triggerOf,
   webhookSecret,
   type Actor,
@@ -93,6 +97,11 @@ const inputs = {
       description: z.string().optional(),
       nodes: z.array(nodeInput),
       edges: z.array(edgeInput),
+      automatic: z.enum(automaticModes).optional(),
+      hours: z
+        .object({ from: clockTime, to: clockTime, timezone: z.string().min(1).optional() })
+        .strict()
+        .optional(),
     })
     .strict(),
   workflow_run: z
@@ -261,6 +270,8 @@ export async function generalCall(
               steps: s.steps,
               revision: s.revision,
               schedules: s.schedules,
+              automatic: s.automatic ?? 'on',
+              ...(s.hours ? { hours: s.hours } : {}),
             })),
           runs: summaries
             .filter((s) => s.kind === 'run')
@@ -291,6 +302,8 @@ export async function generalCall(
           revision: doc.revision,
           name: definition.name,
           description: definition.description,
+          automatic: definition.automatic ?? 'on',
+          ...(definition.hours ? { hours: definition.hours } : {}),
           nodes: definition.graph.nodes,
           edges: definition.graph.edges,
           issues: graphIssues(definition.graph),
@@ -332,14 +345,35 @@ export async function generalCall(
       }
       // A workflow its triggers start runs on a computer of its own: this one unless it has one.
       const triggered = graph.nodes.some((n) => n.type === 'start' && triggerOf(n) !== 'manual');
+      // When its triggers start runs by themselves: as it was, unless the call says. Hours are on
+      // the clock of the time zone they name, or this computer's.
+      const automatic = input.automatic ?? before?.automatic ?? 'on';
+      const zone = input.hours?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (input.hours)
+        try {
+          new Intl.DateTimeFormat('en-US', { timeZone: zone });
+        } catch {
+          throw new Error(`hours.timezone is not a time zone this computer knows: ${zone}.`);
+        }
+      const hours = input.hours
+        ? { from: input.hours.from, to: input.hours.to, timezone: zone || 'UTC' }
+        : (before?.hours ??
+          (automatic === 'hours'
+            ? { from: '08:00', to: '20:00', timezone: zone || 'UTC' }
+            : undefined));
+      // A change of when its triggers start runs never lets the slots it held back start late.
+      const restarted =
+        automatic !== (before?.automatic ?? 'on') || !jsonEqual(hours, before?.hours);
       const definition: WorkflowDefinition = {
         name: input.name,
         description: input.description ?? before?.description ?? '',
-        graph,
+        graph: restarted ? restartSchedules({ graph }, at).graph : graph,
         runsOn: before?.runsOn || (triggered ? host.self().environmentId : ''),
         elsewhere: before?.elsewhere ?? true,
         ...(before?.continueOn ? { continueOn: before.continueOn } : {}),
         ...(before?.assistant ? { assistant: before.assistant } : {}),
+        ...(automatic !== 'on' ? { automatic } : {}),
+        ...(hours ? { hours } : {}),
         createdAt: before?.createdAt ?? at,
         updatedAt: at,
         createdBy: before?.createdBy ?? actor,

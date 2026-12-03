@@ -141,6 +141,168 @@ describe('a chat kept per key', () => {
   });
 });
 
+describe('a kept chat of a step that names no account', () => {
+  // Requested 2026-12-03: a pull request's chat stayed on its account while that account needed
+  // sign-in or had used its limit up, though another could answer.
+  const reviews = workflow(
+    [
+      ['start', 'start', { trigger: 'watch', watch: { script: 'gh pr list' } }],
+      ['review', 'agent', { prompt: 'Review {{trigger.json.url}}.', chatKey: '{{trigger.id}}' }],
+      ['post', 'message', { target: 'step', step: 'review', text: 'Post it.', wait: true }],
+    ],
+    [
+      ['start', 'review'],
+      ['review', 'post'],
+    ],
+  );
+  const used = (t: ReturnType<typeof testHost>) => ({
+    provider: 'claude' as const,
+    checkedAt: t.now() / 1000,
+    windows: [
+      {
+        id: '5h',
+        label: '5-hour',
+        usedPercent: 100,
+        resetsAt: (t.now() + 3_600_000) / 1000,
+        windowMinutes: 300,
+        model: null,
+        bucket: 'claude',
+      },
+    ],
+    context: null,
+    detail: '',
+  });
+  /** The first pull request's chat, kept on the first account by a run that ended. */
+  async function kept(t: ReturnType<typeof testHost>) {
+    const first = await t.driver(watched(t, reviews, { url: 'pr/1' }));
+    await first.tick();
+    const id = t.started[0].id;
+    expect(t.conversations.get(id)!.settings.connectionId).toBe(t.connections[0]);
+    t.answer(id, 'Reviewed.');
+    await first.tick();
+    t.answer(id, 'Posted.');
+    await first.tick();
+    expect(first.run.status).toBe('completed');
+    t.sent.length = 0;
+    return id;
+  }
+
+  it('moves to another account when its own needs sign-in', async () => {
+    const t = testHost();
+    const id = await kept(t);
+    t.signedOut.add(t.connections[0]);
+    const second = await t.driver(watched(t, reviews, { url: 'pr/1' }, 'v2'));
+    await second.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Review pr/1.' }]);
+    expect(second.run.agents[0].connectionId).toBe(t.connections[1]);
+    expect(second.recent().map((e) => [e.kind, e.text])).toContainEqual([
+      'account',
+      'review continues on Home',
+    ]);
+  });
+
+  it('moves to another account with room when its own used a limit up', async () => {
+    const t = testHost();
+    const id = await kept(t);
+    t.usage.set(t.connections[0], used(t));
+    const second = await t.driver(watched(t, reviews, { url: 'pr/1' }, 'v2'));
+    await second.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Review pr/1.' }]);
+  });
+
+  it('keeps its account while no other can answer, and moves once one can', async () => {
+    const t = testHost();
+    const id = await kept(t);
+    t.signedOut.add(t.connections[0]);
+    t.usage.set(t.connections[1], used(t));
+    const second = await t.driver(watched(t, reviews, { url: 'pr/1' }, 'v2'));
+    await second.tick();
+    expect(t.switched).toEqual([]);
+    expect(second.run.activations.find((a) => a.nodeId === 'review')).toMatchObject({
+      status: 'waiting',
+      waitFor: 'ready',
+      wait: 'Its account needs sign-in',
+    });
+    t.usage.delete(t.connections[1]);
+    t.advance(30_001);
+    await second.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Review pr/1.' }]);
+  });
+
+  it('looks again while it waits for its own limit to reset', async () => {
+    const t = testHost();
+    const id = await kept(t);
+    t.usage.set(t.connections[0], used(t));
+    t.usage.set(t.connections[1], used(t));
+    const second = await t.driver(watched(t, reviews, { url: 'pr/1' }, 'v2'));
+    await second.tick();
+    const review = () => second.run.activations.find((a) => a.nodeId === 'review');
+    expect(review()).toMatchObject({ status: 'waiting', waitFor: 'usage' });
+    expect(Date.parse(review()!.waitUntil!)).toBe(t.now() + 5 * 60_000);
+    // The other account's limit reset before its own.
+    t.usage.delete(t.connections[1]);
+    t.advance(5 * 60_000 + 1);
+    await second.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Review pr/1.' }]);
+  });
+
+  it('goes on at once on another account when a reply reaches a limit', async () => {
+    const t = testHost();
+    const first = await t.driver(watched(t, reviews, { url: 'pr/1' }));
+    await first.tick();
+    const id = t.started[0].id;
+    t.answer(id, '', 'error', { error: "You've hit your session limit" });
+    await first.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].conversationId).toBe(id);
+    expect(t.sent[0].text).toMatch(/^Your previous reply was interrupted[\s\S]*Review pr\/1\.$/);
+    expect(first.run.agents[0]).toMatchObject({
+      connectionId: t.connections[1],
+      status: 'running',
+    });
+  });
+
+  it('moves for a Message step to its chat too', async () => {
+    const t = testHost();
+    const first = await t.driver(watched(t, reviews, { url: 'pr/1' }));
+    await first.tick();
+    const id = t.started[0].id;
+    t.answer(id, 'Reviewed.');
+    t.signedOut.add(t.connections[0]);
+    await first.tick();
+    expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Post it.' }]);
+  });
+
+  it('keeps the account a step names', async () => {
+    const t = testHost();
+    const named = structuredClone(reviews);
+    named.graph.nodes[1].config.connectionId = t.connections[0];
+    const first = await t.driver(watched(t, named, { url: 'pr/1' }));
+    await first.tick();
+    const id = t.started[0].id;
+    t.answer(id, 'Reviewed.');
+    await first.tick();
+    t.answer(id, 'Posted.');
+    await first.tick();
+    t.sent.length = 0;
+    t.signedOut.add(t.connections[0]);
+    const second = await t.driver(watched(t, named, { url: 'pr/1' }, 'v2'));
+    await second.tick();
+    expect(t.switched).toEqual([]);
+    expect(t.sent).toEqual([]);
+    expect(second.run.activations.find((a) => a.nodeId === 'review')).toMatchObject({
+      status: 'waiting',
+      waitFor: 'ready',
+    });
+  });
+});
+
 describe('a chat a step kept yours', () => {
   // Requested 2026-12-01: every chat a workflow starts stays under it, and your chats are only
   // those you started. `yours`, which listed an Agent step's chat with yours, is gone.

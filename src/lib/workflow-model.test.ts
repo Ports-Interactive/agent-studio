@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   answerText,
+  automaticLabel,
   definitionSchema,
   deliveryRunId,
   derivedId,
@@ -14,6 +15,8 @@ import {
   nodeConfig,
   questionRequest,
   readRun,
+  restartSchedules,
+  startsByItself,
   summarize,
   triggerOf,
   webhookSecret,
@@ -135,6 +138,79 @@ describe('workflow model', () => {
         timezone: 'America/Sao_Paulo',
       },
     ]);
+  });
+
+  it('starts runs by itself always, never, or only within its hours', () => {
+    const at = (time: string) => Date.parse(`2026-12-03T${time}:00Z`);
+    // Always, as a workflow that says nothing.
+    expect(startsByItself({}, at('03:00'))).toBe(true);
+    expect(startsByItself({ automatic: 'on' }, at('03:00'))).toBe(true);
+    expect(startsByItself({ automatic: 'off' }, at('12:00'))).toBe(false);
+    // From its start to before its end, 08:00 to 20:00 on UTC's clock unless it says.
+    const day = { automatic: 'hours' as const };
+    expect(
+      [at('07:59'), at('08:00'), at('19:59'), at('20:00')].map((t) => startsByItself(day, t)),
+    ).toEqual([false, true, true, false]);
+    // On the clock of its time zone: 08:00 in São Paulo is 11:00 UTC.
+    const brazil = { ...day, hours: { from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' } };
+    expect(
+      [at('10:59'), at('11:00'), at('22:59'), at('23:00')].map((t) => startsByItself(brazil, t)),
+    ).toEqual([false, true, true, false]);
+    // An end before its start reaches past midnight, and one equal to it holds the whole day.
+    const night = { ...day, hours: { from: '22:00', to: '06:00', timezone: 'UTC' } };
+    expect(
+      [at('21:59'), at('23:00'), at('05:59'), at('06:00')].map((t) => startsByItself(night, t)),
+    ).toEqual([false, true, true, false]);
+    const whole = { ...day, hours: { from: '09:00', to: '09:00', timezone: 'UTC' } };
+    expect(startsByItself(whole, at('03:00'))).toBe(true);
+    // A time zone this computer does not know reads UTC's clock.
+    const unknown = { ...day, hours: { from: '08:00', to: '20:00', timezone: 'Nowhere/City' } };
+    expect([at('07:59'), at('08:00')].map((t) => startsByItself(unknown, t))).toEqual([
+      false,
+      true,
+    ]);
+    expect(automaticLabel({})).toBe('');
+    expect(automaticLabel({ automatic: 'off' })).toBe('Automatic runs off');
+    expect(automaticLabel(brazil)).toBe('Automatic runs 08:00–20:00');
+  });
+
+  it('keeps when a workflow runs by itself, and restarts its schedules when that changes', () => {
+    const definition = newDefinition('Daily', user, '2026-12-01T00:00:00.000Z');
+    definition.graph.nodes[0].config = {
+      trigger: 'schedule',
+      schedules: [{ id: 's1', every: 'days', at: '09:00', since: '2026-12-01T00:00:00.000Z' }],
+    };
+    const hours = { from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' };
+    const saved = definitionSchema.parse({ ...definition, automatic: 'hours', hours });
+    expect(saved).toMatchObject({ automatic: 'hours', hours });
+    expect(() =>
+      definitionSchema.parse({ ...definition, hours: { ...hours, from: '8:00' } }),
+    ).toThrow();
+    expect(() =>
+      definitionSchema.parse({ ...definition, hours: { ...hours, to: '24:00' } }),
+    ).toThrow();
+    // Slots it held back never start late: every schedule starts again from the change.
+    const restarted = restartSchedules(saved, '2026-12-03T12:00:00.000Z');
+    expect(nodeConfig(restarted.graph.nodes[0], 'start').schedules[0].since).toBe(
+      '2026-12-03T12:00:00.000Z',
+    );
+    expect(nodeConfig(saved.graph.nodes[0], 'start').schedules[0].since).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
+    const summary = (body: Record<string, unknown>) =>
+      summarize({
+        id: crypto.randomUUID(),
+        kind: 'definition',
+        revision: 1,
+        updatedAt: 'now',
+        body,
+      });
+    expect(summary(saved)).toMatchObject({ automatic: 'hours', hours });
+    expect(summary({ ...definition, automatic: 'off', hours })).toMatchObject({
+      automatic: 'off',
+    });
+    expect(summary({ ...definition, automatic: 'off', hours })).not.toHaveProperty('hours');
+    expect(summary({ ...definition, automatic: 'on' })).not.toHaveProperty('automatic');
   });
 
   it('lets a workflow have many triggers and lists what computers watch, without secrets', () => {

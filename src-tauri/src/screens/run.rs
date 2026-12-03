@@ -34,6 +34,14 @@ pub struct Script<'a> {
     pub timeout: Option<u64>,
 }
 
+/// What a job the reservations gate let start adds to its command (`jobs::Gate`): values its
+/// commands find in their environment on Windows, and what to call once its shell started, with
+/// its launch inside WSL when it runs there.
+pub struct Joined<'a> {
+    pub env: Vec<(String, String)>,
+    pub started: &'a (dyn Fn(&tokio::process::Child, Option<&crate::wsl::Launch>) + Send + Sync),
+}
+
 /// How a command ended.
 #[derive(Debug, Default)]
 pub struct Ended {
@@ -83,6 +91,7 @@ pub(super) fn available(site: &Site, shell: Shell) -> Result<(), String> {
 
 /// Runs one command with its checked values, sending its output to `chunks` as it arrives,
 /// until it ends, its time limit, when it has one, is up, or `stop` is cancelled.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn execute(
     root: &Path,
     namespace: &str,
@@ -91,6 +100,7 @@ pub(super) async fn execute(
     variables: Vec<(String, String)>,
     chunks: Chunks,
     stop: &CancellationToken,
+    joined: Option<&Joined<'_>>,
 ) -> Result<Ended, String> {
     available(site, script.shell)?;
     let limit = script.timeout.map(Duration::from_secs);
@@ -107,15 +117,27 @@ pub(super) async fn execute(
             started,
             chunks,
             stop,
+            joined,
         )
         .await;
         #[cfg(not(windows))]
         {
-            let _ = (namespace, distribution, chunks, stop, started, limit);
+            let _ = (
+                namespace,
+                distribution,
+                chunks,
+                stop,
+                started,
+                limit,
+                joined,
+            );
             return Err("A WSL screen runs its commands from its Windows computer.".into());
         }
     }
-    native(root, site, script, variables, limit, started, chunks, stop).await
+    native(
+        root, site, script, variables, limit, started, chunks, stop, joined,
+    )
+    .await
 }
 
 /// Starts bash in a login shell, as an agent runs its commands, then runs the script from its
@@ -275,6 +297,7 @@ async fn native(
     started: Instant,
     chunks: Chunks,
     stop: &CancellationToken,
+    joined: Option<&Joined<'_>>,
 ) -> Result<Ended, String> {
     let folder = PathBuf::from(&site.folder);
     let file = {
@@ -304,6 +327,9 @@ async fn native(
             command.env_remove(name);
         }
         command.envs(variables);
+        if let Some(joined) = joined {
+            command.envs(joined.env.iter().map(|(name, value)| (name, value)));
+        }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         #[cfg(unix)]
@@ -314,6 +340,9 @@ async fn native(
     });
     let ended = match started_child {
         Ok(mut child) => {
+            if let Some(joined) = joined {
+                (joined.started)(&child, None);
+            }
             let mut collected = collect(&mut child, limit, chunks, stop).await;
             if collected.timed_out || collected.stopped || !collected.drained {
                 // Whatever it left running goes with it.
@@ -494,6 +523,7 @@ mod distribution {
         started: Instant,
         chunks: Chunks,
         stop: &CancellationToken,
+        joined: Option<&Joined<'_>>,
     ) -> Result<Ended, String> {
         // wsl.exe reads its own options as written, so the name goes there bare.
         if distribution.is_empty()
@@ -506,6 +536,12 @@ mod distribution {
             ));
         }
         let job = format!("screen-{}", uuid::Uuid::new_v4());
+        let launch = crate::wsl::Launch {
+            distribution: distribution.into(),
+            namespace: namespace.into(),
+            job: job.clone(),
+            shared: false,
+        };
         let launcher = crate::wsl::embedded_script(&format!(
             "{}\n{}",
             include_str!("../wsl-env.sh"),
@@ -537,6 +573,9 @@ mod distribution {
         let mut child = command
             .spawn()
             .map_err(|_| format!("Could not start the command in {distribution}."))?;
+        if let Some(joined) = joined {
+            (joined.started)(&child, Some(&launch));
+        }
         let sent = match child.stdin.take() {
             Some(mut stdin) => {
                 let written = stdin
@@ -553,14 +592,7 @@ mod distribution {
         }
         let mut collected = collect(&mut child, limit, chunks, stop).await;
         if collected.timed_out || collected.stopped || !collected.drained {
-            crate::wsl::Launch {
-                distribution: distribution.into(),
-                namespace: namespace.into(),
-                job,
-                shared: false,
-            }
-            .cancel()
-            .await;
+            launch.cancel().await;
             crate::runner::kill_tree(&mut child).await;
         }
         collected.finish().await;
@@ -642,6 +674,7 @@ mod distribution {
                 Instant::now(),
                 sender,
                 &stop,
+                None,
             )
             .await
             .unwrap();
@@ -758,7 +791,7 @@ pub(super) mod tests {
             text,
             timeout,
         };
-        let ended = execute(root, "test", site, &script, variables, sender, &stop).await?;
+        let ended = execute(root, "test", site, &script, variables, sender, &stop, None).await?;
         let (mut out, mut err) = (vec![], vec![]);
         while let Some((stream, bytes)) = receiver.recv().await {
             match stream {
@@ -896,9 +929,18 @@ pub(super) mod tests {
             stopping.cancel();
         });
         let site = site(root.path());
-        let ended = execute(root.path(), "test", &site, &script, vec![], sender, &stop)
-            .await
-            .unwrap();
+        let ended = execute(
+            root.path(),
+            "test",
+            &site,
+            &script,
+            vec![],
+            sender,
+            &stop,
+            None,
+        )
+        .await
+        .unwrap();
         let mut out = vec![];
         while let Some((_, bytes)) = receiver.recv().await {
             out.extend(bytes);

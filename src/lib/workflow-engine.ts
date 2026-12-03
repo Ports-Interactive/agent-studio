@@ -87,6 +87,17 @@ export type CommandOutcome = {
   /** It was running when its computer's app ended without stopping it. */
   interrupted: boolean;
 };
+/**
+ * A command that waits at its computer's reservations gate before it starts (docs/RESERVATIONS.md):
+ * `computer` while a measurement holds it, `build` for a build slot, `room` for memory to run in.
+ */
+export type CommandWait = { waiting: string };
+/** What a Command step's card says while its job waits at the reservations gate. */
+export function commandWaitText(waiting: string): string {
+  if (waiting === 'build') return 'Waiting for a build slot';
+  if (waiting === 'room') return 'Waiting for room to run';
+  return 'Waiting for the computer';
+}
 export interface WorkflowHost {
   self(): { environmentId: string; computerId: string; server: boolean; name: string };
   now(): number;
@@ -101,8 +112,13 @@ export interface WorkflowHost {
   sendToChat(conversationId: string, text: string): Promise<{ replyId: string }>;
   steerChat(conversationId: string, text: string): Promise<void>;
   stopChat(conversationId: string): Promise<void>;
-  /** Ends a chat's parked CLI process; its next message resumes its session. */
-  releaseChat(conversationId: string): void;
+  /**
+   * Ends a chat's parked CLI process; its next message resumes its session. `closed`: its run is
+   * done with it, so what its work held on its computer goes too (its lease folder, the turns it
+   * held or waited for, its place on a merge train; docs/RESERVATIONS.md), which it keeps between
+   * its replies while the run goes on.
+   */
+  releaseChat(conversationId: string, closed?: boolean): void;
   /** Moves a chat's next replies to another account of its agent. */
   switchAccount(conversationId: string, connectionId: string): void;
   readiness(settings: ChatSettings, location?: ChatLocation): Readiness;
@@ -128,8 +144,15 @@ export interface WorkflowHost {
   commands: {
     /** Starts a command as a job on the computer of its environment, returning the job's id. */
     start(spec: CommandSpec): Promise<string>;
-    /** How a job ended, or undefined while it runs. Its output goes once it is read. */
-    poll(environmentId: string, owner: string, job: string): Promise<CommandOutcome | undefined>;
+    /**
+     * How a job ended, what it waits for at the reservations gate before it starts, or undefined
+     * while it runs. Its output goes once its end is read.
+     */
+    poll(
+      environmentId: string,
+      owner: string,
+      job: string,
+    ): Promise<CommandOutcome | CommandWait | undefined>;
     stop(environmentId: string, owner: string, job: string): Promise<void>;
   };
   /** Creates another run, for Run workflow steps and dynamic workflows. */
@@ -406,10 +429,23 @@ export class RunDriver {
       if (question.status === 'pending')
         Object.assign(question, { status: 'cancelled', revision: question.revision + 1 });
     for (const timer of run.timers) if (timer.status === 'pending') timer.status = 'cancelled';
+    this.closeChats();
     this.event(status, text);
     // A run you stopped needs no alert.
     if (status === 'failed') this.alert('failed', text);
     this.change();
+  }
+
+  /**
+   * Lets go of the chats of a run that ended: their processes, and what the work of the chats it
+   * started held on their computers, which they keep between their replies while the run goes on
+   * (docs/RESERVATIONS.md). An orchestrator's chat, and a chat of yours a dynamic workflow wrote
+   * to, stay yours and keep theirs.
+   */
+  closeChats() {
+    for (const agent of this.run.agents)
+      if (agent.role === 'orchestrator') this.host.releaseChat(agent.conversationId);
+      else if (runOwnsChat(this.run, agent)) this.host.releaseChat(agent.conversationId, true);
   }
 
   /** An item the orchestrator hears with its next turn. */
@@ -604,6 +640,7 @@ export class RunDriver {
     run.status = 'completed';
     run.endedAt = iso(this.now);
     run.detail = '';
+    this.closeChats();
     this.event('completed', 'Completed');
     this.alert('completed', firstLine(run.output) || 'Completed');
     this.change();
@@ -1335,10 +1372,13 @@ export class RunDriver {
     this.update(activation, { job: { environmentId, id: job }, resume: undefined });
   }
 
-  /** Follows a Command step's job until it ends. */
+  /**
+   * Follows a Command step's job until it ends, saying what it waits for while its computer's
+   * reservations gate holds it back (a measurement, a build slot, room to run).
+   */
   private async reconcileCommand(activation: Activation) {
     const job = activation.job!;
-    let outcome: CommandOutcome | undefined;
+    let outcome: CommandOutcome | CommandWait | undefined;
     try {
       outcome = await this.host.commands.poll(job.environmentId, this.id, job.id);
     } catch (error) {
@@ -1347,7 +1387,11 @@ export class RunDriver {
         this.update(activation, { status: 'queued', job: undefined, resume: true });
       return;
     }
-    if (!outcome) return;
+    if (!outcome || 'waiting' in outcome) {
+      const wait = outcome ? commandWaitText(outcome.waiting) : undefined;
+      if (wait !== activation.wait) this.update(activation, { wait });
+      return;
+    }
     // A command its computer's app ended under it runs again, as an interrupted reply does.
     if (outcome.interrupted)
       return this.update(activation, { status: 'queued', job: undefined, resume: true });
@@ -1632,17 +1676,21 @@ export class RunDriver {
     const running = run.activations.filter((a) => a.status === 'running' && !a.loop);
     const question = waiting.find((a) => a.waitFor === 'question');
     const asking = run.agents.some((a) => a.asking);
+    // Commands that wait at their computer's reservations gate run only once it lets them.
+    const gated = running.every((a) => a.job && a.wait) ? running[0] : undefined;
     const detail = question
       ? (question.wait ?? 'Waiting for your answer')
       : asking
         ? 'Waiting for your answer'
         : waiting.length && !running.length
           ? `${this.label(waiting[0])}: ${waiting[0].wait ?? 'waiting'}`
-          : running.length
-            ? running.length === 1
-              ? `${this.label(running[0])} running`
-              : `${running.length} steps running`
-            : '';
+          : gated
+            ? `${this.label(gated)}: ${gated.wait}`
+            : running.length
+              ? running.length === 1
+                ? `${this.label(running[0])} running`
+                : `${running.length} steps running`
+              : '';
     if (detail !== run.detail) {
       run.detail = detail;
       this.change();

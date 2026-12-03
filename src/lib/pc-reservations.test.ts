@@ -5,6 +5,7 @@ import {
   pcChatState,
   pcHold,
   pcName,
+  pcJob,
   pcSlotReason,
   pcOutcome,
   pcOwner,
@@ -610,6 +611,16 @@ describe('merge trains', () => {
   it('names a train where its id stands for a chat', () => {
     expect(pcName(train, titles)).toBe('Merge train of github.com/simpx-tech/bluevox');
     expect(pcName('ui', titles)).toBe('Inventory');
+  });
+
+  it('reads the workflow, run or screen a job at the gate belongs to from its id', () => {
+    const run = '11111111-1111-4111-8111-111111111111';
+    const job = '22222222-2222-4222-8222-222222222222';
+    expect(pcJob(`workflow:${run}:${job}`)).toEqual({ kind: 'workflow', owner: run });
+    expect(pcJob(`screen:build-board:${job}`)).toEqual({ kind: 'screen', owner: 'build-board' });
+    expect(pcJob(run)).toBeUndefined();
+    expect(pcJob(train)).toBeUndefined();
+    expect(pcJob('workflow:')).toBeUndefined();
   });
 
   it('gives a chat whose branch rides or waits its card, and a lander waiting behind the train its holder', () => {

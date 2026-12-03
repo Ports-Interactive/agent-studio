@@ -321,6 +321,11 @@ export const screenJobSchema = z.object({
   durationMs: z.number().nonnegative().optional(),
   error: z.string().optional(),
   bytes: z.number().nonnegative().optional(),
+  /**
+   * What a workflow's job waits for at the reservations gate before it starts, while it does:
+   * `computer` (a measurement holds it), `build` (a build slot) or `room` (memory for a run).
+   */
+  waiting: z.string().optional(),
 });
 export type ScreenJob = z.infer<typeof screenJobSchema>;
 /** A job's output from where a reader stopped, in the order its streams printed it. */

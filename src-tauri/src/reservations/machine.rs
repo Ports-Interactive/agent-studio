@@ -233,7 +233,8 @@ pub const IDLE_CORE: f64 = 0.25;
 /// How much of a core each chat's work kept busy between two readings, each with the chats' jobs
 /// then: what the chat's job ran, short-lived processes included (`Members::jobs`), less its CLI
 /// itself and the programs it left running outside the CLI's tree, which are not its work in
-/// progress. Only chats whose CLI both readings saw are listed.
+/// progress. A workflow's command is its own work, its shell included (`Members::commands`).
+/// Only chats whose CLI both readings saw are listed.
 pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> HashMap<String, f64> {
     let (before, then) = previous;
     let (after, now) = current;
@@ -269,8 +270,9 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
         }
         let mut ms = job.cpu_ms.saturating_sub(last.cpu_ms) as f64;
         let members: HashSet<u32> = job.pids.iter().copied().collect();
+        let cli = !now.commands.contains(root);
         for process in job.pids.iter().filter_map(|pid| index.get(pid)) {
-            if process.pid == *root || !under(process, *root, &index, &members) {
+            if (cli && process.pid == *root) || !under(process, *root, &index, &members) {
                 if let Some(used) = earlier.get(&(process.pid, process.began)) {
                     ms -= process.cpu_ms.saturating_sub(*used) as f64;
                 }
@@ -1016,6 +1018,8 @@ mod tests {
                 process(31, 30, "python.exe", 10, 0, 31),
                 // A CLI whose id a later process takes.
                 process(40, 10, "claude.exe", 0, 0, 40),
+                // A workflow's command, whose shell itself works.
+                process(60, 10, "pwsh.exe", 1_000, 0, 60),
             ],
         );
         let then = Members {
@@ -1027,13 +1031,16 @@ mod tests {
                 (30, "b"),
                 (31, "b"),
                 (40, "c"),
+                (60, "w"),
             ]),
-            roots: chat(&[(11, "a"), (30, "b"), (40, "c")]),
+            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (60, "w")]),
             jobs: HashMap::from([
                 (11, job(&[11, 12, 13, 20], 10_000)),
                 (30, job(&[30, 31], 410)),
                 (40, job(&[40], 0)),
+                (60, job(&[60], 1_000)),
             ]),
+            commands: HashSet::from([60]),
         };
         let after = reading(
             start + Duration::from_secs(2),
@@ -1048,6 +1055,7 @@ mod tests {
                 process(31, 30, "python.exe", 20, 0, 31),
                 process(40, 10, "claude.exe", 0, 0, 41),
                 process(50, 10, "claude.exe", 0, 0, 50),
+                process(60, 10, "pwsh.exe", 1_600, 0, 60),
             ],
         );
         let now = Members {
@@ -1060,8 +1068,9 @@ mod tests {
                 (31, "b"),
                 (40, "c"),
                 (50, "d"),
+                (60, "w"),
             ]),
-            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (50, "d")]),
+            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (50, "d"), (60, "w")]),
             jobs: HashMap::from([
                 // 200 ms of the CLI, 300 of the command, 1,000 of the editor, and 500 of short
                 // processes that began and ended between the readings.
@@ -1069,7 +1078,9 @@ mod tests {
                 (30, job(&[30, 31], 460)),
                 (40, job(&[40], 900)),
                 (50, job(&[50], 900)),
+                (60, job(&[60], 1_600)),
             ]),
+            commands: HashSet::from([60]),
         };
         let work = work((&before, &then), (&after, &now));
         // The command and the short processes, 800 ms over two seconds.
@@ -1078,8 +1089,10 @@ mod tests {
         // 10 ms of a sleeping command over two seconds: idle.
         assert!((work["b"] - 0.005).abs() < 1e-9, "{work:?}");
         assert!(work["b"] < IDLE_CORE);
+        // The shell of a workflow's command works itself: 600 ms over two seconds.
+        assert!((work["w"] - 0.3).abs() < 1e-9, "{work:?}");
         // A CLI a later process replaced, and one the last reading did not see.
-        assert_eq!(work.len(), 2, "{work:?}");
+        assert_eq!(work.len(), 3, "{work:?}");
     }
 
     /// A chat whose command waits is idle, and one whose command starts short processes one after

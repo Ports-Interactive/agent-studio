@@ -31,6 +31,7 @@
   import { templateParts } from '$lib/workflow-templates';
   import { chatEventLabels, type WorkflowPickers } from '$lib/workflow-view';
   import type { ProviderId, Reasoning } from '$lib/domain';
+  import type { WatchStatus } from '$lib/workflow-client.svelte';
   import { highestReasoning, rememberWorkflowAgent, workflowAgent } from '$lib/workflow-preferences';
   let {
     node,
@@ -48,9 +49,7 @@
     /** A webhook trigger's address, when the relay runs webhooks. */
     webhookUrl?: (nodeId: string, secret: string) => string | undefined;
     /** A Watch trigger's last look on this computer. */
-    watchStatus?: (nodeId: string) =>
-      | { looking: boolean; checkedAt?: string; items?: number; error?: string }
-      | undefined;
+    watchStatus?: (nodeId: string) => WatchStatus | undefined;
     change: (node: WorkflowNode) => void;
     remove: () => void;
     close: () => void;
@@ -872,7 +871,7 @@
         >
         {#if lastLook}<p class="inspector-note" class:watch-error={!!lastLook.error}>
             {lastLook.looking
-              ? 'Looking…'
+              ? (lastLook.waiting ?? 'Looking…')
               : lastLook.error
                 ? lastLook.error
                 : `Looked at ${lastLook.checkedAt ? new Date(lastLook.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''} · ${lastLook.items ?? 0} ${lastLook.items === 1 ? 'item' : 'items'}`}

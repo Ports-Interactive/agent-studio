@@ -5,6 +5,10 @@
 //! it ended. A job a page started to keep stays until a page forgets it or the screen is
 //! deleted; any other job goes once a page received its end. A job still running when the app
 //! quits is stopped, and one the app could not see end reads as interrupted.
+//!
+//! A job a workflow runs (a Command step's, a Watch trigger's look, a Screen action step's action)
+//! first waits at the reservations gate (`Gate`), as a chat's commands wait there: while it waits
+//! its record says for what (`waiting`), and a stop ends it before it ran.
 use super::run::{self, Script, Stream};
 use super::{Shell, Site};
 use serde::{Deserialize, Serialize};
@@ -70,6 +74,11 @@ pub struct Record {
     /// How much its log holds, which lists report and the file does not keep.
     #[serde(default, skip_deserializing)]
     pub bytes: u64,
+    /// What it waits for at the reservations gate before it starts (`Gate`): `computer` while
+    /// a measurement holds it, `build` for a build slot, `room` for memory to run in. Only
+    /// while it waits, and never kept in the file.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
 }
 
 /// What a page or a chat asks to run as a job, checked and placed.
@@ -86,6 +95,51 @@ pub struct Spec {
     pub timeout: Option<u64>,
     pub variables: Vec<(String, String)>,
     pub keep: bool,
+    /// A workflow's job asks the reservations gate before it starts.
+    pub gate: Option<Gate>,
+}
+
+/// The reservations gate a workflow's job waits at before it starts (docs/RESERVATIONS.md,
+/// requested 2026-12-03: "Are workflows aware of the reservations? It should"), as a chat's
+/// commands wait there: for a measurement holding the computer, a build slot or room for a run.
+/// Once it runs it counts among the work a measurement waits for, its processes in a job object of
+/// its own, and on Windows its commands find its grant as a chat's do.
+pub struct Gate {
+    pub broker: Arc<crate::reservations::Broker>,
+    /// What its id at the gate starts with (`reservations::WORKFLOW`, `SCREEN`), before its
+    /// owner and its own id.
+    pub prefix: &'static str,
+    /// App data, where its grant is written (`reservations::grant_file`).
+    pub data: PathBuf,
+}
+
+/// Waits at the gate until the job may run `script`; None when it was stopped meanwhile.
+async fn admitted(
+    gate: &Gate,
+    id: &str,
+    script: &str,
+    live: &Live,
+) -> Option<crate::reservations::Ticket> {
+    let ticket = gate.broker.ticket(id);
+    let waiting = |what: &'static str| *lock(&live.waiting) = Some(what);
+    loop {
+        match ticket.admit(script) {
+            Ok(()) => {
+                *lock(&live.waiting) = None;
+                return Some(ticket);
+            }
+            Err(what) => waiting(what),
+        }
+        let waited = ticket.wait(&live.stop, &waiting).await;
+        if live.stop.is_cancelled() {
+            *lock(&live.waiting) = None;
+            return None;
+        }
+        // Only an app that stopped following reservations says nothing changed.
+        if waited.is_err() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,6 +155,17 @@ struct Live {
     progress: watch::Sender<Progress>,
     /// Forgotten while it ran: its end leaves nothing behind.
     forgotten: AtomicBool,
+    /// What it waits for at the reservations gate, while it does (`Record::waiting`).
+    waiting: Shared<Option<&'static str>>,
+}
+impl Live {
+    /// `record` as it stands now: what it waits for at the gate, while it does.
+    fn current(&self, mut record: Record) -> Record {
+        if record.state == State::Running {
+            record.waiting = lock(&self.waiting).map(str::to_string);
+        }
+        record
+    }
 }
 
 type Registry = Arc<Shared<HashMap<String, Arc<Live>>>>;
@@ -403,6 +468,7 @@ impl Jobs {
             duration_ms: None,
             error: None,
             bytes: 0,
+            waiting: None,
         };
         {
             let (root, screen, record) = (root.to_path_buf(), screen.to_string(), record.clone());
@@ -421,6 +487,7 @@ impl Jobs {
             stop: CancellationToken::new(),
             progress,
             forgotten: AtomicBool::new(false),
+            waiting: Shared::new(None),
         });
         lock(&self.live).insert(record.id.clone(), live.clone());
         let (registry, root, namespace, screen) = (
@@ -443,16 +510,69 @@ impl Jobs {
                 text: &spec.script,
                 timeout: spec.timeout,
             };
-            let outcome = run::execute(
-                &root,
-                &namespace,
-                &spec.site,
-                &script,
-                spec.variables,
-                sender,
-                &live.stop,
-            )
-            .await;
+            // A workflow's job waits at the reservations gate first, and keeps its place there
+            // until it ends.
+            let id = spec
+                .gate
+                .as_ref()
+                .map(|gate| format!("{}{screen}:{}", gate.prefix, finished.id));
+            let ticket = match (&spec.gate, &id) {
+                (Some(gate), Some(id)) => Some(admitted(gate, id, &spec.script, &live).await),
+                _ => None,
+            };
+            let outcome = match (&ticket, &spec.gate, &id) {
+                // Stopped before it ran.
+                (Some(None), _, _) => {
+                    drop(sender);
+                    Ok(run::Ended {
+                        stopped: true,
+                        ..run::Ended::default()
+                    })
+                }
+                (Some(Some(_)), Some(gate), Some(id)) => {
+                    let started =
+                        |child: &tokio::process::Child, launch: Option<&crate::wsl::Launch>| {
+                            gate.broker.jobs.adopt_command(id, child, launch);
+                        };
+                    let joined = run::Joined {
+                        env: vec![
+                            (crate::reservations::CHAT_ENV.into(), id.clone()),
+                            (
+                                crate::reservations::GRANT_ENV.into(),
+                                crate::reservations::grant_file(&gate.data, id)
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            ),
+                        ],
+                        started: &started,
+                    };
+                    run::execute(
+                        &root,
+                        &namespace,
+                        &spec.site,
+                        &script,
+                        spec.variables,
+                        sender,
+                        &live.stop,
+                        Some(&joined),
+                    )
+                    .await
+                }
+                _ => {
+                    run::execute(
+                        &root,
+                        &namespace,
+                        &spec.site,
+                        &script,
+                        spec.variables,
+                        sender,
+                        &live.stop,
+                        None,
+                    )
+                    .await
+                }
+            };
+            drop(ticket);
             let _ = writer.await;
             match outcome {
                 Ok(ended) => {
@@ -484,10 +604,10 @@ impl Jobs {
     /// The screen's jobs, the newest first.
     pub async fn list(&self, root: &Path, screen: &str) -> Result<Vec<Record>, String> {
         super::checked_id(screen)?;
-        let live: Vec<String> = lock(&self.live)
+        let live: Vec<(String, Arc<Live>)> = lock(&self.live)
             .iter()
             .filter(|(_, live)| live.screen == screen)
-            .map(|(id, _)| id.clone())
+            .map(|(id, live)| (id.clone(), live.clone()))
             .collect();
         let (root, screen) = (root.to_path_buf(), screen.to_string());
         blocking(move || {
@@ -501,7 +621,12 @@ impl Jobs {
                     let id = name
                         .strip_suffix(".json")
                         .filter(|id| super::valid_id(id))?;
-                    read_record(&root, &screen, id, live.iter().any(|known| known == id)).ok()
+                    let running = live.iter().find(|(known, _)| known == id);
+                    let record = read_record(&root, &screen, id, running.is_some()).ok()?;
+                    Some(match running {
+                        Some((_, live)) => live.current(record),
+                        None => record,
+                    })
                 })
                 .collect();
             records.sort_by(|a, b| b.started_at.cmp(&a.started_at));
@@ -542,9 +667,13 @@ impl Jobs {
         }
         let written = live.as_ref().map(|live| *live.progress.borrow());
         let (root, screen, job) = (root.to_path_buf(), screen.to_string(), job.to_string());
+        let found = live.clone();
         blocking(move || {
             let running = written.is_some_and(|progress| !progress.ended);
             let mut record = read_record(&root, &screen, &job, written.is_some())?;
+            if let Some(live) = &found {
+                record = live.current(record);
+            }
             let path = log_file(&root, &screen, &job);
             let length = match written {
                 Some(progress) if !progress.ended => progress.bytes,
@@ -683,6 +812,7 @@ mod tests {
             timeout: None,
             variables: vec![],
             keep,
+            gate: None,
         }
     }
     fn shell() -> Shell {
@@ -799,6 +929,106 @@ mod tests {
         assert_eq!(jobs.list(&root, &screen).await.unwrap().len(), 1);
         jobs.forget(&root, &screen, &started.id).await.unwrap();
         assert!(jobs.list(&root, &screen).await.unwrap().is_empty());
+    }
+
+    /// Reads a job's output without taking it, until `done` says what it shows is what was
+    /// waited for.
+    async fn read_until(
+        jobs: &Jobs,
+        root: &Path,
+        owner: &str,
+        job: &str,
+        done: impl Fn(&Value) -> bool,
+    ) -> Value {
+        for _ in 0..500 {
+            let answer = jobs.output(root, owner, job, 0, false, true).await.unwrap();
+            if done(&answer) {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the job never showed what was waited for");
+    }
+
+    #[tokio::test]
+    async fn a_workflow_s_job_waits_at_the_reservations_gate_and_says_for_what() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("screens");
+        let owner = uuid::Uuid::new_v4().to_string();
+        let jobs = Jobs::default();
+        let site = run::tests::site(directory.path());
+        let broker = crate::reservations::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        broker
+            .set_settings(crate::reservations::Settings { lull_minutes: 0.0 })
+            .unwrap();
+        let gated = |script: &str| Spec {
+            gate: Some(Gate {
+                broker: broker.clone(),
+                prefix: crate::reservations::WORKFLOW,
+                data: directory.path().to_path_buf(),
+            }),
+            ..spec(&site, shell(), script, false)
+        };
+        let script = if cfg!(windows) {
+            "Start-Sleep -Milliseconds 50\nWrite-Output \"ran $env:AGENT_STUDIO_PC_CHAT\""
+        } else {
+            "sleep 0.05\necho \"ran $AGENT_STUDIO_PC_CHAT\""
+        };
+        // Another chat measures: its window opens at once and holds other work.
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        let started = jobs
+            .start(&root, "test", &owner, gated(script))
+            .await
+            .unwrap();
+        let waiting = read_until(&jobs, &root, &owner, &started.id, |answer| {
+            answer["job"]["waiting"].is_string()
+        })
+        .await;
+        assert_eq!(waiting["job"]["waiting"], "computer");
+        assert_eq!(waiting["job"]["state"], "running");
+        assert_eq!(waiting["chunks"], json!([]));
+        assert_eq!(
+            jobs.list(&root, &owner).await.unwrap()[0]
+                .waiting
+                .as_deref(),
+            Some("computer")
+        );
+        // Once the measurement ends it runs, as itself at the gate.
+        broker.release("bench");
+        let outcome = jobs.outcome(&root, &owner, &started.id).await.unwrap();
+        let id = format!("workflow:{owner}:{}", started.id);
+        assert!(
+            outcome["stdout"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("ran {id}")),
+            "{outcome}"
+        );
+        assert_eq!(outcome["stopped"], false);
+        // Its end leaves nothing for a measurement to wait for.
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        assert_eq!(broker.snapshot().reservations[0].phase, "open");
+        // One stopped while it waits never runs.
+        let second = jobs
+            .start(&root, "test", &owner, gated(script))
+            .await
+            .unwrap();
+        read_until(&jobs, &root, &owner, &second.id, |answer| {
+            answer["job"]["waiting"].is_string()
+        })
+        .await;
+        let stopped = jobs.stop(&root, &owner, &second.id).await.unwrap();
+        assert_eq!(stopped.state, State::Stopped);
+        assert_eq!(stopped.exit_code, None);
+        let outcome = jobs.outcome(&root, &owner, &second.id).await.unwrap();
+        assert_eq!(outcome["stdout"], "");
+        assert!(broker.snapshot().waiting.is_empty());
     }
 
     #[tokio::test]

@@ -1426,7 +1426,7 @@ export async function missionCall(
           .find((l) => l.trim())
           ?.trim() ?? summary,
       );
-      for (const agent of run.agents) if (!agent.external) host.releaseChat(agent.conversationId);
+      driver.closeChats();
       driver.change();
       return status === 'completed' ? 'The workflow is complete.' : 'The workflow ended as failed.';
     }

@@ -148,6 +148,23 @@ export type PcSnapshot = z.infer<typeof pcSnapshotSchema>;
 
 /** How the id a repository's merge trains go by begins, in place of a chat's. */
 const TRAIN = 'train:';
+/**
+ * How the ids jobs go by at the reservations gate begin, in place of a chat's
+ * (`reservations::WORKFLOW`, `SCREEN`): a workflow's command (a Command step's, a Watch trigger's
+ * look), then its run's or workflow's id; a screen's action a Screen action step ran, then the
+ * screen's id; each followed by the job's own id.
+ */
+const JOBS = { workflow: 'workflow:', screen: 'screen:' } as const;
+
+/** The workflow, run or screen a job at the reservations gate belongs to, from its id. */
+export function pcJob(id: string): { kind: 'workflow' | 'screen'; owner: string } | undefined {
+  for (const kind of ['workflow', 'screen'] as const)
+    if (id.startsWith(JOBS[kind])) {
+      const owner = id.slice(JOBS[kind].length).split(':')[0];
+      return owner ? { kind, owner } : undefined;
+    }
+  return undefined;
+}
 /** The name of a chat, or of a repository's merge train where its id stands for one. */
 export const pcName = (conversationId: string, title: (conversationId: string) => string) =>
   conversationId.startsWith(TRAIN)

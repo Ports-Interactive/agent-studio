@@ -38,6 +38,12 @@
 //! the programs it left running (`programs`) and holds its commands like the others'. Programs a
 //! chat that no longer replies left running are stopped with `pc_stop`. A process such a program
 //! starts while the window is open waits, frozen at birth, until the reservation ends (`hold`).
+//!
+//! What Agent Studio runs for workflows asks the same gate (`Ticket`, requested 2026-12-03: "Are
+//! workflows aware of the reservations? It should"): a workflow's command and a Screen action
+//! step's action wait for a measurement, a build slot or room for a run as a chat's commands wait,
+//! then count among the work a window waits for and hold their grant until they end. Each goes by
+//! an id of its own (`WORKFLOW`, `SCREEN`) where a chat goes by its conversation.
 pub mod builds;
 pub mod codex_gate;
 mod hold;
@@ -89,6 +95,18 @@ const STALL_READ: Duration = Duration::from_secs(10);
 /// (requested 2026-11-26: a message the user sent ended a reply waiting on its build, and its
 /// chat lost its landing turn and its place, going back to the end of the line).
 const TURN_KEEP: Duration = Duration::from_secs(5 * 60);
+/// What the jobs Agent Studio runs for workflows go by where a chat goes by its conversation: a
+/// workflow's command (a Command step's, a Watch trigger's look) as `workflow:<run or
+/// workflow>:<job>`, a Screen action step's action as `screen:<screen>:<job>`. Each job apart,
+/// since each holds its own grant.
+pub const WORKFLOW: &str = "workflow:";
+pub const SCREEN: &str = "screen:";
+
+/// Whether `id` names a job Agent Studio runs for a workflow (`WORKFLOW`, `SCREEN`), rather
+/// than a chat.
+fn is_job(id: &str) -> bool {
+    id.starts_with(WORKFLOW) || id.starts_with(SCREEN)
+}
 
 /// This computer's settings of reservations (app data `reservations/settings.json`, never
 /// synced), which Settings → Reservations changes.
@@ -1296,6 +1314,12 @@ impl Broker {
         if to == from {
             return Err("That is this chat.".into());
         }
+        if is_job(&to) {
+            return Err(format!(
+                "{} reads no messages: it ends by itself, and pc_status lists it while it runs.",
+                capitalized(&self.named(&to))
+            ));
+        }
         let snapshot = {
             let mut state = self.lock();
             if !state.runs.values().any(|r| r.conversation == to) {
@@ -1576,6 +1600,12 @@ impl Broker {
             .runs
             .values()
             .any(|r| r.conversation == conversation);
+        if replying && is_job(&conversation) {
+            return Err(format!(
+                "{} still runs: it ends by itself, or when the user stops its workflow's run.",
+                capitalized(&self.named(&conversation))
+            ));
+        }
         if replying && !own {
             return Err(format!(
                 "{} is replying now: ask it to hand over what it holds with chat_message and hand_over: true.",
@@ -2981,6 +3011,101 @@ impl Broker {
         self.hold(conversation, light, !light, Asked::Tool, call, wait, asked)
     }
 
+    /// A job Agent Studio runs for a workflow (`WORKFLOW`, `SCREEN`) at the gate, as `id`.
+    pub fn ticket(self: &Arc<Self>, id: &str) -> Ticket {
+        Ticket {
+            broker: Arc::clone(self),
+            id: id.into(),
+        }
+    }
+
+    /// What a job the gate refused waits for: a build slot, room for a run, or else the computer.
+    fn waits_for(&self, id: &str) -> &'static str {
+        match self.lock().slots.iter().find(|w| w.conversation == id) {
+            Some(wait) if wait.weight == builds::Weight::Build => "build",
+            Some(_) => "room",
+            None => "computer",
+        }
+    }
+
+    /// A job the gate let start runs `command`: until it ends it is work in progress as a chat's
+    /// command is, which a window waits for unless it stays idle, and it holds its grant.
+    fn job_started(&self, id: &str, command: &str) {
+        let own = light::own(command);
+        let light = light::is_light(&own);
+        let weight = (!light).then(|| builds::weight(&own)).flatten();
+        let renders = !light && builds::renders(&own);
+        let label = command_label(&own);
+        let snapshot = {
+            let mut state = self.lock();
+            state.refused.remove(id);
+            state.runs.insert(
+                id.into(),
+                Run {
+                    conversation: id.into(),
+                    calls: HashMap::from([(
+                        id.to_string(),
+                        Call {
+                            label: label.clone(),
+                            light,
+                            renders,
+                            weight,
+                            read: (own.len(), 0),
+                        },
+                    )]),
+                },
+            );
+            if weight.is_some() {
+                if let Some(grant) = state
+                    .grants
+                    .get_mut(id)
+                    .filter(|g| g.call.is_none() && !g.ended)
+                {
+                    grant.call = Some(id.into());
+                    grant.label = Some(label);
+                }
+            }
+            self.settled(&mut state, Instant::now())
+        };
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+        }
+    }
+
+    /// A job at the gate went: it ended, or it was stopped before it started. Its wait for a slot
+    /// ends with it, and its grant once its compilers stop (`settle_grants`).
+    fn job_ended(&self, id: &str) {
+        let (snapshot, regrant) = {
+            let mut state = self.lock();
+            state.refused.remove(id);
+            let ran = state.runs.remove(id);
+            let waiting = state.slots.len();
+            end_slot_waits(&mut state, |w| w.conversation == id, "stopped");
+            let stopped = state.slots.len() != waiting;
+            if let Some(grant) = state.grants.get_mut(id) {
+                grant.ended = true;
+            }
+            let weighed = ran
+                .as_ref()
+                .is_some_and(|run| run.calls.values().any(|call| call.weight.is_some()));
+            let snapshot = match self.settled(&mut state, Instant::now()) {
+                Some(snapshot) => Some(snapshot),
+                None if ran.is_some() || stopped => Some(self.view(&state)),
+                None => None,
+            };
+            let regrant =
+                (weighed || stopped) && (!state.slots.is_empty() || !state.grants.is_empty());
+            (snapshot, regrant)
+        };
+        self.flush();
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+        }
+        if regrant {
+            self.regrant();
+        }
+    }
+
     /// Whether `conversation`'s command or tool call waits for the reservation holding the
     /// computer: the reason to give, or None. `label` names what it asked to run, where its call
     /// was not reported before the gate.
@@ -3521,6 +3646,12 @@ impl Broker {
         if let Some(repository) = conversation.strip_prefix(train::PREFIX) {
             return format!("the merge train of {repository}");
         }
+        if conversation.starts_with(WORKFLOW) {
+            return "a workflow's command".into();
+        }
+        if conversation.starts_with(SCREEN) {
+            return "a workflow's screen action".into();
+        }
         match (self.titles)(conversation).filter(|t| !t.trim().is_empty()) {
             Some(title) => format!("the chat \"{}\"", title.trim()),
             None => "another chat".into(),
@@ -3848,6 +3979,10 @@ impl Broker {
     fn named(&self, conversation: &str) -> String {
         if conversation.starts_with(train::PREFIX) {
             return self.chat(conversation);
+        }
+        // Whole, since only its id names it to pc_stop.
+        if is_job(conversation) {
+            return format!("{} (id {conversation})", self.chat(conversation));
         }
         let id: String = conversation.chars().take(8).collect();
         match (self.titles)(conversation).filter(|t| !t.trim().is_empty()) {
@@ -5005,6 +5140,51 @@ fn read_history(path: &std::path::Path) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A job Agent Studio runs for a workflow at the gate (`Broker::ticket`): it waits as a chat's
+/// commands wait, for a measurement holding the computer, a build slot or room for a run, and once
+/// it may start it counts among the work a window waits for and holds its grant, until it goes.
+pub struct Ticket {
+    broker: Arc<Broker>,
+    id: String,
+}
+impl Ticket {
+    /// Asks the gate for `command`: Ok once it may start, else what it waits for: `computer`
+    /// while a measurement holds it, `build` for a build slot, `room` for memory to run in.
+    pub fn admit(&self, command: &str) -> Result<(), &'static str> {
+        if self
+            .broker
+            .gate(&self.id, command, Some(&self.id), "pc_wait")
+            .is_some()
+        {
+            return Err(self.broker.waits_for(&self.id));
+        }
+        self.broker.job_started(&self.id, command);
+        Ok(())
+    }
+
+    /// Waits as `pc_wait` does until what held the job back may have gone, telling `waiting` what
+    /// it waits for meanwhile, or until `stop` is cancelled.
+    pub async fn wait(
+        &self,
+        stop: &CancellationToken,
+        waiting: &(dyn Fn(&'static str) + Send + Sync),
+    ) -> Result<String, String> {
+        let (broker, id) = (&self.broker, &self.id);
+        self.broker
+            .wait(&self.id, stop, &|what| match what {
+                Some("held") => waiting("computer"),
+                Some(_) => waiting(broker.waits_for(id)),
+                None => {}
+            })
+            .await
+    }
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.broker.job_ended(&self.id);
+    }
 }
 
 /// Ends a chat's wait when `pc_wait` returns, is stopped or its reply goes.

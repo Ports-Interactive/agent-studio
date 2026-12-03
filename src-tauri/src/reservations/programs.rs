@@ -447,9 +447,10 @@ fn wsl_programs(reading: &WslReading, job: &str, distribution: &str) -> Vec<Prog
 
 /// How much of a core a launch's work kept busy over a reading: its CLI's tree inside its
 /// distribution, the CLI's own time left out but not that of its children that ended, so a
-/// command's short processes count, and what began between the two readings in full. None when
-/// the launch has not yet written which process is its CLI, or its CLI just ended.
-fn wsl_work_of(reading: &WslReading, job: &str) -> Option<f64> {
+/// command's short processes count, and what began between the two readings in full. A workflow's
+/// command (`command`) is its own work, its shell included. None when the launch has not yet
+/// written which process is its CLI, or its CLI just ended.
+fn wsl_work_of(reading: &WslReading, job: &str, command: bool) -> Option<f64> {
     let processes: Vec<&WslProcess> = reading.processes.iter().filter(|p| p.job == job).collect();
     let index: HashMap<u32, &WslProcess> = processes.iter().map(|p| (p.pid, *p)).collect();
     let cli = reading
@@ -476,7 +477,7 @@ fn wsl_work_of(reading: &WslReading, job: &str) -> Option<f64> {
         if let Some((before, after)) = reading.children.get(&(process.pid, process.start)) {
             ticks += since(*before, *after);
         }
-        if process.pid != cli {
+        if command || process.pid != cli {
             ticks += since(process.before, process.after);
         }
     }
@@ -507,7 +508,7 @@ pub async fn wsl_work(jobs: Vec<WslJob>) -> HashMap<String, f64> {
         let Some(output) = output else { continue };
         let reading = parse_wsl(&output);
         for job in jobs {
-            if let Some(cores) = wsl_work_of(&reading, &job.job) {
+            if let Some(cores) = wsl_work_of(&reading, &job.job, job.command) {
                 *work.entry(job.conversation).or_default() += cores;
             }
         }
@@ -955,12 +956,15 @@ mod tests {
         // The CLI's children that ended (50 ticks), its command (2) and what began between the
         // readings (7), but neither the CLI's own time nor a program left running: 59 ticks of a
         // hundred a second, over a second.
-        let cores = wsl_work_of(&reading, "job-a").unwrap();
+        let cores = wsl_work_of(&reading, "job-a", false).unwrap();
         assert!((cores - 0.59).abs() < 1e-9, "{cores}");
         assert!(cores >= super::super::machine::IDLE_CORE);
+        // A workflow's command, whose shell's own 20 ticks are its work too.
+        let command = wsl_work_of(&reading, "job-a", true).unwrap();
+        assert!((command - 0.79).abs() < 1e-9, "{command}");
         // A CLI that just ended, and a launch that has not named its CLI yet.
-        assert_eq!(wsl_work_of(&reading, "job-c"), None);
-        assert_eq!(wsl_work_of(&reading, "job-d"), None);
+        assert_eq!(wsl_work_of(&reading, "job-c", false), None);
+        assert_eq!(wsl_work_of(&reading, "job-d", false), None);
     }
 
     /// Run with `cargo test --lib a_program_left_running_inside_wsl_is_found_and_ended --
@@ -1006,6 +1010,7 @@ mod tests {
             distribution: distribution.clone(),
             namespace: namespace.clone(),
             job: job.clone(),
+            command: false,
         }];
         // The command of one sleeps, the other's works.
         let mut both = jobs.clone();
@@ -1014,6 +1019,7 @@ mod tests {
             distribution: distribution.clone(),
             namespace: namespace.clone(),
             job: busy_job.clone(),
+            command: false,
         });
         let mut work = HashMap::new();
         for _ in 0..30 {

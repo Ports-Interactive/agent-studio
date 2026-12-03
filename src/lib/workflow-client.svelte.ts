@@ -18,7 +18,14 @@ import {
   workflowRelay,
   type WorkflowCall,
 } from './transport';
-import { RunDriver, iso, staticRun, type CommandOutcome, type WorkflowHost } from './workflow-engine';
+import {
+  RunDriver,
+  commandWaitText,
+  iso,
+  staticRun,
+  type CommandOutcome,
+  type WorkflowHost,
+} from './workflow-engine';
 import {
   missionCall,
   missionTools,
@@ -169,6 +176,16 @@ export type OpenDoc = {
   seq: number;
 };
 
+/** A Watch trigger's last look on this computer, or the one it takes now. */
+export type WatchStatus = {
+  looking: boolean;
+  checkedAt?: string;
+  items?: number;
+  error?: string;
+  /** What the look waits for at its computer's reservations gate before it starts, while it does. */
+  waiting?: string;
+};
+
 export class WorkflowClient {
   mode = $state<'loading' | 'local' | 'relay' | 'unavailable'>('loading');
   error = $state('');
@@ -204,9 +221,7 @@ export class WorkflowClient {
   /** Why this computer cannot keep what its triggers saw, or ''. */
   memoryError = $state('');
   /** Each Watch trigger's last look on this computer, by `<workflow>:<trigger step>`. */
-  watches = $state<
-    Record<string, { looking: boolean; checkedAt?: string; items?: number; error?: string }>
-  >({});
+  watches = $state<Record<string, WatchStatus>>({});
 
   constructor(private options: WorkflowOptions) {
     this.firstPass = new Promise((resolve) => (this.settleFirst = resolve));
@@ -1246,8 +1261,22 @@ export class WorkflowClient {
         params: {},
         ...(watch.timeout ? { timeout: watch.timeout } : {}),
       });
-      while (!(outcome = await host.commands.poll(environmentId, summary.id, job)))
+      for (;;) {
+        const polled = await host.commands.poll(environmentId, summary.id, job);
+        if (polled && !('waiting' in polled)) {
+          outcome = polled;
+          break;
+        }
+        // A look waits at its computer's reservations gate as a chat's commands do.
+        const waiting = polled ? commandWaitText(polled.waiting) : undefined;
+        const shown = this.watches[key];
+        if (shown?.waiting !== waiting) {
+          const next: WatchStatus = { ...shown, looking: true, waiting };
+          if (!waiting) delete next.waiting;
+          this.watches[key] = next;
+        }
         await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
     } catch (error) {
       return failed(String(error).replace(/^Error: /, ''));
     }

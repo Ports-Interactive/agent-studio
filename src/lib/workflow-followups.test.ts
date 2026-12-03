@@ -9,6 +9,7 @@ import {
   type WorkflowNode,
 } from './workflow-model';
 import { testHost } from './workflow-test-host';
+import { activationStatus, staticTimeline } from './workflow-view';
 
 /**
  * What workflows need to follow things up over many runs (docs/WORKFLOWS.md): a chat kept per
@@ -299,6 +300,35 @@ describe('Command steps', () => {
     await driver.tick();
     expect(driver.run.status).toBe('completed');
     expect(driver.run.output).toBe('First: https://x/pr/7');
+  });
+
+  it('say what they wait for at their computer’s reservations gate', async () => {
+    const { t, driver, job } = await begin();
+    const list = () => driver.run.activations.find((a) => a.nodeId === 'list')!;
+    t.holdCommand(job, 'computer');
+    await driver.tick();
+    // It still runs: the computer starts it once the measurement holding it ends.
+    expect(list()).toMatchObject({ status: 'running', wait: 'Waiting for the computer' });
+    expect(driver.run.detail).toBe('list: Waiting for the computer');
+    expect(activationStatus(list())).toBe('waiting');
+    expect(staticTimeline(driver.run, []).find((e) => e.card === 'list')).toMatchObject({
+      status: 'waiting',
+      detail: 'Waiting for the computer',
+    });
+    t.holdCommand(job, 'build');
+    await driver.tick();
+    expect(list().wait).toBe('Waiting for a build slot');
+    t.holdCommand(job, 'room');
+    await driver.tick();
+    expect(list().wait).toBe('Waiting for room to run');
+    t.holdCommand(job);
+    await driver.tick();
+    expect(list().wait).toBeUndefined();
+    expect(activationStatus(list())).toBe('running');
+    expect(driver.run.detail).toBe('list running');
+    t.endCommand(job, { stdout: '[{"url":"https://x/pr/8"}]\n' });
+    await driver.tick();
+    expect(driver.run.output).toBe('First: https://x/pr/8');
   });
 
   it('fail with what the command printed to stderr', async () => {

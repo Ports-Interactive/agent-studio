@@ -2392,6 +2392,11 @@ pub fn run() {
         .setup(|app| {
             let reservations = reservations_broker(app.handle());
             app.manage(reservations.clone());
+            // A workflow's commands and screen actions wait at the same gate as chats' commands.
+            let _ = app
+                .state::<std::sync::Arc<screens::Screens>>()
+                .reservations
+                .set(reservations.clone());
             // Codex chats' gate asks on a named pipe of its own (reservations/codex_gate.rs).
             #[cfg(windows)]
             reservations::codex_gate::serve(reservations);

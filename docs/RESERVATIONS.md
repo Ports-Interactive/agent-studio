@@ -461,6 +461,44 @@ finish, both reported so that the agent asks the user. What it leaves running wi
 ends. A program without a window is ended. Every process is checked by when it began before
 anything is sent to it, so a process that took another's id is never touched.
 
+## Workflows
+
+A workflow's work takes part in reservations as a chat's does (requested 2026-12-03: "Are
+workflows aware of the reservations? It should"; docs/WORKFLOWS.md).
+
+- **Its chats.** Agent and Screen steps and a dynamic workflow's agents are chats, whose commands
+  wait at the gate and which reserve, wait for slots, take landing turns and ride merge trains as
+  any chat does. Between their replies a run ends a chat's process but keeps what its work holds:
+  its lease folder, the turns it holds or waits for and its place on a merge train
+  (`releaseChatProcess`, the relay's `release` job without `closed`), so a worktree it claimed in
+  one reply is still its own in the next. Until 2026-12-03 each reply's end closed the chat, which
+  let another chat take that worktree between two steps of one run. Once the run ends it closes
+  the chats it started (`RunDriver.closeChats`, `release_conversation` with `closed`, deferred to
+  the end of a reply still running), whose leases, turns and cars go then; an orchestrator's chat
+  and a chat of yours a dynamic workflow wrote to keep theirs.
+- **Its commands.** A Command step's command, a Watch trigger's look and a Screen action step's
+  action run as jobs of the screens' runner (`src-tauri/src/screens/jobs.rs`), which wait at the
+  gate before they start (`jobs::Gate`, `reservations::Ticket`) under an id of their own in a
+  chat's place: `workflow:<run or workflow>:<job>`, or `screen:<screen>:<job>` for a screen's
+  action. A light one runs at once; any other waits while a measurement holds the computer, and a
+  build for its slot and a run for room as a chat's do. Once it runs it holds its grant
+  (`AGENT_STUDIO_PC_CHAT` and `AGENT_STUDIO_PC_GRANT` in its environment) and counts as work in
+  progress, which keeps a window closed until it ends or stays idle, and as work beside a
+  measurement in the report: on Windows its processes run in a job object of its own, all of them
+  its work (`Jobs::adopt_command`), and inside WSL those carrying its `AGENT_STUDIO_JOB`
+  (`screen-run.sh`). While it waits its record says for what (`waiting`: `computer`, `build`,
+  `room`), which a Command step's card, the run's line and its history show as Waiting for the
+  computer, Waiting for a build slot or Waiting for room to run, and a Watch trigger's settings in
+  place of Looking…; a stop ends it before it ran. A Screen action step reads as running while its
+  action waits. A screen page's own jobs (`studio.run`, `exec`, `start`) never wait: the page is
+  the user's.
+- **Its names.** `pc_status` calls a job a workflow's command or a workflow's screen action with
+  its id, and the Reservations window, the sidebar and the reply cards name it by its run,
+  workflow or screen (`pcJob` in `src/lib/pc-reservations.ts`). `chat_message` refuses to
+  write to a job, and `pc_stop` to stop one that runs.
+- **Its orchestrator** reads that agents on one computer share it (build slots, landing turns,
+  measurements), so more agents building on one computer wait in line rather than finish sooner.
+
 ## Whose a process is
 
 On Windows each chat CLI runs in a job object of its own (`jobs.rs`), which every process it starts

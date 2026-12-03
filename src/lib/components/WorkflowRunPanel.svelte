@@ -279,7 +279,9 @@
     {statusText(entry.status) ||
       activation.status}{#if took}{` · ${took}`}{/if}{#if activation.attempts > 1}{` · try ${activation.attempts}`}{/if}
   </p>
-  {#if activation.wait && activation.status === 'waiting'}<p class="muted">
+  {#if activation.wait && (activation.status === 'waiting' || entry.status === 'waiting')}<p
+      class="muted"
+    >
       {activation.wait}
     </p>{/if}
   {#if activation.error}<p class="error">{activation.error}</p>{/if}

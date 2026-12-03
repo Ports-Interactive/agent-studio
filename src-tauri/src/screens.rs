@@ -1013,6 +1013,8 @@ pub struct Screens {
     /// This computer and the distributions it manages, as places resolve against them: read
     /// once, and again when a place does not resolve.
     computer: std::sync::Mutex<Option<places::Computer>>,
+    /// The reservations gate a workflow's jobs wait at (`jobs::Gate`), once the app has one.
+    pub reservations: std::sync::OnceLock<std::sync::Arc<crate::reservations::Broker>>,
 }
 
 /// A command a page passes to run as it is (`studio.exec`).
@@ -1401,6 +1403,7 @@ impl Screens {
             timeout: declared.timeout,
             variables,
             keep,
+            gate: None,
         })
     }
     /// A command a page passes as a job runs it.
@@ -1430,6 +1433,16 @@ impl Screens {
             script: text,
             timeout: command.timeout,
             keep,
+            gate: None,
+        })
+    }
+
+    /// The reservations gate a workflow's job of `prefix` waits at, once the app has one.
+    fn gate(&self, prefix: &'static str, data: &Path) -> Option<jobs::Gate> {
+        self.reservations.get().map(|broker| jobs::Gate {
+            broker: std::sync::Arc::clone(broker),
+            prefix,
+            data: data.to_path_buf(),
         })
     }
 
@@ -1509,9 +1522,12 @@ impl Screens {
                 })
                 .await
             }
+            // Only a workflow's Screen action step runs an action and waits for its end here:
+            // pages start theirs as jobs they follow.
             Request::Run { id, action, params } => {
                 let screen = self.screen(&root, &id).await?;
-                let spec = self.action(&data, &screen, &action, params, false).await?;
+                let mut spec = self.action(&data, &screen, &action, params, false).await?;
+                spec.gate = self.gate(crate::reservations::SCREEN, &data);
                 let job = self.jobs.start(&root, &namespace, &screen.id, spec).await?;
                 self.jobs.outcome(&root, &screen.id, &job.id).await
             }
@@ -1565,6 +1581,7 @@ impl Screens {
                     script: text,
                     timeout,
                     keep: false,
+                    gate: self.gate(crate::reservations::WORKFLOW, &data),
                 };
                 encode(&self.jobs.start(&root, &namespace, &id, spec).await?)
             }

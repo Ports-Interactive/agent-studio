@@ -3967,6 +3967,15 @@ export async function closeConversation(conversationId: string, connectionId?: s
   await routed('release', { conversationId, connectionId, closed: true }, connectionId);
 }
 /**
+ * Ends a chat's parked CLI process on the computer that runs it, asked through a relay job from
+ * another device, while what its work holds stays (its lease folder, its turns): a workflow's chat
+ * between its replies (docs/RESERVATIONS.md).
+ */
+export async function releaseChatProcess(conversationId: string, connectionId?: string) {
+  if (!connectionId || !remoteTarget(connectionId)) return releaseConversation(conversationId);
+  await routed('release', { conversationId, connectionId }, connectionId);
+}
+/**
  * Lets go of what chats no longer open held on this computer (src-tauri/src/leases.rs): every
  * lease folder but those of `open`, the chats still open, as it starts.
  */
@@ -4290,8 +4299,9 @@ export async function startWorkflowCommand(
   );
 }
 /**
- * How a workflow's command ended, or undefined while it runs. Reading its end takes its output
- * from its computer, which keeps it no longer.
+ * How a workflow's command ended, what it waits for at the reservations gate before it starts,
+ * or undefined while it runs. Reading its end takes its output from its computer, which keeps it
+ * no longer.
  */
 export async function workflowCommandOutcome(
   environmentId: string,
@@ -4306,12 +4316,14 @@ export async function workflowCommandOutcome(
       stopped: boolean;
       interrupted: boolean;
     }
+  | { waiting: string }
   | undefined
 > {
   const state = await screenJobOutput(environmentId, owner, job, Number.MAX_SAFE_INTEGER, {
     peek: true,
   });
-  if (state.job.state === 'running') return undefined;
+  if (state.job.state === 'running')
+    return state.job.waiting ? { waiting: state.job.waiting } : undefined;
   const whole = await screenJobOutput(environmentId, owner, job, 0);
   let stdout = '';
   let stderr = '';

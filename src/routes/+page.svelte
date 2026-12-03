@@ -109,6 +109,7 @@
     pcChatState,
     pcHold,
     pcName,
+    pcJob,
     pcQueueTitle,
     pcReservationTitle,
     type PcBuilds,
@@ -170,6 +171,7 @@
     abandonedReplies,
     releaseConversation,
     closeConversation,
+    releaseChatProcess,
     pruneLeases,
     signIn,
     runInConsole,
@@ -2201,9 +2203,20 @@
   // The memory builds and runs hold, and the builds running while others wait for room.
   let pcGrants = $state<PcGrant[]>([]);
   let pcBuilds = $state<PcBuilds>();
-  // A chat's title, or a repository's merge train where its id stands for a chat's.
+  // A chat's title, or a repository's merge train where its id stands for a chat's, or the
+  // workflow, run or screen whose job waits at the gate or runs past it.
   const pcChatTitle = (id: string) =>
-    pcName(id, (id) => workspace.conversations.find((c) => c.id === id)?.title || 'Another chat');
+    pcName(id, (id) => {
+      const job = pcJob(id);
+      if (job?.kind === 'workflow') return workflows.summaries.get(job.owner)?.title || 'A workflow';
+      if (job?.kind === 'screen')
+        return (
+          Object.values(screenShelves)
+            .flatMap((shelf) => shelf.screens)
+            .find((screen) => screen.id === job.owner)?.title || 'A screen'
+        );
+      return workspace.conversations.find((c) => c.id === id)?.title || 'Another chat';
+    });
   // Where each chat stands with this computer, which its sidebar row and its running reply show.
   const pcNow = $derived({
     reservations: pcReservations,
@@ -3126,15 +3139,25 @@
     return { replyId: beginWorkflowReply(conversation, now) };
   }
   // Workflow chats whose process goes once their running reply ends, such as an orchestrator
-  // that completed its mission from that reply (docs/WORKFLOWS.md).
-  const releaseAfterReply = new Set<string>();
-  function releaseWorkflowChat(id: string) {
+  // that completed its mission from that reply (docs/WORKFLOWS.md), with whether their run ended
+  // meanwhile, which closes them then.
+  const releaseAfterReply = new Map<string, boolean>();
+  /**
+   * Ends a workflow chat's process between its replies, keeping what its work holds on its
+   * computer (a worktree it claimed, a landing turn, its place on a merge train;
+   * docs/RESERVATIONS.md) until `closed`, when its run ended, lets go of that too.
+   */
+  function releaseWorkflowChat(id: string, closed = false) {
     const conversation = workspace.conversations.find((c) => c.id === id);
     if (!conversation) return void releaseAfterReply.delete(id);
+    const close = closed || releaseAfterReply.get(id) === true;
     if (conversationRunning(conversation) || queued[id]?.length)
-      return void releaseAfterReply.add(id);
+      return void releaseAfterReply.set(id, close);
     releaseAfterReply.delete(id);
-    void closeConversation(id, conversation.settings.connectionId).catch(() => {});
+    const connectionId = conversation.settings.connectionId;
+    void (
+      close ? closeConversation(id, connectionId) : releaseChatProcess(id, connectionId)
+    ).catch(() => {});
   }
   async function startWorkflowChat(spec: ChatSpec) {
     // A chat a driver created before it stopped continues where it is.

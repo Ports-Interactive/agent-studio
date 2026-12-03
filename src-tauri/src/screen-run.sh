@@ -43,7 +43,9 @@ if ! cd -- "$folder" 2>/dev/null; then
   exit 126
 fi
 # A login shell, as an agent runs its commands, which returns to the folder after its profile.
-setsid bash -l -c 'cd -- "$1" 2>/dev/null || exit 126; exec bash -- "$2"' agent-studio "$folder" "$script" < /dev/null &
+# What it runs carries the job, by which reservations read a workflow's command here
+# (reservations/wsl-programs.sh).
+AGENT_STUDIO_JOB=$job setsid bash -l -c 'cd -- "$1" 2>/dev/null || exit 126; exec bash -- "$2"' agent-studio "$folder" "$script" < /dev/null &
 child=$!
 watchdog=
 cleanup() {

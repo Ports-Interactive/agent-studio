@@ -95,13 +95,60 @@ describe('static workflow runs', () => {
     await driver.tick();
     expect(driver.run.status).toBe('completed');
     expect(driver.run.output).toBe('Done: Swords are sharp.');
-    // The step's chat gives back its process once its reply ends, and reads as done.
-    expect(t.released).toEqual([t.started[0].id]);
+    // The step's chat gives back its process once its reply ends, and reads as done; the run's
+    // end lets go of what its work held too.
+    expect(t.released).toEqual([t.started[0].id, t.started[0].id]);
+    expect(t.closedChats).toEqual([t.started[0].id]);
     expect(driver.run.agents[0]).toMatchObject({ status: 'done', revision: 2 });
     expect(driver.run.agents[0].endedAt).toBeDefined();
     const saved = await t.store.read([driver.id], { [driver.id]: 0 });
     expect(readRun(saved.docs[0].body)?.status).toBe('completed');
     expect(saved.events[driver.id].map((e) => e.text)).toContain('research finished');
+  });
+
+  it('keeps what its chats’ work holds between their replies until the run ends', async () => {
+    const { t, driver } = await start(
+      workflow(
+        [
+          ['start', 'start'],
+          ['draft', 'agent', { prompt: 'Draft it.' }],
+          ['fix', 'message', { target: 'step', step: 'draft', text: 'Fix it.' }],
+          ['end', 'end', { output: '{{fix.output}}' }],
+        ],
+        [
+          ['start', 'draft'],
+          ['draft', 'fix'],
+          ['fix', 'end'],
+        ],
+      ),
+    );
+    await driver.tick();
+    const draft = t.started[0].id;
+    t.answer(draft, 'v1');
+    await driver.tick();
+    // Its process goes between its replies, while its worktree claim or landing turn stays.
+    expect(t.released).toEqual([draft]);
+    expect(t.closedChats).toEqual([]);
+    expect(driver.run.status).toBe('running');
+    t.answer(draft, 'v2');
+    await driver.tick();
+    expect(driver.run.status).toBe('completed');
+    expect(t.closedChats).toEqual([draft]);
+  });
+
+  it('lets go of what its chats held when it is stopped', async () => {
+    const { t, driver } = await start(
+      workflow(
+        [
+          ['start', 'start'],
+          ['draft', 'agent', { prompt: 'Draft it.' }],
+        ],
+        [['start', 'draft']],
+      ),
+    );
+    await driver.tick();
+    await driver.stop('Stopped');
+    expect(t.closedChats).toEqual([t.started[0].id]);
   });
 
   it('branches on conditions and repeats a review loop in the same chat', async () => {

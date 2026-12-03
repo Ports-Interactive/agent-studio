@@ -4,7 +4,7 @@
 //! limit nothing: they let a process break away when it asks, never end their processes, and go
 //! once none of their processes runs. Elsewhere, and for a process that broke away, a chat's
 //! processes are those its CLI started (`machine::Owners`).
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -17,6 +17,9 @@ pub struct Members {
     pub roots: HashMap<u32, String>,
     /// What each chat's job ran, by its CLI's process (Windows).
     pub jobs: HashMap<u32, JobTime>,
+    /// The roots that are themselves work (`Jobs::adopt_command`): a workflow's command, whose
+    /// shell runs what it does, where a chat's CLI only waits for its commands.
+    pub commands: HashSet<u32>,
 }
 
 /// What a chat's job ran: its processes now, and the CPU time of every process it ever held,
@@ -47,6 +50,8 @@ pub struct WslJob {
     pub distribution: String,
     pub namespace: String,
     pub job: String,
+    /// A workflow's command (`Jobs::adopt_command`), whose shell's own work counts.
+    pub command: bool,
 }
 struct Job {
     /// Names the job in what its port tells.
@@ -57,6 +62,8 @@ struct Job {
     job: windows::Handle,
     /// The launch inside WSL this job's `wsl.exe` runs.
     wsl: Option<WslJob>,
+    /// Its root process is itself the work (`adopt_command`).
+    command: bool,
 }
 
 impl Jobs {
@@ -86,6 +93,27 @@ impl Jobs {
         child: &tokio::process::Child,
         wsl: Option<&crate::wsl::Launch>,
     ) {
+        self.join(conversation, child, wsl, false);
+    }
+
+    /// A command Agent Studio runs for a workflow started (`reservations::WORKFLOW`): what it
+    /// runs belongs to it, and its shell's own work counts as its work, as a chat CLI's does not.
+    pub fn adopt_command(
+        &self,
+        id: &str,
+        child: &tokio::process::Child,
+        wsl: Option<&crate::wsl::Launch>,
+    ) {
+        self.join(id, child, wsl, true);
+    }
+
+    fn join(
+        &self,
+        conversation: &str,
+        child: &tokio::process::Child,
+        wsl: Option<&crate::wsl::Launch>,
+        command: bool,
+    ) {
         let Some(pid) = child.id() else { return };
         let key = self.keys.fetch_add(1, Ordering::Relaxed) + 1;
         // Without a job, Windows reuses a process id soon enough to mistake another program's
@@ -109,7 +137,9 @@ impl Jobs {
                     distribution: launch.distribution.clone(),
                     namespace: launch.namespace.clone(),
                     job: launch.job.clone(),
+                    command,
                 }),
+                command,
             });
         }
     }
@@ -122,6 +152,9 @@ impl Jobs {
                 members.chats.insert(*pid, job.conversation.clone());
             }
             members.roots.insert(job.pid, job.conversation.clone());
+            if job.command {
+                members.commands.insert(job.pid);
+            }
             #[cfg(windows)]
             if let Some(cpu_ms) = windows::cpu_ms(&job.job) {
                 members.jobs.insert(

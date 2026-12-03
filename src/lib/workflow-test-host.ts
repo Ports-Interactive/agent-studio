@@ -26,9 +26,15 @@ export function testHost(options: { environmentId?: string } = {}) {
   const sent: { conversationId: string; text: string }[] = [];
   const steered: { conversationId: string; text: string }[] = [];
   const released: string[] = [];
+  // Chats released because their run ended, with what their work held.
+  const closedChats: string[] = [];
   const switched: { conversationId: string; connectionId: string }[] = [];
-  // Commands started, each with how it ended once a test ends it.
-  const commands = new Map<string, { spec: CommandSpec; outcome?: CommandOutcome }>();
+  // Commands started, each with how it ended once a test ends it, or what it waits for at its
+  // computer's reservations gate while a test holds it there.
+  const commands = new Map<
+    string,
+    { spec: CommandSpec; outcome?: CommandOutcome; waiting?: string }
+  >();
   const stoppedCommands: string[] = [];
   const connections = [
     'aaaaaaaa-0000-4000-8000-000000000001',
@@ -109,7 +115,10 @@ export function testHost(options: { environmentId?: string } = {}) {
       const last = conversations.get(id)?.messages.at(-1);
       if (last?.status === 'running') last.status = 'cancelled';
     },
-    releaseChat: (id) => void released.push(id),
+    releaseChat(id, closed) {
+      released.push(id);
+      if (closed) closedChats.push(id);
+    },
     switchAccount(id, connectionId) {
       switched.push({ conversationId: id, connectionId });
       conversations.get(id)!.settings.connectionId = connectionId;
@@ -140,7 +149,7 @@ export function testHost(options: { environmentId?: string } = {}) {
       async poll(_environmentId, _owner, job) {
         const known = commands.get(job);
         if (!known) throw new Error('This job is no longer kept on this computer.');
-        if (!known.outcome) return undefined;
+        if (!known.outcome) return known.waiting ? { waiting: known.waiting } : undefined;
         // Its end is read once.
         commands.delete(job);
         return known.outcome;
@@ -209,10 +218,17 @@ export function testHost(options: { environmentId?: string } = {}) {
     sent,
     steered,
     released,
+    closedChats,
     switched,
     commands,
     stoppedCommands,
     /** Ends a running command as the test says, by default with exit code 0. */
+    /** Holds a running command at its computer's reservations gate, or lets it go on. */
+    holdCommand(job: string, waiting?: string) {
+      const known = commands.get(job);
+      if (!known || known.outcome) throw new Error('No such command runs.');
+      known.waiting = waiting;
+    },
     endCommand(job: string, outcome: Partial<CommandOutcome> = {}) {
       const known = commands.get(job);
       if (!known || known.outcome) throw new Error('No such command runs.');

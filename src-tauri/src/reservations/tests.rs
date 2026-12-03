@@ -2635,3 +2635,156 @@ async fn a_chat_holding_its_landing_turn_runs_git_s_landing_steps_while_another_
         report.text
     );
 }
+
+#[tokio::test]
+async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_closed_while_it_runs() {
+    let broker = broker_with(vec![], None);
+    let tests = broker.ticket("workflow:run-1:job-1");
+    assert_eq!(tests.admit("npm test"), Ok(()));
+    // A measurement waits for it as for a chat's command, and names it.
+    broker.run_started("run-bench", "bench");
+    let text = broker.reserve("run-bench", "bench", "Frame timing", None);
+    assert!(
+        text.contains("- a workflow's command: `npm test`"),
+        "{text}"
+    );
+    let view = &broker.snapshot().reservations[0];
+    assert_eq!(view.phase, "draining");
+    assert_eq!(view.waiting_for[0].conversation_id, "workflow:run-1:job-1");
+    // Chats cannot write to it, nor stop it while it runs.
+    let refused = broker
+        .message("bench", "workflow:run-1:job-1", "hand over", false)
+        .unwrap_err();
+    assert!(
+        refused.starts_with("A workflow's command (id workflow:run-1:job-1) reads no messages"),
+        "{refused}"
+    );
+    let refused = broker
+        .stop("bench", "workflow:run-1:job-1", &[1], false)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("still runs: it ends by itself"),
+        "{refused}"
+    );
+    // Its end opens the window, and the next command waits for the measurement.
+    drop(tests);
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    let build = broker.ticket("workflow:run-1:job-2");
+    assert_eq!(build.admit("cargo build"), Err("computer"));
+    // A light one runs.
+    assert_eq!(
+        broker.ticket("workflow:run-1:job-3").admit("git status"),
+        Ok(())
+    );
+    let told = Arc::new(Mutex::new(vec![]));
+    let waiting = {
+        let told = told.clone();
+        tokio::spawn(async move {
+            let waited = build
+                .wait(&CancellationToken::new(), &|what| {
+                    told.lock().unwrap().push(what)
+                })
+                .await;
+            (build, waited)
+        })
+    };
+    for _ in 0..100 {
+        if !broker.snapshot().waiting.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(broker.snapshot().waiting, ["workflow:run-1:job-2"]);
+    assert_eq!(
+        broker.snapshot().waits[0].label.as_deref(),
+        Some("`cargo build`")
+    );
+    let report = broker.release("bench").unwrap();
+    assert!(
+        report.text.contains("a workflow's command"),
+        "{}",
+        report.text
+    );
+    let (build, waited) = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        waited.unwrap().starts_with("The computer is free again"),
+        "the wait returns once the measurement ends"
+    );
+    assert_eq!(*told.lock().unwrap(), ["computer"]);
+    assert_eq!(build.admit("cargo build"), Ok(()));
+    assert!(broker.lock().runs.contains_key("workflow:run-1:job-2"));
+    drop(build);
+    assert!(!broker.lock().runs.contains_key("workflow:run-1:job-2"));
+}
+
+#[tokio::test]
+async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wait_when_stopped() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    // One build at a time on eight cores: the workflow's waits for a slot.
+    let ticket = broker.ticket("workflow:run-2:job-1");
+    assert_eq!(ticket.admit("cargo build"), Err("build"));
+    assert_eq!(
+        broker.snapshot().slots[0].conversation_id,
+        "workflow:run-2:job-1"
+    );
+    let told = Arc::new(Mutex::new(vec![]));
+    let waiting = {
+        let told = told.clone();
+        tokio::spawn(async move {
+            let waited = ticket
+                .wait(&CancellationToken::new(), &|what| {
+                    told.lock().unwrap().push(what)
+                })
+                .await;
+            (ticket, waited)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiting.is_finished());
+    broker.tool("run-ui", &built);
+    let (ticket, waited) = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(waited.unwrap().starts_with("A build slot is free"));
+    assert_eq!(*told.lock().unwrap(), ["build"]);
+    // It takes its slot and holds the memory it was granted, named by its command.
+    assert_eq!(ticket.admit("cargo build"), Ok(()));
+    let grants = broker.snapshot().grants;
+    assert_eq!(grants[0].conversation_id, "workflow:run-2:job-1");
+    assert_eq!(grants[0].weight, "build");
+    assert_eq!(grants[0].label.as_deref(), Some("`cargo build`"));
+    assert!(broker.snapshot().slots.is_empty());
+    // A chat's build now waits for the workflow's.
+    let reason = broker.gate("ui", "cargo build", None, "pc_wait").unwrap();
+    assert!(
+        reason.contains("1 build runs on this computer now (a workflow's command: `cargo build`)"),
+        "{reason}"
+    );
+    drop(ticket);
+    // Its grant ends with its work, as a chat's does.
+    assert!(broker.lock().grants["workflow:run-2:job-1"].ended);
+    // One stopped while it waits leaves the line.
+    broker.run_started("run-art", "art");
+    let (art, _) = command("art", "dotnet build");
+    broker.tool("run-art", &art);
+    let stopped = broker.ticket("workflow:run-2:job-2");
+    assert_eq!(stopped.admit("cargo build"), Err("build"));
+    let stop = CancellationToken::new();
+    stop.cancel();
+    assert!(stopped.wait(&stop, &|_| {}).await.is_err());
+    drop(stopped);
+    assert!(broker
+        .snapshot()
+        .slots
+        .iter()
+        .all(|s| s.conversation_id != "workflow:run-2:job-2"));
+}

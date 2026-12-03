@@ -133,6 +133,8 @@ describe('dynamic workflows', () => {
     expect(t.sent[0].text).toContain('The sword is in C:\\game\\sword.glb.');
     expect(driver.run.inbox).toEqual([]);
     expect(t.released).toContain(worker.id);
+    // Its process goes, while what its work holds stays until the workflow ends.
+    expect(t.closedChats).toEqual([]);
     // Its history shows the agent's reply on the task it worked on.
     await driver.flush();
     const saved = await t.store.read([driver.id], { [driver.id]: 0 });
@@ -301,6 +303,9 @@ describe('dynamic workflows', () => {
     // The orchestrator completed it from its reply, which still runs: its session ends as done.
     expect(driver.run.agents.find((a) => a.role === 'orchestrator')?.status).toBe('done');
     expect(driver.run.sessions.every((s) => !!s.endedAt)).toBe(true);
+    // Its agents' chats let go of what their work held; the orchestrator's chat keeps its own.
+    expect(t.closedChats).toEqual([t.started[1].id]);
+    expect(t.released).toContain(t.started[0].id);
   });
 
   it('shows skipped tasks as settled and tasks never begun as not reached', async () => {

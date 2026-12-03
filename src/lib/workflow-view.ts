@@ -291,12 +291,16 @@ export function definitionCards(
   };
 }
 
+/** Whether a Command step's job waits at its computer's reservations gate before it starts. */
+const gated = (a: Activation) => a.status === 'running' && !!a.job && !!a.wait;
 export const activationStatus = (a: Activation): CardStatus =>
   a.status === 'waiting'
     ? a.waitFor === 'question'
       ? 'attention'
       : 'waiting'
-    : (a.status as CardStatus);
+    : gated(a)
+      ? 'waiting'
+      : (a.status as CardStatus);
 const childStatus = (status: string): CardStatus =>
   status === 'running'
     ? 'running'
@@ -710,7 +714,7 @@ export function staticTimeline(run: WorkflowRun, events: WorkflowEvent[]): Timel
         icon: node?.type === 'start' ? `trigger:${triggerOf(node)}` : (node?.type ?? 'step'),
         title: node?.title || node?.key || 'A removed step',
         detail:
-          a.status === 'waiting'
+          a.status === 'waiting' || gated(a)
             ? (a.wait ?? '')
             : a.status === 'failed'
               ? (a.error ?? '')

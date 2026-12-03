@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   answerText,
-  automaticLabel,
   definitionSchema,
   deliveryRunId,
   derivedId,
   freshKey,
   graphIssues,
+  heldBack,
+  hoursLabel,
   keyFrom,
   keyedChatId,
   mayContinue,
@@ -140,55 +141,101 @@ describe('workflow model', () => {
     ]);
   });
 
-  it('starts runs by itself always, never, or only within its hours', () => {
-    const at = (time: string) => Date.parse(`2026-12-03T${time}:00Z`);
-    // Always, as a workflow that says nothing.
-    expect(startsByItself({}, at('03:00'))).toBe(true);
-    expect(startsByItself({ automatic: 'on' }, at('03:00'))).toBe(true);
-    expect(startsByItself({ automatic: 'off' }, at('12:00'))).toBe(false);
-    // From its start to before its end, 08:00 to 20:00 on UTC's clock unless it says.
-    const day = { automatic: 'hours' as const };
+  it("starts runs by itself unless paused, and only within its trigger's days and hours", () => {
+    // 2026-12-03 is a Thursday; 2026-12-05 a Saturday and 2026-12-07 a Monday.
+    const at = (date: string, time: string) => Date.parse(`2026-12-${date}T${time}:00Z`);
+    const trigger = (hours?: Record<string, unknown>) => ({
+      graph: { nodes: [{ id: 't', type: 'start', config: { trigger: 'watch', hours } }] },
+    });
+    // At any time, as a trigger that says nothing; never while its workflow is paused.
+    expect(startsByItself(trigger(), 't', at('05', '03:00'))).toBe(true);
+    expect(startsByItself({ ...trigger(), automatic: true }, 't', at('05', '03:00'))).toBe(true);
+    expect(heldBack({ ...trigger(), automatic: false }, 't', at('03', '12:00'))).toBe(
+      'Automatic runs off',
+    );
+    // Monday to Friday, from its start to before its end, on UTC's clock unless it says.
+    const weekdays = trigger({ days: [1, 2, 3, 4, 5] });
     expect(
-      [at('07:59'), at('08:00'), at('19:59'), at('20:00')].map((t) => startsByItself(day, t)),
+      [at('03', '07:59'), at('03', '08:00'), at('03', '19:59'), at('03', '20:00')].map((t) =>
+        startsByItself(weekdays, 't', t),
+      ),
     ).toEqual([false, true, true, false]);
-    // On the clock of its time zone: 08:00 in São Paulo is 11:00 UTC.
-    const brazil = { ...day, hours: { from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' } };
     expect(
-      [at('10:59'), at('11:00'), at('22:59'), at('23:00')].map((t) => startsByItself(brazil, t)),
-    ).toEqual([false, true, true, false]);
-    // An end before its start reaches past midnight, and one equal to it holds the whole day.
-    const night = { ...day, hours: { from: '22:00', to: '06:00', timezone: 'UTC' } };
+      [at('05', '12:00'), at('06', '12:00'), at('07', '12:00')].map((t) =>
+        startsByItself(weekdays, 't', t),
+      ),
+    ).toEqual([false, false, true]);
+    expect(heldBack(weekdays, 't', at('05', '12:00'))).toBe('Outside its days and hours');
+    // Every day from 08:00 to 20:00 when it names neither.
+    expect(startsByItself(trigger({}), 't', at('05', '12:00'))).toBe(true);
+    expect(startsByItself(trigger({}), 't', at('05', '21:00'))).toBe(false);
+    // On the clock of its time zone: 08:00 in São Paulo is 11:00 UTC, and its days are its own.
+    const brazil = trigger({ days: [1, 2, 3, 4, 5], timezone: 'America/Sao_Paulo' });
     expect(
-      [at('21:59'), at('23:00'), at('05:59'), at('06:00')].map((t) => startsByItself(night, t)),
+      [at('03', '10:59'), at('03', '11:00'), at('03', '22:59'), at('03', '23:00')].map((t) =>
+        startsByItself(brazil, 't', t),
+      ),
     ).toEqual([false, true, true, false]);
-    const whole = { ...day, hours: { from: '09:00', to: '09:00', timezone: 'UTC' } };
-    expect(startsByItself(whole, at('03:00'))).toBe(true);
+    // Saturday 01:00 UTC is still Friday in São Paulo, and Monday 11:00 UTC is its Monday morning.
+    expect(startsByItself(brazil, 't', at('05', '01:00'))).toBe(false);
+    expect(startsByItself(brazil, 't', at('05', '11:00'))).toBe(false);
+    expect(startsByItself(brazil, 't', at('07', '11:00'))).toBe(true);
+    // An end before its start reaches past midnight, the hours after it belonging to the day
+    // before, and one equal to its start holds its days whole.
+    const friday = trigger({ days: [5], from: '22:00', to: '06:00' });
+    expect(
+      [at('04', '05:00'), at('04', '23:00'), at('05', '05:59'), at('05', '06:00')].map((t) =>
+        startsByItself(friday, 't', t),
+      ),
+    ).toEqual([false, true, true, false]);
+    const whole = trigger({ days: [1, 2, 3, 4, 5], from: '09:00', to: '09:00' });
+    expect(startsByItself(whole, 't', at('03', '03:00'))).toBe(true);
+    expect(startsByItself(whole, 't', at('05', '03:00'))).toBe(false);
     // A time zone this computer does not know reads UTC's clock.
-    const unknown = { ...day, hours: { from: '08:00', to: '20:00', timezone: 'Nowhere/City' } };
-    expect([at('07:59'), at('08:00')].map((t) => startsByItself(unknown, t))).toEqual([
-      false,
-      true,
-    ]);
-    expect(automaticLabel({})).toBe('');
-    expect(automaticLabel({ automatic: 'off' })).toBe('Automatic runs off');
-    expect(automaticLabel(brazil)).toBe('Automatic runs 08:00–20:00');
+    const unknown = trigger({ timezone: 'Nowhere/City' });
+    expect(
+      [at('03', '07:59'), at('03', '08:00')].map((t) => startsByItself(unknown, 't', t)),
+    ).toEqual([false, true]);
+    // Only its own trigger's hours hold it.
+    expect(startsByItself(weekdays, 'other', at('05', '12:00'))).toBe(true);
+    expect(startsByItself(weekdays, undefined, at('05', '12:00'))).toBe(true);
+    // In a few words.
+    const label = (days: number[], from = '08:00', to = '20:00') =>
+      hoursLabel({ days, from, to, timezone: 'UTC' });
+    expect(label([1, 2, 3, 4, 5])).toBe('Mon–Fri 08:00–20:00');
+    expect(label([0, 1, 2, 3, 4, 5, 6], '22:00', '06:00')).toBe('Every day 22:00–06:00');
+    expect(label([1, 3, 5])).toBe('Mon, Wed, Fri 08:00–20:00');
+    expect(label([0, 1, 5, 6], '09:00', '09:00')).toBe('Mon, Fri–Sun');
+    expect(label([])).toBe('No days 08:00–20:00');
   });
 
-  it('keeps when a workflow runs by itself, and restarts its schedules when that changes', () => {
+  it("keeps a pause and a trigger's hours, and restarts its schedules when they change", () => {
     const definition = newDefinition('Daily', user, '2026-12-01T00:00:00.000Z');
+    const hours = {
+      days: [1, 2, 3, 4, 5],
+      from: '08:00',
+      to: '20:00',
+      timezone: 'America/Sao_Paulo',
+    };
     definition.graph.nodes[0].config = {
       trigger: 'schedule',
       schedules: [{ id: 's1', every: 'days', at: '09:00', since: '2026-12-01T00:00:00.000Z' }],
+      hours,
     };
-    const hours = { from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' };
-    const saved = definitionSchema.parse({ ...definition, automatic: 'hours', hours });
-    expect(saved).toMatchObject({ automatic: 'hours', hours });
-    expect(() =>
-      definitionSchema.parse({ ...definition, hours: { ...hours, from: '8:00' } }),
-    ).toThrow();
-    expect(() =>
-      definitionSchema.parse({ ...definition, hours: { ...hours, to: '24:00' } }),
-    ).toThrow();
+    const saved = definitionSchema.parse({ ...definition, automatic: false });
+    expect(saved.automatic).toBe(false);
+    expect(nodeConfig(saved.graph.nodes[0], 'start').hours).toEqual(hours);
+    // A trigger's hours that do not read hold it to none.
+    const read = (patch: Record<string, unknown>) =>
+      nodeConfig(
+        { ...saved.graph.nodes[0], config: { trigger: 'watch', hours: { ...hours, ...patch } } },
+        'start',
+      ).hours;
+    expect(read({ from: '8:00' })).toBeUndefined();
+    expect(read({ to: '24:00' })).toBeUndefined();
+    expect(read({ days: [7] })).toBeUndefined();
+    // Neither a release's words nor a newer one's pause it.
+    expect(definitionSchema.parse({ ...definition, automatic: 'off' }).automatic).toBeUndefined();
     // Slots it held back never start late: every schedule starts again from the change.
     const restarted = restartSchedules(saved, '2026-12-03T12:00:00.000Z');
     expect(nodeConfig(restarted.graph.nodes[0], 'start').schedules[0].since).toBe(
@@ -205,12 +252,9 @@ describe('workflow model', () => {
         updatedAt: 'now',
         body,
       });
-    expect(summary(saved)).toMatchObject({ automatic: 'hours', hours });
-    expect(summary({ ...definition, automatic: 'off', hours })).toMatchObject({
-      automatic: 'off',
-    });
-    expect(summary({ ...definition, automatic: 'off', hours })).not.toHaveProperty('hours');
-    expect(summary({ ...definition, automatic: 'on' })).not.toHaveProperty('automatic');
+    expect(summary(saved)).toMatchObject({ automatic: false });
+    expect(summary({ ...definition, automatic: true })).not.toHaveProperty('automatic');
+    expect(summary(definition)).not.toHaveProperty('automatic');
   });
 
   it('lets a workflow have many triggers and lists what computers watch, without secrets', () => {

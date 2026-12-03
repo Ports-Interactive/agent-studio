@@ -5,7 +5,9 @@
   import WorkflowIcon from './WorkflowIcon.svelte';
   import {
     chatEvents,
+    clockTime,
     conditionOps,
+    hoursLabel,
     overlapLabels,
     overlaps,
     runEndings,
@@ -23,6 +25,7 @@
     type TriggerKind,
     type NodeType,
     type Schedule,
+    type TriggerHours,
     type WorkflowGraph,
     type WorkflowNode,
   } from '$lib/workflow-model';
@@ -214,6 +217,28 @@
   ) => set(part, { ...(startConfig?.[part] as Record<string, unknown>), ...patch });
   const toggleIn = <T extends string>(list: T[], item: T, on: boolean) =>
     on ? [...new Set([...list, item])] : list.filter((x) => x !== item);
+  /**
+   * Holds this trigger to days and hours, or lets it start runs at any time, its schedules from now
+   * so the slots it held back never start late. Hours chosen first are Monday to Friday, 08:00 to
+   * 20:00 on this device's clock; changed, they stay on the clock they were on.
+   */
+  function setHours(patch: Partial<TriggerHours> | undefined) {
+    const before = startConfig?.hours;
+    const hours = patch
+      ? { days: [1, 2, 3, 4, 5], from: '08:00', to: '20:00', timezone, ...before, ...patch }
+      : undefined;
+    if (
+      hours &&
+      !(clockTime.safeParse(hours.from).success && clockTime.safeParse(hours.to).success)
+    )
+      return;
+    const next: Record<string, unknown> = { ...config };
+    if (hours) next.hours = hours;
+    else delete next.hours;
+    const since = new Date().toISOString();
+    if (schedules.length) next.schedules = schedules.map((schedule) => ({ ...schedule, since }));
+    change({ ...node, config: next });
+  }
   let copied = $state(false);
   async function copyUrl(url: string) {
     try {
@@ -888,6 +913,55 @@
             onchange={(value) => set('overlap', value)}
           />
         </div>
+        <div class="field">
+          <span>Active</span>
+          <ChoicePicker
+            field
+            label="Active"
+            options={[
+              { id: 'always', name: 'Always' },
+              { id: 'hours', name: 'Days and hours' },
+            ]}
+            value={startConfig.hours ? 'hours' : 'always'}
+            onchange={(value) => setHours(value === 'hours' ? {} : undefined)}
+          />
+        </div>
+        {#if startConfig.hours}
+          {@const hours = startConfig.hours}
+          <div class="days" role="group" aria-label="Active days">
+            {#each days as day, number}
+              <label class="day"
+                ><input
+                  type="checkbox"
+                  checked={hours.days.includes(number)}
+                  onchange={(event) =>
+                    setHours({
+                      days: event.currentTarget.checked
+                        ? [...hours.days, number].sort()
+                        : hours.days.filter((d) => d !== number),
+                    })}
+                />{day}</label
+              >
+            {/each}
+          </div>
+          <div class="field-row">
+            <label class="field"
+              ><span>From</span><input
+                type="time"
+                value={hours.from}
+                onchange={(event) => setHours({ from: event.currentTarget.value.slice(0, 5) })}
+              /></label
+            >
+            <label class="field"
+              ><span>To</span><input
+                type="time"
+                value={hours.to}
+                onchange={(event) => setHours({ to: event.currentTarget.value.slice(0, 5) })}
+              /></label
+            >
+          </div>
+          <p class="inspector-note">{hoursLabel(hours)} · {hours.timezone}</p>
+        {/if}
       {/if}
       {#if trigger === 'manual'}
       <fieldset class="list">

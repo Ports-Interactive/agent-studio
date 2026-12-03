@@ -48,12 +48,19 @@ async function listPulls(page: Page, pulls: { number: number; title: string; hea
   }, pulls);
 }
 const lastText = (request: Request) => request.messages.at(-1)?.text ?? '';
-/** Today at this time on the test computer's clock, which the browser's shares. */
-function today(hours: number, minutes = 0) {
-  const time = new Date();
-  time.setHours(hours, minutes, 0, 0);
-  return time;
+/**
+ * A day of December 2026 at this time on the test computer's clock, which the browser's shares:
+ * the 2nd is a Wednesday, the 4th a Friday.
+ */
+function december(day: number, hours: number, minutes = 0) {
+  return new Date(2026, 11, day, hours, minutes);
 }
+/** The desktop alerts shown so far. */
+const notices = (page: Page) =>
+  page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem('test-notices') ?? '[]') as { kind: string; body: string }[],
+  );
 /** A new static workflow whose assistant saved these steps, its graph on screen. */
 async function savedWorkflow(
   page: Page,
@@ -109,8 +116,8 @@ async function savedWorkflow(
 test('Review requests reviews each pull request in a chat of its own and follows it up', async ({
   page,
 }) => {
-  // Within its hours.
-  await page.clock.install({ time: today(12) });
+  // Within its days and hours.
+  await page.clock.install({ time: december(2, 12) });
   await mockDesktop(page, 'capabilities');
   await page.addInitScript(() => {
     const w = window as any;
@@ -153,6 +160,11 @@ test('Review requests reviews each pull request in a chat of its own and follows
   // chat counts as pending, on the sidebar or the app's icon.
   await reply(page, first.runId, 'Draft: a comment on line 3.');
   await reply(page, second.runId, 'Nothing to post.');
+  // The approval it waits for alerts you; a run with nothing to post never does (requested
+  // 2026-12-03).
+  await expect
+    .poll(async () => (await notices(page)).map((notice) => notice.kind), { timeout: 20_000 })
+    .toContain('attention');
   await expect(active.locator('.workflow-run-item')).toHaveCount(1);
   await expect(active.locator('.conversation-item:not(.workflow-run-item)')).toHaveCount(0);
   await expect(page.getByRole('status', { name: '0 pending chats', exact: true })).toHaveCount(1);
@@ -218,12 +230,13 @@ test('Review requests reviews each pull request in a chat of its own and follows
       Object.keys(JSON.parse(localStorage.getItem('test-workflow-files') ?? '{}')),
     ),
   ).toContain('triggers.json');
+  expect((await notices(page)).filter((notice) => notice.kind !== 'attention')).toEqual([]);
 });
 
 test('a watch reads one pull request alone, and starts its run at the next look when the store could not take it', async ({
   page,
 }) => {
-  await page.clock.install({ time: today(12) });
+  await page.clock.install({ time: december(2, 12) });
   await mockDesktop(page, 'capabilities');
   await page.addInitScript(() => {
     const w = window as any;
@@ -267,12 +280,12 @@ test('a watch reads one pull request alone, and starts its run at the next look 
   expect(await requests(page)).toHaveLength(1);
 });
 
-test('Review requests looks only within its hours, and a workflow with automatic runs off runs only by hand', async ({
+test('Review requests looks only on weekdays within its hours, and a paused workflow runs only by hand', async ({
   page,
 }) => {
-  test.setTimeout(60_000);
-  // Shortly before its hours end (requested 2026-12-03).
-  await page.clock.install({ time: today(19, 50) });
+  test.setTimeout(90_000);
+  // Shortly before its hours end on a Friday (requested 2026-12-03).
+  await page.clock.install({ time: december(4, 19, 50) });
   await mockDesktop(page, 'capabilities');
   await page.addInitScript(() => {
     const w = window as any;
@@ -290,7 +303,8 @@ test('Review requests looks only within its hours, and a workflow with automatic
     .click();
   const graph = page.locator('.workflow-main');
   await expect(graph.locator('.workflow-card')).toHaveCount(5);
-  await expect(graph).toContainText('Automatic runs 08:00–20:00');
+  const trigger = graph.locator('.workflow-card').first();
+  await expect(trigger).toContainText('Every 5 minutes · Mon–Fri 08:00–20:00');
   const looks = () => page.evaluate(() => ((window as any).workflowCommands ?? []).length);
 
   // Within its hours, its first look starts the pull request's review.
@@ -298,18 +312,19 @@ test('Review requests looks only within its hours, and a workflow with automatic
   await reply(page, (await requests(page))[0].runId, 'Nothing to post.');
   expect(await looks()).toBe(1);
 
-  // Past 20:00 it no longer looks, and a change waits for its hours to come again.
+  // Past 20:00 it no longer looks, nor on Saturday or Sunday: a change waits for Monday 08:00.
   await listPulls(page, [{ number: 1, title: 'Fix login', head: 'h1b' }]);
   await page.clock.fastForward('15:00');
+  await page.clock.fastForward('16:00:00');
   await page.waitForTimeout(5_000);
   expect(await looks()).toBe(1);
   expect(await requests(page)).toHaveLength(1);
-  await page.clock.fastForward('12:00:00');
+  await page.clock.fastForward('44:00:00');
   await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(2);
   expect(lastText((await requests(page))[1])).toContain('Head commit h1b');
   await reply(page, (await requests(page))[1].runId, 'Nothing to post.');
 
-  // Its settings hold its hours, and turn its automatic runs off.
+  // Its settings pause it.
   const settingsButton = graph.getByRole('button', { name: 'Workflow settings', exact: true });
   const openSettings = async () => {
     if ((await settingsButton.getAttribute('aria-pressed')) !== 'true')
@@ -317,17 +332,13 @@ test('Review requests looks only within its hours, and a workflow with automatic
   };
   await openSettings();
   const settings = page.getByRole('complementary', { name: 'Workflow settings' });
-  const automatic = settings.getByRole('combobox', { name: 'Automatic runs' });
-  await expect(automatic).toContainText('During hours');
-  await expect(settings.getByLabel('From', { exact: true })).toHaveValue('08:00');
-  await expect(settings.getByLabel('To', { exact: true })).toHaveValue('20:00');
-  await automatic.click();
-  await page.getByRole('option', { name: 'Off', exact: true }).click();
+  const automatic = settings.getByRole('checkbox', { name: 'Automatic runs' });
+  await expect(automatic).toBeChecked();
+  await automatic.uncheck();
   await expect(graph).toContainText('Automatic runs off');
-  await expect(settings.getByLabel('From', { exact: true })).toHaveCount(0);
   await expect(graph).not.toContainText('Saving…');
 
-  // Off, it starts nothing by itself, while Run still starts it by hand.
+  // Paused, it starts nothing by itself, while Run still starts it by hand.
   const lookedBefore = await looks();
   await listPulls(page, [{ number: 1, title: 'Fix login', head: 'h1c' }]);
   await page.clock.fastForward('15:00');
@@ -341,11 +352,31 @@ test('Review requests looks only within its hours, and a workflow with automatic
   // On again, it looks at once and starts the change it held back.
   await graph.getByRole('button', { name: 'Back to the workflow' }).click();
   await openSettings();
-  await automatic.click();
-  await page.getByRole('option', { name: 'On', exact: true }).click();
+  await automatic.check();
   await expect(graph).not.toContainText('Automatic runs off');
   await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(4);
   expect(lastText((await requests(page))[3])).toContain('Head commit h1c');
+  await reply(page, (await requests(page))[3].runId, 'Nothing to post.');
+
+  // Its trigger's settings hold its days and hours, and change them.
+  await trigger.click();
+  const inspector = page.locator('.workflow-inspector');
+  const active = inspector.getByRole('combobox', { name: 'Active' });
+  await expect(active).toContainText('Days and hours');
+  const days = inspector.getByRole('group', { name: 'Active days' });
+  for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
+    await expect(days.getByLabel(day, { exact: true })).toBeChecked();
+  for (const day of ['Sat', 'Sun'])
+    await expect(days.getByLabel(day, { exact: true })).not.toBeChecked();
+  await expect(inspector.getByLabel('From', { exact: true })).toHaveValue('08:00');
+  await expect(inspector.getByLabel('To', { exact: true })).toHaveValue('20:00');
+  await days.getByLabel('Sat', { exact: true }).check();
+  await expect(trigger).toContainText('Mon–Sat 08:00–20:00');
+  await active.click();
+  await page.getByRole('option', { name: 'Always', exact: true }).click();
+  await expect(days).toHaveCount(0);
+  await expect(trigger).toContainText('Every 5 minutes');
+  await expect(trigger).not.toContainText('08:00');
 });
 
 test('a Command step runs its script with values as variables and hands on its output', async ({

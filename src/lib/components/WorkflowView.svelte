@@ -40,9 +40,6 @@
   import type { WorkflowClient } from '$lib/workflow-client.svelte';
   import { mergeDefinition } from '$lib/workflow-merge';
   import {
-    activeHours,
-    automaticLabel,
-    clockTime,
     freshKey,
     freshNodeId,
     graphIssues,
@@ -59,8 +56,6 @@
     triggerOf,
     webhookSecret,
     WORKFLOW_ACCOUNT,
-    type ActiveHours,
-    type AutomaticMode,
     type NodeType,
     type RunDriverChoice,
     type TriggerKind,
@@ -210,33 +205,19 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void save(), 600);
   }
-  const automaticNote = $derived(draft ? automaticLabel(draft) : '');
+  const paused = $derived(draft?.automatic === false);
   /**
-   * Changes when its triggers start runs by themselves, and starts its schedules again from now,
-   * so the slots held back never start late. Hours chosen first hold 08:00 to 20:00 on this
-   * device's clock; changed, they stay on the clock they were on.
+   * Pauses its triggers, or lets them start runs again, its schedules from now so the slots held
+   * back never start late.
    */
-  function setAutomatic(change: { automatic?: AutomaticMode; hours?: Partial<ActiveHours> }) {
-    if (!draft) return;
-    const automatic = change.automatic ?? draft.automatic ?? 'on';
-    const hours =
-      change.hours || (automatic === 'hours' && !draft.hours)
-        ? {
-            ...activeHours(draft),
-            ...change.hours,
-            timezone:
-              draft.hours?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          }
-        : undefined;
-    const valid = (time: string) => clockTime.safeParse(time).success;
-    if (hours && !(valid(hours.from) && valid(hours.to))) return;
-    if (automatic === (draft.automatic ?? 'on') && (!hours || jsonEqual(hours, draft.hours)))
-      return;
+  function setAutomatic(on: boolean) {
+    if (!draft || on !== paused) return;
     edit((d) => {
-      if (automatic === 'on') delete d.automatic;
-      else d.automatic = automatic;
-      if (hours) d.hours = hours;
-      d.graph = restartSchedules(d, new Date().toISOString()).graph;
+      if (!on) d.automatic = false;
+      else {
+        delete d.automatic;
+        d.graph = restartSchedules(d, new Date().toISOString()).graph;
+      }
     });
   }
   async function save() {
@@ -722,8 +703,8 @@
           <p>
             {#if kind === 'definition'}
               {steps}
-              {steps === 1 ? 'step' : 'steps'}{#if automaticNote}
-                · {automaticNote}{/if}{#if saving || dirty}
+              {steps === 1 ? 'step' : 'steps'}{#if paused}
+                · Automatic runs off{/if}{#if saving || dirty}
                 · Saving…{/if}{#if blocking.length}
                 ·
                 <button
@@ -957,42 +938,13 @@
                   d.continueOn = next.continueOn;
                 })}
             />
-            <div class="field">
-              <span>Automatic runs</span>
-              <ChoicePicker
-                field
-                label="Automatic runs"
-                options={[
-                  { id: 'on', name: 'On' },
-                  { id: 'hours', name: 'During hours' },
-                  { id: 'off', name: 'Off' },
-                ]}
-                value={draft.automatic ?? 'on'}
-                onchange={(value) => setAutomatic({ automatic: value as AutomaticMode })}
-              />
-            </div>
-            {#if draft.automatic === 'hours'}
-              {@const hours = activeHours(draft)}
-              <div class="hours" role="group" aria-label="Hours">
-                <label class="field"
-                  ><span>From</span><input
-                    type="time"
-                    value={hours.from}
-                    onchange={(event) =>
-                      setAutomatic({ hours: { from: event.currentTarget.value.slice(0, 5) } })}
-                  /></label
-                >
-                <label class="field"
-                  ><span>To</span><input
-                    type="time"
-                    value={hours.to}
-                    onchange={(event) =>
-                      setAutomatic({ hours: { to: event.currentTarget.value.slice(0, 5) } })}
-                  /></label
-                >
-              </div>
-              <p class="settings-note">{hours.timezone}</p>
-            {/if}
+            <label class="checkbox"
+              ><input
+                type="checkbox"
+                checked={!paused}
+                onchange={(event) => setAutomatic(event.currentTarget.checked)}
+              />Automatic runs</label
+            >
             {#if issues.length}
               <ul class="issue-list">
                 {#each issues as issue, index (index)}<li class:blocking={issue.blocking}>
@@ -1511,19 +1463,6 @@
     gap: 5px;
   }
   .field > span {
-    color: var(--text-muted);
-    font-size: var(--text-xs);
-  }
-  .hours {
-    display: flex;
-    gap: 8px;
-  }
-  .hours .field {
-    flex: 1;
-    min-width: 0;
-  }
-  .settings-note {
-    margin: -6px 0 0;
     color: var(--text-muted);
     font-size: var(--text-xs);
   }

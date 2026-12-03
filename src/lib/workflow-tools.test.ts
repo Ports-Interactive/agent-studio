@@ -88,77 +88,99 @@ describe('workflow_save', () => {
     ]);
   });
 
-  it('sets when a workflow runs by itself, keeps it unless told, and restarts its schedules', async () => {
+  it('pauses a workflow and holds a trigger to its days and hours, never starting held slots late', async () => {
     const t = setup();
-    const nodes = [
-      {
-        key: 'daily',
-        type: 'start',
-        config: { trigger: 'schedule', schedules: [{ id: 's1', every: 'days', at: '08:00' }] },
-      },
-      { key: 'finish', type: 'end' },
-    ];
-    const edges = [{ source: 'daily', target: 'finish' }];
-    const hours = { from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' };
+    const hours = {
+      days: [1, 2, 3, 4, 5],
+      from: '08:00',
+      to: '20:00',
+      timezone: 'America/Sao_Paulo',
+    };
     const first = await t.call('workflow_save', {
       name: 'Daily',
-      nodes,
-      edges,
-      automatic: 'hours',
-      hours,
+      nodes: [
+        {
+          key: 'daily',
+          type: 'start',
+          config: {
+            trigger: 'schedule',
+            schedules: [{ id: 's1', every: 'days', at: '08:00' }],
+            hours,
+          },
+        },
+        { key: 'finish', type: 'end' },
+      ],
+      edges: [{ source: 'daily', target: 'finish' }],
     });
     let read = await t.call('workflow_read', { id: first.id });
-    expect(read).toMatchObject({ automatic: 'hours', hours });
-    // Saved again without them, it keeps them and its schedules keep their time.
-    t.advance(3_600_000);
-    const again = { name: 'Daily', nodes: read.nodes, edges: read.edges };
-    await t.call('workflow_save', { id: first.id, revision: read.revision, ...again });
-    read = await t.call('workflow_read', { id: first.id });
-    expect(read).toMatchObject({ automatic: 'hours', hours });
-    expect(t.schedules(first.id).map((s) => s.since)).toEqual(['2026-10-19T12:00:00.000Z']);
-    // Turned off, slots it held back never start late once it is on again.
-    t.advance(3_600_000);
-    await t.call('workflow_save', {
-      id: first.id,
-      revision: read.revision,
-      ...again,
-      automatic: 'off',
-    });
-    read = await t.call('workflow_read', { id: first.id });
-    expect(read.automatic).toBe('off');
-    expect(t.schedules(first.id).map((s) => s.since)).toEqual(['2026-10-19T14:00:00.000Z']);
-    // Hours without a time zone are on this computer's clock; one it does not know is refused.
-    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const hourly = { from: '09:00', to: '17:00' };
-    await t.call('workflow_save', {
-      id: first.id,
-      revision: read.revision,
-      ...again,
-      automatic: 'hours',
-      hours: hourly,
-    });
-    read = await t.call('workflow_read', { id: first.id });
-    expect(read.hours).toEqual({ ...hourly, timezone: local });
-    await expect(
+    type Node = { key: string; config: Record<string, unknown> };
+    const trigger = () => read.nodes.find((n: Node) => n.key === 'daily').config;
+    const again = (patch: Record<string, unknown> = {}) =>
       t.call('workflow_save', {
         id: first.id,
         revision: read.revision,
-        ...again,
-        hours: { ...hourly, timezone: 'Nowhere/City' },
-      }),
-    ).rejects.toThrow('hours.timezone is not a time zone this computer knows: Nowhere/City.');
-    await expect(
-      t.call('workflow_save', { ...again, hours: { from: '8:00', to: '20:00' } }),
-    ).rejects.toThrow('Invalid workflow_save input');
-    // On again, it says so.
-    await t.call('workflow_save', {
-      id: first.id,
-      revision: read.revision,
-      ...again,
-      automatic: 'on',
-    });
+        name: 'Daily',
+        nodes: read.nodes,
+        edges: read.edges,
+        ...patch,
+      });
+    const since = () => t.schedules(first.id).map((s) => s.since);
+    expect(read.automatic).toBe(true);
+    expect(trigger().hours).toEqual(hours);
+    // Saved again as read, it keeps them, and its schedules keep their time.
+    t.advance(3_600_000);
+    await again();
     read = await t.call('workflow_read', { id: first.id });
-    expect(read.automatic).toBe('on');
+    expect(trigger().hours).toEqual(hours);
+    expect(since()).toEqual(['2026-10-19T12:00:00.000Z']);
+    // Paused, it stays so until told otherwise, and once it goes on again the slots it held back
+    // never start late.
+    t.advance(3_600_000);
+    await again({ automatic: false });
+    read = await t.call('workflow_read', { id: first.id });
+    expect(read.automatic).toBe(false);
+    expect(since()).toEqual(['2026-10-19T12:00:00.000Z']);
+    t.advance(3_600_000);
+    await again();
+    read = await t.call('workflow_read', { id: first.id });
+    expect(read.automatic).toBe(false);
+    t.advance(3_600_000);
+    await again({ automatic: true });
+    read = await t.call('workflow_read', { id: first.id });
+    expect(read.automatic).toBe(true);
+    expect(since()).toEqual(['2026-10-19T16:00:00.000Z']);
+    await expect(again({ automatic: 'off' })).rejects.toThrow('Invalid workflow_save input');
+    // Changed hours start its schedules again too; hours without a time zone are on this
+    // computer's clock.
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const nodes = (value: unknown) =>
+      read.nodes.map((n: Node) =>
+        n.key === 'daily' ? { ...n, config: { ...n.config, hours: value } } : n,
+      );
+    t.advance(3_600_000);
+    await again({ nodes: nodes({ days: [1, 2, 3, 4, 5, 6], from: '09:00', to: '17:00' }) });
+    read = await t.call('workflow_read', { id: first.id });
+    expect(trigger().hours).toEqual({
+      days: [1, 2, 3, 4, 5, 6],
+      from: '09:00',
+      to: '17:00',
+      timezone: local,
+    });
+    expect(since()).toEqual(['2026-10-19T17:00:00.000Z']);
+    // Hours that do not read, or on a clock this computer does not know, are refused.
+    for (const value of [{ from: '8:00' }, { days: [7] }, 'weekdays', [1, 2]])
+      await expect(again({ nodes: nodes(value) })).rejects.toThrow(
+        'The hours of daily do not read: days are 0 to 6 (0 for Sunday), from and to are HH:MM.',
+      );
+    await expect(again({ nodes: nodes({ timezone: 'Nowhere/City' }) })).rejects.toThrow(
+      'The hours of daily name a time zone this computer does not know: Nowhere/City.',
+    );
+    // Taken away, it starts runs at any time.
+    t.advance(3_600_000);
+    await again({ nodes: nodes(null) });
+    read = await t.call('workflow_read', { id: first.id });
+    expect(trigger()).not.toHaveProperty('hours');
+    expect(since()).toEqual(['2026-10-19T18:00:00.000Z']);
   });
 });
 

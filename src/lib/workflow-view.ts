@@ -2,6 +2,7 @@ import type { Conversation, Message } from './domain';
 import { liveAction } from './activity-groups';
 import { arrangeSteps, flowsSideways, layeredLayout, STEP_WIDTH } from './workflow-layout';
 import {
+  hoursLabel,
   isNodeType,
   nodeCatalog,
   nodeConfig,
@@ -10,6 +11,7 @@ import {
   triggerOf,
   type Activation,
   type GraphIssue,
+  type NodeConfig,
   type NodeType,
   type RunAgent,
   type WorkflowEvent,
@@ -120,6 +122,55 @@ function replyActivity(reply: Message): string {
   return 'Working';
 }
 
+/** What starts a trigger's runs, in a few words. */
+function triggerSummary(
+  node: WorkflowNode,
+  config: NodeConfig<'start'>,
+  names: { computer?: (id: string) => string },
+): string {
+  switch (triggerOf(node)) {
+    case 'schedule':
+      return (
+        config.schedules
+          .filter((s) => s.enabled)
+          .map(scheduleLabel)
+          .join(' · ') || 'No schedule'
+      );
+    case 'chat': {
+      const c = config.chat;
+      const events = c.events.map((e) => chatEventLabels[e]).join(', ');
+      const where = c.environmentId
+        ? ` on ${names.computer?.(c.environmentId) ?? 'a computer'}`
+        : '';
+      return `${events || 'Nothing'} in ${c.title.trim() ? `“${c.title.trim()}”` : 'any chat'}${where}`;
+    }
+    case 'workflow':
+      return `A run ${config.workflow.statuses.join(', ') || 'ends'}`;
+    case 'webhook':
+      return 'A request to its URL';
+    case 'computer':
+      return `${config.computer.environmentId ? (names.computer?.(config.computer.environmentId) ?? 'A computer') : 'A computer'} goes ${config.computer.event}`;
+    case 'usage':
+      return 'A usage limit resets';
+    case 'watch': {
+      const watch = config.watch;
+      const where = watch.location
+        ? (names.computer?.(watch.location.environmentId) ?? 'A computer')
+        : '';
+      return [
+        `Every ${watch.every === 1 ? watch.unit.slice(0, -1) : `${watch.every} ${watch.unit}`}`,
+        where,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
+    default:
+      return config.inputs.length
+        ? `Run by hand · ${config.inputs.length} input${config.inputs.length === 1 ? '' : 's'}`
+        : 'Run by hand';
+  }
+}
+
 /** A step's settings in a few words, for its card. */
 export function stepSummary(
   node: WorkflowNode,
@@ -130,47 +181,11 @@ export function stepSummary(
   switch (type) {
     case 'start': {
       const config = nodeConfig(node, 'start');
-      switch (triggerOf(node)) {
-        case 'schedule':
-          return (
-            config.schedules
-              .filter((s) => s.enabled)
-              .map(scheduleLabel)
-              .join(' · ') || 'No schedule'
-          );
-        case 'chat': {
-          const c = config.chat;
-          const events = c.events.map((e) => chatEventLabels[e]).join(', ');
-          const where = c.environmentId
-            ? ` on ${names.computer?.(c.environmentId) ?? 'a computer'}`
-            : '';
-          return `${events || 'Nothing'} in ${c.title.trim() ? `“${c.title.trim()}”` : 'any chat'}${where}`;
-        }
-        case 'workflow':
-          return `A run ${config.workflow.statuses.join(', ') || 'ends'}`;
-        case 'webhook':
-          return 'A request to its URL';
-        case 'computer':
-          return `${config.computer.environmentId ? (names.computer?.(config.computer.environmentId) ?? 'A computer') : 'A computer'} goes ${config.computer.event}`;
-        case 'usage':
-          return 'A usage limit resets';
-        case 'watch': {
-          const watch = config.watch;
-          const where = watch.location
-            ? (names.computer?.(watch.location.environmentId) ?? 'A computer')
-            : '';
-          return [
-            `Every ${watch.every === 1 ? watch.unit.slice(0, -1) : `${watch.every} ${watch.unit}`}`,
-            where,
-          ]
-            .filter(Boolean)
-            .join(' · ');
-        }
-        default:
-          return config.inputs.length
-            ? `Run by hand · ${config.inputs.length} input${config.inputs.length === 1 ? '' : 's'}`
-            : 'Run by hand';
-      }
+      const what = triggerSummary(node, config, names);
+      // A trigger held to days and hours says when it starts runs.
+      return triggerOf(node) !== 'manual' && config.hours
+        ? `${what} · ${hoursLabel(config.hours)}`
+        : what;
     }
     case 'confirm':
       return nodeConfig(node, 'confirm').question || 'An approval';

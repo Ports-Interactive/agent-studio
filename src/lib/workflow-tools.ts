@@ -4,11 +4,10 @@ import { jsonEqual } from './json-equal';
 import { staticRun, type WorkflowHost } from './workflow-engine';
 import { arrangeSteps } from './workflow-layout';
 import {
-  automaticModes,
-  clockTime,
   configSchemas,
   freshNodeId,
   graphIssues,
+  hoursSchema,
   isNodeType,
   keyFrom,
   nodeConfig,
@@ -97,11 +96,8 @@ const inputs = {
       description: z.string().optional(),
       nodes: z.array(nodeInput),
       edges: z.array(edgeInput),
-      automatic: z.enum(automaticModes).optional(),
-      hours: z
-        .object({ from: clockTime, to: clockTime, timezone: z.string().min(1).optional() })
-        .strict()
-        .optional(),
+      // False pauses its triggers, true starts them again; left out, it stays as it was.
+      automatic: z.boolean().optional(),
     })
     .strict(),
   workflow_run: z
@@ -270,8 +266,7 @@ export async function generalCall(
               steps: s.steps,
               revision: s.revision,
               schedules: s.schedules,
-              automatic: s.automatic ?? 'on',
-              ...(s.hours ? { hours: s.hours } : {}),
+              automatic: s.automatic !== false,
             })),
           runs: summaries
             .filter((s) => s.kind === 'run')
@@ -302,8 +297,7 @@ export async function generalCall(
           revision: doc.revision,
           name: definition.name,
           description: definition.description,
-          automatic: definition.automatic ?? 'on',
-          ...(definition.hours ? { hours: definition.hours } : {}),
+          automatic: definition.automatic !== false,
           nodes: definition.graph.nodes,
           edges: definition.graph.edges,
           issues: graphIssues(definition.graph),
@@ -314,6 +308,35 @@ export async function generalCall(
     }
     case 'workflow_save': {
       const input = parsed.data as z.infer<typeof inputs.workflow_save>;
+      // A trigger's days and hours are on the clock of the time zone they name, or this
+      // computer's, and ones that do not read are refused rather than left out.
+      const local = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      for (const node of input.nodes) {
+        const config = node.config;
+        if (node.type !== 'start' || !config || !('hours' in config)) continue;
+        if (config.hours == null) {
+          delete config.hours;
+          continue;
+        }
+        const name = node.key || node.title || 'A trigger';
+        const given = config.hours as { timezone?: unknown };
+        const zone = typeof given.timezone === 'string' && given.timezone ? given.timezone : local;
+        const read = hoursSchema.safeParse(
+          typeof given === 'object' && !Array.isArray(given) ? { ...given, timezone: zone } : given,
+        );
+        if (!read.success)
+          throw new Error(
+            `The hours of ${name} do not read: days are 0 to 6 (0 for Sunday), from and to are HH:MM.`,
+          );
+        try {
+          new Intl.DateTimeFormat('en-US', { timeZone: read.data.timezone });
+        } catch {
+          throw new Error(
+            `The hours of ${name} name a time zone this computer does not know: ${read.data.timezone}.`,
+          );
+        }
+        config.hours = read.data;
+      }
       const { graph, issues } = normalizeGraph(input.nodes, input.edges);
       const existing = input.id ? await store.read(input.id) : undefined;
       if (input.id && (!existing || existing.kind !== 'definition'))
@@ -343,27 +366,20 @@ export async function generalCall(
         for (const schedule of config.schedules ?? [])
           schedule.since ??= kept.find((k) => k.id === schedule.id)?.since ?? at;
       }
+      // A change of a trigger's days and hours never lets the slots they held back start late.
+      for (const node of graph.nodes) {
+        if (node.type !== 'start') continue;
+        const config = node.config as { hours?: unknown; schedules?: { since?: string }[] };
+        const old = before?.graph.nodes.find((n) => n.id === node.id);
+        if (!jsonEqual(config.hours, old ? nodeConfig(old, 'start').hours : undefined))
+          for (const schedule of config.schedules ?? []) schedule.since = at;
+      }
       // A workflow its triggers start runs on a computer of its own: this one unless it has one.
       const triggered = graph.nodes.some((n) => n.type === 'start' && triggerOf(n) !== 'manual');
-      // When its triggers start runs by themselves: as it was, unless the call says. Hours are on
-      // the clock of the time zone they name, or this computer's.
-      const automatic = input.automatic ?? before?.automatic ?? 'on';
-      const zone = input.hours?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (input.hours)
-        try {
-          new Intl.DateTimeFormat('en-US', { timeZone: zone });
-        } catch {
-          throw new Error(`hours.timezone is not a time zone this computer knows: ${zone}.`);
-        }
-      const hours = input.hours
-        ? { from: input.hours.from, to: input.hours.to, timezone: zone || 'UTC' }
-        : (before?.hours ??
-          (automatic === 'hours'
-            ? { from: '08:00', to: '20:00', timezone: zone || 'UTC' }
-            : undefined));
-      // A change of when its triggers start runs never lets the slots it held back start late.
-      const restarted =
-        automatic !== (before?.automatic ?? 'on') || !jsonEqual(hours, before?.hours);
+      // Paused or not: as it was, unless the call says. Starting again never lets the slots held
+      // back while it was paused start late.
+      const automatic = input.automatic ?? before?.automatic !== false;
+      const restarted = automatic && before?.automatic === false;
       const definition: WorkflowDefinition = {
         name: input.name,
         description: input.description ?? before?.description ?? '',
@@ -372,8 +388,7 @@ export async function generalCall(
         elsewhere: before?.elsewhere ?? true,
         ...(before?.continueOn ? { continueOn: before.continueOn } : {}),
         ...(before?.assistant ? { assistant: before.assistant } : {}),
-        ...(automatic !== 'on' ? { automatic } : {}),
-        ...(hours ? { hours } : {}),
+        ...(automatic ? {} : { automatic: false }),
         createdAt: before?.createdAt ?? at,
         updatedAt: at,
         createdBy: before?.createdBy ?? actor,

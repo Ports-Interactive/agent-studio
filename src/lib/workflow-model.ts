@@ -114,6 +114,19 @@ export const scheduleSchema = z.object({
   since: time.optional(),
 });
 export type Schedule = z.infer<typeof scheduleSchema>;
+/** A time of day, HH:MM. */
+export const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+/**
+ * The days and hours a trigger starts runs by itself on (requested 2026-12-03): `days` (0 for
+ * Sunday, as a schedule's), from `from` until `to` on `timezone`'s clock (`withinHours`).
+ */
+export const hoursSchema = z.object({
+  days: z.array(z.number().int().min(0).max(6)).default([0, 1, 2, 3, 4, 5, 6]),
+  from: clockTime.default('08:00'),
+  to: clockTime.default('20:00'),
+  timezone: z.string().default('UTC'),
+});
+export type TriggerHours = z.infer<typeof hoursSchema>;
 
 /**
  * What starts a run at a Trigger step. A workflow may have several, each starting its own runs:
@@ -191,6 +204,9 @@ export const triggerConfigShape = {
   // While a run this trigger started is still going (for a Watch trigger, one for the same
   // item): start another, start none, or start it once the earlier one ends.
   overlap: z.enum(overlaps).default('parallel'),
+  // The days and hours it starts runs by itself on, any time without them. Hours that do not
+  // read leave it at any time rather than losing the rest of its settings.
+  hours: hoursSchema.optional().catch(undefined),
   computer: z
     .object({
       environmentId: anyId,
@@ -367,21 +383,6 @@ export const actorSchema = z.discriminatedUnion('kind', [
 ]);
 export type Actor = z.infer<typeof actorSchema>;
 
-/**
- * When a workflow's triggers start runs by themselves (requested 2026-12-03): always (`on`, as
- * when it says nothing), only between `hours.from` and `hours.to` on `hours.timezone`'s clock
- * (`hours`), or never (`off`), which leaves Run, workflow_run and Run workflow steps.
- */
-export const automaticModes = ['on', 'hours', 'off'] as const;
-export type AutomaticMode = (typeof automaticModes)[number];
-export const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-export const hoursSchema = z.object({
-  from: clockTime.default('08:00'),
-  to: clockTime.default('20:00'),
-  timezone: z.string().default('UTC'),
-});
-export type ActiveHours = z.infer<typeof hoursSchema>;
-
 export const definitionSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().default(''),
@@ -393,9 +394,8 @@ export const definitionSchema = z.object({
   continueOn: z.array(uuid).optional(),
   // The chat in which you change it with an agent, which the chat lists leave out.
   assistant: z.object({ conversationId: uuid }).optional(),
-  // When its triggers start runs by themselves (`startsByItself`).
-  automatic: z.enum(automaticModes).optional(),
-  hours: hoursSchema.optional(),
+  // False while its triggers start no run by themselves (`startsByItself`): it is paused.
+  automatic: z.boolean().optional().catch(undefined),
   createdAt: time,
   updatedAt: time,
   createdBy: actorSchema,
@@ -403,16 +403,21 @@ export const definitionSchema = z.object({
 });
 export type WorkflowDefinition = z.infer<typeof definitionSchema>;
 
-type Automatic = { automatic?: AutomaticMode; hours?: Partial<ActiveHours> };
-/** A workflow's hours, with the defaults of what it leaves out. */
-export const activeHours = (definition: Automatic): ActiveHours =>
-  hoursSchema.safeParse(definition.hours ?? {}).data ?? hoursSchema.parse({});
 const zoneClocks = new Map<string, Intl.DateTimeFormat>();
-/** The minutes since midnight at `at` on a time zone's clock, or on UTC's for a zone not known. */
-function minuteOfDay(at: number, timezone: string) {
+const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/**
+ * The weekday (0 for Sunday) and the minutes since midnight at `at` on a time zone's clock, or on
+ * UTC's for a zone not known.
+ */
+function zonedClock(at: number, timezone: string) {
   let clock = zoneClocks.get(timezone);
   if (!clock) {
-    const options = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+    const options = {
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    } as const;
     try {
       clock = new Intl.DateTimeFormat('en-US', { ...options, timeZone: timezone });
     } catch {
@@ -421,33 +426,72 @@ function minuteOfDay(at: number, timezone: string) {
     zoneClocks.set(timezone, clock);
   }
   const parts = clock.formatToParts(at);
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  return (part('hour') % 24) * 60 + part('minute');
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return {
+    weekday: weekdayNames.indexOf(part('weekday')),
+    minute: (Number(part('hour')) % 24) * 60 + Number(part('minute')),
+  };
 }
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
 /**
- * Whether a workflow's triggers may start a run by themselves at `at`: unless its automatic runs
- * are off, or `at` is outside its hours. Hours hold their start and end before their end (08:00
- * to 20:00 holds 08:00 and 19:59, not 20:00); an end before the start reaches past midnight, and
- * one equal to it holds the whole day.
+ * Whether `at` is within a trigger's days and hours: from `from` until `to` (08:00 to 20:00
+ * holds 08:00 and 19:59, not 20:00) on one of its days. An end before the start reaches past
+ * midnight into the next day, as a night shift does, and one equal to it holds the whole day.
  */
-export function startsByItself(definition: Automatic, at: number) {
-  if (definition.automatic === 'off') return false;
-  if (definition.automatic !== 'hours') return true;
-  const hours = activeHours(definition);
-  const now = minuteOfDay(at, hours.timezone);
+export function withinHours(hours: TriggerHours | undefined, at: number) {
+  if (!hours) return true;
+  const { weekday, minute } = zonedClock(at, hours.timezone);
+  const on = (day: number) => hours.days.includes((day + 7) % 7);
   const from = minutesOf(hours.from);
   const to = minutesOf(hours.to);
-  if (from === to) return true;
-  return from < to ? now >= from && now < to : now >= from || now < to;
+  if (from === to) return on(weekday);
+  if (from < to) return on(weekday) && minute >= from && minute < to;
+  return (on(weekday) && minute >= from) || (on(weekday - 1) && minute < to);
 }
-/** A workflow's automatic runs when they are not always: Automatic runs off, or their hours. */
-export function automaticLabel(definition: Automatic) {
-  if (definition.automatic === 'off') return 'Automatic runs off';
-  if (definition.automatic !== 'hours') return '';
-  const { from, to } = activeHours(definition);
-  return `Automatic runs ${from}–${to}`;
+type Starting = {
+  automatic?: boolean;
+  graph?: { nodes: { id: string; type: string; config?: unknown }[] };
+};
+/**
+ * Why a workflow's trigger starts no run by itself at `at`, or '' when it may: its automatic runs
+ * are off (requested 2026-12-03, to pause a workflow while it is fixed or you are away), or `at` is
+ * outside the trigger's days and hours. Run, workflow_run and Run workflow steps start it anyway.
+ */
+export function heldBack(definition: Starting, nodeId: string | undefined, at: number) {
+  if (definition.automatic === false) return 'Automatic runs off';
+  const node = definition.graph?.nodes.find((n) => n.id === nodeId && n.type === 'start');
+  return node && !withinHours(nodeConfig(node, 'start').hours, at)
+    ? 'Outside its days and hours'
+    : '';
+}
+/** Whether a workflow's trigger may start a run by itself at `at` (`heldBack`). */
+export const startsByItself = (definition: Starting, nodeId: string | undefined, at: number) =>
+  !heldBack(definition, nodeId, at);
+const weekOrder = [1, 2, 3, 4, 5, 6, 0];
+/** A trigger's days and hours in a few words: Mon–Fri 08:00–20:00, or Every day 22:00–06:00. */
+export function hoursLabel(hours: TriggerHours) {
+  const chosen = weekOrder.filter((day) => hours.days.includes(day));
+  // Consecutive days from Monday read as a span once there are three of them.
+  const spans: number[][] = [];
+  for (const day of chosen) {
+    const last = spans.at(-1);
+    if (last && weekOrder.indexOf(last.at(-1)!) + 1 === weekOrder.indexOf(day)) last.push(day);
+    else spans.push([day]);
+  }
+  const days =
+    chosen.length === 7
+      ? 'Every day'
+      : chosen.length
+        ? spans
+            .flatMap((span) =>
+              span.length >= 3
+                ? [`${weekdayNames[span[0]]}–${weekdayNames[span.at(-1)!]}`]
+                : span.map((day) => weekdayNames[day]),
+            )
+            .join(', ')
+        : 'No days';
+  return hours.from === hours.to ? days : `${days} ${hours.from}–${hours.to}`;
 }
 /**
  * The definition with every schedule set from `at`, as when a schedule is added: a change of
@@ -889,9 +933,8 @@ export const summarySchema = z.object({
     )
     .default([]),
   runsOn: z.string().optional(),
-  // When a workflow's triggers start runs by themselves, unless always.
-  automatic: z.enum(automaticModes).optional(),
-  hours: hoursSchema.optional(),
+  // False while a workflow is paused: its triggers start no run by themselves.
+  automatic: z.boolean().optional(),
   parent: z.string().optional(),
   // The chat to open: a workflow's assistant chat, or a dynamic workflow's orchestrator.
   chat: z.string().optional(),
@@ -941,6 +984,12 @@ export function backgroundRun(run: {
 }): boolean {
   const by = (run.createdBy as { kind?: unknown } | undefined)?.kind;
   return !!run.parent || by === 'workflow' || (run.mode !== 'dynamic' && by === 'agent');
+}
+
+/** Whether a trigger or a schedule started a run, rather than you, an agent or another run. */
+export function automaticRun(run: { createdBy?: unknown }): boolean {
+  const by = (run.createdBy as { kind?: unknown } | undefined)?.kind;
+  return by === 'trigger' || by === 'schedule';
 }
 
 /**
@@ -1014,8 +1063,6 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
     }
     const assistant = text((body.assistant as { conversationId?: unknown } | undefined)?.conversationId);
     const continueOn = ids(body.continueOn);
-    const automatic = automaticModes.find((mode) => mode === body.automatic && mode !== 'on');
-    const hours = automatic === 'hours' ? hoursSchema.safeParse(body.hours ?? {}).data : undefined;
     return {
       ...base,
       title: text(body.name) || 'Workflow',
@@ -1024,8 +1071,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
       schedules,
       triggers,
       ...(text(body.runsOn) ? { runsOn: text(body.runsOn) } : {}),
-      ...(automatic ? { automatic } : {}),
-      ...(hours ? { hours } : {}),
+      ...(body.automatic === false ? { automatic: false } : {}),
       elsewhere: body.elsewhere !== false,
       ...(continueOn ? { continueOn } : {}),
       ...(assistant ? { chat: assistant, conversations: [assistant] } : {}),

@@ -12,12 +12,8 @@ describe('ready-made workflows', () => {
       'America/Sao_Paulo',
     );
     expect(definition.name).toBe('Review requests');
-    // It looks from 08:00 to 20:00 on the clock of the computer that added it.
-    expect(definition.automatic).toBe('hours');
-    expect(definition.hours).toEqual({ from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' });
-    expect(presetDefinition('reviews', { kind: 'user' }).hours?.timezone).toBe(
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
+    // Its automatic runs are on.
+    expect(definition).not.toHaveProperty('automatic');
     // Nothing keeps it from running as saved.
     expect(graphIssues(definition.graph).filter((i) => i.blocking)).toEqual([]);
     expect(graphIssues(definition.graph)).toEqual([]);
@@ -28,6 +24,17 @@ describe('ready-made workflows', () => {
       watch: { shell: 'bash', every: 5, unit: 'minutes', id: 'url', version: 'version', initial: true },
     });
     expect(nodeConfig(watch, 'start').watch.script).toBe(REVIEWS_SCRIPT);
+    // It looks from Monday to Friday, 08:00 to 20:00, on the clock of the computer that added it.
+    expect(nodeConfig(watch, 'start').hours).toEqual({
+      days: [1, 2, 3, 4, 5],
+      from: '08:00',
+      to: '20:00',
+      timezone: 'America/Sao_Paulo',
+    });
+    const here = presetDefinition('reviews', { kind: 'user' }).graph.nodes[0];
+    expect(nodeConfig(here, 'start').hours?.timezone).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
     expect(nodeConfig(review, 'agent')).toMatchObject({ chatKey: '{{trigger.id}}' });
     // Its chats stay with the workflow, out of your chats.
     expect(review.config).not.toHaveProperty('yours');

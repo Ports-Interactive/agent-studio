@@ -16,6 +16,7 @@ import {
   KEPT_ALERTS,
   WORKFLOW_ACCOUNT,
   answerText,
+  automaticRun,
   backgroundRun,
   keyedChatId,
   nodeConfig,
@@ -260,6 +261,10 @@ export class RunDriver {
     // works, tells you only what it asks you (requested 2026-12-01): that chat or run hears its
     // end, and its Notify steps stay in its history.
     if (kind !== 'question' && backgroundRun(this.run)) return;
+    // A run a trigger or schedule started tells you what it asks, what its Notify steps say and
+    // that it failed, never only that it ended (requested 2026-12-03, after a review bot rang
+    // "Nothing to post" for each new reply on the pull requests it follows): nobody waits for it.
+    if (kind === 'completed' && automaticRun(this.run)) return;
     this.run.alerts = [
       ...this.run.alerts,
       { id: crypto.randomUUID(), kind, title: this.run.title, text, at: iso(this.now) },

@@ -892,9 +892,20 @@ describe('runs that work in the background', () => {
     expect(summary(driver).background).toBe(true);
   });
 
-  it('alerts at its end when you or a trigger started it', async () => {
+  it('alerts at its end when you started it', async () => {
+    const { t, driver } = await run({ kind: 'user' });
+    expect(await finish(t, driver)).toEqual([
+      ['question', 'art: Which wood?'],
+      ['notify', 'Quarters: Seven quarters made.'],
+      ['completed', 'Seven quarters made.'],
+    ]);
+    expect(summary(driver).background).toBe(false);
+  });
+
+  it('tells what it asks, its Notify steps and a failure when a trigger started it, never only its end', async () => {
+    // Requested 2026-12-03, after a review bot rang "Nothing to post" for each new reply on the
+    // pull requests it follows.
     for (const actor of [
-      { kind: 'user' as const },
       { kind: 'trigger' as const, nodeId: 'start', trigger: 'watch' },
       { kind: 'schedule' as const, scheduleId: 's1' },
     ]) {
@@ -902,9 +913,10 @@ describe('runs that work in the background', () => {
       expect(await finish(t, driver)).toEqual([
         ['question', 'art: Which wood?'],
         ['notify', 'Quarters: Seven quarters made.'],
-        ['completed', 'Seven quarters made.'],
       ]);
       expect(summary(driver).background).toBe(false);
+      driver.alert('failed', 'The look failed.');
+      expect(driver.run.alerts.at(-1)).toMatchObject({ kind: 'failed', text: 'The look failed.' });
     }
   });
 

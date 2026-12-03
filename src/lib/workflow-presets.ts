@@ -76,7 +76,8 @@ const POST_PROMPT = `Approved. Post what you drafted now with gh, as one review 
 
 /**
  * Review requests: a Watch trigger that finds pull requests waiting for your review, looking only
- * from 08:00 to 20:00 on the clock of the computer that adds it (requested 2026-12-03).
+ * from Monday to Friday, 08:00 to 20:00 on the clock of the computer that adds it (requested
+ * 2026-12-03).
  */
 function reviews(actor: Actor, now: string, timezone: string): WorkflowDefinition {
   const taken: string[] = [];
@@ -100,6 +101,7 @@ function reviews(actor: Actor, now: string, timezone: string): WorkflowDefinitio
     },
     // A pull request's next change waits for its run before it, which may wait for you.
     overlap: 'skip',
+    hours: { days: [1, 2, 3, 4, 5], from: '08:00', to: '20:00', timezone },
   });
   // Each pull request's chat stays with the workflow, as every chat a workflow starts does.
   const review = step('agent', 'review', 'Review', {
@@ -140,8 +142,6 @@ function reviews(actor: Actor, now: string, timezone: string): WorkflowDefinitio
     description:
       'Reviews the pull requests waiting for you on GitHub and follows them up as they change.',
     graph: { nodes, edges },
-    automatic: 'hours',
-    hours: { from: '08:00', to: '20:00', timezone },
     createdAt: now,
     updatedAt: now,
     createdBy: actor,

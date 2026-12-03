@@ -177,15 +177,23 @@ describe('relay webhooks', () => {
     expect(refused.status).toBe(409);
   });
 
-  it('refuse requests while its automatic runs are off or outside its hours', async () => {
+  it("refuse requests while its workflow is paused or outside its trigger's days and hours", async () => {
     const r = await relay();
-    const hour = new Date(r.advance(0)).getUTCHours();
+    const at = new Date(r.advance(0));
+    const hour = at.getUTCHours();
     const clock = (h: number) => `${String(h % 24).padStart(2, '0')}:00`;
-    const hook = async (automatic: Partial<WorkflowDefinition>) => {
+    const hook = async (paused: boolean, hours?: Record<string, unknown>) => {
       const id = crypto.randomUUID();
       const secret = webhookSecret();
-      const definition = { ...newDefinition('Deploy', { kind: 'user' }), ...automatic };
-      definition.graph.nodes[0].config = { trigger: 'webhook', webhook: { secret } };
+      const definition: WorkflowDefinition = {
+        ...newDefinition('Deploy', { kind: 'user' }),
+        ...(paused ? { automatic: false } : {}),
+      };
+      definition.graph.nodes[0].config = {
+        trigger: 'webhook',
+        webhook: { secret },
+        ...(hours ? { hours } : {}),
+      };
       definition.runsOn = r.desktop;
       await r.call('PUT', `workflows/${id}`, {
         kind: 'definition',
@@ -194,18 +202,23 @@ describe('relay webhooks', () => {
       });
       return r.hook(`/v1/hooks/${id}/${definition.graph.nodes[0].id}/${secret}`, '{}');
     };
-    expect(await hook({ automatic: 'off' })).toMatchObject({
+    expect(await hook(true)).toMatchObject({
       status: 409,
       body: { error: 'Automatic runs off.' },
     });
     const later = { from: clock(hour + 1), to: clock(hour + 2), timezone: 'UTC' };
-    expect(await hook({ automatic: 'hours', hours: later })).toMatchObject({
+    expect(await hook(false, later)).toMatchObject({
       status: 409,
-      body: { error: `Automatic runs ${later.from}–${later.to}.` },
+      body: { error: 'Outside its days and hours.' },
     });
     const now = { from: clock(hour), to: clock(hour + 1), timezone: 'UTC' };
-    expect((await hook({ automatic: 'hours', hours: now })).status).toBe(202);
-    expect((await hook({ automatic: 'on' })).status).toBe(202);
+    expect((await hook(false, now)).status).toBe(202);
+    // Within its hours, on a day it does not run.
+    const today = at.getUTCDay();
+    const others = [0, 1, 2, 3, 4, 5, 6].filter((day) => day !== today);
+    expect((await hook(false, { ...now, days: others })).status).toBe(409);
+    expect((await hook(false, { ...now, days: [today] })).status).toBe(202);
+    expect((await hook(false)).status).toBe(202);
   });
 });
 

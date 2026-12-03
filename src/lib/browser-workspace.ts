@@ -79,13 +79,17 @@ function legacyOwnerCopy(storage: Storage): [string, string][] | undefined {
   }
 }
 
+// What a workspace keeps in localStorage itself: drafts, and its accounts' usage readings
+// (src/lib/usage-cache.ts).
+const localSuffixes = [':drafts', ':usage'];
+
 // Earlier releases kept this cache in localStorage. Move it into the store unchanged, never
-// replacing newer stored data; drafts stay in localStorage.
+// replacing newer stored data; drafts and usage readings stay in localStorage.
 export async function adoptBrowserStorage(store: BrowserWorkspaceStore, storage: Storage) {
   const copies = new Map<string, string>();
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-    if (key?.startsWith(scopePrefix) && !key.endsWith(':drafts'))
+    if (key?.startsWith(scopePrefix) && !localSuffixes.some((suffix) => key.endsWith(suffix)))
       copies.set(key, storage.getItem(key) ?? '');
   }
   const legacy = legacyOwnerCopy(storage);
@@ -116,8 +120,9 @@ export async function clearBrowserWorkspace(
   scope: BrowserWorkspaceScope,
 ) {
   const key = browserScopeKey(scope);
-  // Drafts, and copies an earlier release has not moved yet, are in localStorage.
-  for (const suffix of ['', ':sync', ':backup', ':drafts']) storage.removeItem(`${key}${suffix}`);
+  // Drafts, usage readings, and copies an earlier release has not moved yet, are in localStorage.
+  for (const suffix of ['', ':sync', ':backup', ...localSuffixes])
+    storage.removeItem(`${key}${suffix}`);
   await store.update((keys) => ({
     remove: keys.filter((stored) => stored === key || stored.startsWith(`${key}:`)),
   }));

@@ -679,3 +679,114 @@ test('Connections shows what an agent’s accounts on a computer used together',
     '95% used, recommended 80%, average of 1 account',
   );
 });
+
+test('the next start shows the accounts’ last usage until it has read them all again', async ({
+  page,
+}) => {
+  const ids = await twoClaudeAccounts(
+    page,
+    { '5-hour': 95, Weekly: 50 },
+    { '5-hour': 85, Weekly: 30 },
+  );
+  const overall = page
+    .getByRole('article', { name: 'Claude connections', exact: true })
+    .getByRole('region', { name: 'Overall usage', exact: true });
+  const used = (label: string) =>
+    overall.getByRole('progressbar', { name: `${label} limit used`, exact: true });
+  const own = (name: string) =>
+    page
+      .getByRole('region', { name: `Usage for ${name}`, exact: true })
+      .getByRole('progressbar', { name: '5-hour limit used', exact: true });
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await expect(used('5-hour')).toHaveAttribute(
+    'aria-valuetext',
+    '90% used, recommended 80%, average of 2 accounts',
+  );
+  // This device keeps the readings it took.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('agent-studio.usage-readings') ?? ''))
+    .toContain('"usedPercent":85');
+
+  // The next start of the app reads the accounts again, which the test holds until it lets each
+  // reading through, the CLI login's now lower.
+  await setUsage(page, ids.login, { '5-hour': 55, Weekly: 50 });
+  await page.evaluate(
+    (held) => localStorage.setItem('test-hold-usage', JSON.stringify(held)),
+    [ids.login, ids.second],
+  );
+  await page.addInitScript(() => {
+    const state = window as any;
+    const native = state.__TAURI_INTERNALS__;
+    const invoke = native.invoke;
+    native.invoke = async (command: string, args: any) => {
+      const held: string[] = JSON.parse(localStorage.getItem('test-hold-usage') ?? '[]');
+      if (command === 'read_usage' && held.includes(args?.connectionId))
+        await new Promise((resolve) =>
+          (state.heldUsage ??= []).push({ id: args.connectionId, resolve }),
+        );
+      return invoke(command, args);
+    };
+  });
+  const release = (connection: string) =>
+    page.evaluate((connection) => {
+      const state = window as any;
+      const held: string[] = JSON.parse(localStorage.getItem('test-hold-usage') ?? '[]');
+      localStorage.setItem(
+        'test-hold-usage',
+        JSON.stringify(held.filter((id) => id !== connection)),
+      );
+      for (const read of state.heldUsage ?? []) if (read.id === connection) read.resolve();
+    }, connection);
+  await page.reload();
+
+  // Below the composer, the CLI login's last reading shows as it was read, with its pace,
+  // rather than waiting gray.
+  const strip = page.locator('.composer-area .usage-strip');
+  await expect(strip.getByRole('progressbar', { name: '5-hour limit used' })).toHaveAttribute(
+    'aria-valuetext',
+    '95% used, recommended 80%',
+  );
+  await expect(strip).not.toContainText('Checking…');
+  await page.locator('.composer-area').screenshot({ path: 'artifacts/usage-kept-composer.png' });
+
+  // Connections shows each account's and what they used together at once.
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await expect(own('Claude CLI login')).toHaveAttribute(
+    'aria-valuetext',
+    '95% used, recommended 80%',
+  );
+  await expect(used('5-hour')).toHaveAttribute(
+    'aria-valuetext',
+    '90% used, recommended 80%, average of 2 accounts',
+  );
+  await overall.evaluate((region) => {
+    const seen: string[] = ((window as any).overallSeen = []);
+    const note = () => {
+      const value = region.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext');
+      if (value && seen.at(-1) !== value) seen.push(value);
+    };
+    note();
+    new MutationObserver(note).observe(region, { attributes: true, childList: true, subtree: true });
+  });
+  // An account's newer reading shows in its own bars, while what they used together waits for
+  // the other's.
+  await release(ids.login);
+  await expect(own('Claude CLI login')).toHaveAttribute(
+    'aria-valuetext',
+    '55% used, recommended 80%',
+  );
+  await expect(used('5-hour')).toHaveAttribute(
+    'aria-valuetext',
+    '90% used, recommended 80%, average of 2 accounts',
+  );
+  await release(ids.second);
+  await expect(used('5-hour')).toHaveAttribute(
+    'aria-valuetext',
+    '70% used, recommended 80%, average of 2 accounts',
+  );
+  // It changed once.
+  expect(await page.evaluate(() => (window as any).overallSeen)).toEqual([
+    '90% used, recommended 80%, average of 2 accounts',
+    '70% used, recommended 80%, average of 2 accounts',
+  ]);
+});

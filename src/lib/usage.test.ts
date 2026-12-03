@@ -4,6 +4,7 @@ import {
   contextFor,
   creditReading,
   accountLimits,
+  checkedLabel,
   estimatePromptTokens,
   isStale,
   recordedUsage,
@@ -372,6 +373,29 @@ describe('usage and context semantics', () => {
     expect(resetLabel(1000, 1e6)).toContain('Reset due');
     expect(isStale(snapshot, snapshot.windows[0], 1100000)).toBe(false);
     expect(isStale(snapshot, snapshot.windows[0], 2000000)).toBe(true);
+  });
+  it('lets an old reading stand while its account is read again, but not past its reset', () => {
+    // Read at 1,000 s: an hour later the weekly limit, which resets at 9,000 s, is still current
+    // while a newer reading is under way or due.
+    const [fiveHour, week] = snapshot.windows;
+    expect(isStale(snapshot, week, 4_600_000)).toBe(true);
+    expect(isStale(snapshot, week, 4_600_000, true)).toBe(false);
+    // The 5-hour limit reset at 2,000 s, since it was read.
+    expect(isStale(snapshot, fiveHour, 4_600_000, true)).toBe(true);
+  });
+  it('says when a reading was taken: its time today, else its weekday, else its date', () => {
+    const now = new Date(2026, 11, 3, 15, 0).getTime();
+    const label = (date: Date) => checkedLabel(date.getTime() / 1000, now);
+    const time = (date: Date) =>
+      date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const today = new Date(2026, 11, 3, 9, 30);
+    expect(label(today)).toBe(`Checked ${time(today)}`);
+    const tuesday = new Date(2026, 11, 1, 9, 30);
+    const weekday = tuesday.toLocaleDateString([], { weekday: 'long' });
+    expect(label(tuesday)).toBe(`Checked ${weekday}, ${time(tuesday)}`);
+    const earlier = new Date(2026, 10, 20, 9, 30);
+    const date = earlier.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    expect(label(earlier)).toBe(`Checked ${date}, ${time(earlier)}`);
   });
   it('estimates replayed context rather than summing billing, and accounts for drafts and switches', () => {
     const user = {

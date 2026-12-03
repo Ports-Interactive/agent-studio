@@ -194,6 +194,17 @@ describe('quota pace', () => {
       'unknown',
     );
   });
+  it('lets a reading stand, however old, while a newer one of its account is under way or due', () => {
+    const later = now + 3_600_000;
+    expect(quotaPace(window, snapshot, later).state).toBe('unknown');
+    expect(quotaPace(window, snapshot, later, false, true)).toMatchObject({
+      state: 'ahead',
+      expectedPercent: 50,
+    });
+    // Not past its reset, which a reading from before it cannot tell, nor once reading it failed.
+    expect(quotaPace(window, snapshot, now + 3 * 3_600_000, false, true).state).toBe('unknown');
+    expect(quotaPace(window, snapshot, later, true, true).state).toBe('unknown');
+  });
 });
 
 describe('context capacity and measured growth', () => {

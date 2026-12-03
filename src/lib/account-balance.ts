@@ -202,12 +202,19 @@ export function balanceGroups(fleet: Fleet) {
 
 /** One balanced account's usage, for what the accounts balanced on a computer used together. */
 export type PoolReading = {
-  /** Its latest reading, when it has one. */
+  /** Its connection, which names the account on that computer. */
+  connectionId?: string;
+  /** Its latest reading, when it has one, which may be one this device kept from an earlier start. */
   snapshot?: UsageSnapshot;
   /** A reading of it is under way, or its first one is due. */
   loading: boolean;
   /** It cannot be read now, so its last reading is only what it was. */
   failed: boolean;
+  /**
+   * A newer reading of it is under way or due, also once its check here or its computer answers,
+   * which what the accounts used together waits for before it changes.
+   */
+  pending?: boolean;
   /** The kinds of limit its bars showed after its last reading on this device, when they did. */
   expected?: readonly LimitSlot[];
 };
@@ -245,10 +252,13 @@ const poolLabels: Record<LimitSlot, string> = {
  * What the accounts balanced on a computer used together, limit by limit, as each account's bars
  * show its own (requested 2026-11-10): whether, all accounts taken together, more was used than
  * even use of each account would have used by now. Only current readings count, as only they
- * have a guide; an account without one, or whose reading lists only some of its limits, is
- * `unread` in every limit it may have. Until the first readings arrive, the limits the accounts
- * may have wait unmeasured: those their bars showed after their last readings on this device,
- * when every account waiting has shown its own here.
+ * have a guide: the last reading of an account that can be read, however old, until a newer one
+ * replaces it, so readings this device kept from an earlier start count from the start
+ * (requested 2026-12-03). An account that cannot be read, whose limit reset since its reading, or
+ * whose reading lists only some of its limits, is `unread` in every limit it may have. Until the
+ * first readings arrive, the limits the accounts may have wait unmeasured: those their bars
+ * showed after their last readings on this device, when every account waiting has shown its own
+ * here.
  */
 export function poolUsage(
   provider: ProviderId,
@@ -270,7 +280,7 @@ export function poolUsage(
       let tally = tallies.get(slot);
       if (!tally)
         tallies.set(slot, (tally = { used: [], from: [], to: [], daily: false, unread: 0 }));
-      const pace = quotaPace(window, snapshot, now, failed);
+      const pace = quotaPace(window, snapshot, now, failed, !failed);
       if (pace.state === 'unknown' || window.usedPercent == null || !pace.guide) tally.unread++;
       else {
         tally.used.push(window.usedPercent);
@@ -315,6 +325,23 @@ export function poolUsage(
     expectedPercent: null,
     pace: { state: 'unknown', label: 'Pace unavailable', tone: 'muted', detail: '', advice: '' },
   }));
+}
+
+/**
+ * What the accounts used together shows, which changes once for a round of readings rather than
+ * with each reading that comes in (requested 2026-12-03): while any of its accounts has a newer
+ * reading under way or due (`pending`), it keeps what it showed, and once they all answered it
+ * shows what they used. It shows that at once when it showed nothing yet, and when the accounts
+ * it adds up change, as when Settings leaves one out. One per place it is shown.
+ */
+export function poolHold() {
+  let shown: { accounts: string; limits: PoolLimit[] } | undefined;
+  return (provider: ProviderId, readings: readonly PoolReading[], now: number) => {
+    const accounts = `${provider} ${readings.map((reading) => reading.connectionId).join(' ')}`;
+    if (shown?.accounts !== accounts || !readings.some((reading) => reading.pending))
+      shown = { accounts, limits: poolUsage(provider, readings, now) };
+    return shown.limits;
+  };
 }
 
 /**

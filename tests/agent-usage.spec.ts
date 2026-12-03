@@ -323,13 +323,27 @@ test('the Agent picker keeps its width while it reads its accounts', async ({ pa
   await expect.poll(values).not.toContain('Checking…');
   const read = await layout();
   expect(new Set(read.bars.map((bar) => bar.slot))).toEqual(new Set(['weekly', 'fable-weekly']));
+  const shown = await values();
   await agent.press('Escape');
+  // This device keeps the readings it took.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('agent-studio.usage-readings') ?? ''))
+    .toContain(second);
 
   // The next start of the app reads every account again: until the readings arrive, each
-  // account's bars wait in the places its last reading filled, and nothing moves once they do.
+  // account's bars show the last reading this device kept, and nothing moves once they do.
   await page.evaluate(() =>
     localStorage.setItem('test-hold-usage', JSON.stringify(['claude', 'codex', 'gemini'])),
   );
+  await page.reload();
+  await chooseTestFolder(page);
+  await agent.click();
+  await expect.poll(values).toEqual(shown);
+  expect(await layout()).toEqual(read);
+  await agent.press('Escape');
+
+  // Without them, as before this device kept any, the bars wait in the places they filled.
+  await page.evaluate(() => localStorage.removeItem('agent-studio.usage-readings'));
   await page.reload();
   await chooseTestFolder(page);
   await agent.click();

@@ -25,9 +25,10 @@
 
   // An account's 5-hour and weekly limits as the compact bars below the composer draw them,
   // for a list of accounts such as the Agent picker: only those its reading reports, waiting as
-  // Checking… while its first reading loads, in the places its last reading here filled. They
-  // sit in one row, each kind of limit in its column of the list (`columns`), so the accounts
-  // line up.
+  // Checking… while its first reading loads, in the places its last reading here filled, and as
+  // last read, a reading this device kept from an earlier start included, while a newer one
+  // loads. They sit in one row, each kind of limit in its column of the list (`columns`), so the
+  // accounts line up.
   let {
     provider,
     snapshot,
@@ -56,8 +57,10 @@
       loading && !failed,
       expected,
     ).map((window) => {
-      const pace = quotaPace(window, snapshot, now, failed);
-      const stale = !!snapshot && (failed || isStale(snapshot, window, now));
+      // A reading of an account that can still be read stands, however old, until the newer one
+      // the picker asks for arrives.
+      const pace = quotaPace(window, snapshot, now, failed, !failed);
+      const stale = !!snapshot && (failed || isStale(snapshot, window, now, !failed));
       return {
         ...window,
         slot: limitSlot(window),

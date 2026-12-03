@@ -5,9 +5,11 @@ import {
   balancedAccount,
   excludedConnections,
   levelPoints,
+  poolHold,
   poolUsage,
   workflowCandidates,
   type BalanceCandidate,
+  type PoolLimit,
   type PoolReading,
 } from './account-balance';
 import type { Message } from './domain';
@@ -591,15 +593,22 @@ describe('what the accounts balanced on a computer used together', () => {
 
   it('leaves out accounts without a current reading, and says how many', () => {
     const fresh = current(reading([guided(300, 60, 50), guided(10080, 40, 40)]));
+    // An account that can be read keeps its last reading, however old, as one this device kept
+    // from an earlier start, until the newer one arrives.
     const old: PoolReading = current({
-      ...reading([guided(300, 99, 50), guided(10080, 99, 50)]),
+      ...reading([guided(300, 80, 50), guided(10080, 60, 50)]),
       checkedAt: seconds(now) - 600,
+    });
+    // Not past the reset of its limit, which a reading from before it cannot tell.
+    const reset: PoolReading = current({
+      ...reading([limit(300, 99, seconds(now - hour))]),
+      checkedAt: seconds(now - 2 * hour),
     });
     const failed: PoolReading = { ...current(claude(99, 99)), failed: true };
     const loading: PoolReading = { loading: true, failed: false };
-    expect(pool([fresh, old, failed, loading])).toEqual([
-      expect.objectContaining({ id: 'five-hour', counted: 1, unread: 3, used: 60 }),
-      expect.objectContaining({ id: 'weekly', counted: 1, unread: 3, used: 40 }),
+    expect(pool([fresh, old, reset, failed, loading])).toEqual([
+      expect.objectContaining({ id: 'five-hour', counted: 2, unread: 3, used: 70 }),
+      expect.objectContaining({ id: 'weekly', counted: 2, unread: 2, used: 50 }),
     ]);
     // Live updates alone name the limits they concern: the account may have the others too.
     const live: PoolReading = current({
@@ -658,6 +667,33 @@ describe('what the accounts balanced on a computer used together', () => {
       'five-hour',
       'weekly',
     ]);
+  });
+
+  it('changes once its accounts all answered, rather than with each reading', () => {
+    const show = poolHold();
+    const account = (connectionId: string, used: number, pending = false): PoolReading => ({
+      ...current(reading([guided(300, used, 50)])),
+      connectionId,
+      pending,
+    });
+    const used = (limits: PoolLimit[]) => limits.map((limit) => limit.usedPercent);
+    // Readings kept from an earlier start show at once, while the accounts are read again.
+    expect(used(show('claude', [account('a', 40, true), account('b', 60, true)], now))).toEqual([
+      50,
+    ]);
+    // A reading that arrives while another is still due changes nothing yet.
+    expect(used(show('claude', [account('a', 80), account('b', 60, true)], now))).toEqual([50]);
+    // Once every account answered, it shows what they used.
+    expect(used(show('claude', [account('a', 80), account('b', 40)], now))).toEqual([60]);
+    // The next round, the same.
+    expect(used(show('claude', [account('a', 90), account('b', 40, true)], now))).toEqual([60]);
+    // Accounts left out or added change it at once.
+    expect(used(show('claude', [account('a', 90, true)], now))).toEqual([90]);
+    expect(used(show('claude', [account('a', 90), account('c', 10, true)], now))).toEqual([50]);
+    // An account that cannot be read is waited for no longer, and leaves the averages.
+    expect(
+      used(show('claude', [account('a', 20), { ...account('c', 10), failed: true }], now)),
+    ).toEqual([20]);
   });
 });
 

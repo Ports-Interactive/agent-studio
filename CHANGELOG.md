@@ -5,6 +5,31 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.4.6 - 2026-12-03
+
+### Added
+
+- A workflow's settings can switch its Automatic runs off, pausing all its triggers while Run still
+  starts it by hand
+- Each trigger can keep to days and hours of its own: Review requests looks Monday to Friday, 08:00
+  to 20:00
+- Workflows take part in reservations: their commands, Watch looks and Screen action steps wait at
+  the computer's gate and say for what, their chats keep worktree claims and turns between replies,
+  and the Reservations window names them
+
+### Changed
+
+- A run a trigger or schedule started no longer alerts just because it ended, so Review requests
+  stops announcing Nothing to post, while its questions, Notify steps and failures still alert
+
+### Fixed
+
+- A chat a workflow step keeps moves to another account when its own needs sign-in or reached a
+  limit
+- Usage shows each account's last reading at once while the app reads it again, and Overall usage
+  changes once a round rather than with each reading
+- Snoozed chats come before the workflows that run now in the Active tab
+
 ## 1.4.5 - 2026-12-01
 
 ### Changed

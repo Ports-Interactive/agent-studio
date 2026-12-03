@@ -2680,10 +2680,10 @@
 
   // ---- Workflows (docs/WORKFLOWS.md) -----------------------------------------------------------
   const activeWorkflow = $derived(active ? workflows.runOf(active.id) : undefined);
-  // Workflows that run now lead the Active list and are counted on the Workflow tab: each run you
-  // or a trigger started, without the runs another run started, which that run shows, and those a
-  // chat started to work in the background, as its sub-agents, unless they wait for you
-  // (requested 2026-12-01).
+  // Workflows that run now follow the snoozed chats atop the Active list (requested 2026-12-03)
+  // and are counted on the Workflow tab: each run you or a trigger started, without the runs
+  // another run started, which that run shows, and those a chat started to work in the
+  // background, as its sub-agents, unless they wait for you (requested 2026-12-01).
   const runsInProgress = $derived(
     [...workflows.summaries.values()]
       .filter(
@@ -8466,6 +8466,51 @@
           hidden={conversationScope !== group.id}
           data-order-space={group.id === 'active' ? 'computers' : undefined}
         >
+          {#if group.id === 'active' && listedSnoozes.length}<section
+              class="snoozed-chats"
+              aria-labelledby="snoozed-heading"
+            >
+              <h2 id="snoozed-heading" class="snoozed-heading">
+                <AlarmClock size={13} aria-hidden="true" />Snoozed
+              </h2>
+              {#each listedSnoozes as c (c.id)}{@const location = conversationLocation(
+                  c,
+                  workspace.fleet,
+                  installation,
+                )}
+                <div class="snoozed-chat" role="group" aria-label={c.title}>
+                  <span class="snoozed-title" title={c.title}
+                    >{#if location?.path}<FolderIcon
+                        icon={folderIconOf(iconsByFolder, location)?.icon}
+                        size={13}
+                      />{:else}<MessageCircle size={13} aria-hidden="true" />{/if}<span
+                      >{c.title}</span
+                    ></span
+                  >
+                  <div class="snoozed-actions">
+                    <button
+                      class="snoozed-open"
+                      title="Open"
+                      aria-label="Open"
+                      onclick={() => openSnoozed(c)}
+                      ><MessageSquare size={14} aria-hidden="true" /></button
+                    >
+                    <button
+                      title="Snooze again"
+                      aria-label="Snooze again"
+                      onclick={(event) => leaveSnoozed(event, c, true)}
+                      ><AlarmClock size={14} aria-hidden="true" /></button
+                    >
+                    <button
+                      title="Close"
+                      aria-label="Close"
+                      onclick={(event) => leaveSnoozed(event, c, false)}
+                      ><X size={14} aria-hidden="true" /></button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </section>{/if}
           {#if group.id === 'active' && listedRuns.length}<section
               class="running-workflows"
               aria-labelledby="running-workflows-heading"
@@ -8509,51 +8554,6 @@
                         aria-hidden="true"
                       />{/if}</button
                   >
-                </div>
-              {/each}
-            </section>{/if}
-          {#if group.id === 'active' && listedSnoozes.length}<section
-              class="snoozed-chats"
-              aria-labelledby="snoozed-heading"
-            >
-              <h2 id="snoozed-heading" class="snoozed-heading">
-                <AlarmClock size={13} aria-hidden="true" />Snoozed
-              </h2>
-              {#each listedSnoozes as c (c.id)}{@const location = conversationLocation(
-                  c,
-                  workspace.fleet,
-                  installation,
-                )}
-                <div class="snoozed-chat" role="group" aria-label={c.title}>
-                  <span class="snoozed-title" title={c.title}
-                    >{#if location?.path}<FolderIcon
-                        icon={folderIconOf(iconsByFolder, location)?.icon}
-                        size={13}
-                      />{:else}<MessageCircle size={13} aria-hidden="true" />{/if}<span
-                      >{c.title}</span
-                    ></span
-                  >
-                  <div class="snoozed-actions">
-                    <button
-                      class="snoozed-open"
-                      title="Open"
-                      aria-label="Open"
-                      onclick={() => openSnoozed(c)}
-                      ><MessageSquare size={14} aria-hidden="true" /></button
-                    >
-                    <button
-                      title="Snooze again"
-                      aria-label="Snooze again"
-                      onclick={(event) => leaveSnoozed(event, c, true)}
-                      ><AlarmClock size={14} aria-hidden="true" /></button
-                    >
-                    <button
-                      title="Close"
-                      aria-label="Close"
-                      onclick={(event) => leaveSnoozed(event, c, false)}
-                      ><X size={14} aria-hidden="true" /></button
-                    >
-                  </div>
                 </div>
               {/each}
             </section>{/if}

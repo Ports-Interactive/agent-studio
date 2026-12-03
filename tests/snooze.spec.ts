@@ -161,6 +161,55 @@ test('a snoozed chat waits in History until the app starts again, then atop Acti
   await expect(snoozed(page)).toHaveCount(0);
 });
 
+test('snoozed chats come before the workflows that run now in Active', async ({ page }) => {
+  await start(page);
+  await chats(page, 'Keep working', 'Plan the release');
+  await snoozeButton(page).click();
+  await expect(title(page)).toHaveText('Keep working');
+  // A run you started waits, paused, in this computer's workflow store.
+  await page.evaluate(() => {
+    const id = crypto.randomUUID();
+    const at = new Date().toISOString();
+    const files = JSON.parse(localStorage.getItem('test-workflow-files') ?? '{}');
+    files[`doc-${id}.json`] = JSON.stringify({
+      id,
+      kind: 'run',
+      revision: 1,
+      updatedAt: at,
+      changedAt: 1,
+      seq: 0,
+      body: {
+        mode: 'static',
+        title: 'Nightly build',
+        status: 'paused',
+        detail: 'Paused',
+        createdAt: at,
+        updatedAt: at,
+        startedAt: at,
+        createdBy: { kind: 'user' },
+        driver: { preferred: crypto.randomUUID() },
+      },
+    });
+    localStorage.setItem('test-workflow-files', JSON.stringify(files));
+  });
+  // The start moves every chat to History; a new one brings its computer back to Active.
+  await startApp(page);
+  await chats(page, 'Fresh start');
+  const panel = page.locator('#conversation-panel-active');
+  await expect(card(page, 'Plan the release')).toBeVisible();
+  await expect(panel.locator('.workflow-run-item')).toHaveText('Nightly build');
+  await expect(row(page, 'active', 'Fresh start')).toBeVisible();
+  // Snoozed first (requested 2026-12-03), then the workflows, then the computers, 14px apart.
+  const sections = await panel.evaluate((list) =>
+    [...list.children].map((c) => [c.classList[0], getComputedStyle(c).marginTop]),
+  );
+  expect(sections.slice(0, 3)).toEqual([
+    ['snoozed-chats', expect.any(String)],
+    ['running-workflows', '14px'],
+    ['conversation-computer', '14px'],
+  ]);
+});
+
 test('Open shows the chat in History, and a message brings it back to Active', async ({ page }) => {
   await start(page);
   await chats(page, 'Release notes', 'Open draft');

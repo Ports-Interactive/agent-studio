@@ -595,14 +595,15 @@ pre {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
-/* Workflows that run now lead the Active tab's list, each a row that opens its workflow with
-   the time it has run, or the question mark while it waits for your answer. */
+/* Workflows that run now follow the snoozed chats at the top of the Active tab's list, each a
+   row that opens its workflow with the time it has run, or the question mark while it waits for
+   your answer. */
 .running-workflows {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.running-workflows + :is(.snoozed-chats, .pinned-chats, .conversation-computer) {
+.running-workflows + :is(.pinned-chats, .conversation-computer) {
   margin-top: 14px;
 }
 .workflow-run-item > svg:first-child {
@@ -616,13 +617,14 @@ pre {
   color: var(--warning);
 }
 /* Once the app starts again, chats snoozed until then open the Active tab's list, above its
-   computers, each a card with its title and the icon buttons Open, Snooze again and Close. */
+   running workflows and computers, each a card with its title and the icon buttons Open, Snooze
+   again and Close. */
 .snoozed-chats {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.snoozed-chats + :is(.pinned-chats, .conversation-computer) {
+.snoozed-chats + :is(.running-workflows, .pinned-chats, .conversation-computer) {
   margin-top: 14px;
 }
 /* Pinned chats lead the tab they are in, Active or History, above its computers or sessions,

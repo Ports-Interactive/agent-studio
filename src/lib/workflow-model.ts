@@ -367,6 +367,21 @@ export const actorSchema = z.discriminatedUnion('kind', [
 ]);
 export type Actor = z.infer<typeof actorSchema>;
 
+/**
+ * When a workflow's triggers start runs by themselves (requested 2026-12-03): always (`on`, as
+ * when it says nothing), only between `hours.from` and `hours.to` on `hours.timezone`'s clock
+ * (`hours`), or never (`off`), which leaves Run, workflow_run and Run workflow steps.
+ */
+export const automaticModes = ['on', 'hours', 'off'] as const;
+export type AutomaticMode = (typeof automaticModes)[number];
+export const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const hoursSchema = z.object({
+  from: clockTime.default('08:00'),
+  to: clockTime.default('20:00'),
+  timezone: z.string().default('UTC'),
+});
+export type ActiveHours = z.infer<typeof hoursSchema>;
+
 export const definitionSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().default(''),
@@ -378,12 +393,89 @@ export const definitionSchema = z.object({
   continueOn: z.array(uuid).optional(),
   // The chat in which you change it with an agent, which the chat lists leave out.
   assistant: z.object({ conversationId: uuid }).optional(),
+  // When its triggers start runs by themselves (`startsByItself`).
+  automatic: z.enum(automaticModes).optional(),
+  hours: hoursSchema.optional(),
   createdAt: time,
   updatedAt: time,
   createdBy: actorSchema,
   updatedBy: actorSchema,
 });
 export type WorkflowDefinition = z.infer<typeof definitionSchema>;
+
+type Automatic = { automatic?: AutomaticMode; hours?: Partial<ActiveHours> };
+/** A workflow's hours, with the defaults of what it leaves out. */
+export const activeHours = (definition: Automatic): ActiveHours =>
+  hoursSchema.safeParse(definition.hours ?? {}).data ?? hoursSchema.parse({});
+const zoneClocks = new Map<string, Intl.DateTimeFormat>();
+/** The minutes since midnight at `at` on a time zone's clock, or on UTC's for a zone not known. */
+function minuteOfDay(at: number, timezone: string) {
+  let clock = zoneClocks.get(timezone);
+  if (!clock) {
+    const options = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+    try {
+      clock = new Intl.DateTimeFormat('en-US', { ...options, timeZone: timezone });
+    } catch {
+      clock = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+    }
+    zoneClocks.set(timezone, clock);
+  }
+  const parts = clock.formatToParts(at);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return (part('hour') % 24) * 60 + part('minute');
+}
+const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+/**
+ * Whether a workflow's triggers may start a run by themselves at `at`: unless its automatic runs
+ * are off, or `at` is outside its hours. Hours hold their start and end before their end (08:00
+ * to 20:00 holds 08:00 and 19:59, not 20:00); an end before the start reaches past midnight, and
+ * one equal to it holds the whole day.
+ */
+export function startsByItself(definition: Automatic, at: number) {
+  if (definition.automatic === 'off') return false;
+  if (definition.automatic !== 'hours') return true;
+  const hours = activeHours(definition);
+  const now = minuteOfDay(at, hours.timezone);
+  const from = minutesOf(hours.from);
+  const to = minutesOf(hours.to);
+  if (from === to) return true;
+  return from < to ? now >= from && now < to : now >= from || now < to;
+}
+/** A workflow's automatic runs when they are not always: Automatic runs off, or their hours. */
+export function automaticLabel(definition: Automatic) {
+  if (definition.automatic === 'off') return 'Automatic runs off';
+  if (definition.automatic !== 'hours') return '';
+  const { from, to } = activeHours(definition);
+  return `Automatic runs ${from}–${to}`;
+}
+/**
+ * The definition with every schedule set from `at`, as when a schedule is added: a change of
+ * when its triggers start runs never lets the slots it held back start late (`since`).
+ */
+export function restartSchedules<
+  T extends { graph: { nodes: { type: string; config: unknown }[] } },
+>(definition: T, at: string): T {
+  return {
+    ...definition,
+    graph: {
+      ...definition.graph,
+      nodes: definition.graph.nodes.map((node) => {
+        const config = node.config as { schedules?: unknown } | undefined;
+        if (node.type !== 'start' || !Array.isArray(config?.schedules)) return node;
+        return {
+          ...node,
+          config: {
+            ...config,
+            schedules: config.schedules.map((schedule: unknown) =>
+              schedule && typeof schedule === 'object' ? { ...schedule, since: at } : schedule,
+            ),
+          },
+        };
+      }),
+    },
+  } as T;
+}
 
 const outputShape = {
   port: z.string().optional(),
@@ -797,6 +889,9 @@ export const summarySchema = z.object({
     )
     .default([]),
   runsOn: z.string().optional(),
+  // When a workflow's triggers start runs by themselves, unless always.
+  automatic: z.enum(automaticModes).optional(),
+  hours: hoursSchema.optional(),
   parent: z.string().optional(),
   // The chat to open: a workflow's assistant chat, or a dynamic workflow's orchestrator.
   chat: z.string().optional(),
@@ -919,6 +1014,8 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
     }
     const assistant = text((body.assistant as { conversationId?: unknown } | undefined)?.conversationId);
     const continueOn = ids(body.continueOn);
+    const automatic = automaticModes.find((mode) => mode === body.automatic && mode !== 'on');
+    const hours = automatic === 'hours' ? hoursSchema.safeParse(body.hours ?? {}).data : undefined;
     return {
       ...base,
       title: text(body.name) || 'Workflow',
@@ -927,6 +1024,8 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
       schedules,
       triggers,
       ...(text(body.runsOn) ? { runsOn: text(body.runsOn) } : {}),
+      ...(automatic ? { automatic } : {}),
+      ...(hours ? { hours } : {}),
       elsewhere: body.elsewhere !== false,
       ...(continueOn ? { continueOn } : {}),
       ...(assistant ? { chat: assistant, conversations: [assistant] } : {}),

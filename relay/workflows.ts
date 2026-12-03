@@ -19,9 +19,11 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { workflowStore, type StoreFiles, type WorkflowStore } from '../src/lib/workflow-store.ts';
 import {
+  automaticLabel,
   deliveryRunId,
   nodeConfig,
   readDefinition,
+  startsByItself,
   triggerOf,
 } from '../src/lib/workflow-model.ts';
 
@@ -277,6 +279,9 @@ export async function startFromHook({
     if (!definition || !node || !config || !sameSecret(config.secret, secret)) return missing;
     if (!definition.runsOn)
       return { ok: false, code: 409, error: 'This workflow has no computer to run on.' };
+    // Its automatic runs are off, or held to hours it is outside of.
+    if (!startsByItself(definition, now()))
+      return { ok: false, code: 409, error: `${automaticLabel(definition)}.` };
     const raw = await read();
     const bytes = typeof raw === 'string' ? Buffer.from(raw) : raw;
     const header = (name: string) => {

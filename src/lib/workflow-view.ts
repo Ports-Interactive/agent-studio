@@ -682,7 +682,7 @@ const portWords: Record<string, string> = {
   error: 'Error',
   done: 'Done',
 };
-const runEvents = new Set(['command', 'driver', 'completed', 'failed', 'stopped']);
+const runEvents = new Set(['command', 'driver', 'account', 'completed', 'failed', 'stopped']);
 const byTime = (a: TimelineEntry, b: TimelineEntry) => a.at.localeCompare(b.at);
 // The computer that drove a run first is where it ran; only a later one changes something.
 const firstDriver = (events: WorkflowEvent[]) => events.find((event) => event.kind === 'driver');

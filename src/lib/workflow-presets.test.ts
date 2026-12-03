@@ -5,8 +5,19 @@ import { REVIEWS_SCRIPT, presetDefinition, presets } from './workflow-presets';
 describe('ready-made workflows', () => {
   it('Review requests watches pull requests and reviews each in a chat of its own', () => {
     expect(presets.map((p) => p.id)).toEqual(['reviews']);
-    const definition = presetDefinition('reviews', { kind: 'user' }, '2026-11-25T12:00:00Z');
+    const definition = presetDefinition(
+      'reviews',
+      { kind: 'user' },
+      '2026-11-25T12:00:00Z',
+      'America/Sao_Paulo',
+    );
     expect(definition.name).toBe('Review requests');
+    // It looks from 08:00 to 20:00 on the clock of the computer that added it.
+    expect(definition.automatic).toBe('hours');
+    expect(definition.hours).toEqual({ from: '08:00', to: '20:00', timezone: 'America/Sao_Paulo' });
+    expect(presetDefinition('reviews', { kind: 'user' }).hours?.timezone).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
     // Nothing keeps it from running as saved.
     expect(graphIssues(definition.graph).filter((i) => i.blocking)).toEqual([]);
     expect(graphIssues(definition.graph)).toEqual([]);

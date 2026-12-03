@@ -22,6 +22,8 @@ export function testHost(options: { environmentId?: string } = {}) {
   const usage = new Map<string, UsageSnapshot>();
   const offline = new Set<string>();
   const notReady = new Map<string, string>();
+  // Accounts that need sign-in: never the least used, and a chat on one cannot send.
+  const signedOut = new Set<string>();
   const started: ChatSpec[] = [];
   const sent: { conversationId: string; text: string }[] = [];
   const steered: { conversationId: string; text: string }[] = [];
@@ -124,13 +126,15 @@ export function testHost(options: { environmentId?: string } = {}) {
       conversations.get(id)!.settings.connectionId = connectionId;
     },
     readiness: (settings) =>
-      notReady.has(settings.connectionId ?? '')
-        ? { ready: false, reason: notReady.get(settings.connectionId ?? '')! }
-        : { ready: true },
+      signedOut.has(settings.connectionId ?? '')
+        ? { ready: false, reason: 'Its account needs sign-in', account: true }
+        : notReady.has(settings.connectionId ?? '')
+          ? { ready: false, reason: notReady.get(settings.connectionId ?? '')! }
+          : { ready: true },
     usage: (connectionId) => usage.get(connectionId ?? ''),
     refreshUsage: () => {},
     leastUsed: (_provider, _location, _model, exclude = []) =>
-      connections.find((id) => !exclude.includes(id)),
+      connections.find((id) => !exclude.includes(id) && !signedOut.has(id)),
     screens: {
       run: async (_e, _id, action, params) => ({
         exitCode: 0,
@@ -189,7 +193,7 @@ export function testHost(options: { environmentId?: string } = {}) {
         name: i ? 'Home' : 'Work',
         provider: 'claude' as const,
         environmentId,
-        ready: true,
+        ready: !signedOut.has(connectionId),
         detail: '',
       })),
   };
@@ -214,6 +218,7 @@ export function testHost(options: { environmentId?: string } = {}) {
     usage,
     offline,
     notReady,
+    signedOut,
     started,
     sent,
     steered,

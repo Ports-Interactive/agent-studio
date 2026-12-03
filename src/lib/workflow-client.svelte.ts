@@ -49,6 +49,7 @@ import {
   readRun,
   runActive,
   runOwnsChat,
+  startsByItself,
   triggerLabels,
   triggerOf,
   type Actor,
@@ -1011,13 +1012,25 @@ export class WorkflowClient {
       trigger,
     );
   }
-  /** A saved workflow, read again only once it changed. */
+  /**
+   * A saved workflow, read again only once it changed: by its summary, or by the copy this page
+   * saved or read since, which its summary names only once the list is read again.
+   */
   private async cachedDefinition(summary: WorkflowSummary) {
     const known = this.definitions.get(summary.id);
-    if (known && known.revision >= summary.revision) return known;
+    const revision = Math.max(summary.revision, this.docs.get(summary.id)?.doc.revision ?? 0);
+    if (known && known.revision >= revision) return known;
     const read = await this.definition(summary.id).catch(() => undefined);
     if (read) this.definitions.set(summary.id, read);
     return read ?? known;
+  }
+  /**
+   * Whether a workflow's triggers may start a run by themselves at `at`, as it is saved now: its
+   * automatic runs may be off, or held to its hours (`startsByItself`).
+   */
+  private async automaticAt(summary: WorkflowSummary, at: number) {
+    const definition = await this.cachedDefinition(summary);
+    return !definition || startsByItself(definition.body, at);
   }
   /** What a trigger does while a run it started still goes on, as its workflow is saved. */
   private async overlapOf(summary: WorkflowSummary, nodeId: string) {
@@ -1040,6 +1053,9 @@ export class WorkflowClient {
     backend: Backend,
     extra: { item?: string; slot?: { scheduleId: string; at: string } } = {},
   ): Promise<'start' | 'queue' | 'skip' | 'none' | { failed: string }> {
+    // A workflow whose automatic runs are off, or outside its hours, starts none by itself: a
+    // Watch trigger's item is looked at again once it may.
+    if (!(await this.automaticAt(summary, this.now))) return 'skip';
     const memory = this.memory;
     const overlap = await this.overlapOf(summary, nodeId);
     const track = trackOf(summary.id, nodeId, extra.item);
@@ -1102,8 +1118,10 @@ export class WorkflowClient {
         const fired = this.fired.get(key) ?? 0;
         if (fired >= slot) continue;
         this.fired.set(key, slot);
-        // A slot more than a day old is not started late.
+        // A slot more than a day old is not started late, nor one that came while its workflow's
+        // automatic runs were off or outside its hours.
         if (slot < now - 24 * 60 * 60 * 1000) continue;
+        if (!(await this.automaticAt(summary, slot))) continue;
         const at = new Date(slot).toISOString();
         const nodeId =
           schedule.nodeId ??
@@ -1188,7 +1206,9 @@ export class WorkflowClient {
     for (const summary of this.summaries.values()) {
       if (summary.kind !== 'definition' || !this.triggersHere(summary, host)) continue;
       const definition = await this.cachedDefinition(summary);
-      if (!definition) continue;
+      // Its watches look only while it may start runs by itself, and look at once when it may
+      // again, since their interval has passed.
+      if (!definition || !startsByItself(definition.body, now)) continue;
       for (const node of definition.body.graph.nodes) {
         if (node.type !== 'start' || triggerOf(node) !== 'watch') continue;
         const watch = nodeConfig(node, 'start').watch;
@@ -1361,6 +1381,8 @@ export class WorkflowClient {
       const summary = this.summaries.get(event.definitionId);
       const going = stillGoing(memory.state.runs[event.track], (id) => this.summaries.get(id), now);
       if (summary && going) continue;
+      // While its workflow's automatic runs are off or outside its hours, its events wait.
+      if (summary && !(await this.automaticAt(summary, now))) continue;
       memory.state.queue = memory.state.queue.filter((queued) => queued !== event);
       changed = true;
       // An event of a workflow deleted since starts nothing.
@@ -1398,13 +1420,20 @@ export class WorkflowClient {
    * on, one whose trigger waits stays pending, and one whose trigger skips is removed.
    */
   private async pendingMayStart(id: string, backend: Backend): Promise<boolean> {
-    const memory = this.memory;
-    if (!memory) return true;
     const read = await backend.read([id]).catch(() => undefined);
     const doc = read?.docs[0];
     const run = doc ? readRun(doc.body) : undefined;
     const summary = run?.definition ? this.summaries.get(run.definition.id) : undefined;
     if (!doc || !run?.pending || !run.trigger || !summary) return true;
+    // A request that came while its workflow's automatic runs were off or outside its hours, which
+    // a relay before them took, starts nothing.
+    if (!(await this.automaticAt(summary, Date.parse(run.createdAt) || this.now))) {
+      await backend.remove(id, doc.revision).catch(() => {});
+      void this.refresh();
+      return false;
+    }
+    const memory = this.memory;
+    if (!memory) return true;
     const overlap = await this.overlapOf(summary, run.trigger.nodeId);
     if (overlap === 'parallel') return true;
     await memory.load();

@@ -54,7 +54,12 @@ import type { PutResult } from './workflow-store';
  * through the page's `WorkflowHost`.
  */
 
-export type Readiness = { ready: true } | { ready: false; reason: string };
+/**
+ * Whether a chat can take its next message now. `account` marks an account that cannot answer
+ * until someone acts on it (it needs sign-in, or is no longer connected there), which another of
+ * its agent's accounts gets round for a step that names none.
+ */
+export type Readiness = { ready: true } | { ready: false; reason: string; account?: true };
 export type ChatSpec = {
   /** The conversation's id, chosen first so a driver that stops before saving it reuses it. */
   id: string;
@@ -1117,6 +1122,15 @@ export class RunDriver {
     if (reply.usageLimit || /usage limit|rate limit|hit your/i.test(reply.error ?? '')) {
       const settings = reply.settings;
       if (settings) this.host.refreshUsage(settings.connectionId, settings.provider);
+      // The chat of a step that names no account goes on at once on another with room.
+      if (
+        conversation &&
+        settings &&
+        this.followsLeastUsed(conversation.id) &&
+        (conversation.settings.connectionId !== settings.connectionId ||
+          this.giveWay(conversation, true))
+      )
+        return this.update(activation, { status: 'queued', resume: true });
       const until =
         (settings &&
           exhaustedUntil(
@@ -1161,6 +1175,54 @@ export class RunDriver {
     this.change();
   }
 
+  /** Whether a chat is, in this run, the chat of an Agent or Screen step that names no account. */
+  private followsLeastUsed(conversationId: string) {
+    const steps = new Set(
+      this.run.activations.filter((a) => a.conversationId === conversationId).map((a) => a.nodeId),
+    );
+    return this.run.graph.nodes.some(
+      (n) => steps.has(n.id) && agentLike(n.type) && !nodeConfig(n, 'agent').connectionId,
+    );
+  }
+
+  /**
+   * Moves the chat of a step that names no account to the least used other account of its agent
+   * where it runs, when its own cannot answer: it needs sign-in, is no longer connected there, or
+   * used a limit up (`limited`, or by its reading). The other must be able to answer now, so a
+   * chat whose accounts all wait keeps its own. Returns whether it moved.
+   */
+  private giveWay(conversation: Conversation, limited = false, title?: string) {
+    const settings = conversation.settings;
+    const own = settings.connectionId;
+    const ready = this.host.readiness(settings, conversation.location);
+    const stuck = ready.ready
+      ? limited || !!exhaustedUntil(this.host.usage(own, settings.provider), settings, this.now)
+      : !!ready.account;
+    if (!stuck) return false;
+    const other = this.host.leastUsed(
+      settings.provider,
+      conversation.location,
+      settings.model,
+      own ? [own] : [],
+    );
+    if (!other) return false;
+    const next = { ...settings, connectionId: other };
+    if (
+      !this.host.readiness(next, conversation.location).ready ||
+      exhaustedUntil(this.host.usage(other, settings.provider), next, this.now)
+    )
+      return false;
+    this.host.switchAccount(conversation.id, other);
+    const agent = this.run.agents.find((a) => a.conversationId === conversation.id);
+    if (agent) Object.assign(agent, { connectionId: other, revision: agent.revision + 1 });
+    const name = this.host.accounts().find((a) => a.connectionId === other)?.name;
+    this.event(
+      'account',
+      `${title || agent?.title || conversation.title} continues on ${name || 'another account'}`,
+    );
+    return true;
+  }
+
   /** Starts or continues the chat of an Agent or Screen step. */
   private async startAgentStep(activation: Activation, node: WorkflowNode) {
     const config = nodeConfig(node, 'agent');
@@ -1193,6 +1255,11 @@ export class RunDriver {
         : undefined;
     const conversationId = activation.conversationId ?? keyed ?? previous?.conversationId;
     const existing = conversationId ? this.host.conversation(conversationId) : undefined;
+    // A kept chat of a step that names no account follows the least used one too: it moves when
+    // its own account cannot answer and another can.
+    const follows = !!existing && !config.connectionId;
+    if (existing && follows && !replying(existing))
+      this.giveWay(existing, false, node.title || node.key);
     let connectionId = existing?.settings.connectionId ?? config.connectionId;
     // An account the step names; following the workflow chat's, the one it finds where the step
     // runs; otherwise the least used, which gives way to another with room.
@@ -1238,7 +1305,8 @@ export class RunDriver {
           activation,
           'usage',
           `Waiting for a usage reset at ${clock(until)}`,
-          until,
+          // A kept chat that may move looks again for another account with room meanwhile.
+          follows ? Math.min(until, this.now + 5 * minute) : until,
         );
       settings.connectionId = other;
     }
@@ -1326,6 +1394,9 @@ export class RunDriver {
     const conversation = this.targetChat(config, activation);
     if (!conversation) return this.fail(activation, 'Its chat is not available.');
     const text = this.render(config.text, activation);
+    // The chat of a step that names no account moves when its own account cannot answer.
+    if (!replying(conversation) && this.followsLeastUsed(conversation.id))
+      this.giveWay(conversation);
     const ready = this.host.readiness(conversation.settings, conversation.location);
     if (!ready.ready) return this.wait(activation, 'ready', ready.reason, this.now + 30_000);
     const running = replying(conversation) ? conversation.messages.at(-1) : undefined;

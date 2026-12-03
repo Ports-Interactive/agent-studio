@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## Snoozed chats come before the workflows that run now — 2026-12-03
+
+Asked by the user: "Visible running workflows should show below the snoozed not above".
+
+- Reading: the Active panel drew the workflows that run now (`section.running-workflows`, `listedRuns`) first, then the due snoozed chats (`section.snoozed-chats`), then the pinned chats and the computers.
+- Fix: `+page.svelte` draws the snoozed chats first and the workflows after them, above the pinned chats and the computers. In `styles.css` the snoozed chats' 14 px gap now also goes to the workflows below them, and the workflows give theirs only to the pinned chats or computers after them.
+- Browser: `snooze.spec.ts` "snoozed chats come before the workflows that run now in Active" puts a paused run in the mock's workflow store, starts the app again, sends a chat, and checks the Active panel's first three children: Snoozed, then Workflows 14 px below, then the computer 14 px below. Run on the previous source it failed with the workflows first.
+- Pipeline (on `development` at 2e43b1c, which `origin/development` held, merged with another chat's push): `cargo fmt --check`; Clippy with warnings denied; 784 Rust tests (62 opt-in ignored); `npm run check` (0 errors and 0 warnings in 5,533 files); 1,151 Vitest tests in 129 files; the build; all 539 browser tests in one run (7.3 minutes). A run before the merge, while another chat's pipeline ran, failed four timing tests (two notification polls, and two performance budgets missed by 24 ms and 1.3 ms); all four passed when run again.
+- Not exercised: the native app. The Viewer draws the same sidebar, so it shows the same order.
+
 ## Usage shows each account's last reading while the app reads it again, and Overall usage changes once a round — 2026-12-03
 
 Asked by the user: "Can you cache the usage from all accounts and show it before updating? Because it looks bad that both the under the chat message gets gray when opening as the overall usage of all accounts jumping around many times before stabilizing (on connections and load balancing settings)".

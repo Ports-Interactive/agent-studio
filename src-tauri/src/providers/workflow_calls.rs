@@ -105,17 +105,21 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
     if !enabled {
         return vec![];
     }
-    let save = format!("Create or replace a static workflow: a graph of steps Agent Studio runs, which the user also edits in its Workflows view. Omit id to create one; to change one, read it with workflow_read and send the whole workflow again with its id and revision. nodes: [{{id, key, type, title, config, position {{x, y}}, onError, retries, retryDelay}}] (key: lowercase letters, digits and _, unique; positions are optional, laid out from top to bottom when missing); edges: [{{source, sourcePort, target}}] from a step's output port to the next step. Returns the id, revision and anything that keeps it from running.\n{STEPS}");
+    let save = format!("Create or replace a static workflow: a graph of steps Agent Studio runs, which the user also edits in its Workflows view. Omit id to create one; to change one, read it with workflow_read and send the whole workflow again with its id and revision. nodes: [{{id, key, type, title, config, position {{x, y}}, onError, retries, retryDelay}}] (key: lowercase letters, digits and _, unique; positions are optional, laid out from top to bottom when missing); edges: [{{source, sourcePort, target}}] from a step's output port to the next step. automatic: on|hours|off, whether its triggers start runs by themselves: always, only between hours.from and hours.to (HH:MM, on the clock of hours.timezone, an IANA time zone, this computer's when omitted), or never, which leaves Run and workflow_run; omitted, it stays as it was. Returns the id, revision and anything that keeps it from running.\n{STEPS}");
     let mut list = vec![
         tool("workflow_list", "List the saved workflows (id, name, steps, schedules) and the runs of this workspace, static and dynamic (id, title, mode, status, what each waits for).", json!({}), &[]),
-        tool("workflow_read", "Read a saved workflow whole: name, description, revision, nodes and edges, to change it with workflow_save.", json!({"id":{"type":"string"}}), &["id"]),
+        tool("workflow_read", "Read a saved workflow whole: name, description, revision, when it runs by itself (automatic, hours), nodes and edges, to change it with workflow_save.", json!({"id":{"type":"string"}}), &["id"]),
         tool("workflow_save", &save, json!({
             "id":{"type":"string"},
             "revision":{"type":"integer","minimum":0},
             "name":{"type":"string","minLength":1},
             "description":{"type":"string"},
             "nodes":{"type":"array","items":{"type":"object"}},
-            "edges":{"type":"array","items":{"type":"object"}}
+            "edges":{"type":"array","items":{"type":"object"}},
+            "automatic":{"type":"string","enum":["on","hours","off"]},
+            "hours":{"type":"object","properties":{
+                "from":{"type":"string"},"to":{"type":"string"},"timezone":{"type":"string"}
+            },"required":["from","to"],"additionalProperties":false}
         }), &["name","nodes","edges"]),
         tool("workflow_run", "Start a run of a saved workflow with its inputs, at its first manual trigger or at the trigger step whose key you name. computer names the computer that drives it (an id or name); it defaults to this one. Returns the run's id at once while the run goes on by itself. It works for you in the background, as a sub-agent does: the user hears only what it asks them, not its end, so tell them what came of it. Nothing tells you when it ends, and your reply ends with your turn: to continue with its result, call workflow_status with its id and wait: true once nothing else is left to do.", json!({
             "id":{"type":"string"},

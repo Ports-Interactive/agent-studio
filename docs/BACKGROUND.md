@@ -56,11 +56,16 @@ such as Waiting for 2 chats and 1 workflow. Click it again to turn it off.
 - **What it waits for:** everything this computer would still do by itself. Replies running here:
   the window's own, those another device or a workflow started here, and those still waiting for
   background work or for an answer to a question. Messages queued behind a running reply, on any
-  computer, since this window sends them. Chats a usage limit stopped that go on here once it
-  resets, however far off that is, while their account can answer. Workflow runs this computer
-  drives. A reply running on another computer holds nothing
-  unless messages wait for it here, and neither do servers and monitors a reply left running,
-  screens' jobs, messages kept after a stopped or failed reply, or paused workflow runs.
+  computer, since this window sends them. Chats a usage limit stopped that go on here by
+  themselves once it resets, while their account can answer and only when the reset is at most
+  five hours away (requested 2026-12-05: "if the reset time is higher than 5 hours it should turn
+  the PC [off], and if it's equal or less it should wait"; `resetWait`), so a session limit keeps
+  the computer on while a weekly one lets it turn off, its chat going on once the app starts
+  again after the reset. Workflow runs this computer drives. A reply running on another computer
+  holds nothing unless messages wait for it here, and neither do servers and monitors a reply left
+  running, screens' jobs, messages kept after a stopped or failed reply, chats a usage limit
+  stopped that you moved to History or snoozed, which wait for you
+  ([USAGE.md](USAGE.md#going-on-once-the-limit-resets)), or paused workflow runs.
 - **Staying awake:** while the watch is on, the computer does not sleep, though the display may
   turn off. Windows' power plans put a computer without input to sleep after a while, however
   busy its programs are, which would stop the chats it waits for.
@@ -136,8 +141,10 @@ tray icon first. Native QA identifiers such as `com.vinicius.agentstudio.tray-qa
   items with the menu's keyboard handling. `npm run start:windows -- -SecondInstance` launches a
   second copy and reports whether it handed over. Pass `--reply` for one real Claude reply that
   must finish while the window is hidden and leave its alert in Windows' notification history.
-- Shut down when chats finish: `src/lib/shutdown-watch.test.ts` (what holds the watch, its states
-  and the time left), `src-tauri/src/shutdown.rs` tests (running chats counted once, shutdown.exe's
+- Shut down when chats finish: `src/lib/shutdown-watch.test.ts` (what holds the watch, the
+  five hours a usage limit's reset may be away, its states and the time left), the power button's
+  test in `tests/usage-limits.spec.ts` (a reset five hours and five minutes away lets the countdown
+  begin, one under five hours away holds the watch), `src-tauri/src/shutdown.rs` tests (running chats counted once, shutdown.exe's
   exit codes, the reported shapes, the thread that keeps the computer awake) and the `shutdown`
   notice in `src-tauri/src/notifications.rs`. `tests/shutdown-watch.spec.ts` follows the button
   through a running reply, the countdown, Cancel, a reply that begins during the countdown, Shut

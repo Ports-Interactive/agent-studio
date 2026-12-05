@@ -22,24 +22,32 @@ export function latestUsageLimit(left?: UsageLimit, right?: UsageLimit): UsageLi
  * The chat going on by itself once the limit that stopped this reply resets
  * (src/lib/auto-continue.ts), as the computer running the chat plans it: when it sends the chat's
  * next message (`at`), or that it no longer will (`off`), because the user cancelled it or
- * nothing names a reset to wait for. A plan without either is still being made. Every field is
- * optional, so a later release can add to it without this one refusing the chat.
+ * nothing names a reset to wait for. A plan without either is still being made. A plan `held`
+ * waits for the user, who moved its chat to History or snoozed it (requested 2026-12-05): it never
+ * sends by itself, and from `at` its chat waits atop the Active tab to be continued or dismissed.
+ * Every field is optional, so a later release can add to it without this one refusing the chat.
  */
 export const autoContinueSchema = z.object({
   at: z.string().optional(),
   off: z.boolean().optional(),
+  held: z.boolean().optional(),
   changedAt: z.string().optional(),
 });
 export type AutoContinue = z.infer<typeof autoContinueSchema>;
 
-/** The later of two records of a reply's continuation: one turned off stays off. */
+/**
+ * The later of two records of a reply's continuation: one turned off stays off, and one held for
+ * the user stays held, since only the user holds a plan and only a message sent after its reply
+ * ends one. An earlier release drops `held` from its copy, which still names the same time.
+ */
 export function mergeAutoContinue(
   left?: AutoContinue,
   right?: AutoContinue,
 ): AutoContinue | undefined {
   if (!left || !right) return left ?? right;
   if (!!left.off !== !!right.off) return left.off ? left : right;
-  return (right.changedAt ?? '') > (left.changedAt ?? '') ? right : left;
+  const later = (right.changedAt ?? '') > (left.changedAt ?? '') ? right : left;
+  return (left.held || right.held) && !later.held ? { ...later, held: true } : later;
 }
 
 /** Claude Code's model name for the messages it writes itself: they ran no request. */

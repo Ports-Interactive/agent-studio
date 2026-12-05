@@ -103,6 +103,8 @@
     Hourglass,
     Flag,
     Columns3,
+    TimerReset,
+    Play,
   } from '@lucide/svelte';
   import {
     pcBusy,
@@ -377,6 +379,8 @@
   import {
     continueStep,
     continueText,
+    heldPlan,
+    heldUntil,
     limitedReply,
     startedPlan,
     waitingPlan,
@@ -2137,16 +2141,45 @@
       for (const c of workspace.conversations) if (snoozesByChat.has(c.id)) chats.set(c.id, c);
     return chats;
   });
-  const dueChats = $derived(
-    dueSnoozes(workspace.snoozes, (id) => snoozedChats.get(id), lastStart).map((due) => due.chat),
-  );
-  // While searching, the Active tab lists the snoozed chats the search matches.
-  const listedSnoozes = $derived.by(() => {
-    if (!query || !dueChats.length) return dueChats;
-    const matched = new Set(recent.map((c) => c.id));
-    return dueChats.filter((c) => matched.has(c.id));
-  });
   const snoozeOf = (c: Conversation) => snoozeState(snoozesByChat.get(c.id), c, lastStart);
+  // Chats the user moved to History or snoozed while they waited to go on after a usage limit
+  // (src/lib/auto-continue.ts): from the limit's reset they wait atop the Active tab, beside the
+  // snoozed ones, to be continued or dismissed, a chat still snoozed from the next start of the app.
+  const heldChats = $derived.by(() => {
+    const held: { chat: Conversation; at: number }[] = [];
+    for (const c of workspace.conversations) {
+      if (!c.archived || hiddenChats.has(c.id)) continue;
+      const at = Date.parse(heldUntil(c) ?? '');
+      if (Number.isFinite(at)) held.push({ chat: c, at });
+    }
+    return held;
+  });
+  const resetChats = $derived.by(() => {
+    if (!heldChats.length) return [];
+    // The shared clock ticks for this only while a held chat's limit has yet to reset.
+    const now = heldChats.some((held) => held.at > Date.now()) ? clock.now : Date.now();
+    return heldChats
+      .filter((held) => held.at <= now && snoozeOf(held.chat) !== 'snoozed')
+      .sort((a, b) => b.at - a.at)
+      .map((held) => held.chat);
+  });
+  // A snoozed chat whose limit reset waits with those instead.
+  const dueChats = $derived.by(() => {
+    const due = dueSnoozes(workspace.snoozes, (id) => snoozedChats.get(id), lastStart).map(
+      (due) => due.chat,
+    );
+    if (!resetChats.length) return due;
+    const reset = new Set(resetChats.map((c) => c.id));
+    return due.filter((c) => !reset.has(c.id));
+  });
+  // While searching, the Active tab lists the snoozed and reset chats the search matches.
+  const searched = (chats: Conversation[]) => {
+    if (!query || !chats.length) return chats;
+    const matched = new Set(recent.map((c) => c.id));
+    return chats.filter((c) => matched.has(c.id));
+  };
+  const listedSnoozes = $derived(searched(dueChats));
+  const listedResets = $derived(searched(resetChats));
   const heldChat = (id: string) => workspace.conversations.find((c) => c.id === id);
   // The app's icon counts the same (`setUnlistedChats`), also as the workflows that leave chats
   // out load or change between saves.
@@ -4398,6 +4431,7 @@
       replying: conversationRunning,
       // A chat whose account cannot answer, such as one signed out, never goes on by itself.
       continuesHere: (c) => drivesContinue(c) && readyToSend(c),
+      now: Date.now(),
     });
     return { chats: chats.size, workflows: workflows.drivenRuns() };
   }
@@ -5964,6 +5998,7 @@
     for (const chat of moved) {
       chat.archived = true;
       chat.updatedAt = new Date().toISOString();
+      holdContinue(chat);
       saveSoon(chat.id);
       // Closing a chat is the user's call, and it closes the chat's parked CLI process too.
       void closeConversation(chat.id, chat.settings.connectionId).catch(() => {});
@@ -6032,6 +6067,8 @@
     if (!loaded || conversationRunning(c)) return;
     if (!c.archived) archiveConversation(c, fromSidebar);
     if (!c.archived) return;
+    // A History chat snoozed where it is is put away as much as one moved there.
+    holdContinue(heldChat(c.id) ?? c);
     workspace.snoozes = withSnooze($state.snapshot(workspace.snoozes), c, heldChat);
     saveSettingsSoon();
   }
@@ -6086,9 +6123,13 @@
     const index = listedSnoozes.findIndex((due) => due.id === c.id);
     if (again) snoozeConversation(c, true);
     else endSnooze(c);
-    if (!focused) return;
+    if (focused) focusCard('.snoozed-list', index);
+  }
+  function focusCard(list: string, index: number) {
     void tick().then(() => {
-      const items = [...(sidebarElement?.querySelectorAll<HTMLElement>('.snoozed-chat') ?? [])];
+      const items = [
+        ...(sidebarElement?.querySelectorAll<HTMLElement>(`${list} .snoozed-chat`) ?? []),
+      ];
       (
         (items[index] ?? items[index - 1])?.querySelector<HTMLElement>('button') ??
         sidebarElement?.querySelector<HTMLElement>(
@@ -6097,6 +6138,40 @@
         sidebarElement?.querySelector<HTMLElement>('.conversation-tabs [aria-selected="true"]')
       )?.focus();
     });
+  }
+  // A chat held for the user after a usage limit (src/lib/auto-continue.ts). Open shows it where
+  // it is, in History, ending a snooze that brought it back; Continue sends it on as its plan would
+  // have, back to Active; Dismiss leaves it in History with its plan off. An account that cannot
+  // answer now opens the chat instead, its composer saying why.
+  function openHeld(c: Conversation) {
+    if (snoozeOf(c)) endSnooze(c);
+    openConversation(c);
+    if (!mobile) void tick().then(() => composerInput?.focus({ preventScroll: true }));
+  }
+  function continueHeld(c: Conversation) {
+    const chat = heldChat(c.id);
+    if (!chat || !heldUntil(chat)) return;
+    if (!canSendQueued(chat)) return void openHeld(chat);
+    continueAfterLimit(chat);
+    revealConversation(chat);
+  }
+  function dismissHeld(c: Conversation) {
+    const chat = heldChat(c.id);
+    const reply = chat && limitedReply(chat);
+    if (!chat || !reply) return;
+    cancelContinue(chat.id, reply.id);
+    // Its card took the place of the snooze that brought it back.
+    if (snoozeOf(chat) === 'due') endSnooze(chat);
+  }
+  // Continue and Dismiss take the chat out of the list, and keyboard focus moves on as from the
+  // Snoozed list.
+  function leaveReset(event: MouseEvent, c: Conversation, go: boolean) {
+    const focused = document.activeElement === event.currentTarget;
+    const index = listedResets.findIndex((reset) => reset.id === c.id);
+    if (go) continueHeld(c);
+    else dismissHeld(c);
+    if (focused && !listedResets.some((reset) => reset.id === c.id))
+      focusCard('.reset-chats', index);
   }
   // Pins a chat to the top of the tab it is in, Active or History, or unpins it. Its place in
   // Active or History stays as it is.
@@ -6312,8 +6387,21 @@
       if (session === workspaceSession) forking = false;
     }
   }
-  /** When the chat goes on after the usage limit that stopped its last reply, for that card. */
+  /**
+   * When the chat goes on after the usage limit that stopped its last reply, for that card, or
+   * when its limit resets, for a chat held for the user, who then continues or dismisses it.
+   */
   function continuationOf(conversation: Conversation, reply: Message) {
+    const held = heldUntil(conversation);
+    if (held)
+      return readOnlyChat
+        ? undefined
+        : {
+            at: held,
+            held: true,
+            resume: () => continueHeld(conversation),
+            cancel: () => dismissHeld(conversation),
+          };
     const at = waitingPlan(conversation);
     return at
       ? {
@@ -7891,6 +7979,18 @@
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
     });
   }
+  /**
+   * A chat the user moves to History or snoozes while it waits to go on after a usage limit waits
+   * for them instead: once the limit resets, it waits atop the Active tab to be continued or
+   * dismissed (requested 2026-12-05). The app's own move of every chat to History holds nothing.
+   */
+  function holdContinue(chat: Conversation) {
+    const reply = limitedReply(chat);
+    const plan = reply?.autoContinue;
+    if (!reply || !plan || heldPlan(plan) === plan) return;
+    reply.autoContinue = heldPlan(plan);
+    saveSoon(chat.id, reply.id);
+  }
   /** Keeps a chat from going on by itself after the usage limit that stopped its last reply. */
   function cancelContinue(conversationId: string, messageId: string) {
     const conversation = workspace.conversations.find((c) => c.id === conversationId);
@@ -8490,7 +8590,7 @@
           data-order-space={group.id === 'active' ? 'computers' : undefined}
         >
           {#if group.id === 'active' && listedSnoozes.length}<section
-              class="snoozed-chats"
+              class="snoozed-chats snoozed-list"
               aria-labelledby="snoozed-heading"
             >
               <h2 id="snoozed-heading" class="snoozed-heading">
@@ -8528,6 +8628,48 @@
                       title="Close"
                       aria-label="Close"
                       onclick={(event) => leaveSnoozed(event, c, false)}
+                      ><X size={14} aria-hidden="true" /></button
+                    >
+                  </div>
+                </div>
+              {/each}
+            </section>{/if}
+          {#if group.id === 'active' && listedResets.length}<section
+              class="snoozed-chats reset-chats"
+              aria-labelledby="reset-heading"
+            >
+              <h2 id="reset-heading" class="snoozed-heading">
+                <TimerReset size={13} aria-hidden="true" />Limit reset
+              </h2>
+              {#each listedResets as c (c.id)}{@const location = conversationLocation(
+                  c,
+                  workspace.fleet,
+                  installation,
+                )}
+                <div class="snoozed-chat" role="group" aria-label={c.title}>
+                  <span class="snoozed-title" title={c.title}
+                    >{#if location?.path}<FolderIcon
+                        icon={folderIconOf(iconsByFolder, location)?.icon}
+                        size={13}
+                      />{:else}<MessageCircle size={13} aria-hidden="true" />{/if}<span
+                      >{c.title}</span
+                    ></span
+                  >
+                  <div class="snoozed-actions">
+                    <button title="Open" aria-label="Open" onclick={() => openHeld(c)}
+                      ><MessageSquare size={14} aria-hidden="true" /></button
+                    >
+                    <button
+                      class="reset-continue"
+                      title="Continue"
+                      aria-label="Continue"
+                      onclick={(event) => leaveReset(event, c, true)}
+                      ><Play size={14} aria-hidden="true" /></button
+                    >
+                    <button
+                      title="Dismiss"
+                      aria-label="Dismiss"
+                      onclick={(event) => leaveReset(event, c, false)}
                       ><X size={14} aria-hidden="true" /></button
                     >
                   </div>
@@ -8743,7 +8885,7 @@
                   </div>
                 {/each}{/if}
             </div>
-          {:else}{#if !group.pinned.length && (group.id !== 'active' || (!listedSnoozes.length && !listedRuns.length))}<SidebarEmpty
+          {:else}{#if !group.pinned.length && (group.id !== 'active' || (!listedSnoozes.length && !listedResets.length && !listedRuns.length))}<SidebarEmpty
                 icon={query ? SearchX : group.id === 'active' ? MessageSquare : HistoryIcon}
                 title={query
                   ? 'No matches'

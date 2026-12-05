@@ -8,7 +8,10 @@ import { exhaustedUntil } from './workflow-usage';
  * computer that runs the chat plans when, from the account's usage reading and the provider's
  * own line, reads the account's usage again when the time comes, and sends `continueText` as the
  * chat's next message through the ordinary reply path. The plan is saved with the reply that
- * stopped, so every device shows it and any of them can cancel it.
+ * stopped, so every device shows it and any of them can cancel it. A chat the user moved to
+ * History or snoozed while it waited is held for them instead (requested 2026-12-05): it never goes
+ * on by itself, and once its limit resets it waits atop the Active tab to be continued or dismissed.
+ * The app's own move of every chat to History as it starts holds nothing.
  */
 
 /** What the chat is sent once its limit resets. */
@@ -37,7 +40,31 @@ export const startedPlan = (now: number): AutoContinue => ({
 /** When a chat goes on by itself, as its plan says, while it waits to. */
 export function waitingPlan(conversation: Pick<Conversation, 'messages'>) {
   const plan = limitedReply(conversation)?.autoContinue;
-  return plan && !plan.off && plan.at ? plan.at : undefined;
+  return plan && !plan.off && !plan.held && plan.at ? plan.at : undefined;
+}
+
+/**
+ * When a chat held for the user can go on, as its plan says: the time it would have gone on by
+ * itself, once its limit reset. From then it waits for them to continue it or dismiss it.
+ */
+export function heldUntil(conversation: Pick<Conversation, 'messages'>) {
+  const plan = limitedReply(conversation)?.autoContinue;
+  return plan?.held && !plan.off && plan.at ? plan.at : undefined;
+}
+
+/**
+ * The plan of a chat the user moved to History or snoozed, which waits for them instead of going
+ * on by itself. A plan turned off, or held already, stays as it is. Its time of change stays too:
+ * until its time is known it tells when its reply stopped, and a hold wins every merge without it.
+ */
+export function heldPlan(plan: AutoContinue): AutoContinue {
+  return plan.off || plan.held ? plan : { ...plan, held: true };
+}
+
+/** When the limit a plan waits for resets, as it reckons it: a minute before its time. */
+export function plannedReset(plan: AutoContinue): number | undefined {
+  const at = Date.parse(plan.at ?? '');
+  return Number.isFinite(at) ? at - settle : undefined;
 }
 
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -189,7 +216,8 @@ export type ContinueStep =
  * that was just read for this (`read`). Until the plan has a time, it takes the later of the
  * reading's reset and the line's; a reading since the stop that names none, or none within ten
  * minutes, leaves nothing to wait for. Once the time comes, a reading since then that still
- * shows a limit used up moves the time to that limit's reset; otherwise the chat goes on.
+ * shows a limit used up moves the time to that limit's reset; otherwise the chat goes on, unless
+ * it is held for the user, who continues it.
  */
 export function continueStep(
   conversation: Pick<Conversation, 'messages' | 'settings'>,
@@ -205,11 +233,13 @@ export function continueStep(
   // A plan begins as its reply stops.
   const stopped = Date.parse(plan.changedAt ?? '') || Date.parse(reply.createdAt) || now;
   const changedAt = new Date(now).toISOString();
+  // A plan held for the user stays held through each change of its time.
+  const held = plan.held ? { held: true } : {};
   const after = (reset: number): ContinueStep => {
     const delay = settle * 2 ** Math.min(fruitlessContinues(conversation.messages), 5);
     return {
       kind: 'plan',
-      plan: { at: new Date(Math.max(reset, stopped) + delay).toISOString(), changedAt },
+      plan: { at: new Date(Math.max(reset, stopped) + delay).toISOString(), ...held, changedAt },
     };
   };
   const at = Date.parse(plan.at ?? '');
@@ -226,7 +256,8 @@ export function continueStep(
   if (now < at) return { kind: 'wait' };
   if (checked < at && !read) return { kind: 'read' };
   const until = exhaustedUntil(snapshot, chat, now);
-  return until ? after(until) : { kind: 'send' };
+  // A chat held for the user waits for them once its limit reset.
+  return until ? after(until) : plan.held ? { kind: 'wait' } : { kind: 'send' };
 }
 
 /** What a reply's card says of its chat going on: when, or that the time has come. */

@@ -139,9 +139,10 @@
     switchAccount?: () => void;
     /**
      * The chat goes on by itself once the usage limit that stopped this reply resets: when, and
-     * what cancels it.
+     * what cancels it. One `held` for the user, who put it away, waits for them from then
+     * instead: `resume` continues it and `cancel` dismisses it.
      */
-    continuation?: { at: string; cancel?: () => void };
+    continuation?: { at: string; held?: boolean; cancel?: () => void; resume?: () => void };
     /** Opens a screen this reply saved, from the computer that keeps it. */
     openScreen?: (card: ScreenCard) => void;
     /** Opens a claude.ai artifact inside the window; without it, the browser opens it. */
@@ -413,7 +414,19 @@
         <Hourglass size={15} aria-hidden="true" />
         <div class="usage-limit-text">
           <p>{limit.text}</p>
-          {#if continuation}<p class="usage-limit-continue">
+          {#if continuation?.held}{#if Date.parse(continuation.at) <= ticks.now}<p
+                class="usage-limit-continue"
+              >
+                <span>Limit reset</span>{#if continuation.resume}<button
+                    type="button"
+                    class="text-button"
+                    onclick={continuation.resume}>Continue</button
+                  >{/if}{#if continuation.cancel}<button
+                    type="button"
+                    class="text-button"
+                    onclick={continuation.cancel}>Dismiss</button
+                  >{/if}
+              </p>{/if}{:else if continuation}<p class="usage-limit-continue">
               <span>{continueLabel(continuation.at, ticks.now)}</span>{#if continuation.cancel}<button
                   type="button"
                   class="text-button"

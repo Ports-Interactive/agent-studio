@@ -618,13 +618,14 @@ pre {
 }
 /* Once the app starts again, chats snoozed until then open the Active tab's list, above its
    running workflows and computers, each a card with its title and the icon buttons Open, Snooze
-   again and Close. */
+   again and Close. Chats put away while they waited to go on after a usage limit follow them
+   once the limit resets, with Open, Continue and Dismiss. */
 .snoozed-chats {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.snoozed-chats + :is(.running-workflows, .pinned-chats, .conversation-computer) {
+.snoozed-chats + :is(.snoozed-chats, .running-workflows, .pinned-chats, .conversation-computer) {
   margin-top: 14px;
 }
 /* Pinned chats lead the tab they are in, Active or History, above its computers or sessions,
@@ -696,11 +697,11 @@ pre {
   background: var(--active);
   color: var(--text);
 }
-.snoozed-actions .snoozed-open {
+.snoozed-actions :is(.snoozed-open, .reset-continue) {
   color: var(--accent-text);
 }
 /* Hover keeps the accent's text color: the light theme's lighter accent fades on its hover. */
-.snoozed-actions .snoozed-open:not(:disabled):hover {
+.snoozed-actions :is(.snoozed-open, .reset-continue):not(:disabled):hover {
   color: var(--accent-text);
 }
 .search {

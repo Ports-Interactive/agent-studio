@@ -4,8 +4,11 @@ import {
   continueStep,
   continueText,
   fruitlessContinues,
+  heldPlan,
+  heldUntil,
   limitedReply,
   namedReset,
+  plannedReset,
   startedPlan,
   waitingPlan,
 } from './auto-continue';
@@ -270,6 +273,50 @@ describe('going on after a usage limit', () => {
     expect(continueStep(conversation, refused, at + 1000, true)).toEqual({ kind: 'send' });
   });
 
+  it('never goes on by itself for a chat held for the user, who continues it once its limit reset', () => {
+    const at = reset + minute;
+    const plan = { at: iso(at), changedAt: iso(noon) };
+    const held = heldPlan(plan);
+    expect(held).toEqual({ ...plan, held: true });
+    // Holding keeps the time of its last change, which tells when its reply stopped until its
+    // time is known.
+    expect(heldPlan(startedPlan(noon))).toEqual({ held: true, changedAt: iso(noon) });
+    // One turned off, or held already, stays as it is.
+    const off = { ...plan, off: true };
+    expect(heldPlan(off)).toBe(off);
+    expect(heldPlan(held)).toBe(held);
+    expect(plannedReset(held)).toBe(reset);
+    expect(plannedReset(startedPlan(noon))).toBeUndefined();
+
+    const conversation = chat(user('Go'), limited(held));
+    expect(waitingPlan(conversation)).toBeUndefined();
+    expect(heldUntil(conversation)).toBe(iso(at));
+    expect(heldUntil(chat(user('Go'), limited(plan)))).toBeUndefined();
+    expect(heldUntil(chat(user('Go'), limited({ ...held, off: true })))).toBeUndefined();
+    expect(heldUntil(chat(user('Go'), limited(held), user('Go on')))).toBeUndefined();
+    expect(continueStep(conversation, undefined, at - 1000)).toEqual({ kind: 'wait' });
+    // Its time came with room on the account: it waits for the user instead of going on.
+    expect(
+      continueStep(conversation, reading(at + 500, 0, reset + 300 * minute), at + 1000),
+    ).toEqual({ kind: 'wait' });
+    expect(continueStep(conversation, reading(noon, 100, reset), at + 1000, true)).toEqual({
+      kind: 'wait',
+    });
+    // Still used up: its time moves to that limit's reset, and it stays held.
+    const weekly = Date.UTC(2026, 9, 25, 18, 0);
+    expect(continueStep(conversation, reading(at + 500, 100, weekly), at + 1000)).toEqual({
+      kind: 'plan',
+      plan: { at: iso(weekly + minute), held: true, changedAt: iso(at + 1000) },
+    });
+    // Held before its time was known, it is planned as any other, and stays held.
+    expect(
+      continueStep(chat(user('Go'), limited(heldPlan(startedPlan(noon)))), undefined, noon + 1000),
+    ).toEqual({
+      kind: 'plan',
+      plan: { at: iso(reset + minute), held: true, changedAt: iso(noon + 1000) },
+    });
+  });
+
   it('waits twice as long past the reset each time going on came to nothing', () => {
     const first = limited({ at: iso(reset + minute), changedAt: iso(noon) });
     const nothing = (plan?: AutoContinue) =>
@@ -323,6 +370,32 @@ describe('the plan as saved and synced', () => {
     expect(mergeAutoContinue(cancelled, moved)).toBe(cancelled);
     expect(mergeAutoContinue(undefined, planned)).toBe(planned);
     expect(mergeAutoContinue(planned, undefined)).toBe(planned);
+  });
+
+  it('keeps a plan held for the user held, whatever copy it merges with', () => {
+    const planned = { at: iso(reset + minute), changedAt: iso(noon) };
+    const held = heldPlan(planned);
+    // A release from before holding drops it from its copy, which names the same time.
+    expect(mergeAutoContinue(held, planned)).toBe(held);
+    expect(mergeAutoContinue(planned, held)).toEqual(held);
+    // The computer running the chat moved its time before it heard of the hold.
+    const moved = { at: iso(reset + 9 * minute), changedAt: iso(noon + minute) };
+    expect(mergeAutoContinue(held, moved)).toEqual({ ...moved, held: true });
+    expect(mergeAutoContinue(moved, held)).toEqual({ ...moved, held: true });
+    // Dismissed, it is off for good.
+    const dismissed = { ...held, off: true, changedAt: iso(noon + 2 * minute) };
+    expect(mergeAutoContinue(moved, dismissed)).toBe(dismissed);
+    expect(mergeAutoContinue(dismissed, moved)).toBe(dismissed);
+    expect(autoContinueSchema.parse(held)).toEqual(held);
+
+    const workspace = initialWorkspace();
+    workspace.conversations = [chat(user('Go'), limited(held))];
+    const local = sharedWorkspace(workspace);
+    const stripped = structuredClone(local);
+    delete stripped.conversations[0].messages[1].autoContinue!.held;
+    expect(mergeShared(local, local, stripped).conversations[0].messages[1].autoContinue).toEqual(
+      held,
+    );
   });
 
   it('keeps whatever a later release adds to it', () => {

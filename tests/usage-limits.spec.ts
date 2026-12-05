@@ -313,3 +313,148 @@ test('a chat waiting to go on after a usage limit still does once the app starts
   await expect(page.getByRole('tab', { name: /^Active/ })).toHaveText(/1/);
   await expect.poll(async () => (await savedReplies(page)).at(-2).sentBy).toBe('limit');
 });
+
+const savedChat = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!).conversations[0]);
+const resets = (page: Page) => page.getByRole('region', { name: 'Limit reset' });
+
+test('a chat moved to History while it waits to go on after a usage limit waits for you once the limit resets', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  const reply = await limitedReply(page, await resettingIn(page, 10));
+  await expect(reply.locator('.usage-limit-continue')).toContainText('Continues at');
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.at).toBeTruthy();
+  const { title } = await savedChat(page);
+  await page.getByRole('button', { name: 'Move to history', exact: true }).click();
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.held).toBe(true);
+  await expect(resets(page)).toHaveCount(0);
+
+  // Its time comes and goes: nothing is sent, and the chat stays in History.
+  await page.clock.fastForward(12 * 60_000);
+  const card = resets(page).getByRole('group', { name: title });
+  await expect(card).toBeVisible();
+  expect(await runRequests(page)).toHaveLength(1);
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveText(/1/);
+  // It waits atop the Active tab with its choices, icon buttons named on hover.
+  const choices = card.getByRole('button');
+  await expect(choices).toHaveText(['', '', '']);
+  expect(
+    await choices.evaluateAll((buttons) =>
+      buttons.map((b) => [b.getAttribute('aria-label'), b.getAttribute('title')]),
+    ),
+  ).toEqual([
+    ['Open', 'Open'],
+    ['Continue', 'Continue'],
+    ['Dismiss', 'Dismiss'],
+  ]);
+  await expect(page.locator('#conversation-panel-active .conversation-item')).toHaveCount(0);
+  await page.screenshot({ path: 'artifacts/usage-limit-reset-card.png' });
+
+  // Opened, it shows where it is, in History, and its own card offers the same.
+  await card.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('.page-title')).toHaveText(title);
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveText(/1/);
+  await expect(reply.locator('.usage-limit-continue')).toHaveText(
+    /^Limit reset\s*Continue\s*Dismiss$/,
+  );
+  expect(await runRequests(page)).toHaveLength(1);
+  await page.screenshot({ path: 'artifacts/usage-limit-reset-chat.png' });
+  // Its card waits until a choice.
+  await page.getByRole('tab', { name: /^Active/ }).click();
+  await expect(card).toBeVisible();
+
+  // Continue sends it on, back to Active.
+  await card.getByRole('button', { name: 'Continue' }).click();
+  await expect.poll(() => runRequests(page).then((requests) => requests.length)).toBe(2);
+  expect((await runRequests(page))[1].messages.at(-1)).toEqual({
+    role: 'user',
+    text: 'Continue where you left off.',
+  });
+  await expect(resets(page)).toHaveCount(0);
+  await expect(page.locator('.message.continued')).toHaveText(
+    'Continued after the usage limit reset',
+  );
+  await expect(page.getByRole('tab', { name: /^Active/ })).toHaveText(/1/);
+  await expect.poll(async () => (await savedChat(page)).archived).toBe(false);
+  expect((await savedReplies(page))[1].autoContinue.off).toBe(true);
+});
+
+test('a snoozed chat whose usage limit reset waits under Limit reset from the next start, and Dismiss leaves it in History', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  await limitedReply(page, await resettingIn(page, 10));
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.at).toBeTruthy();
+  const { id, title } = await savedChat(page);
+  await page.locator('.chat-toolbar').getByRole('button', { name: 'Snooze', exact: true }).click();
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.held).toBe(true);
+  // Snoozed until the app starts again, it stays away after the reset.
+  await page.clock.fastForward(12 * 60_000);
+  await page.waitForTimeout(500);
+  await expect(resets(page)).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Snoozed' })).toHaveCount(0);
+  expect(await runRequests(page)).toHaveLength(1);
+
+  // The next start brings it back once, under Limit reset rather than Snoozed.
+  await page.reload();
+  const card = resets(page).getByRole('group', { name: title });
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Snoozed' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(resets(page)).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Snoozed' })).toHaveCount(0);
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.off).toBe(true);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!));
+  expect(saved.conversations[0].archived).toBe(true);
+  expect(
+    (saved.snoozes ?? []).some((s: { conversationId: string }) => s.conversationId === id),
+  ).toBe(false);
+  await page.clock.fastForward(30 * 60_000);
+  await page.waitForTimeout(500);
+  expect(await runRequests(page)).toHaveLength(0);
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveText(/1/);
+});
+
+test('the power button waits for a chat whose usage limit resets within five hours, never for one further off', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  // Five hours and five minutes away.
+  const reply = await limitedReply(page, await resettingIn(page, 305));
+  await expect(reply.locator('.usage-limit-continue')).toContainText('Continues at');
+  await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.at).toBeTruthy();
+  const power = page.getByRole('button', { name: 'Shut down when chats finish', exact: true });
+  await power.click();
+  const countdown = page.getByRole('alertdialog', { name: /^Shutting down in \d:\d\d$/ });
+  await expect(countdown).toBeVisible();
+  await countdown.getByRole('button', { name: 'Cancel' }).click();
+  await expect(power).toHaveAttribute('aria-pressed', 'false');
+
+  // Under five hours away, the computer stays on for it.
+  await page.clock.fastForward(6 * 60_000);
+  await power.click();
+  await expect(power).toHaveAttribute('aria-pressed', 'true');
+  await expect(power).toHaveAttribute('title', 'Shut down when chats finish · Waiting for 1 chat');
+  await page.clock.fastForward(5_000);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await power.click();
+  await expect(power).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('test-shutdowns'))).toBeNull();
+});

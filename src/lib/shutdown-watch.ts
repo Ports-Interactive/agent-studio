@@ -1,5 +1,6 @@
-import { limitedReply } from './auto-continue';
+import { limitedReply, plannedReset } from './auto-continue';
 import type { Conversation } from './domain';
+import type { AutoContinue } from './usage-limits';
 
 /**
  * Shut down when chats finish (requested 2026-11-03: "Create a button that watches when enabled,
@@ -17,6 +18,13 @@ export const watchEvery = 2_000;
 export const countEvery = 1_000;
 /** A computer still on this long after it began to turn off did not. */
 export const shutdownWait = 120_000;
+/**
+ * The longest wait for a usage limit to reset that keeps the computer on for the chat it stopped
+ * (requested 2026-12-05: "if the reset time is higher than 5 hours it should turn the PC [off], and
+ * if it's equal or less it should wait"): a session limit's keeps it on, while a weekly limit's
+ * days let it turn off, and the chat goes on once the app starts again after its reset.
+ */
+export const resetWait = 5 * 3_600_000;
 
 /** What the watch waits for. */
 export type Waiting = { chats: number; workflows: number };
@@ -29,10 +37,22 @@ export type WatchState =
   | { phase: 'shutting'; asked: boolean };
 
 /**
+ * Whether the computer stays on for a chat's plan to go on after a usage limit: one that goes on
+ * by itself, whose limit resets within `resetWait` or whose time is still being worked out, which
+ * takes a moment. A plan held for the user, who moved its chat to History or snoozed it, waits for
+ * them, never for the computer.
+ */
+export function continuesSoon(plan: AutoContinue | undefined, now: number): boolean {
+  if (!plan || plan.off || plan.held) return false;
+  const reset = plannedReset(plan);
+  return reset === undefined || reset - now <= resetWait;
+}
+
+/**
  * The chats this computer still has work for: the replies it runs, for this window or another
  * device, the messages queued behind a running reply, which this window sends when it ends, and
- * the chats a usage limit stopped that it goes on with once the limit resets. Messages held after a
- * stopped or failed reply wait for the reader, and hold nothing.
+ * the chats a usage limit stopped that it goes on with once the limit resets, within five hours.
+ * Messages held after a stopped or failed reply wait for the reader, and hold nothing.
  */
 export function unfinishedChats(
   conversations: readonly Conversation[],
@@ -45,6 +65,7 @@ export function unfinishedChats(
     replying: (conversation: Conversation) => boolean;
     /** Whether this computer sends the chat's next message once its usage limit resets. */
     continuesHere: (conversation: Conversation) => boolean;
+    now: number;
   },
 ): Set<string> {
   const chats = new Set(work.running);
@@ -54,8 +75,11 @@ export function unfinishedChats(
       if (work.replying(conversation)) chats.add(conversation.id);
       continue;
     }
-    const plan = limitedReply(conversation)?.autoContinue;
-    if (plan && !plan.off && work.continuesHere(conversation)) chats.add(conversation.id);
+    if (
+      continuesSoon(limitedReply(conversation)?.autoContinue, work.now) &&
+      work.continuesHere(conversation)
+    )
+      chats.add(conversation.id);
   }
   return chats;
 }

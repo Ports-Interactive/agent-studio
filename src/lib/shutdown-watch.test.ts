@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { initialWorkspace, settingsFor, type Conversation, type Message } from './domain';
 import {
+  continuesSoon,
   countdownMs,
   countdownOver,
+  resetWait,
   timeLeft,
   unfinishedChats,
   waitingText,
@@ -73,10 +75,37 @@ describe('the work a computer still has before it turns off', () => {
       queued: { [queuedBehindRemote.id]: [{}], [queuedAfterFailure.id]: [{}], [done.id]: [] },
       replying: running,
       continuesHere: (c) => c.id !== elsewhere.id,
+      // Its limit resets in five hours, which the computer waits for.
+      now: Date.parse(at),
     });
     expect([...chats].sort()).toEqual(
       [here.id, 'chat-from-a-phone', queuedBehindRemote.id, continues.id].sort(),
     );
+  });
+  it('waits for a limit that resets within five hours, and never for a chat held for the user', () => {
+    const now = Date.parse(at);
+    // A plan goes on a minute past the reset it waits for.
+    const goesOn = (reset: number) => new Date(now + reset + 60_000).toISOString();
+    const soon = chat(limited({ at: goesOn(3 * 3_600_000), changedAt: at }));
+    const due = chat(limited({ at: goesOn(-60_000), changedAt: at }));
+    const weekly = chat(limited({ at: goesOn(resetWait + 60_000), changedAt: at }));
+    const held = chat(limited({ at: goesOn(60_000), held: true, changedAt: at }));
+    const look = (now: number) =>
+      unfinishedChats([soon, due, weekly, held], {
+        running: [],
+        queued: {},
+        replying: running,
+        continuesHere: () => true,
+        now,
+      });
+    expect([...look(now)].sort()).toEqual([soon.id, due.id].sort());
+    // A minute later the weekly limit resets within five hours too.
+    expect([...look(now + 60_000)].sort()).toEqual([soon.id, due.id, weekly.id].sort());
+    expect(resetWait).toBe(5 * 3_600_000);
+    expect(continuesSoon(undefined, now)).toBe(false);
+    expect(continuesSoon({ off: true, changedAt: at }, now)).toBe(false);
+    expect(continuesSoon({ at: goesOn(resetWait), changedAt: at }, now)).toBe(true);
+    expect(continuesSoon({ at: goesOn(resetWait + 1), changedAt: at }, now)).toBe(false);
   });
   it('waits for a continuation whose time is not known yet', () => {
     const started = chat(limited({ changedAt: at }));
@@ -86,6 +115,7 @@ describe('the work a computer still has before it turns off', () => {
         queued: {},
         replying: running,
         continuesHere: () => true,
+        now: Date.parse(at),
       }).has(started.id),
     ).toBe(true);
   });
@@ -96,6 +126,7 @@ describe('the work a computer still has before it turns off', () => {
         queued: {},
         replying: running,
         continuesHere: () => true,
+        now: Date.parse(at),
       }).size,
     ).toBe(0);
   });

@@ -379,6 +379,7 @@
   import {
     continueStep,
     continueText,
+    goesOnByItself,
     heldPlan,
     heldUntil,
     limitedReply,
@@ -3770,8 +3771,15 @@
         for (const conversation of workspace.conversations) {
           // Start each app session with a clean Active list without changing chat recency. A
           // server starts with no one at its window and leaves everyone's chats where they are,
-          // and a reloaded window is no new start of the app.
-          if (desktop() && !installation?.server && !started?.reloaded && !conversation.archived) {
+          // and a reloaded window is no new start of the app. A chat waiting to go on after a
+          // usage limit stays: only the user puts one away (requested 2026-12-05).
+          if (
+            desktop() &&
+            !installation?.server &&
+            !started?.reloaded &&
+            !conversation.archived &&
+            !goesOnByItself(conversation)
+          ) {
             conversation.archived = true;
             start.unsaved?.add(conversation.id);
           }
@@ -7982,7 +7990,8 @@
   /**
    * A chat the user moves to History or snoozes while it waits to go on after a usage limit waits
    * for them instead: once the limit resets, it waits atop the Active tab to be continued or
-   * dismissed (requested 2026-12-05). The app's own move of every chat to History holds nothing.
+   * dismissed (requested 2026-12-05). The app's own move of every chat to History as it starts
+   * leaves such a chat in Active instead.
    */
   function holdContinue(chat: Conversation) {
     const reply = limitedReply(chat);

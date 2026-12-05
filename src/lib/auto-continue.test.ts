@@ -4,6 +4,7 @@ import {
   continueStep,
   continueText,
   fruitlessContinues,
+  goesOnByItself,
   heldPlan,
   heldUntil,
   limitedReply,
@@ -315,6 +316,21 @@ describe('going on after a usage limit', () => {
       kind: 'plan',
       plan: { at: iso(reset + minute), held: true, changedAt: iso(noon + 1000) },
     });
+  });
+
+  it('keeps a chat that waits to go on in Active as the app starts, its time known or not', () => {
+    const planned = { at: iso(reset + minute), changedAt: iso(noon) };
+    expect(goesOnByItself(chat(user('Go'), limited(planned)))).toBe(true);
+    expect(goesOnByItself(chat(user('Go'), limited(startedPlan(noon))))).toBe(true);
+    // Cancelled, held for the user, used or never planned, it moves to History with the others.
+    for (const conversation of [
+      chat(user('Go'), limited()),
+      chat(user('Go'), limited({ ...planned, off: true })),
+      chat(user('Go'), limited(heldPlan(planned))),
+      chat(user('Go'), limited(planned), user('Something else')),
+      chat(user('Go'), limited(planned, { status: 'complete' })),
+    ])
+      expect(goesOnByItself(conversation)).toBe(false);
   });
 
   it('waits twice as long past the reset each time going on came to nothing', () => {

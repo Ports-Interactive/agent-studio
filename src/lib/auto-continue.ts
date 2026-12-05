@@ -11,7 +11,8 @@ import { exhaustedUntil } from './workflow-usage';
  * stopped, so every device shows it and any of them can cancel it. A chat the user moved to
  * History or snoozed while it waited is held for them instead (requested 2026-12-05): it never goes
  * on by itself, and once its limit resets it waits atop the Active tab to be continued or dismissed.
- * The app's own move of every chat to History as it starts holds nothing.
+ * Only the user puts such a chat away: the app's own move of every chat to History as it starts
+ * leaves one that waits to go on in Active.
  */
 
 /** What the chat is sent once its limit resets. */
@@ -41,6 +42,16 @@ export const startedPlan = (now: number): AutoContinue => ({
 export function waitingPlan(conversation: Pick<Conversation, 'messages'>) {
   const plan = limitedReply(conversation)?.autoContinue;
   return plan && !plan.off && !plan.held && plan.at ? plan.at : undefined;
+}
+
+/**
+ * Whether a chat waits to go on by itself after the usage limit that stopped its last reply, its
+ * time known or not yet: the app's own move of every chat to History as it starts leaves it in
+ * Active, since only the user puts such a chat away (requested 2026-12-05).
+ */
+export function goesOnByItself(conversation: Pick<Conversation, 'messages'>) {
+  const plan = limitedReply(conversation)?.autoContinue;
+  return !!plan && !plan.off && !plan.held;
 }
 
 /**

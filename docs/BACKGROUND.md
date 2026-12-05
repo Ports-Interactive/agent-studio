@@ -60,11 +60,11 @@ such as Waiting for 2 chats and 1 workflow. Click it again to turn it off.
   themselves once it resets, while their account can answer and only when the reset is at most
   five hours away (requested 2026-12-05: "if the reset time is higher than 5 hours it should turn
   the PC [off], and if it's equal or less it should wait"; `resetWait`), so a session limit keeps
-  the computer on while a weekly one lets it turn off, its chat going on once the app starts
-  again after the reset. Workflow runs this computer drives. A reply running on another computer
-  holds nothing unless messages wait for it here, and neither do servers and monitors a reply left
-  running, screens' jobs, messages kept after a stopped or failed reply, chats a usage limit
-  stopped that you moved to History or snoozed, which wait for you
+  the computer on while a weekly one lets it turn off, its chat staying in Active and going on
+  once the app starts again after the reset. Workflow runs this computer drives. A reply running
+  on another computer holds nothing unless messages wait for it here, and neither do servers and
+  monitors a reply left running, screens' jobs, messages kept after a stopped or failed reply,
+  chats a usage limit stopped that you moved to History or snoozed, which wait for you
   ([USAGE.md](USAGE.md#going-on-once-the-limit-resets)), or paused workflow runs.
 - **Staying awake:** while the watch is on, the computer does not sleep, though the display may
   turn off. Windows' power plans put a computer without input to sleep after a while, however

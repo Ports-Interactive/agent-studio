@@ -165,7 +165,8 @@ test('a reply stopped at a usage limit keeps its history open and shows the limi
     localStorage.setItem('test-workspace', JSON.stringify(workspace));
   }, line);
   await page.reload();
-  await page.getByRole('tab', { name: /^History/ }).click();
+  // It still waits to go on, so the app's start leaves it in Active.
+  await expect(page.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Update the generator', exact: true }).click();
   await expectStoppedAtLimit(page.locator('[data-testid="message"]').last());
 });
@@ -289,7 +290,7 @@ test('a message of your own uses the plan up, so a rewind back to the limit wait
   expect(await runRequests(page)).toHaveLength(2);
 });
 
-test('a chat waiting to go on after a usage limit still does once the app starts again', async ({
+test('a chat waiting to go on after a usage limit stays in Active when the app starts again, and goes on', async ({
   page,
 }) => {
   await page.clock.install({ time: midday() });
@@ -297,21 +298,54 @@ test('a chat waiting to go on after a usage limit still does once the app starts
   await page.goto('/');
   await chooseTestFolder(page);
   await pick(page, 'Agent', 'Claude');
+  // A chat that finished, then one a usage limit stopped, listed first.
+  await page.getByLabel('Message', { exact: true }).fill('Write the notes');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.waitForFunction(() => typeof (window as any).finishCapabilities === 'function');
+  await page.evaluate(() => {
+    (window as any).emitCapability({ kind: 'text', text: 'Written.' });
+    (window as any).finishCapabilities('complete');
+  });
+  await expect(page.locator('[data-testid="message"]').last()).toHaveAttribute(
+    'data-status',
+    'complete',
+  );
+  // The next reply's controls take the place of these once it starts.
+  await page.evaluate(() => delete (window as any).emitCapability);
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   const reply = await limitedReply(page, await resettingIn(page, 10));
   await expect(reply.locator('.usage-limit-continue')).toContainText('Continues at');
   await expect.poll(async () => (await savedReplies(page))[1].autoContinue?.at).toBeTruthy();
+  const chats = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('test-workspace')!).conversations as {
+          title: string;
+          archived?: boolean;
+        }[],
+    );
+  const [waiting, finished] = await chats();
+  expect(finished.title).not.toBe(waiting.title);
+
+  // The app starts again and puts its chats in History, but for the one waiting to go on.
   await page.reload();
-  // The app started again and put its chats in History, the plan with them.
-  await expect(page.getByRole('tab', { name: /^History/ })).toHaveText(/1/);
+  await expect(page.locator('#conversation-panel-active .conversation-item')).toHaveText([
+    waiting.title,
+  ]);
+  await page.getByRole('tab', { name: /^History/ }).click();
+  await expect(page.locator('#conversation-panel-history .conversation-item')).toHaveText([
+    finished.title,
+  ]);
+  expect((await chats()).map((c) => !!c.archived)).toEqual([false, true]);
+
   await page.clock.fastForward(12 * 60_000);
   await expect.poll(() => runRequests(page).then((requests) => requests.length)).toBe(1);
   expect((await runRequests(page))[0].messages.at(-1)).toEqual({
     role: 'user',
     text: 'Continue where you left off.',
   });
-  // Going on brings it back to Active.
-  await expect(page.getByRole('tab', { name: /^Active/ })).toHaveText(/1/);
   await expect.poll(async () => (await savedReplies(page)).at(-2).sentBy).toBe('limit');
+  await expect(page.getByRole('tab', { name: /^Active/ })).toHaveText(/1/);
 });
 
 const savedChat = (page: Page) =>

@@ -5,6 +5,28 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.4.7 - 2026-12-05
+
+### Added
+
+- Chats a usage limit stopped that you move to History or snooze wait for you under Limit reset
+  atop the Active tab once the limit resets, to continue or dismiss
+- While a measurement's reservation holds other chats and its window has not opened, its
+  `pc_wait` returns every ten minutes with what the window still waits for, so its agent waits
+  again or releases
+
+### Changed
+
+- Shut down when chats finish waits only for a usage limit that resets within five hours
+
+### Fixed
+
+- A WSL distribution that stops answering no longer keeps a reservation's window closed while
+  every other chat waits: Agent Studio reads how busy WSL's virtual machine is on this computer,
+  judges the work inside WSL by it, and `pc_status` names the distribution
+- A chat waiting to go on after a usage limit stays in Active when the app starts, so only your own
+  Move to history or Snooze puts it in History
+
 ## 1.4.6 - 2026-12-03
 
 ### Added

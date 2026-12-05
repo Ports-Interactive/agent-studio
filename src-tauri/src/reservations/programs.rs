@@ -486,8 +486,8 @@ fn wsl_work_of(reading: &WslReading, job: &str, command: bool) -> Option<f64> {
 
 /// How much of a core each WSL chat's work kept busy over a second (`wsl_work_of`), by
 /// conversation, from one reading inside each distribution where one of `jobs` runs. A chat
-/// missing from the answer could not be read.
-pub async fn wsl_work(jobs: Vec<WslJob>) -> HashMap<String, f64> {
+/// missing from the answer could not be read. With it, the distributions that gave no answer.
+pub async fn wsl_work(jobs: Vec<WslJob>) -> (HashMap<String, f64>, HashSet<String>) {
     let mut places: HashMap<(String, String), Vec<WslJob>> = HashMap::new();
     for job in jobs {
         places
@@ -501,11 +501,15 @@ pub async fn wsl_work(jobs: Vec<WslJob>) -> HashMap<String, f64> {
             let mut args = vec![namespace];
             args.extend(jobs.iter().map(|job| job.job.clone()));
             let output = in_wsl(&distribution, include_str!("wsl-programs.sh"), &args).await;
-            (jobs, output)
+            (distribution, jobs, output)
         });
     let mut work = HashMap::<String, f64>::new();
-    for (jobs, output) in futures_util::future::join_all(readings).await {
-        let Some(output) = output else { continue };
+    let mut silent = HashSet::new();
+    for (distribution, jobs, output) in futures_util::future::join_all(readings).await {
+        let Some(output) = output else {
+            silent.insert(distribution);
+            continue;
+        };
         let reading = parse_wsl(&output);
         for job in jobs {
             if let Some(cores) = wsl_work_of(&reading, &job.job, job.command) {
@@ -513,7 +517,7 @@ pub async fn wsl_work(jobs: Vec<WslJob>) -> HashMap<String, f64> {
             }
         }
     }
-    work
+    (work, silent)
 }
 
 /// The programs WSL chats left running, by conversation, from one reading inside each
@@ -1023,7 +1027,7 @@ mod tests {
         });
         let mut work = HashMap::new();
         for _ in 0..30 {
-            work = wsl_work(both.clone()).await;
+            (work, _) = wsl_work(both.clone()).await;
             if work.len() == 2 {
                 break;
             }

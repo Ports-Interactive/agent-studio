@@ -56,6 +56,13 @@ one broker, since they share the computer.
    Background work and programs a chat left running after its reply ended (a dev server, an
    editor) do not keep the window closed; they are listed, with the programs other chats left
    running, so that the agent can stop them first, and they show in the report.
+   While the reservation holds other chats' new work and its window stays closed, `pc_wait` also
+   returns every ten minutes, counted from the call or from when the holding began, whichever came
+   later (`HOLD_REPORT`, requested 2026-12-05, after
+   two windows that never opened held three and four chats for 41 and 71 minutes while their
+   agent waited in `pc_wait`): how long the reservation has held the others, how many of their
+   commands it refused and how many chats wait now, and what the window still waits for, so the
+   agent waits again or releases and measures later. Nothing ends by it.
 4. **Measure** at once: warm up, run the whole series.
 5. **Release early:** `pc_release` right after the last measured run, before reading logs or
    writing up. The answer is the report, whose Measurement line says whether the measurement ran
@@ -95,7 +102,7 @@ progress that has kept less than a quarter of a core busy (`machine::IDLE_CORE`)
 of the last ten seconds (`IDLE_FOR`) is idle, so a watcher between its polls, a server waiting for
 requests or a command waiting on the network does not keep the window closed. A reading older
 than fifteen seconds (`STALE`), or one that could not read the chat, tells nothing, and the window
-waits for that work again. `pc_status` marks idle work, the holder's answers list it apart, and
+waits for that work again (inside WSL, WSL's virtual machine then judges it, below). `pc_status` marks idle work, the holder's answers list it apart, and
 the window that opens says it goes on beside it. Idle work that a reading then finds busy counts
 as work that ran beside the measurement; work that stayed idle shows in the report on a line of its
 own (`idle` in the history, Other chats' idle work in the Reservations window) and never marks the
@@ -105,11 +112,28 @@ as a chat's on this computer is; a reading costs a launch of the script and a se
 there, so an open window reads only those chats, and one that opened beside no idle WSL work
 reads nothing inside WSL.
 
+Inside WSL, a reading that gets no answer tells nothing, and WSL's virtual machine judges the
+work instead (requested 2026-12-05, after a WSL distribution that stopped answering kept two
+windows closed for 41 and 71 minutes while three and four chats were held: a workflow's command
+there never ended, and every reading of it inside WSL ran out its 60 seconds and counted as busy).
+This computer reads the machine every two seconds with everything else, as one process
+(`vmmemWSL`, `vmmem` before it; `machine::wsl_cores`), and no work inside WSL keeps more of a core
+busy than all of it: while no fresh reading inside WSL tells of a chat, its work there is idle once
+the machine has kept under a quarter of a core for ten seconds (`wsl_idle`), and a fresh reading
+inside WSL, when one answers, outweighs it. Windows lets no program that is not elevated open the
+machine's process (`OpenProcess` fails with ERROR_ACCESS_DENIED), so its times come from the list
+of every process's that Task Manager reads (`NtQuerySystemInformation`, `every_process` in
+`machine.rs`); until then readings and reports had it at no CPU and no memory. `pc_status` and the
+holder's reports name a distribution whose readings get no answer, and for how long; restarting
+WSL (`wsl --shutdown`) ends everything it runs, other chats' work included, so agents ask the
+user first.
+
 Reservations take turns, first come first served: the first holds the computer, the others wait
 in line, and their own chats' commands wait for the first like everyone else's. A chat that
 reserves again only updates its purpose and estimate. Nothing is capped: a reservation, a wait
 and a queue last as long as their chats need; a reservation ends only when its chat releases it
-or its reply ends.
+or its reply ends. While it holds the others with its window closed, the holder's `pc_wait` says
+how it stands every ten minutes, so its agent chooses; that ends nothing.
 
 ## What waits, and how
 

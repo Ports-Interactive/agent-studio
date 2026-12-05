@@ -77,6 +77,11 @@ const GRANT: Duration = Duration::from_secs(120);
 const IDLE_FOR: Duration = Duration::from_secs(10);
 /// A reading of a chat's work older than this no longer tells whether it is idle.
 const STALE: Duration = Duration::from_secs(15);
+/// How long the holder's `pc_wait` waits, while its reservation holds other chats' new work with
+/// its window still closed, before it says what the window waits for, so that its agent waits
+/// again or releases (requested 2026-12-05, after two windows that never opened held three and
+/// four chats for 41 and 71 minutes while their agent waited in `pc_wait`). Nothing ends by it.
+const HOLD_REPORT: Duration = Duration::from_secs(10 * 60);
 /// How often an open window reads inside WSL the idle work of WSL chats it opened beside, to
 /// notice when that work wakes: a reading costs a launch of a script and a second of sampling
 /// there, so an open window reads only the chats it has to, and no more often than this.
@@ -414,6 +419,13 @@ struct State {
     /// A reading inside WSL is under way (`programs::wsl_work`), and when the last began.
     reading_wsl: bool,
     read_wsl_at: Option<Instant>,
+    /// What readings of this computer found of WSL's virtual machine (`machine::wsl_cores`): no
+    /// WSL chat's work there does more, so it judges that work when no reading inside WSL can.
+    wsl_machine: Option<Streak>,
+    /// The WSL distributions whose last reading inside them got no answer, since when.
+    silent: HashMap<String, Instant>,
+    /// `HOLD_REPORT`, unless a test waits less.
+    hold_report: Option<Duration>,
     /// The memory each kind of run took at its most, its last `builds::PEAKS_KEPT` times
     /// (`builds::signature`), kept beside the history (`PEAKS`).
     peaks: HashMap<String, Vec<u64>>,
@@ -465,10 +477,14 @@ impl Streak {
     }
     /// Idle for `IDLE_FOR`, by a reading recent enough to tell.
     fn idle(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.read) <= STALE
+        self.fresh(now)
             && self
                 .since
                 .is_some_and(|since| now.saturating_duration_since(since) >= IDLE_FOR)
+    }
+    /// Read recently enough to tell anything.
+    fn fresh(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.read) <= STALE
     }
 }
 /// A chat's turn at a named reservation (`named`).
@@ -1850,12 +1866,18 @@ impl Broker {
                     .values()
                     .all(|line| line.waiting.is_empty() && line.running.is_none())
         };
+        // Nothing to read for: what readings found goes with them.
+        let stop = |state: &mut State| {
+            state.ticking = false;
+            state.last = None;
+            state.stall_read_at = None;
+            state.wsl_machine = None;
+            state.silent.clear();
+        };
         let (measuring, waiting, slots, stalls) = {
             let mut state = self.lock();
             if done(&state) {
-                state.ticking = false;
-                state.last = None;
-                state.stall_read_at = None;
+                stop(&mut state);
                 return false;
             }
             let now = Instant::now();
@@ -1893,9 +1915,7 @@ impl Broker {
         let (update, inside, reports, rides) = {
             let mut state = self.lock();
             if done(&state) {
-                state.ticking = false;
-                state.last = None;
-                state.stall_read_at = None;
+                stop(&mut state);
                 return false;
             }
             let now = Instant::now();
@@ -1921,6 +1941,9 @@ impl Broker {
                 {
                     let found = machine::work((&before, &then), (reading, members));
                     heard_work(&mut state, false, replying, &found, before.at, reading.at);
+                    if let Some(cores) = machine::wsl_cores(&before, reading) {
+                        heard_machine(&mut state, cores, before.at, reading.at);
+                    }
                     work = Some(found);
                 }
                 state.last = Some((reading.clone(), members.clone()));
@@ -1997,12 +2020,13 @@ impl Broker {
         tauri::async_runtime::spawn(async move {
             let from = Instant::now();
             let read: HashSet<String> = launches.iter().map(|j| j.conversation.clone()).collect();
-            let work = programs::wsl_work(launches).await;
+            let places: HashSet<String> = launches.iter().map(|j| j.distribution.clone()).collect();
+            let (work, silent) = programs::wsl_work(launches).await;
             let update = {
                 let mut state = broker.lock();
                 state.reading_wsl = false;
                 let now = Instant::now();
-                heard_work(&mut state, true, read, &work, from, now);
+                heard_inside(&mut state, read, &work, &places, &silent, from, now);
                 broker.settled(&mut state, now)
             };
             if let Some(snapshot) = update {
@@ -3222,6 +3246,8 @@ impl Broker {
         };
         let mut guard = None;
         let mut heard = None;
+        // When the holder hears what its window, still closed, waits for (`HOLD_REPORT`).
+        let mut report_at: Option<Instant> = None;
         reason(None);
         let hear = |now: Option<&'static str>, heard: &mut Option<&'static str>| {
             if now != *heard {
@@ -3266,6 +3292,7 @@ impl Broker {
                         capitalized(&self.named(&holder))
                     ))
                 } else if own {
+                    report_at = None;
                     match state
                         .queue
                         .iter()
@@ -3274,6 +3301,18 @@ impl Broker {
                         None => Step::Ended,
                         Some(0) if state.queue[0].opened.is_some() => {
                             Step::Opened(self.opened_text(&state.queue[0], began.elapsed()))
+                        }
+                        // Holding other chats' new work with its window closed, it says what the
+                        // window waits for every `HOLD_REPORT`, counted from this wait on.
+                        Some(0) if state.queue[0].holding.is_some() => {
+                            let since = state.queue[0].holding.map_or(began, |h| h.max(began));
+                            let at = since + state.hold_report.unwrap_or(HOLD_REPORT);
+                            if Instant::now() >= at {
+                                Step::Done(self.holding_text(&state, conversation))
+                            } else {
+                                report_at = Some(at);
+                                Step::Wait("held", false)
+                            }
                         }
                         Some(_) => Step::Wait("held", false),
                     }
@@ -3379,13 +3418,58 @@ impl Broker {
                     }
                 }
             }
+            let pause = report_at.map(|at| at.saturating_duration_since(Instant::now()));
             tokio::select! {
                 changed = changes.changed() => if changed.is_err() { break Err("Agent Studio stopped following reservations.".into()) },
                 _ = cancel.cancelled() => break Err("Stopped while waiting for the computer.".into()),
+                _ = tokio::time::sleep(pause.unwrap_or_default()), if pause.is_some() => {}
             }
         };
         hear(None, &mut heard);
         result
+    }
+
+    /// What the holder of the first reservation hears from `pc_wait` while it holds other chats'
+    /// new work with its window still closed (`HOLD_REPORT`): for how long, what the window waits
+    /// for, and that releasing lets the others go on.
+    fn holding_text(&self, state: &State, conversation: &str) -> String {
+        let now = Instant::now();
+        let Some(first) = state.queue.first() else {
+            return "This chat holds no reservation.".into();
+        };
+        let held = now.saturating_duration_since(first.holding.unwrap_or(now));
+        let waiting: HashSet<&str> = state
+            .waits
+            .iter()
+            .filter(|w| w.until.is_none() && w.conversation != conversation)
+            .map(|w| w.conversation.as_str())
+            .collect();
+        let mut text = format!(
+            "Your window has not opened yet: for {} this reservation has held other chats' new commands and MCP tool calls ({} refused, {} waiting now). Call pc_wait again to keep waiting for it, or pc_release if the measurement can wait: the other chats go on, and you can reserve again later.",
+            duration(held),
+            plural(first.refused as usize, "command", "commands"),
+            plural(waiting.len(), "chat", "chats")
+        );
+        let items = items(state, &(self.background)(), now);
+        text.push_str(&self.others_text(conversation, first.scope, &items));
+        text.push_str(&self.silent_text(state, now));
+        text
+    }
+
+    /// The WSL distributions that no reading inside them has answered lately, as text for agents.
+    /// Empty when every one read answered.
+    fn silent_text(&self, state: &State, now: Instant) -> String {
+        let mut silent: Vec<(&String, &Instant)> = state.silent.iter().collect();
+        silent.sort();
+        silent
+            .into_iter()
+            .map(|(distribution, since)| {
+                format!(
+                    "\nWSL's {distribution} has not answered Agent Studio's readings of chats' work there for {}: that work counts as idle while WSL's virtual machine, read on this computer, stays idle. Restarting WSL (`wsl --shutdown`) ends everything it runs, other chats' work included: ask the user first.",
+                    duration(now.saturating_duration_since(*since))
+                )
+            })
+            .collect()
     }
 
     /// Where `conversation` stands after reading its messages in `pc_wait`.
@@ -3689,12 +3773,20 @@ impl Broker {
         if mine.scope == Scope::Gpu {
             text.push_str(" This reservation is of GPU work alone: only other chats' games, editors, browser tests and MCP tool calls of programs here keep its window closed or wait, and their builds and headless tests run on beside it.");
         }
+        text.push_str(&self.others_text(conversation, mine.scope, items));
+        text
+    }
+
+    /// Other chats' work that a window of `conversation`'s reservation of `scope` would wait for,
+    /// what of it is idle, and what they left running, as lines for its agent.
+    fn others_text(&self, conversation: &str, scope: Scope, items: &[Item]) -> String {
+        let mut text = String::new();
         let others: Vec<&Item> = items
             .iter()
             .filter(|i| {
                 i.conversation != conversation
                     && !i.light
-                    && (mine.scope == Scope::Computer || i.renders)
+                    && (scope == Scope::Computer || i.renders)
             })
             .collect();
         let (progress, left): (Vec<&&Item>, Vec<&&Item>) =
@@ -3888,6 +3980,7 @@ impl Broker {
                     ));
                 }
             }
+            text.push_str(&self.silent_text(&state, Instant::now()));
             text
         };
         if let Some(now) = now {
@@ -5368,7 +5461,50 @@ fn idle_now(state: &State, conversation: &str, now: Instant) -> bool {
         return false;
     };
     idle.here.is_some_and(|s| s.idle(now))
-        && (!state.in_wsl.contains(conversation) || idle.wsl.is_some_and(|s| s.idle(now)))
+        && (!state.in_wsl.contains(conversation) || wsl_idle(state, idle, now))
+}
+
+/// Whether a WSL chat's work inside WSL has stayed idle: by fresh readings there, or, when none
+/// could read it lately (a WSL that stopped answering reads nothing), by WSL's virtual machine,
+/// whose idle leaves nothing inside it busy.
+fn wsl_idle(state: &State, idle: &Idle, now: Instant) -> bool {
+    match idle.wsl.filter(|s| s.fresh(now)) {
+        Some(inside) => inside.idle(now),
+        None => state.wsl_machine.is_some_and(|s| s.idle(now)),
+    }
+}
+
+/// Takes what this computer found WSL's virtual machine kept busy between `from` and `now`, in
+/// cores (`machine::wsl_cores`).
+fn heard_machine(state: &mut State, cores: f64, from: Instant, now: Instant) {
+    state.wsl_machine = Some(Streak::heard(
+        state.wsl_machine,
+        cores >= machine::IDLE_CORE,
+        from,
+        now,
+    ));
+}
+
+/// Takes what a reading inside the WSL distributions `places` found between `from` and `now`: the
+/// work of each chat of `read` it could read (`heard_work`), and which of them gave no answer
+/// (`silent`).
+fn heard_inside(
+    state: &mut State,
+    read: impl IntoIterator<Item = String>,
+    work: &HashMap<String, f64>,
+    places: &HashSet<String>,
+    silent: &HashSet<String>,
+    from: Instant,
+    now: Instant,
+) {
+    heard_work(state, true, read, work, from, now);
+    for distribution in places {
+        if silent.contains(distribution) {
+            state.silent.entry(distribution.clone()).or_insert(from);
+        } else {
+            state.silent.remove(distribution);
+        }
+    }
 }
 
 /// The chats a reading inside WSL should tell of now, of those whose CLIs run there (the caller
@@ -5402,7 +5538,9 @@ fn wanted_inside(state: &State, items: &[Item], now: Instant) -> HashSet<String>
 }
 
 /// Takes what readings found of chats' work between `from` and `now`, in cores, on this computer
-/// or inside WSL: each chat of `read` that `work` lacks could not be read, and counts as busy.
+/// or inside WSL. Each chat of `read` that `work` lacks could not be read: on this computer it
+/// counts as busy; inside WSL it tells nothing, since a WSL that stopped answering reads none, and
+/// WSL's virtual machine judges its work then (`wsl_idle`).
 fn heard_work(
     state: &mut State,
     wsl: bool,
@@ -5412,9 +5550,11 @@ fn heard_work(
     now: Instant,
 ) {
     for conversation in read {
-        let busy = work
-            .get(&conversation)
-            .is_none_or(|cores| *cores >= machine::IDLE_CORE);
+        let cores = work.get(&conversation);
+        if wsl && cores.is_none() {
+            continue;
+        }
+        let busy = cores.is_none_or(|cores| *cores >= machine::IDLE_CORE);
         let idle = state.idle.entry(conversation).or_default();
         let streak = if wsl { &mut idle.wsl } else { &mut idle.here };
         *streak = Some(Streak::heard(*streak, busy, from, now));

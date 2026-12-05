@@ -1231,9 +1231,10 @@ async fn a_wsl_chat_s_work_is_idle_only_by_fresh_readings_inside_wsl() {
     }
     settle_at(&broker, at(16));
     assert_eq!(broker.snapshot().reservations[0].phase, "draining");
-    // Inside WSL: a reading that could not read it counts as busy, then idle ones.
-    inside(None, 0, 5);
-    inside(Some(0.03), 5, 9);
+    // Inside WSL: a reading that found it busy, one that could not read it, which tells nothing,
+    // then an idle one.
+    inside(Some(0.6), 0, 5);
+    inside(None, 5, 9);
     inside(Some(0.03), 9, 13);
     settle_at(&broker, at(14));
     assert_eq!(broker.snapshot().reservations[0].phase, "draining");
@@ -1319,6 +1320,186 @@ async fn an_open_window_reads_inside_wsl_only_the_idle_work_it_opened_beside_and
         report.text
     );
     assert_eq!(report.record["contaminated"], true);
+}
+
+/// A broker whose first reservation, `bench`'s, waits for `ui`, a WSL chat whose command looks
+/// for pull requests, as the workflow command that kept two windows closed on 2026-12-05 did.
+fn waiting_on_wsl() -> Arc<Broker> {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-ui", "ui");
+    let (look, _) = command("look", "gh api graphql -f query=@review-requests.graphql");
+    broker.tool("run-ui", &look);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    broker.lock().in_wsl.insert("ui".into());
+    broker
+}
+
+#[tokio::test]
+async fn a_wsl_chat_s_work_is_judged_by_wsl_s_machine_when_no_reading_inside_answers() {
+    let broker = waiting_on_wsl();
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let ubuntu = HashSet::from(["Ubuntu".to_string()]);
+    // Every reading inside WSL gets no answer. This computer sees the chat's wsl.exe, idle, and
+    // WSL's virtual machine.
+    let read = |machine: f64, from: u64, until: u64| {
+        read_work(&broker, "ui", 0.0, at(from), at(until));
+        let mut state = broker.lock();
+        heard_inside(
+            &mut state,
+            ["ui".to_string()],
+            &HashMap::new(),
+            &ubuntu,
+            &ubuntu,
+            at(from),
+            at(until),
+        );
+        heard_machine(&mut state, machine, at(from), at(until));
+    };
+    // A busy machine leaves the chat's work untold: the window waits for it.
+    for second in (2..=12).step_by(2) {
+        read(0.6, second - 2, second);
+    }
+    settle_at(&broker, at(12));
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    // pc_status says the distribution gives no answer, and how its chats' work is judged then.
+    let status = broker.status("bench", None);
+    assert!(
+        status.contains(
+            "WSL's Ubuntu has not answered Agent Studio's readings of chats' work there for"
+        ),
+        "{status}"
+    );
+    assert!(
+        status.contains("that work counts as idle while WSL's virtual machine, read on this computer, stays idle"),
+        "{status}"
+    );
+    // Once the machine has kept under a quarter of a core for ten seconds, nothing inside it
+    // worked more, and the window opens.
+    for second in (14..=20).step_by(2) {
+        read(0.08, second - 2, second);
+    }
+    settle_at(&broker, at(20));
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    read(0.08, 20, 22);
+    settle_at(&broker, at(22));
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    // The distribution answers again: nothing says it is silent any more.
+    {
+        let mut state = broker.lock();
+        let work = HashMap::from([("ui".to_string(), 0.02)]);
+        heard_inside(
+            &mut state,
+            ["ui".to_string()],
+            &work,
+            &ubuntu,
+            &HashSet::new(),
+            at(22),
+            at(23),
+        );
+    }
+    let status = broker.status("bench", None);
+    assert!(!status.contains("has not answered"), "{status}");
+}
+
+#[tokio::test]
+async fn a_fresh_reading_inside_wsl_outweighs_wsl_s_machine() {
+    let broker = waiting_on_wsl();
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let ubuntu = HashSet::from(["Ubuntu".to_string()]);
+    let here = |from: u64, until: u64| {
+        read_work(&broker, "ui", 0.0, at(from), at(until));
+        heard_machine(&mut broker.lock(), 0.05, at(from), at(until));
+    };
+    for second in (2..=24).step_by(2) {
+        here(second - 2, second);
+    }
+    // A reading inside WSL that answered found the chat's work busy: the window waits for it.
+    {
+        let mut state = broker.lock();
+        let work = HashMap::from([("ui".to_string(), 0.9)]);
+        heard_inside(
+            &mut state,
+            ["ui".to_string()],
+            &work,
+            &ubuntu,
+            &HashSet::new(),
+            at(20),
+            at(21),
+        );
+    }
+    settle_at(&broker, at(24));
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    // Once that reading is too old to tell, the machine judges the work again.
+    for second in (26..=38).step_by(2) {
+        here(second - 2, second);
+    }
+    settle_at(&broker, at(38));
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+}
+
+#[tokio::test]
+async fn the_holder_hears_what_its_closed_window_waits_for_and_may_wait_again() {
+    let broker = broker_with(vec![], None);
+    broker.lock().hold_report = Some(Duration::from_millis(150));
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    // Another chat's command waits meanwhile.
+    assert!(broker.gate("api", "npm test", None, "pc_wait").is_some());
+    let wait = || {
+        let broker = broker.clone();
+        async move {
+            broker
+                .wait("bench", &CancellationToken::new(), &quiet)
+                .await
+        }
+    };
+    let report = tokio::time::timeout(Duration::from_secs(10), wait())
+        .await
+        .expect("pc_wait reports while it holds the others")
+        .unwrap();
+    assert!(
+        report.starts_with("Your window has not opened yet: for "),
+        "{report}"
+    );
+    assert!(report.contains("(1 command refused, "), "{report}");
+    assert!(
+        report.contains("Call pc_wait again to keep waiting for it, or pc_release if the measurement can wait: the other chats go on"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Still running in other chats (the window waits for these):\n- the chat \"Fix inventory UI\": `cargo build --release`"),
+        "{report}"
+    );
+    // Nothing ended: it still holds the others, and a wait again returns once the window opens.
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    assert!(broker.gate("api", "npm test", None, "pc_wait").is_some());
+    broker.lock().hold_report = Some(Duration::from_secs(60));
+    let again = tokio::spawn(wait());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!again.is_finished());
+    broker.tool("run-ui", &built);
+    let opened = again.await.unwrap().unwrap();
+    assert!(opened.starts_with("The window is open"), "{opened}");
+    // While a reservation only waits for a lull, it holds no one, and has nothing to report.
+    let lulling = lulling(vec![], None);
+    lulling.lock().hold_report = Some(Duration::from_millis(50));
+    lulling.run_started("run-ui", "ui");
+    lulling.tool("run-ui", &build);
+    lulling.reserve("run-bench", "bench", "Frame timing", None);
+    assert_eq!(lulling.snapshot().reservations[0].phase, "lull");
+    let quiet_wait = tokio::time::timeout(
+        Duration::from_millis(400),
+        lulling.wait("bench", &CancellationToken::new(), &quiet),
+    )
+    .await;
+    assert!(quiet_wait.is_err(), "{quiet_wait:?}");
 }
 
 #[tokio::test]

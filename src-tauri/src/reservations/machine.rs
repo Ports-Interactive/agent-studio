@@ -18,7 +18,8 @@ pub struct Process {
     /// Its memory in use, in bytes.
     pub memory: u64,
     /// When it began, comparable between the processes of a reading only, which tells a parent
-    /// from a later process that took its id.
+    /// from a later process that took its id. Zero when its times could not be read, as its CPU
+    /// time then.
     pub began: u64,
     pub system: bool,
 }
@@ -303,6 +304,38 @@ fn under(process: &Process, root: u32, index: &HashMap<u32, &Process>, job: &Has
         }
     }
     false
+}
+
+/// How much of a core WSL's virtual machine kept busy between two readings (`wsl_machine`): all
+/// that WSL's distributions ran, which this computer reads as one process. No chat's work inside
+/// WSL did more, so it judges that work when no reading inside WSL can (requested 2026-12-05,
+/// after a WSL distribution that stopped answering kept two windows closed for 41 and 71 minutes
+/// while three and four chats waited, its machine at under a tenth of a core). None when the
+/// readings could not read the machine: WSL not running, or its times out of reach.
+pub fn wsl_cores(before: &Reading, after: &Reading) -> Option<f64> {
+    let seconds = after.at.saturating_duration_since(before.at).as_secs_f64();
+    if seconds <= 0.0 {
+        return None;
+    }
+    let machines = |reading: &Reading| -> HashMap<(u32, u64), u64> {
+        reading
+            .processes
+            .iter()
+            .filter(|p| wsl_machine(&p.name) && p.began != 0)
+            .map(|p| ((p.pid, p.began), p.cpu_ms))
+            .collect()
+    };
+    let (earlier, later) = (machines(before), machines(after));
+    // A machine that stopped between them ran for a part of that time no reading tells.
+    if later.is_empty() || earlier.keys().any(|key| !later.contains_key(key)) {
+        return None;
+    }
+    // One that began between them ran all its time within it.
+    let ms: u64 = later
+        .iter()
+        .map(|(key, cpu_ms)| cpu_ms.saturating_sub(earlier.get(key).copied().unwrap_or(0)))
+        .sum();
+    Some(ms as f64 / 1000.0 / seconds)
 }
 
 /// A program as a report shows it: its processes of one owner, together.
@@ -720,6 +753,7 @@ pub(super) fn bytes(value: u64) -> String {
 #[cfg(windows)]
 mod platform {
     use super::{Process, Reading};
+    use std::collections::{HashMap, HashSet};
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -776,6 +810,28 @@ mod platform {
                 }
             }
             CloseHandle(snapshot);
+            // WSL's virtual machine is no program's to open: its times come with every process's.
+            let unread: HashSet<u32> = processes
+                .iter()
+                .filter(|p| p.began == 0 && super::wsl_machine(&p.name))
+                .map(|p| p.pid)
+                .collect();
+            if !unread.is_empty() {
+                let found = every_process(&unread);
+                for process in &mut processes {
+                    let Some(times) = found
+                        .get(&process.pid)
+                        .filter(|t| t.parent == process.parent)
+                    else {
+                        continue;
+                    };
+                    process.cpu_ms = times.cpu_ms;
+                    process.began = times.began;
+                    if process.memory == 0 {
+                        process.memory = times.memory;
+                    }
+                }
+            }
             Some(Reading {
                 at,
                 busy_ms,
@@ -830,6 +886,123 @@ mod platform {
         }
         CloseHandle(handle);
         process
+    }
+
+    // Every process's times as Task Manager reads them, opening none: the way to read WSL's
+    // virtual machine (`vmmemWSL`), which `OpenProcess` refuses a program that is not elevated
+    // (ERROR_ACCESS_DENIED, found 2026-12-05), so that until then it read as idle and empty.
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        fn NtQuerySystemInformation(
+            class: u32,
+            information: *mut std::ffi::c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+    const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+
+    /// The head of a `SystemProcessInformation` entry, as far as its working set: winternl.h's
+    /// `SYSTEM_PROCESS_INFORMATION`, whose `Reserved1` holds the times named here, laid out so
+    /// since Windows Vista.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Entry {
+        next_entry_offset: u32,
+        number_of_threads: u32,
+        working_set_private_size: i64,
+        hard_fault_count: u32,
+        number_of_threads_high_watermark: u32,
+        cycle_time: u64,
+        create_time: i64,
+        user_time: i64,
+        kernel_time: i64,
+        image_name_length: u16,
+        image_name_maximum_length: u16,
+        image_name: *const u16,
+        base_priority: i32,
+        unique_process_id: usize,
+        inherited_from_unique_process_id: usize,
+        handle_count: u32,
+        session_id: u32,
+        unique_process_key: usize,
+        peak_virtual_size: usize,
+        virtual_size: usize,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+    }
+
+    /// What `every_process` read of a process.
+    pub struct Times {
+        pub parent: u32,
+        /// In milliseconds.
+        pub cpu_ms: u64,
+        /// As `Process::began`.
+        pub began: u64,
+        /// Its working set, in bytes.
+        pub memory: u64,
+    }
+
+    /// The times of the processes `wanted`, by process id, from one reading of every process.
+    /// Empty when Windows does not give it.
+    pub fn every_process(wanted: &HashSet<u32>) -> HashMap<u32, Times> {
+        let mut found = HashMap::new();
+        // Room for a few hundred processes and their threads, grown when Windows asks for more.
+        let mut buffer: Vec<u64> = vec![0; 128 * 1024];
+        let mut read = false;
+        for _ in 0..8 {
+            let length = u32::try_from(buffer.len() * 8).unwrap_or(u32::MAX);
+            let mut needed = 0u32;
+            // SAFETY: Windows writes at most `length` bytes into the buffer, which holds them,
+            // aligned for the entries' 64-bit fields.
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    SYSTEM_PROCESS_INFORMATION,
+                    buffer.as_mut_ptr().cast(),
+                    length,
+                    &mut needed,
+                )
+            };
+            if status == STATUS_INFO_LENGTH_MISMATCH {
+                // Processes begin between two calls: room for some more than it asked.
+                let bytes = (needed as usize).max(length as usize) + (needed as usize) / 8 + 65_536;
+                buffer.resize(bytes.div_ceil(8), 0);
+                continue;
+            }
+            read = status >= 0;
+            break;
+        }
+        if !read {
+            return found;
+        }
+        let bytes = buffer.len() * 8;
+        let base = buffer.as_ptr().cast::<u8>();
+        let mut offset = 0usize;
+        while offset + std::mem::size_of::<Entry>() <= bytes {
+            // SAFETY: a whole entry lies within the buffer, at an offset Windows chained.
+            let entry = unsafe { std::ptr::read_unaligned(base.add(offset).cast::<Entry>()) };
+            let pid = entry.unique_process_id as u32;
+            if wanted.contains(&pid) {
+                found.insert(
+                    pid,
+                    Times {
+                        parent: entry.inherited_from_unique_process_id as u32,
+                        cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
+                            .unwrap_or(0)
+                            / 10_000,
+                        began: u64::try_from(entry.create_time).unwrap_or(0),
+                        memory: entry.working_set_size as u64,
+                    },
+                );
+            }
+            if entry.next_entry_offset == 0 {
+                break;
+            }
+            offset += entry.next_entry_offset as usize;
+        }
+        found
     }
 }
 
@@ -1235,6 +1408,111 @@ mod tests {
         let text = outside.text(|c| format!("the chat {c}")).unwrap();
         assert!(text.contains("vmmemWSL (WSL) 65% CPU on average"), "{text}");
         assert_eq!(outside.record()["programs"][0]["owner"], "wsl");
+    }
+
+    #[test]
+    fn wsl_s_machine_tells_how_busy_all_of_wsl_was_and_only_what_it_read() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let machine = |pid, name: &str, cpu_ms, began| {
+            let mut vm = process(pid, 4, name, cpu_ms, 6 << 30, began);
+            vm.system = true;
+            vm
+        };
+        let cores = |before: Vec<Process>, after: Vec<Process>| {
+            wsl_cores(&reading(at(0), 0, 0, before), &reading(at(2), 0, 0, after))
+        };
+        let near = |found: Option<f64>, cores: f64| found.is_some_and(|f| (f - cores).abs() < 1e-9);
+        // A tenth of a second over two seconds: a twentieth of a core.
+        assert!(near(
+            cores(
+                vec![machine(40, "vmmemWSL", 1_000, 40)],
+                vec![machine(40, "vmmemWSL", 1_100, 40)]
+            ),
+            0.05
+        ));
+        // Every such machine counts, old WSL's `vmmem` too; other programs never do.
+        assert!(near(
+            cores(
+                vec![
+                    machine(40, "vmmemWSL", 1_000, 40),
+                    machine(41, "vmmem", 0, 41),
+                    process(20, 1, "chrome.exe", 0, 0, 20),
+                ],
+                vec![
+                    machine(40, "vmmemWSL", 2_000, 40),
+                    machine(41, "vmmem", 1_000, 41),
+                    process(20, 1, "chrome.exe", 9_000, 0, 20),
+                ]
+            ),
+            1.0
+        ));
+        // One that began between the readings ran all its time within them.
+        assert!(near(
+            cores(vec![], vec![machine(40, "vmmemWSL", 600, 40)]),
+            0.3
+        ));
+        // Nothing to read, or nothing readable: WSL not running, or its times out of reach.
+        assert_eq!(cores(vec![], vec![]), None);
+        assert_eq!(
+            cores(
+                vec![machine(40, "vmmemWSL", 0, 0)],
+                vec![machine(40, "vmmemWSL", 0, 0)]
+            ),
+            None
+        );
+        // A machine that stopped between them, or another that took its id, ran for an untold
+        // part of the time.
+        assert_eq!(
+            cores(vec![machine(40, "vmmemWSL", 1_000, 40)], vec![]),
+            None
+        );
+        assert_eq!(
+            cores(
+                vec![machine(40, "vmmemWSL", 1_000, 40)],
+                vec![machine(40, "vmmemWSL", 50, 45)]
+            ),
+            None
+        );
+        // Readings out of order tell nothing.
+        assert_eq!(
+            wsl_cores(
+                &reading(at(2), 0, 0, vec![machine(40, "vmmemWSL", 1_000, 40)]),
+                &reading(at(0), 0, 0, vec![machine(40, "vmmemWSL", 1_100, 40)])
+            ),
+            None
+        );
+    }
+
+    /// The layout `every_process` reads every process by agrees with what opening one tells.
+    #[cfg(windows)]
+    #[test]
+    fn every_process_is_read_as_opening_it_reads_it() {
+        let pid = std::process::id();
+        // Some CPU time of its own to read.
+        let mut spin = 0u64;
+        while spin < 20_000_000 {
+            spin = std::hint::black_box(spin + 1);
+        }
+        let found = platform::every_process(&HashSet::from([pid]));
+        let own = read()
+            .and_then(|r| r.processes.into_iter().find(|p| p.pid == pid))
+            .expect("this test's own process");
+        let times = found
+            .get(&pid)
+            .expect("this test's own process, read by every process's");
+        assert_eq!(times.began, own.began);
+        assert_eq!(times.parent, own.parent);
+        assert!(times.cpu_ms > 0);
+        // Read first, so no more than what opening it read a moment later.
+        assert!(
+            times.cpu_ms <= own.cpu_ms + 100 && own.cpu_ms.saturating_sub(times.cpu_ms) < 5_000,
+            "{} ms read by every process's, {} ms by its own",
+            times.cpu_ms,
+            own.cpu_ms
+        );
+        assert!(times.memory > 0);
+        assert!(platform::every_process(&HashSet::new()).is_empty());
     }
 
     #[test]

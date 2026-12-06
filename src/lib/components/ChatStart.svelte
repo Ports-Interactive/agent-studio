@@ -1,7 +1,7 @@
 <script lang="ts">
   // Where a new chat in a git repository starts (docs/WORKTREES.md): the branch, and whether the
-  // chat works in a worktree of its own or in the folder itself. They sit in the composer's row,
-  // where Claude's desktop app has Worktree, so the toolbar above the chat keeps its own settings.
+  // chat works in a worktree of its own or in the folder itself. One button in the composer's row,
+  // where Claude's desktop app has Worktree, opens both: the branches, with Worktree below them.
   import { FolderGit2, GitBranch } from '@lucide/svelte';
   import { listedBranches, type Repository } from '$lib/chat-worktrees';
   import ChoicePicker from './ChoicePicker.svelte';
@@ -36,14 +36,24 @@
       ]),
     ),
   );
+  // Where the chat starts, named on hover: the branch, or the commit of a folder on none.
+  const title = $derived(
+    worktree
+      ? `Worktree from ${branch ?? repository.commit}`
+      : branch
+        ? `Branch · ${branch}`
+        : `Commit · ${repository.commit}`,
+  );
 </script>
 
 <div class="branch-picker">
   <ChoicePicker
     label="Branch"
     heading="Find a branch"
-    title={branch}
+    {title}
     searchable
+    iconOnly
+    accent={worktree || (!!branch && branch !== repository.current)}
     bind:open
     value={branch ?? ''}
     options={branches.map(({ name, worktree: folder }) => ({ id: name, name, title: folder }))}
@@ -55,40 +65,35 @@
     {disabled}
     onchange={onbranch}
   >
-    {#snippet icon()}<GitBranch size={16} />{/snippet}
+    {#snippet icon()}{#if worktree}<FolderGit2 size={16} />{:else}<GitBranch
+          size={16}
+        />{/if}{/snippet}
     {#snippet optionAside(option)}{#if notes.get(option.id)}<span class="branch-note"
           >{notes.get(option.id)}</span
         >{/if}{/snippet}
+    {#snippet footer()}<label class="checkbox worktree-choice"
+        ><input
+          type="checkbox"
+          checked={worktree}
+          {disabled}
+          onchange={(event) => onworktree(event.currentTarget.checked)}
+        />Worktree</label
+      >{/snippet}
   </ChoicePicker>
 </div>
-<button
-  type="button"
-  class="fast-toggle worktree-toggle"
-  aria-label="Worktree"
-  aria-pressed={worktree}
-  {disabled}
-  onclick={() => onworktree(!worktree)}
-  ><FolderGit2 size={16} aria-hidden="true" /><span class="worktree-label">Worktree</span></button
->
 
 <style>
+  .branch-picker {
+    flex-shrink: 0;
+  }
   .branch-note {
     color: var(--text-muted);
     font-size: var(--text-xs);
     white-space: nowrap;
   }
-  .worktree-toggle {
-    flex-shrink: 0;
-  }
-  /* A narrow composer keeps the toggle's icon, as a phone's keeps Compare's. */
-  @container chat-area (max-width: 880px) {
-    .worktree-label {
-      display: none;
-    }
-  }
-  @media (max-width: 760px) {
-    .worktree-label {
-      display: none;
-    }
+  /* The whole row takes the click. */
+  .worktree-choice {
+    flex: 1;
+    align-self: stretch;
   }
 </style>

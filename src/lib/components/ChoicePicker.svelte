@@ -40,6 +40,9 @@
     open = $bindable(false),
     heading,
     emptyMessage = 'No matches',
+    iconOnly = false,
+    accent = false,
+    footer,
     onchange,
   }: {
     options: Option[];
@@ -72,6 +75,14 @@
     open?: boolean;
     heading?: string;
     emptyMessage?: string;
+    /** The trigger shows its icon alone, in a square, and `title` names what it holds; the choice
+     * stays in it for assistive technology. */
+    iconOnly?: boolean;
+    /** The trigger wears the accent, as a toggle that is on does. */
+    accent?: boolean;
+    /** Controls below the list, such as a checkbox that goes with the choice; Tab reaches them
+     * from the list. */
+    footer?: Snippet;
     onchange: (value: string) => void;
   } = $props();
   const id = $props.id();
@@ -83,6 +94,8 @@
   let searchedAt = 0;
   let filter = $state('');
   let filterInput = $state<HTMLInputElement>();
+  let footerBox = $state<HTMLDivElement>();
+  const FOOTER_CONTROLS = 'input:not(:disabled), button:not(:disabled)';
   // The options the list holds: those named by what its field has, when it has one.
   const listed = $derived.by(() => {
     const words = searchable ? filter.trim().toLocaleLowerCase() : '';
@@ -150,6 +163,31 @@
   function left(event: FocusEvent) {
     const next = event.relatedTarget as Node | null;
     if (next ? !root.contains(next) : slider) open = false;
+  }
+  // Tab goes on from the list into the controls below it, while it has some.
+  function intoFooter(event: KeyboardEvent) {
+    const control = footerBox?.querySelector<HTMLElement>(FOOTER_CONTROLS);
+    if (!open || event.shiftKey || !control) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    control.focus({ preventScroll: true });
+    return true;
+  }
+  // The keys of the controls below the list: Escape closes it, Shift+Tab from the first goes back
+  // up to the list, and Tab from the last closes it, focus going on from the trigger.
+  function footerKeys(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    const controls = [...(footerBox?.querySelectorAll<HTMLElement>(FOOTER_CONTROLS) ?? [])];
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel();
+    } else if (event.key === 'Tab' && event.shiftKey && event.target === controls[0]) {
+      event.preventDefault();
+      (searchable ? filterInput : trigger)?.focus({ preventScroll: true });
+    } else if (event.key === 'Tab' && !event.shiftKey && event.target === controls.at(-1)) {
+      closePanel();
+    }
   }
 
   function choose(index: number) {
@@ -233,7 +271,7 @@
       event.stopPropagation();
       open = false;
     } else if (event.key === 'Tab') {
-      open = false;
+      if (!intoFooter(event)) open = false;
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (open) choose(highlighted);
@@ -266,8 +304,11 @@
   // The keys of a list's field. Anything else is typed in it.
   function searching(event: KeyboardEvent) {
     if (event.isComposing) return;
-    // Focus goes on from the trigger.
-    if (event.key === 'Tab') return closePanel();
+    // Focus goes on into the controls below the list, or from the trigger.
+    if (event.key === 'Tab') {
+      if (!intoFooter(event)) closePanel();
+      return;
+    }
     if (event.key === 'Escape') closePanel();
     else if (event.key === 'Enter') choose(highlighted);
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp')
@@ -289,6 +330,8 @@
     <button
       class="picker-trigger"
       class:expanded={open}
+      class:icon-only={iconOnly}
+      class:accent
       type="button"
       role="combobox"
       aria-label={label}
@@ -302,18 +345,20 @@
         : undefined}
       bind:this={trigger}
       onpointerdown={(event) => {
-        // Focus stays in the open slider, or the list's field, until the click closes it.
-        if ((slider || searchable) && open) event.preventDefault();
+        // Focus stays in the open slider, the list's field or what is below the list, until the
+        // click closes it.
+        if ((slider || searchable || footer) && open) event.preventDefault();
       }}
-      onclick={() => (open ? (slider || searchable ? closePanel() : (open = false)) : show())}
+      onclick={() =>
+        open ? (slider || searchable || footer ? closePanel() : (open = false)) : show()}
       onkeydown={keyboard}
-      onblur={(event) => (slider || searchable ? left(event) : (open = false))}
+      onblur={(event) => (slider || searchable || footer ? left(event) : (open = false))}
     >
       {#if icon}<span class="picker-icon" aria-hidden="true">{@render icon()}</span>{/if}
       <span class="selected-name" class:placeholder={!selected && !!placeholder}>
         {selected?.name ?? placeholder ?? value}
       </span>
-      <ChevronDown size={15} aria-hidden="true" />
+      {#if !iconOnly}<ChevronDown size={15} aria-hidden="true" />{/if}
     </button>
   {/if}
 
@@ -427,6 +472,18 @@
             </button>
           {/each}
         </div>{/if}
+      {#if footer}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="picker-footer"
+          bind:this={footerBox}
+          onkeydown={footerKeys}
+          onfocusout={left}
+          onpointerdown={(event) => event.preventDefault()}
+        >
+          {@render footer()}
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -446,6 +503,14 @@
     color: var(--text-secondary);
     font-size: var(--text-base);
     font-weight: 500;
+  }
+  /* An icon alone, in a square like the composer's other tools, quiet until hovered or open; the
+     choice stays in it for assistive technology. */
+  .picker-trigger.icon-only {
+    width: var(--control-md);
+    padding: 0;
+    justify-content: center;
+    color: var(--text-muted);
   }
   .picker-trigger > :global(svg:last-child) {
     color: var(--text-faint);
@@ -508,6 +573,28 @@
     flex: 1;
     text-align: left;
   }
+  .icon-only .selected-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .picker-trigger:is(.icon-only, .accent) .picker-icon,
+  .picker-trigger:is(.icon-only, .accent):not(:disabled):hover .picker-icon {
+    color: inherit;
+  }
+  /* A choice other than the usual one, as a toggle that is on shows it. */
+  .picker-trigger.accent {
+    color: var(--accent-text);
+    background: var(--accent-soft);
+  }
+  .picker-trigger.accent:not(:disabled):hover,
+  .picker-trigger.accent.expanded,
+  .picker-trigger.accent.expanded:not(:disabled):hover {
+    color: var(--accent-hover);
+    background: var(--accent-soft-hover);
+  }
   .picker-popover {
     position: fixed;
     z-index: 30;
@@ -558,6 +645,17 @@
   .picker-search input:focus-visible {
     outline: none;
     box-shadow: none;
+  }
+  /* Controls below a list, across the bottom of its popover as its field is across the top. */
+  .picker-footer {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 12px;
+    min-height: 40px;
+    margin: 6px -6px -6px;
+    padding: 0 14px;
+    border-top: 1px solid var(--border);
   }
   .picker-empty {
     padding: 8px;
@@ -689,6 +787,11 @@
     .picker-search input {
       min-height: 44px;
       font-size: 16px;
+    }
+  }
+  @media (max-width: 760px), (pointer: coarse) {
+    .picker-footer {
+      min-height: 48px;
     }
   }
 </style>

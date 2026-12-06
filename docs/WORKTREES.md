@@ -15,14 +15,19 @@ use (`src-tauri/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
 
 ## Choosing
 
-**Branch** and **Worktree** sit in the composer's row of a new chat whose folder is in a git
-repository, after Compare, where Claude's desktop app has Worktree, in the row under its prompt box.
-They were in the toolbar until the user found it "too cluttered" the same day; the toolbar keeps the
-chat's own settings. A narrow composer shows Worktree's icon alone and less of a long branch name,
-and its row wraps as one, the send button keeping to the end of its last line. The branch list opens
-above the row, over the message.
+**Branch**, one button in the composer's row of a new chat whose folder is in a git repository,
+after Compare, where Claude's desktop app has Worktree, in the row under its prompt box, opens a
+popover with the branches and, below them, **Worktree**, a checkbox that leaves it open. Both were
+in the toolbar until the user found it "too cluttered" the same day, then two controls of the row
+until they asked: "make it just one button where when we click on it, it expands into a
+dropdown/popover". The toolbar keeps the chat's own settings. The button is its icon alone, as the
+row's other tools are: a branch, or a worktree's folder while Worktree is on, wearing the accent
+while Worktree is on or another branch than the folder's is chosen, and naming where the chat starts
+on hover (Branch · main, Worktree from main, or Commit · a1b2c3d for a folder on no branch). Tab
+goes from the list's field to Worktree, Shift+Tab back, and Tab again on past the button. The
+popover opens above the row, over the message.
 
-Branch shows the branch the folder is on, or its commit when it is on none. Its list has the
+Branch starts on the branch the folder is on, or its commit when it is on none. Its list has the
 repository's branches and its remotes' as last fetched, one entry a name: the folder's own, the
 repository's main one, then the most recently committed. Beside a name it says Current, Worktree
 (another worktree has it, whose folder shows on hover) or the remote that has it, when the
@@ -31,8 +36,8 @@ when the chat shows the folder, when it opens, when the reader returns to the wi
 chat starts; nothing is fetched.
 
 Worktree is off unless the last new chat in that folder turned it on, which each device remembers
-(`preferences.worktreeFolders`). A draft keeps both choices, and another folder or computer starts
-them afresh.
+(`preferences.worktreeFolders`). A draft keeps both choices, one that chose no worktree following
+its folder's last choice, and another folder or computer starts them afresh.
 
 Neither shows for Standalone chats, for a folder outside git, ignored by its repository or in one
 without a commit, for workflow chats, while Compare is on (its runs have worktrees of their own),
@@ -79,8 +84,8 @@ its CLI, console Run, Model context, mentions, Files edited and Undo work there 
 about worktrees. Files mentioned in its first message become the worktree's. The optional `worktree`
 of the conversation (`{id?, folder, branch, base?}`) keeps the folder it was started in, which is
 where the sidebar lists it, under that folder's icon, and where a new chat from it starts. The
-composer's row shows the branch it was given, quietly, with its whole name and the worktree's path on
-hover; a phone's has no room for it.
+composer's row shows the worktree quietly, a worktree's icon naming its branch and folder on hover;
+a phone's has no room for it.
 
 Its replies read one line about it from the computer's own record, never from the window
 (`chats::note`): the worktree, its branch, what it started from, and to leave the checkout it was

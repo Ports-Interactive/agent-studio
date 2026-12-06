@@ -10367,18 +10367,17 @@
                       disabled={!loaded}
                       onclick={() =>
                         changeSettings({ ...selectedSettings, fastMode: !selectedSettings.fastMode })}
-                      ><Zap size={16} aria-hidden="true" />Fast</button
+                      ><Zap size={16} aria-hidden="true" /></button
                     >{/if}
                   {#if !active && !currentScratch?.workflow}<button
                       type="button"
                       class="fast-toggle compare-toggle"
                       aria-label="Compare"
                       aria-pressed={!!compareDraft}
+                      title="Compare"
                       disabled={!loaded || comparing || !!startingHere}
                       onclick={toggleCompare}
-                      ><Columns3 size={16} aria-hidden="true" /><span class="compare-label"
-                        >Compare</span
-                      ></button
+                      ><Columns3 size={16} aria-hidden="true" /></button
                     >{/if}
                   {#if startRepository}<ChatStart
                       repository={startRepository}
@@ -10388,25 +10387,13 @@
                       bind:open={branchPickerOpen}
                       onbranch={(branch) => (draftBranch = branch)}
                       onworktree={chooseWorktree}
-                    />{:else if active?.worktree}{@const worktree = active.worktree}<div
-                      class="branch-picker fixed"
-                    >
-                      <ChoicePicker
-                        label="Branch"
-                        title={`${worktree.branch}\n${active.location?.path ?? ''}`}
-                        value={worktree.branch}
-                        options={[
-                          {
-                            id: worktree.branch,
-                            name: worktree.branch.replace(/^agent-studio\//, ''),
-                          },
-                        ]}
-                        disabled
-                        onchange={() => {}}
-                      >
-                        {#snippet icon()}<FolderGit2 size={16} />{/snippet}
-                      </ChoicePicker>
-                    </div>{/if}
+                    />{:else if active?.worktree}{@const worktree = active.worktree}<span
+                      class="composer-worktree"
+                      role="img"
+                      aria-label={`Worktree · ${worktree.branch}`}
+                      title={`Worktree · ${worktree.branch}\n${active.location?.path ?? ''}`}
+                      ><FolderGit2 size={16} aria-hidden="true" /></span
+                    >{/if}
                   <button
                     type="button"
                     class="attach-button"
@@ -10418,8 +10405,10 @@
                   <button
                     type="button"
                     class="template-button"
+                    aria-label="Templates"
+                    title="Templates"
                     disabled={!loaded || !!startingHere}
-                    onclick={() => (templatesOpen = true)}><FileText size={16} />Templates</button
+                    onclick={() => (templatesOpen = true)}><FileText size={16} /></button
                   >
                 </div>
                 <!-- A running reply's Steer now and Stop response, then the send button, keep to

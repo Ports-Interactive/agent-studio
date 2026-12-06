@@ -145,13 +145,21 @@ mark in the script and `BrandMark.svelte` together.
   Choices with icons of their own draw them through `optionIcon` at 16px, muted until the choice
   is highlighted or selected, as the Folder list does. A list that can be long, such as Branch's,
   is `searchable`: a field in its heading's place, focused as it opens, filters it by name.
+  An `iconOnly` trigger is its icon alone in a square, its choice named by `title` and kept in a
+  clipped name for assistive technology; `accent` dresses it as a toggle that is on; and
+  `footer` puts controls below the list, such as Branch's Worktree checkbox, which Tab reaches
+  from the list's field, Shift+Tab leaving them for it and Tab from the last going on past the
+  trigger.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
   and 220px in windows up to 1100px wide): a cap on the trigger alone leaves the room a longer
   name asked for empty beside it.
 - **Composer row:** the next message's settings and a new chat's start (Build/Plan, Fast, Compare,
-  Branch, Worktree), then Attach and Templates, with the model badge and send button at its end.
-  Toggles share Fast's look: quiet while off, the accent while on, and a narrow composer keeps the
-  icon alone of Worktree, and on phones of Compare. The tools are items of the row itself
+  Branch), then Attach and Templates, with the model badge and send button at its end. Every tool
+  but Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the
+  Build/Plan be icon only (remove label from fast and templates) for consistency"): a
+  `--control-md` square, 44px on phones like the attach and send buttons, named on hover.
+  Toggles share Fast's look: quiet while off, the accent while on, as Branch is while Worktree is
+  on or another branch than the folder's is chosen. The tools are items of the row itself
   (`display: contents`), so the row wraps them like words and the send button keeps to the end of
   the last line. The chat's own settings stay in the toolbar above.
 - **Sliders:** for ordered choices, such as Reasoning, a `ChoicePicker` with `slider` opens

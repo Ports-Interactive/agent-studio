@@ -2589,42 +2589,19 @@ pre {
 .composer-tools > :not(:last-child) {
   margin-right: -6px;
 }
-/* The branch a new chat in a git repository starts from, beside its Worktree toggle, and the
-   branch of a chat's worktree, which no longer changes and shows quietly where it was chosen
-   (docs/WORKTREES.md). */
-.branch-picker {
-  --branch-width: 180px;
-  min-width: 0;
-}
-.branch-picker.fixed {
-  --branch-width: 220px;
-}
-.composer-bottom .branch-picker .picker-trigger {
-  max-width: var(--branch-width);
-}
-.branch-picker.fixed .picker-trigger:disabled {
-  opacity: 1;
-  color: var(--text-muted);
-}
-.branch-picker.fixed .picker-trigger > svg:last-child {
-  display: none;
-}
-/* A narrower composer gives the name less room, and a phone's keeps none for a chat's branch. */
-@container chat-area (max-width: 880px) {
-  .composer-bottom .branch-picker {
-    --branch-width: 140px;
-  }
-}
-@media (max-width: 760px) {
-  .composer-bottom .branch-picker {
-    --branch-width: 140px;
-  }
+/* The worktree a chat works in, which no longer changes, shows quietly where it was chosen and
+   names its branch on hover (docs/WORKTREES.md); a phone's composer keeps no room for it. */
+.composer-worktree {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  color: var(--text-faint);
 }
 @media (max-width: 520px) {
-  .composer-bottom .branch-picker {
-    --branch-width: 130px;
-  }
-  .branch-picker.fixed {
+  .composer-worktree {
     display: none;
   }
 }
@@ -2673,10 +2650,19 @@ pre {
   color: var(--warning);
   background: var(--warning-soft);
 }
-/* A phone's composer keeps Compare's icon alone, beside Build/Plan, Fast and Templates. */
-@media (max-width: 520px) {
-  .compare-toggle .compare-label {
-    display: none;
+/* The tools but Build/Plan are icons alone, squares named on hover. */
+.composer-tools :is(.fast-toggle, .template-button) {
+  width: var(--control-md);
+  padding: 0;
+  justify-content: center;
+}
+/* A phone's are full touch targets, as its attach and send buttons are. */
+@media (max-width: 650px) {
+  .composer
+    .composer-tools
+    :is(.fast-toggle, .template-button, .picker-trigger.icon-only, .composer-worktree) {
+    width: 44px;
+    height: 44px;
   }
 }
 .attach-button {

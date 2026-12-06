@@ -19,11 +19,14 @@ export function anchorPopover(node: HTMLElement, { trigger, width: least = 288 }
     node.style.width = `${panelWidth}px`;
     const below = Math.max(0, top + height - margin - anchor.bottom - gap);
     const above = Math.max(0, anchor.top - gap - top - margin);
+    // Its parts as they would be with room: the heading or field above, the whole list and any
+    // controls below it.
     const naturalHeight = Math.min(
       400,
-      node.firstElementChild!.getBoundingClientRect().height +
-        node.lastElementChild!.scrollHeight +
+      [...node.children].reduce(
+        (sum, part) => sum + Math.max(part.getBoundingClientRect().height, part.scrollHeight),
         14,
+      ),
     );
     // Composer completions belong above the input, leaving its Send button and
     // usage row exposed even when a short list could fit below the textarea.
@@ -42,8 +45,7 @@ export function anchorPopover(node: HTMLElement, { trigger, width: least = 288 }
   const observer = new ResizeObserver(schedule);
   observer.observe(trigger);
   // Option/model catalogs can finish loading while a picker is open.
-  observer.observe(node.firstElementChild!);
-  observer.observe(node.lastElementChild!);
+  for (const part of node.children) observer.observe(part);
   window.addEventListener('resize', schedule);
   document.addEventListener('scroll', schedule, true);
   viewport?.addEventListener('resize', schedule);

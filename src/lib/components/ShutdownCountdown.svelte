@@ -58,7 +58,7 @@
 
 <style>
   dialog {
-    width: min(420px, calc(100vw - 32px));
+    width: min(420px * var(--page-scale), 100vw - 32px);
     padding: 24px;
     color: var(--text);
     background: var(--surface-overlay);

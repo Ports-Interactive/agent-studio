@@ -98,7 +98,7 @@
     font-weight: 600;
   }
   .releases {
-    max-width: 640px;
+    max-width: calc(640px * var(--text-scale));
     margin: 0;
     padding: 0;
     list-style: none;
@@ -155,10 +155,10 @@
     color: var(--accent-text);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 18px;
+    line-height: calc(18px * var(--text-scale));
   }
   .release-body {
-    padding: 0 14px 12px 31px;
+    padding: 0 14px 12px calc(18px + 13px * var(--control-scale));
   }
   .release-body p {
     margin: 2px 0 8px;

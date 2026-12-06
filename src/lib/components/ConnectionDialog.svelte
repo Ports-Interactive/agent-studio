@@ -54,7 +54,7 @@
 
 <style>
   dialog {
-    width: min(560px, calc(100vw - 32px));
+    width: min(560px * var(--page-scale), 100vw - 32px);
     max-height: calc(100dvh - 48px);
     padding: 22px 24px 22px;
     color: var(--text);
@@ -69,8 +69,8 @@
   dialog.wide[open] {
     display: flex;
     flex-direction: column;
-    width: min(940px, calc(100vw - 32px));
-    height: min(720px, calc(100dvh - 48px));
+    width: min(940px * var(--page-scale), 100vw - 32px);
+    height: min(720px * var(--page-scale), 100dvh - 48px);
     overflow: hidden;
   }
   dialog.wide header {

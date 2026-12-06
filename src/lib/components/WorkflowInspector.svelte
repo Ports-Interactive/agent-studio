@@ -1353,30 +1353,32 @@
             value={node.onError}
             onchange={(value) => change({ ...node, onError: value as 'stop' | 'continue' })}
           />
-          <label class="field compact"
-            ><span>Retries</span><input
-              type="number"
-              min="0"
-              value={node.retries}
-              oninput={(event) =>
-                change({
-                  ...node,
-                  retries: Math.max(0, Math.floor(Number(event.currentTarget.value) || 0)),
-                })}
-            /></label
-          >
-          <label class="field compact"
-            ><span>Wait (s)</span><input
-              type="number"
-              min="0"
-              value={node.retryDelay}
-              oninput={(event) =>
-                change({
-                  ...node,
-                  retryDelay: Math.max(0, Number(event.currentTarget.value) || 0),
-                })}
-            /></label
-          >
+          <div class="retry-fields">
+            <label class="field compact"
+              ><span>Retries</span><input
+                type="number"
+                min="0"
+                value={node.retries}
+                oninput={(event) =>
+                  change({
+                    ...node,
+                    retries: Math.max(0, Math.floor(Number(event.currentTarget.value) || 0)),
+                  })}
+              /></label
+            >
+            <label class="field compact"
+              ><span>Wait (s)</span><input
+                type="number"
+                min="0"
+                value={node.retryDelay}
+                oninput={(event) =>
+                  change({
+                    ...node,
+                    retryDelay: Math.max(0, Number(event.currentTarget.value) || 0),
+                  })}
+              /></label
+            >
+          </div>
         </div>
       </fieldset>
     {/if}
@@ -1444,10 +1446,20 @@
     color: var(--text-muted);
     font-size: var(--text-xs);
   }
+  /* The choice takes the row's free room, and a row of its own once its name would be cut. */
   .failure-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 76px 76px;
-    align-items: end;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .failure-row > :global(*) {
+    flex: 1e6 1 calc(130px * var(--text-scale));
+    min-width: 0;
+  }
+  .failure-row > .retry-fields {
+    display: flex;
+    flex: 1 1 calc(160px * var(--text-scale));
     gap: 8px;
   }
   .failure-row input {

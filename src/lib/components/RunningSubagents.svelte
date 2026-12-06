@@ -95,8 +95,9 @@
   }
   .agent-line {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 8px;
+    gap: 0 8px;
     flex: 1;
     min-width: 0;
     white-space: nowrap;
@@ -109,8 +110,10 @@
     font-weight: 500;
     color: var(--text);
   }
+  /* Larger text gives it a line of its own rather than cut its target to a letter or two. */
   .agent-doing {
     display: flex;
+    flex: 1 1 calc(360px * (var(--text-scale) - 1));
     align-items: baseline;
     gap: 5px;
     min-width: 0;

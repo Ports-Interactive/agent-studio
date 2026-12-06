@@ -120,7 +120,7 @@
 
 <style>
   .settings-page {
-    max-width: 800px;
+    max-width: calc(800px * var(--page-scale));
     padding-top: 36px;
     padding-bottom: 32px;
   }
@@ -146,12 +146,13 @@
   .settings-sections > :global(section h2 svg) {
     color: var(--text-muted);
   }
-  :global(.settings-sections > section :where(p)) {
+  /* Chat text, as Appearance's sample shows it, keeps a chat's own styles. */
+  :global(.settings-sections > section :where(p:not(.prose p))) {
     color: var(--text-muted);
     font-size: var(--text-base);
     line-height: var(--leading-normal);
     margin: 6px 0;
-    max-width: 640px;
+    max-width: calc(640px * var(--text-scale));
   }
   :global(.settings-sections > section :where([role='alert'])) {
     color: var(--danger);

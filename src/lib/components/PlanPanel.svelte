@@ -105,7 +105,8 @@
   }
   .step-icon {
     display: flex;
-    padding-top: 1px;
+    /* Its middle on the first line's. */
+    padding-top: calc(8.5px * var(--text-scale) - 7.5px * var(--control-scale));
     flex-shrink: 0;
     color: var(--text-faint);
   }
@@ -118,7 +119,7 @@
   small {
     font-size: var(--text-2xs);
     color: var(--text-muted);
-    max-width: 110px;
+    max-width: calc(110px * var(--text-scale));
     text-align: right;
   }
   .plan-note {
@@ -143,7 +144,7 @@
   }
   @media (max-width: 600px) {
     small {
-      max-width: 75px;
+      max-width: calc(75px * var(--text-scale));
     }
   }
 </style>

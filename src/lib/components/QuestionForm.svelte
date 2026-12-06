@@ -365,10 +365,11 @@
     background: var(--accent-soft);
   }
   .question-option input {
-    width: 16px;
-    height: 16px;
-    flex: 0 0 16px;
-    margin: 2px 0;
+    width: calc(16px * var(--control-scale));
+    height: calc(16px * var(--control-scale));
+    flex: 0 0 calc(16px * var(--control-scale));
+    /* Its middle on the choice's first line. */
+    margin: calc(10px * var(--text-scale) - 8px * var(--control-scale)) 0;
     accent-color: var(--accent);
   }
   .question-option span {

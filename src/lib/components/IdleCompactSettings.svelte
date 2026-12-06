@@ -60,7 +60,7 @@
   .field {
     display: grid;
     gap: 6px;
-    max-width: 360px;
+    max-width: calc(360px * var(--text-scale));
     margin-top: 14px;
     color: var(--text-secondary);
     font-size: var(--text-sm);

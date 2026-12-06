@@ -2,6 +2,7 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { Check, ChevronDown, CircleAlert, Search } from '@lucide/svelte';
   import { anchorPopover } from '$lib/anchorPopover';
+  import { appearance } from '$lib/appearance.svelte';
   import AccountMark from './AccountMark.svelte';
   import ChoiceSlider, { sliderWidth } from './ChoiceSlider.svelte';
   type Option = {
@@ -36,6 +37,8 @@
     fallbackToFirst = true,
     slider = false,
     searchable = false,
+    typed,
+    optionFont,
     anchor,
     open = $bindable(false),
     heading,
@@ -71,6 +74,10 @@
     slider?: boolean;
     /** Puts a field over the list that filters it by name. */
     searchable?: boolean;
+    /** The choice that what the field holds stands for, when no option has that name. */
+    typed?: (text: string) => Option | undefined;
+    /** The `font-family` each option's name is drawn in, read once the option is in view. */
+    optionFont?: (option: Option) => string | undefined;
     anchor?: HTMLTextAreaElement;
     open?: boolean;
     heading?: string;
@@ -96,12 +103,19 @@
   let filterInput = $state<HTMLInputElement>();
   let footerBox = $state<HTMLDivElement>();
   const FOOTER_CONTROLS = 'input:not(:disabled), button:not(:disabled)';
-  // The options the list holds: those named by what its field has, when it has one.
+  // The options the list holds: those named by what its field has, when it has one, the names that
+  // start with it first.
   const listed = $derived.by(() => {
-    const words = searchable ? filter.trim().toLocaleLowerCase() : '';
-    return words
-      ? options.filter((option) => option.name.toLocaleLowerCase().includes(words))
-      : options;
+    const text = searchable ? filter.trim() : '';
+    if (!text) return options;
+    const words = text.toLocaleLowerCase();
+    const named = options.filter((option) => option.name.toLocaleLowerCase().includes(words));
+    const starts = (option: Option) => option.name.toLocaleLowerCase().startsWith(words);
+    const found = [...named.filter(starts), ...named.filter((option) => !starts(option))];
+    const own = found.some((option) => option.name.toLocaleLowerCase() === words)
+      ? undefined
+      : typed?.(text);
+    return own && !options.some((option) => option.id === own.id) ? [...found, own] : found;
   });
   let drawn = $state(PART);
   const selected = $derived(
@@ -110,7 +124,9 @@
   // An option's aside sits beside its name while the list holds both, the option's mark, check
   // and gaps and a name of some length taking 211px; below the name otherwise.
   let listWidth = $state(0);
-  const stacked = $derived(!!optionAside && listWidth > 0 && listWidth < asideWidth + 211);
+  const stacked = $derived(
+    !!optionAside && listWidth > 0 && listWidth < asideWidth + 211 * appearance.textScale,
+  );
 
   async function highlight(index: number) {
     highlighted = Math.max(0, Math.min(index, listed.length - 1));
@@ -313,6 +329,8 @@
     else if (event.key === 'Enter') choose(highlighted);
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp')
       void highlight(highlighted + (event.key === 'ArrowDown' ? 1 : -1));
+    else if (event.key === 'PageDown' || event.key === 'PageUp')
+      void highlight(highlighted + (event.key === 'PageDown' ? 8 : -8));
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -371,7 +389,7 @@
       popover="manual"
       use:anchorPopover={{
         trigger: anchor ?? trigger!,
-        width: slider ? sliderWidth(options.length) : width,
+        width: slider ? sliderWidth(options.length) : (width ?? 288 * appearance.textScale),
       }}
     >
       {#if searchable}<div class="picker-search">
@@ -413,6 +431,7 @@
           aria-label={searchable ? label : undefined}
           class="picker-options"
           class:with-aside={!!optionAside}
+          class:with-fonts={!!optionFont}
           class:stacked
           bind:clientWidth={listWidth}
           onscroll={({ currentTarget: list }) => {
@@ -455,7 +474,9 @@
                   aria-hidden="true">{option.mark}</span
                 >{/if}
               <span class="option-copy">
-                <span class="option-name">{option.name}</span>
+                <span class="option-name" style:font-family={optionFont?.(option)}
+                  >{option.name}</span
+                >
                 {#if option.detail}<span class="option-detail" class:attention={option.attention}
                     >{#if option.attention}<CircleAlert
                         size={12}
@@ -494,7 +515,7 @@
     min-width: 0;
   }
   .picker-trigger {
-    max-width: 220px;
+    max-width: calc(220px * var(--text-scale));
     min-height: var(--control-md);
     padding: 0 7px 0 9px;
     gap: 7px;
@@ -634,7 +655,7 @@
   .picker-search input {
     flex: 1;
     min-width: 0;
-    min-height: 38px;
+    min-height: calc(38px * var(--control-scale));
     padding: 0;
     border: 0;
     background: transparent;
@@ -652,7 +673,7 @@
     flex-shrink: 0;
     align-items: center;
     gap: 12px;
-    min-height: 40px;
+    min-height: calc(40px * var(--control-scale));
     margin: 6px -6px -6px;
     padding: 0 14px;
     border-top: 1px solid var(--border);
@@ -678,6 +699,15 @@
     text-align: left;
     justify-content: flex-start;
   }
+  /* A font is read from disk once its option is drawn, so only those in view are. Every font
+     takes the same line, whatever height it asks for. */
+  .with-fonts .picker-option {
+    content-visibility: auto;
+    contain-intrinsic-size: auto max(34px, calc(1.3 * var(--text-base) + 12px));
+  }
+  .with-fonts .option-name {
+    line-height: 1.3;
+  }
   .picker-option[aria-selected='true'] {
     color: var(--text);
   }
@@ -695,6 +725,7 @@
     color: color-mix(in srgb, var(--provider-color) var(--provider-ink-mix), var(--text));
     background: color-mix(in srgb, var(--provider-color) 11%, transparent);
     border: 1px solid color-mix(in srgb, var(--provider-color) 20%, transparent);
+    font-family: var(--font-brand);
     font-size: 16px;
     line-height: 1;
   }
@@ -765,7 +796,7 @@
   }
   .option-check {
     display: flex;
-    width: 15px;
+    width: calc(15px * var(--control-scale));
     flex-shrink: 0;
     color: var(--accent-strong);
   }
@@ -786,7 +817,7 @@
   @media (max-width: 760px), (pointer: coarse) {
     .picker-search input {
       min-height: 44px;
-      font-size: 16px;
+      font-size: max(16px, var(--text-base));
     }
   }
   @media (max-width: 760px), (pointer: coarse) {

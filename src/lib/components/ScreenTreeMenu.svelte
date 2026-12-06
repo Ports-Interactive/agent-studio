@@ -144,7 +144,7 @@
     inset: auto;
     margin: 0;
     padding: 5px;
-    width: 230px;
+    width: calc(230px * var(--text-scale));
     max-width: calc(100vw - 16px);
     max-height: calc(100dvh - 16px);
     overflow-y: auto;

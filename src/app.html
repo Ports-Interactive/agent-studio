@@ -13,6 +13,30 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=auto, interactive-widget=resizes-content"
     />
+    <script>
+      // This device's background until the app has loaded, so that no other theme's shows first.
+      // src/lib/appearance.svelte.ts keeps what this reads and takes over from it.
+      (() => {
+        let light = false;
+        let look;
+        try {
+          const mode = localStorage.getItem('agent-studio.theme');
+          light =
+            mode === 'light' ||
+            (mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+          const looks = JSON.parse(localStorage.getItem('agent-studio.opening-looks') ?? '{}');
+          look = looks[light ? 'light' : 'dark'];
+        } catch {
+          // Storage can be unavailable in private windows.
+        }
+        const [base, background] = look ?? (light ? ['light', '#ffffff'] : ['dark', '#111113']);
+        const root = document.documentElement;
+        root.dataset.theme = base;
+        root.style.backgroundColor = background;
+        root.style.setProperty('--bg', background);
+        document.querySelector('meta[name="theme-color"]').content = background;
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

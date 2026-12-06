@@ -122,7 +122,7 @@
   }
   .login-content {
     width: 100%;
-    max-width: 400px;
+    max-width: calc(400px * var(--page-scale));
     margin: auto;
   }
   .login-brand {
@@ -130,12 +130,13 @@
     align-items: center;
     gap: 10px;
     margin-bottom: 36px;
-    font-size: 16px;
+    font-family: var(--font-brand);
+    font-size: var(--text-lg);
     font-weight: 650;
     letter-spacing: var(--tracking-tighter);
   }
   .login-heading h1 {
-    font-size: 26px;
+    font-size: calc(26px * var(--text-scale));
     line-height: 1.2;
   }
   .login-heading {
@@ -166,9 +167,9 @@
     pointer-events: none;
   }
   input {
-    min-height: 44px;
-    padding-left: 40px;
-    padding-right: 46px;
+    min-height: calc(44px * var(--control-scale));
+    padding-left: calc(40px * var(--control-scale));
+    padding-right: calc(46px * var(--control-scale));
     font-size: var(--text-md);
   }
   input::-ms-reveal {
@@ -178,8 +179,8 @@
     position: absolute;
     top: 2px;
     right: 2px;
-    width: 40px;
-    height: 40px;
+    width: calc(40px * var(--control-scale));
+    height: calc(40px * var(--control-scale));
     padding: 0;
     border: 0;
     border-radius: var(--radius-md);
@@ -228,7 +229,7 @@
       margin-bottom: 28px;
     }
     input {
-      font-size: 16px;
+      font-size: max(16px, var(--text-base));
     }
   }
 </style>

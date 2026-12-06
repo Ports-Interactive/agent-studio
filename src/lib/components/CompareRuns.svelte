@@ -127,8 +127,8 @@
   .choice-count button {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: calc(20px * var(--control-scale));
+    height: calc(20px * var(--control-scale));
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);

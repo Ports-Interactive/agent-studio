@@ -22,8 +22,8 @@
   .empty-icon {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: calc(36px * var(--control-scale));
+    height: calc(36px * var(--control-scale));
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface-1);

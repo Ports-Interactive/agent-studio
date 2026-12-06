@@ -1,5 +1,6 @@
 <script lang="ts">
   import { useNodesInitialized, useSvelteFlow } from '@xyflow/svelte';
+  import { appearance } from '$lib/appearance.svelte';
   // Fits the graph into view once its cards are measured and whenever `token` changes, as after a
   // step is added or the canvas changes size. A graph too big to read whole shows its start at a
   // readable size instead: its top, centred while it is narrower than the view and otherwise on its
@@ -9,19 +10,20 @@
     token,
     width,
     height,
-    readable = 0.65,
   }: {
     token: number;
     width: number;
     height: number;
-    /** The smallest zoom that fits a whole graph; a bigger one shows its start at this zoom. */
-    readable?: number;
   } = $props();
+  // The zoom at which its cards are as large as the rest of the interface.
+  const usual = $derived(appearance.textScale);
+  // The smallest zoom that fits a whole graph; a bigger one shows its start at this zoom.
+  const readable = $derived(0.65 * usual);
   const flow = useSvelteFlow();
   const initialized = useNodesInitialized();
   // Room at the sides, and at the top for the tools that float over the graph.
   const pad = 24;
-  const top = 56;
+  const top = $derived(24 + 32 * appearance.controlScale);
   let fitted = false;
   let seen: number | undefined;
   function fit(duration = 200) {
@@ -30,12 +32,12 @@
     const bounds = flow.getNodesBounds(nodes);
     // The zoom fitView reaches with its padding.
     const zoom = Math.min(
-      1,
+      usual,
       (width * 0.85) / Math.max(1, bounds.width),
       (height * 0.85) / Math.max(1, bounds.height),
     );
     if (zoom >= readable) {
-      void flow.fitView({ padding: 0.15, maxZoom: 1, duration });
+      void flow.fitView({ padding: 0.15, maxZoom: usual, duration });
       return;
     }
     const place = (size: number, room: number, from: number, start: number) =>

@@ -1,11 +1,13 @@
 <script lang="ts" module>
+  import { appearance } from '$lib/appearance.svelte';
+
   /** The width of a bar's column, which holds its label, value and pace arrow on one line. */
-  export const quotaColumn = 154;
+  const quotaColumn = () => Math.round(154 * appearance.textScale);
   /** The gap between columns, as `.quota-bars` draws it. */
   const quotaGap = 12;
   /** The room bars in `columns` columns take. */
   export const quotaBarsWidth = (columns: number) =>
-    Math.max(0, columns * quotaColumn + (columns - 1) * quotaGap);
+    Math.max(0, columns * quotaColumn() + (columns - 1) * quotaGap);
 </script>
 
 <script lang="ts">
@@ -80,7 +82,7 @@
 </script>
 
 {#if limits.length}
-  <span class="quota-bars" style:--columns={slots.length} style:--column={`${quotaColumn}px`}>
+  <span class="quota-bars" style:--columns={slots.length} style:--column={`${quotaColumn()}px`}>
     {#each limits as window (window.id)}
       <span
         class="quota-bar"

@@ -73,7 +73,7 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    max-width: min(320px, 60%);
+    max-width: min(320px * var(--text-scale), 60%);
   }
   .file-card-name > span {
     overflow: hidden;
@@ -89,7 +89,7 @@
   .file-card-action {
     display: inline-flex;
     align-items: center;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 6px;
     border: 0;
     border-radius: var(--radius-sm);

@@ -28,11 +28,11 @@
 <style>
   /* A chat whose account is gone keeps the print in the same place, without a frame. The frame
      is four thirds of a pixel, two whole pixels where the display scales by 150%, and the corners
-     follow the mark's size. */
+     follow the mark's size and the corners chosen in Settings. */
   .chat-uses {
     --frame: calc(4px / 3);
     --uses-size: 18px;
-    --uses-corner: calc(var(--uses-size) * 0.3);
+    --uses-corner: calc(var(--uses-size) * 0.3 * var(--radius-scale));
     display: grid;
     flex: none;
     place-items: center;

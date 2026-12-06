@@ -70,6 +70,20 @@ describe.each(policies)('%s', (_label, policy) => {
   });
 });
 
+// A page in a frame reaches no file of the app, so the window reads a bundled font the user chose
+// and writes it into the page (src/lib/frame-look.ts). In development the policy names the address
+// the app comes from instead.
+it('lets the window read its own fonts for a page in a frame', () => {
+  const shipped = policies.filter(
+    ([label]) => label === 'src-tauri/tauri.conf.json csp' || label.startsWith('relay/'),
+  );
+  expect(shipped).toHaveLength(2);
+  for (const [label, policy] of shipped)
+    expect(sources(policy, 'connect-src'), label).toContain("'self'");
+  for (const policy of [artifactPreviewCsp, artifactPageCsp])
+    expect(sources(policy, 'font-src')).toContain('data:');
+});
+
 // A chat image is shown from the desktop's image store through the studio-image protocol
 // (src-tauri/src/chat_images.rs), which Windows serves as an http://studio-image.localhost
 // address and other systems under the scheme itself.

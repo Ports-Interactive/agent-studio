@@ -316,8 +316,8 @@
 
 <style>
   .context-modal {
-    width: min(840px, 100%);
-    height: min(800px, 100%);
+    width: min(840px * var(--page-scale), 100%);
+    height: min(800px * var(--page-scale), 100%);
     max-height: 100%;
     display: flex;
     flex-direction: column;
@@ -417,13 +417,13 @@
     border-bottom-color: var(--accent-strong);
   }
   .context-categories button span {
-    min-width: 18px;
+    min-width: calc(18px * var(--text-scale));
     padding: 0 5px;
     border-radius: var(--radius-full);
     background: var(--hover);
     color: var(--text-muted);
     font-size: var(--text-2xs);
-    line-height: 16px;
+    line-height: calc(16px * var(--text-scale));
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
@@ -465,7 +465,7 @@
     background: var(--hover);
     font-size: var(--text-2xs);
     font-weight: 500;
-    line-height: 17px;
+    line-height: calc(17px * var(--text-scale));
     color: var(--text-muted);
   }
   .context-status {

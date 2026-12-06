@@ -37,6 +37,9 @@ test('folder browser offers breadcrumbs, places, filtering, hidden folders, and 
     'title',
     'C:\\Projects\\studio · Git repository',
   );
+  // The browser gives its inputs the width of their row, which its checkbox must not take.
+  const hidden = await dialog.getByLabel('Show hidden', { exact: true }).boundingBox();
+  expect(hidden).toMatchObject({ width: 18, height: 18 });
   await dialog.getByLabel('Show hidden', { exact: true }).check();
   await expect(list.getByRole('button', { name: '.cache', exact: true })).toBeVisible();
   await dialog.getByLabel('Show hidden', { exact: true }).uncheck();

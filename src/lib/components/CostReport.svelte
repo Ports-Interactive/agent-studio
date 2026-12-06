@@ -554,11 +554,11 @@
 <style>
   .cost-page {
     /* Room beside a chart for its axis' amounts and the heat map's days. */
-    --chart-gutter: 46px;
+    --chart-gutter: calc(46px * var(--text-scale));
     display: flex;
     flex-direction: column;
     gap: 14px;
-    max-width: 1120px;
+    max-width: calc(1120px * var(--page-scale));
     padding-top: 0;
     color: var(--text-secondary);
     font-size: var(--text-sm);
@@ -609,6 +609,7 @@
   }
   .toggles {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 2px;
     border-radius: var(--radius-md);
@@ -634,8 +635,8 @@
   .chip {
     gap: 7px;
     min-width: 0;
-    max-width: 240px;
-    height: 30px;
+    max-width: calc(240px * var(--text-scale));
+    height: calc(30px * var(--control-scale));
     padding: 0 9px 0 5px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
@@ -659,7 +660,7 @@
 
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(150px * var(--text-scale), 100%), 1fr));
     gap: 10px;
   }
   .tile {
@@ -718,7 +719,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 2px 10px;
-    min-height: 26px;
+    min-height: calc(26px * var(--control-scale));
     margin-bottom: 6px;
   }
   .legend {
@@ -743,7 +744,7 @@
 
   .pair {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(400px * var(--text-scale), 100%), 1fr));
     align-items: start;
     gap: 14px;
   }
@@ -762,14 +763,14 @@
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     align-items: center;
-    min-height: 34px;
+    min-height: calc(34px * var(--control-scale));
     margin: 0 -8px;
     padding: 3px 8px;
     border-radius: var(--radius-sm);
     text-align: start;
   }
   .row.head {
-    min-height: 26px;
+    min-height: calc(26px * var(--control-scale));
     margin-bottom: 4px;
   }
   .head h2 {
@@ -833,7 +834,7 @@
     color: var(--text-muted);
   }
   .row .change {
-    min-width: 44px;
+    min-width: calc(44px * var(--text-scale));
   }
   .rows > .empty {
     grid-column: 1 / -1;
@@ -853,7 +854,7 @@
   }
 
   .hours {
-    --chart-end: 58px;
+    --chart-end: calc(58px * var(--text-scale));
   }
   @media (max-width: 1190px) {
     .cost-page {

@@ -358,9 +358,9 @@
 
 <style>
   .template-modal {
-    width: min(640px, calc(100vw - 32px));
+    width: min(640px * var(--page-scale), 100vw - 32px);
     max-width: none;
-    height: min(740px, calc(100dvh - 40px));
+    height: min(740px * var(--page-scale), 100dvh - 40px);
     max-height: calc(100dvh - 40px);
     margin: auto;
     padding: 22px 24px 20px;

@@ -19,7 +19,7 @@ A saved screen belongs to the computer whose CLI ran the reply, and its actions 
 
 ## The page
 
-The page runs in the sandbox that shows artifacts and visualizations (`src/lib/artifact-preview.html`, served as `studio-artifact` on desktop and `/artifact-preview` by the relay): an opaque origin with `sandbox allow-scripts` and a CSP that blocks every network request, remote script, style, font and frame. Its document starts with the app's theme variables (`--foreground`, `--heading`, `--muted-foreground`, `--card`, `--border`, `--primary`, `--viz-series-1…6`, in the resolved light or dark theme), gentle defaults the page may override, and the bridge, then the page itself, a fragment or a whole document (`screenDocument` in `src/lib/screens.ts`). It fills the main area and scrolls by itself. A theme change reaches the open page as a `studio-theme` event on `window`, with the variables replaced, without loading the page again.
+The page runs in the sandbox that shows artifacts and visualizations (`src/lib/artifact-preview.html`, served as `studio-artifact` on desktop and `/artifact-preview` by the relay): an opaque origin with `sandbox allow-scripts` and a CSP that blocks every network request, remote script, style, font and frame. Its document starts with the theme's variables (`--foreground`, `--heading`, `--muted-foreground`, `--card`, `--border`, `--primary`, `--viz-series-1…6`) in the colors of the theme chosen in Settings → Appearance, gentle defaults the page may override, the interface's font and corners where the user changed them, and the bridge, then the page itself, a fragment or a whole document (`screenDocument` in `src/lib/screens.ts`). It fills the main area, as large as the interface's text size asks, and scrolls by itself. Another theme, font or corner size reaches the open page as a `studio-theme` event on `window`, with the variables and rules replaced, without loading the page again. See Frames in docs/DESIGN-SYSTEM.md.
 
 The page reaches Agent Studio only through the global `studio` object:
 
@@ -34,7 +34,7 @@ The page reaches Agent Studio only through the global `studio` object:
 - `studio.load(key)` and `studio.save(key, value)` keep JSON values of any size for this screen on its computer; saving `null` removes a value. `studio.values` holds every value saved when the page opened, so a page restores its state before its first paint.
 - `studio.copy(text)` puts text on the clipboard; `studio.open(url)` opens an http or https link in the browser.
 - `studio.chat(text, {send})` opens a new conversation in the screen's folder with the text as its draft, and sends it with `send: true`. It works while the screen is shown, never from a screen another view covers.
-- `studio.theme` is `dark` or `light`, and `studio.screen` holds its id and title.
+- `studio.theme` is `dark` or `light`, as the background of the user's theme is, and `studio.screen` holds its id and title.
 
 The window that shows the page checks every message (`screenCall`): it must come from that frame, carry the frame's token and be a known call with valid values of any size. A frame may wait for any number of answers at once. A reloaded or closed frame is never answered.
 

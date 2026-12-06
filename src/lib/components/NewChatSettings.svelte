@@ -130,7 +130,7 @@
   .agents {
     display: grid;
     gap: 18px;
-    margin: 16px 0 2px 28px;
+    margin: 16px 0 2px calc(10px + 18px * var(--control-scale));
   }
   h3 {
     display: flex;
@@ -150,6 +150,7 @@
     color: color-mix(in srgb, var(--provider-color) var(--provider-ink-mix), var(--text));
     background: color-mix(in srgb, var(--provider-color) 11%, transparent);
     border: 1px solid color-mix(in srgb, var(--provider-color) 20%, transparent);
+    font-family: var(--font-brand);
     font-size: 13px;
     font-weight: 400;
     line-height: 1;
@@ -157,7 +158,7 @@
   /* A card per computer, side by side while they fit. */
   .computers {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(220px * var(--text-scale), 100%), 1fr));
     gap: 10px;
   }
   .computer {

@@ -155,7 +155,7 @@
     overflow-wrap: anywhere;
   }
   pre {
-    font: 11.5px/1.7 var(--font-mono);
+    font: calc(11.5px * var(--code-scale)) / 1.7 var(--font-mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     padding: 12px;

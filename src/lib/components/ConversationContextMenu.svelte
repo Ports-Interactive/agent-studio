@@ -180,7 +180,7 @@
     inset: auto;
     margin: 0;
     padding: 5px;
-    width: 210px;
+    width: calc(210px * var(--text-scale));
     max-width: calc(100vw - 16px);
     color: var(--text);
     border: 1px solid var(--border-strong);

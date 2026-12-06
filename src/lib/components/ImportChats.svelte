@@ -397,7 +397,7 @@
     position: relative;
     display: flex;
     align-items: center;
-    flex: 1 1 220px;
+    flex: 1 1 calc(220px * var(--text-scale));
     min-width: 0;
     color: var(--text-muted);
   }
@@ -410,10 +410,10 @@
   }
   .import-search input {
     width: 100%;
-    padding-left: 32px;
+    padding-left: calc(32px * var(--control-scale));
   }
   .import-account {
-    flex: 0 1 240px;
+    flex: 0 1 calc(240px * var(--text-scale));
     min-width: 180px;
   }
   .import-studio {
@@ -508,7 +508,8 @@
   }
   .import-warning :global(svg) {
     flex-shrink: 0;
-    margin-top: 2px;
+    /* Its middle on the first line's. */
+    margin-top: calc(8px * var(--text-scale) / var(--control-scale) - 6px);
   }
   .import-when {
     color: var(--text-muted);

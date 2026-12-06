@@ -413,7 +413,7 @@ describe('the bridge of a screen page', () => {
     });
     // An error goes back whole.
     expect(screenReply(token, 4, { error: 'x'.repeat(5000) }).error).toBe('x'.repeat(5000));
-    expect(screenTheme(token, 'light')).toEqual({
+    expect(screenTheme(token, { theme: 'light' })).toEqual({
       type: 'studio-screen-theme',
       token,
       theme: 'light',
@@ -428,7 +428,7 @@ describe('the bridge of a screen page', () => {
         id,
         title: 'PRs </script><img src=x onerror=alert(1)>',
       },
-      'light',
+      { theme: 'light' },
       { filter: { state: 'open' }, note: '</script>' },
       'bash',
     );

@@ -4,14 +4,17 @@
 
 :root {
   font-family: var(--font-sans);
-  font-size: 14px;
   color: var(--text);
   background: var(--bg);
   accent-color: var(--accent);
-  font-synthesis: none;
+  font-synthesis: var(--font-synthesis);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+:root,
+.unscaled {
+  font-size: var(--text-md);
 }
 * {
   box-sizing: border-box;
@@ -153,6 +156,10 @@ p {
 svg {
   flex-shrink: 0;
 }
+/* Icons grow with the controls they stand in. */
+.lucide {
+  zoom: var(--control-scale);
+}
 a {
   color: var(--accent-text);
   text-decoration-color: var(--accent-border);
@@ -162,6 +169,7 @@ kbd,
 code,
 pre {
   font-family: var(--font-mono);
+  font-variant-ligatures: var(--code-ligatures);
 }
 ::selection {
   background: var(--selection);
@@ -304,7 +312,7 @@ pre {
   margin-right: 5px;
   border-radius: var(--radius-full);
   background: var(--account-color);
-  vertical-align: -1px;
+  vertical-align: calc(3px * var(--text-scale) - 4px);
 }
 .expanded-chevron {
   transform: rotate(90deg);
@@ -362,13 +370,13 @@ pre {
   box-sizing: border-box;
   display: inline-grid;
   place-content: center;
-  flex: 0 0 18px;
-  width: 18px;
-  height: 18px;
+  flex: 0 0 calc(18px * var(--control-scale));
+  width: calc(18px * var(--control-scale));
+  height: calc(18px * var(--control-scale));
   margin: 0;
   padding: 0;
   border: 1px solid var(--border-hover);
-  border-radius: 5px;
+  border-radius: calc(5px * var(--radius-scale));
   background: var(--input-bg);
   color: var(--accent-fg);
   cursor: pointer;
@@ -378,8 +386,8 @@ pre {
 }
 .checkbox input::before {
   content: '';
-  width: 12px;
-  height: 12px;
+  width: calc(12px * var(--control-scale));
+  height: calc(12px * var(--control-scale));
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6.5 9 17.5l-5-5'/%3E%3C/svg%3E")
     center / contain no-repeat;
@@ -478,7 +486,8 @@ pre {
   padding: 0 8px;
   flex-shrink: 0;
   text-align: left;
-  font-size: 15px;
+  font-family: var(--font-brand);
+  font-size: calc(15px * var(--text-scale));
   font-weight: 650;
   letter-spacing: var(--tracking-tighter);
   color: var(--text);
@@ -521,7 +530,7 @@ pre {
 .mode-switch {
   display: flex;
   flex: 1;
-  align-items: flex-end;
+  align-self: flex-end;
   gap: 4px;
   min-width: 0;
 }
@@ -550,7 +559,7 @@ pre {
   color: var(--text);
   border-bottom-color: var(--accent-strong);
 }
-@container sidebar-modes (max-width: 250px) {
+@container sidebar-modes (max-width: 17.9em) {
   .mode-switch [role='tab'] {
     gap: 6px;
     padding-inline: 4px;
@@ -559,7 +568,7 @@ pre {
     display: none;
   }
 }
-@container sidebar-modes (max-width: 200px) {
+@container sidebar-modes (max-width: 14.3em) {
   .mode-switch {
     gap: 2px;
   }
@@ -584,8 +593,8 @@ pre {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  min-width: 17px;
-  height: 17px;
+  min-width: calc(17px * var(--text-scale));
+  height: calc(17px * var(--text-scale));
   padding: 0 5px;
   border-radius: var(--radius-full);
   background: var(--notification);
@@ -608,7 +617,7 @@ pre {
 }
 .workflow-run-item > svg:first-child {
   position: absolute;
-  left: 10px;
+  left: var(--gutter-icon);
   top: 50%;
   margin-top: -6.5px;
   color: var(--accent-text);
@@ -687,8 +696,8 @@ pre {
   gap: 2px;
 }
 .snoozed-actions button {
-  width: 24px;
-  height: 24px;
+  width: calc(24px * var(--control-scale));
+  height: calc(24px * var(--control-scale));
   padding: 0;
   border-radius: var(--radius-sm);
   color: var(--text-muted);
@@ -758,8 +767,8 @@ pre {
   outline: none;
 }
 .search .icon-button {
-  width: 24px;
-  height: 24px;
+  width: calc(24px * var(--control-scale));
+  height: calc(24px * var(--control-scale));
 }
 /* The Agent mode's panel: the chat tabs above the list they show. */
 .sidebar-panel {
@@ -788,7 +797,7 @@ pre {
 }
 .workflow-item > svg:first-child {
   position: absolute;
-  left: 10px;
+  left: var(--gutter-icon);
   top: 50%;
   margin-top: -6.5px;
   color: var(--text-faint);
@@ -797,14 +806,14 @@ pre {
   color: var(--accent-strong);
 }
 .nav-count {
-  min-width: 18px;
+  min-width: calc(18px * var(--text-scale));
   padding: 0 6px;
   border-radius: var(--radius-full);
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: var(--text-2xs);
   font-weight: 600;
-  line-height: 18px;
+  line-height: calc(18px * var(--text-scale));
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -855,7 +864,7 @@ pre {
   display: none;
   flex-shrink: 0;
 }
-@container (max-width: 340px) {
+@container (max-width: 24.3em) {
   .conversation-tabs .tab-icon {
     display: inline;
   }
@@ -1084,7 +1093,7 @@ pre {
   color: var(--warning);
   font-size: var(--text-2xs);
   font-weight: 500;
-  line-height: 16px;
+  line-height: calc(16px * var(--text-scale));
 }
 .computer-group-toggle > svg:last-child,
 .session-group-toggle > svg:last-child,
@@ -1134,8 +1143,8 @@ pre {
 }
 .computer-new-chat,
 .folder-new-chat {
-  width: 26px;
-  height: 26px;
+  width: calc(26px * var(--control-scale));
+  height: calc(26px * var(--control-scale));
   flex-shrink: 0;
   padding: 0;
   border-radius: var(--radius-sm);
@@ -1207,9 +1216,12 @@ pre {
 .order-moving > .order-lifted.order-landing {
   transition: transform var(--duration-fast) var(--ease-out);
 }
+/* A row's title begins under its folder's name, after a gutter as wide as the folder's icon. An
+   icon there is 10px in, which its own zoom multiplies. */
 .conversation-list .conversation-item,
 .workflow-list .conversation-item,
 .conversation-list .scratch-item {
+  --gutter-icon: calc(10px / var(--control-scale));
   user-select: none;
   -webkit-touch-callout: none;
   position: relative;
@@ -1217,7 +1229,7 @@ pre {
   min-height: 30px;
   justify-content: flex-start;
   text-align: left;
-  padding: 5px 10px 5px 29px;
+  padding: 5px 10px 5px calc(15px + 14px * var(--control-scale));
   color: var(--text-secondary);
   font-size: var(--text-base);
   font-weight: 400;
@@ -1243,7 +1255,7 @@ pre {
 }
 .scratch-item > svg {
   position: absolute;
-  left: 10px;
+  left: var(--gutter-icon);
   top: 50%;
   margin-top: -6.5px;
   color: var(--text-faint);
@@ -1267,10 +1279,10 @@ pre {
   background: var(--accent-strong);
 }
 /* Each chat's row starts with what it uses, its model's print framed in its account's color,
-   in the gutter where other rows keep their icon, centred under its folder's icon, 15px in. */
+   in the gutter where other rows keep their icon, centred under its folder's icon. */
 .conversation-item > .chat-uses {
   position: absolute;
-  left: calc(15px - var(--uses-size) / 2);
+  left: calc(8px + 7px * var(--control-scale) - var(--uses-size) / 2);
   top: 50%;
   margin-top: calc(var(--uses-size) / -2);
 }
@@ -1352,7 +1364,7 @@ pre {
    ends with a spinner in the accent. */
 .screen-item > svg {
   position: absolute;
-  left: 10px;
+  left: var(--gutter-icon);
   top: 50%;
   margin-top: -6.5px;
   color: var(--text-faint);
@@ -1387,9 +1399,9 @@ pre {
   position: absolute;
   top: 50%;
   right: 3px;
-  width: 24px;
-  height: 24px;
-  margin-top: -12px;
+  width: calc(24px * var(--control-scale));
+  height: calc(24px * var(--control-scale));
+  margin-top: calc(-12px * var(--control-scale));
   padding: 0;
   border-radius: var(--radius-sm);
   color: var(--text-faint);
@@ -1408,14 +1420,14 @@ pre {
 :is(.conversation-item, .scratch-item):focus-visible:not(:last-child),
 .conversation-row:has(> .conversation-archive:focus-visible)
   > :is(.conversation-item, .scratch-item) {
-  padding-right: 32px;
+  padding-right: calc(8px + 24px * var(--control-scale));
 }
 @media (hover: none) {
   .conversation-archive {
     opacity: 1;
   }
   .conversation-row > :is(.conversation-item, .scratch-item):not(:last-child) {
-    padding-right: 32px;
+    padding-right: calc(8px + 24px * var(--control-scale));
   }
 }
 .sidebar-empty {
@@ -1435,10 +1447,10 @@ pre {
 }
 /* The five of them still fit the narrowest sidebar, in one row. */
 .sidebar-tools .icon-button {
-  flex: 1 1 28px;
+  flex: 1 1 calc(28px * var(--control-scale));
   width: auto;
-  max-width: 34px;
-  height: 34px;
+  max-width: calc(34px * var(--control-scale));
+  height: calc(34px * var(--control-scale));
 }
 /* A ready update takes its own row above the footer icons, even in a narrow sidebar. */
 .sidebar-tools:has(.update-button) {
@@ -1809,10 +1821,35 @@ pre {
 /* The picker carries the cap and its trigger fills it: a cap on the trigger alone left the
    room a longer name asked for empty beside it. An account's name gets more room. */
 .chat-configuration .agent-picker {
-  max-width: 220px;
+  max-width: calc(220px * var(--text-scale));
 }
 .chat-configuration .agent-setting .agent-picker {
-  max-width: 280px;
+  max-width: calc(280px * var(--text-scale));
+}
+/* Larger text wraps them onto another line rather than leave each a letter or two. A divider then
+   stands in the gap before its setting, and the edge cuts off one before the first of a line. */
+@media (min-width: 651px) {
+  .chat-toolbar.larger-text {
+    align-items: flex-start;
+  }
+  .larger-text > :is(.toolbar-actions, .card-close) {
+    margin-top: 6px;
+  }
+  .larger-text > .chat-configuration {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 9px;
+    clip-path: inset(-6px -6px -6px -4px);
+  }
+  .larger-text .chat-setting {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .larger-text .chat-setting + .chat-setting::before {
+    position: absolute;
+    left: -5px;
+    margin: 0;
+  }
 }
 .chat-configuration .picker-trigger {
   max-width: 100%;
@@ -1826,7 +1863,7 @@ pre {
   color: var(--warning);
   font-size: var(--text-2xs);
   font-weight: 600;
-  line-height: 18px;
+  line-height: calc(18px * var(--text-scale));
 }
 .chat-toolbar > .toolbar-actions {
   flex-shrink: 0;
@@ -1860,10 +1897,10 @@ pre {
     gap: 6px;
   }
   .chat-configuration .agent-picker {
-    max-width: 170px;
+    max-width: calc(170px * var(--text-scale));
   }
   .chat-configuration .agent-setting .agent-picker {
-    max-width: 220px;
+    max-width: calc(220px * var(--text-scale));
   }
 }
 .chat-scroll {
@@ -1901,8 +1938,10 @@ pre {
   position: absolute;
   bottom: 8px;
   left: 0;
-  width: var(--control-md);
-  height: var(--control-md);
+  /* Within the avatars' column, clear of the prose beside it. */
+  --jump-size: min(var(--control-md), 40px);
+  width: var(--jump-size);
+  height: var(--jump-size);
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-full);
@@ -1931,6 +1970,7 @@ pre {
   height: 52px;
   display: grid;
   place-items: center;
+  font-family: var(--font-brand);
   font-size: 30px;
   line-height: 1;
   background: color-mix(in srgb, var(--provider-color) 11%, transparent);
@@ -2019,8 +2059,10 @@ pre {
 }
 .message-heading {
   display: flex;
+  flex-wrap: wrap;
+  align-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   min-height: var(--message-avatar-size);
   margin-bottom: 4px;
 }
@@ -2033,6 +2075,9 @@ pre {
   font-size: var(--text-xs);
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+}
+.message-heading > span:not(.live-label) {
+  white-space: nowrap;
 }
 .message-heading > .live-label {
   margin-left: auto;
@@ -2067,7 +2112,7 @@ pre {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  max-width: min(86%, 680px);
+  max-width: min(86%, 680px * var(--chat-scale));
 }
 .message.user .message-heading {
   position: absolute;
@@ -2086,14 +2131,15 @@ pre {
 .user-text {
   max-width: 100%;
   padding: 10px 15px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 18px 18px 6px 18px;
+  background: var(--bubble-bg);
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--bubble-radius);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--text-md);
-  color: var(--text);
-  line-height: var(--leading-normal);
+  font-family: var(--chat-font);
+  font-size: var(--chat-size);
+  color: var(--bubble-text);
+  line-height: calc(var(--leading-prose) - 0.1);
 }
 .message-actions {
   display: flex;
@@ -2124,8 +2170,9 @@ pre {
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
+/* Beside the first line, whose middle moves down faster than the icon grows. */
 .message-error svg {
-  margin-top: 2px;
+  margin-top: calc(9.5px * var(--text-scale) / var(--control-scale) - 7.5px);
 }
 .reply-waiting {
   display: flex;
@@ -2152,7 +2199,8 @@ pre {
 /* ── Prose ────────────────────────────────────────────────────────────── */
 
 .prose {
-  font-size: var(--text-md);
+  font-family: var(--chat-font);
+  font-size: var(--chat-size);
   line-height: var(--leading-prose);
   color: var(--text-prose);
   overflow-wrap: anywhere;
@@ -2160,28 +2208,28 @@ pre {
 .prose p {
   color: inherit;
   line-height: inherit;
-  margin: 0 0 12px;
+  margin: 0 0 calc(12px * var(--chat-scale));
 }
 .prose h1,
 .prose h2,
 .prose h3,
 .prose h4 {
   color: var(--text);
-  margin: 24px 0 10px;
+  margin: calc(24px * var(--chat-scale)) 0 calc(10px * var(--chat-scale));
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-tight);
 }
 .prose h1 {
-  font-size: 21px;
+  font-size: calc(21px * var(--chat-scale));
 }
 .prose h2 {
-  font-size: 18px;
+  font-size: calc(18px * var(--chat-scale));
 }
 .prose h3 {
-  font-size: 15.5px;
+  font-size: calc(15.5px * var(--chat-scale));
 }
 .prose h4 {
-  font-size: var(--text-md);
+  font-size: var(--chat-size);
 }
 .prose strong {
   color: var(--text);
@@ -2189,12 +2237,12 @@ pre {
 }
 .prose ul,
 .prose ol {
-  padding-left: 22px;
-  margin: 10px 0 14px;
+  padding-left: calc(22px * var(--chat-scale));
+  margin: calc(10px * var(--chat-scale)) 0 calc(14px * var(--chat-scale));
 }
 .prose li {
   padding-left: 4px;
-  margin: 5px 0;
+  margin: calc(5px * var(--chat-scale)) 0;
 }
 .prose li::marker {
   color: var(--text-faint);
@@ -2213,7 +2261,7 @@ pre {
   line-height: 1.6;
   background: var(--code-inline-bg);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: calc(5px * var(--radius-scale));
   padding: 1px 5px;
   color: var(--text);
 }
@@ -2223,7 +2271,7 @@ pre {
   border: 0;
   background: none;
   color: var(--code-text);
-  font-size: 12.5px;
+  font-size: var(--code-size);
   line-height: 1.65;
 }
 /* A fenced block's Copy and Run controls (code-blocks.ts), at its top right corner: quiet until
@@ -2257,7 +2305,7 @@ pre {
   opacity: 1;
 }
 .code-action {
-  height: 24px;
+  min-height: calc(24px * var(--control-scale));
   padding: 0 8px;
   gap: 5px;
   border-radius: var(--radius-sm);
@@ -2266,15 +2314,15 @@ pre {
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1;
-  white-space: nowrap;
+  text-align: left;
 }
 .code-action:hover {
   background: var(--hover);
 }
 .code-action::before {
   content: '';
-  width: 13px;
-  height: 13px;
+  width: calc(13px * var(--control-scale));
+  height: calc(13px * var(--control-scale));
   flex-shrink: 0;
   background: currentColor;
   -webkit-mask: var(--code-icon) center / contain no-repeat;
@@ -2323,10 +2371,10 @@ pre {
     box-shadow: none;
   }
   .prose .code-block pre {
-    padding-top: 40px;
+    padding-top: calc(10px + 30px * var(--control-scale));
   }
   .code-action {
-    height: 30px;
+    min-height: calc(30px * var(--control-scale));
     padding: 0 10px;
   }
 }
@@ -2377,8 +2425,8 @@ pre {
 .artifact-open::before,
 .artifact-side::before {
   content: '';
-  width: 16px;
-  height: 16px;
+  width: calc(16px * var(--control-scale));
+  height: calc(16px * var(--control-scale));
   flex-shrink: 0;
   background: currentColor;
   -webkit-mask: var(--artifact-icon) center / contain no-repeat;
@@ -2463,7 +2511,7 @@ pre {
   overflow-x: auto;
   width: 100%;
   margin: 14px 0;
-  font-size: var(--text-base);
+  font-size: calc(13px * var(--chat-scale));
 }
 .prose th,
 .prose td {
@@ -2524,7 +2572,7 @@ pre {
   margin-bottom: 0;
 }
 .prose + .prose {
-  margin-top: 12px;
+  margin-top: calc(12px * var(--chat-scale));
 }
 
 /* ── Composer ─────────────────────────────────────────────────────────── */
@@ -2562,12 +2610,13 @@ pre {
   background: none;
   resize: none;
   /* Three lines at rest. Longer drafts grow the composer up to half the window, then
-     scroll; the other 64px are its padding, border and tool row. */
+     scroll; the rest is its padding, border and tool row. */
   field-sizing: content;
   min-height: calc(3lh + 2px);
-  max-height: calc(50dvh - 64px);
-  font-size: var(--text-md);
-  line-height: 1.55;
+  max-height: calc(50dvh - 32px - var(--control-md));
+  font-family: var(--chat-font);
+  font-size: var(--chat-size);
+  line-height: calc(var(--leading-prose) - 0.15);
   color: var(--text);
 }
 .composer textarea::placeholder {
@@ -2725,8 +2774,8 @@ pre {
   position: absolute;
   right: -6px;
   top: -6px;
-  width: 22px;
-  height: 22px;
+  width: calc(22px * var(--control-scale));
+  height: calc(22px * var(--control-scale));
   border-radius: 50%;
   background: var(--surface-3);
   border: 1px solid var(--border-hover);
@@ -2859,7 +2908,7 @@ pre {
   color: var(--accent-text);
   font-size: var(--text-2xs);
   font-weight: 600;
-  line-height: 18px;
+  line-height: calc(18px * var(--text-scale));
 }
 /* Its reply stopped or failed: it waits to be taken back. */
 .queued-badge.held {
@@ -2878,8 +2927,8 @@ pre {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: calc(24px * var(--control-scale));
+  height: calc(24px * var(--control-scale));
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -3009,7 +3058,11 @@ pre {
   background: var(--surface-overlay);
   box-shadow: var(--shadow-lg);
   /* A long draft makes the composer taller; stay within the conversation above it. */
-  max-height: min(480px, max(140px, 100dvh - 400px), var(--chat-height, 100dvh) - 12px);
+  max-height: min(
+    480px * var(--page-scale),
+    max(140px, 100dvh - 400px),
+    var(--chat-height, 100dvh) - 12px
+  );
   overflow-y: auto;
   animation: fade-in var(--duration) ease;
 }
@@ -3035,7 +3088,7 @@ pre {
 }
 .usage-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(160px * var(--text-scale), 100%), 1fr));
   gap: 8px;
 }
 .credit-card {
@@ -3180,8 +3233,8 @@ pre {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: calc(18px * var(--control-scale));
+  height: calc(18px * var(--control-scale));
   color: var(--pace-ink);
   vertical-align: middle;
 }
@@ -3232,7 +3285,7 @@ pre {
   z-index: 50;
 }
 .modal {
-  width: 540px;
+  width: calc(540px * var(--page-scale));
   background: var(--surface-overlay);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-2xl);
@@ -3295,7 +3348,7 @@ pre {
   border-radius: var(--radius-md);
 }
 .small-modal {
-  width: 420px;
+  width: calc(420px * var(--page-scale));
 }
 .small-modal h2 {
   margin: 0 0 10px;
@@ -3577,16 +3630,17 @@ pre {
     :not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'])
   ),
   textarea {
-    font-size: 16px;
+    /* iOS zooms in on a smaller field. */
+    font-size: max(16px, var(--text-base));
   }
   .composer textarea {
-    font-size: 16px;
+    font-size: max(16px, var(--chat-size));
     /* Phones stop at four lines to keep the conversation visible above the keyboard. */
     max-height: calc(4lh + 2px);
   }
   .composer {
     padding: 10px 8px 8px 12px;
-    border-radius: 14px;
+    border-radius: calc(14px * var(--radius-scale));
   }
   .composer .send-button,
   .composer .attach-button {
@@ -3596,6 +3650,9 @@ pre {
   .composer .composer-model {
     --model-badge-size: 44px;
     font-size: var(--text-md);
+  }
+  .jump-to-end {
+    --jump-size: min(var(--control-md), 34px);
   }
   /* A full touch target around the button, which stays small to keep clear of the prose. */
   .jump-to-end::after {
@@ -3628,7 +3685,7 @@ pre {
   }
   .chat-configuration .picker-trigger {
     min-height: 44px;
-    max-width: 150px;
+    max-width: calc(150px * var(--text-scale));
   }
   .chat-toolbar {
     min-height: 56px;

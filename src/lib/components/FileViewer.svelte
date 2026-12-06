@@ -228,7 +228,7 @@
     flex-direction: column;
     gap: 3px;
     min-width: 0;
-    padding-top: 7px;
+    padding-top: calc(16px - 9px * var(--text-scale));
   }
   .file-viewer-line {
     display: flex;

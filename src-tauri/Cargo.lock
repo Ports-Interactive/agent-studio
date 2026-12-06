@@ -16,6 +16,7 @@ dependencies = [
  "calamine",
  "chrono",
  "csv",
+ "dirs",
  "encoding_rs",
  "futures-util",
  "libc",

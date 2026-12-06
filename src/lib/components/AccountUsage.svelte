@@ -228,7 +228,7 @@
     color: var(--text-muted);
     overflow-wrap: anywhere;
   }
-  @container (max-width: 450px) {
+  @container (max-width: 32.2em) {
     .account-limits {
       grid-template-columns: minmax(0, 1fr);
       gap: 16px;

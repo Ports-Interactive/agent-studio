@@ -30,6 +30,7 @@ import { listedPendingCount } from './comparisons';
 import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
+import type { InstalledFont } from './fonts';
 import type { SavedDrafts } from './drafts';
 import type { UsageSnapshot } from './usage';
 import {
@@ -400,6 +401,19 @@ export const windowBehavior = async (): Promise<WindowBehavior> =>
 /** Keeps Agent Studio running in the tray when its window closes, or quits on close. */
 export const setCloseToTray = async (enabled: boolean): Promise<WindowBehavior> =>
   windowBehaviorSchema.parse(await invoke('set_close_to_tray', { enabled }));
+/** Shows this computer's window as its page looks, and keeps that for the next time it opens. */
+export const setWindowLook = async (look: {
+  background: string;
+  zoom: number;
+  /** Null follows the system. */
+  theme: 'dark' | 'light' | null;
+}): Promise<void> => {
+  await invoke('set_window_look', { look });
+};
+const installedFontsSchema = z.array(z.object({ family: z.string().min(1), mono: z.boolean() }));
+/** The fonts installed on this computer, by family. */
+export const installedFonts = async (): Promise<InstalledFont[]> =>
+  installedFontsSchema.parse(await invoke('installed_fonts'));
 // Shut down when chats finish (src/lib/shutdown-watch.ts, src-tauri/src/shutdown.rs).
 const shutdownStatusSchema = z.object({ armed: z.boolean(), running: z.array(z.string()) });
 export type ShutdownStatus = z.infer<typeof shutdownStatusSchema>;

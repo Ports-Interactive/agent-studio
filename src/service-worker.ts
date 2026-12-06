@@ -12,7 +12,9 @@ import {
 
 const worker = self as unknown as ServiceWorkerGlobalScope;
 const name = `agent-studio-shell-${version}`;
-const assets = new Set([...build, ...files, '/']);
+// The fonts Settings → Appearance offers beside the app's own, each kept once text uses it.
+const fonts = new Set(build.filter((path) => /\/(?!geist-)[^/]+\.woff2$/.test(path)));
+const assets = new Set([...build.filter((path) => !fonts.has(path)), ...files, '/']);
 worker.addEventListener('push', (event) => {
   // Every accepted push produces a visible notification, including in foreground
   // (required by Safari's userVisibleOnly contract). It shows the chat's title and a
@@ -101,7 +103,17 @@ worker.addEventListener('notificationclick', (event) => {
   );
 });
 worker.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(name).then((cache) => cache.addAll([...assets])));
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(name);
+      await cache.addAll([...assets]);
+      // A font used under the version before stays.
+      for (const path of fonts) {
+        const kept = await caches.match(path);
+        if (kept) await cache.put(path, kept);
+      }
+    })(),
+  );
   // Let an existing tab finish its reply before activating a newer app version.
 });
 worker.addEventListener('activate', (event) => {
@@ -121,14 +133,22 @@ worker.addEventListener('fetch', (event) => {
     event.request.method !== 'GET' ||
     url.origin !== worker.location.origin ||
     url.search ||
-    !assets.has(url.pathname) ||
+    !(assets.has(url.pathname) || fonts.has(url.pathname)) ||
     url.pathname.startsWith('/v1/')
   )
     return;
   event.respondWith(
     (async () => {
       const cache = await caches.open(name);
-      return (await cache.match(url.pathname)) ?? fetch(event.request);
+      const kept = await cache.match(url.pathname);
+      if (kept) return kept;
+      const response = await fetch(event.request);
+      if (fonts.has(url.pathname) && response.ok) {
+        const copy = response.clone();
+        // A full device still shows the font.
+        event.waitUntil(cache.put(url.pathname, copy).catch(() => {}));
+      }
+      return response;
     })(),
   );
 });

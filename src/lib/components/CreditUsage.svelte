@@ -59,7 +59,7 @@
   }
   dl {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(240px * var(--text-scale), 100%), 1fr));
     gap: 6px 28px;
     margin: 10px 0 0;
   }

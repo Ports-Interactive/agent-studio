@@ -532,8 +532,8 @@
 
 <style>
   .time-dialog {
-    width: min(940px, calc(100vw - 32px));
-    max-height: min(92vh, 980px);
+    width: min(940px * var(--page-scale), 100vw - 32px);
+    max-height: min(92vh, 980px * var(--page-scale));
     padding: 0;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-2xl);
@@ -633,7 +633,7 @@
   }
   .stepper {
     display: flex;
-    flex: 1 1 240px;
+    flex: 1 1 calc(240px * var(--text-scale));
     align-items: center;
     gap: 4px;
     min-width: 0;
@@ -683,7 +683,7 @@
   }
   .families {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(150px * var(--text-scale), 100%), 1fr));
     gap: 8px;
   }
   .families li {
@@ -863,7 +863,7 @@
     color: var(--text-muted);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 17px;
+    line-height: calc(17px * var(--text-scale));
   }
   .tag.failed,
   .count.failed {
@@ -922,7 +922,7 @@
   }
   .lane {
     position: relative;
-    height: 20px;
+    height: calc(20px * var(--text-scale));
   }
   .span {
     position: absolute;
@@ -939,7 +939,7 @@
     box-shadow: inset 0 0 0 1px var(--border-strong);
     color: var(--text-secondary);
     font-size: var(--text-xs);
-    line-height: 20px;
+    line-height: calc(20px * var(--text-scale));
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -951,7 +951,7 @@
   }
   .axis {
     position: relative;
-    height: 16px;
+    height: calc(16px * var(--text-scale));
     border-top: 1px solid var(--border);
     color: var(--text-muted);
     font-size: var(--text-2xs);
@@ -969,7 +969,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-    min-height: 20px;
+    min-height: calc(20px * var(--text-scale));
     margin: 0;
     color: var(--text-secondary);
     font-size: var(--text-xs);
@@ -988,7 +988,7 @@
   }
   .pair {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(340px * var(--text-scale), 100%), 1fr));
     gap: 14px;
   }
   .pair:empty {

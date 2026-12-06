@@ -746,8 +746,8 @@
     font-size: var(--text-xs);
   }
   .filter-chip .icon-button {
-    width: 20px;
-    height: 20px;
+    width: calc(20px * var(--control-scale));
+    height: calc(20px * var(--control-scale));
     min-height: 0;
     color: inherit;
   }
@@ -776,8 +776,8 @@
     color: var(--text);
   }
   .entry-number {
-    flex: 0 0 22px;
-    padding-top: 1px;
+    flex: 0 0 calc(22px * var(--text-scale));
+    padding-top: calc(1px * var(--text-scale));
     color: var(--text-faint);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
@@ -786,7 +786,8 @@
   .entry-icon {
     display: inline-flex;
     flex-shrink: 0;
-    padding-top: 2px;
+    /* Its middle on the title's. */
+    padding-top: calc(8.5px * var(--text-scale) - 6.5px * var(--control-scale));
     color: var(--text-muted);
   }
   .entry-text {
@@ -823,15 +824,15 @@
   }
   .entry-time {
     flex-shrink: 0;
-    padding-top: 1px;
+    padding-top: calc(1px * var(--text-scale));
     color: var(--text-faint);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
   }
   .entry-mark {
     display: inline-flex;
-    flex: 0 0 13px;
-    padding-top: 2px;
+    flex: 0 0 calc(13px * var(--control-scale));
+    padding-top: calc(8.5px * var(--text-scale) - 6.5px * var(--control-scale));
     color: var(--text-muted);
   }
   .status-running .entry-mark,

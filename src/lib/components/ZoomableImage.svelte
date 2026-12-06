@@ -479,8 +479,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 30px;
-    height: 30px;
+    min-width: calc(30px * var(--control-scale));
+    height: calc(30px * var(--control-scale));
     padding: 0 8px;
     border: 0;
     border-radius: var(--radius-full);

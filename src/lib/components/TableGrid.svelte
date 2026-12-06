@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appearance } from '$lib/appearance.svelte';
   import type { KeptTable } from '$lib/shown-files.svelte';
   import { columnWidths, columnWindow, numeric, rowWindow } from '$lib/tables';
 
@@ -13,7 +14,7 @@
 
   /** The rows a card in the chat shows below the first one. */
   const PREVIEW_ROWS = 8;
-  const row = $derived(preview ? 26 : 28);
+  const row = $derived(Math.round((preview ? 26 : 28) * appearance.controlScale));
 
   let scroller = $state<HTMLDivElement>();
   let top = $state(0);
@@ -35,14 +36,18 @@
     }
     return read;
   });
-  const widths = $derived(columnWidths(sample, columns, table.lengths[table.sheet]));
+  const widths = $derived(
+    columnWidths(sample, columns, table.lengths[table.sheet], appearance.textScale),
+  );
   const offsets = $derived.by(() => {
     const all = [0];
     for (const width of widths) all.push(all[all.length - 1] + width);
     return all;
   });
   const firstRow = $derived(shown?.firstRow ?? 1);
-  const gutter = $derived(Math.max(36, String(firstRow + rows).length * 7.5 + 18));
+  const gutter = $derived(
+    Math.max(36, String(firstRow + rows).length * 7.5 * appearance.textScale + 18),
+  );
   const wide = $derived(gutter + (offsets[columns] ?? 0));
   // The rows and columns in view, from the scroll as it stands.
   const view = $derived(

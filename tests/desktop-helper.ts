@@ -233,6 +233,16 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-shutdown-armed', 'false');
             return 'shuttingDown';
           }
+          // This computer's fonts, and what the window keeps to open with (src-tauri/src/appearance.rs).
+          if (command === 'installed_fonts')
+            return JSON.parse(
+              localStorage.getItem('test-fonts') ??
+                '[{"family":"Arial","mono":false},{"family":"Consolas","mono":true},{"family":"Courier New","mono":true},{"family":"Georgia","mono":false},{"family":"Verdana","mono":false}]',
+            );
+          if (command === 'set_window_look') {
+            localStorage.setItem('test-window-look', JSON.stringify(args.look));
+            return;
+          }
           // The native version deliberately differs from package.json's.
           if (command === 'plugin:app|version') return '0.2.0';
           if (command === 'save_artifact') {

@@ -180,7 +180,7 @@
     text-align: end;
   }
   .cell {
-    height: var(--heat-row, 22px);
+    height: calc(22px * var(--control-scale));
     /* Each hour has the width of its column above, less a line of the card on both sides. */
     margin-inline: 1px;
     border-radius: 3px;

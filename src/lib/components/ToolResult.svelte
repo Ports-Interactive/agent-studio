@@ -421,7 +421,7 @@
     color: var(--success);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 17px;
+    line-height: calc(17px * var(--text-scale));
     font-variant-numeric: tabular-nums;
   }
   .exit-code.failed {
@@ -432,7 +432,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -461,7 +461,7 @@
   }
   pre {
     margin: 0;
-    font: 12px/1.6 var(--font-mono);
+    font: calc(12px * var(--code-scale)) / 1.6 var(--font-mono);
     tab-size: 4;
     color: var(--code-text);
   }

@@ -37,6 +37,7 @@
   } from '$lib/screens';
   import { screenPreview } from '$lib/screen-preview';
   import { appearance } from '$lib/appearance.svelte';
+  import { frameBox, frameKey, frameLook } from '$lib/frame-look';
   import ConnectionDialog from './ConnectionDialog.svelte';
   import ScreenJobs from './ScreenJobs.svelte';
   let {
@@ -154,32 +155,37 @@
     const count = runningJobs;
     untrack(() => runningChanged?.(count));
   };
-  // A new theme reaches the page as it is, without starting it again.
+  // A new theme or font reaches the page as it is, without starting it again. A page out of sight
+  // hears of the colors a drag in Settings goes through once the drag rests.
+  const look = $derived(frameKey(appearance, 'screen'));
   $effect(() => {
-    const theme = appearance.resolved;
-    untrack(() => {
-      if (token && frame?.contentWindow)
-        frame.contentWindow.postMessage(screenTheme(token, theme), '*');
-    });
+    void look;
+    const wait = untrack(() => shown) ? undefined : setTimeout(restyle, 200);
+    if (!wait) untrack(restyle);
+    return () => clearTimeout(wait);
   });
+  let styling = 0;
+  async function restyle() {
+    const mine = ++styling;
+    const look = await frameLook(appearance, 'screen');
+    if (mine === styling && token) frame?.contentWindow?.postMessage(screenTheme(token, look), '*');
+  }
 
-  function initialize(event: Event) {
+  async function initialize(event: Event) {
     const target = event.currentTarget as HTMLIFrameElement;
     if (target.dataset.initialized || !detail) return;
     target.dataset.initialized = 'true';
-    token = crypto.randomUUID();
+    const page = detail;
+    const pageToken = (token = crypto.randomUUID());
     calling = {};
+    const mine = ++styling;
+    const look = await frameLook(appearance, 'screen');
     target.contentWindow?.postMessage(
-      screenPreview(
-        detail.html,
-        token,
-        { id: detail.id, title: detail.title },
-        appearance.resolved,
-        values,
-        shell,
-      ),
+      screenPreview(page.html, pageToken, { id: page.id, title: page.title }, look, values, shell),
       '*',
     );
+    // The look changed while its fonts were read, when no page was there to hear of it.
+    if (mine !== styling) void restyle();
   }
   function receive(event: MessageEvent) {
     if (!frame || !token || event.source !== frame.contentWindow) return;
@@ -382,6 +388,7 @@
           bind:this={frame}
           title={`${title} screen`}
           src={url}
+          style={frameBox(appearance.textScale, true)}
           sandbox="allow-scripts"
           referrerpolicy="no-referrer"
           allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
@@ -489,7 +496,7 @@
     margin-right: 8px;
     color: var(--text-muted);
     font-size: var(--text-sm);
-    max-width: 220px;
+    max-width: calc(220px * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

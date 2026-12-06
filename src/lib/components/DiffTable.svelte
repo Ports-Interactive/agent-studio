@@ -39,7 +39,7 @@
   .diff-table {
     border-collapse: collapse;
     width: 100%;
-    font: 11.5px/1.7 var(--font-mono);
+    font: calc(11.5px * var(--code-scale)) / 1.7 var(--font-mono);
   }
   .diff-table td {
     padding: 0 8px;
@@ -47,8 +47,8 @@
     vertical-align: top;
   }
   .line-number {
-    width: 36px;
-    min-width: 30px;
+    width: calc(36px * var(--code-scale));
+    min-width: calc(30px * var(--code-scale));
     text-align: right;
     color: var(--text-faint);
     user-select: none;

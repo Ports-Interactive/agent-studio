@@ -181,7 +181,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-width: 260px;
+    max-width: min(260px * var(--text-scale), 100%);
     height: var(--control-sm);
     padding: 0 8px;
     border-radius: var(--radius-md);
@@ -202,7 +202,7 @@
     left: 0;
     bottom: calc(100% + 6px);
     z-index: 30;
-    width: min(320px, 80vw);
+    width: min(320px * var(--page-scale), 80vw);
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);

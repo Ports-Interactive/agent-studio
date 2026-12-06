@@ -12,6 +12,7 @@ import type { PlacedSteering } from './steering';
 import {
   connectedTool,
   primaryCommand,
+  publishesClaudeAiArtifact,
   toolVisual,
   type ToolIconKey,
   type ToolVisual,
@@ -265,7 +266,7 @@ function action(tool: ToolActivity): keyof typeof phrases {
   if (tool.operation === 'listAgents') return 'directory';
   if (tool.category === 'skill') return 'skill';
   if (['View image', 'view_image'].includes(tool.name)) return 'image';
-  if (tool.name === 'Artifact' && tool.operation === 'artifact:publish') return 'artifact';
+  if (publishesClaudeAiArtifact(tool)) return 'artifact';
   return 'tool';
 }
 
@@ -747,9 +748,11 @@ function liveTarget(
     case 'artifact':
       return { target: visual.detail };
     case 'tool': {
+      // An artifact call names its artifact, the claude-artifacts MCP server's calls too.
+      if (artifactForm(visual)) return { target: tool.detail };
       const connected = connectedTool(tool);
       if (connected) return { target: connected.name, hint: connected.server };
-      if (visual.icon === 'workflow' || artifactForm(visual)) return { target: tool.detail };
+      if (visual.icon === 'workflow') return { target: tool.detail };
       if (visual.icon === 'toolSearch') return { target: tool.query };
       return iconForms[visual.icon] || namedForms[tool.name] ? {} : { target: visual.title };
     }

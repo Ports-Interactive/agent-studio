@@ -1370,13 +1370,15 @@ async fn installed_claude_saves_a_screen_whose_action_runs() {
     );
 }
 
-/// A chat has Claude Code's own Artifact tools, which a headless CLI offers only when its launch
-/// asks (requested 2026-10-21): a read-only listing of the account's claude.ai artifacts goes
-/// through the CLI's own login and comes back as a labelled call, publishing nothing.
+/// A chat has Claude Code's own artifact tools, which a headless CLI offers only when its launch
+/// asks (requested 2026-10-21): the built-in Artifact tool, or the claude-artifacts MCP server's
+/// tools that take its place for a login (this computer's from 2.1.337, 2026-12-05). A read-only
+/// listing of the account's claude.ai artifacts goes through the CLI's own login and comes back as
+/// a labelled call, publishing nothing.
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity, a model's tool choice and the account's claude.ai artifacts."]
 async fn installed_claude_lists_its_claude_ai_artifacts() {
-    let text = "This is an Agent Studio integration test. Call the Artifact tool exactly once with {\"action\":\"list\",\"limit\":1}. Publish nothing and call no other tool. Reply with one short sentence saying how many artifacts the listing reports in all.";
+    let text = "This is an Agent Studio integration test. List this account's claude.ai artifacts exactly once, at most one of them: with mcp__claude-artifacts__list_artifacts and limit 1 if you have that tool, otherwise with the Artifact tool and {\"action\":\"list\",\"limit\":1}. Publish nothing and call no other tool, except ToolSearch if the listing tool's schema must be loaded first. Reply with one short sentence saying how many artifacts the listing reports in all.";
     let (result, events, _) = run(text, false).await;
     for line in outline(&events) {
         eprintln!("{line}");
@@ -1389,8 +1391,10 @@ async fn installed_claude_lists_its_claude_ai_artifacts() {
             RunEvent::Tool { tool } => Some(serde_json::to_value(tool).unwrap()),
             _ => None,
         })
-        .rfind(|tool| tool["name"] == "Artifact")
-        .expect("Claude never called its Artifact tool");
+        .rfind(|tool| {
+            tool["name"] == "Artifact" || tool["name"] == "mcp__claude-artifacts__list_artifacts"
+        })
+        .expect("Claude never listed its artifacts");
     assert_eq!(listed["operation"], "artifact:list", "{listed}");
     assert_eq!(listed["status"], "complete", "{listed}");
     // Listing makes no card.

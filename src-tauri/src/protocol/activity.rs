@@ -1255,10 +1255,16 @@ impl ToolDecoder {
                 }
             }
             "mcp__agent_studio__list_mcp_tools" => tool.detail = field(input, "where"),
-            // Claude Code's own Artifact tools, which act on claude.ai: their action and what it
-            // acts on, with their input but the page text its edits and documents carry.
-            "Artifact" | "ArtifactComments" | "ArtifactData" => {
-                let action = field(input, "action")
+            // Claude Code's own artifact tools, which act on claude.ai, built in or the
+            // claude-artifacts MCP server's that take their place: their action and what it acts
+            // on, with their input but the page text its edits, pages and documents carry. An MCP
+            // call still names its server, whose calls reservations count.
+            _ if crate::providers::published_artifacts::is_artifact_tool(name) => {
+                tool.connected =
+                    mcp_tool(name).map(|(server, called)| (server.into(), called.into()));
+                let action = crate::providers::published_artifacts::mcp_tool_action(name)
+                    .map(Into::into)
+                    .or_else(|| field(input, "action"))
                     .or_else(|| (name == "Artifact").then(|| "publish".into()));
                 if let Some(action) = action.filter(|a| {
                     a.len() <= 40
@@ -1276,7 +1282,9 @@ impl ToolDecoder {
                     .or_else(|| field(input, "url"));
                 let mut shown = input.clone();
                 if let Some(fields) = shown.as_object_mut() {
-                    for key in ["edits", "data", "writes", "old_str", "new_str"] {
+                    for key in [
+                        "edits", "data", "writes", "old_str", "new_str", "content", "ops",
+                    ] {
                         fields.remove(key);
                     }
                 }
@@ -1561,16 +1569,21 @@ impl ToolDecoder {
                                 Some("pc") if !failed => {
                                     measurement(&mut tool, &text_content(&block["content"]));
                                 }
-                                // An artifact's call names it by its title, with its link.
+                                // An artifact's call names it by its title, with its link, from
+                                // its structured answer, which an MCP tool's text holds.
                                 Some(operation)
                                     if operation.starts_with("artifact:") && !failed =>
                                 {
-                                    if let Some(title) = field(result, "title") {
+                                    use crate::providers::published_artifacts as artifacts;
+                                    let answer = artifacts::answer(&tool.name, result, block);
+                                    let answer = answer.as_deref().unwrap_or(&Value::Null);
+                                    if let Some(title) = field(answer, "title") {
                                         tool.detail = Some(title.replace(['\n', '\t'], " "));
                                     }
-                                    if let Some(url) = result["url"].as_str().filter(|url| {
-                                        crate::providers::published_artifacts::valid_url(url)
-                                    }) {
+                                    if let Some(url) = answer["url"]
+                                        .as_str()
+                                        .filter(|url| artifacts::valid_url(url))
+                                    {
                                         fact(&mut tool, "Link", url);
                                     }
                                 }
@@ -2312,6 +2325,48 @@ mod tests {
                 && f.value == "https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax"));
         // Its result stays on this computer, as other calls' results do.
         assert_eq!(d.take_outputs()[0].tool_id, "claude:publish");
+    }
+    #[test]
+    fn the_artifact_mcp_servers_calls_read_as_the_built_in_artifact_tools_do() {
+        let mut d = ToolDecoder::default();
+        let link = "https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax";
+        let id = "61f14ff2-c402-429d-ad1b-42de9c796ca9";
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"publish","name":"mcp__claude-artifacts__publish_version","input":{"title":"Quarterly report","icon":"chart","content":"<!DOCTYPE html><p>PRIVATE_PAGE</p>"}}]}}));
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"edit","name":"mcp__claude-artifacts__edit_version","input":{"slug":id,"base_version":"1","edits":[{"old_text":"PRIVATE_OLD","new_text":"PRIVATE_NEW"}]}}]}}));
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"write","name":"mcp__claude-artifacts__db_write","input":{"slug":id,"ops":[{"op":"set","path":"a/b","data":{"secret":"PRIVATE_DOCUMENT"}}]}}]}}));
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"guide","name":"mcp__claude-artifacts__guide","input":{"topic":"pages"}}]}}));
+        let publish = &d.tools[0];
+        assert_eq!(publish.operation.as_deref(), Some("artifact:publish"));
+        assert_eq!(publish.detail.as_deref(), Some("Quarterly report"));
+        // Its input is shown without the page, the edits or the documents it sends.
+        for tool in &d.tools[..3] {
+            let input = tool.input.as_deref().unwrap();
+            assert!(
+                input.contains("slug") || input.contains("Quarterly"),
+                "{input}"
+            );
+            assert!(!input.contains("PRIVATE_"), "{input}");
+        }
+        assert_eq!(d.tools[1].operation.as_deref(), Some("artifact:publish"));
+        assert_eq!(d.tools[2].operation.as_deref(), Some("artifact:write_db"));
+        // Each still names its server, whose calls reservations count; the server's guide is
+        // no artifact call, only a connected tool's.
+        assert_eq!(
+            publish.connected(),
+            Some(("claude-artifacts", "publish_version"))
+        );
+        assert_eq!(d.tools[3].operation, None);
+        assert_eq!(d.tools[3].connected(), Some(("claude-artifacts", "guide")));
+        // The finished publish takes the artifact's title and link from the JSON its text holds.
+        let answer = json!({"slug":id,"title":"Quarterly report","url":link,"version":"2"});
+        let text = json!([{"type":"text","text":answer.to_string()}]);
+        let done = d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"edit","content":text}]},"tool_use_result":text}));
+        assert_eq!(done[0].status, "complete");
+        assert_eq!(done[0].detail.as_deref(), Some("Quarterly report"));
+        assert!(done[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Link" && f.value == link));
     }
     #[test]
     fn every_call_is_recorded_and_earlier_ones_keep_updating() {

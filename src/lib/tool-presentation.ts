@@ -531,11 +531,28 @@ const artifactTools: Record<string, string> = {
   ArtifactComments: 'Artifact comments',
   ArtifactData: 'Artifact data',
 };
-/** The title of a call of Claude Code's own Artifact tools, which act on claude.ai. */
+/**
+ * The prefix of the claude-artifacts MCP server's tools, which Claude Code gives a login in place
+ * of its built-in Artifact tools; the computer running the chat names the action of each one that
+ * does what a built-in tool does (`published_artifacts::mcp_tool_action`).
+ */
+const artifactServer = 'mcp__claude-artifacts__';
+/** Whether a call publishes to claude.ai with Claude Code's own artifact tools, built in or MCP. */
+export function publishesClaudeAiArtifact(tool: Pick<ToolActivity, 'name' | 'operation'>) {
+  return (
+    tool.operation === 'artifact:publish' &&
+    (tool.name === 'Artifact' || tool.name.startsWith(artifactServer))
+  );
+}
+/** The title of a call of Claude Code's own artifact tools, which act on claude.ai. */
 export function claudeAiArtifactTitle(
   tool: Pick<ToolActivity, 'name' | 'operation'>,
 ): string | undefined {
-  const name = Object.hasOwn(artifactTools, tool.name) ? artifactTools[tool.name] : undefined;
+  const name = Object.hasOwn(artifactTools, tool.name)
+    ? artifactTools[tool.name]
+    : tool.name.startsWith(artifactServer) && tool.operation?.startsWith('artifact:')
+      ? 'Artifact'
+      : undefined;
   if (!name) return;
   const action = tool.operation?.startsWith('artifact:') ? tool.operation.slice(9) : '';
   return Object.hasOwn(artifactActions, action) ? artifactActions[action] : name;

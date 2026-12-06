@@ -6,7 +6,7 @@ support to specific if the agent should start by a branch or a worktree like we 
 code app"). In a worktree, what a chat changes stays apart from the folder and from other chats, so
 several chats can work on one repository side by side.
 
-The toolbar's controls are `src/lib/components/ChatStart.svelte`, the dialogs
+The controls are `src/lib/components/ChatStart.svelte`, in the composer's row, the dialogs
 `SwitchBranchDialog.svelte` and `WorktreeDialog.svelte`, the start itself `prepareStart` in
 `src/routes/+page.svelte`, and what devices and computers say to each other
 `src/lib/chat-worktrees.ts`. The computer that has the folder does the work, in
@@ -15,8 +15,12 @@ use (`src-tauri/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
 
 ## Choosing
 
-**Branch** and **Worktree** follow Folder in the toolbar of a new chat whose folder is in a git
-repository.
+**Branch** and **Worktree** sit in the composer's row of a new chat whose folder is in a git
+repository, after Compare, where Claude's desktop app has Worktree, in the row under its prompt box.
+They were in the toolbar until the user found it "too cluttered" the same day; the toolbar keeps the
+chat's own settings. A narrow composer shows Worktree's icon alone and less of a long branch name,
+and its row wraps as one, the send button keeping to the end of its last line. The branch list opens
+above the row, over the message.
 
 Branch shows the branch the folder is on, or its commit when it is on none. Its list has the
 repository's branches and its remotes' as last fetched, one entry a name: the folder's own, the
@@ -75,7 +79,8 @@ its CLI, console Run, Model context, mentions, Files edited and Undo work there 
 about worktrees. Files mentioned in its first message become the worktree's. The optional `worktree`
 of the conversation (`{id?, folder, branch, base?}`) keeps the folder it was started in, which is
 where the sidebar lists it, under that folder's icon, and where a new chat from it starts. The
-toolbar shows the branch it was given, with the worktree's path on hover.
+composer's row shows the branch it was given, quietly, with its whole name and the worktree's path on
+hover; a phone's has no room for it.
 
 Its replies read one line about it from the computer's own record, never from the window
 (`chats::note`): the worktree, its branch, what it started from, and to leave the checkout it was

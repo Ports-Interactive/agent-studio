@@ -148,6 +148,12 @@ mark in the script and `BrandMark.svelte` together.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
   and 220px in windows up to 1100px wide): a cap on the trigger alone leaves the room a longer
   name asked for empty beside it.
+- **Composer row:** the next message's settings and a new chat's start (Build/Plan, Fast, Compare,
+  Branch, Worktree), then Attach and Templates, with the model badge and send button at its end.
+  Toggles share Fast's look: quiet while off, the accent while on, and a narrow composer keeps the
+  icon alone of Worktree, and on phones of Compare. The tools are items of the row itself
+  (`display: contents`), so the row wraps them like words and the send button keeps to the end of
+  the last line. The chat's own settings stay in the toolbar above.
 - **Sliders:** for ordered choices, such as Reasoning, a `ChoicePicker` with `slider` opens
   `ChoiceSlider.svelte` instead of a list: a 6px `--border-strong` track with a 10px
   `--text-faint` dot at each stop, filled in `--accent-strong` up to a 20px `--accent-strong`

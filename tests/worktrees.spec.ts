@@ -24,6 +24,8 @@ const send = (page: Page) => page.getByRole('button', { name: 'Send message', ex
 const branch = (page: Page) => page.getByRole('combobox', { name: 'Branch', exact: true });
 const folder = (page: Page) => page.getByRole('combobox', { name: 'Folder', exact: true });
 const worktree = (page: Page) => page.getByRole('button', { name: 'Worktree', exact: true });
+const toolbar = (page: Page) => page.locator('.chat-configuration');
+const composerRow = (page: Page) => page.locator('.composer-bottom');
 const rows = (page: Page) => page.locator('#conversation-panel-active .conversation-item');
 const drafts = (page: Page) => page.locator('#conversation-panel-active .scratch-item');
 const folders = (page: Page) =>
@@ -92,8 +94,12 @@ async function startApart(page: Page, text: string) {
 
 test('a new chat starts in a worktree of its own, made from the branch chosen', async ({ page }) => {
   await open(page);
-  // The toolbar shows the branch the folder is on, and the chat would work in the folder itself.
-  await expect(branch(page)).toContainText('main');
+  // The composer's row shows the branch the folder is on, and the chat would work in the folder
+  // itself; the toolbar above keeps its own settings.
+  await expect(composerRow(page).getByRole('combobox', { name: 'Branch' })).toContainText('main');
+  await expect(composerRow(page).getByRole('button', { name: 'Worktree' })).toBeVisible();
+  await expect(toolbar(page).getByRole('combobox', { name: 'Branch' })).toHaveCount(0);
+  await expect(toolbar(page).getByRole('button', { name: 'Worktree' })).toHaveCount(0);
   await expect(worktree(page)).toHaveAttribute('aria-pressed', 'false');
   await worktree(page).click();
   await expect(worktree(page)).toHaveAttribute('aria-pressed', 'true');
@@ -126,9 +132,10 @@ test('a new chat starts in a worktree of its own, made from the branch chosen', 
   await expect(rows(page)).toHaveCount(1);
   expect(await folders(page)).toEqual([expect.stringContaining('studio')]);
   await expect(folder(page)).toHaveAttribute('title', studio);
-  await expect(branch(page)).toBeDisabled();
+  await expect(composerRow(page).getByRole('combobox', { name: 'Branch' })).toBeDisabled();
   await expect(branch(page)).toContainText('fix-the-login-page-please-');
   await expect(branch(page)).not.toContainText('agent-studio/');
+  await expect(branch(page)).toHaveAttribute('title', /^agent-studio\/fix-the-login-page-please-/);
   await expect(worktree(page)).toHaveCount(0);
   await finish(page, request.runId);
   await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
@@ -394,7 +401,7 @@ test('only a new chat in a git repository has them', async ({ page }) => {
   expect((await requests(page))[0].location?.path).toBe(studio);
 });
 
-test('short of room, the toolbar shows short names whole and the start of long ones', async ({
+test('short of room, the toolbar and the composer show short names whole and the start of long ones', async ({
   page,
 }) => {
   await open(page, {
@@ -418,6 +425,15 @@ test('short of room, the toolbar shows short names whole and the start of long o
         whole: text.scrollWidth <= text.clientWidth,
         width: text.clientWidth,
       }));
+  // Every control of the composer's row stays inside the composer, wrapping when it must.
+  const inside = () =>
+    page.locator('.composer').evaluate((composer) => {
+      const box = composer.getBoundingClientRect();
+      return [...composer.querySelectorAll('.composer-bottom button')].every((button) => {
+        const { left, right, width } = button.getBoundingClientRect();
+        return !width || (left >= box.left && right <= box.right);
+      });
+    });
   const shown = async (width: number) => {
     await page.setViewportSize({ width, height: 900 });
     for (const name of ['Folder', 'Agent', 'Reasoning'])
@@ -425,10 +441,15 @@ test('short of room, the toolbar shows short names whole and the start of long o
     const [computer, long] = [await named('Computer'), await named('Branch')];
     expect([computer.whole, long.whole]).toEqual([false, false]);
     expect(Math.min(computer.width, long.width)).toBeGreaterThan(50);
+    expect(await inside()).toBe(true);
   };
-  await shown(1180);
+  await shown(1000);
   await startApart(page, 'Rename every one of those variables');
   await shown(1280);
+  // A phone's composer has no room for a chat's branch.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(branch(page)).toBeHidden();
+  expect(await inside()).toBe(true);
 });
 
 test('the branch is found by typing', async ({ page }) => {
@@ -475,9 +496,10 @@ test('the branch is found by typing', async ({ page }) => {
   await expect(page.getByText('No branches')).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(search).toBeVisible();
-  // A press elsewhere closes it.
-  await composer(page).click();
+  // A press elsewhere closes it. The list opens above the composer's row, over the message.
+  await page.getByText('A conversation with Codex').click();
   await expect(search).toHaveCount(0);
+  await composer(page).click();
   await expect(composer(page)).toBeFocused();
 });
 

@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Branch and Worktree move from the toolbar to the composer's row — 2026-12-06
+
+Asked by the user: "My problem with the current design is that the chat header now feels too cluttered".
+
+- Reading: Claude's desktop app puts Worktree "in the row under the prompt box" (code.claude.com/docs/en/desktop), not in its header.
+- Change: `ChatStart.svelte` sits in the composer's row after Compare, Worktree a toggle with the look of Fast and Compare, its icon alone in a composer narrower than 880px. A chat's worktree branch shows in the same place, quietly: muted, without a chevron, its whole name and path on hover, and on no phone. The toolbar holds Computer, Folder, Agent, Model and Reasoning again. The row's tools became items of the row itself (`display: contents`), so the model badge and send button keep to the end of its last line instead of taking a line of their own; a running reply's Steer now and Stop response join them in one group at the row's end, inside which the model badge stays beside the send button. The branch list opens above the row, over the message.
+- Measured in Edge and WebKit, which agreed, the height of the composer's row: a new chat in a repository one line (32px) in 1380 and 1000px windows and two at 820, 600 and 390; a chat in a worktree one line at 1380, 1000 and 820, and at 600 and 390 as tall as an ordinary chat's; an ordinary chat unchanged. With a reply running, Steer now, Stop response, the model and the send button end the row: on the tools' line at 1380, on a line of their own at 820 and 390, and at 320 on two, the model beside the send button.
+- Browser: `worktrees.spec.ts` (15 tests) now checks that Branch and Worktree are in the composer's row and not in the toolbar, that a chat's branch gives its whole name on hover, that every control of the row stays inside the composer at 1000 and 1280px and on a 390px phone, which hides a chat's branch, and closes the branch list with a press beside it, since the list covers the message.
+- Pipeline: the branch was level with a freshly fetched `origin/development` (a5a11c7); `npm run check` (0 errors and 0 warnings in 5,556 files), `npm run test` (1,266 tests in 135 files), `npm run build` and `npm run test:e2e` (571 tests: 565 in the whole run, and the other 6 alone: three federation tests and the phone's shared queue, whose relays answered late while the computer was busy, and two in WebKit, the account name on the Agent control, which has failed about 3 runs in 8 since a5a11c7 and which another chat's commit fixes, and the chat card, which then passed 12 of 12). No Rust changed since a5a11c7, whose `cargo fmt`, `clippy` and `test` passed, so they were not run again.
+- Not exercised: the native app, whose WebView2 is the engine the Edge tests ran in; the change is markup and styles only.
+- Choices of mine, not confirmed: Branch, then Worktree, after Compare; Worktree's label hidden below an 880px composer; no branch on a phone for a chat in a worktree.
+
 ## A new chat in a git repository starts on the branch chosen or in a worktree of its own — 2026-12-06
 
 Asked by the user: "Add support to specific if the agent should start by a branch or a worktree like we have in the claude code app".

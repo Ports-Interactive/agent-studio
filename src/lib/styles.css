@@ -1814,17 +1814,6 @@ pre {
 .chat-configuration .agent-setting .agent-picker {
   max-width: 280px;
 }
-/* A narrow chat has no room for the branch it has. */
-@container chat-area (max-width: 660px) {
-  .chat-setting.branch-setting.fixed {
-    display: none;
-  }
-}
-@media (min-width: 651px) and (max-width: 760px) {
-  .chat-setting.branch-setting.fixed {
-    display: none;
-  }
-}
 .chat-configuration .picker-trigger {
   max-width: 100%;
 }
@@ -2584,20 +2573,60 @@ pre {
 .composer textarea::placeholder {
   color: var(--text-faint);
 }
+/* The tools, then a running reply's Steer now and Stop response with the model and the send
+   button: one row that wraps, the tools being its own items, so what follows them keeps to the
+   end of their last line while it has room. */
 .composer-bottom {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
-  margin-top: 8px;
-  gap: 8px;
+  margin: 8px 0 0 -6px;
+  gap: 4px 8px;
 }
 .composer-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-right: auto;
-  margin-left: -6px;
+  display: contents;
+}
+.composer-tools > :not(:last-child) {
+  margin-right: -6px;
+}
+/* The branch a new chat in a git repository starts from, beside its Worktree toggle, and the
+   branch of a chat's worktree, which no longer changes and shows quietly where it was chosen
+   (docs/WORKTREES.md). */
+.branch-picker {
+  --branch-width: 180px;
+  min-width: 0;
+}
+.branch-picker.fixed {
+  --branch-width: 220px;
+}
+.composer-bottom .branch-picker .picker-trigger {
+  max-width: var(--branch-width);
+}
+.branch-picker.fixed .picker-trigger:disabled {
+  opacity: 1;
+  color: var(--text-muted);
+}
+.branch-picker.fixed .picker-trigger > svg:last-child {
+  display: none;
+}
+/* A narrower composer gives the name less room, and a phone's keeps none for a chat's branch. */
+@container chat-area (max-width: 880px) {
+  .composer-bottom .branch-picker {
+    --branch-width: 140px;
+  }
+}
+@media (max-width: 760px) {
+  .composer-bottom .branch-picker {
+    --branch-width: 140px;
+  }
+}
+@media (max-width: 520px) {
+  .composer-bottom .branch-picker {
+    --branch-width: 130px;
+  }
+  .branch-picker.fixed {
+    display: none;
+  }
 }
 .template-button {
   display: inline-flex;
@@ -2756,6 +2785,16 @@ pre {
   max-height: 75vh;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+/* A running reply's Steer now and Stop response, then the model and the send button: one group
+   at the end of the row, which wraps within itself only when a line cannot hold it. */
+.composer-end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 8px;
+  margin-left: auto;
 }
 /* The next message's model beside the send button, so a wrong model shows while writing. */
 .composer-send {

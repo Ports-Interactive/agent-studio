@@ -9768,33 +9768,6 @@
                   {/snippet}
                 </ChoicePicker>
               </div>
-              {#if startRepository}<ChatStart
-                  repository={startRepository}
-                  branch={startingBranch(startRepository, draftBranch)}
-                  worktree={startApart}
-                  disabled={!loaded || selectingLocation || !!startingHere}
-                  bind:open={branchPickerOpen}
-                  onbranch={(branch) => (draftBranch = branch)}
-                  onworktree={chooseWorktree}
-                />{:else if active?.worktree}{@const worktree = active.worktree}<div
-                  class="chat-setting branch-setting fixed"
-                >
-                  <ChoicePicker
-                    label="Branch"
-                    title={`${worktree.branch}\n${active.location?.path ?? ''}`}
-                    value={worktree.branch}
-                    options={[
-                      {
-                        id: worktree.branch,
-                        name: worktree.branch.replace(/^agent-studio\//, ''),
-                      },
-                    ]}
-                    disabled
-                    onchange={() => {}}
-                  >
-                    {#snippet icon()}<FolderGit2 size={16} />{/snippet}
-                  </ChoicePicker>
-                </div>{/if}
               <div class="chat-setting agent-setting">
                 <ChoicePicker
                   bind:this={agentPicker}
@@ -10404,6 +10377,33 @@
                         >Compare</span
                       ></button
                     >{/if}
+                  {#if startRepository}<ChatStart
+                      repository={startRepository}
+                      branch={startingBranch(startRepository, draftBranch)}
+                      worktree={startApart}
+                      disabled={!loaded || selectingLocation || !!startingHere}
+                      bind:open={branchPickerOpen}
+                      onbranch={(branch) => (draftBranch = branch)}
+                      onworktree={chooseWorktree}
+                    />{:else if active?.worktree}{@const worktree = active.worktree}<div
+                      class="branch-picker fixed"
+                    >
+                      <ChoicePicker
+                        label="Branch"
+                        title={`${worktree.branch}\n${active.location?.path ?? ''}`}
+                        value={worktree.branch}
+                        options={[
+                          {
+                            id: worktree.branch,
+                            name: worktree.branch.replace(/^agent-studio\//, ''),
+                          },
+                        ]}
+                        disabled
+                        onchange={() => {}}
+                      >
+                        {#snippet icon()}<FolderGit2 size={16} />{/snippet}
+                      </ChoicePicker>
+                    </div>{/if}
                   <button
                     type="button"
                     class="attach-button"
@@ -10419,42 +10419,46 @@
                     onclick={() => (templatesOpen = true)}><FileText size={16} />Templates</button
                   >
                 </div>
-                {#if activeRunning}
-                  {#if steeringSupported}<button type="button" class="steer-button" disabled={!canSteer} onclick={steer}
-                    title={attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/') ? 'Images, mentions and commands wait for the next reply' : 'Send to the running reply'}
-                    >{activeSteering ? 'Sending…' : 'Steer now'}</button>{/if}
-                  <button
-                    class="stop-button"
-                    type="button"
-                    onclick={stop}
-                    disabled={activeStopping}
-                    ><CircleStop size={16} />{activeStopping
-                      ? 'Stopping…'
-                      : 'Stop response'}</button
-                  >{/if}
-                <!-- The model the message goes to stays in sight while writing; the Model picker
-                     above chooses it. It wraps with the send button on narrow composers. A
-                     comparison's runs name their own models above the message instead. -->
-                <div class="composer-send">
-                  {#if !compareDraft}<span
-                      class="composer-model"
-                      role="img"
-                      aria-label={selectedModelTitle}
-                      title={selectedModelTitle}
-                      ><ModelMark mark={selectedModelMark} variant="badge" /></span
-                    >{/if}{#if activeRunning}<button
-                      class="send-button"
-                      type="submit"
-                      disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
-                      aria-label={waitingReply ? 'Send message' : 'Queue message'}
-                      title={waitingReply ? 'Send now' : 'Send after this reply'}
-                      ><ArrowUp size={19} /></button
-                    >{:else}<button
-                      class="send-button"
-                      type="submit"
-                      disabled={!canSend || comparing || (!prompt.trim() && !attachedImages.length)}
-                      aria-label="Send message"><ArrowUp size={19} /></button
+                <!-- A running reply's Steer now and Stop response, then the send button, keep to
+                     the end of the row's last line. -->
+                <div class="composer-end">
+                  {#if activeRunning}
+                    {#if steeringSupported}<button type="button" class="steer-button" disabled={!canSteer} onclick={steer}
+                      title={attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/') ? 'Images, mentions and commands wait for the next reply' : 'Send to the running reply'}
+                      >{activeSteering ? 'Sending…' : 'Steer now'}</button>{/if}
+                    <button
+                      class="stop-button"
+                      type="button"
+                      onclick={stop}
+                      disabled={activeStopping}
+                      ><CircleStop size={16} />{activeStopping
+                        ? 'Stopping…'
+                        : 'Stop response'}</button
                     >{/if}
+                  <!-- The model the message goes to stays in sight while writing; the Model picker
+                       above chooses it. It wraps with the send button on narrow composers. A
+                       comparison's runs name their own models above the message instead. -->
+                  <div class="composer-send">
+                    {#if !compareDraft}<span
+                        class="composer-model"
+                        role="img"
+                        aria-label={selectedModelTitle}
+                        title={selectedModelTitle}
+                        ><ModelMark mark={selectedModelMark} variant="badge" /></span
+                      >{/if}{#if activeRunning}<button
+                        class="send-button"
+                        type="submit"
+                        disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
+                        aria-label={waitingReply ? 'Send message' : 'Queue message'}
+                        title={waitingReply ? 'Send now' : 'Send after this reply'}
+                        ><ArrowUp size={19} /></button
+                      >{:else}<button
+                        class="send-button"
+                        type="submit"
+                        disabled={!canSend || comparing || (!prompt.trim() && !attachedImages.length)}
+                        aria-label="Send message"><ArrowUp size={19} /></button
+                      >{/if}
+                  </div>
                 </div>
               </div>
             </form>

@@ -106,7 +106,7 @@ pub fn waits_for_more(bytes: u64, others_hold: bool, waited: Duration) -> bool {
 /// The least and the most a run is asked to have free, however little or much it took before.
 pub const RUN_LEAST: u64 = 2 << 30;
 pub const RUN_MOST: u64 = 16 << 30;
-/// How many of a kind of run's last peaks are kept (`signature`).
+/// How many of a kind of run's (`signature`) or build's (`build_signature`) last peaks are kept.
 pub const PEAKS_KEPT: usize = 10;
 
 /// What a run whose kind took `peaks` of memory at its most the last times needs free to start
@@ -118,6 +118,29 @@ pub fn run_need(peaks: &[u64]) -> u64 {
         None => RUN_FREE,
         Some(most) => (most + most / 4 + (512 << 20)).clamp(RUN_LEAST, RUN_MOST),
     }
+}
+
+/// The least a build of a measured kind is asked to have free, however little it took before.
+pub const BUILD_LEAST: u64 = 2 << 30;
+
+/// What a build whose kind took `peaks` of memory at its most the last times needs free to start
+/// beside others, and is granted (requested 2026-12-06, after an incremental `cargo build` in one
+/// repository was granted the 26 GB an Unreal build of another could have used, and held it back):
+/// the most it took, a quarter more and half a gigabyte, between `BUILD_LEAST` and `GRANT_MOST`.
+/// None before any is known: such a build is admitted and granted as every build was.
+pub fn build_need(peaks: &[u64]) -> Option<u64> {
+    peaks
+        .iter()
+        .max()
+        .map(|most| (most + most / 4 + (512 << 20)).clamp(BUILD_LEAST, GRANT_MOST))
+}
+
+/// Whether a build of a measured kind that `need`s that much free may start now, with `running`
+/// builds running: alone always, beside others with a slot and `need` available. It never waits
+/// for the last build to grow, whose grant already holds what it will take, nor for room for two
+/// compilers: its programs run what they run whatever it is granted.
+pub fn admits_sized(running: usize, available: Option<u64>, cores: u32, need: u64) -> bool {
+    running == 0 || (running < slots(cores) && available.is_none_or(|free| free >= need))
 }
 
 /// The memory work of `weight` is granted while it runs, from what is `available` as it starts:
@@ -359,6 +382,99 @@ pub fn signature(command: &str) -> Option<String> {
                 )
             }
         })
+}
+
+/// The kind of build `command` is, when the programs it builds with run what they run whatever
+/// memory they are granted (requested 2026-12-06): each compiler driver and its subcommand, such
+/// as `cargo build`, `cargo test` or `dotnet build`, with `--release` where a build says so, under
+/// which the broker keeps what builds of that kind took at their most in each repository
+/// (`build_need`). None for a command that runs anything else that weighs: a project's build
+/// script, which may size its compilers by its grant (bluevox's `Tools/Build.ps1`), Unreal's own
+/// tools, which size theirs by the memory free as they start, a run or a build of a few files.
+pub fn build_signature(command: &str) -> Option<String> {
+    let mut kinds = vec![];
+    driver_builds(command, &mut kinds)?;
+    (!kinds.is_empty()).then(|| kinds.join(", "))
+}
+
+/// Adds the kind of each build `command` runs to `kinds`, once each and in order; None when
+/// anything else in it weighs (`build_signature`).
+fn driver_builds(command: &str, kinds: &mut Vec<String>) -> Option<()> {
+    for part in light::parts(command) {
+        match core(&part) {
+            None => {}
+            Some(Core::Line(line)) => driver_builds(line, kinds)?,
+            Some(Core::Words(words)) => match core_weight(&words) {
+                None => {}
+                Some(Weight::Build) => {
+                    let kind = driver_kind(&words)?;
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                Some(_) => return None,
+            },
+        }
+    }
+    Some(())
+}
+
+/// The kind of the build `words` run (`core_weight` tells they build): its program and
+/// subcommand, and whether it builds for release. None for a script and Unreal's own tools.
+fn driver_kind(words: &[&String]) -> Option<String> {
+    let first = words.first()?;
+    let program = light::program_name(first);
+    let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
+    if script(first)
+        || matches!(program.as_str(), "unrealbuildtool" | "runuat")
+        || rest.iter().any(|w| w.ends_with("unrealbuildtool.dll"))
+    {
+        return None;
+    }
+    // `npm run tauri build`, `cargo tauri build`: a release build unless told `--debug`.
+    if rest
+        .windows(2)
+        .any(|pair| pair[0] == "tauri" && pair[1] == "build")
+    {
+        let debug = rest.iter().any(|w| w == "--debug");
+        return Some(
+            if debug {
+                "tauri build --debug"
+            } else {
+                "tauri build"
+            }
+            .into(),
+        );
+    }
+    let subcommand = SUBCOMMANDS
+        .iter()
+        .any(|(name, _)| *name == program)
+        .then(|| {
+            rest.iter()
+                .find(|w| !w.starts_with('-') && !w.starts_with('+'))
+        })
+        .flatten();
+    let mut kind = match (program.as_str(), subcommand.map(String::as_str)) {
+        ("cargo", Some(short @ ("b" | "t" | "c" | "r"))) => {
+            let long = match short {
+                "b" => "build",
+                "t" => "test",
+                "c" => "check",
+                _ => "run",
+            };
+            format!("cargo {long}")
+        }
+        (_, Some(subcommand)) => format!("{program} {subcommand}"),
+        ("cmake", None) => "cmake --build".into(),
+        (_, None) => program.clone(),
+    };
+    if rest
+        .iter()
+        .any(|w| w == "--release" || (program == "cargo" && w == "-r"))
+    {
+        kind.push_str(" --release");
+    }
+    Some(kind)
 }
 
 /// Whether `command` draws on the GPU while it runs (requested 2026-11-27): a game, an editor or a
@@ -778,6 +894,91 @@ mod tests {
         assert!(!admits(1, Some(40 << 30), 6, None));
         // Memory that cannot be read does not hold a build.
         assert!(admits(1, None, 32, None));
+    }
+
+    #[test]
+    fn builds_of_compiler_drivers_have_a_kind_and_scripts_and_unreal_tools_none() {
+        for (command, expected) in [
+            ("cargo build", "cargo build"),
+            ("cargo b -r", "cargo build --release"),
+            (
+                "cargo build --release --bin agent-studio",
+                "cargo build --release",
+            ),
+            ("cargo +nightly -q test -p agent-studio", "cargo test"),
+            (
+                "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+                "cargo clippy",
+            ),
+            (
+                "cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=8",
+                "cargo test",
+            ),
+            ("cd src-tauri && cargo build", "cargo build"),
+            ("CARGO_TARGET_DIR=target-qa cargo build", "cargo build"),
+            (
+                r#"bash -lc "cargo build --release""#,
+                "cargo build --release",
+            ),
+            ("cargo build && cargo test", "cargo build, cargo test"),
+            ("cargo test; cargo test --lib", "cargo test"),
+            (
+                "npm run tauri build -- --debug --no-bundle",
+                "tauri build --debug",
+            ),
+            ("npx tauri build", "tauri build"),
+            ("dotnet build Bluevox.sln", "dotnet build"),
+            ("cmake --build build --config Release", "cmake --build"),
+            ("MSBuild.exe Bluevox.sln /m", "msbuild"),
+            ("ninja -C out", "ninja"),
+            ("make -j8", "make"),
+        ] {
+            assert_eq!(
+                build_signature(command).as_deref(),
+                Some(expected),
+                "{command}"
+            );
+        }
+        // A script may size its compilers by its grant, and Unreal's tools by the memory free.
+        for command in [
+            r"pwsh -File Tools/Build.ps1",
+            r".\Tools\Build.ps1 -Target Bluevox",
+            "Tools/build.sh release",
+            r#"& "D:\UE_5.8\Engine\Build\BatchFiles\Build.bat" BluevoxEditor Win64 Development"#,
+            r#"dotnet "..\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll" BluevoxEditor Win64 Development"#,
+            "UnrealBuildTool.exe BluevoxEditor Win64 Development",
+            r#"D:\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project=x"#,
+            // Beside a run or a build of a few files, a command is no build of a kind.
+            r"cargo build; .\Tools\Run-Tests.ps1 -Filter A",
+            r".\Tools\Build.ps1 -Check; cargo build",
+            "cargo build && Tools/Build.ps1",
+            // Nothing that builds.
+            "git status",
+            "cargo fmt --check",
+            "npm run build",
+        ] {
+            assert_eq!(build_signature(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_build_of_a_measured_kind_needs_what_it_took_and_waits_for_no_ramp() {
+        // Unknown until measured; then the most it took and some spare, from 2 GB to 28 GB.
+        assert_eq!(build_need(&[]), None);
+        assert_eq!(
+            build_need(&[2 << 30, 4 << 30]),
+            Some((4 << 30) + (1 << 30) + (512 << 20))
+        );
+        assert_eq!(build_need(&[300 << 20]), Some(BUILD_LEAST));
+        assert_eq!(build_need(&[60 << 30]), Some(GRANT_MOST));
+        // Alone always; beside others with a slot and what it needs, however recently the last
+        // build began.
+        assert!(admits_sized(0, Some(1 << 30), 32, 4 << 30));
+        assert!(admits_sized(1, Some(5 << 30), 32, 4 << 30));
+        assert!(!admits_sized(1, Some(3 << 30), 32, 4 << 30));
+        assert!(!admits_sized(4, Some(40 << 30), 32, 4 << 30));
+        assert!(!admits_sized(1, Some(40 << 30), 6, 4 << 30));
+        assert!(admits_sized(1, None, 32, 4 << 30));
     }
 
     fn process(pid: u32, parent: u32, name: &str) -> Process {

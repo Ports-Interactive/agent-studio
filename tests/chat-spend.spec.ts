@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
+import { chooseTestFolder } from './folder-helper';
 import { initialWorkspace, settingsFor } from '../src/lib/domain';
 
 for (const provider of ['claude', 'codex'] as const) {
@@ -75,9 +76,9 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(card).toContainText('12,500');
     await expect(card).toContainText('$0.125');
     if (provider === 'codex') await expect(card).toContainText('2.5');
-    await card.getByText('Account changes during this reply', { exact: true }).click();
-    await expect(card).toContainText('+2 percentage points');
-    await expect(card).toContainText('Shared account observations');
+    // The reply ran alone on its account, so the 2 points its readings show are its own.
+    await expect(card).toContainText('Weekly limit used');
+    await expect(card).toContainText('≈ 2%');
     await page.setViewportSize({ width: 390, height: 844 });
     await card.scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -91,9 +92,10 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(footer).toContainText(
       provider === 'codex' ? 'Estimated chat credits' : 'Estimated cost (USD)',
     );
-    await expect(
-      footer.getByText('Account changes during this reply', { exact: true }),
-    ).toBeVisible();
+    await expect(footer).toContainText('Weekly limit used');
+    await expect(footer).toContainText('≈ 2%');
+    // Readings without credits or extra usage leave nothing else to show of the account.
+    await expect(footer.getByText('Account changes during this reply')).toHaveCount(0);
   });
 }
 
@@ -156,4 +158,89 @@ test('older Claude replies label saved running cost totals and leave them out of
   await expect(older).toContainText('not an additional charge');
   await toggles.last().click();
   await expect(page.locator('.reply-usage').last()).toContainText('Estimated cost (USD)');
+});
+
+test("the open chat's estimated part of each limit is hatched over its bar", async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).click();
+  await page.getByRole('option', { name: 'Claude', exact: true }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Use some of the limits');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.locator('[data-testid="message"][data-status="complete"]')).toHaveCount(2);
+  const saved = () =>
+    page.evaluate(() => {
+      const workspace = JSON.parse(localStorage.getItem('test-workspace') ?? '{}');
+      return workspace.conversations?.find(
+        (c: { messages: { status: string }[] }) => c.messages.at(-1)?.status === 'complete',
+      )?.id as string | undefined;
+    });
+  await expect.poll(saved).toBeTruthy();
+  // The reply read its account before and after it ran, as the app's runner does: the mock reads
+  // every limit as resetting in an hour, at 12% of the 5-hour limit and 31% of the week.
+  await page.evaluate(
+    (id) => {
+      const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+      const reply = workspace.conversations
+        .find((c: { id: string }) => c.id === id)
+        .messages.at(-1);
+      const now = Math.floor(Date.now() / 1000);
+      const point = (checkedAt: number, fiveHour: number, weekly: number) => ({
+        checkedAt,
+        windows: [
+          { id: '5-hour', label: '5-hour', usedPercent: fiveHour, resetsAt: now + 3600 },
+          { id: 'Weekly', label: 'Weekly', usedPercent: weekly, resetsAt: now + 3600 },
+        ],
+        balance: null,
+        extraUsed: null,
+        currency: null,
+      });
+      reply.accountUsage = {
+        version: 1,
+        revision: 2,
+        runId: reply.runId,
+        before: point(now - 600, 8, 25),
+        after: point(now - 300, 12, 31),
+      };
+      localStorage.setItem('test-workspace', JSON.stringify(workspace));
+    },
+    await saved(),
+  );
+  await page.reload();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'Use some of the limits', exact: true }).click();
+  const strip = page.locator('.usage-strip');
+  const weekly = strip.getByRole('button', { name: /^Show Weekly usage details/ });
+  const share = weekly.locator('.chat-share');
+  await expect(share).toHaveAttribute('style', /left: 25%; width: 6%/, { timeout: 10_000 });
+  await expect(weekly).toHaveAttribute('title', /This chat: ≈ 6%.$/);
+  await expect(weekly.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuetext',
+    /31% used.*, this chat ≈ 6%/,
+  );
+  await expect(
+    strip.getByRole('button', { name: /^Show 5-hour usage details/ }).locator('.chat-share'),
+  ).toHaveAttribute('style', /left: 8%; width: 4%/);
+  await page.locator('.usage-panel').screenshot({ path: 'artifacts/limit-use/strip-dark.png' });
+  await page.locator('.context-chip').click();
+  await expect(page.getByTestId('limit-weekly')).toContainText('This chat ≈ 6%');
+  await expect(page.getByTestId('limit-5-hour')).toContainText('This chat ≈ 4%');
+  const chat = page.getByRole('region', { name: 'Chat usage and spend' });
+  await expect(chat).toContainText('5-hour limit used');
+  await expect(chat).toContainText('≈ 4%');
+  await expect(chat).toContainText('Weekly limit used');
+  await expect(chat).toContainText('≈ 6%');
+  await page.locator('#usage-details').screenshot({ path: 'artifacts/limit-use/details-dark.png' });
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  await page
+    .locator('#usage-details')
+    .screenshot({ path: 'artifacts/limit-use/details-light.png' });
+  await page.keyboard.press('Escape');
+  await page.locator('.usage-panel').screenshot({ path: 'artifacts/limit-use/strip-light.png' });
+  await page.getByRole('button', { name: 'Reply time, usage and cost', exact: true }).click();
+  const footer = page.locator('.reply-usage');
+  await expect(footer).toContainText('Weekly limit used');
+  await expect(footer).toContainText('≈ 6%');
+  await footer.screenshot({ path: 'artifacts/limit-use/reply-light.png' });
 });

@@ -6,25 +6,24 @@
   const observation = $derived(message?.accountUsage);
 </script>
 
-<details class="account-changes">
-  <summary>Account changes during this reply</summary>
-  {#if observation?.before && observation.after}
-    <p>
-      {new Date(observation.before.checkedAt * 1000).toLocaleString()} – {new Date(
-        observation.after.checkedAt * 1000,
-      ).toLocaleString()}
-    </p>
-  {/if}
-  {#if rows.length}
+<!-- The account's credits and extra usage while the reply ran, when its readings report them. -->
+{#if rows.length}<details class="account-changes">
+    <summary>Account changes during this reply</summary>
+    {#if observation?.before && observation.after}
+      <p>
+        {new Date(observation.before.checkedAt * 1000).toLocaleString()} – {new Date(
+          observation.after.checkedAt * 1000,
+        ).toLocaleString()}
+      </p>
+    {/if}
     <dl>
       {#each rows as row}<div>
           <dt>{row.label}</dt>
           <dd>{row.value}</dd>
         </div>{/each}
     </dl>
-  {:else}<p>No comparable readings.</p>{/if}
-  <p>Shared account observations; other chats may contribute.</p>
-</details>
+    <p>Shared account observations; other chats may contribute.</p>
+  </details>{/if}
 
 <style>
   details {

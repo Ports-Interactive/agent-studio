@@ -13,6 +13,7 @@
   import TimeReport from './TimeReport.svelte';
   import FileChanges from './FileChanges.svelte';
   import AccountChanges from './AccountChanges.svelte';
+  import { limitRows, limitTotals, type LimitUse } from '$lib/limit-use';
   import PlanPanel from './PlanPanel.svelte';
   import NativeWorkflowPanel from './NativeWorkflowPanel.svelte';
   import BackgroundWork from './BackgroundWork.svelte';
@@ -22,6 +23,7 @@
   let {
     message,
     timeTotal,
+    limitUse,
     openTimeReport,
     responseChanges,
     chatChanges,
@@ -36,6 +38,8 @@
   }: {
     message: Message;
     timeTotal?: ReplyTimeTotal;
+    /** How much of each usage limit this reply used, estimated (src/lib/limit-use.ts). */
+    limitUse?: readonly LimitUse[];
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     /** File edits apart from the agent's memory, of this reply and of the whole chat. */
@@ -91,6 +95,8 @@
     if (expanded && !sections.includes(expanded)) show(null);
   });
   const usage = $derived(message.usage);
+  // How much of each limit the reply used, estimated, read once its panel opens.
+  const limits = $derived(opened.has('usage') ? limitRows(limitTotals(limitUse)) : []);
   // Where this reply's time went, read once its panel opens. The report reads the reply without
   // making it reactive, so what changes it is named here.
   const responseTime = $derived.by(() => {
@@ -347,6 +353,10 @@
             <dt>Estimated native chat cost (USD)</dt>
             <dd>{money(usage.sessionCostUsd)}</dd>
           </div>{/if}
+        {#each limits as row (row.key)}<div>
+            <dt>{row.label}</dt>
+            <dd title={row.title}>{row.value}</dd>
+          </div>{/each}
       </dl>
       {#if timeTotal?.missing}<p>
           Timing is missing for {timeTotal.missing}

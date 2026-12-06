@@ -1,0 +1,514 @@
+import { describe, expect, it } from 'vitest';
+import type { Fleet } from './fleet';
+import type { UsageSnapshot } from './usage';
+import {
+  accountKeys,
+  createReplyReader,
+  estimateLimitUse,
+  keepUnchanged,
+  limitRows,
+  limitTotals,
+  replyWeight,
+  shareLabel,
+  windowShare,
+  type LimitUse,
+  type LimitUseEstimate,
+  type ReplyRecord,
+} from './limit-use';
+
+const labels: Record<string, string> = {
+  five_hour: '5-hour',
+  seven_day: 'Weekly',
+  'fable-weekly': 'fable · Fable weekly',
+};
+type Limit = [id: string, usedPercent: number | null, resetsAt: string | number | null];
+const point = (checkedAt: number, ...windows: Limit[]) => ({
+  checkedAt,
+  windows: windows.map(([id, usedPercent, resetsAt]) => ({
+    id,
+    label: labels[id] ?? id,
+    usedPercent,
+    resetsAt,
+  })),
+});
+const WEEK = '2026-12-10T08:00:00.000Z';
+let runs = 0;
+const reply = (fields: Partial<ReplyRecord> & Pick<ReplyRecord, 'start'>): ReplyRecord => ({
+  run: `run-${++runs}`,
+  conversationId: 'chat-a',
+  connectionId: 'c1',
+  provider: 'claude',
+  model: 'claude-opus-5-5',
+  end: fields.start + 100,
+  weight: 1,
+  before: null,
+  after: null,
+  ...fields,
+});
+const keys = accountKeys({
+  accounts: [
+    { id: 'a1', provider: 'claude', name: 'Main ' },
+    { id: 'a2', provider: 'claude', name: 'Other' },
+  ],
+  connections: [
+    { id: 'c1', accountId: 'a1' },
+    { id: 'c2', accountId: 'a1' },
+    { id: 'c3', accountId: 'a2' },
+  ],
+} as unknown as Fleet);
+const points = (estimate: LimitUseEstimate, run: string, window = 'seven_day') =>
+  (estimate.byRun.get(run) ?? [])
+    .filter((use) => use.window === window)
+    .reduce((sum, use) => sum + use.percent, 0);
+const chatPoints = (estimate: LimitUseEstimate, chat: string, window = 'seven_day') =>
+  (estimate.byChat.get(chat) ?? [])
+    .filter((use) => use.window === window)
+    .reduce((sum, use) => sum + use.percent, 0);
+
+describe('limit use estimate', () => {
+  it('gives a reply running alone the climb its readings show, across reset jitter', () => {
+    const r = reply({
+      start: 1000,
+      end: 1100,
+      before: point(1000, ['five_hour', 10, '2026-12-06T15:00:00.000Z'], ['seven_day', 40, WEEK]),
+      after: point(
+        1100,
+        ['five_hour', 12, '2026-12-06T14:59:59.530Z'],
+        ['seven_day', 41, '2026-12-10T07:59:59.612Z'],
+      ),
+    });
+    const estimate = estimateLimitUse([r], keys, [], 2000);
+    const account = { account: 'claude:main', accountName: 'Main ' };
+    expect(estimate.byRun.get(r.run)).toEqual([
+      {
+        ...account,
+        window: 'five_hour',
+        label: '5-hour',
+        reset: Date.parse('2026-12-06T15:00:00.000Z'),
+        percent: 2,
+        alone: 2,
+      },
+      {
+        ...account,
+        window: 'seven_day',
+        label: 'Weekly',
+        reset: Date.parse(WEEK),
+        percent: 1,
+        alone: 1,
+      },
+    ]);
+    expect(estimate.byChat.get('chat-a')).toEqual(estimate.byRun.get(r.run));
+  });
+
+  it('splits a climb between replies running side by side by what each cost', () => {
+    const readings = {
+      before: point(1000, ['seven_day', 10, WEEK]),
+      after: point(1200, ['seven_day', 14, WEEK]),
+    };
+    const a = reply({ start: 1000, end: 1200, weight: 3, ...readings });
+    const b = reply({ conversationId: 'chat-b', start: 1000, end: 1200, weight: 1, ...readings });
+    const estimate = estimateLimitUse([a, b], keys, [], 2000);
+    expect(points(estimate, a.run)).toBe(3);
+    expect(points(estimate, b.run)).toBe(1);
+    expect(estimate.byRun.get(a.run)![0].alone).toBe(0);
+    expect(chatPoints(estimate, 'chat-b')).toBe(1);
+  });
+
+  it('spreads a climb over the readings where the share did not move', () => {
+    const first = reply({
+      start: 0,
+      end: 100,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(100, ['seven_day', 10, WEEK]),
+    });
+    const second = reply({
+      conversationId: 'chat-b',
+      start: 100,
+      end: 200,
+      before: point(100, ['seven_day', 10, WEEK]),
+      after: point(200, ['seven_day', 11, WEEK]),
+    });
+    const estimate = estimateLimitUse([first, second], keys, [], 1000);
+    expect(points(estimate, first.run)).toBe(0.5);
+    expect(points(estimate, second.run)).toBe(0.5);
+  });
+
+  it('counts a 5-hour window that starts during the reply', () => {
+    const reset = '2026-12-06T20:00:00.000Z';
+    const r = reply({
+      start: 0,
+      end: 300,
+      before: point(0, ['five_hour', 0, null]),
+      after: point(300, ['five_hour', 3, reset]),
+    });
+    const estimate = estimateLimitUse([r], keys, [], 1000);
+    expect(estimate.byRun.get(r.run)).toMatchObject([{ percent: 3, reset: Date.parse(reset) }]);
+  });
+
+  it('starts a new window once the old one resets, leaving out what no reply used', () => {
+    const old = reply({
+      start: 1000,
+      end: 1100,
+      before: point(1000, ['five_hour', 80, 2000]),
+      after: point(1100, ['five_hour', 82, 2000]),
+    });
+    const spanning = reply({
+      conversationId: 'chat-b',
+      start: 1900,
+      end: 2100,
+      before: point(1900, ['five_hour', 82, 2000]),
+      after: point(2100, ['five_hour', 4, 20000]),
+    });
+    const later = reply({
+      conversationId: 'chat-c',
+      start: 2200,
+      end: 2300,
+      before: point(2200, ['five_hour', 9, 20000]),
+      after: point(2300, ['five_hour', 11, 20000]),
+    });
+    const estimate = estimateLimitUse([old, spanning, later], keys, [], 3000);
+    expect(estimate.byRun.get(old.run)).toMatchObject([{ percent: 2, reset: 2_000_000 }]);
+    expect(estimate.byRun.get(spanning.run)).toMatchObject([{ percent: 4, reset: 20_000_000 }]);
+    // The 5 points between 2100 and 2200 came while none of the account's replies ran.
+    expect(estimate.byRun.get(later.run)).toMatchObject([{ percent: 2, reset: 20_000_000 }]);
+  });
+
+  it("gives a model's limit to that model's replies", () => {
+    const readings = {
+      before: point(0, ['seven_day', 10, WEEK], ['fable-weekly', 20, WEEK]),
+      after: point(100, ['seven_day', 14, WEEK], ['fable-weekly', 22, WEEK]),
+    };
+    const fable = reply({ model: 'claude-fable-5-2', start: 0, weight: 1, ...readings });
+    const opus = reply({ conversationId: 'chat-b', start: 0, weight: 3, ...readings });
+    const estimate = estimateLimitUse([fable, opus], keys, [], 1000);
+    expect(points(estimate, fable.run)).toBe(1);
+    expect(points(estimate, opus.run)).toBe(3);
+    expect(points(estimate, fable.run, 'fable-weekly')).toBe(2);
+    expect(points(estimate, opus.run, 'fable-weekly')).toBe(0);
+    expect(estimate.byRun.get(fable.run)!.find((use) => use.window === 'fable-weekly')!.label).toBe(
+      'Fable weekly',
+    );
+  });
+
+  it('counts a copied reply once, and in every chat that holds it', () => {
+    const original = reply({
+      start: 0,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(100, ['seven_day', 12, WEEK]),
+    });
+    const fork = { ...original, conversationId: 'chat-fork' };
+    const estimate = estimateLimitUse([original, fork], keys, [], 1000);
+    expect(points(estimate, original.run)).toBe(2);
+    expect(chatPoints(estimate, 'chat-a')).toBe(2);
+    expect(chatPoints(estimate, 'chat-fork')).toBe(2);
+  });
+
+  it('weighs replies without a cost by how long they ran', () => {
+    const unpriced = reply({
+      start: 0,
+      end: 300,
+      weight: null,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(300, ['seven_day', 14, WEEK]),
+    });
+    const priced = reply({
+      conversationId: 'chat-b',
+      start: 200,
+      end: 300,
+      weight: 5,
+      before: point(200, ['seven_day', 10, WEEK]),
+      after: point(300, ['seven_day', 14, WEEK]),
+    });
+    const estimate = estimateLimitUse([unpriced, priced], keys, [], 1000);
+    expect(points(estimate, unpriced.run)).toBe(3);
+    expect(points(estimate, priced.run)).toBe(1);
+  });
+
+  it('estimates what built up since the share last moved at the recent rate', () => {
+    const first = reply({
+      start: 0,
+      weight: 2,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(100, ['seven_day', 12, WEEK]),
+    });
+    const second = reply({
+      conversationId: 'chat-b',
+      start: 100,
+      weight: 0.5,
+      before: point(100, ['seven_day', 12, WEEK]),
+      after: point(200, ['seven_day', 12, WEEK]),
+    });
+    let estimate = estimateLimitUse([first, second], keys, [], 1000);
+    expect(points(estimate, first.run)).toBe(2);
+    expect(points(estimate, second.run)).toBe(0.5);
+    // Less than a point built up, or the share would have moved.
+    estimate = estimateLimitUse([first, { ...second, weight: 3 }], keys, [], 1000);
+    expect(points(estimate, second.run)).toBeCloseTo(0.99);
+  });
+
+  it("reads a running reply's part from the account's latest reading", () => {
+    const running = reply({
+      start: 1000,
+      end: null,
+      weight: null,
+      before: point(1000, ['seven_day', 10, WEEK]),
+    });
+    const snapshot = (connectionId: string, usedPercent: number): UsageSnapshot => ({
+      connectionId,
+      provider: 'claude',
+      checkedAt: 1060,
+      windows: [
+        {
+          id: 'seven_day',
+          label: 'Weekly',
+          usedPercent,
+          resetsAt: WEEK,
+          windowMinutes: 10080,
+          model: null,
+          bucket: 'claude',
+        },
+      ],
+      context: null,
+      detail: '',
+    });
+    const estimate = estimateLimitUse(
+      [running],
+      keys,
+      [
+        { connectionId: 'c2', provider: 'claude', snapshot: snapshot('c2', 13) },
+        { connectionId: 'c3', provider: 'claude', snapshot: snapshot('c3', 90) },
+      ],
+      1100,
+    );
+    expect(points(estimate, running.run)).toBe(3);
+  });
+
+  it('never counts a reading that went back, or one of a window already over', () => {
+    const r = reply({
+      start: 0,
+      before: point(0, ['five_hour', 50, 20000]),
+      after: point(100, ['five_hour', 52, 20000]),
+    });
+    const stale = reply({
+      conversationId: 'chat-b',
+      start: 40,
+      end: 50,
+      before: point(40, ['five_hour', 49, 20000]),
+      after: point(50, ['five_hour', 90, 2000]),
+    });
+    const estimate = estimateLimitUse([r, stale], keys, [], 1000);
+    const uses = [...estimate.byRun.values()].flat();
+    expect(uses.every((use) => use.reset === 20_000_000 && use.percent >= 0)).toBe(true);
+    expect(uses.reduce((sum, use) => sum + use.percent, 0)).toBe(2);
+  });
+
+  it('keeps accounts apart by agent and name, whichever computer connects them', () => {
+    const windows = reply({
+      start: 0,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(100, ['seven_day', 12, WEEK]),
+    });
+    const wsl = reply({ ...windows, run: 'run-wsl', connectionId: 'c2', conversationId: 'chat-b' });
+    const other = reply({
+      connectionId: 'c3',
+      conversationId: 'chat-c',
+      start: 0,
+      before: point(0, ['seven_day', 70, WEEK]),
+      after: point(100, ['seven_day', 75, WEEK]),
+    });
+    const estimate = estimateLimitUse([windows, wsl, other], keys, [], 1000);
+    expect(points(estimate, windows.run)).toBe(1);
+    expect(points(estimate, wsl.run)).toBe(1);
+    expect(estimate.byRun.get(other.run)).toMatchObject([
+      { account: 'claude:other', accountName: 'Other', percent: 5, alone: 5 },
+    ]);
+    expect(keys('gone', 'codex')).toEqual({ key: 'codex:gone', name: '' });
+  });
+
+  it('weighs a reply by its cost, or by Codex tokens priced alike', () => {
+    expect(replyWeight('claude', { costUsd: 1.5, scope: 'reply' })).toBe(1.5);
+    expect(replyWeight('claude', { costUsd: 1.5, scope: 'session' })).toBeNull();
+    expect(
+      replyWeight('codex', { input: 1000, cachedInput: 800, output: 100, scope: 'reply' }),
+    ).toBe(1080);
+    expect(replyWeight('codex', { input: 1000, scope: 'reply' })).toBeNull();
+    expect(replyWeight('gemini', { input: 1, output: 1, scope: 'reply' })).toBeNull();
+  });
+
+  it("finds a chat's part of a bar's window and adds up its limits", () => {
+    const main = { account: 'claude:main', accountName: 'Main' };
+    const uses: LimitUse[] = [
+      {
+        ...main,
+        window: 'seven_day',
+        label: 'Weekly',
+        reset: Date.parse(WEEK),
+        percent: 1.5,
+        alone: 1.5,
+      },
+      {
+        ...main,
+        window: 'seven_day',
+        label: 'Weekly',
+        reset: Date.parse('2026-12-03T08:00:00.000Z'),
+        percent: 4,
+        alone: 0,
+      },
+      {
+        ...main,
+        window: 'five_hour',
+        label: '5-hour',
+        reset: Date.parse('2026-12-06T15:00:00.000Z'),
+        percent: 0.25,
+        alone: 0.25,
+      },
+      {
+        account: 'claude:other',
+        accountName: 'Other',
+        window: 'seven_day',
+        label: 'Weekly',
+        reset: Date.parse(WEEK),
+        percent: 2,
+        alone: 2,
+      },
+    ];
+    expect(
+      windowShare(uses, 'claude:main', { id: 'seven_day', resetsAt: '2026-12-10T07:59:59.530Z' }),
+    ).toBe(1.5);
+    expect(windowShare(uses, 'claude:main', { id: 'seven_day', resetsAt: null })).toBe(0);
+    expect(windowShare(undefined, 'claude:main', { id: 'seven_day', resetsAt: WEEK })).toBe(0);
+    expect(
+      limitTotals(uses).map((total) => [
+        total.accountName,
+        total.label,
+        total.percent,
+        total.windows,
+      ]),
+    ).toEqual([
+      ['Main', '5-hour', 0.25, 1],
+      ['Main', 'Weekly', 5.5, 2],
+      ['Other', 'Weekly', 2, 1],
+    ]);
+    expect(shareLabel(0.04)).toBe('<0.1%');
+    expect(shareLabel(0.06)).toBe('≈ 0.1%');
+    expect(shareLabel(2.44)).toBe('≈ 2.4%');
+    expect(shareLabel(23.4)).toBe('≈ 23%');
+    expect(limitRows(limitTotals(uses))).toEqual([
+      { key: 'claude:main five_hour', label: '5-hour limit used · Main', value: '≈ 0.3%' },
+      {
+        key: 'claude:main seven_day',
+        label: 'Weekly limit used · Main',
+        value: '≈ 5.5%',
+        title: 'Across 2 windows',
+      },
+      { key: 'claude:other seven_day', label: 'Weekly limit used · Other', value: '≈ 2%' },
+    ]);
+    expect(limitRows(limitTotals(uses.slice(0, 1)))[0].label).toBe('Weekly limit used');
+  });
+
+  it('reads replies from live conversations, again only when one changed', () => {
+    const read = createReplyReader();
+    const message = {
+      id: 'm1',
+      runId: 'run-read',
+      role: 'assistant',
+      status: 'complete',
+      createdAt: '2026-12-06T10:00:00.000Z',
+      durationMs: 60_000,
+      usage: { costUsd: 0.5, scope: 'reply', model: 'Claude-Opus-5-5' },
+      accountUsage: {
+        version: 1,
+        revision: 2,
+        runId: 'run-read',
+        before: point(1000, ['seven_day', 10, WEEK]),
+        after: point(1060, ['seven_day', 11, WEEK]),
+      },
+      settings: { provider: 'claude', connectionId: 'c2', model: 'opus' },
+    };
+    const running = {
+      id: 'm2',
+      role: 'assistant',
+      status: 'running',
+      createdAt: '2026-12-06T10:05:00.000Z',
+    };
+    const conversations = [
+      {
+        id: 'chat-a',
+        settings: { provider: 'claude', connectionId: 'c1', model: 'opus' },
+        messages: [
+          { id: 'u1', role: 'user', status: 'complete', createdAt: '2026-12-06T10:00:00.000Z' },
+          message,
+          {
+            id: 'm0',
+            role: 'assistant',
+            status: 'complete',
+            createdAt: '2026-12-06T09:00:00.000Z',
+          },
+          running,
+        ],
+      },
+    ];
+    const first = read(conversations);
+    expect(first).toEqual([
+      {
+        run: 'run-read',
+        conversationId: 'chat-a',
+        connectionId: 'c2',
+        provider: 'claude',
+        model: 'claude-opus-5-5',
+        start: 1000,
+        end: 1060,
+        weight: 0.5,
+        before: message.accountUsage.before,
+        after: message.accountUsage.after,
+      },
+      {
+        run: 'm2',
+        conversationId: 'chat-a',
+        connectionId: 'c1',
+        provider: 'claude',
+        model: 'opus',
+        start: Date.parse('2026-12-06T10:05:00.000Z') / 1000,
+        end: null,
+        weight: null,
+        before: null,
+        after: null,
+      },
+    ]);
+    expect(read(conversations)[0]).toBe(first[0]);
+    message.accountUsage = { ...message.accountUsage, after: point(1090, ['seven_day', 12, WEEK]) };
+    const second = read(conversations);
+    expect(second[0]).not.toBe(first[0]);
+    expect(second[0].end).toBe(1090);
+    expect(second[1]).toBe(first[1]);
+    // A running reply's usage, replaced at each request, changes nothing the estimate reads.
+    message.usage = { ...message.usage, model: 'claude-opus-5-5' };
+    expect(read(conversations)[0]).toBe(second[0]);
+  });
+
+  it('keeps the parts of an earlier estimate that stayed the same', () => {
+    const first = reply({
+      start: 0,
+      before: point(0, ['seven_day', 10, WEEK]),
+      after: point(100, ['seven_day', 12, WEEK]),
+    });
+    const second = reply({
+      conversationId: 'chat-b',
+      start: 1000,
+      before: point(1000, ['seven_day', 12, WEEK]),
+      after: point(1100, ['seven_day', 13, WEEK]),
+    });
+    const earlier = estimateLimitUse([first, second], keys, [], 2000);
+    const third = reply({
+      conversationId: 'chat-b',
+      start: 2000,
+      before: point(2000, ['seven_day', 13, WEEK]),
+      after: point(2100, ['seven_day', 15, WEEK]),
+    });
+    const next = keepUnchanged(earlier, estimateLimitUse([first, second, third], keys, [], 3000));
+    expect(next.byRun.get(first.run)).toBe(earlier.byRun.get(first.run));
+    expect(next.byRun.get(second.run)).toBe(earlier.byRun.get(second.run));
+    expect(next.byChat.get('chat-a')).toBe(earlier.byChat.get('chat-a'));
+    expect(chatPoints(next, 'chat-b')).toBe(3);
+  });
+});

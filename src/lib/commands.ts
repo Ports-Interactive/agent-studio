@@ -18,6 +18,7 @@ export const appCommands: ComposerCommand[] = [
   ['instructions', ''],
   ['context', 'Model context'],
   ['usage', ''],
+  ['costs', 'Cost report'],
   ['time', 'Time report'],
   ['reservations', 'Computer reservations'],
   ['rewind', ''],

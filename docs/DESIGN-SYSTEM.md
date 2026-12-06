@@ -51,6 +51,7 @@ named colors, so every surface follows the selected theme.
 | Usage        | `--pace-*`, `--meter-*`, `--quota-guide`, `--quota-guide-over`, `--quota-excess`                                                 | Limit bars and pace indicators                              |
 | Accounts     | `--account-red`, `-orange`, `-yellow`, `-green`, `-teal`, `-blue`, `-violet`, `-pink`, `-brown`, `-gray`                         | The color that marks each account                           |
 | Time report  | `--time-model`, `--time-work`, `--time-hold`, `--time-overhead`, `--time-unknown`                                                | Who spent a reply’s time, in its report                     |
+| Cost report  | `--chart-opus`, `-fable`, `-sonnet`, `-haiku`, `-mythos`, `-astra`, `-sol`, `-luna`, `-terra`, `-gpt`, `-rest`, `-one`           | Each model line in a chart, Other, and one series alone     |
 | Code         | `--code-*`, `--syntax-*`, `--diff-*`                                                                                             | Code blocks, highlighting and diffs                         |
 | Type         | `--font-sans` (Geist), `--font-mono` (Geist Mono), `--text-2xs…3xl`, `--leading-*`, `--tracking-*`                               | All text                                                    |
 | Shape        | `--radius-*`, `--control-*`, `--shadow-sm…xl`, `--backdrop`                                                                      | Corners, control heights, elevation                         |
@@ -101,6 +102,14 @@ its gutter: the model's print, or the provider glyph on its tint, framed in the 
 Every account is framed there, and a chat whose account is gone keeps its print unframed in the
 same place, so the marks form one column under the folders' icons. The green dot of a reply that
 finished out of sight ends the row.
+
+Charts take both identities. In the Cost report an account has its own color and a model its
+line's, `--chart-<line>`: a value per theme near the line's print, chosen so that lines side by
+side stay apart, also for color-blind readers. A color stays with its account or line whatever the
+period or the filters show, in a paler shade for a second account of that color or another version
+of the line. `--chart-rest` is everything folded into Other, and `--chart-one` a series alone,
+whose hue also shades the heat map. Names and amounts stay in the text tokens, beside a mark of the
+color.
 
 ## Themes
 
@@ -180,9 +189,9 @@ mark in the script and `BrandMark.svelte` together.
   buttons. Below them what is shown is a card: `--bg` inside a `--border` line with `--radius-xl`
   corners and `--shadow-md`, 12px from the window's sides and bottom; a chat (`.card-layout`) and
   a side panel docked beside it are two such cards, the gap between them the handle that resizes
-  the panel, and Settings and Connections are one (`.page-card`). The window's title names a
-  page once: Settings and Connections keep their `h1` for assistive technology alone
-  (`.page-name`). Phones keep the page edge to edge.
+  the panel, and Settings, Connections and the Cost report are one (`.page-card`). The window's
+  title names a page once: they keep their `h1` for assistive technology alone (`.page-name`).
+  Phones keep the page edge to edge.
 - **Cards:** `--surface-1`, `--border`, `--radius-xl`. Settings sections and provider groups use
   them; inside the frame, avoid nesting more than one card level.
 - **Code blocks:** `--code-bg` with a hairline border. Copy and Run are small text controls with

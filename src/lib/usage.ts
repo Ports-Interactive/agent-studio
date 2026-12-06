@@ -11,7 +11,7 @@ import { syntheticModel } from './usage-limits';
 
 // User-provided pack prices (2026-09-14): USD 100/2,500, 200/5,000, 1,000/25,000.
 // This is a displayed-price estimate; the screenshot does not establish checkout discounts.
-const CODEX_CREDIT_USD_RATE = 0.04;
+export const CODEX_CREDIT_USD_RATE = 0.04;
 
 export type LimitWindow = {
   checkedAt?: number;

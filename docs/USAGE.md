@@ -84,6 +84,34 @@ Until 2026-12-06 Agent Studio took every fresh process to start from zero. That 
 
 Replies saved before 2026-09-22 hold the running total itself, without a scope; the reply footer labels it **Chat cost so far** and the chat total excludes it. Reasoning tokens come from each turn's `usage.output_tokens_details.thinking_tokens`, summed over the reply, not from the cumulative `modelUsage`. Model and child totals are never added again. Codex's optional native-session estimate is shown separately; Codex and Antigravity have no per-reply USD cost field in the current adapters. A reported zero is displayed as $0.00; tiny positive costs retain precision. Actual billing depends on the account plan. See [Claude cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking) and [subscription cost interpretation](https://code.claude.com/docs/en/costs).
 
+## Cost report
+
+Requested 2026-12-06: "a report screen which shows the estimated "cost" per account, per model, per hour", to see which accounts, models and times spend more or less.
+
+The chart button in the sidebar's footer, beside Connections, and `/costs` open it in the chat's place, on the desktop and in the Viewer; the same button returns to the open chat and its draft. It adds up every reply of the workspace, whichever computer ran it.
+
+| Part | What it shows |
+| --- | --- |
+| Period | **Today**, **7 days** (as it opens), **4 weeks**, **12 weeks** or **All**. Each is compared with as many days before it, up to the same time of day, where the replies go back that far |
+| Tiles | The estimated cost and each limit used in the period. A tile chooses what the rest shows |
+| **Total** or a rate | Amounts as they are, or **Per hour worked** for dollars and **Per $100** for a limit, with the hours, or what the full limit would cost, beside each row |
+| By hour, day, week or month | One column for each, divided by **Accounts** or **Models**: up to seven, else the six with the most and the rest as Other |
+| By account, By model | Each with its amount, its share and its change. A click shows only that account or model everywhere else on the page, and another click shows them all again. Connected accounts that spent nothing are listed too. Longer lists begin with eight rows |
+| By hour of the day | The period's amounts by hour, then by weekday and hour as a heat map; not for Today |
+
+All of it is estimated:
+
+- A cost is what a Claude reply cost by itself at API prices (above), or a Codex reply's credits at US$0.04 each. It is not what a subscription charges.
+- Limits are the limit estimate's points ([How much of a limit a chat used](#how-much-of-a-limit-a-chat-used)), so several windows, and several accounts, add up past 100%.
+- A reply's cost falls on the hours it worked, not the hour it ended: on 2026-12-06 the replies longer than an hour held 73% of the cost. Hours are those of the reader's clock.
+- Sub-agents count with the reply that started them, under its model.
+- Hours worked add up across replies running side by side, and are known only for replies that recorded their time (since 2026-11-24); the chart says since when. A rate needs two points of the limit or six minutes of work behind it.
+- Replies without a cost, those still running among them, are counted below the report.
+
+An account has its own colour and a model its line's (`--chart-*` in `theme.css`), versions of one line as shades of it, whatever the period or choice shows. Two accounts of one colour are told apart by shade too. Columns and cells give their values under the pointer, under a finger and with the arrow keys, and to assistive technology.
+
+Everything is derived in the window while the report shows (`src/lib/cost-report.ts`, `CostReport.svelte`), from the records the limit estimate keeps: 25 to 95 ms for the 3,980 replies saved on 2026-12-06. Nothing of it is saved, synced or exported, and what the reader chose stays in the window's memory.
+
 ## Where a reply's time went
 
 Requested 2026-11-24: a report for every chat of where the agent spent its time, to learn what to change so that later chats take less of it, then as a window of its own that also tells which steps took the time and what the sub-agents did.

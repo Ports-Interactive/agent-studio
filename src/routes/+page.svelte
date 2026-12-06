@@ -81,6 +81,7 @@
     FolderSearch,
     Archive,
     BookOpen,
+    ChartNoAxesColumn,
     ChartNoAxesGantt,
     Paperclip,
     FileText,
@@ -284,6 +285,8 @@
   import { forkConversation, forkPoint } from '$lib/forks';
   import ModelContext from '$lib/components/ModelContext.svelte';
   import TimeReportDialog from '$lib/components/TimeReportDialog.svelte';
+  import CostReport from '$lib/components/CostReport.svelte';
+  import { costChoices, type CostSource } from '$lib/cost-report';
   import ReservationsDialog from '$lib/components/ReservationsDialog.svelte';
   import ModelMark from '$lib/components/ModelMark.svelte';
   import { applyRunEvent, savesAtOnce, toolElapsed } from '$lib/activity';
@@ -404,9 +407,7 @@
     estimateLimitUse,
     keepUnchanged,
     noLimitUse,
-    type AccountKeys,
     type LimitUseEstimate,
-    type ReplyRecord,
   } from '$lib/limit-use';
   import AccountMark from '$lib/components/AccountMark.svelte';
   import ChatUses from '$lib/components/ChatUses.svelte';
@@ -535,7 +536,7 @@
 
   initAppearance();
 
-  type View = 'chat' | 'connections' | 'settings' | 'screen' | 'workflow';
+  type View = 'chat' | 'connections' | 'settings' | 'costs' | 'screen' | 'workflow';
   let installation = $state<Installation>();
   let wslDiscovery = $state<WslDiscovery>();
   let wslError = $state('');
@@ -2030,9 +2031,8 @@
   const limitUseEvery = 5_000;
   let limitUseTimer: ReturnType<typeof setTimeout> | undefined;
   let limitUseLast = 0;
-  let limitUseRead:
-    | { records: ReplyRecord[]; readings: UsageSnapshot[]; keys: AccountKeys }
-    | undefined;
+  // What the estimate was worked out from, which the cost report reads too.
+  let limitUseRead = $state.raw<CostSource>();
   function estimateLimitUseSoon() {
     if (limitUseTimer !== undefined || !loaded) return;
     limitUseTimer = setTimeout(
@@ -2066,6 +2066,13 @@
     }));
     limitUse = keepUnchanged(limitUse, estimateLimitUse(records, keys, live));
   }
+  // The cost report opens on every reply saved until then. What it shows stays as the reader left
+  // it, in this window's memory.
+  let costsShown = $state(costChoices());
+  $effect(() => {
+    void workspaceSession;
+    if (loaded && view === 'costs') untrack(updateLimitUse);
+  });
   const accountUsageTargets = $derived.by(() =>
     workspace.fleet.connections.flatMap((connection) => {
       const account = workspace.fleet.accounts.find((a) => a.id === connection.accountId);
@@ -2617,6 +2624,7 @@
               : 'New conversation'),
         connections: 'Connections',
         settings: 'Settings',
+        costs: 'Cost report',
         screen: openedScreenSummary?.title ?? 'Screen',
         workflow: (openedWorkflow && workflows.summaries.get(openedWorkflow)?.title) || 'Workflow',
       })[view],
@@ -3975,6 +3983,8 @@
               folderBrowserOpen = false;
               contextOpen = false;
               timeReportOpen = null;
+              costsShown = costChoices();
+              limitUseRead = undefined;
               editorOpen = false;
               templatesOpen = false;
               conversationMenu = null;
@@ -9112,6 +9122,17 @@
           ><Gauge size={17} aria-hidden="true" /></button
         >{/if}
       <button
+        class="icon-button costs-button"
+        class:active={view === 'costs'}
+        aria-label="Cost report"
+        aria-pressed={view === 'costs'}
+        title={view === 'costs' ? 'Back to conversation' : 'Cost report'}
+        onclick={() => {
+          view = view === 'costs' ? 'chat' : 'costs';
+          sidebarOpen = false;
+        }}><ChartNoAxesColumn size={17} aria-hidden="true" /></button
+      >
+      <button
         class="icon-button connections-button"
         class:active={view === 'connections'}
         aria-label="Connections"
@@ -9895,6 +9916,7 @@
                     if (active) timeReportOpen = { chat: active.id };
                   }
                   else if (name === 'usage') usageExpanded = true;
+                  else if (name === 'costs') view = 'costs';
                   else if (name === 'rewind') openRewind();
                   else if (name === 'undo') openUndoFiles();
                   else if (name === 'connections') view = 'connections';
@@ -10168,6 +10190,17 @@
           {saveClaudeInstructions}
           importChats={desktop() ? openImport : undefined}
         />
+      {/key}
+      </div>
+    {:else if view === 'costs'}
+      <div class="page-card">
+      {#key workspaceSession}
+        {#if limitUseRead}<CostReport
+            source={limitUseRead}
+            fleet={workspace.fleet}
+            colors={colorsByAccount}
+            bind:choices={costsShown}
+          />{/if}
       {/key}
       </div>
     {:else if view === 'screen' && openedScreen}

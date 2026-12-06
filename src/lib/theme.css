@@ -129,6 +129,21 @@
   --time-overhead: #7c7c86;
   --time-unknown: #4a4a52;
 
+  /* Cost report: each model line's part of a chart (an account wears its own color), everything
+     folded into Other, and one series alone, whose hue shades the hours of the week */
+  --chart-opus: #e58236;
+  --chart-fable: #e470bf;
+  --chart-sonnet: #7f57c1;
+  --chart-haiku: #7ce4a8;
+  --chart-mythos: #906b01;
+  --chart-astra: #3fa7ed;
+  --chart-sol: #ffc64a;
+  --chart-luna: #c5d0f3;
+  --chart-terra: #8ba67a;
+  --chart-gpt: #138184;
+  --chart-rest: #55555e;
+  --chart-one: #3987e5;
+
   /* Code */
   --code-bg: #0c0c0e;
   --code-inline-bg: rgb(255 255 255 / 0.07);
@@ -345,6 +360,19 @@
   --time-hold: #eb6834;
   --time-overhead: #8d8d97;
   --time-unknown: #c9c9cf;
+
+  --chart-opus: #bb654a;
+  --chart-fable: #8b196c;
+  --chart-sonnet: #875bc4;
+  --chart-haiku: #3bb17e;
+  --chart-mythos: #836200;
+  --chart-astra: #035394;
+  --chart-sol: #c39700;
+  --chart-luna: #939dbe;
+  --chart-terra: #3d552d;
+  --chart-gpt: #068486;
+  --chart-rest: #bebec7;
+  --chart-one: #2a78d6;
 
   --code-bg: #f6f6f8;
   --code-inline-bg: rgb(0 0 0 / 0.05);

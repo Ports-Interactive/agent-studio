@@ -1433,8 +1433,11 @@ pre {
   flex-shrink: 0;
   margin-top: auto;
 }
+/* The five of them still fit the narrowest sidebar, in one row. */
 .sidebar-tools .icon-button {
-  width: 34px;
+  flex: 1 1 28px;
+  width: auto;
+  max-width: 34px;
   height: 34px;
 }
 /* A ready update takes its own row above the footer icons, even in a narrow sidebar. */
@@ -1464,8 +1467,7 @@ pre {
   background: var(--accent-soft-hover);
   color: var(--accent-hover);
 }
-.connections-button.active,
-.settings-button.active {
+:is(.costs-button, .connections-button, .settings-button).active {
   background: var(--selected);
   color: var(--text);
 }

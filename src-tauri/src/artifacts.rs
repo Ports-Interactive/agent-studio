@@ -10,9 +10,12 @@ const FENCE: &str = "one fenced html block (svg for a standalone drawing) holdin
 /// How a Claude chat delivers a page (requested 2026-11-03: "the agents are preferring to make
 /// modifications locally instead of publishing the artifact right away and making modifications
 /// on top of it, it should be the default behavior (that's what happens in claude code desktop)";
-/// from 2026-10-21 they published only when asked): with Claude Code's own Artifact tools
-/// (`providers/published_artifacts.rs`), whose description already says the same.
-const PUBLISH_PAGES: &str = "Pages go on claude.ai by default, unless the user asks otherwise. When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, publish it with the Artifact tool right away, as that tool's description says, without waiting to be asked or offering first: it stays private to the user until they share it, so internal work material is no reason to hold back. What that description keeps off claude.ai stays a file. Then keep working on top of it: every change to the page goes to the same artifact in the reply that makes the change, by publishing its file again, or with its url when that file is gone or another session published it, so its link always shows the latest version. Never leave a change only in a local file or a fenced copy; a page this conversation already delivered that way moves to an artifact the next time it changes. Agent Studio shows each artifact you publish or open as a card that opens it beside the chat, so name it in a sentence with its link rather than describing the page again. Do not create an artifact unless it serves the user's request.";
+/// from 2026-10-21 they published only when asked): with Claude Code's own artifact tools
+/// (`providers/published_artifacts.rs`), whose descriptions already say the same: the built-in
+/// Artifact tool, or the claude-artifacts MCP server's tools, which take its place for a login the
+/// CLI serves them (this computer's from Claude Code 2.1.337, 2026-12-05, when chats told only of
+/// the Artifact tool and to fence a page without it published with the server or fenced).
+const PUBLISH_PAGES: &str = "Pages go on claude.ai by default, unless the user asks otherwise. When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, publish it right away with Claude Code's own artifact tools, as their descriptions say: the Artifact tool, or the claude-artifacts tools where this conversation has those in its place (mcp__claude-artifacts__publish_files and the others). Publish without waiting to be asked or offering first: it stays private to the user until they share it, so internal work material is no reason to hold back. What those descriptions keep off claude.ai stays a file. Then keep working on top of it: every change to the page goes to the same artifact in the reply that makes the change, by publishing its file again, or with its url or slug when that file is gone or another session published it, so its link always shows the latest version. Never leave a change only in a local file or a fenced copy; a page this conversation already delivered that way moves to an artifact the next time it changes. Agent Studio shows each artifact you publish or open as a card that opens it beside the chat, so name it in a sentence with its link rather than describing the page again. Do not create an artifact unless it serves the user's request.";
 
 /// How a chat agent delivers an artifact.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,7 +24,8 @@ pub enum Delivery {
     Tool,
     /// A named fence, for agents without Agent Studio's tools.
     Fence,
-    /// Claude Code's own Artifact tools (`PUBLISH_PAGES`), or a named fence without them.
+    /// Claude Code's own artifact tools, built in or MCP (`PUBLISH_PAGES`), or a named fence
+    /// without them.
     ClaudeAi,
 }
 /// What makes a page good in the sandboxed viewer that renders it (the constant
@@ -33,7 +37,7 @@ pub fn guidance(delivery: Delivery) -> String {
     match delivery {
         Delivery::Tool => format!("{TOOL} {PAGE_RULES}"),
         Delivery::Fence => format!("When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, deliver it as an artifact: {FENCE} Do not create an artifact unless it serves the user's request. {PAGE_RULES}"),
-        Delivery::ClaudeAi => format!("{PUBLISH_PAGES} Only when this conversation has no Artifact tool, or that tool refuses to publish here, deliver the page as an artifact of Agent Studio's instead: {FENCE} For a fenced page: {PAGE_RULES}"),
+        Delivery::ClaudeAi => format!("{PUBLISH_PAGES} Only when this conversation has neither the Artifact tool nor the claude-artifacts tools, or they refuse to publish here, deliver the page as an artifact of Agent Studio's instead: {FENCE} For a fenced page: {PAGE_RULES}"),
     }
 }
 

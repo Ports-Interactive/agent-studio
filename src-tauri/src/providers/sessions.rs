@@ -3253,7 +3253,7 @@ mod tests {
         // A new session reads the rule with its first message, and is never told again.
         assert!(r
             .stdin_payload()
-            .contains("publish it with the Artifact tool right away"));
+            .contains("publish it right away with Claude Code's own artifact tools"));
         assert!(!r.stdin_payload().contains(&note));
         let s = r.native_session.take().unwrap();
         assert!(!s.pages_rule_changed);

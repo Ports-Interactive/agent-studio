@@ -61,14 +61,14 @@ pub fn native_path(path: &Path, distribution: Option<&str>) -> Result<String, St
         .strip_prefix("\\\\?\\UNC\\")
         .map(|p| format!("\\\\{p}"))
         .unwrap_or_else(|| path.into_owned());
+    // The share in any case, as Windows reads it (`wsl::same_distribution`).
     let prefix = format!("\\\\wsl.localhost\\{distribution}\\");
-    Ok(format!(
-        "/{}",
-        normal
-            .strip_prefix(&prefix)
-            .ok_or("The shared source is outside its execution computer")?
-            .replace('\\', "/")
-    ))
+    let inside = normal
+        .get(..prefix.len())
+        .filter(|share| share.eq_ignore_ascii_case(&prefix))
+        .map(|share| &normal[share.len()..])
+        .ok_or("The shared source is outside its execution computer")?;
+    Ok(format!("/{}", inside.replace('\\', "/")))
 }
 
 pub async fn load(provider: &str, folder: &str) -> Result<SharedContext, String> {
@@ -633,10 +633,22 @@ mod tests {
             .unwrap(),
             "/home/user/context"
         );
-        assert!(native_path(
-            Path::new(r"\\wsl.localhost\Other\home\user"),
-            Some("Ubuntu")
-        )
-        .is_err());
+        // Windows reaches one distribution under its name in any case.
+        for path in [
+            r"\\wsl.localhost\ubuntu-26.04\home\User\Context",
+            r"\\?\UNC\wsl.localhost\Ubuntu-26.04\home\User\Context",
+        ] {
+            assert_eq!(
+                native_path(Path::new(path), Some("Ubuntu-26.04")).unwrap(),
+                "/home/User/Context"
+            );
+        }
+        for path in [
+            r"\\wsl.localhost\Other\home\user",
+            r"\\wsl.localhost\Ubuntu-26.04\home\user",
+            r"\\wsl.localhost",
+        ] {
+            assert!(native_path(Path::new(path), Some("Ubuntu")).is_err());
+        }
     }
 }

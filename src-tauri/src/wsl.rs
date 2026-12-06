@@ -108,6 +108,14 @@ impl Launch {
     }
 }
 
+/// Whether two names are one distribution. Windows finds a distribution whatever the case its
+/// name is written in, and other programs write it in their own: the Claude app records a folder
+/// of `Ubuntu-26.04` under `\\wsl.localhost\ubuntu-26.04`. The name Connections saved stays
+/// the one used, since chats' native sessions are bound under it.
+pub fn same_distribution(one: &str, other: &str) -> bool {
+    one.eq_ignore_ascii_case(other)
+}
+
 #[cfg(any(windows, test))]
 pub fn distribution_id(host: uuid::Uuid, name: &str) -> String {
     uuid::Uuid::new_v5(&host, format!("wsl:{}", name.to_lowercase()).as_bytes()).to_string()
@@ -124,8 +132,9 @@ pub async fn resolve(
         }
         let installed = list(&["--list", "--quiet"]).await?.unwrap_or_default();
         let candidates: Vec<_> = installed
-            .into_iter()
-            .filter(|d| distribution == d)
+            .iter()
+            .filter(|listed| same_distribution(listed, distribution))
+            .map(|_| distribution.to_string())
             .collect();
         let profile = crate::profiles::current();
         for distro in candidates {
@@ -387,6 +396,18 @@ fn parse_installations(text: &str) -> Result<Vec<crate::providers::CliInstallati
 mod tests {
     use super::*;
     #[test]
+    fn a_distribution_is_the_same_in_any_case() {
+        assert!(same_distribution("Ubuntu-26.04", "ubuntu-26.04"));
+        assert!(same_distribution("Ubuntu", "Ubuntu"));
+        assert!(!same_distribution("Ubuntu", "Ubuntu-26.04"));
+        // One identity too, however Windows lists it.
+        let host = uuid::Uuid::new_v4();
+        assert_eq!(
+            distribution_id(host, "Ubuntu-26.04"),
+            distribution_id(host, "ubuntu-26.04")
+        );
+    }
+    #[test]
     fn embedded_shell_scripts_reach_linux_with_lf_endings() {
         assert_eq!(embedded_script("a\r\nb\r\n"), "a\nb\n");
         let names = [
@@ -436,6 +457,34 @@ mod tests {
         assert!(values[2].path.is_none());
         assert!(parse_installations("agent-studio-cli\tcodex\t/bin/codex\n").is_err());
         assert!(parse_installations("unavailable distribution").is_err());
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Opt-in integration test against an installed WSL distribution; no provider prompts"]
+    async fn a_real_distribution_runs_its_cli_under_a_name_saved_in_another_case() {
+        let listed = list(&["--list", "--quiet"])
+            .await
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("Install a WSL distribution first");
+        let saved = if listed == listed.to_lowercase() {
+            listed.to_uppercase()
+        } else {
+            listed.to_lowercase()
+        };
+        let exe = resolve("claude", &saved)
+            .await
+            .expect("Install Claude Code in the distribution first");
+        assert_eq!(exe.wsl.as_ref().unwrap().distribution, saved);
+        let output = exe.command().arg("--version").output().await.unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Claude Code"));
     }
     /// npm links Claude Code 2.1.113 and later to its package's `bin/claude.exe`, the Linux
     /// binary its postinstall puts over a stub, so following the link reached a name the

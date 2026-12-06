@@ -750,25 +750,41 @@ fn desktop_session(v: &Value, organization: &str) -> Option<(String, DesktopSess
     ))
 }
 
+/// The Claude desktop app's data folders on Windows. Earlier versions kept them in the roaming
+/// AppData, or in their package's own copy of it when installed from the Microsoft Store; current
+/// ones keep one for each installation in `Claude-Data`, last here because the last folder's
+/// record of a session is the one read. Only the lists of sessions in them are ever read: they
+/// also hold the app's settings and sign-in.
+#[cfg(any(windows, test))]
+fn windows_roots(roaming: Option<PathBuf>, local: Option<PathBuf>) -> Vec<PathBuf> {
+    let inside = |folder: &str| {
+        local
+            .as_ref()
+            .and_then(|local| std::fs::read_dir(local.join(folder)).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+    };
+    roaming
+        .map(|roaming| roaming.join("Claude"))
+        .into_iter()
+        .chain(
+            inside("Packages")
+                .filter(|p| p.file_name().to_string_lossy().starts_with("Claude_"))
+                .map(|package| package.path().join("LocalCache/Roaming/Claude")),
+        )
+        .chain(inside("Claude-Data").map(|installation| installation.path()))
+        .collect()
+}
+
 /// Where the Claude desktop app keeps its per-account lists of Code sessions; their
 /// transcripts are in the default CLI profile.
 fn desktop_roots() -> Vec<PathBuf> {
     let mut roots = vec![];
     #[cfg(windows)]
     {
-        if let Some(roaming) = std::env::var_os("APPDATA") {
-            roots.push(PathBuf::from(roaming).join("Claude"));
-        }
-        // A Microsoft Store installation keeps it in its package's own copy of AppData.
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            if let Ok(packages) = std::fs::read_dir(PathBuf::from(local).join("Packages")) {
-                for package in packages.flatten() {
-                    if package.file_name().to_string_lossy().starts_with("Claude_") {
-                        roots.push(package.path().join("LocalCache/Roaming/Claude"));
-                    }
-                }
-            }
-        }
+        let folder = |variable: &str| std::env::var_os(variable).map(PathBuf::from);
+        roots.extend(windows_roots(folder("APPDATA"), folder("LOCALAPPDATA")));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
@@ -1173,5 +1189,44 @@ mod tests {
         assert!(index["5f79341e-88e9-413d-a7b5-8d11fd36d861"]
             .distribution
             .is_none());
+    }
+
+    #[test]
+    fn the_desktop_index_is_found_where_each_version_of_the_app_keeps_it() {
+        let data = tempfile::tempdir().unwrap();
+        let (roaming, local) = (data.path().join("Roaming"), data.path().join("Local"));
+        let organization = "9a7f1fc2-0000-4000-8000-000000000001";
+        let write = |root: PathBuf, session: &str, title: &str| {
+            let folder = root.join("claude-code-sessions/account").join(organization);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join(format!("local_{session}.json")),
+                json!({"cliSessionId":session,"title":title}).to_string(),
+            )
+            .unwrap();
+        };
+        let installed = "00af4507-cf22-428b-aa77-11fe8c35ba28";
+        let store = "5f79341e-88e9-413d-a7b5-8d11fd36d861";
+        let current = "bf56c7fe-d51e-430c-be0f-108e8684875b";
+        let moved = "2a9bf331-d087-4fd2-9b1f-c72507ebf93e";
+        let package = local.join("Packages/Claude_abc/LocalCache/Roaming/Claude");
+        write(roaming.join("Claude"), installed, "Installed");
+        write(package.clone(), store, "Store");
+        write(package, moved, "Before the app moved its data");
+        let data_folder = local.join("Claude-Data");
+        write(data_folder.join("claude_abc"), current, "Current");
+        write(data_folder.join("claude_abc"), moved, "Renamed since");
+        // A note the app leaves beside its folders, and another app's package.
+        std::fs::write(data_folder.join("README.txt"), "This folder holds…").unwrap();
+        write(
+            local.join("Packages/Other_abc/LocalCache/Roaming/Claude"),
+            "7c3f7f3a-3a55-4d0e-8d1c-5f1d1c0a9b11",
+            "Another app's",
+        );
+        let index = desktop_index_in(&windows_roots(Some(roaming), Some(local)));
+        let mut titles: Vec<_> = index.values().filter_map(|s| s.title.as_deref()).collect();
+        titles.sort_unstable();
+        assert_eq!(titles, ["Current", "Installed", "Renamed since", "Store"]);
+        assert!(desktop_index_in(&windows_roots(None, None)).is_empty());
     }
 }

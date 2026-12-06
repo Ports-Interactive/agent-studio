@@ -246,7 +246,8 @@ struct Entry {
     /// A Claude transcript, found by this listing inside its source.
     path: Option<PathBuf>,
     cwd: String,
-    account: Option<String>,
+    /// The accounts that report the organization it was made in, from the Claude app's index.
+    accounts: Vec<String>,
     /// The WSL distribution a Windows app recorded for the chat's Linux folder.
     recorded: Option<String>,
 }
@@ -424,7 +425,10 @@ fn sources_in(
 fn default_exists(provider: &str, distribution: Option<&str>) -> bool {
     if let Some(distribution) = distribution {
         // The Claude desktop app keeps the chats it ran in WSL in the distribution's own directory.
-        return provider == "claude" && claude::desktop_distributions().contains(distribution);
+        return provider == "claude"
+            && claude::desktop_distributions()
+                .iter()
+                .any(|ran| crate::wsl::same_distribution(ran, distribution));
     }
     let variable = if provider == "codex" {
         "CODEX_HOME"
@@ -693,7 +697,11 @@ impl<'a> Places<'a> {
         // A Windows app ran this chat in a Linux folder, through WSL: the distribution it
         // recorded, or else the one that has the folder.
         let distributions = self.distributions();
-        if let Some(named) = recorded.filter(|named| distributions.iter().any(|d| d == named)) {
+        if let Some(named) = recorded.and_then(|named| {
+            distributions
+                .iter()
+                .find(|d| crate::wsl::same_distribution(d, named))
+        }) {
             let missing = !self.exists(share_path(named, cwd));
             return self.in_wsl(named, cwd, missing);
         }
@@ -709,7 +717,9 @@ impl<'a> Places<'a> {
         let wsl = list(self.fleet, "environments").find(|e| {
             e["platform"] == "wsl"
                 && e["discoveredOn"] == self.local
-                && e["distribution"] == distribution
+                && e["distribution"]
+                    .as_str()
+                    .is_some_and(|name| crate::wsl::same_distribution(name, distribution))
         })?;
         Some(Placement {
             location: json!({"computerId":wsl["computerId"],"environmentId":wsl["id"],"path":linux}),
@@ -719,29 +729,41 @@ impl<'a> Places<'a> {
     }
 }
 
-/// The account that made a chat, or whose profile holds it, by name, when that account has no
+/// The accounts a chat can be of, first the likeliest: those that report the organization it was
+/// made in (`accounts`), since one login can have a name of its own on each computer, then the
+/// account whose profile holds it (`own`).
+fn chat_accounts<'a>(
+    fleet: &'a Value,
+    own: Option<&str>,
+    accounts: &'a [String],
+) -> impl Iterator<Item = &'a str> {
+    let holder = own.and_then(|own| {
+        list(fleet, "connections")
+            .find(|c| c["id"] == own)
+            .and_then(|c| c["accountId"].as_str())
+    });
+    accounts.iter().map(String::as_str).chain(holder)
+}
+
+/// The account that made a chat, or whose profile holds it, by name, when none it can be of has a
 /// connection of this agent on the environment that continues the chat.
 fn absent_account(
     fleet: &Value,
     provider: &str,
     execution: &str,
     own: Option<&str>,
-    account: Option<&str>,
+    accounts: &[String],
 ) -> Option<String> {
-    let own_account = own.and_then(|own| {
-        list(fleet, "connections")
-            .find(|c| c["id"] == own)
-            .and_then(|c| c["accountId"].as_str())
-    });
-    let wanted = account.or(own_account)?;
+    let wanted: Vec<&str> = chat_accounts(fleet, own, accounts).collect();
+    let first = *wanted.first()?;
     let connected = list(fleet, "connections").any(|c| {
         c["environmentId"] == execution
-            && c["accountId"] == wanted
+            && wanted.iter().any(|wanted| c["accountId"] == *wanted)
             && connection_provider(fleet, c) == Some(provider)
     });
     (!connected).then(|| {
         list(fleet, "accounts")
-            .find(|a| a["id"] == wanted)
+            .find(|a| a["id"] == first)
             .and_then(|a| a["name"].as_str())
             .unwrap_or("the account that made it")
             .to_string()
@@ -755,7 +777,7 @@ fn choose_connection(
     provider: &str,
     execution: &str,
     own: Option<&str>,
-    account: Option<&str>,
+    accounts: &[String],
 ) -> Option<String> {
     let candidates: Vec<&Value> = list(fleet, "connections")
         .filter(|c| {
@@ -768,12 +790,7 @@ fn choose_connection(
             return id(found);
         }
     }
-    let own_account = own.and_then(|own| {
-        list(fleet, "connections")
-            .find(|c| c["id"] == own)
-            .and_then(|c| c["accountId"].as_str())
-    });
-    for wanted in [account, own_account].into_iter().flatten() {
+    for wanted in chat_accounts(fleet, own, accounts) {
         if let Some(found) = candidates.iter().find(|c| c["accountId"] == wanted) {
             return id(found);
         }
@@ -846,14 +863,15 @@ fn short_title(text: &str) -> String {
     }
 }
 
-/// Organizations of this computer's Claude accounts, by fleet account id, from each one's own
-/// CLI status. The Claude desktop app files its Code sessions under the account's organization.
+/// The fleet accounts of each organization this computer's Claude accounts report, from each
+/// one's own CLI status, in the order Connections holds them. The Claude desktop app files its
+/// Code sessions under the account's organization.
 async fn organizations(
     app: &tauri::AppHandle,
     catalog: &Catalog,
     fleet: &Value,
     local: &str,
-) -> HashMap<String, String> {
+) -> HashMap<String, Vec<String>> {
     let environments: Vec<String> = managed_environments(fleet, local)
         .iter()
         .filter_map(|e| e["id"].as_str().map(String::from))
@@ -868,41 +886,37 @@ async fn organizations(
         .filter_map(|c| Some((c["id"].as_str()?.into(), c["accountId"].as_str()?.into())))
         .collect();
     let _checking = catalog.checking.lock().await;
-    let mut found = HashMap::new();
     let mut checks = vec![];
-    for (connection, account) in connections {
-        let cached = catalog
-            .organizations
-            .lock()
-            .ok()
-            .and_then(|known| known.get(&connection).cloned())
-            .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(600));
-        if let Some((_, organization)) = cached {
-            if let Some(organization) = organization {
-                found.insert(organization, account);
-            }
+    for (connection, _) in &connections {
+        let recent = catalog.organizations.lock().is_ok_and(|known| {
+            known
+                .get(connection)
+                .is_some_and(|(at, _)| at.elapsed() < std::time::Duration::from_secs(600))
+        });
+        if recent {
             continue;
         }
-        let app = app.clone();
+        let (app, id) = (app.clone(), connection.clone());
         checks.push((
             connection.clone(),
-            account,
             tauri::async_runtime::spawn(async move {
-                let profile = crate::profiles::resolve(&app, "claude", Some(&connection)).ok()?;
+                let profile = crate::profiles::resolve(&app, "claude", Some(&id)).ok()?;
                 crate::profiles::scope(profile, crate::providers::claude_organization()).await
             }),
         ));
     }
-    for (connection, account, check) in checks {
+    for (connection, check) in checks {
         let organization = check.await.ok().flatten();
         if let Ok(mut known) = catalog.organizations.lock() {
-            known.insert(
-                connection,
-                (std::time::Instant::now(), organization.clone()),
-            );
+            known.insert(connection, (std::time::Instant::now(), organization));
         }
-        if let Some(organization) = organization {
-            found.insert(organization, account);
+    }
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    if let Ok(known) = catalog.organizations.lock() {
+        for (connection, account) in connections {
+            if let Some((_, Some(organization))) = known.get(&connection) {
+                found.entry(organization.clone()).or_default().push(account);
+            }
         }
     }
     found
@@ -997,7 +1011,9 @@ pub async fn chats(
                     origin: claude_origin(&summary, index.is_some(), &path),
                     archived: index.is_some_and(|d| d.archived),
                     bytes: Some(bytes),
-                    account: index.and_then(|d| accounts.get(&d.organization).cloned()),
+                    accounts: index
+                        .and_then(|d| accounts.get(&d.organization).cloned())
+                        .unwrap_or_default(),
                     recorded: index.and_then(|d| d.distribution.clone()),
                     path: Some(path),
                 }
@@ -1035,7 +1051,7 @@ pub async fn chats(
                 origin: codex_origin(&thread),
                 archived: thread.archived,
                 bytes: None,
-                account: None,
+                accounts: vec![],
                 path: None,
                 session: thread.id,
             })
@@ -1071,7 +1087,7 @@ pub async fn chats(
                 &source.provider,
                 &p.execution,
                 source.connection_id.as_deref(),
-                listed.account.as_deref(),
+                &listed.accounts,
             )
         });
         let unavailable = match &placement {
@@ -1094,7 +1110,7 @@ pub async fn chats(
                 &source.provider,
                 &p.execution,
                 source.connection_id.as_deref(),
-                listed.account.as_deref(),
+                &listed.accounts,
             )
             .map(|account| {
                 format!(
@@ -1111,7 +1127,7 @@ pub async fn chats(
                 session: listed.session.clone(),
                 path: listed.path.clone(),
                 cwd: listed.cwd.clone(),
-                account: listed.account.clone(),
+                accounts: listed.accounts.clone(),
                 recorded: listed.recorded.clone(),
             },
         ));
@@ -1161,7 +1177,7 @@ struct Listed {
     origin: &'static str,
     archived: bool,
     bytes: Option<u64>,
-    account: Option<String>,
+    accounts: Vec<String>,
     recorded: Option<String>,
     path: Option<PathBuf>,
 }
@@ -1304,7 +1320,7 @@ pub async fn import(
     {
         return Err("Import each chat into a new conversation".into());
     }
-    let (source, session, path, listed_cwd, account, recorded) = {
+    let (source, session, path, listed_cwd, accounts, recorded) = {
         let entries = catalog.entries.lock().map_err(|_| OUT_OF_DATE)?;
         let entry = entries.get(key).ok_or(OUT_OF_DATE)?;
         (
@@ -1312,7 +1328,7 @@ pub async fn import(
             entry.session.clone(),
             entry.path.clone(),
             entry.cwd.clone(),
-            entry.account.clone(),
+            entry.accounts.clone(),
             entry.recorded.clone(),
         )
     };
@@ -1404,7 +1420,7 @@ pub async fn import(
             &source.provider,
             &placement.execution,
             source.connection_id.as_deref(),
-            account.as_deref(),
+            &accounts,
         ),
         (_, None) => return Err("This chat has no folder this computer can open".into()),
     };
@@ -1653,14 +1669,32 @@ mod tests {
             .unwrap();
         assert_eq!(share.location, linux.location);
         assert_eq!(share.execution, WSL);
+        // Windows reads a distribution's name in any case, and the Claude app records it in
+        // lowercase: the chat opens in the distribution as Connections names it.
+        let lowercase = |path: &Path| path.to_string_lossy() == "\\\\wsl.localhost\\ubuntu\\srv";
+        let mut shares = Places::new(&fleet, LOCAL);
+        shares.folder = &lowercase;
+        let recorded = shares
+            .place(LOCAL, "\\\\wsl.localhost\\ubuntu\\srv", None)
+            .unwrap();
+        assert_eq!(
+            recorded.location,
+            json!({"computerId": COMPUTER, "environmentId": WSL, "path": "/srv"})
+        );
+        assert_eq!(
+            (recorded.execution.as_str(), recorded.missing),
+            (WSL, false)
+        );
         // In the distribution the app recorded, even when another has a folder of that name.
         let api = places.place(LOCAL, "/srv/api", Some("Debian")).unwrap();
         assert_eq!(api.location["environmentId"], DEBIAN);
         assert_eq!(api.execution, DEBIAN);
         assert!(!api.missing);
-        let moved = places.place(LOCAL, "/home/me/app", Some("Debian")).unwrap();
-        assert_eq!(moved.execution, DEBIAN);
-        assert!(moved.missing);
+        for name in ["Debian", "debian"] {
+            let moved = places.place(LOCAL, "/home/me/app", Some(name)).unwrap();
+            assert_eq!(moved.execution, DEBIAN);
+            assert!(moved.missing);
+        }
         // A distribution this computer no longer manages leaves the one that has the folder.
         assert_eq!(
             places
@@ -1695,13 +1729,23 @@ mod tests {
         assert!(places.place(WSL, "C:\\Projects", None).is_none());
         assert!(places.place(LOCAL, "relative/path", None).is_none());
         // The account that made a chat, by name, when it is not connected where the chat runs.
+        let of = |accounts: &[&str]| accounts.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            absent_account(&fleet, "claude", WSL, None, Some("a1")).as_deref(),
+            absent_account(&fleet, "claude", WSL, None, &of(&["a1"])).as_deref(),
             Some("Work")
         );
         assert_eq!(
-            absent_account(&fleet, "claude", WSL, None, Some("a2")),
+            absent_account(&fleet, "claude", WSL, None, &of(&["a2"])),
             None
+        );
+        // One login with a name of its own on each computer: the one connected there made it.
+        assert_eq!(
+            absent_account(&fleet, "claude", WSL, None, &of(&["a1", "a2"])),
+            None
+        );
+        assert_eq!(
+            choose_connection(&fleet, "claude", WSL, None, &of(&["a1", "a2"])).as_deref(),
+            Some("10000000-0000-4000-8000-000000000003")
         );
         assert_eq!(
             absent_account(
@@ -1709,7 +1753,7 @@ mod tests {
                 "claude",
                 WSL,
                 Some("10000000-0000-4000-8000-000000000001"),
-                None
+                &[]
             )
             .as_deref(),
             Some("Work")
@@ -1720,11 +1764,11 @@ mod tests {
                 "claude",
                 WSL,
                 Some("10000000-0000-4000-8000-000000000002"),
-                None
+                &[]
             ),
             None
         );
-        assert_eq!(absent_account(&fleet, "claude", WSL, None, None), None);
+        assert_eq!(absent_account(&fleet, "claude", WSL, None, &[]), None);
         // A separate profile continues with itself; the default directory with the account
         // that made the chat, or else the CLI login.
         assert_eq!(
@@ -1733,24 +1777,24 @@ mod tests {
                 "claude",
                 LOCAL,
                 Some("10000000-0000-4000-8000-000000000002"),
-                None
+                &[]
             )
             .as_deref(),
             Some("10000000-0000-4000-8000-000000000002")
         );
         assert_eq!(
-            choose_connection(&fleet, "claude", LOCAL, None, Some("a2")).as_deref(),
+            choose_connection(&fleet, "claude", LOCAL, None, &of(&["a2"])).as_deref(),
             Some("10000000-0000-4000-8000-000000000002")
         );
         assert_eq!(
-            choose_connection(&fleet, "claude", LOCAL, None, None).as_deref(),
+            choose_connection(&fleet, "claude", LOCAL, None, &[]).as_deref(),
             Some("10000000-0000-4000-8000-000000000001")
         );
         assert_eq!(
-            choose_connection(&fleet, "claude", WSL, None, Some("a1")).as_deref(),
+            choose_connection(&fleet, "claude", WSL, None, &of(&["a1"])).as_deref(),
             Some("10000000-0000-4000-8000-000000000003")
         );
-        assert_eq!(choose_connection(&fleet, "codex", LOCAL, None, None), None);
+        assert_eq!(choose_connection(&fleet, "codex", LOCAL, None, &[]), None);
         assert_eq!(computer_name(&fleet, WSL), "Ubuntu");
         assert_eq!(computer_name(&fleet, LOCAL), "Desktop");
     }

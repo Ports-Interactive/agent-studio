@@ -636,6 +636,34 @@ describe('real HTTP relay', () => {
       args: job.args,
     });
   });
+  it('keeps the messages devices queue and says which computers send them', async () => {
+    const f = await fixture();
+    const peers = await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, features: ['signIn'], queues: true, connections: [], running: [] },
+      f.target,
+    );
+    expect(
+      peers.body.find((p: { environmentId: string }) => p.environmentId === f.target).queues,
+    ).toBe(true);
+    const chat = conversation('Waiting for its reply');
+    const queuedMessages = [
+      {
+        id: crypto.randomUUID(),
+        conversationId: chat.id,
+        text: 'Then this',
+        from: f.source,
+        at: '2026-12-06T10:00:00.000Z',
+      },
+    ];
+    const workspace = { ...emptyShared(), conversations: [chat], queuedMessages };
+    expect((await f.call('PUT', 'state', { revision: 0, workspace })).status).toBe(200);
+    expect((await f.call('GET', 'state')).body.workspace.queuedMessages).toEqual(queuedMessages);
+    // One message listed twice is refused.
+    const twice = { ...workspace, queuedMessages: [...queuedMessages, ...queuedMessages] };
+    expect((await f.call('PUT', 'state', { revision: 1, workspace: twice })).status).toBe(400);
+  });
   it('routes sign-ins opened on another device with only an account and a code, read once', async () => {
     const f = await fixture();
     const peers = await f.call(

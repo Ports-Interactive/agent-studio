@@ -380,7 +380,7 @@ Verification: `src/lib/chat-days.test.ts` and `tests/chat-days.spec.ts`, whose l
 
 ## Unsent drafts
 
-Text typed in the composer but not sent stays with its conversation. Switching chats, opening Connections or Settings, forking, following a notification, reloading, and closing Agent Studio keep it, and reopening the chat restores it, including a chat that moved to History at startup. Sending, steering, or queuing the text removes the draft (queued messages stay session-only), as does clearing the composer. Deleting a conversation deletes its draft, including a deletion synced from another device.
+Text typed in the composer but not sent stays with its conversation. Switching chats, opening Connections or Settings, forking, following a notification, reloading, and closing Agent Studio keep it, and reopening the chat restores it, including a chat that moved to History at startup. Sending, steering, or queuing the text removes the draft (a queued message is the workspace's, below), as does clearing the composer. Deleting a conversation deletes its draft, including a deletion synced from another device.
 
 ### Scratch chats
 
@@ -394,7 +394,7 @@ Verification: `src/lib/drafts.test.ts`, `src/lib/browser-workspace.test.ts`, `te
 
 ## Message queue
 
-While a reply is running, the composer keeps accepting input. Enter or the queue button holds the message for that conversation and lists it above the composer, in order, with a control that returns it to the draft. Any number of messages can wait. When the reply completes, the first queued message is sent automatically with its images and any selected skill; each later one follows its own completed reply. Each goes with the conversation's settings when it is sent, so an account, model or reasoning chosen while the reply ran applies to it. If the reply is stopped or fails, or the composer cannot send when the reply ends, the queued messages return to the draft, oldest first and ahead of any text already typed, with all their images. Queued messages live only in the open session: they are never saved, exported, or relayed, and they do not steer the running turn. See docs/NATIVE-SESSIONS.md for the persistent process behind this.
+While a reply is running, the composer keeps accepting input. Enter or the queue button queues the message for that conversation and lists it above the composer, in order, with a control that returns it to the draft. Any number of messages can wait. The workspace keeps them (requested 2026-12-06, after a message queued from the phone showed nowhere else), so the phone, the Viewer in a browser and every desktop list the same queue, and a reload keeps it. When the reply completes, the computer that runs the chat sends the first queued message with its images and any selected skill, whichever device queued it, even while that device sleeps; each later one follows its own completed reply. Each goes with the conversation's settings when it is sent, so an account, model or reasoning chosen while the reply ran applies to it. If the reply is stopped or fails, the queued messages stay listed as **Not sent**, and each one returns to the draft of the device that queued it once the chat is open there, oldest first and ahead of any text already typed, with all their images. Queued messages are left out of exports and do not steer the running turn. See docs/NATIVE-SESSIONS.md for the persistent process behind this and how devices of earlier releases take part.
 
 ## Steers
 

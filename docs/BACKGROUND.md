@@ -55,16 +55,17 @@ such as Waiting for 2 chats and 1 workflow. Click it again to turn it off.
 
 - **What it waits for:** everything this computer would still do by itself. Replies running here:
   the window's own, those another device or a workflow started here, and those still waiting for
-  background work or for an answer to a question. Messages queued behind a running reply, on any
-  computer, since this window sends them. Chats a usage limit stopped that go on here by
-  themselves once it resets, while their account can answer and only when the reset is at most
+  background work or for an answer to a question. Messages queued behind a running reply that this
+  computer sends once it ends: those any device queued in a chat that runs here, and its own in a
+  chat on a computer whose app predates shared queues. Chats a usage limit stopped that go on here
+  by themselves once it resets, while their account can answer and only when the reset is at most
   five hours away (requested 2026-12-05: "if the reset time is higher than 5 hours it should turn
   the PC [off], and if it's equal or less it should wait"; `resetWait`), so a session limit keeps
-  the computer on while a weekly one lets it turn off, its chat staying in Active and going on
-  once the app starts again after the reset. Workflow runs this computer drives. A reply running
-  on another computer holds nothing unless messages wait for it here, and neither do servers and
-  monitors a reply left running, screens' jobs, messages kept after a stopped or failed reply,
-  chats a usage limit stopped that you moved to History or snoozed, which wait for you
+  the computer on while a weekly one lets it turn off, its chat staying in Active and going on once
+  the app starts again after the reset. Workflow runs this computer drives. A reply running on
+  another computer holds nothing unless this computer sends a message queued behind it, and neither
+  do servers and monitors a reply left running, screens' jobs, messages kept after a stopped or
+  failed reply, chats a usage limit stopped that you moved to History or snoozed, which wait for you
   ([USAGE.md](USAGE.md#going-on-once-the-limit-resets)), or paused workflow runs.
 - **Staying awake:** while the watch is on, the computer does not sleep, though the display may
   turn off. Windows' power plans put a computer without input to sleep after a while, however

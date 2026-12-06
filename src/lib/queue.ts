@@ -1,14 +1,21 @@
-import type { ChatSettings, Conversation, Message, SkillReference } from './domain';
+import type { ChatSettings, Conversation, Message, QueuedMessage, SkillReference } from './domain';
 import type { Mention } from './mentions';
-import type { DraftImage } from './images';
+import { draftImage, type DraftImage, type StoredImage } from './images.ts';
+
+export type { QueuedMessage } from './domain';
 
 /**
- * Messages written while a reply is still running. Each conversation keeps its own
- * session-only queue: nothing here is saved, exported, or relayed. After a completed
- * reply the next queued message is sent; a stopped or failed reply returns them to the
- * composer instead.
+ * Messages written while a reply is still running (requested 2026-12-06, after one queued from a
+ * phone showed nowhere else and waited for the phone to wake). The workspace keeps them in its
+ * optional synced `queuedMessages`, one list for every chat, so every device shows a chat's queue
+ * and the computer that runs the chat sends its next message once the reply ends, whichever
+ * device wrote it. When that reply stops or fails, the messages waiting for it are held: they no
+ * longer go by themselves, and the device that queued each one takes it back into its composer
+ * once the chat is open there.
  */
-export type QueuedMessage = {
+
+/** A message on its way back to a composer, its images' bytes in memory, as a rewind returns it. */
+export type ComposerMessage = {
   id: string;
   text: string;
   images: DraftImage[];
@@ -17,36 +24,203 @@ export type QueuedMessage = {
   mentionConnectionId?: string;
 };
 
+/** The order every device stores and sends queued messages in: when they were queued, then id. */
+const before = (a: QueuedMessage, b: QueuedMessage) =>
+  a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const stored = (messages: QueuedMessage[]) => messages.sort(before);
+
+/** Each chat's queued messages, oldest first, so a chat looks its own up at once. */
+export function queuesByChat(messages: readonly QueuedMessage[] = []) {
+  const queues: Record<string, QueuedMessage[]> = {};
+  for (const message of [...messages].sort(before))
+    (queues[message.conversationId] ??= []).push(message);
+  return queues;
+}
+
+/**
+ * Adds a message to its chat's queue. Its time follows the chat's last queued message, so two
+ * written within one millisecond keep the order they were written in.
+ */
 export function enqueueMessage(
-  queue: QueuedMessage[],
-  message: Omit<QueuedMessage, 'id'> & { id?: string },
+  queue: readonly QueuedMessage[] | undefined,
+  message: {
+    conversationId: string;
+    text: string;
+    images: StoredImage[];
+    skills?: SkillReference[];
+    mentions?: Mention[];
+    mentionConnectionId?: string;
+    from: string;
+  },
+  now = new Date(),
 ): { queue: QueuedMessage[]; error?: string } {
+  const list = [...(queue ?? [])];
   const text = message.text.trim();
-  if (!text && !message.images.length) return { queue, error: 'Enter a message first.' };
+  if (!text && !message.images.length) return { queue: list, error: 'Enter a message first.' };
+  const last = list
+    .filter((m) => m.conversationId === message.conversationId)
+    .reduce((latest, m) => Math.max(latest, Date.parse(m.at)), -Infinity);
+  const at = new Date(Math.max(now.getTime(), last + 1)).toISOString();
+  const mentions = message.mentions?.length ? message.mentions.map((m) => ({ ...m })) : undefined;
+  // References alone: the bytes stay in the image stores.
+  const images = message.images.map(({ id, name, mediaType, hash, bytes }) => ({
+    id,
+    name,
+    mediaType,
+    hash,
+    bytes,
+  }));
+  list.push({
+    id: crypto.randomUUID(),
+    conversationId: message.conversationId,
+    text,
+    ...(images.length ? { images } : {}),
+    ...(message.skills?.length ? { skills: message.skills.map((skill) => ({ ...skill })) } : {}),
+    ...(mentions ? { mentions } : {}),
+    ...(mentions && message.mentionConnectionId
+      ? { mentionConnectionId: message.mentionConnectionId }
+      : {}),
+    from: message.from,
+    at,
+  });
+  return { queue: stored(list) };
+}
+
+/** The list without these messages, as they are sent or taken back. */
+export const withoutQueued = (
+  queue: readonly QueuedMessage[] | undefined,
+  ids: Iterable<string>,
+): QueuedMessage[] => {
+  const gone = new Set(ids);
+  return stored((queue ?? []).filter((m) => !gone.has(m.id)));
+};
+
+/** The list without a chat's messages, as when the chat is deleted. */
+export const withoutChat = (
+  queue: readonly QueuedMessage[] | undefined,
+  conversationId: string,
+): QueuedMessage[] => stored((queue ?? []).filter((m) => m.conversationId !== conversationId));
+
+/** The list with these messages held: they wait for someone to take them back. */
+export const holdQueued = (
+  queue: readonly QueuedMessage[] | undefined,
+  ids: Iterable<string>,
+): QueuedMessage[] => {
+  const held = new Set(ids);
+  return stored(
+    (queue ?? []).map((m) => (held.has(m.id) && !m.held ? { ...m, held: true as const } : m)),
+  );
+};
+
+/** Whether a queued message's mentions may go with the chat's account. */
+export const mentionsFit = (message: QueuedMessage, connectionId?: string) =>
+  !message.mentions?.length || message.mentionConnectionId === connectionId;
+
+/**
+ * What a chat's queue does now, from its oldest message still waiting: `send` it, as the reply it
+ * waited for completed; `hold` every waiting message, as that reply stopped or failed; or `wait`,
+ * while a reply runs (`running`) or nothing waits. A message whose mentions were chosen for
+ * another account is held by itself, and the next one goes.
+ */
+export function queueStep(
+  conversation: Conversation,
+  waiting: readonly QueuedMessage[],
+  running: boolean,
+): { kind: 'send'; message: QueuedMessage } | { kind: 'hold'; ids: string[] } | { kind: 'wait' } {
+  const open = waiting.filter((m) => !m.held);
+  if (!open.length || running) return { kind: 'wait' };
+  const last = conversation.messages.at(-1);
+  if (last?.role !== 'assistant' || last.status !== 'complete')
+    return { kind: 'hold', ids: open.map((m) => m.id) };
+  const misfit = open.filter((m) => !mentionsFit(m, conversation.settings.connectionId));
+  if (misfit.length) return { kind: 'hold', ids: misfit.map((m) => m.id) };
+  return { kind: 'send', message: open[0] };
+}
+
+const sameMessage = (a: QueuedMessage | undefined, b: QueuedMessage | undefined) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.id === b.id &&
+    a.conversationId === b.conversationId &&
+    a.at === b.at &&
+    !!a.held === !!b.held);
+/** Whether two lists hold the same queued messages, whatever their order. */
+export function sameQueued(a: readonly QueuedMessage[] = [], b: readonly QueuedMessage[] = []) {
+  if (a.length !== b.length) return false;
+  const other = new Map(b.map((m) => [m.id, m]));
+  return a.every((message) => sameMessage(message, other.get(message.id)));
+}
+
+/**
+ * Keeps each side's changes since the shared base: messages either side queued, and those either
+ * side sent or took back, which stay gone whatever the other did to them meanwhile. A message
+ * either side held stays held. A side without the list predates queued messages (an older relay
+ * or app drops them), so its absence removes nothing.
+ */
+export function mergeQueued(
+  base: readonly QueuedMessage[] | undefined,
+  local: QueuedMessage[] | undefined,
+  remote: QueuedMessage[] | undefined,
+): QueuedMessage[] | undefined {
+  if (!remote) return local;
+  if (!local) return remote;
+  const original = new Map((base ?? []).map((m) => [m.id, m]));
+  const ours = new Map(local.map((m) => [m.id, m]));
+  const theirs = new Map(remote.map((m) => [m.id, m]));
+  const merged: QueuedMessage[] = [];
+  for (const id of new Set([...ours.keys(), ...theirs.keys()])) {
+    const left = ours.get(id);
+    const right = theirs.get(id);
+    // Gone from a side that had it: sent there, or taken back.
+    if ((!left || !right) && original.has(id)) continue;
+    const message = left ?? right!;
+    merged.push(left?.held || right?.held ? { ...message, held: true } : message);
+  }
+  return stored(merged);
+}
+
+/**
+ * A queued message on its way back to a composer: its images read back into memory by `read`,
+ * those that cannot be read left out and counted, and its mentions with the account they were
+ * chosen for.
+ */
+export async function composerMessage(
+  message: QueuedMessage,
+  read: (hash: string) => Promise<Blob>,
+): Promise<{ message: ComposerMessage; unread: number }> {
+  const attempts = await Promise.all(
+    (message.images ?? []).map((image) => draftImage(image, read).catch(() => undefined)),
+  );
+  const images = attempts.filter((image): image is DraftImage => !!image);
   return {
-    queue: [
-      ...queue,
-      {
-        id: message.id ?? crypto.randomUUID(),
-        text,
-        images: [...message.images],
-        ...(message.skills?.length ? { skills: [...message.skills] } : {}),
-        ...(message.mentions?.length ? { mentions: message.mentions.map((m) => ({ ...m })) } : {}),
-        ...(message.mentions?.length ? { mentionConnectionId: message.mentionConnectionId } : {}),
-      },
-    ],
+    message: {
+      id: message.id,
+      text: message.text,
+      images,
+      ...(message.skills?.length ? { skills: message.skills.map((skill) => ({ ...skill })) } : {}),
+      ...(message.mentions?.length
+        ? {
+            mentions: message.mentions.map((mention) => ({ ...mention })),
+            ...(message.mentionConnectionId
+              ? { mentionConnectionId: message.mentionConnectionId }
+              : {}),
+          }
+        : {}),
+    },
+    unread: attempts.length - images.length,
   };
 }
 
-/** Return queued messages to the composer, oldest first and ahead of the current draft. */
+/** Return messages to the composer, oldest first and ahead of the current draft. */
 export function restoreToDraft(
-  queue: QueuedMessage[],
+  messages: readonly Pick<ComposerMessage, 'text' | 'images'>[],
   draft: string,
   images: DraftImage[],
 ): { draft: string; images: DraftImage[] } {
-  const texts = queue.map((message) => message.text.trim()).filter(Boolean);
+  const texts = messages.map((message) => message.text.trim()).filter(Boolean);
   const merged = [...texts, draft.trim()].filter(Boolean).join('\n\n');
-  return { draft: merged, images: [...queue.flatMap((message) => message.images), ...images] };
+  return { draft: merged, images: [...messages.flatMap((message) => message.images), ...images] };
 }
 
 /**
@@ -96,10 +270,13 @@ export function sameProcess(previous: ChatSettings, next: ChatSettings): boolean
   );
 }
 
-export function queuedPreview(message: QueuedMessage, limit = 120): string {
+export function queuedPreview(
+  message: Pick<QueuedMessage, 'text' | 'images'>,
+  limit = 120,
+): string {
   const text = message.text.replace(/\s+/g, ' ').trim();
   const label = text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
-  const count = message.images.length;
+  const count = message.images?.length ?? 0;
   const images = count ? ` (${count} image${count === 1 ? '' : 's'})` : '';
   return `${label || 'Image message'}${images}`;
 }

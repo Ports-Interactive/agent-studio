@@ -31,6 +31,7 @@ import { mergeSnoozes, sameSnoozes } from './snoozes.ts';
 import { mergePins, samePins } from './pins.ts';
 import { mergeSidebarOrder, sameSidebarOrder } from './sidebar-order.ts';
 import { mergeComparisons, sameComparisons } from './comparisons.ts';
+import { mergeQueued, sameQueued } from './queue.ts';
 import { jsonEqual } from './json-equal.ts';
 
 export type SharedWorkspace = Pick<
@@ -47,6 +48,7 @@ export type SharedWorkspace = Pick<
   | 'pins'
   | 'sidebarOrder'
   | 'comparisons'
+  | 'queuedMessages'
 >;
 export const sharedSchema = workspaceSchema.pick({
   fleet: true,
@@ -61,6 +63,7 @@ export const sharedSchema = workspaceSchema.pick({
   pins: true,
   sidebarOrder: true,
   comparisons: true,
+  queuedMessages: true,
 });
 /** One conversation as replicated, so a sync can validate and compare it by itself. */
 export const sharedChatSchema = sharedSchema.shape.conversations.element;
@@ -129,8 +132,9 @@ const same = <T extends { id: string }>(x?: T[], y?: T[]) => equal(byId(x), byId
 /**
  * Whether two shared workspaces hold the same data. Lists compare by item id: this device
  * adds new chats at the front, while a merge keeps its base order and appends them. App sessions,
- * folder icons, account colors, snoozes, pins and the sidebar's order compare only when `a`, the
- * relay's copy, holds them: an older relay drops them, and this device keeps its own.
+ * folder icons, account colors, snoozes, pins, the sidebar's order, comparisons and queued
+ * messages compare only when `a`, the relay's copy, holds them: an older relay drops them, and
+ * this device keeps its own.
  */
 export function sameShared(a: SharedWorkspace, b: SharedWorkspace): boolean {
   return (
@@ -148,7 +152,8 @@ export function sameShared(a: SharedWorkspace, b: SharedWorkspace): boolean {
     (!a.snoozes || sameSnoozes(a.snoozes, b.snoozes)) &&
     (!a.pins || samePins(a.pins, b.pins)) &&
     (!a.sidebarOrder || sameSidebarOrder(a.sidebarOrder, b.sidebarOrder)) &&
-    (!a.comparisons || sameComparisons(a.comparisons, b.comparisons))
+    (!a.comparisons || sameComparisons(a.comparisons, b.comparisons)) &&
+    (!a.queuedMessages || sameQueued(a.queuedMessages, b.queuedMessages))
   );
 }
 /**
@@ -173,7 +178,8 @@ export function sameMeta(a: SharedMeta, b: SharedMeta): boolean {
     sameSnoozes(a.snoozes, b.snoozes) &&
     samePins(a.pins, b.pins) &&
     sameSidebarOrder(a.sidebarOrder, b.sidebarOrder) &&
-    sameComparisons(a.comparisons, b.comparisons)
+    sameComparisons(a.comparisons, b.comparisons) &&
+    sameQueued(a.queuedMessages, b.queuedMessages)
   );
 }
 
@@ -742,6 +748,7 @@ export function mergeShared(
       mergeSidebarOrder(base.sidebarOrder, local.sidebarOrder, remote.sidebarOrder),
     ),
     ...comparisonsField(mergeComparisons(base.comparisons, local.comparisons, remote.comparisons)),
+    ...queuedField(mergeQueued(base.queuedMessages, local.queuedMessages, remote.queuedMessages)),
   };
 }
 // An absent value follows the default text, so it stays absent rather than undefined.
@@ -760,6 +767,8 @@ const sidebarOrderField = (value: SharedWorkspace['sidebarOrder']) =>
   value === undefined ? {} : { sidebarOrder: value };
 const comparisonsField = (value: SharedWorkspace['comparisons']) =>
   value === undefined ? {} : { comparisons: value };
+const queuedField = (value: SharedWorkspace['queuedMessages']) =>
+  value === undefined ? {} : { queuedMessages: value };
 export type Presence = {
   accountUpdates?: import('./live-usage').AccountUpdate[];
   /**
@@ -767,6 +776,11 @@ export type Presence = {
    * in from elsewhere) and `server` (a server no one sits at). Older apps and relays report none.
    */
   features?: string[];
+  /**
+   * The computer's app sends the messages every device queues for the chats it runs
+   * (src/lib/queue.ts). Older apps and relays leave it out: each device then sends its own.
+   */
+  queues?: true;
   environmentId: string;
   seenAt: number;
   online: boolean;

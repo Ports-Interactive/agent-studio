@@ -336,6 +336,9 @@ fn referenced(workspace: &Path) -> Option<HashSet<String>> {
     #[derive(Deserialize)]
     struct Saved {
         conversations: Vec<Conversation>,
+        // Messages queued behind a reply, until the computer that runs it sends them.
+        #[serde(default, rename = "queuedMessages")]
+        queued: Vec<Message>,
     }
     let bytes = std::fs::read(workspace).ok()?;
     let saved: Saved = serde_json::from_slice(&bytes).ok()?;
@@ -348,6 +351,7 @@ fn referenced(workspace: &Path) -> Option<HashSet<String>> {
                     .into_iter()
                     .chain(c.rewind.into_iter().flat_map(|r| r.removed))
             })
+            .chain(saved.queued)
             .flat_map(|m| m.images)
             .filter_map(|image| image.hash)
             .collect(),
@@ -492,14 +496,21 @@ mod tests {
         let mut other = PNG.to_vec();
         other.push(0);
         let dropped = store(&root, &other).unwrap();
+        // A message queued behind a reply keeps its images until it is sent.
+        let mut later = PNG.to_vec();
+        later.extend([0, 0]);
+        let queued = store(&root, &later).unwrap();
         std::fs::write(
             dir.path().join("workspace.json"),
-            json!({"conversations": [{"messages": [{"images": [{"hash": kept.hash}]}]}]})
-                .to_string(),
+            json!({
+                "conversations": [{"messages": [{"images": [{"hash": kept.hash}]}]}],
+                "queuedMessages": [{"images": [{"hash": queued.hash}]}]
+            })
+            .to_string(),
         )
         .unwrap();
         let old = std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60);
-        for name in [&kept.hash, &dropped.hash] {
+        for name in [&kept.hash, &dropped.hash, &queued.hash] {
             std::fs::File::options()
                 .write(true)
                 .open(root.join(name))
@@ -509,6 +520,7 @@ mod tests {
         }
         prune(&root);
         assert!(root.join(&kept.hash).is_file());
+        assert!(root.join(&queued.hash).is_file());
         assert!(!root.join(&dropped.hash).exists());
         // Without a readable workspace nothing is removed.
         let fresh = store(&root, &other).unwrap();

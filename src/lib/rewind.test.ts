@@ -9,7 +9,7 @@ import {
 } from './domain';
 import type { DraftContent } from './drafts';
 import type { DraftImage } from './images';
-import type { QueuedMessage } from './queue';
+import type { ComposerMessage } from './queue';
 import {
   returnedDraft,
   rewindConversation,
@@ -235,7 +235,7 @@ describe('rewinding saved conversations', () => {
   });
   it('returns the message ahead of the draft, with mentions only for the account that answered it', () => {
     const connectionId = crypto.randomUUID();
-    const message: QueuedMessage = {
+    const message: ComposerMessage = {
       id: crypto.randomUUID(),
       text: 'Second question',
       images: [image('returned.png'), image('second.png')],

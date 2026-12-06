@@ -6,7 +6,7 @@ import { compactionsSchema, type Compaction } from './compaction.ts';
 import { accountUsageSchema, type AccountUsage } from './spend.ts';
 import { emptyFleet, fleetSchema, type Fleet } from './fleet.ts';
 import { toolActivitySchema, type ToolActivity } from './activity.ts';
-import { imageSchema, type ChatImage } from './images.ts';
+import { imageSchema, storedImageSchema, type ChatImage } from './images.ts';
 import { planSchema, type Plan } from './plans.ts';
 import { proposedPlansSchema, proposedPlanHistory, type ProposedPlan } from './proposed-plans.ts';
 import { visualizationsSchema, type Visualization } from './visualizations.ts';
@@ -347,6 +347,36 @@ export const conversationSchema = z.object({
     .optional(),
 });
 export type Conversation = z.infer<typeof conversationSchema>;
+/**
+ * A message sent while its chat's reply runs, which goes once that reply ends (src/lib/queue.ts).
+ * The workspace keeps it, so every device shows it and the computer that runs the chat sends it,
+ * whichever device wrote it and whether or not that device is awake (requested 2026-12-06).
+ */
+export const queuedMessageSchema = z.object({
+  id: z.string().uuid(),
+  conversationId: z.string().uuid(),
+  text: z.string(),
+  // Kept in the image store when it was queued, so the computer sending it can read them.
+  images: z.array(storedImageSchema).optional(),
+  skills: z.array(skillReferenceSchema).optional(),
+  mentions: z.array(mentionSchema).optional(),
+  // The account its mentions were chosen for.
+  mentionConnectionId: z.string().uuid().optional(),
+  // The device that queued it, whose composer takes it back once it no longer goes by itself.
+  from: z.string().uuid(),
+  // When it was queued: a chat's messages go in this order.
+  at: z.iso.datetime(),
+  // It no longer goes by itself: the reply it waited for stopped or failed, or its mentions were
+  // chosen for another account than the chat's.
+  held: z.literal(true).optional(),
+});
+export const queuedMessagesSchema = z
+  .array(queuedMessageSchema)
+  .refine(
+    (messages) => new Set(messages.map((m) => m.id)).size === messages.length,
+    'Each queued message is listed once.',
+  );
+export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 export const workspaceSchema = z.object({
   version: z.literal(3),
   fleet: fleetSchema,
@@ -370,6 +400,8 @@ export const workspaceSchema = z.object({
   sidebarOrder: sidebarOrderSchema.optional(),
   // Tasks sent as several runs side by side, each a chat of its own (docs/COMPARISONS.md).
   comparisons: comparisonsSchema.optional(),
+  // Messages waiting for their chat's running reply, which the computer running it sends.
+  queuedMessages: queuedMessagesSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type ProviderStatus = {

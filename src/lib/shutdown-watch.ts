@@ -50,8 +50,9 @@ export function continuesSoon(plan: AutoContinue | undefined, now: number): bool
 
 /**
  * The chats this computer still has work for: the replies it runs, for this window or another
- * device, the messages queued behind a running reply, which this window sends when it ends, and
- * the chats a usage limit stopped that it goes on with once the limit resets, within five hours.
+ * device, the messages queued behind a running reply that this computer sends when it ends,
+ * whichever device queued them, and the chats a usage limit stopped that it goes on with once the
+ * limit resets, within five hours.
  * Messages held after a stopped or failed reply wait for the reader, and hold nothing.
  */
 export function unfinishedChats(
@@ -59,7 +60,7 @@ export function unfinishedChats(
   work: {
     /** Chats with a reply running on this computer, or starting there. */
     running: Iterable<string>;
-    /** The messages waiting for each chat's running reply. */
+    /** The messages waiting for each chat's running reply that this computer sends. */
     queued: Readonly<Record<string, readonly unknown[] | undefined>>;
     /** Whether a reply of the chat runs, here or on another computer. */
     replying: (conversation: Conversation) => boolean;

@@ -2786,6 +2786,11 @@ pre {
   font-weight: 600;
   line-height: 18px;
 }
+/* Its reply stopped or failed: it waits to be taken back. */
+.queued-badge.held {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
 .queued-text {
   flex: 1;
   min-width: 0;

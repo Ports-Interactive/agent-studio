@@ -1,7 +1,7 @@
 import { messageText, type Conversation } from './domain';
 import type { DraftContent } from './drafts';
 import { draftImage, type DraftImage } from './images';
-import { restoreToDraft, type QueuedMessage } from './queue';
+import { restoreToDraft, type ComposerMessage } from './queue';
 
 function idle(conversation: Conversation) {
   if (conversation.messages.some((m) => m.status === 'running'))
@@ -45,7 +45,7 @@ export async function rewoundMessage(
   conversation: Conversation,
   messageId: string,
   read: (hash: string) => Promise<Blob>,
-): Promise<{ message: QueuedMessage; unread: number }> {
+): Promise<{ message: ComposerMessage; unread: number }> {
   const index = conversation.messages.findIndex((m) => m.id === messageId && m.role === 'user');
   if (index < 0) throw new Error('This message is no longer in the conversation.');
   const sent = conversation.messages[index];
@@ -76,7 +76,7 @@ export async function rewoundMessage(
  */
 export function returnedDraft(
   draft: DraftContent,
-  message: QueuedMessage,
+  message: ComposerMessage,
   composer: { connectionId?: string; mentionScope: string },
 ): { draft: DraftContent } {
   const merged = restoreToDraft([message], draft.text, draft.images);

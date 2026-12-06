@@ -2437,9 +2437,10 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
         for (let attempt = 0; attempt < 4; attempt++) {
           remoteShared ??= sharedSchema.parse(remote.workspace);
           const merged = mergeShared(baseline, start, remoteShared, options);
-          // An older relay or app drops app sessions, folder icons, account colors, snoozes, pins
-          // and the sidebar's order. This device keeps its own and sends them with its next other
-          // change, instead of writing them back after every write there.
+          // An older relay or app drops app sessions, folder icons, account colors, snoozes, pins,
+          // the sidebar's order, comparisons and queued messages. This device keeps its own and
+          // sends them with its next other change, instead of writing them back after every write
+          // there.
           const unsent = {
             ...merged,
             ...(!remote.workspace.appSessions && merged.appSessions
@@ -2458,6 +2459,9 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
               : {}),
             ...(!remote.workspace.comparisons && merged.comparisons
               ? { comparisons: undefined }
+              : {}),
+            ...(!remote.workspace.queuedMessages && merged.queuedMessages
+              ? { queuedMessages: undefined }
               : {}),
           };
           const mergedJson = JSON.stringify(unsent);
@@ -2572,7 +2576,11 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
     const presence = await relayApi<Presence[]>('POST', 'v1/heartbeat', {
       environmentId: runtime.installation.id,
       ...(desktop()
-        ? { features: runtime.installation.server ? ['signIn', 'server'] : ['signIn'] }
+        ? {
+            features: runtime.installation.server ? ['signIn', 'server'] : ['signIn'],
+            // It sends the messages every device queues for the chats it runs.
+            queues: true,
+          }
         : {}),
       connections,
       running: desktop() ? [...runtime.localRuns(), ...workerRuns.keys(), ...jobsToResume] : [],
@@ -3410,6 +3418,16 @@ export async function storeChatImages(images: DraftImage[]): Promise<StoredImage
     void chatImages.get(image.hash, async () => image.blob);
   }
   return images.map(storedImage);
+}
+/**
+ * Puts the images of a message queued on this desktop on the relay, for the computer that runs
+ * its chat to send it with them (src/lib/queue.ts). A browser's are there once kept, and a relay
+ * without an image store takes no queued messages either. Throws when the relay still lacks one.
+ */
+export async function publishQueuedImages(images: StoredImage[]): Promise<void> {
+  if (!images.length || !desktop() || !relayConnected || !relayStoresImages) return;
+  const lacking = await publishImages(images.map((image) => image.hash));
+  if (lacking.size) throw new Error('The relay did not take the images.');
 }
 /** Where a window reads a stored image directly: the desktop's image protocol. */
 export function chatImageUrl(hash: string): string | undefined {

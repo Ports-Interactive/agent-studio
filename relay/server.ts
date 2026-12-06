@@ -251,6 +251,8 @@ const jobInput = z
 const presenceInput = z.object({
   accountUpdates: z.array(accountUpdateSchema).optional(),
   features: z.array(z.enum(['signIn', 'server'])).optional(),
+  // The computer sends the messages devices queue for its chats (src/lib/queue.ts).
+  queues: z.literal(true).optional(),
   environmentId: uuid,
   connections: z.array(
     z.object({
@@ -541,7 +543,13 @@ export function createRelay({
       if (now() - imagesPrunedAt >= 60 * 60 * 1000) {
         imagesPrunedAt = now();
         const runs = [...jobs.values()].flatMap((job) => runMessages(job) ?? []);
-        images.prune(referencedImages(state.workspace.conversations, [runs]));
+        // Messages queued behind a reply name images too, until the computer running it sends them.
+        images.prune(
+          referencedImages(state.workspace.conversations, [
+            runs,
+            state.workspace.queuedMessages ?? [],
+          ]),
+        );
       }
     };
     async function body(req: IncomingMessage, authorized: () => boolean, allowEmpty = false) {
@@ -890,7 +898,8 @@ export function createRelay({
             (value.connections.length ||
               value.running.length ||
               value.accountUpdates?.length ||
-              value.features?.length)
+              value.features?.length ||
+              value.queues)
           ) {
             send(403, { error: 'Browser devices cannot execute agent jobs.' });
             return;

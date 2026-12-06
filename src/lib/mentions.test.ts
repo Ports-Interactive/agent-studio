@@ -59,11 +59,14 @@ describe('composer mentions', () => {
     expect(mentionRequestSchema.safeParse({ provider: 'claude', kind: 'app' }).success).toBe(false);
   });
   it('preserves references through queue, save and portable history without catalog data', () => {
+    const connection = crypto.randomUUID();
     const queued = enqueueMessage([], {
+      conversationId: crypto.randomUUID(),
       text: file.token,
       images: [],
       mentions: [file],
-      mentionConnectionId: 'connection',
+      mentionConnectionId: connection,
+      from: crypto.randomUUID(),
     });
     expect(queued.queue[0].mentions).toEqual([file]);
     const workspace = initialWorkspace();

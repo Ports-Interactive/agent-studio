@@ -193,6 +193,7 @@
     disconnectRelay,
     pollRelay,
     pollRelayNow,
+    publishQueuedImages,
     relaySyncNotice,
     resolveRelaySettings,
     listFolders,
@@ -459,10 +460,16 @@
     type StoredImage,
   } from '$lib/images';
   import {
+    composerMessage,
     enqueueMessage,
+    holdQueued,
+    mentionsFit,
     queuedPreview,
-    restoreToDraft,
+    queueStep,
+    queuesByChat,
     takeOverTarget,
+    withoutChat,
+    withoutQueued,
     type QueuedMessage,
   } from '$lib/queue';
   import {
@@ -845,8 +852,11 @@
   // Replies this window started, by conversation. Each conversation runs one reply at a time;
   // different conversations run side by side.
   let runs = $state<Record<string, string>>({});
-  // Messages waiting for the running reply, per conversation. Session-only: never saved or relayed.
-  let queued = $state<Record<string, QueuedMessage[]>>({});
+  // Messages waiting for each chat's running reply, oldest first, from the workspace's shared list
+  // (src/lib/queue.ts): every device shows them, and the computer running the chat sends them.
+  const queued = $derived(queuesByChat(workspace.queuedMessages));
+  // Queued messages on their way back to a composer, so each goes back once.
+  let takingBack = $state<Record<string, true>>({});
   // The queued message going out now to a Claude reply that only waits for background work, by
   // conversation, and the idle stretch in which each such reply refused one, by run.
   let takingOver = $state<Record<string, string>>({});
@@ -2414,6 +2424,8 @@
       selectedStatus.auth === 'ready',
   );
   const activeQueue = $derived(activeId ? (queued[activeId] ?? []) : []);
+  // The open chat's queued messages that still go by themselves, which a rewind or Undo waits for.
+  const activeWaiting = $derived(activeQueue.filter((m) => !m.held));
   const canCompact = $derived(canSend && !active?.rewind && !!active?.messages.some(m => m.role === 'assistant') &&
     ['claude', 'codex'].includes(selectedSettings.provider) &&
     active?.messages.findLast(m => m.role === 'assistant')?.settings?.connectionId === selectedSettings.connectionId);
@@ -3135,7 +3147,7 @@
           reply.settings?.connectionId ?? conversation.settings.connectionId,
           true,
         ).catch(() => {});
-      delete queued[conversation.id];
+      dropQueue(conversation.id);
       await releaseConversation(conversation.id, conversation.settings.connectionId, true).catch(
         () => {},
       );
@@ -3185,7 +3197,7 @@
     const conversation = workspace.conversations.find((c) => c.id === id);
     if (!conversation) return void releaseAfterReply.delete(id);
     const close = closed || releaseAfterReply.get(id) === true;
-    if (conversationRunning(conversation) || queued[id]?.length)
+    if (conversationRunning(conversation) || queued[id]?.some((m) => !m.held))
       return void releaseAfterReply.set(id, close);
     releaseAfterReply.delete(id);
     const connectionId = conversation.settings.connectionId;
@@ -3844,7 +3856,7 @@
               unpublished,
             ) => {
               workspaceSession++;
-              queued = {};
+              takingBack = {};
               resetDrafts();
               forking = false;
               const previousView = view;
@@ -4422,8 +4434,8 @@
   /**
    * Shut down when chats finish (src/lib/shutdown-watch.ts): the work this computer has left. Its
    * replies, those this window is starting here and those it runs for other devices, the messages
-   * queued behind a running reply, the chats it goes on with after a usage limit, and the workflow
-   * runs it drives.
+   * queued behind a running reply that it sends, the chats it goes on with after a usage limit, and
+   * the workflow runs it drives.
    */
   function shutdownWork(running: readonly string[]): Waiting {
     const starting = Object.entries(runs).flatMap(([id, runId]) => {
@@ -4435,7 +4447,7 @@
     });
     const chats = unfinishedChats(workspace.conversations, {
       running: [...running, ...starting, ...chatsRunningForOthers()],
-      queued,
+      queued: queuedHere(),
       replying: conversationRunning,
       // A chat whose account cannot answer, such as one signed out, never goes on by itself.
       continuesHere: (c) => drivesContinue(c) && readyToSend(c),
@@ -4466,7 +4478,7 @@
       historyError = 'There are no messages to rewind.';
       return;
     }
-    if (activeRunning || historyBusy || activeQueue.length) {
+    if (activeRunning || historyBusy || activeWaiting.length) {
       historyError = 'Wait for the response and queued messages to finish before rewinding.';
       return;
     }
@@ -4487,7 +4499,7 @@
     };
   }
   function openUndoFiles(runId?: string) {
-    if (!active || activeRunning || historyBusy || activeQueue.length) {
+    if (!active || activeRunning || historyBusy || activeWaiting.length) {
       historyError = 'Open an idle conversation before Undo.';
       return;
     }
@@ -4598,7 +4610,7 @@
     };
   }
   async function changeHistory(messageId?: string) {
-    if (!active || activeRunning || historyBusy || activeQueue.length)
+    if (!active || activeRunning || historyBusy || activeWaiting.length)
       throw new Error('Wait for the response to finish before rewinding.');
     const id = active.id,
       session = workspaceSession;
@@ -5964,7 +5976,7 @@
       if (runId)
         await cancelRun(runId, reply?.settings?.connectionId ?? chat.settings.connectionId, true);
       if (session !== workspaceSession) return;
-      delete queued[chat.id];
+      dropQueue(chat.id);
       await releaseConversation(chat.id, chat.settings.connectionId, true).catch(() => {});
       await cancelTitle(chat.id).catch(() => {});
       if (session !== workspaceSession) return;
@@ -6645,7 +6657,7 @@
       if (runId)
         await cancelRun(runId, reply?.settings?.connectionId ?? target.settings.connectionId, true);
       if (session !== workspaceSession) return;
-      delete queued[target.id];
+      dropQueue(target.id);
       await releaseConversation(target.id, target.settings.connectionId, true).catch(() => {});
       if (session !== workspaceSession) return;
       await cancelTitle(target.id).catch(() => {});
@@ -6963,85 +6975,191 @@
     composerInput?.focus();
     void attachImages(files);
   }
-  function returnQueuedToDraft(id: string, only?: string) {
-    const items = queued[id] ?? [];
-    const returning = only ? items.filter((m) => m.id === only) : items;
-    if (!returning.length) return;
-    const remaining = only ? items.filter((m) => m.id !== only) : [];
-    if (remaining.length) queued[id] = remaining;
-    else delete queued[id];
-    if (activeId !== id) return;
-    const restored = restoreToDraft(returning, prompt, attachedImages);
-    prompt = restored.draft;
-    for (const item of returning) restoreDraftMentions(item);
-    attachedImages = restored.images;
-    attachmentError = '';
+  // The computer that runs a chat's next reply, which sends the messages queued for it.
+  function chatHost(conversation: Conversation) {
+    const { settings, location } = conversation;
+    const connection = workspace.fleet.connections.find((c) => c.id === settings.connectionId);
+    const environment = connection?.environmentId ?? location?.environmentId;
+    return environment ? executionHost(workspace.fleet, environment) : undefined;
+  }
+  /**
+   * Whether this window sends a queued message once its chat's reply ends (src/lib/queue.ts): the
+   * computer that runs the chat sends every device's, whether or not that device is awake, and a
+   * device sends its own while that computer's app, or the relay, predates shared queues.
+   */
+  function sendsQueued(conversation: Conversation, item: QueuedMessage) {
+    const host = chatHost(conversation);
+    if (desktop() && host === installation?.id) return true;
+    if (!installation || item.from !== installation.id) return false;
+    if (!host) return desktop();
+    const peer = presence.find((p) => p.environmentId === host);
+    return !!peer && !peer.queues;
+  }
+  // The messages this window sends once their chat's reply ends, by chat, for the shutdown watch.
+  function queuedHere() {
+    const here: Record<string, QueuedMessage[]> = {};
+    for (const [id, items] of Object.entries(queued)) {
+      const conversation = workspace.conversations.find((c) => c.id === id);
+      const mine = conversation
+        ? items.filter((item) => !item.held && sendsQueued(conversation, item))
+        : [];
+      if (mine.length) here[id] = mine;
+    }
+    return here;
+  }
+  /** Changes the shared list of queued messages and publishes it at once. */
+  function changeQueue(change: (list: QueuedMessage[]) => QueuedMessage[]) {
+    workspace.queuedMessages = change($state.snapshot(workspace.queuedMessages) ?? []);
+    void persistSettings()
+      .catch(() => {})
+      .then(() => {
+        if (paired) void syncNow(true);
+      });
+  }
+  /** A deleted chat's queued messages go with it. */
+  function dropQueue(id: string) {
+    if (!queued[id]?.length) return;
+    workspace.queuedMessages = withoutChat($state.snapshot(workspace.queuedMessages), id);
+    marks.meta();
+  }
+  /**
+   * Queues the composer's message behind the open chat's running reply. Its images go to the image
+   * stores first, the relay's too when another computer runs the chat, and the draft stays as it
+   * was when they cannot.
+   */
+  async function queueMessage(
+    id: string,
+    message: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & { images: DraftImage[] },
+  ) {
+    const conversation = workspace.conversations.find((c) => c.id === id);
+    if (!conversation || !installation) return;
+    if (!message.text && !message.images.length) {
+      attachmentError = 'Enter a message first.';
+      return;
+    }
+    const session = workspaceSession;
+    const from = installation.id;
+    let images: StoredImage[] = [];
+    if (message.images.length) {
+      imagesSending = true;
+      try {
+        images = await storeChatImages(message.images);
+        if (chatHost(conversation) !== from) await publishQueuedImages(images);
+      } catch (error) {
+        if (session === workspaceSession)
+          attachmentError = `The images could not be kept: ${(error as Error)?.message ?? error}`;
+        return;
+      } finally {
+        if (session === workspaceSession) imagesSending = false;
+      }
+      if (session !== workspaceSession || activeId !== id) return;
+      // A draft edited while its images were kept is queued when it is sent again.
+      if (prompt.trim() !== message.text || attachedImages !== message.images) return;
+    }
+    const connectionId = selectedSettings.connectionId;
+    changeQueue(
+      (list) =>
+        enqueueMessage(list, {
+          conversationId: id,
+          text: message.text,
+          images,
+          skills: message.skills,
+          mentions: message.mentions,
+          mentionConnectionId: connectionId,
+          from,
+        }).queue,
+    );
+    prompt = '';
+    clearImages();
     void tick().then(() => composerInput?.focus());
   }
-  function restoreDraftMentions(item: QueuedMessage) {
-    if (item.mentionConnectionId !== selectedSettings.connectionId)
-      staleMentionTokens = [...staleMentionTokens, ...(item.mentions ?? []).map((m) => m.token)];
-    else draftMentions = [...draftMentions, ...(item.mentions ?? []).map((m) => ({ ...m }))];
+  /**
+   * Takes queued messages back into their chat's composer, ahead of its draft: the one whose X was
+   * pressed, or those held after a stopped or failed reply on the device that queued them. Each
+   * is held first, so no computer sends it meanwhile, and leaves the queue once its images are read
+   * back from the image stores; one sent before its hold arrived stays sent.
+   */
+  async function takeBackQueued(id: string, items: QueuedMessage[]) {
+    const taking = items
+      .filter((item) => !takingBack[item.id])
+      .map((item) => $state.snapshot(item) as QueuedMessage);
+    if (!taking.length) return;
+    for (const item of taking) takingBack[item.id] = true;
+    const ids = taking.map((item) => item.id);
+    if (taking.some((item) => !item.held)) changeQueue((list) => holdQueued(list, ids));
+    const session = workspaceSession;
+    const composer = {
+      connectionId: workspace.conversations.find((c) => c.id === id)?.settings.connectionId,
+      mentionScope: activeId === id ? mentionSelection : draftOf(id).mentionScope,
+    };
+    const returned = await Promise.all(taking.map((item) => composerMessage(item, readChatImage)));
+    if (session !== workspaceSession) return;
+    for (const item of ids) delete takingBack[item];
+    const still = new Set((workspace.queuedMessages ?? []).map((m) => m.id));
+    const back = returned.filter(({ message }) => still.has(message.id));
+    if (!back.length) return;
+    changeQueue((list) => withoutQueued(list, back.map(({ message }) => message.id)));
+    // Each goes ahead of what is there, so the oldest goes last and comes first.
+    let draft = draftOf(id);
+    for (const { message } of [...back].reverse())
+      draft = returnedDraft(draft, message, composer).draft;
+    setDraftOf(id, draft);
+    if (activeId !== id) return;
+    const unread = back.reduce((sum, { unread }) => sum + unread, 0);
+    attachmentError = unread
+      ? `${unread} image${unread === 1 ? '' : 's'} of the queued ${back.length === 1 ? 'message' : 'messages'} could not be read.`
+      : '';
+    void tick().then(() => composerInput?.focus());
   }
-  // Send the next queued message once the running reply completes. A stopped or failed
-  // reply returns queued messages to the composer instead of sending into a broken state.
+  // Messages queued behind a reply, from any device, go once it completes, sent by the computer
+  // that runs the chat (`sendsQueued`); a reply that stopped or failed holds them instead, and so
+  // do mentions chosen for another account, for the device that queued them to take back.
+  $effect(() => {
+    const steps: { conversation: Conversation; step: ReturnType<typeof queueStep> }[] = [];
+    for (const [id, items] of Object.entries(queued)) {
+      if (takingOver[id] || stopping[id]) continue;
+      const conversation = workspace.conversations.find((c) => c.id === id);
+      if (!conversation) continue;
+      const mine = items.filter((item) => !takingBack[item.id] && sendsQueued(conversation, item));
+      const step = queueStep(conversation, mine, conversationRunning(conversation));
+      if (step.kind === 'hold' || (step.kind === 'send' && canSendQueued(conversation)))
+        steps.push({ conversation, step });
+    }
+    if (steps.length)
+      untrack(() => {
+        for (const { conversation, step } of steps)
+          if (step.kind === 'hold') changeQueue((list) => holdQueued(list, step.ids));
+          else if (step.kind === 'send') sendQueued(conversation, step.message);
+      });
+  });
+  // Messages this device queued that no longer go by themselves come back to the composer of their
+  // chat while it is open here.
   $effect(() => {
     const id = activeId;
-    const items = id ? queued[id] : undefined;
-    const busy = activeRunning || activeStopping || activeSteering || (!!id && !!takingOver[id]);
-    if (!id || !items?.length || busy) return;
-    const last = active?.messages.at(-1);
-    const ready = last?.role === 'assistant' && last.status === 'complete';
-    const failed =
-      !last || last.role !== 'assistant' || ['cancelled', 'error'].includes(last.status);
-    const sendable = canSend;
-    untrack(() => {
-      if (ready && sendable) {
-        const [next, ...rest] = items;
-        if (rest.length) queued[id] = rest;
-        else delete queued[id];
-        void send(false, next);
-      } else if (failed) returnQueuedToDraft(id);
-    });
+    const here = installation?.id;
+    const held =
+      id && here
+        ? (queued[id] ?? []).filter((m) => m.held && m.from === here && !takingBack[m.id])
+        : [];
+    if (id && held.length) untrack(() => void takeBackQueued(id, held));
   });
-  // Conversations that are not open send their next queued message once their reply completes.
-  // Anything else keeps the queue until the conversation is opened: a stopped or failed reply
-  // returns it to the draft there, and the composer explains changed mentions.
+  // A Claude reply that only waits for background work takes its chat's next queued message at
+  // once, open or not, from the computer that sends it: it hands its process to the new reply and
+  // ends. A refused message waits.
   $effect(() => {
-    const open = activeId;
-    const ready = Object.keys(queued).filter((id) => {
-      if (id === open || takingOver[id]) return false;
+    for (const [id, items] of Object.entries(queued)) {
       const conversation = workspace.conversations.find((c) => c.id === id);
-      const next = queued[id]?.[0];
-      const last = conversation?.messages.at(-1);
-      return (
-        !!conversation &&
-        !!next &&
-        last?.role === 'assistant' &&
-        last.status === 'complete' &&
-        (!next.mentions?.length ||
-          next.mentionConnectionId === conversation.settings.connectionId) &&
-        canSendQueued(conversation)
-      );
-    });
-    if (ready.length) untrack(() => ready.forEach(sendQueued));
-  });
-  // A Claude reply that only waits for background work takes the next queued message at once,
-  // open or not: it hands its process to the new reply and ends. A refused message waits.
-  $effect(() => {
-    for (const id of Object.keys(queued)) {
-      const conversation = workspace.conversations.find((c) => c.id === id);
-      const next = queued[id]?.[0];
-      if (!conversation || !next || takingOver[id] || stopping[id]) continue;
-      const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
+      if (!conversation || takingOver[id] || stopping[id]) continue;
+      const next = items.find((item) => !item.held && !takingBack[item.id]);
       if (
-        target &&
-        !steeringPending[target.reply.runId!] &&
-        (!next.mentions?.length ||
-          next.mentionConnectionId === conversation.settings.connectionId) &&
-        readyToSend(conversation)
+        !next ||
+        !sendsQueued(conversation, next) ||
+        !mentionsFit(next, conversation.settings.connectionId)
       )
-        untrack(() => void takeOverQueued(conversation, target.reply, next));
+        continue;
+      const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
+      if (target && !steeringPending[target.reply.runId!] && readyToSend(conversation))
+        untrack(() => takeOverQueued(conversation, target.reply, next));
     }
   });
   // The message and reply placeholder of a take-over this computer runs for another device,
@@ -7061,29 +7179,12 @@
     conversation.messages.push(user, reply);
     conversation.updatedAt = reply.createdAt;
   }
-  async function takeOverQueued(conversation: Conversation, reply: Message, next: QueuedMessage) {
+  function takeOverQueued(conversation: Conversation, reply: Message, item: QueuedMessage) {
+    const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
+    if (target?.reply !== reply) return;
+    const next = $state.snapshot(item) as QueuedMessage;
     const id = conversation.id;
     takingOver[id] = next.id;
-    const session = workspaceSession;
-    let images: StoredImage[] = [];
-    try {
-      images = await storeChatImages(next.images);
-    } catch {
-      // It waits for the reply instead, like any queued message.
-      if (session === workspaceSession) {
-        const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
-        if (target?.reply === reply) takeOverRefused[reply.runId!] = target.wait;
-        delete takingOver[id];
-      }
-      return;
-    }
-    if (session !== workspaceSession) return;
-    const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
-    if (queued[id]?.[0]?.id !== next.id || target?.reply !== reply) {
-      if (takingOver[id] === next.id) delete takingOver[id];
-      return;
-    }
-    const { wait } = target;
     const now = new Date().toISOString();
     const { provider, model } = conversation.settings;
     const catalog = modelCache.get(modelScopeKey(conversation.settings))?.catalog ?? fallbackModels;
@@ -7091,7 +7192,12 @@
       now,
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
       remember: activeId === id,
-      takeOver: { reply, wait, user: userMessage({ ...next, images }, now), itemId: next.id },
+      takeOver: {
+        reply,
+        wait: target.wait,
+        user: userMessage({ ...next, images: next.images ?? [] }, now),
+        itemId: next.id,
+      },
     });
   }
   // The composer's checks for a saved conversation, without the composer's own state.
@@ -7122,26 +7228,15 @@
       target.status.auth === 'ready'
     );
   }
-  async function sendQueued(id: string) {
-    const conversation = workspace.conversations.find((c) => c.id === id);
-    const [next, ...rest] = queued[id] ?? [];
-    if (!conversation || !next) return;
-    if (rest.length) queued[id] = rest;
-    else delete queued[id];
-    const session = workspaceSession;
-    let images: StoredImage[] = [];
-    try {
-      images = await storeChatImages(next.images);
-    } catch {
-      // The queue waits for the chat to be opened, as after a stopped reply.
-      if (session === workspaceSession) queued[id] = [next, ...(queued[id] ?? [])];
-      return;
-    }
-    if (session !== workspaceSession) return;
+  // Sends a queued message as its chat's next message, open or not, leaving the composer as it
+  // is: its images are in the image stores since it was queued.
+  function sendQueued(conversation: Conversation, item: QueuedMessage) {
+    const next = $state.snapshot(item) as QueuedMessage;
+    changeQueue((list) => withoutQueued(list, [next.id]));
     const now = new Date().toISOString();
     if (conversation.archived) conversation.archived = false;
     endRewind(conversation);
-    addUserMessage(conversation, { ...next, images }, now);
+    addUserMessage(conversation, { ...next, images: next.images ?? [] }, now);
     const { provider, model } = conversation.settings;
     const catalog = modelCache.get(modelScopeKey(conversation.settings))?.catalog ?? fallbackModels;
     void startReply(conversation, {
@@ -7174,22 +7269,14 @@
       delete steeringPending[runId];
     }
   }
-  async function send(retry = false, queuedMessage?: QueuedMessage, compactRequest?: string) {
+  async function send(retry = false, compactRequest?: string) {
     if (activeSteering || readOnlyChat) return;
     // A new chat in Compare mode sends its task as the runs of a comparison.
-    if (!retry && !queuedMessage && !compactRequest && compareDraft) return void sendComparison();
+    if (!retry && !compactRequest && compareDraft) return void sendComparison();
     if (preparingCommand) return;
-    if (queuedMessage?.mentions?.length && queuedMessage.mentionConnectionId !== selectedSettings.connectionId) {
-      const restored = restoreToDraft([queuedMessage], prompt, attachedImages);
-      prompt = restored.draft;
-      attachedImages = restored.images;
-      restoreDraftMentions(queuedMessage);
-      attachmentError = 'The account changed. Choose the queued mentions again before sending.';
-      return;
-    }
     const session = workspaceSession;
     let command: Awaited<ReturnType<ComposerCommands['submission']>>;
-    if (!retry && !queuedMessage && !compactRequest) {
+    if (!retry && !compactRequest) {
       const draft = prompt,
         selected = activeId;
       preparingCommand = true;
@@ -7206,29 +7293,15 @@
       notice = 'Compaction needs an idle chat without attachments, and a reply since any account switch or rewind.';
       return;
     }
-    const text = compactRequest ?? (queuedMessage ? queuedMessage.text : prompt.trim());
-    const images = compactRequest ? [] : queuedMessage ? queuedMessage.images : attachedImages;
-    const skills = queuedMessage ? queuedMessage.skills : command?.skills;
-    const mentions = queuedMessage ? queuedMessage.mentions : command?.mentions;
-    if (!retry && !queuedMessage && activeId && activeRunning) {
-      // The reply is still running: hold this message and send it once the reply completes.
+    const text = compactRequest ?? prompt.trim();
+    const images = compactRequest ? [] : attachedImages;
+    const skills = command?.skills;
+    const mentions = command?.mentions;
+    if (!retry && activeId && activeRunning) {
+      // The reply is still running: the message waits for it in the chat's queue, which every
+      // device shows and the computer running the chat sends from once the reply completes.
       if (!canQueue) return;
-      const next = enqueueMessage(activeQueue, {
-        text,
-        images: structuredClone($state.snapshot(attachedImages)),
-        skills,
-        mentions,
-        mentionConnectionId: selectedSettings.connectionId,
-      });
-      if (next.error) {
-        attachmentError = next.error;
-        return;
-      }
-      queued[activeId] = next.queue;
-      prompt = '';
-      clearImages();
-      void tick().then(() => composerInput?.focus());
-      return;
+      return void queueMessage(activeId, { text, images, skills, mentions });
     }
     if (!canSend || (!retry && !text && !images.length)) return;
     // The images go to the image store before the message names them: this computer's on the
@@ -7249,7 +7322,7 @@
       if (session !== workspaceSession || activeId !== selected) return;
       // A draft edited while its images were kept goes out when it is sent again, which is
       // quick now that they are.
-      if (!queuedMessage && (prompt.trim() !== text || attachedImages !== images)) return;
+      if (prompt.trim() !== text || attachedImages !== images) return;
     }
     // A chat at its end, including one that fits in its view, glides to the new message and
     // follows the reply; a reading position above the end stays where it is.
@@ -7262,7 +7335,7 @@
     const sentDraft = composerDraftKey;
     // A workflow chat's first message makes its workflow or mission first; a failure keeps it.
     let bound: Awaited<ReturnType<typeof bindWorkflowChat>> | undefined;
-    const flow = !active && !retry && !queuedMessage ? currentScratch?.workflow : undefined;
+    const flow = !active && !retry ? currentScratch?.workflow : undefined;
     if (flow) {
       try {
         bound = await bindWorkflowChat(flow, text);
@@ -7331,7 +7404,7 @@
     }
     if (!retry) {
       addUserMessage(conversation, { text, images: stored, skills, mentions }, now);
-      if (!queuedMessage && !compactRequest) {
+      if (!compactRequest) {
         prompt = '';
         clearImages();
         forgetDraft(sentDraft);
@@ -7578,9 +7651,7 @@
     const join = () => {
       joined = true;
       if (takeOver) {
-        const items = (queued[conversation.id] ?? []).filter((m) => m.id !== takeOver.itemId);
-        if (items.length) queued[conversation.id] = items;
-        else delete queued[conversation.id];
+        changeQueue((list) => withoutQueued(list, [takeOver.itemId]));
         delete takingOver[conversation.id];
         if (conversation.archived) {
           conversation.archived = false;
@@ -8134,14 +8205,20 @@
       const workflowStore = await workflows.exportAll().catch(() => undefined);
       if (desktop()) {
         const { invoke } = await import('@tauri-apps/api/core');
+        // Queued messages wait for replies on this workspace's computers, so they stay out.
         const exported = await invoke<{ path: string; missingImages: number }>('export_workspace', {
-          workspace: { ...detached(workspace), ...(workflowStore ? { workflowStore } : {}) },
+          workspace: {
+            ...detached(workspace),
+            queuedMessages: undefined,
+            ...(workflowStore ? { workflowStore } : {}),
+          },
         });
         notice = `Workspace exported to ${exported.path}.${unexported(exported.missingImages)}`;
       } else {
         // A light Viewer puts back each chat's work from the relay as it writes the file.
         const { blob, missing } = await browserExport({
           ...detached(workspace),
+          queuedMessages: undefined,
           ...(workflowStore ? { workflowStore } : {}),
         } as Workspace);
         const url = URL.createObjectURL(blob);
@@ -9444,7 +9521,7 @@
                     undoEdits={!readOnlyChat && m.runId && m.fileChanges?.edits.length
                       ? () => openUndoFiles(m.runId)
                       : undefined}
-                    historyDisabled={activeRunning || historyBusy || !!activeQueue.length}
+                    historyDisabled={activeRunning || historyBusy || !!activeWaiting.length}
                     fork={!readOnlyChat && m.role === 'assistant' && m.status !== 'running'
                       ? () => active && void forkChat(active.id, m.id)
                       : undefined}
@@ -9624,12 +9701,14 @@
                   aria-label="Queued messages"
                 >
                   {#each activeQueue as item (item.id)}<li class="queued-message" role="listitem">
-                      <span class="queued-badge"
+                      <span class="queued-badge" class:held={item.held}
                         >{activeId && takingOver[activeId] === item.id
                           ? 'Sending now'
-                          : activeRunning
-                            ? 'After this reply'
-                            : 'Queued'}</span
+                          : item.held
+                            ? 'Not sent'
+                            : activeRunning
+                              ? 'After this reply'
+                              : 'Queued'}</span
                       >
                       <span class="queued-text" title={item.text}>{queuedPreview(item)}</span>
                       <button
@@ -9637,8 +9716,9 @@
                         class="queued-remove"
                         aria-label="Return queued message to the composer"
                         title="Return to the composer"
+                        disabled={!!takingBack[item.id]}
                         onclick={() => {
-                          if (activeId) returnQueuedToDraft(activeId, item.id);
+                          if (activeId) void takeBackQueued(activeId, [item]);
                         }}><X size={13} /></button
                       >
                     </li>{/each}
@@ -9858,7 +9938,7 @@
             </form>
             <UsagePanel
               {canCompact}
-              compact={() => void send(false, undefined, '/compact')}
+              compact={() => void send(false, '/compact')}
               changeAutoCompact={(autoCompactTokens) => changeSettings({ ...selectedSettings, autoCompactTokens })}
               compactionSettingsDisabled={activeRunning}
               bind:expanded={usageExpanded}

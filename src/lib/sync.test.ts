@@ -29,6 +29,7 @@ import { assignAccountColors, withAccountColor } from './account-colors';
 import { withSnooze, withoutSnooze } from './snoozes';
 import { withPin, withoutPin } from './pins';
 import { withMove, withoutRanks } from './sidebar-order';
+import { enqueueMessage, holdQueued, withoutQueued, type QueuedMessage } from './queue';
 import { snapshotFor, type UsageSnapshot } from './usage';
 
 const chat = (): Conversation => ({
@@ -299,6 +300,43 @@ describe('workspace replication', () => {
     const saved = restoreWorkspace({ ...initialWorkspace(), sidebarOrder: local.sidebarOrder });
     expect(saved.sidebarOrder).toEqual(local.sidebarOrder);
     expect(sharedWorkspace(saved).sidebarOrder).toEqual(local.sidebarOrder);
+  });
+  it('syncs queued messages and keeps them when the relay predates them', () => {
+    const waiting = chat();
+    const phone = crypto.randomUUID();
+    const queue = (list: QueuedMessage[] | undefined, text: string, from: string) =>
+      enqueueMessage(list, { conversationId: waiting.id, text, images: [], from }).queue;
+    const base = { ...emptyShared(), queuedMessages: queue(undefined, 'first', phone) };
+    // The computer running the chat sent the first message while the phone queued another.
+    const local = {
+      ...base,
+      queuedMessages: withoutQueued(base.queuedMessages, [base.queuedMessages[0].id]),
+    };
+    const remote = { ...base, queuedMessages: queue(base.queuedMessages, 'second', phone) };
+    const merged = mergeShared(base, local, remote);
+    expect(merged.queuedMessages?.map((m) => m.text)).toEqual(['second']);
+    expect(sharedSchema.parse(merged).queuedMessages).toEqual(merged.queuedMessages);
+    // A message held on one device is held on the other.
+    const held = {
+      ...merged,
+      queuedMessages: holdQueued(merged.queuedMessages, [merged.queuedMessages![0].id]),
+    };
+    expect(mergeShared(merged, merged, held).queuedMessages?.[0].held).toBe(true);
+    expect(sameMeta(metaOf(held), metaOf(merged))).toBe(false);
+    // An older relay drops the list; this device keeps its own and sees no difference.
+    const older = emptyShared();
+    expect(mergeShared(base, remote, older).queuedMessages).toEqual(remote.queuedMessages);
+    expect(sameShared(older, remote)).toBe(true);
+    expect(sameShared(remote, older)).toBe(false);
+    expect(
+      sameShared(remote, { ...remote, queuedMessages: [...remote.queuedMessages].reverse() }),
+    ).toBe(true);
+    expect('queuedMessages' in mergeShared(emptyShared(), emptyShared(), older)).toBe(false);
+    const saved = restoreWorkspace({
+      ...initialWorkspace(),
+      queuedMessages: remote.queuedMessages,
+    });
+    expect(sharedWorkspace(saved).queuedMessages).toEqual(remote.queuedMessages);
   });
   it('applies every replicated setting a sync received', () => {
     const kept = chat();

@@ -5,6 +5,7 @@
     AlarmClockOff,
     ArrowDown,
     ArrowUp,
+    FolderMinus,
     GitFork,
     Pin,
     PinOff,
@@ -28,6 +29,8 @@
     pinned = false,
     moveUp,
     moveDown,
+    removeWorktree,
+    removeWorktreeDisabled = false,
   }: {
     x: number;
     y: number;
@@ -50,6 +53,9 @@
     // Moves the item one place within its list: offered on touch screens, where nothing is dragged.
     moveUp?: (event: MouseEvent) => void;
     moveDown?: (event: MouseEvent) => void;
+    // Removes the git worktree the chat works in, while the chat stays.
+    removeWorktree?: () => void;
+    removeWorktreeDisabled?: boolean;
   } = $props();
   let menu: HTMLDivElement;
 
@@ -153,6 +159,15 @@
     >{/if}
   {#if moveDown}<button type="button" role="menuitem" tabindex="-1" onclick={moveDown}
       ><ArrowDown size={15} aria-hidden="true" />Move down</button
+    >{/if}
+  {#if removeWorktree}<button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onclick={removeWorktree}
+      disabled={removeWorktreeDisabled}
+      title={removeWorktreeDisabled ? 'A reply is running in it' : undefined}
+      ><FolderMinus size={15} aria-hidden="true" />Remove worktree</button
     >{/if}
   {#if remove}<button class="danger" type="button" role="menuitem" tabindex="-1" onclick={remove}
       ><Trash2 size={15} aria-hidden="true" />{removeLabel}</button

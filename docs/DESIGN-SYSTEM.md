@@ -143,7 +143,8 @@ mark in the script and `BrandMark.svelte` together.
   hover and focus treatment. Checkboxes use `.checkbox`.
 - **Dropdowns:** always `ChoicePicker.svelte`; toolbar triggers are borderless pills with an icon.
   Choices with icons of their own draw them through `optionIcon` at 16px, muted until the choice
-  is highlighted or selected, as the Folder list does.
+  is highlighted or selected, as the Folder list does. A list that can be long, such as Branch's,
+  is `searchable`: a field in its heading's place, focused as it opens, filters it by name.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
   and 220px in windows up to 1100px wide): a cap on the trigger alone leaves the room a longer
   name asked for empty beside it.

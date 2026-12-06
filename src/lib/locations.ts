@@ -242,7 +242,10 @@ export function knownLocations(workspace: Workspace, computerId: string) {
   const view = computerViews(workspace.fleet).find((c) => c.id === computerId);
   const values = [
     ...(workspace.preferences.recentLocations ?? []),
-    ...workspace.conversations.flatMap((c) => (c.location?.path ? [c.location] : [])),
+    ...workspace.conversations.flatMap((c) => {
+      const location = projectLocation(c);
+      return location?.path ? [location] : [];
+    }),
   ];
   return [
     ...new Map(
@@ -257,12 +260,22 @@ export function knownLocations(workspace: Workspace, computerId: string) {
     ).values(),
   ];
 }
+/**
+ * The project folder a chat belongs to: the one it works in, or for a chat in a git worktree the
+ * one it was started in.
+ */
+export const projectLocation = ({
+  location,
+  worktree,
+}: Pick<Conversation, 'location' | 'worktree'>): ChatLocation | undefined =>
+  location && worktree ? { ...location, path: worktree.folder } : location;
+/** Where the sidebar lists a conversation. */
 export function conversationLocation(
   conversation: Conversation,
   fleet: Fleet,
   installation?: Installation,
 ): ChatLocation | undefined {
-  if (conversation.location) return conversation.location;
+  if (conversation.location) return projectLocation(conversation);
   const connection = fleet.connections.find((c) => c.id === conversation.settings.connectionId);
   const environment = fleet.environments.find(
     (e) =>

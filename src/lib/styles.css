@@ -1685,6 +1685,7 @@ pre {
 }
 /* The card's settings wrap onto another line rather than shrink to their icons. */
 .graph-first .chat-configuration {
+  display: flex;
   flex-wrap: wrap;
   row-gap: 2px;
 }
@@ -1774,8 +1775,12 @@ pre {
   border-bottom: 1px solid var(--border);
   gap: 12px;
 }
+/* Short of room, the longest names give way first and short ones stay whole. */
 .chat-configuration {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(auto, max-content);
+  justify-content: start;
   flex: 1;
   align-items: center;
   gap: 2px;
@@ -1808,6 +1813,17 @@ pre {
 }
 .chat-configuration .agent-setting .agent-picker {
   max-width: 280px;
+}
+/* A narrow chat has no room for the branch it has. */
+@container chat-area (max-width: 660px) {
+  .chat-setting.branch-setting.fixed {
+    display: none;
+  }
+}
+@media (min-width: 651px) and (max-width: 760px) {
+  .chat-setting.branch-setting.fixed {
+    display: none;
+  }
 }
 .chat-configuration .picker-trigger {
   max-width: 100%;
@@ -2649,6 +2665,13 @@ pre {
   font-size: var(--text-sm);
   color: var(--warning);
   animation: fade-in var(--duration) ease;
+}
+/* What goes on now is no warning. */
+.attachment-notice[role='status'] {
+  color: var(--text-muted);
+}
+.attachment-notice > .text-button {
+  margin-left: 8px;
 }
 .image-attachments {
   display: flex;
@@ -3556,6 +3579,7 @@ pre {
     inset: -7px;
   }
   .chat-configuration {
+    display: flex;
     overflow-x: auto;
     gap: 2px;
     padding: 6px 0;

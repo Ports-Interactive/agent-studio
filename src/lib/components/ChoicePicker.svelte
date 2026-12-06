@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
-  import { Check, ChevronDown, CircleAlert } from '@lucide/svelte';
+  import { Check, ChevronDown, CircleAlert, Search } from '@lucide/svelte';
   import { anchorPopover } from '$lib/anchorPopover';
   import AccountMark from './AccountMark.svelte';
   import ChoiceSlider, { sliderWidth } from './ChoiceSlider.svelte';
@@ -16,6 +16,8 @@
     /** The option needs the user's attention, as its detail says (an account to sign in to). */
     attention?: boolean;
   };
+  // How much of a long list is drawn at first, and at a time as it is scrolled.
+  const PART = 200;
 
   let {
     options,
@@ -33,6 +35,7 @@
     field = false,
     fallbackToFirst = true,
     slider = false,
+    searchable = false,
     anchor,
     open = $bindable(false),
     heading,
@@ -63,6 +66,8 @@
     /** Opens a slider over the options, in their order, instead of a list. Each step is a
      * choice, and the slider stays open until it is closed. */
     slider?: boolean;
+    /** Puts a field over the list that filters it by name. */
+    searchable?: boolean;
     anchor?: HTMLTextAreaElement;
     open?: boolean;
     heading?: string;
@@ -76,6 +81,16 @@
   let highlighted = $state(0);
   let search = '';
   let searchedAt = 0;
+  let filter = $state('');
+  let filterInput = $state<HTMLInputElement>();
+  // The options the list holds: those named by what its field has, when it has one.
+  const listed = $derived.by(() => {
+    const words = searchable ? filter.trim().toLocaleLowerCase() : '';
+    return words
+      ? options.filter((option) => option.name.toLocaleLowerCase().includes(words))
+      : options;
+  });
+  let drawn = $state(PART);
   const selected = $derived(
     options.find((option) => option.id === value) ?? (fallbackToFirst ? options[0] : undefined),
   );
@@ -85,7 +100,8 @@
   const stacked = $derived(!!optionAside && listWidth > 0 && listWidth < asideWidth + 211);
 
   async function highlight(index: number) {
-    highlighted = Math.max(0, Math.min(index, options.length - 1));
+    highlighted = Math.max(0, Math.min(index, listed.length - 1));
+    if (highlighted >= drawn) drawn = highlighted + PART;
     await tick();
     const option = document.getElementById(`${id}-option-${highlighted}`);
     const list = document.getElementById(`${id}-list`);
@@ -105,6 +121,8 @@
     if (disabled) return;
     open = true;
     search = '';
+    filter = '';
+    drawn = PART;
     // The slider takes focus, so its keys work at once.
     if (slider) {
       void tick().then(() => panel?.focus());
@@ -113,24 +131,30 @@
     // Safari does not focus buttons on a pointer click. Keep combobox keyboard
     // navigation and focus ownership consistent after opening with touch/mouse.
     trigger?.focus({ preventScroll: true });
+    // Typing filters the list at once; touch keyboards stay closed.
+    if (searchable && !matchMedia('(pointer: coarse)').matches)
+      void tick().then(() => filterInput?.focus({ preventScroll: true }));
     void highlight(options.findIndex((option) => option.id === value));
   }
   export function showPicker() {
     show();
   }
-  // Closing the slider from its trigger or its keys gives focus back to the trigger.
-  function closeSlider() {
+  // Closing the slider, or a list with a field, from its trigger or its keys gives focus back to
+  // the trigger.
+  function closePanel() {
     trigger?.focus({ preventScroll: true });
     open = false;
   }
-  // The slider closes once focus leaves the picker.
+  // The slider closes once focus leaves the picker, and a list with a field once something else
+  // takes focus: a touch keyboard that closes only takes it from the field.
   function left(event: FocusEvent) {
-    if (!root.contains(event.relatedTarget as Node | null)) open = false;
+    const next = event.relatedTarget as Node | null;
+    if (next ? !root.contains(next) : slider) open = false;
   }
 
   function choose(index: number) {
-    if (!options[index]) return;
-    onchange(options[index].id);
+    if (!listed[index]) return;
+    onchange(listed[index].id);
     open = false;
     (anchor ?? trigger)?.focus({ preventScroll: true });
   }
@@ -143,15 +167,15 @@
       open = false;
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       void highlight(
-        (highlighted + (event.key === 'ArrowDown' ? 1 : -1) + options.length) %
-          Math.max(1, options.length),
+        (highlighted + (event.key === 'ArrowDown' ? 1 : -1) + listed.length) %
+          Math.max(1, listed.length),
       );
     } else if (
       (event.key === 'Enter' || event.key === 'Tab') &&
       !event.shiftKey &&
       !event.ctrlKey &&
       !event.metaKey &&
-      options[highlighted]
+      listed[highlighted]
     ) {
       choose(highlighted);
     } else return false;
@@ -219,11 +243,17 @@
       const wasOpen = open;
       if (!open) show();
       if (event.key === 'Home') void highlight(0);
-      else if (event.key === 'End') void highlight(options.length - 1);
+      else if (event.key === 'End') void highlight(listed.length - 1);
       else if (wasOpen) void highlight(highlighted + (event.key === 'ArrowDown' ? 1 : -1));
     } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       if (!open) show();
+      if (searchable) {
+        filter += event.key;
+        filterInput?.focus({ preventScroll: true });
+        void highlight(0);
+        return;
+      }
       search = (Date.now() - searchedAt < 700 ? search : '') + event.key.toLocaleLowerCase();
       searchedAt = Date.now();
       const index = options.findIndex((option) =>
@@ -231,6 +261,20 @@
       );
       if (index >= 0) void highlight(index);
     }
+  }
+
+  // The keys of a list's field. Anything else is typed in it.
+  function searching(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    // Focus goes on from the trigger.
+    if (event.key === 'Tab') return closePanel();
+    if (event.key === 'Escape') closePanel();
+    else if (event.key === 'Enter') choose(highlighted);
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+      void highlight(highlighted + (event.key === 'ArrowDown' ? 1 : -1));
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 </script>
 
@@ -253,17 +297,17 @@
       aria-haspopup={slider ? 'dialog' : 'listbox'}
       aria-expanded={open}
       aria-controls={`${id}-list`}
-      aria-activedescendant={!slider && open && options[highlighted]
+      aria-activedescendant={!slider && open && listed[highlighted]
         ? `${id}-option-${highlighted}`
         : undefined}
       bind:this={trigger}
       onpointerdown={(event) => {
-        // Focus stays in the open slider until the click closes it.
-        if (slider && open) event.preventDefault();
+        // Focus stays in the open slider, or the list's field, until the click closes it.
+        if ((slider || searchable) && open) event.preventDefault();
       }}
-      onclick={() => (open ? (slider ? closeSlider() : (open = false)) : show())}
+      onclick={() => (open ? (slider || searchable ? closePanel() : (open = false)) : show())}
       onkeydown={keyboard}
-      onblur={(event) => (slider ? left(event) : (open = false))}
+      onblur={(event) => (slider || searchable ? left(event) : (open = false))}
     >
       {#if icon}<span class="picker-icon" aria-hidden="true">{@render icon()}</span>{/if}
       <span class="selected-name" class:placeholder={!selected && !!placeholder}>
@@ -285,28 +329,57 @@
         width: slider ? sliderWidth(options.length) : width,
       }}
     >
-      <div class="picker-heading" id={`${id}-label`}>
-        {heading ?? `Choose ${label.toLowerCase()}`}
-      </div>
+      {#if searchable}<div class="picker-search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="text"
+            role="searchbox"
+            aria-label={heading ?? `Choose ${label.toLowerCase()}`}
+            aria-autocomplete="list"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={listed[highlighted]
+              ? `${id}-option-${highlighted}`
+              : undefined}
+            placeholder={heading ?? `Choose ${label.toLowerCase()}`}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            bind:this={filterInput}
+            bind:value={filter}
+            oninput={() => void highlight(0)}
+            onkeydown={searching}
+            onblur={left}
+          />
+        </div>{:else}<div class="picker-heading" id={`${id}-label`}>
+          {heading ?? `Choose ${label.toLowerCase()}`}
+        </div>{/if}
       {#if slider}<ChoiceSlider
           bind:this={panel}
           {options}
           {value}
           {label}
           {onchange}
-          onclose={closeSlider}
+          onclose={closePanel}
           onblur={left}
         />{:else}<div
           id={`${id}-list`}
           role="listbox"
-          aria-labelledby={`${id}-label`}
+          aria-labelledby={searchable ? undefined : `${id}-label`}
+          aria-label={searchable ? label : undefined}
           class="picker-options"
           class:with-aside={!!optionAside}
           class:stacked
           bind:clientWidth={listWidth}
+          onscroll={({ currentTarget: list }) => {
+            if (
+              drawn < listed.length &&
+              list.scrollTop + list.clientHeight * 2 > list.scrollHeight
+            )
+              drawn += PART;
+          }}
         >
-          {#if !options.length}<p class="picker-empty" role="status">{emptyMessage}</p>{/if}
-          {#each options as option, index (option.id)}
+          {#if !listed.length}<p class="picker-empty" role="status">{emptyMessage}</p>{/if}
+          {#each listed.length > drawn ? listed.slice(0, drawn) : listed as option, index (option.id)}
             <button
               id={`${id}-option-${index}`}
               class="picker-option"
@@ -460,6 +533,32 @@
     font-size: var(--text-xs);
     font-weight: 500;
   }
+  /* The field a searchable list is filtered with, across the top of its popover. */
+  .picker-search {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    margin: -6px -6px 6px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-faint);
+  }
+  .picker-search input {
+    flex: 1;
+    min-width: 0;
+    min-height: 38px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text);
+    font-size: var(--text-base);
+  }
+  .picker-search input:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
   .picker-empty {
     padding: 8px;
     color: var(--text-muted);
@@ -583,6 +682,13 @@
     }
     .option-name {
       font-size: var(--text-md);
+    }
+  }
+  /* iOS zooms the page into a field with smaller text. */
+  @media (max-width: 760px), (pointer: coarse) {
+    .picker-search input {
+      min-height: 44px;
+      font-size: 16px;
     }
   }
 </style>

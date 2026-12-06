@@ -3,7 +3,11 @@
 //! holds its uncommitted and untracked files, so every run starts from what the user sees and none
 //! touches another's files or the folder itself. Worktrees live in this app's data, never in the
 //! repository, each on a branch of its own. The host records the worktrees it made, so a window
-//! names a comparison and a run, never a path.
+//! names a comparison and a run, never a path. The branch or worktree a chat starts in is in
+//! `branches` and `chats` (docs/WORKTREES.md).
+mod branches;
+pub mod chats;
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -98,6 +102,14 @@ impl Place {
             Place::Wsl(_) => format!("{}/{rest}", base.trim_end_matches('/')),
         }
     }
+    /// A path git reported, as this place's own programs write it.
+    fn native(&self, path: &str) -> String {
+        if cfg!(windows) && *self == Place::Here {
+            path.replace('/', "\\")
+        } else {
+            path.to_string()
+        }
+    }
     /// Whether `path` is `root` or a folder inside it.
     fn inside(&self, path: &str, root: &str) -> bool {
         match self {
@@ -156,6 +168,8 @@ async fn git(
 ) -> Result<Vec<u8>, String> {
     let mut env = env.to_vec();
     env.push(("GIT_TERMINAL_PROMPT", "0"));
+    // What git answers is read here, and shown in the app's own language.
+    env.push(("LANGUAGE", "en"));
     let mut command = command(place, "git", &env);
     command
         .arg("-C")
@@ -373,16 +387,17 @@ async fn snapshot(place: &Place, folder: &str) -> Result<Snapshot, String> {
     })
 }
 
-/// Files the repository's `.worktreeinclude` names that git leaves out of the snapshot (such as
-/// `.env`), copied into each new worktree, as Claude Code copies them into its own.
-async fn include(place: &Place, record: &Record) -> Result<(), String> {
-    let list = place.join(&record.top, ".worktreeinclude");
+/// Files the repository's `.worktreeinclude` names that git leaves out of its commits (such as
+/// `.env`), copied from the checkout at `top` into each new worktree, as Claude Code copies them
+/// into its own. A file a worktree has already stays its own.
+async fn include(place: &Place, top: &str, roots: Vec<String>) -> Result<(), String> {
+    let list = place.join(top, ".worktreeinclude");
     if !exists(place, &list).await {
         return Ok(());
     }
     let files = git(
         place,
-        &record.top,
+        top,
         &[
             "ls-files",
             "-z",
@@ -397,10 +412,9 @@ async fn include(place: &Place, record: &Record) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
     }
-    let roots: Vec<String> = record.worktrees.iter().map(|t| t.root.clone()).collect();
     match place {
         Place::Here => {
-            let top = PathBuf::from(&record.top);
+            let top = PathBuf::from(top);
             tokio::task::spawn_blocking(move || copy_included(&top, &roots, &files))
                 .await
                 .map_err(|_| "Cannot copy the files .worktreeinclude names.")?
@@ -410,7 +424,7 @@ async fn include(place: &Place, record: &Record) -> Result<(), String> {
             let mut command = command(place, "bash", &[]);
             // `command` ends with `env bash`: the script and its arguments follow as data.
             command
-                .args(["-c", &script, "agent-studio", &record.top])
+                .args(["-c", &script, "agent-studio", top])
                 .args(&roots)
                 .stdin(Stdio::piped());
             let mut child = command
@@ -456,6 +470,9 @@ fn copy_included(top: &Path, roots: &[String], files: &[u8]) -> Result<(), Strin
         }
         for root in roots {
             let target = Path::new(root).join(relative);
+            if target.exists() {
+                continue;
+            }
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|_| format!("Cannot copy {name} into a worktree."))?;
@@ -646,7 +663,8 @@ async fn create_at(
             ]);
             git(&place, &record.top, &args, &[], None).await?;
         }
-        include(&place, &record).await
+        let roots = record.worktrees.iter().map(|t| t.root.clone()).collect();
+        include(&place, &record.top, roots).await
     }
     .await;
     let _ = save(&file, &record);
@@ -854,9 +872,13 @@ async fn remove_trees(place: &Place, base: &str, record: &mut Record) -> Option<
     failed
 }
 
-/// What a reply learns when it works in one of a comparison's worktrees, read from this
-/// computer's own record of them, never from the window.
+/// What a reply learns when it works in a worktree this app made, a comparison's or its chat's
+/// own, read from this computer's record of them, never from the window.
 pub fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
+    comparison_note(data, location).or_else(|| chats::note(data, location))
+}
+
+fn comparison_note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
     let entries = std::fs::read_dir(data.join("worktrees")).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -888,14 +910,14 @@ pub fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<Stri
 mod tests {
     use super::*;
 
-    fn git_available() -> bool {
+    pub(super) fn git_available() -> bool {
         std::process::Command::new("git")
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
     }
 
-    fn run(dir: &Path, args: &[&str]) -> String {
+    pub(super) fn run(dir: &Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -914,7 +936,7 @@ mod tests {
 
     /// A repository with a commit, a staged change, an unstaged change, an untracked file, an
     /// ignored file and an ignored file .worktreeinclude names.
-    fn repository() -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn repository() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("project");
         std::fs::create_dir_all(repo.join("app")).unwrap();
@@ -936,7 +958,19 @@ mod tests {
         (dir, repo)
     }
 
-    fn location(path: &str) -> crate::folders::ChatLocation {
+    /// Makes a hook of the repository's own fail.
+    pub(super) fn failing_hook(repo: &Path, name: &str) {
+        let hook = repo.join(".git/hooks").join(name);
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    pub(super) fn location(path: &str) -> crate::folders::ChatLocation {
         serde_json::from_value(serde_json::json!({
             "computerId": uuid::Uuid::new_v4().to_string(),
             "environmentId": "e",
@@ -1248,6 +1282,13 @@ mod tests {
             b"config/.env\0../outside\0/etc/passwd\0missing\0",
         )
         .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("config/.env")).unwrap(),
+            "a"
+        );
+        // A file the worktree has already stays its own.
+        std::fs::write(top.join("config/.env"), "changed").unwrap();
+        copy_included(&top, &roots, b"config/.env\0").unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join("config/.env")).unwrap(),
             "a"

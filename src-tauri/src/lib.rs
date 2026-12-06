@@ -760,6 +760,18 @@ async fn remove_comparison_worktrees(
 ) -> Result<(), String> {
     call.once(worktrees::remove(app, comparison_id)).await
 }
+/// The branches of a folder's repository, and the worktree a chat starts in (worktrees/chats.rs,
+/// docs/WORKTREES.md).
+#[tauri::command]
+async fn manage_repository(
+    call: calls::Call,
+    app: tauri::AppHandle,
+    environment_id: String,
+    request: worktrees::chats::Request,
+) -> Result<serde_json::Value, String> {
+    call.once(worktrees::chats::manage(app, environment_id, request))
+        .await
+}
 #[tauri::command]
 async fn detect_connection(
     app: tauri::AppHandle,
@@ -1759,6 +1771,20 @@ async fn prune_leases(app: tauri::AppHandle, open: Vec<String>) -> Result<usize,
         .map_err(|e| format!("Cannot locate app data: {e}"))?;
     Ok(leases::prune(&data, &open.into_iter().collect()))
 }
+/// Removes the worktrees no chat works in any more, as the window starts (`worktrees::chats`):
+/// `open` holds the folders of the chats there are.
+#[tauri::command]
+async fn prune_worktrees(
+    app: tauri::AppHandle,
+    call: calls::Call,
+    open: Vec<folders::ChatLocation>,
+) -> Result<(), String> {
+    call.once(async {
+        worktrees::chats::prune(app, open).await;
+        Ok(())
+    })
+    .await
+}
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn undo_files(
@@ -2439,6 +2465,8 @@ pub fn run() {
                     .await;
                 }
                 prune_chat_images(&handle);
+                // Worktrees of deleted chats that something still used when they were to go.
+                worktrees::chats::finish(handle).await;
             });
             // Drop parked CLI processes that exited on their own. Idle ones stay until the
             // user closes their chat.
@@ -2539,6 +2567,7 @@ pub fn run() {
             create_comparison_worktrees,
             comparison_changes,
             remove_comparison_worktrees,
+            manage_repository,
             detect_connection,
             share_claude_files,
             detect_environment_login,
@@ -2599,6 +2628,7 @@ pub fn run() {
             cancel_run,
             release_conversation,
             prune_leases,
+            prune_worktrees,
             undo_files,
             answer_question,
             answer_workflow_call,

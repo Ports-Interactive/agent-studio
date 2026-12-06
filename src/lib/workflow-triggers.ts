@@ -1,4 +1,5 @@
 import type { Conversation } from './domain';
+import { projectLocation } from './locations';
 import { requestsAttention } from './notifications';
 import { replyText, type WorkflowHost } from './workflow-engine';
 import {
@@ -83,6 +84,8 @@ export class TriggerWatch {
         this.chats.set(conversation.id, state);
         if (before === undefined || before === state || !event || !id) continue;
         const location = conversation.location;
+        // A chat in a git worktree is a chat of the folder it was started in.
+        const project = projectLocation(conversation);
         const environmentId = location?.executionEnvironmentId ?? location?.environmentId ?? '';
         const reply = conversation.messages.find((m) => m.id === id)!;
         for (const { summary, trigger } of chatTriggers) {
@@ -90,7 +93,7 @@ export class TriggerWatch {
           if (!config.events.includes(event as never)) continue;
           if (!config.workflowChats && hidden.has(conversation.id)) continue;
           if (config.environmentId && config.environmentId !== environmentId) continue;
-          if (config.path && !folded(location?.path ?? '').startsWith(folded(config.path)))
+          if (config.path && !folded(project?.path ?? '').startsWith(folded(config.path)))
             continue;
           if (config.provider && config.provider !== conversation.settings.provider) continue;
           if (

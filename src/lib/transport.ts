@@ -110,6 +110,18 @@ import {
   type ScreenSummary,
   type ScreenToolResult,
 } from './screens';
+import {
+  heldSchema,
+  madeWorktreeSchema,
+  repositorySchema,
+  switchedSchema,
+  type ChangesHandling,
+  type HeldWork,
+  type MadeWorktree,
+  type Repository,
+  type RepositoryRequest,
+  type Switched,
+} from './chat-worktrees';
 import { createContextCache, type ContextSnapshot, type NativeInstructions } from './context';
 import {
   importedChatSchema,
@@ -847,6 +859,7 @@ function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, un
     method === 'toolOutputFile' ||
     // A screen's request ends with its page; a disconnect drops its answer.
     method === 'screens' ||
+    (method === 'repository' && (args.request as RepositoryRequest)?.op === 'branches') ||
     // A sign-in waits on its computer until it ends there, however this device leaves it.
     method === 'signIn' ||
     method === 'signInCode' ||
@@ -2580,6 +2593,8 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
             features: runtime.installation.server ? ['signIn', 'server'] : ['signIn'],
             // It sends the messages every device queues for the chats it runs.
             queues: true,
+            // It answers about its folders' git repositories.
+            repositories: true,
           }
         : {}),
       connections,
@@ -2720,6 +2735,7 @@ async function localCall(
     elicitation: 'manage_elicitation',
     steer: 'steer_run',
     screens: 'manage_screen',
+    repository: 'manage_repository',
   };
   return invoke(commands[method], args);
 }
@@ -2732,7 +2748,9 @@ async function routed<T>(
 ): Promise<T> {
   const target = remoteTarget(
     connectionId,
-    method === 'folders' || method === 'screens' ? (args.environmentId as string) : undefined,
+    method === 'folders' || method === 'screens' || method === 'repository'
+      ? (args.environmentId as string)
+      : undefined,
   );
   if (!target) return localCall(method, args, onEvent);
   if (!relayConnected || !runtime)
@@ -2875,7 +2893,8 @@ async function executeJob(job: RelayJob, resumed = false) {
       (c) => c.id === connectionId && owned(c.environmentId),
     );
     // Folders and screens belong to an environment of this computer rather than an account.
-    const byEnvironment = job.method === 'folders' || job.method === 'screens';
+    const byEnvironment =
+      job.method === 'folders' || job.method === 'screens' || job.method === 'repository';
     // An account another device has just added here reaches this computer with a sync that may
     // come after the request.
     for (let wait = 0; !byEnvironment && !connection && typeof connectionId === 'string'; wait++) {
@@ -3574,6 +3593,73 @@ export type FolderListing = {
 export async function listFolders(environmentId: string, path = ''): Promise<FolderListing> {
   return routed('folders', { environmentId, path });
 }
+/**
+ * A request about a folder's git repository, or about a chat's worktree (docs/WORKTREES.md),
+ * answered by the computer that has it: this one directly, another through its relay job.
+ */
+async function repositoryRequest(
+  environmentId: string,
+  request: RepositoryRequest,
+): Promise<unknown> {
+  try {
+    return await routed('repository', { environmentId, request });
+  } catch (e) {
+    if (e instanceof RelayResponseError && e.status === 400)
+      throw new Error(
+        'The relay does not route branches and worktrees yet. It does once it runs the Agent Studio release that brings them.',
+      );
+    throw e;
+  }
+}
+/** The branches a new chat in a folder can start from. */
+export const readRepository = async (location: ChatLocation): Promise<Repository> =>
+  repositorySchema.parse(
+    await repositoryRequest(location.environmentId, { op: 'branches', path: location.path }),
+  );
+/** Puts a folder on another branch, its uncommitted changes handled as `changes` says. */
+export const switchBranch = async (
+  location: ChatLocation,
+  branch: string,
+  changes?: ChangesHandling,
+): Promise<Switched> =>
+  switchedSchema.parse(
+    await repositoryRequest(location.environmentId, {
+      op: 'switch',
+      path: location.path,
+      branch,
+      ...(changes ? { changes } : {}),
+    }),
+  );
+/** Makes the worktree `id` of a folder from a branch or, without one, from the folder's commit. */
+export const createWorktree = async (
+  location: ChatLocation,
+  id: string,
+  name: string,
+  branch?: string,
+): Promise<MadeWorktree> =>
+  madeWorktreeSchema.parse(
+    await repositoryRequest(location.environmentId, {
+      op: 'create',
+      id,
+      path: location.path,
+      name,
+      ...(branch ? { branch } : {}),
+    }),
+  );
+/** What removing a chat's worktree would lose. */
+export const inspectWorktree = async (environmentId: string, id: string): Promise<HeldWork> =>
+  heldSchema.parse(await repositoryRequest(environmentId, { op: 'inspect', id }));
+/**
+ * Removes a chat's worktree: one with work that is not committed only with `discard`, and for
+ * good with `forget`. Otherwise the chat's next reply makes it again.
+ */
+export async function removeWorktree(
+  environmentId: string,
+  id: string,
+  { discard, forget }: { discard: boolean; forget: boolean },
+): Promise<void> {
+  await repositoryRequest(environmentId, { op: 'remove', id, discard, forget });
+}
 export async function generateTitle(
   conversationId: string,
   provider: ProviderId,
@@ -4000,6 +4086,13 @@ export async function releaseChatProcess(conversationId: string, connectionId?: 
 export async function pruneLeases(open: string[]): Promise<number> {
   if (!desktop()) return 0;
   return z.number().parse(await invoke('prune_leases', { open }));
+}
+/**
+ * Removes the worktrees on this computer that no chat works in any more, as it starts: `open`
+ * holds the folders of the chats there are. One that holds work stays.
+ */
+export async function pruneWorktrees(open: ChatLocation[]): Promise<void> {
+  if (desktop()) await invoke('prune_worktrees', { open });
 }
 export async function undoFiles(
   conversationId: string,

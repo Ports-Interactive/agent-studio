@@ -629,8 +629,8 @@ pub struct RunRequest {
     // Host-resolved selected-profile default for an in-band model reset.
     #[serde(skip)]
     pub claude_default_model: Option<String>,
-    /// What a run of a comparison reads about its worktree, from this computer's own record of
-    /// the worktrees it made (worktrees.rs).
+    /// What a reply reads about the git worktree its conversation works in, its own or a
+    /// comparison run's, from this computer's record of the worktrees it made (worktrees.rs).
     #[serde(skip)]
     pub worktree: Option<String>,
     #[serde(default)]

@@ -30,6 +30,12 @@ export type ScratchChat = {
   settings?: ChatSettings;
   createdAt: number;
   /**
+   * The branch chosen for it, unless it starts on the one its folder is on, and whether it starts
+   * in a worktree of its own, unless that is as last chosen in its folder.
+   */
+  branch?: string;
+  worktree?: boolean;
+  /**
    * A chat that starts a workflow or a mission with its first message, or becomes the assistant
    * chat of the workflow `id` names (docs/WORKFLOWS.md).
    */
@@ -73,6 +79,8 @@ const savedScratchSchema = z.object({
   location: locationSchema.optional(),
   settings: chatSettingsSchema.optional(),
   createdAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  branch: z.string().min(1).optional(),
+  worktree: z.boolean().optional(),
   workflow: z
     .object({ mode: z.enum(['workflow', 'mission']), id: z.string().uuid().optional() })
     .optional(),

@@ -434,6 +434,57 @@ export async function mockDesktop(page: Page, mode = 'success') {
               );
             return null;
           }
+          // The repository of a new chat's folder (src-tauri/src/worktrees/): none unless a test
+          // gives `test-repository`. Tests read `repositoryCalls`, fail a request with
+          // `test-repository-errors[op]`, hold it while `holdRepository` names it until
+          // `releaseRepository()`, and say what a switch answers (`test-switched`, by what becomes
+          // of the changes, '' at first) and what a worktree holds (`test-held`).
+          if (command === 'manage_repository') {
+            const w = window as any;
+            const { request } = args;
+            (w.repositoryCalls ??= []).push({ environmentId: args.environmentId, ...request });
+            if (w.holdRepository?.includes(request.op))
+              await new Promise<void>((resolve) => {
+                (w.heldRepository ??= []).push(resolve);
+                w.releaseRepository = () => {
+                  w.holdRepository = [];
+                  for (const release of w.heldRepository.splice(0)) release();
+                };
+              });
+            const read = (key: string, otherwise: unknown) =>
+              JSON.parse(localStorage.getItem(key) ?? 'null') ?? otherwise;
+            const failure = read('test-repository-errors', {})[request.op];
+            if (failure) throw failure;
+            const repository = read('test-repository', { repository: false, branches: [] });
+            if (request.op === 'branches') return repository;
+            if (request.op === 'create') {
+              const linux = request.path.startsWith('/');
+              const name = `${request.name}-${request.id.replaceAll('-', '').slice(0, 6)}`;
+              return {
+                path: linux
+                  ? `/home/test/.local/share/studio/worktrees/studio/${name}`
+                  : `C:\\Users\\test\\AppData\\Local\\studio\\worktrees\\studio\\${name}`,
+                branch: `agent-studio/${name}`,
+                base: request.branch ?? repository.current,
+              };
+            }
+            if (request.op === 'switch') {
+              const answer = read('test-switched', {})[request.changes ?? ''] ?? { result: 'done' };
+              if (answer.result === 'done')
+                localStorage.setItem(
+                  'test-repository',
+                  JSON.stringify({ ...repository, current: request.branch }),
+                );
+              return answer;
+            }
+            if (request.op === 'inspect')
+              return read('test-held', { files: 0, commits: 0, kept: false });
+            return null;
+          }
+          if (command === 'prune_worktrees') {
+            (held.prunedWorktrees ??= []).push(args.open);
+            return null;
+          }
           // Installing a CLI in WSL: tests read `installCalls`, and `test-install-error` fails it.
           if (command === 'install_cli') {
             const w = window as any;

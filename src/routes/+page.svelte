@@ -85,6 +85,7 @@
     ChartNoAxesGantt,
     Paperclip,
     FileText,
+    FolderGit2,
     GitFork,
     GitPullRequest,
     Rewind,
@@ -176,6 +177,7 @@
     closeConversation,
     releaseChatProcess,
     pruneLeases,
+    pruneWorktrees,
     signIn,
     runInConsole,
     openLink,
@@ -259,6 +261,11 @@
     showPendingCount,
     createComparisonWorktrees,
     removeComparisonWorktrees,
+    createWorktree,
+    inspectWorktree,
+    readRepository,
+    removeWorktree,
+    switchBranch,
     workflowHookUrl as webhookUrl,
   } from '$lib/transport';
   import { notificationWorkflow } from '$lib/notifications';
@@ -323,6 +330,7 @@
     locationConnections,
     rememberLocation,
     knownLocations,
+    projectLocation,
     conversationLocation,
     groupConversations,
     historySectionId,
@@ -371,6 +379,19 @@
   import ComparisonView, { type ComparedRun } from '$lib/components/ComparisonView.svelte';
   import CompareRuns from '$lib/components/CompareRuns.svelte';
   import ComparisonDialog from '$lib/components/ComparisonDialog.svelte';
+  import {
+    lostWork,
+    movedMentions,
+    startingBranch,
+    worktreeName,
+    type ChatWorktree,
+    type HeldWork,
+    type Switched,
+  } from '$lib/chat-worktrees';
+  import { Repositories } from '$lib/repositories.svelte';
+  import ChatStart from '$lib/components/ChatStart.svelte';
+  import SwitchBranchDialog from '$lib/components/SwitchBranchDialog.svelte';
+  import WorktreeDialog from '$lib/components/WorktreeDialog.svelte';
   import { orderIndex, withMove, withoutRanks } from '$lib/sidebar-order';
   import {
     focusItem,
@@ -635,6 +656,11 @@
   // chats), which it does until an account is chosen for it.
   let draftBalanced = $state(false);
   let draftLocation = $state<ChatLocation>();
+  // Where a new chat in a git repository starts (docs/WORKTREES.md): the branch chosen for it, or
+  // the one its folder is on, and whether it gets a worktree of its own, or as the last new chat
+  // in that folder did.
+  let draftBranch = $state<string>();
+  let draftWorktree = $state<boolean>();
   let draftComputerId = $state('');
   let folderBrowserOpen = $state(false);
   let selectingLocation = $state(false);
@@ -763,7 +789,7 @@
     void activeId;
     if (loaded) untrack(() => void showWork());
   });
-  // The open scratch chat keeps the computer, folder and settings chosen for it.
+  // The open scratch chat keeps the computer, folder, start and settings chosen for it.
   $effect(() => {
     const id = scratchId,
       open = loaded && !activeId;
@@ -771,6 +797,8 @@
       computerId: draftComputerId,
       location: locationPending ? undefined : $state.snapshot(draftLocation),
       settings: $state.snapshot(draftSettings),
+      branch: draftBranch,
+      worktree: draftWorktree,
     };
     untrack(() => {
       if (open && id) placeScratch(id, place);
@@ -1040,6 +1068,8 @@
   } | null>(null);
   let deleting = $state(false);
   let deletionError = $state('');
+  // What goes with the worktree of the chat to be deleted: unread yet, what it holds, or unknown.
+  let deletionWork = $state<{ chat: string; held?: HeldWork; unknown?: boolean } | null>(null);
   let conversationMenu = $state<{
     id: string;
     scratch?: boolean;
@@ -1379,6 +1409,10 @@
   const active = $derived(workspace.conversations.find((c) => c.id === activeId));
   // The scratch chat shown, while no conversation is: a new chat, or a workflow chat.
   const currentScratch = $derived(!active ? scratches.find((s) => s.id === scratchId) : undefined);
+  // New chats whose start is being prepared (`prepareStart`), by scratch chat; one given up is no
+  // longer here.
+  let starting = $state<Record<string, { id: string; status: string; apart: boolean }>>({});
+  const startingHere = $derived(active ? undefined : starting[scratchId]);
   const subagentReply = $derived(
     subagentView ? active?.messages.find((m) => m.id === subagentView.messageId) : undefined,
   );
@@ -1425,6 +1459,8 @@
   const selectedLocation = $derived(
     locationPending ? undefined : active ? active.location : draftLocation,
   );
+  // The project folder, which a chat in a git worktree was started in.
+  const selectedFolder = $derived(active ? projectLocation(active) : selectedLocation);
   const computers = $derived(computerViews(workspace.fleet));
   function locationComputerId(location: ChatLocation) {
     const environment = locationExecutionEnvironment(workspace.fleet, location);
@@ -2164,7 +2200,7 @@
     listedChats(workspace.conversations, workspace.comparisons)
       .filter((c) => !workflows.chats.has(c.id))
       .filter((c) =>
-        `${c.title} ${providers[c.settings.provider].name} ${c.location?.path ?? ''} ${computers.find((computer) => computer.id === (c.location ? locationComputerId(c.location) : ''))?.name ?? ''}`
+        `${c.title} ${providers[c.settings.provider].name} ${c.location?.path ?? ''} ${c.worktree?.folder ?? ''} ${computers.find((computer) => computer.id === (c.location ? locationComputerId(c.location) : ''))?.name ?? ''}`
           .toLowerCase()
           .includes(query.toLowerCase()),
       )
@@ -2207,7 +2243,7 @@
   // The icon of each folder the Folder picker lists, by its choice's id; read only while it is open.
   const folderChoiceIcons = $derived(
     new Map(
-      [...savedLocations, ...(selectedLocation ? [selectedLocation] : [])].map((location) => [
+      [...savedLocations, ...(selectedFolder ? [selectedFolder] : [])].map((location) => [
         locationKey(location),
         folderIconOf(iconsByFolder, location)?.icon,
       ]),
@@ -2487,6 +2523,7 @@
   const canSend = $derived(
     loaded &&
       !readOnlyChat &&
+      !startingHere &&
       !historyBusy &&
       !historyAction &&
       !imagesLoading &&
@@ -3240,9 +3277,12 @@
       forgetDraft(draftKey.chat(conversation.id));
       forgetChat(conversation.id);
     }
+    const deleted = workspace.conversations.filter((c) => gone.has(c.id));
     workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
     if (activeId && gone.has(activeId)) newChat();
     await persist();
+    // A worktree one of them worked in goes too, unless it holds work nobody was asked about.
+    for (const conversation of deleted) void dropWorktree(conversation, false).catch(() => {});
   }
   // A chat a workflow starts: an ordinary conversation, sent its first message through the reply
   // path the composer uses, without a title request.
@@ -3775,6 +3815,7 @@
       // The accounts were used meanwhile, here or elsewhere: a new chat still without a draft
       // compares them again.
       if (!draftFilled) refreshBalance();
+      if (startFolder) void repositories.read(startFolder);
       if (localRunning) {
         if (pendingSignIns.size) void checkSignIn();
         return;
@@ -3922,6 +3963,10 @@
         // What chats deleted while this computer was away held here goes (src-tauri/src/leases.rs).
         // Chats moved to History as the app starts are not closed, and keep theirs.
         void pruneLeases(workspace.conversations.map((c) => c.id)).catch(() => {});
+        // So do worktrees no chat works in any more (src-tauri/src/worktrees/chats.rs).
+        void pruneWorktrees(
+          workspace.conversations.flatMap((c) => (c.location?.path ? [{ ...c.location }] : [])),
+        ).catch(() => {});
         // The baseline of this session: saved chats are read history, however they ended.
         noteFinishedChats();
         if (!continueScratch()) newChat();
@@ -3977,6 +4022,10 @@
               usageLoading = {};
               usageErrors = {};
               draftComputerId = '';
+              repositories.clear();
+              starting = {};
+              switching = null;
+              worktreeDialog = null;
               selectingLocation = false;
               preparingCommand = false;
               runs = {};
@@ -4077,6 +4126,7 @@
               });
               if (activeId && kept.has(activeId)) followReceived();
               releaseDeleted(deleted.map((c) => c.id));
+              dropDeleted(deleted);
               // A conversation deleted on another device takes its unsent draft along.
               const chats = new Set(workspace.conversations.map((c) => draftKey.chat(c.id)));
               for (const key of [...drafts.keys()])
@@ -4111,6 +4161,9 @@
             applyChats: async (upsert, remove, meta, wholes) => {
               if (meta) applySharedMeta(workspace, meta);
               const gone = new Set(remove);
+              const deleted = gone.size
+                ? workspace.conversations.filter((c) => gone.has(c.id))
+                : [];
               if (gone.size)
                 workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
               releaseDeleted(gone);
@@ -4120,6 +4173,7 @@
                 if (existing) replaceFields(existing, keepWork(incoming, existing));
                 else workspace.conversations.push(incoming);
               }
+              dropDeleted(deleted);
               // The open chat's work as the relay recorded it, read with this sync.
               const whole = activeId ? wholes?.get(activeId) : undefined;
               if (whole) attachWork(whole);
@@ -5562,6 +5616,8 @@
         ? undefined
         : recent.find((l) => locationConnections(workspace.fleet, l).length);
     if (computerId) draftComputerId = computerId;
+    draftBranch = undefined;
+    draftWorktree = undefined;
     const connection = workspace.fleet.connections.find((c) => c.id === connectionId);
     // An account named for the chat is the user's choice; otherwise balancing may choose one.
     draftBalanced = !!workspace.preferences.balanceAccounts && !(connection && named);
@@ -5654,6 +5710,8 @@
     locationGeneration++;
     draftComputerId = id;
     draftLocation = undefined;
+    draftBranch = undefined;
+    draftWorktree = undefined;
     draftSettings = { ...draftSettings, connectionId: undefined };
     locationPending = true;
   }
@@ -5710,6 +5768,8 @@
         ? { ...selectedSettings }
         : settingsAtLocation(selectedSettings, location);
       draftLocation = { ...location };
+      draftBranch = undefined;
+      draftWorktree = undefined;
       locationPending = false;
       draftComputerId = locationComputerId(location);
       rememberLocation(workspace, location);
@@ -5768,9 +5828,205 @@
   // Comparisons whose run is open as a chat of its own instead of the comparison.
   let comparisonRunOpen = $state<Record<string, boolean>>({});
   let comparisonDialog = $state<{ id: string; kind: 'apply' | 'remove' } | null>(null);
+  // The chat whose worktree is to be removed.
+  let worktreeDialog = $state<string | null>(null);
   const compareDraft = $derived(
     !active && !currentScratch?.workflow ? compareDrafts[scratchId] : undefined,
   );
+  // New chats that start on a branch or in a worktree of their own (docs/WORKTREES.md), from the
+  // repositories of their folders.
+  const repositories = new Repositories(readRepository);
+  let branchPickerOpen = $state(false);
+  // Whether the computer that has a folder answers about its repository: this one does, and
+  // others say so.
+  function readsRepositories(environmentId: string) {
+    const host = executionHost(workspace.fleet, environmentId);
+    if (desktop() && host === installation?.id) return true;
+    return presence.some((p) => p.environmentId === host && p.repositories);
+  }
+  const startFolder = $derived(
+    !active &&
+      !currentScratch?.workflow &&
+      !compareDraft &&
+      selectedLocation?.path &&
+      readsRepositories(selectedLocation.environmentId)
+      ? selectedLocation
+      : undefined,
+  );
+  const startRepository = $derived.by(() => {
+    const repository = startFolder && repositories.at(startFolder);
+    return repository?.repository ? repository : undefined;
+  });
+  // Whether the new chat gets a worktree: as chosen for it, else as last chosen in its folder.
+  const startApart = $derived(
+    !!startFolder &&
+      (draftWorktree ??
+        !!workspace.preferences.worktreeFolders?.includes(locationKey(startFolder))),
+  );
+  // A folder's repository is read as a new chat shows it and as its branches are listed, and again
+  // when the reader returns to the window.
+  const startKey = $derived(startFolder ? locationKey(startFolder) : '');
+  $effect(() => {
+    if (!loaded || !startKey) return;
+    untrack(() => startFolder && void repositories.read(startFolder));
+  });
+  $effect(() => {
+    if (branchPickerOpen) untrack(() => startFolder && void repositories.read(startFolder));
+  });
+  function chooseWorktree(apart: boolean) {
+    if (!startFolder) return;
+    draftWorktree = apart;
+    const key = locationKey(startFolder);
+    const others = (workspace.preferences.worktreeFolders ?? []).filter((k) => k !== key);
+    workspace.preferences.worktreeFolders = apart ? [...others, key] : others;
+    saveLocalSoon();
+  }
+  type ChatStart = { id: string; location: ChatLocation; worktree?: ChatWorktree };
+  // A branch switch that waits for the reader's decision.
+  let switching = $state.raw<{
+    location: ChatLocation;
+    branch: string;
+    current: string;
+    working: number;
+    changes?: Extract<Switched, { result: 'changes' }>;
+    close: (switched?: Switched) => void;
+  } | null>(null);
+  /**
+   * Prepares where a new chat starts, as its toolbar shows: its worktree is made, or its folder
+   * put on the branch chosen. Nothing when that failed or was given up, which keeps the draft.
+   */
+  async function prepareStart(location: ChatLocation, text: string): Promise<ChatStart | undefined> {
+    const id = crypto.randomUUID();
+    const folder = $state.snapshot(location);
+    const key = scratchId;
+    const session = workspaceSession;
+    const apart = startApart;
+    const chosen = draftBranch;
+    if (!apart && !chosen) return { id, location: folder };
+    starting[key] = {
+      id,
+      status: apart ? 'Making the worktree…' : `Switching to ${chosen}…`,
+      apart,
+    };
+    attachmentError = '';
+    const wanted = () => session === workspaceSession && starting[key]?.id === id;
+    try {
+      // The folder may have been put on another branch since it was read.
+      const repository =
+        (apart && repositories.at(folder)) || (await repositories.read(folder));
+      if (!wanted()) return;
+      const branch = chosen && repository?.branches.find((known) => known.name === chosen);
+      if (!repository?.repository || (!apart && (!branch || branch.name === repository.current)))
+        return { id, location: folder };
+      if (apart) {
+        const made = await createWorktree(
+          folder,
+          id,
+          worktreeName(text),
+          branch ? branch.name : undefined,
+        );
+        if (!wanted()) {
+          if (session === workspaceSession)
+            void removeWorktree(folder.environmentId, id, { discard: true, forget: true }).catch(
+              () => {},
+            );
+          return;
+        }
+        return {
+          id,
+          location: { ...folder, path: made.path },
+          worktree: {
+            id,
+            folder: folder.path,
+            branch: made.branch,
+            ...(made.base ? { base: made.base } : {}),
+          },
+        };
+      }
+      if (!branch) return;
+      // Chats replying in the folder would find it on another branch.
+      const working = branch.worktree
+        ? 0
+        : workspace.conversations.filter(
+            (c) =>
+              c.location &&
+              locationKey(c.location) === locationKey(folder) &&
+              conversationRunning(c),
+          ).length;
+      let switched = working ? undefined : await switchBranch(folder, branch.name);
+      if (!switched || switched.result === 'changes') {
+        const changes = switched;
+        switched = await new Promise<Switched | undefined>((resolve) => {
+          switching = {
+            location: folder,
+            branch: branch.name,
+            current: repository.current ?? repository.commit ?? '',
+            working,
+            ...(changes ? { changes } : {}),
+            close: (result) => {
+              switching = null;
+              resolve(result);
+            },
+          };
+        });
+      }
+      if (!switched || !wanted()) return;
+      void repositories.read(folder);
+      return switched.result === 'elsewhere'
+        ? {
+            id,
+            location: { ...folder, path: switched.path },
+            worktree: {
+              ...(switched.id ? { id: switched.id } : {}),
+              folder: folder.path,
+              branch: branch.name,
+            },
+          }
+        : { id, location: folder };
+    } catch (error) {
+      if (!wanted()) return;
+      const reason = String(error).replace(/^Error: /, '');
+      if (!activeId && scratchId === key) attachmentError = reason;
+      else notice = `A new chat could not start: ${reason}`;
+    } finally {
+      if (wanted()) delete starting[key];
+    }
+  }
+  // The chats that work in a chat's worktree: that chat and its forks.
+  const worktreeChats = (id: string) =>
+    workspace.conversations.filter((c) => c.worktree?.id === id);
+  // Lets go of the parked CLIs whose working folder is a worktree, and of the prompt cache each
+  // held, since compacting the idle chat for it would make the worktree again.
+  async function releaseWorktree(id: string) {
+    for (const chat of worktreeChats(id)) {
+      if (conversationRunning(chat)) throw new Error('A reply is running in it.');
+      await releaseChatProcess(chat.id, chat.settings.connectionId).catch(() => {});
+      const reply = chat.messages.findLast((m) => m.role === 'assistant');
+      if (!reply?.usage?.cache) continue;
+      const { cache: _cache, ...usage } = reply.usage;
+      reply.usage = usage;
+      void persistChat(chat.id);
+    }
+  }
+  // The worktree of a chat that was deleted goes with it, unless another chat works in it.
+  async function dropWorktree(
+    { worktree, location }: Pick<Conversation, 'worktree' | 'location'>,
+    discard: boolean,
+  ) {
+    if (!worktree?.id || !location || worktreeChats(worktree.id).length) return;
+    await removeWorktree(location.environmentId, worktree.id, { discard, forget: true });
+  }
+  // A chat deleted on another device: the computer that made its worktree removes it, unless it
+  // holds work nobody was asked about.
+  function dropDeleted(chats: Conversation[]) {
+    for (const chat of chats)
+      if (
+        desktop() &&
+        chat.location &&
+        executionHost(workspace.fleet, chat.location.environmentId) === installation?.id
+      )
+        void dropWorktree(chat, false).catch(() => {});
+  }
   const activeComparison = $derived(active ? comparisonsByChat.get(active.id) : undefined);
   const comparisonGrid = $derived(
     !!activeComparison &&
@@ -5965,12 +6221,16 @@
       if (session === workspaceSession) comparing = false;
     }
   }
+  // The model a reply of a chat that is not open is sent to, as its heading names it.
+  function sentModelName(settings: ChatSettings) {
+    const { provider, model } = settings;
+    const catalog = modelCache.get(modelScopeKey(settings))?.catalog ?? fallbackModels;
+    return selectedModelName(model, modelChoices(catalog, provider, model));
+  }
   function startRun(conversation: Conversation) {
-    const { provider, model } = conversation.settings;
-    const catalog = modelCache.get(modelScopeKey(conversation.settings))?.catalog ?? fallbackModels;
     void startReply(conversation, {
       now: new Date().toISOString(),
-      modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
+      modelName: sentModelName(conversation.settings),
     });
   }
   function startWaitingRun(id: string) {
@@ -6435,6 +6695,8 @@
         ? settings
         : settingsAtLocation(settings, location);
     draftBalanced = !!scratch.balanced;
+    draftBranch = scratch.branch;
+    draftWorktree = scratch.worktree;
     activeId = null;
     scratchId = scratch.id;
     switchDraft(draftKey.scratch(scratch.id));
@@ -6685,7 +6947,15 @@
       name: menuConversation.title,
       trigger: conversationMenu.trigger,
     };
+    void readDeletionWork(menuConversation);
     closeConversationMenu();
+  }
+  async function readDeletionWork({ id, worktree, location }: Conversation) {
+    deletionWork = null;
+    if (!worktree?.id || !location || worktreeChats(worktree.id).length > 1) return;
+    deletionWork = { chat: id };
+    const held = await inspectWorktree(location.environmentId, worktree.id).catch(() => undefined);
+    if (deletion?.id === id) deletionWork = { chat: id, ...(held ? { held } : { unknown: true }) };
   }
   function requestScratchDiscard() {
     if (!conversationMenu || !menuScratch || deleting) return;
@@ -6700,6 +6970,7 @@
   }
   // Discarding the open scratch chat empties it, which also takes it out of the sidebar.
   function discardScratch(id: string) {
+    delete starting[id];
     if (activeId || scratchId !== id) {
       dropScratch(draftKey.scratch(id));
       return;
@@ -6739,6 +7010,9 @@
     const runId = ownedRun ?? reply?.runId;
     deleting = true;
     deletionError = '';
+    // What its worktree holds was shown; work done there since then keeps it.
+    const discard =
+      deletionWork?.chat === target.id && !!deletionWork.held && !!lostWork(deletionWork.held);
     const compared = comparisonsByChat.get(target.id);
     try {
       // A comparison goes whole: its other runs first, its first run's chat below.
@@ -6773,6 +7047,10 @@
       if (session !== workspaceSession) return;
       // Its worktrees go with it, once no CLI of its runs holds them.
       if (compared) removeWorktreesOf(compared);
+      void dropWorktree(target, discard).catch((e) => {
+        if (session === workspaceSession)
+          notice = `The worktree of “${target.title}” was kept: ${String(e).replace(/^Error: /, '')}`;
+      });
       // Its unsent draft and its panels are deleted with the conversation.
       forgetDraft(draftKey.chat(target.id));
       rewoundDrafts.delete(target.id);
@@ -6850,12 +7128,14 @@
     const id = scratchIdOf(key);
     return id === undefined ? undefined : scratches.find((s) => s.id === id);
   }
-  // A saved scratch chat is saved again when its computer, folder or settings change.
+  // A saved scratch chat is saved again when its computer, folder, start or settings change.
   function placeScratch(id: string, place: Omit<SavedScratch, 'createdAt'>) {
     const scratch = scratches.find((s) => s.id === id);
     if (
       !scratch ||
       (scratch.computerId === place.computerId &&
+        scratch.branch === place.branch &&
+        scratch.worktree === place.worktree &&
         JSON.stringify(scratch.location) === JSON.stringify(place.location) &&
         JSON.stringify(scratch.settings) === JSON.stringify(place.settings))
     )
@@ -6863,6 +7143,8 @@
     scratch.computerId = place.computerId;
     scratch.location = place.location;
     scratch.settings = place.settings;
+    scratch.branch = place.branch;
+    scratch.worktree = place.worktree;
     const key = draftKey.scratch(id);
     const draft = drafts.get(key);
     if (!draft) return;
@@ -6873,12 +7155,15 @@
   function scratchPlace(key: string): SavedScratch | undefined {
     const scratch = scratchFor(key);
     if (!scratch) return;
-    const { computerId, location, settings, createdAt, workflow } = $state.snapshot(scratch);
+    const { computerId, location, settings, createdAt, branch, worktree, workflow } =
+      $state.snapshot(scratch);
     return {
       computerId,
       ...(location ? { location } : {}),
       ...(settings ? { settings } : {}),
       createdAt,
+      ...(branch ? { branch } : {}),
+      ...(worktree === undefined ? {} : { worktree }),
       ...(workflow ? { workflow } : {}),
     };
   }
@@ -7023,7 +7308,7 @@
   // Images attached while earlier ones are still being read wait for them, in order.
   let attaching: Promise<void> = Promise.resolve();
   function attachImages(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || startingHere) return;
     attachmentError = '';
     if (!imagesSupported) {
       attachmentError = 'Images need Codex or Claude.';
@@ -7415,18 +7700,27 @@
       // quick now that they are.
       if (prompt.trim() !== text || attachedImages !== images) return;
     }
+    const isNewConversation = !active;
+    const sentDraft = composerDraftKey;
+    const scratch = scratchId;
+    const flow = !active && !retry ? currentScratch?.workflow : undefined;
+    // Where a new chat in a git repository starts is prepared first. One left meanwhile begins
+    // out of sight.
+    let start: ChatStart | undefined;
+    if (startFolder) {
+      start = await prepareStart(startFolder, text);
+      if (!start) return;
+    }
+    const shown = !start || (!activeId && scratchId === scratch);
     // A chat at its end, including one that fits in its view, glides to the new message and
     // follows the reply; a reading position above the end stays where it is.
-    const scroll = chatScroll;
+    const scroll = shown ? chatScroll : undefined;
     if (scroll && !nearBottom)
       nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 2;
     const glides = !!scroll && nearBottom && !reducedMotion();
     const now = new Date().toISOString();
-    const isNewConversation = !active;
-    const sentDraft = composerDraftKey;
     // A workflow chat's first message makes its workflow or mission first; a failure keeps it.
     let bound: Awaited<ReturnType<typeof bindWorkflowChat>> | undefined;
-    const flow = !active && !retry ? currentScratch?.workflow : undefined;
     if (flow) {
       try {
         bound = await bindWorkflowChat(flow, text);
@@ -7445,14 +7739,17 @@
         return;
       }
     }
-    if (!active) {
+    let chatId = active?.id ?? '';
+    if (isNewConversation) {
+      const left = shown ? undefined : scratches.find((s) => s.id === scratch);
       const c: Conversation = {
-        id: bound?.conversationId ?? crypto.randomUUID(),
+        id: bound?.conversationId ?? start?.id ?? crypto.randomUUID(),
         settings: {
-          ...structuredClone($state.snapshot(selectedSettings)),
+          ...structuredClone($state.snapshot(left?.settings ?? selectedSettings)),
           ...(bound ? { instructions: bound.instructions } : {}),
         },
-        location: selectedLocation ? { ...selectedLocation } : undefined,
+        location: start?.location ?? (selectedLocation ? { ...selectedLocation } : undefined),
+        ...(start?.worktree ? { worktree: start.worktree } : {}),
         title: text.slice(0, 80) || 'Image conversation',
         titleStatus: 'pending',
         createdAt: now,
@@ -7461,9 +7758,10 @@
       };
       if (bound) workflows.own(c.id);
       workspace.conversations.unshift(c);
-      activeId = c.id;
+      chatId = c.id;
+      if (shown) activeId = c.id;
     }
-    const conversation = workspace.conversations.find((c) => c.id === activeId)!;
+    const conversation = workspace.conversations.find((c) => c.id === chatId)!;
     if (glides) {
       // Armed before the message renders, so nothing jumps to it first.
       stopGlide();
@@ -7494,21 +7792,30 @@
       } else conversation.messages.pop();
     }
     if (!retry) {
-      addUserMessage(conversation, { text, images: stored, skills, mentions }, now);
+      // Files named in the folder are the ones of the worktree the chat works in.
+      const named =
+        start?.worktree && mentions
+          ? movedMentions(mentions, start.worktree.folder, start.location.path)
+          : mentions;
+      addUserMessage(conversation, { text, images: stored, skills, mentions: named }, now);
       if (!compactRequest) {
-        prompt = '';
-        clearImages();
+        if (shown) {
+          prompt = '';
+          clearImages();
+        }
         forgetDraft(sentDraft);
       }
     }
     // The scratch chat is now this conversation, whose composer continues as its draft.
     if (isNewConversation) {
-      composerDraftKey = draftKey.chat(conversation.id);
+      if (shown) composerDraftKey = draftKey.chat(conversation.id);
       dropScratch(sentDraft);
     }
     await startReply(conversation, {
       now,
-      modelName: selectedModelName(conversation.settings.model, availableModels),
+      modelName: shown
+        ? selectedModelName(conversation.settings.model, availableModels)
+        : sentModelName(conversation.settings),
       compact,
       created: isNewConversation,
       remember: !bound,
@@ -7779,6 +8086,7 @@
       if (session !== workspaceSession) return;
       // The folder's icon is chosen after the title, so a new chat starts one background
       // request at a time beside its reply.
+      const folder = projectLocation(conversation);
       if (options.created)
         void nameConversation(
           conversation.id,
@@ -7787,13 +8095,7 @@
           conversation.title,
           responseSettings.connectionId,
         ).then(() =>
-          chooseFolderIcon(
-            session,
-            conversation.id,
-            conversation.location,
-            responseSettings,
-            history[0].text,
-          ),
+          chooseFolderIcon(session, conversation.id, folder, responseSettings, history[0].text),
         );
       const instructions =
         responseSettings.provider === 'claude' ? claudeInstructions(workspace) : '';
@@ -9376,7 +9678,11 @@
                       ? [{ id: selectedComputerId, name: 'Unavailable computer' }]
                       : []),
                   ]}
-                  disabled={!loaded || activeRunning || selectingLocation || !!active}
+                  disabled={!loaded ||
+                    activeRunning ||
+                    selectingLocation ||
+                    !!active ||
+                    !!startingHere}
                   onchange={chooseComputer}
                 >
                   {#snippet icon()}<Laptop size={16} />{/snippet}
@@ -9386,12 +9692,12 @@
               <div class="chat-setting folder-setting">
                 <ChoicePicker
                   label="Folder"
-                  title={selectedLocation
-                    ? selectedLocation.path || 'Standalone chat without a project folder'
+                  title={selectedFolder
+                    ? selectedFolder.path || 'Standalone chat without a project folder'
                     : undefined}
-                  value={selectedLocation
-                    ? selectedLocation.path
-                      ? locationKey(selectedLocation)
+                  value={selectedFolder
+                    ? selectedFolder.path
+                      ? locationKey(selectedFolder)
                       : 'standalone'
                     : 'browse'}
                   options={[
@@ -9410,16 +9716,16 @@
                         'Environment',
                       title: l.path,
                     })),
-                    ...(selectedLocation?.path &&
-                    !savedLocations.some((l) => locationKey(l) === locationKey(selectedLocation))
+                    ...(selectedFolder?.path &&
+                    !savedLocations.some((l) => locationKey(l) === locationKey(selectedFolder))
                       ? [
                           {
-                            id: locationKey(selectedLocation),
-                            name: selectedLocation.path
-                              ? folderName(selectedLocation.path)
+                            id: locationKey(selectedFolder),
+                            name: selectedFolder.path
+                              ? folderName(selectedFolder.path)
                               : 'Standalone',
                             title:
-                              selectedLocation.path || 'Standalone chat without a project folder',
+                              selectedFolder.path || 'Standalone chat without a project folder',
                           },
                         ]
                       : []),
@@ -9429,7 +9735,8 @@
                     !selectedComputer ||
                     activeRunning ||
                     selectingLocation ||
-                    !!active}
+                    !!active ||
+                    !!startingHere}
                   onchange={(id) => {
                     if (active) return;
                     if (id === 'standalone' && standaloneChoice) {
@@ -9442,10 +9749,10 @@
                   }}
                 >
                   {#snippet icon()}
-                    {#if selectedLocation && !selectedLocation.path}<MessageCircle
+                    {#if selectedFolder && !selectedFolder.path}<MessageCircle
                         size={16}
                       />{:else}<FolderIcon
-                        icon={folderIconOf(iconsByFolder, selectedLocation)?.icon}
+                        icon={folderIconOf(iconsByFolder, selectedFolder)?.icon}
                         size={16}
                       />{/if}
                   {/snippet}
@@ -9461,6 +9768,33 @@
                   {/snippet}
                 </ChoicePicker>
               </div>
+              {#if startRepository}<ChatStart
+                  repository={startRepository}
+                  branch={startingBranch(startRepository, draftBranch)}
+                  worktree={startApart}
+                  disabled={!loaded || selectingLocation || !!startingHere}
+                  bind:open={branchPickerOpen}
+                  onbranch={(branch) => (draftBranch = branch)}
+                  onworktree={chooseWorktree}
+                />{:else if active?.worktree}{@const worktree = active.worktree}<div
+                  class="chat-setting branch-setting fixed"
+                >
+                  <ChoicePicker
+                    label="Branch"
+                    title={`${worktree.branch}\n${active.location?.path ?? ''}`}
+                    value={worktree.branch}
+                    options={[
+                      {
+                        id: worktree.branch,
+                        name: worktree.branch.replace(/^agent-studio\//, ''),
+                      },
+                    ]}
+                    disabled
+                    onchange={() => {}}
+                  >
+                    {#snippet icon()}<FolderGit2 size={16} />{/snippet}
+                  </ChoicePicker>
+                </div>{/if}
               <div class="chat-setting agent-setting">
                 <ChoicePicker
                   bind:this={agentPicker}
@@ -9486,6 +9820,7 @@
                   disabled={!loaded ||
                     readOnlyChat ||
                     selectingLocation ||
+                    !!startingHere ||
                     (desktop() && !selectedLocation && !active) ||
                     (!!active && !switchableConnections.length)}
                   onchange={chooseAgent}
@@ -9947,6 +10282,7 @@
                       : 'Describe the workflow…'
                     : `Message ${selectedAgent.name}…`}
                 bind:value={prompt}
+                readonly={!!startingHere}
                 rows="3"
                 onpaste={(event) => {
                   const files = Array.from(event.clipboardData?.files ?? []);
@@ -10005,7 +10341,7 @@
                     newChat(
                       selectedSettings.provider,
                       selectedSettings.connectionId,
-                      selectedLocation,
+                      selectedFolder,
                       selectedComputerId,
                       true,
                       false,
@@ -10017,6 +10353,13 @@
               />
               {#if imagesLoading}<p class="attachment-notice" role="status">Reading images…</p>{/if}
               {#if comparing}<p class="attachment-notice" role="status">Preparing the runs…</p>{/if}
+              {#if startingHere}<p class="attachment-notice" role="status">
+                  {startingHere.status}{#if startingHere.apart}<button
+                      type="button"
+                      class="text-button"
+                      onclick={() => delete starting[scratchId]}>Cancel</button
+                    >{/if}
+                </p>{/if}
               {#if imagesSending}<p class="attachment-notice" role="status">{desktop() ? 'Saving images…' : 'Uploading images…'}</p>{/if}
               {#if attachmentError}<p class="attachment-notice" role="alert">{attachmentError}</p>
               {:else if attachedImages.length && !imagesSupported}<p
@@ -10055,7 +10398,7 @@
                       class="fast-toggle compare-toggle"
                       aria-label="Compare"
                       aria-pressed={!!compareDraft}
-                      disabled={!loaded || comparing}
+                      disabled={!loaded || comparing || !!startingHere}
                       onclick={toggleCompare}
                       ><Columns3 size={16} aria-hidden="true" /><span class="compare-label"
                         >Compare</span
@@ -10066,13 +10409,13 @@
                     class="attach-button"
                     aria-label="Attach images"
                     title={imagesSupported ? 'Attach images' : 'Images need Codex or Claude'}
-                    disabled={!imagesSupported}
+                    disabled={!imagesSupported || !!startingHere}
                     onclick={() => imageInput?.click()}><Paperclip size={17} /></button
                   >
                   <button
                     type="button"
                     class="template-button"
-                    disabled={!loaded}
+                    disabled={!loaded || !!startingHere}
                     onclick={() => (templatesOpen = true)}><FileText size={16} />Templates</button
                   >
                 </div>
@@ -10444,6 +10787,16 @@
       snoozeDisabled={conversationRunning(menuConversation)}
       pin={pinFromMenu}
       pinned={pinsByChat.has(menuConversation.id)}
+      removeWorktree={menuConversation.worktree?.id &&
+      menuConversation.location &&
+      readsRepositories(menuConversation.location.environmentId)
+        ? () => {
+            worktreeDialog = menuConversation.id;
+            closeConversationMenu();
+          }
+        : undefined}
+      removeWorktreeDisabled={!!menuConversation.worktree?.id &&
+        worktreeChats(menuConversation.worktree.id).some(conversationRunning)}
       {...menuMoves(conversationMenu.order, () => closeConversationMenu())}
     />
   {/key}
@@ -10482,6 +10835,17 @@
     />
   {/key}
 {/if}
+{#if switching}<SwitchBranchDialog {...switching} />{/if}
+{#if worktreeDialog}{@const chat = workspace.conversations.find(
+    (c) => c.id === worktreeDialog,
+  )}{@const id = chat?.worktree?.id}{#if chat?.worktree && chat.location && id}<WorktreeDialog
+      environmentId={chat.location.environmentId}
+      {id}
+      worktree={chat.worktree}
+      path={chat.location.path}
+      close={() => (worktreeDialog = null)}
+      prepare={() => releaseWorktree(id)}
+    />{/if}{/if}
 {#if comparisonDialog}{@const dialog = comparisonDialog}{@const comparison = workspace.comparisons?.find(
     (c) => c.id === dialog.id,
   )}{#if comparison}{@const picked = comparison.runs.find(
@@ -10549,13 +10913,21 @@
       {#if deletingConversation && conversationRunning(deletingConversation)}<p>
           Its running reply will be stopped first.
         </p>{/if}
+      {#if deletionWork && deletionWork.chat === deletion.id && !deletionWork.unknown}{@const held =
+          deletionWork.held}{@const lost = held && lostWork(held)}<p role="status">
+          {#if !held}Checking its worktree…{:else}Its worktree will be removed{lost
+              ? `, with ${lost}`
+              : ''}.{held.kept ? ' Its branch is kept.' : ''}{/if}
+        </p>{/if}
       {#if deletionError}<p role="alert">{deletionError}</p>{/if}
       <footer>
         <button class="secondary" disabled={deleting} onclick={() => (deletion = null)}
           >Cancel</button
         ><button
           class="danger"
-          disabled={(deletion.type === 'conversation' && !deletingConversation) || deleting}
+          disabled={(deletion.type === 'conversation' && !deletingConversation) ||
+            deleting ||
+            (deletionWork?.chat === deletion.id && !deletionWork.held && !deletionWork.unknown)}
           onclick={remove}
           >{deleting
             ? 'Deleting…'

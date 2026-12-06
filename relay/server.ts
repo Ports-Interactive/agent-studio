@@ -22,6 +22,7 @@ import { mentionRequestSchema } from '../src/lib/mentions.ts';
 import { accountUpdateSchema, accountActionSchema } from '../src/lib/live-usage.ts';
 import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
+import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
 import {
   handleWorkflows,
   hookPath,
@@ -73,6 +74,7 @@ const jobInput = z
       'steer',
       'release',
       'screens',
+      'repository',
       'signIn',
       'signInCode',
     ]),
@@ -85,6 +87,15 @@ const jobInput = z
         .success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid screen request' });
+    // The branches and worktrees of a folder there (src/lib/chat-worktrees.ts).
+    if (
+      job.method === 'repository' &&
+      !z
+        .object({ environmentId: uuid, request: repositoryRequestSchema })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid repository request' });
     // `closed`: the chat was moved to History, so what its work held goes too (leases).
     if (
       job.method === 'release' &&
@@ -253,6 +264,8 @@ const presenceInput = z.object({
   features: z.array(z.enum(['signIn', 'server'])).optional(),
   // The computer sends the messages devices queue for its chats (src/lib/queue.ts).
   queues: z.literal(true).optional(),
+  // It answers other devices about its folders' git repositories (src/lib/chat-worktrees.ts).
+  repositories: z.literal(true).optional(),
   environmentId: uuid,
   connections: z.array(
     z.object({
@@ -319,6 +332,7 @@ const chatsAnswerBudget = 32_000_000;
  */
 const resultRead = (method: string) =>
   method === 'screens' ||
+  method === 'repository' ||
   // A sign-in's page and codes leave the relay once the device that opened it has them.
   method === 'signIn' ||
   method === 'signInCode' ||
@@ -436,7 +450,8 @@ export function createRelay({
      * Conversations as a device sent them, with the recorded work of each message that left it out
      * (tool calls, reasoning and file diffs) put back from this relay's copy of that message, its
      * own conversation's first: the Viewer uploads light chats (src/lib/light-chats.ts), and no
-     * app's upload ever erases the work a reply recorded.
+     * app's upload ever erases the work a reply recorded. Nor does one that does not know of
+     * worktrees erase where a chat works, which never changes.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -445,7 +460,9 @@ export function createRelay({
         const own = held.get(conversation.id);
         const mine = own ? messagesById([own]) : undefined;
         return restoreChat(
-          conversation,
+          own?.worktree && !conversation.worktree
+            ? { ...conversation, worktree: own.worktree }
+            : conversation,
           (id) =>
             mine?.get(id) ?? (everywhere ??= messagesById(state.workspace.conversations)).get(id),
         );
@@ -899,7 +916,8 @@ export function createRelay({
               value.running.length ||
               value.accountUpdates?.length ||
               value.features?.length ||
-              value.queues)
+              value.queues ||
+              value.repositories)
           ) {
             send(403, { error: 'Browser devices cannot execute agent jobs.' });
             return;

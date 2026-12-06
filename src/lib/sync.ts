@@ -553,6 +553,17 @@ function conflictCopy(conversation: Conversation): Conversation {
   };
 }
 
+/**
+ * Copies of one conversation, each with the worktree any of them names. A chat's worktree never
+ * changes, so a copy without it came through a relay or an app that does not know of worktrees,
+ * and neither counts as edited nor takes it from the others.
+ */
+function sameWorktree(copies: (Conversation | undefined)[]): (Conversation | undefined)[] {
+  const worktree = copies.find((copy) => copy?.worktree)?.worktree;
+  if (!worktree) return copies;
+  return copies.map((copy) => (!copy || copy.worktree ? copy : { ...copy, worktree }));
+}
+
 // A stopped host can publish its last checkpoint after another device deletes
 // the chat. Only background reply/title updates yield to that deletion; retain
 // conflict copies for new messages or deliberate settings/location/title edits.
@@ -600,9 +611,14 @@ export function mergeShared(
       r = new Map(theirs.map((v) => [v.id, v]));
     const result: T[] = [];
     for (const id of new Set([...b.keys(), ...l.keys(), ...r.keys()])) {
-      const before = b.get(id),
+      let before = b.get(id),
         left = l.get(id),
         right = r.get(id);
+      if (chats === true)
+        [before, left, right] = sameWorktree([before, left, right] as unknown as (
+          | Conversation
+          | undefined
+        )[]) as unknown as (T | undefined)[];
       // A conversation this device only received follows the relay, whatever the baseline holds,
       // and goes once the relay no longer has it.
       if (chats === true && left && !equal(left, right) && options?.received?.(id)) {
@@ -788,6 +804,11 @@ export type Presence = {
    * (src/lib/queue.ts). Older apps and relays leave it out: each device then sends its own.
    */
   queues?: true;
+  /**
+   * The computer's app answers other devices about its folders' git repositories
+   * (src/lib/chat-worktrees.ts). Older apps and relays leave it out.
+   */
+  repositories?: true;
   environmentId: string;
   seenAt: number;
   online: boolean;
@@ -830,6 +851,7 @@ export type RelayJob = {
     | 'steer'
     | 'release'
     | 'screens'
+    | 'repository'
     | 'signIn'
     | 'signInCode';
   args: Record<string, unknown>;

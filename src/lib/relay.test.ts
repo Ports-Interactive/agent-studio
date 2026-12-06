@@ -664,6 +664,86 @@ describe('real HTTP relay', () => {
     const twice = { ...workspace, queuedMessages: [...queuedMessages, ...queuedMessages] };
     expect((await f.call('PUT', 'state', { revision: 1, workspace: twice })).status).toBe(400);
   });
+  it("routes questions about a folder's repository to the computer that says it answers them", async () => {
+    const f = await fixture();
+    const peers = await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, repositories: true, connections: [], running: [] },
+      f.target,
+    );
+    expect(
+      peers.body.find((p: { environmentId: string }) => p.environmentId === f.target).repositories,
+    ).toBe(true);
+    const job = {
+      id: crypto.randomUUID(),
+      source: f.source,
+      target: f.target,
+      method: 'repository',
+      args: {
+        environmentId: f.target,
+        request: {
+          op: 'create',
+          id: crypto.randomUUID(),
+          path: '/home/me/app',
+          branch: 'main',
+          name: 'fix-the-login',
+        },
+      },
+    };
+    const request = (change: object) => ({
+      ...job,
+      args: { ...job.args, request: { ...job.args.request, ...change } },
+    });
+    for (const refused of [
+      request({ root: '/somewhere/else' }),
+      request({ name: '../outside' }),
+      request({ id: 'every-worktree' }),
+      request({ op: 'remove', path: '/home/me' }),
+      { ...job, args: { request: job.args.request } },
+    ])
+      expect((await f.call('POST', 'jobs', refused)).status).toBe(400);
+    expect((await f.call('POST', 'jobs', job)).status).toBe(200);
+    expect((await f.call('GET', 'jobs', undefined, f.target)).body[0]).toMatchObject({
+      method: 'repository',
+      args: job.args,
+    });
+    const made = { path: '/data/worktrees/app/fix-the-login-1a2b3c', branch: 'agent-studio/fix' };
+    await f.call('PUT', `jobs/${job.id}`, { status: 'complete', events: [], result: made }, f.target);
+    expect((await f.call('GET', `jobs/${job.id}`)).body.result).toEqual(made);
+  });
+  it("keeps a chat's worktree when an app that does not know of worktrees uploads the chat", async () => {
+    const f = await fixture();
+    const worktree = {
+      id: crypto.randomUUID(),
+      folder: '/home/me/app',
+      branch: 'agent-studio/fix-the-login-1a2b3c',
+      base: 'main',
+    };
+    const plain = {
+      ...conversation('Fix the login'),
+      location: {
+        computerId: f.target,
+        environmentId: f.target,
+        path: '/data/worktrees/app/fix-the-login-1a2b3c',
+      },
+    };
+    const chat = { ...plain, worktree };
+    await f.call('PUT', 'state', {
+      revision: 0,
+      workspace: { ...emptyShared(), conversations: [chat] },
+    });
+    const held = async () => (await f.call('GET', 'state')).body.workspace.conversations[0];
+    expect((await held()).worktree).toEqual(worktree);
+    const patch = { revision: 1, upsert: [{ ...plain, title: 'Renamed there' }] };
+    expect((await f.call('POST', 'state/patch', patch)).status).toBe(200);
+    expect(await held()).toMatchObject({ title: 'Renamed there', worktree });
+    await f.call('PUT', 'state', {
+      revision: 2,
+      workspace: { ...emptyShared(), conversations: [{ ...plain, archived: true }] },
+    });
+    expect(await held()).toMatchObject({ archived: true, worktree });
+  });
   it('routes sign-ins opened on another device with only an account and a code, read once', async () => {
     const f = await fixture();
     const peers = await f.call(

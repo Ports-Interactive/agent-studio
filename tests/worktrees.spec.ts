@@ -1,0 +1,645 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mockDesktop } from './desktop-helper';
+import { chooseTestFolder } from './folder-helper';
+
+// Where a new chat in a git repository starts (docs/WORKTREES.md): on a branch of its folder, or in
+// a worktree of its own.
+
+const studio = 'C:\\Projects\\studio';
+const worktrees = 'C:\\Users\\test\\AppData\\Local\\studio\\worktrees\\studio';
+const repository = {
+  repository: true,
+  current: 'main',
+  default: 'main',
+  branches: [
+    { name: 'feature/search', remote: 'origin' },
+    { name: 'develop' },
+    { name: 'fix-login', worktree: 'C:\\Projects\\studio-login' },
+    { name: 'main' },
+  ],
+};
+
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
+const send = (page: Page) => page.getByRole('button', { name: 'Send message', exact: true });
+const branch = (page: Page) => page.getByRole('combobox', { name: 'Branch', exact: true });
+const folder = (page: Page) => page.getByRole('combobox', { name: 'Folder', exact: true });
+const worktree = (page: Page) => page.getByRole('button', { name: 'Worktree', exact: true });
+const rows = (page: Page) => page.locator('#conversation-panel-active .conversation-item');
+const drafts = (page: Page) => page.locator('#conversation-panel-active .scratch-item');
+const folders = (page: Page) =>
+  page.locator('#conversation-panel-active .folder-group-toggle').allInnerTexts();
+
+type Call = { op: string; [key: string]: unknown };
+const calls = async (page: Page, op: string) =>
+  ((await page.evaluate(() => (window as any).repositoryCalls ?? [])) as Call[]).filter(
+    (call) => call.op === op,
+  );
+const requests = (page: Page) =>
+  page.evaluate(() => (window as any).runRequests ?? []) as Promise<
+    { runId: string; conversationId: string; location?: { path: string }; mentions?: unknown }[]
+  >;
+const saved = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!));
+const keep = (page: Page, key: string, value: unknown) =>
+  page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, JSON.stringify(value)]);
+const hold = (page: Page, op: string) =>
+  page.evaluate((op) => ((window as any).holdRepository = [op]), op);
+const release = (page: Page) => page.evaluate(() => (window as any).releaseRepository());
+// Ends a reply the mock CLI holds open.
+const finish = (page: Page, runId: string, text = 'Done') =>
+  page.evaluate(
+    ({ runId, text }) => {
+      const run = (window as any).capabilityRuns[runId];
+      run.emit({ kind: 'text', text });
+      run.finish('complete');
+    },
+    { runId, text },
+  );
+// Once what fades in is there.
+async function picture(page: Page, name: string) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => {})),
+    ),
+  );
+  await page.screenshot({ path: `artifacts/worktree-${name}.png` });
+}
+async function chooseBranch(page: Page, name: string) {
+  await branch(page).click();
+  await page.getByRole('option', { name, exact: true }).click();
+}
+async function open(page: Page, found: unknown = repository) {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await keep(page, 'test-repository', found);
+  await chooseTestFolder(page);
+}
+// Starts a chat in a worktree of its own and ends its first reply.
+async function startApart(page: Page, text: string) {
+  if ((await worktree(page).getAttribute('aria-pressed')) === 'false') await worktree(page).click();
+  await composer(page).fill(text);
+  const before = (await requests(page)).length;
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(before + 1);
+  const request = (await requests(page))[before];
+  await finish(page, request.runId);
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  return request;
+}
+
+test('a new chat starts in a worktree of its own, made from the branch chosen', async ({ page }) => {
+  await open(page);
+  // The toolbar shows the branch the folder is on, and the chat would work in the folder itself.
+  await expect(branch(page)).toContainText('main');
+  await expect(worktree(page)).toHaveAttribute('aria-pressed', 'false');
+  await worktree(page).click();
+  await expect(worktree(page)).toHaveAttribute('aria-pressed', 'true');
+  await chooseBranch(page, 'develop');
+  await expect(branch(page)).toContainText('develop');
+  // Nothing happens before the message is sent.
+  expect(await calls(page, 'create')).toEqual([]);
+  expect(await calls(page, 'switch')).toEqual([]);
+  await picture(page, 'new-chat');
+
+  await composer(page).fill('Fix the login page, please!');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  const [made] = await calls(page, 'create');
+  expect(made).toMatchObject({ path: studio, branch: 'develop', name: 'fix-the-login-page-please' });
+  // Its CLI works in the worktree, which is named after its message.
+  const [request] = await requests(page);
+  expect(request.location?.path.startsWith(`${worktrees}\\fix-the-login-page-please-`)).toBe(true);
+  expect(made.id).toBe(request.conversationId);
+  const [chat] = (await saved(page)).conversations;
+  expect(chat.location.path).toBe(request.location?.path);
+  expect(chat.worktree).toEqual({
+    id: chat.id,
+    folder: studio,
+    branch: expect.stringMatching(/^agent-studio\/fix-the-login-page-please-[0-9a-f]{6}$/),
+    base: 'develop',
+  });
+
+  // The chat is listed in its project's folder, and shows the branch it has.
+  await expect(rows(page)).toHaveCount(1);
+  expect(await folders(page)).toEqual([expect.stringContaining('studio')]);
+  await expect(folder(page)).toHaveAttribute('title', studio);
+  await expect(branch(page)).toBeDisabled();
+  await expect(branch(page)).toContainText('fix-the-login-page-please-');
+  await expect(branch(page)).not.toContainText('agent-studio/');
+  await expect(worktree(page)).toHaveCount(0);
+  await finish(page, request.runId);
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await picture(page, 'chat');
+
+  // A new chat in that folder starts from its own branch again, in a worktree as last chosen.
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await expect(folder(page)).toHaveAttribute('title', studio);
+  await expect(branch(page)).toContainText('main');
+  await expect(worktree(page)).toHaveAttribute('aria-pressed', 'true');
+  // It stays chosen over a restart, for that folder only.
+  await expect
+    .poll(async () => (await saved(page)).preferences.worktreeFolders?.length)
+    .toBe(1);
+  await page.reload();
+  await expect(branch(page)).toContainText('main');
+  await expect(worktree(page)).toHaveAttribute('aria-pressed', 'true');
+  await folder(page).click();
+  await page.getByRole('option', { name: 'Standalone', exact: true }).click();
+  await expect(branch(page)).toHaveCount(0);
+  await expect(worktree(page)).toHaveCount(0);
+});
+
+test('a chat on another branch puts its folder on it, with its changes stashed or not', async ({
+  page,
+}) => {
+  await open(page);
+  await keep(page, 'test-switched', {
+    '': { result: 'changes', files: 2, additions: 14, deletions: 3 },
+  });
+  await chooseBranch(page, 'develop');
+  await composer(page).fill('Look around');
+  await send(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Switch to develop' });
+  await expect(dialog).toContainText('main has uncommitted changes in 2 files');
+  await expect(dialog).toContainText('+14');
+  await picture(page, 'switch');
+
+  // Giving up keeps the message, and starts nothing.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('Look around');
+  await expect(composer(page)).toBeEditable();
+  await expect(branch(page)).toContainText('develop');
+  expect(await requests(page)).toEqual([]);
+
+  // Discarding is confirmed once more.
+  await send(page).click();
+  await dialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(dialog).toContainText('will be lost');
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Stash changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await calls(page, 'switch')).map((call) => call.changes)).toEqual([
+    undefined,
+    undefined,
+    'stash',
+  ]);
+  // The chat works in the folder itself, and is like any other.
+  const [request] = await requests(page);
+  expect(request.location?.path).toBe(studio);
+  const [chat] = (await saved(page)).conversations;
+  expect(chat.worktree).toBeUndefined();
+  await expect(branch(page)).toHaveCount(0);
+  await finish(page, request.runId);
+
+  // The next chat starts on the branch the folder has now, without a switch.
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await expect(branch(page)).toContainText('develop');
+  await composer(page).fill('And again');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  expect(await calls(page, 'switch')).toHaveLength(3);
+});
+
+test('chats replying in the folder are named before its branch changes under them', async ({
+  page,
+}) => {
+  await open(page);
+  await composer(page).fill('Work here');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await chooseBranch(page, 'develop');
+  await composer(page).fill('Work there');
+  await send(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Switch to develop' });
+  await expect(dialog).toContainText('Another chat is working in this folder.');
+  expect(await calls(page, 'switch')).toEqual([]);
+  // What the folder holds is learned as it is switched.
+  await keep(page, 'test-switched', {
+    '': { result: 'changes', files: 1, additions: 1, deletions: 0 },
+  });
+  await dialog.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect(dialog).toContainText('uncommitted changes in 1 file');
+  await keep(page, 'test-repository-errors', { switch: 'Git: cannot lock the index' });
+  await dialog.getByRole('button', { name: 'Commit as WIP' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Git: cannot lock the index');
+  await keep(page, 'test-repository-errors', {});
+  await dialog.getByRole('button', { name: 'Commit as WIP' }).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+});
+
+test('a branch another worktree has is worked on there', async ({ page }) => {
+  await open(page);
+  await keep(page, 'test-switched', {
+    '': { result: 'elsewhere', path: 'C:\\Projects\\studio-login' },
+  });
+  await chooseBranch(page, 'fix-login');
+  await composer(page).fill('Go on with it');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await requests(page))[0].location?.path).toBe('C:\\Projects\\studio-login');
+  const [chat] = (await saved(page)).conversations;
+  // It is the user's own, which deleting the chat leaves alone.
+  expect(chat.worktree).toEqual({ folder: studio, branch: 'fix-login' });
+  expect(await folders(page)).toEqual([expect.stringContaining('studio')]);
+  await expect(branch(page)).toContainText('fix-login');
+});
+
+test('a start that fails keeps the message, and one given up leaves nothing', async ({ page }) => {
+  await open(page);
+  await worktree(page).click();
+  await composer(page).fill('Fix the parser');
+  await keep(page, 'test-repository-errors', { create: 'Git: no space left on device' });
+  await send(page).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'no space left' })).toBeVisible();
+  await expect(composer(page)).toHaveValue('Fix the parser');
+  expect(await requests(page)).toEqual([]);
+  expect((await saved(page)).conversations).toEqual([]);
+
+  // While it is made the message waits, and Cancel takes it back.
+  await keep(page, 'test-repository-errors', {});
+  await hold(page, 'create');
+  await send(page).click();
+  const status = page.getByRole('status').filter({ hasText: 'Making the worktree…' });
+  await expect(status).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'no space left' })).toHaveCount(0);
+  await expect(composer(page)).not.toBeEditable();
+  await expect(send(page)).toBeDisabled();
+  for (const control of [branch(page), worktree(page), folder(page)])
+    await expect(control).toBeDisabled();
+  await status.getByRole('button', { name: 'Cancel' }).click();
+  await expect(status).toHaveCount(0);
+  await expect(composer(page)).toBeEditable();
+  await release(page);
+  // What was made meanwhile goes.
+  await expect.poll(async () => (await calls(page, 'remove')).length).toBe(1);
+  const [, given] = await calls(page, 'create');
+  expect(await calls(page, 'remove')).toEqual([
+    expect.objectContaining({ id: given.id, discard: true, forget: true }),
+  ]);
+  expect(await requests(page)).toEqual([]);
+
+  // Sent again it starts as usual.
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+});
+
+test('a chat left while its worktree is made begins out of sight', async ({ page }) => {
+  await open(page);
+  await startApart(page, 'First chat');
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await hold(page, 'create');
+  await composer(page).fill('Second chat');
+  await send(page).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Making the worktree…' })).toBeVisible();
+  await rows(page).filter({ hasText: 'First chat' }).click();
+  await composer(page).fill('A draft of mine');
+  await release(page);
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  // The open chat and what is written in it stay.
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).filter({ hasText: 'First chat' })).toHaveAttribute('aria-current', 'page');
+  await expect(composer(page)).toHaveValue('A draft of mine');
+  await expect(drafts(page)).toHaveCount(0);
+  await rows(page).filter({ hasText: 'Second chat' }).click();
+  await expect(page.getByTestId('message').first()).toContainText('Second chat');
+  await expect(composer(page)).toHaveValue('');
+
+  // One whose start fails out of sight stays a draft, and says why.
+  await rows(page).filter({ hasText: 'First chat' }).click();
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await hold(page, 'create');
+  await keep(page, 'test-repository-errors', { create: 'Git: the disk is full' });
+  await composer(page).fill('Third chat');
+  await send(page).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Making the worktree…' })).toBeVisible();
+  await rows(page).filter({ hasText: 'First chat' }).click();
+  await release(page);
+  await expect(page.getByText('A new chat could not start: Git: the disk is full')).toBeVisible();
+  await expect(drafts(page)).toHaveCount(1);
+  await drafts(page).click();
+  await expect(composer(page)).toHaveValue('Third chat');
+  await expect(composer(page)).toBeEditable();
+});
+
+test('a draft keeps the branch and the worktree chosen for it', async ({ page }) => {
+  await open(page);
+  await chooseBranch(page, 'develop');
+  await composer(page).fill('On develop');
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await expect(branch(page)).toContainText('main');
+  await worktree(page).click();
+  await composer(page).fill('On main, apart');
+  await drafts(page).filter({ hasText: 'On develop' }).click();
+  await expect(branch(page)).toContainText('develop');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (JSON.parse(localStorage.getItem('test-drafts') ?? 'null')?.drafts ?? [])
+          .map((draft: any) => [draft.text, draft.scratch?.branch, draft.scratch?.worktree])
+          .sort(),
+      ),
+    )
+    .toEqual([
+      ['On develop', 'develop', undefined],
+      ['On main, apart', undefined, true],
+    ]);
+  await page.reload();
+  await drafts(page).filter({ hasText: 'On develop' }).click();
+  await expect(branch(page)).toContainText('develop');
+  // A branch that is gone gives way to the folder's own.
+  await keep(page, 'test-repository', {
+    ...repository,
+    branches: repository.branches.filter(({ name }) => name !== 'develop'),
+  });
+  await drafts(page).filter({ hasText: 'On main, apart' }).click();
+  await expect(worktree(page)).toHaveAttribute('aria-pressed', 'true');
+  await drafts(page).filter({ hasText: 'On develop' }).click();
+  await branch(page).click();
+  await expect(page.getByRole('option', { name: 'develop', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(branch(page)).toContainText('main');
+});
+
+test('only a new chat in a git repository has them', async ({ page }) => {
+  await open(page, { repository: false, branches: [] });
+  await expect.poll(async () => (await calls(page, 'branches')).length).toBeGreaterThan(0);
+  await expect(branch(page)).toHaveCount(0);
+  await expect(worktree(page)).toHaveCount(0);
+
+  // The folder became one: returning to the window shows it.
+  await keep(page, 'test-repository', { ...repository, current: undefined, commit: 'a1b2c3d' });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(worktree(page)).toBeVisible();
+  // A folder on no branch shows its commit.
+  await expect(branch(page)).toContainText('a1b2c3d');
+
+  // A comparison makes worktrees of its own.
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(worktree(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(worktree(page)).toBeVisible();
+
+  // Sent as it is, the chat starts in the folder and asks nothing of its repository.
+  await composer(page).fill('Hello');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect(await calls(page, 'create')).toEqual([]);
+  expect(await calls(page, 'switch')).toEqual([]);
+  expect((await requests(page))[0].location?.path).toBe(studio);
+});
+
+test('short of room, the toolbar shows short names whole and the start of long ones', async ({
+  page,
+}) => {
+  await open(page, {
+    ...repository,
+    current: 'feature/a-name-with-no-room',
+    branches: [{ name: 'feature/a-name-with-no-room' }, ...repository.branches],
+  });
+  await expect(branch(page)).toContainText('feature/');
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    workspace.fleet.computers[0].name = 'DESKTOP-WITH-A-NAME-OF-ITS-OWN';
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  await page.reload();
+  await chooseTestFolder(page);
+  const named = (name: string) =>
+    page
+      .getByRole('combobox', { name, exact: true })
+      .locator('.selected-name')
+      .evaluate((text) => ({
+        whole: text.scrollWidth <= text.clientWidth,
+        width: text.clientWidth,
+      }));
+  const shown = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    for (const name of ['Folder', 'Agent', 'Reasoning'])
+      await expect.poll(async () => (await named(name)).whole, name).toBe(true);
+    const [computer, long] = [await named('Computer'), await named('Branch')];
+    expect([computer.whole, long.whole]).toEqual([false, false]);
+    expect(Math.min(computer.width, long.width)).toBeGreaterThan(50);
+  };
+  await shown(1180);
+  await startApart(page, 'Rename every one of those variables');
+  await shown(1280);
+});
+
+test('the branch is found by typing', async ({ page }) => {
+  await open(page, {
+    ...repository,
+    branches: [
+      ...repository.branches,
+      ...Array.from({ length: 450 }, (_, i) => ({ name: `topic-${i}` })),
+    ],
+  });
+  await branch(page).click();
+  const search = page.getByRole('searchbox', { name: 'Find a branch' });
+  await expect(search).toBeFocused();
+  const options = page.getByRole('option');
+  // The folder's own branch first, then the rest as they were last committed to.
+  await expect(options.nth(0)).toHaveText(/main\s*Current/);
+  await expect(options.nth(1)).toHaveText(/feature\/search\s*origin/);
+  await expect(options.nth(3)).toHaveText(/fix-login\s*Worktree/);
+  await picture(page, 'branches');
+  // A long list is drawn as it is scrolled.
+  await expect(options).toHaveCount(200);
+  await page.getByRole('listbox').evaluate((list) => (list.scrollTop = list.scrollHeight));
+  await expect(options).toHaveCount(400);
+
+  await search.fill('IC-44');
+  await expect(options).toHaveCount(11);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(search).toHaveCount(0);
+  await expect(branch(page)).toContainText('topic-441');
+  await expect(branch(page)).toBeFocused();
+
+  // Typing on the closed picker opens it with what was typed.
+  await page.keyboard.type('dev');
+  await expect(search).toHaveValue('dev');
+  await expect(options).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(branch(page)).toBeFocused();
+  await expect(branch(page)).toContainText('topic-441');
+  await branch(page).click();
+  await search.fill('nothing like it');
+  await expect(page.getByText('No branches')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(search).toBeVisible();
+  // A press elsewhere closes it.
+  await composer(page).click();
+  await expect(search).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+});
+
+test('deleting a chat removes its worktree, once its work was named', async ({ page }) => {
+  await open(page);
+  const { conversationId } = await startApart(page, 'Fix the parser');
+  await keep(page, 'test-held', { files: 3, commits: 0, kept: true });
+  const remove = async () => {
+    await rows(page).first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete conversation', exact: true }).click();
+  };
+  const dialog = page.getByRole('alertdialog');
+  await hold(page, 'inspect');
+  await remove();
+  const confirm = dialog.getByRole('button', { name: 'Delete conversation', exact: true });
+  await expect(dialog).toContainText('Checking its worktree…');
+  await expect(confirm).toBeDisabled();
+  await release(page);
+  await expect(dialog).toContainText(
+    'Its worktree will be removed, with 3 uncommitted files. Its branch is kept.',
+  );
+  await picture(page, 'delete');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(await calls(page, 'remove')).toEqual([]);
+
+  await remove();
+  await confirm.click();
+  await expect(rows(page)).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, 'remove')).length).toBe(1);
+  expect(await calls(page, 'remove')).toEqual([
+    expect.objectContaining({ id: conversationId, discard: true, forget: true }),
+  ]);
+
+  // One that cannot be read is kept when it holds work.
+  await startApart(page, 'Fix the lexer');
+  await keep(page, 'test-repository-errors', {
+    inspect: 'The computer is offline.',
+    remove: 'It holds work that is not committed.',
+  });
+  await remove();
+  await expect(confirm).toBeEnabled();
+  await expect(dialog).not.toContainText('worktree');
+  await confirm.click();
+  await expect(rows(page)).toHaveCount(0);
+  await expect(
+    page.getByText(
+      'The worktree of “Fix the lexer” was kept: It holds work that is not committed.',
+    ),
+  ).toBeVisible();
+  expect((await calls(page, 'remove')).at(-1)).toMatchObject({ discard: false, forget: true });
+});
+
+test('chats that share a worktree keep it until the last of them is deleted', async ({ page }) => {
+  await open(page);
+  const { conversationId } = await startApart(page, 'Fix the parser');
+  await rows(page).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Fork conversation' }).click();
+  await expect(rows(page)).toHaveCount(2);
+  const [a, b] = (await saved(page)).conversations;
+  expect(a.worktree).toEqual(b.worktree);
+  const dialog = page.getByRole('alertdialog');
+  const remove = async () => {
+    await rows(page).first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete conversation', exact: true }).click();
+  };
+  await remove();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toContainText('worktree');
+  await dialog.getByRole('button', { name: 'Delete conversation', exact: true }).click();
+  await expect(rows(page)).toHaveCount(1);
+  expect(await calls(page, 'inspect')).toEqual([]);
+  expect(await calls(page, 'remove')).toEqual([]);
+  await remove();
+  await expect(dialog).toContainText('Its worktree will be removed.');
+  await dialog.getByRole('button', { name: 'Delete conversation', exact: true }).click();
+  await expect(rows(page)).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, 'remove')).length).toBe(1);
+  expect(await calls(page, 'remove')).toEqual([
+    expect.objectContaining({ id: conversationId, discard: false, forget: true }),
+  ]);
+});
+
+test('a worktree is removed while its chat stays', async ({ page }) => {
+  await open(page);
+  await startApart(page, 'Fix the parser');
+  const item = page.getByRole('menuitem', { name: 'Remove worktree' });
+  // Not under a reply that runs in it.
+  await composer(page).fill('More');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  await rows(page).first().click({ button: 'right' });
+  await expect(item).toBeDisabled();
+  await page.keyboard.press('Escape');
+  const { runId } = (await requests(page))[1];
+  await page.evaluate(
+    (runId) =>
+      (window as any).capabilityRuns[runId].emit({
+        kind: 'usage',
+        revision: 1,
+        contextInput: 250_000,
+        cache: { at: new Date().toISOString(), ttl: 3600 },
+      }),
+    runId,
+  );
+  await finish(page, runId);
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  const usage = async () => (await saved(page)).conversations[0].messages.at(-1).usage;
+  await expect.poll(async () => (await usage())?.cache?.ttl).toBe(3600);
+
+  await keep(page, 'test-held', { files: 1, commits: 2, kept: true });
+  await rows(page).first().click({ button: 'right' });
+  await item.click();
+  const dialog = page.getByRole('dialog', { name: 'Remove worktree' });
+  await expect(dialog).toContainText('1 uncommitted file and 2 commits on no branch will be lost.');
+  await expect(dialog).toContainText('agent-studio/fix-the-parser-');
+  await picture(page, 'remove');
+  await keep(page, 'test-repository-errors', { remove: 'Something still uses it.' });
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(dialog.getByRole('alert').filter({ hasText: 'Something still uses it.' })).toBeVisible();
+  await keep(page, 'test-repository-errors', {});
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await calls(page, 'remove')).at(-1)).toMatchObject({ discard: true, forget: false });
+  // The chat stays, to go on in it.
+  await expect(rows(page)).toHaveCount(1);
+  const [chat] = (await saved(page)).conversations;
+  expect(chat.worktree.folder).toBe(studio);
+  // Nothing compacts it while it is idle, which would make the worktree again.
+  await expect.poll(usage).toEqual(expect.not.objectContaining({ cache: expect.anything() }));
+  expect((await usage()).contextInput).toBe(250_000);
+
+  // A chat that works in the folder itself has none to remove.
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await worktree(page).click();
+  await composer(page).fill('In the folder');
+  await send(page).click();
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).filter({ hasText: 'In the folder' }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Fork conversation' })).toBeVisible();
+  await expect(item).toHaveCount(0);
+});
+
+test('files named in the folder are the ones of the worktree', async ({ page }) => {
+  await open(page);
+  await worktree(page).click();
+  await composer(page).pressSequentially('Read @src');
+  await page.getByRole('option', { name: 'src/other.ts' }).click();
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  const [chat] = (await saved(page)).conversations;
+  expect(chat.messages[0].mentions).toEqual([
+    expect.objectContaining({ path: `${chat.location.path}/src/other.ts` }),
+  ]);
+});
+
+test('the app starts by naming the folders its chats work in', async ({ page }) => {
+  await open(page);
+  await startApart(page, 'Fix the parser');
+  await page.reload();
+  await expect(composer(page)).toBeVisible();
+  const [chat] = (await saved(page)).conversations;
+  await expect
+    .poll(() => page.evaluate(() => (window as any).prunedWorktrees))
+    .toEqual([[chat.location]]);
+});

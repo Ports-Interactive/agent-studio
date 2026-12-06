@@ -45,6 +45,7 @@ import { snoozesSchema } from './snoozes.ts';
 import { pinsSchema } from './pins.ts';
 import { sidebarOrderSchema } from './sidebar-order.ts';
 import { comparisonsSchema } from './comparisons.ts';
+import { chatWorktreeSchema } from './chat-worktrees.ts';
 import {
   workflowSchema,
   workflowProgressSchema,
@@ -163,6 +164,9 @@ export const preferencesSchema = z.object({
   // their context reached this many tokens (src/lib/idle-compact.ts). Off unless set, on this
   // device only.
   idleCompactTokens: z.number().int().positive().optional(),
+  // The folders whose new chats start in a worktree of their own, as last chosen there, by
+  // `locationKey` (docs/WORKTREES.md). On this device only.
+  worktreeFolders: z.array(z.string()).optional(),
 });
 export type Preferences = z.infer<typeof preferencesSchema>;
 // One part of a message: reasoning, text, or a call, comment or note of the work.
@@ -368,6 +372,8 @@ export const conversationSchema = z.object({
   // The chats it was copied from, nearest first, whose native sessions its first reply forks.
   forkedFrom: z.array(z.string().uuid()).optional(),
   location: locationSchema.optional(),
+  // The git worktree it works in, whose folder its location names.
+  worktree: chatWorktreeSchema.optional(),
   archived: z.boolean().optional(),
   settings: chatSettingsSchema,
   title: z.string(),

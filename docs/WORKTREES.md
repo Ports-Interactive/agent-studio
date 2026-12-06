@@ -1,0 +1,121 @@
+# Branches and worktrees
+
+A new chat in a git repository chooses the branch it starts from, and whether it works in its
+folder or in a git worktree of its own, as Claude's desktop app offers (requested 2026-12-06: "Add
+support to specific if the agent should start by a branch or a worktree like we have in the claude
+code app"). In a worktree, what a chat changes stays apart from the folder and from other chats, so
+several chats can work on one repository side by side.
+
+The toolbar's controls are `src/lib/components/ChatStart.svelte`, the dialogs
+`SwitchBranchDialog.svelte` and `WorktreeDialog.svelte`, the start itself `prepareStart` in
+`src/routes/+page.svelte`, and what devices and computers say to each other
+`src/lib/chat-worktrees.ts`. The computer that has the folder does the work, in
+`src-tauri/src/worktrees/branches.rs` and `chats.rs`, over the git and WSL handling that comparisons
+use (`src-tauri/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
+
+## Choosing
+
+**Branch** and **Worktree** follow Folder in the toolbar of a new chat whose folder is in a git
+repository.
+
+Branch shows the branch the folder is on, or its commit when it is on none. Its list has the
+repository's branches and its remotes' as last fetched, one entry a name: the folder's own, the
+repository's main one, then the most recently committed. Beside a name it says Current, Worktree
+(another worktree has it, whose folder shows on hover) or the remote that has it, when the
+repository has none of its own. Typing finds branches by any part of their name. The list is read
+when the chat shows the folder, when it opens, when the reader returns to the window and as the
+chat starts; nothing is fetched.
+
+Worktree is off unless the last new chat in that folder turned it on, which each device remembers
+(`preferences.worktreeFolders`). A draft keeps both choices, and another folder or computer starts
+them afresh.
+
+Neither shows for Standalone chats, for a folder outside git, ignored by its repository or in one
+without a commit, for workflow chats, while Compare is on (its runs have worktrees of their own),
+or for a computer whose app does not answer about repositories.
+
+## Starting on a branch
+
+Without a worktree, sending the first message puts the folder on the branch chosen, when it is on
+another, as `git switch` does: a remote's branch becomes one of the repository's own that follows
+it, and uncommitted changes stay in the folder. A chat that chose no branch changes nothing.
+
+- **Changes in the way.** When the switch would overwrite uncommitted changes, a dialog says how
+  many files and lines they are, and the reader stashes them (untracked files too, as "Agent Studio:
+  before" the branch), commits them as WIP on the branch they leave, or discards them, which is
+  confirmed once more. Cancel keeps the message and starts nothing.
+- **Chats replying in the folder** would find it on another branch, so the dialog asks first.
+- **A branch another worktree has** cannot be checked out twice: the chat works in that worktree,
+  with the chat it was made for when Agent Studio made it.
+- **An unfinished merge, rebase, cherry-pick or revert** is refused, and so is a branch without the
+  chosen folder.
+
+A switch that fails leaves the folder as it was: files the other branch had already written, as when
+a program holds one of them open, are brought back, and so is what was stashed or committed.
+
+## Starting in a worktree
+
+With Worktree on, sending the first message makes a `git worktree` on a branch of its own, called
+`agent-studio/` and the message's first words with the start of the chat's id, such as
+`agent-studio/fix-the-login-1a2b3c`. It starts at the branch chosen, or where its remote has it when
+that is further along as last fetched, and follows no remote branch. The folder keeps its branch and
+its uncommitted changes. Files the repository's `.worktreeinclude` names, such as `.env`, are
+copied, as Claude Code copies them.
+
+Worktrees live in app data, `worktrees/<repository>/<name>` (`~/.local/share/<identifier>/worktrees/`
+inside a WSL distribution), never in the repository, where a dev server watching it would react.
+
+While it is made, the composer says so, with Cancel, which removes what was made. The reader may
+leave the chat meanwhile: it starts out of sight. A failure keeps the message and says why.
+
+## The chat
+
+A chat in a worktree is an ordinary one whose folder is the worktree's copy of the folder chosen, so
+its CLI, console Run, Model context, mentions, Files edited and Undo work there without knowing
+about worktrees. Files mentioned in its first message become the worktree's. The optional `worktree`
+of the conversation (`{id?, folder, branch, base?}`) keeps the folder it was started in, which is
+where the sidebar lists it, under that folder's icon, and where a new chat from it starts. The
+toolbar shows the branch it was given, with the worktree's path on hover.
+
+Its replies read one line about it from the computer's own record, never from the window
+(`chats::note`): the worktree, its branch, what it started from, and to leave the checkout it was
+made from as it is unless the user asks otherwise.
+
+A fork works in its source's worktree. `worktree` never changes, so a copy of the chat that comes
+back without it, through an older relay or app, gets it back (`sameWorktree` in `src/lib/sync.ts`,
+and the relay's own).
+
+## Removing one
+
+A worktree stays until its chat is deleted or its reader removes it; moving a chat to History does
+neither.
+
+- **Deleting the chat** removes it. The confirmation first says what would go with it, uncommitted
+  files or commits on no branch, and whether its branch stays. Work done there after that keeps
+  the worktree, with a notice. When a chat is deleted on another device or with its workflow, its
+  worktree goes only if it holds nothing.
+- **Remove worktree** in a chat's context menu, once confirmed, removes it while the chat stays. The
+  chat's next message makes it again, on the branch it was on. Its CLI ends with it, so an idle
+  compaction, which that CLI's prompt cache is for, does not.
+- A worktree another chat works in, as a fork does, stays for that chat.
+
+The branch made for it goes too unless it holds commits nothing else has. The folder goes whole or
+not at all, and no link in it is followed out of it. One that a program still uses is tried for 15
+seconds, and, when its chat is gone, again as the app next starts. The app also starts by removing
+worktrees no chat works in, as when its window closed while one was made, unless they hold work.
+
+## Other computers
+
+The computer that has the folder keeps a record of each worktree it made in app data
+`chat-worktrees/<id>.json`, so a window names a worktree by its id, never by a path. Other devices
+ask it through the relay's `repository` job, checked strictly by the relay and by that computer
+(`repositoryRequestSchema`), and only once its heartbeat says `repositories`, which needs both its
+app and the relay to know of them.
+
+## Not yet
+
+- Making a new branch to start on, or fetching before a start.
+- Submodules, which git leaves empty in a new worktree.
+- A setup command, such as `npm ci`, before a chat starts.
+- Moving a chat that has begun into a worktree.
+- Workflow steps that start in worktrees.

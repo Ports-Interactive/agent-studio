@@ -64,6 +64,8 @@ export function forkConversation(source: Conversation, messageId?: string): Conv
       messageId ? (source.messages[end].settings ?? source.settings) : source.settings,
     ),
     ...(source.location ? { location: structuredClone(source.location) } : {}),
+    // Both chats go on in the source's worktree, which goes once neither is left.
+    ...(source.worktree ? { worktree: structuredClone(source.worktree) } : {}),
     archived: false,
     createdAt: now,
     updatedAt: now,

@@ -12,6 +12,7 @@
     LayoutDashboard,
     AppWindow,
     ExternalLink,
+    FoldVertical,
     ShipWheel,
     TimerReset,
     Workflow,
@@ -563,8 +564,8 @@
 
 <article
   class="message"
-  class:user={message.role === 'user' && message.sentBy !== 'limit'}
-  class:continued={message.sentBy === 'limit'}
+  class:user={message.role === 'user' && message.sentBy !== 'limit' && !message.idleCompact}
+  class:continued={message.role === 'user' && (message.sentBy === 'limit' || !!message.idleCompact)}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
   data-message-id={message.id}
@@ -588,6 +589,11 @@
     <!-- The message Agent Studio sent once the usage limit that stopped the chat reset. -->
     <p class="reply-switch">
       <TimerReset size={13} aria-hidden="true" />Continued after the usage limit reset
+    </p>
+  {:else if message.role === 'user' && message.idleCompact}
+    <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts). -->
+    <p class="reply-switch">
+      <FoldVertical size={13} aria-hidden="true" />Compacted before the prompt cache expired
     </p>
   {:else if message.role === 'user' && message.sentBy === 'workflow'}
     <div class="message-avatar workflow-avatar"><Workflow size={15} aria-hidden="true" /></div>

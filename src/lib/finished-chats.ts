@@ -1,6 +1,6 @@
 import { endedWithoutRun, interruptedReplyError, type Conversation, type Message } from './domain';
 
-type Reply = Pick<Message, 'role' | 'status' | 'runId' | 'createdAt' | 'error'>;
+type Reply = Pick<Message, 'role' | 'status' | 'runId' | 'createdAt' | 'error' | 'idleCompact'>;
 type Chat = Pick<Conversation, 'id'> & { messages: readonly Reply[] };
 /** The finished run each chat has not been read since, by conversation. */
 export type FinishedChats = Record<string, string>;
@@ -28,7 +28,8 @@ export function createFinishedChatTracker(now = Date.now) {
     const present = new Set<string>();
     for (const chat of chats) {
       present.add(chat.id);
-      const reply = chat.messages.findLast((m) => m.role === 'assistant');
+      // A compaction Agent Studio ran while the chat was idle leaves the mark of the reply before.
+      const reply = chat.messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
       const runId = reply?.runId;
       // Only a mark for the reply a reader would meet now survives.
       let unread = runId && marked[chat.id] === runId ? runId : undefined;

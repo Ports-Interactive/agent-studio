@@ -533,10 +533,17 @@ function conflictCopy(conversation: Conversation): Conversation {
     title: `${conversation.title} (conflict copy)`,
     titleStatus: 'fallback',
     messages: conversation.messages.map((message) => {
-      if (message.status !== 'running' && !message.autoContinue) return message;
+      if (message.status !== 'running' && !message.autoContinue && !message.usage?.cache)
+        return message;
       const copy: Message = { ...message };
       // The original goes on by itself after a usage limit, so the copy does not.
       delete copy.autoContinue;
+      // So does the prompt cache its replies left, which the original's CLI holds: nothing
+      // compacts the copy for it (src/lib/idle-compact.ts).
+      if (copy.usage?.cache) {
+        const { cache: _cache, ...usage } = copy.usage;
+        copy.usage = usage;
+      }
       if (message.status !== 'running') return copy;
       copy.status = 'cancelled';
       copy.error = copiedReplyError;

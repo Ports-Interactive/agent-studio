@@ -27,7 +27,10 @@ export function createDesktopNotificationTracker(now = Date.now, wake?: (delay: 
     const notices: PushNotice[] = [];
     let soonest = Number.POSITIVE_INFINITY;
     for (const conversation of workspace.conversations) {
-      const message = conversation.messages.findLast((m) => m.role === 'assistant');
+      // A compaction Agent Studio ran while the chat was idle is no news (src/lib/idle-compact.ts).
+      const message = conversation.messages.findLast(
+        (m) => m.role === 'assistant' && !m.idleCompact,
+      );
       if (!message?.runId) continue;
       const old = runs.get(message.runId);
       // A reply restored as interrupted may still be running on another computer, whose copy

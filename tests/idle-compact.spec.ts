@@ -1,0 +1,185 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mockDesktop } from './desktop-helper';
+import { chooseTestFolder } from './folder-helper';
+
+// Compacting an idle Claude chat before its prompt cache expires (src/lib/idle-compact.ts).
+const minute = 60_000;
+
+async function pick(page: Page, label: string, name: string) {
+  await page.getByRole('combobox', { name: label, exact: true }).click();
+  await page.getByRole('option', { name, exact: true }).click();
+}
+const midday = () => {
+  const time = new Date();
+  time.setHours(12, 0, 0, 0);
+  return time;
+};
+const runRequests = (page: Page) =>
+  page.evaluate(
+    () => ((window as any).runRequests ?? []) as { compact?: boolean; messages: any[] }[],
+  );
+const savedChat = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!).conversations[0]);
+const notices = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('test-notices') ?? '[]') as unknown[]);
+const emit = (page: Page, event: unknown) =>
+  page.evaluate((e) => (window as any).emitCapability(e), event);
+
+// A Claude reply whose latest request read and wrote the hour's cache with this much context.
+async function longReply(page: Page, contextInput = 250_000) {
+  await page.getByLabel('Message', { exact: true }).fill('Map the dungeon');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  const at = await page.evaluate(() => new Date().toISOString());
+  await emit(page, {
+    kind: 'usage',
+    revision: 1,
+    scope: 'reply',
+    contextInput,
+    model: 'claude-opus-5-5',
+    cache: { at, ttl: 3600 },
+  });
+  await emit(page, { kind: 'text', text: 'The dungeon is mapped.' });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(page.locator('[data-testid="message"]').last()).toHaveAttribute(
+    'data-status',
+    'complete',
+  );
+}
+
+test('an idle Claude chat compacts before its prompt cache expires, without an alert', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const choice = 'Compact idle Claude chats before their cache expires';
+  await expect(page.getByRole('combobox', { name: choice, exact: true })).toContainText('Off');
+  await pick(page, choice, 'From 200K tokens');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem('test-workspace')!).preferences.idleCompactTokens,
+      ),
+    )
+    .toBe(200_000);
+  await page.screenshot({ path: 'artifacts/idle-compact/settings.png' });
+  await settings.click();
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  await longReply(page);
+
+  // The usage panel says when the cache lapses and when the chat compacts before then.
+  await page.getByRole('button', { name: /Show context usage details/ }).click();
+  await expect(page.getByTestId('prompt-cache')).toHaveText(/^Prompt cache until \d/);
+  await expect(page.getByTestId('idle-compact')).toHaveText(/^Compacts at \d.+ if idle$/);
+  await page.screenshot({ path: 'artifacts/idle-compact/usage-panel.png' });
+  await page.getByRole('button', { name: 'Close usage details' }).click();
+  const before = await savedChat(page);
+
+  // Away from the chat, where its alerts would show.
+  await settings.click();
+  const alerts = (await notices(page)).length;
+  await page.clock.fastForward(53 * minute);
+  expect(await runRequests(page)).toHaveLength(1);
+  await page.clock.fastForward(2 * minute);
+  await expect.poll(() => runRequests(page).then((requests) => requests.length)).toBe(2);
+  const request = (await runRequests(page))[1];
+  expect(request.compact).toBe(true);
+  expect(request.messages.at(-1)).toEqual({ role: 'user', text: '/compact' });
+  // The chat still waits for its reader, so the pending count stays as it was.
+  expect(await page.evaluate(() => localStorage.getItem('test-badge-count'))).toBe('1');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitCapability({
+      kind: 'compaction',
+      compaction: {
+        id: 'c1',
+        revision: 1,
+        status: 'complete',
+        trigger: 'manual',
+        preTokens: 250000,
+        postTokens: 9000,
+      },
+    });
+    w.emitCapability({ kind: 'text', text: 'Context compacted.' });
+    w.finishCapabilities('complete');
+  });
+  await expect
+    .poll(() => savedChat(page).then((chat) => chat.messages.at(-1).status))
+    .toBe('complete');
+  // No alert, no unread mark, and the chat keeps its place in its list.
+  expect(await notices(page)).toHaveLength(alerts);
+  expect(await page.evaluate(() => localStorage.getItem('test-badge-count'))).toBe('1');
+  await expect(page.locator('.conversation-finished')).toHaveCount(0);
+  const after = await savedChat(page);
+  expect(after.updatedAt).toBe(before.updatedAt);
+  expect(after.messages.map((m: any) => [m.role, !!m.idleCompact, !!m.compact])).toEqual([
+    ['user', false, false],
+    ['assistant', false, false],
+    ['user', true, false],
+    ['assistant', true, true],
+  ]);
+
+  // The chat shows Agent Studio's own compaction, never as a message of the user's.
+  await settings.click();
+  const note = page.locator('.message.continued');
+  await expect(note).toHaveText('Compacted before the prompt cache expired');
+  await expect(note.getByRole('button', { name: 'Rewind here' })).toHaveCount(0);
+  await expect(page.locator('.message.user')).toHaveCount(1);
+  await expect(page.getByLabel('Context compaction')).toContainText('Context compacted');
+  await page.screenshot({ path: 'artifacts/idle-compact/compacted.png' });
+  // Nothing was cached after the compaction, so nothing compacts again.
+  await page.getByRole('button', { name: /Show context usage details/ }).click();
+  await expect(page.getByTestId('prompt-cache')).toHaveCount(0);
+  await expect(page.getByTestId('idle-compact')).toHaveCount(0);
+  await page.clock.fastForward(10 * minute);
+  await page.clock.fastForward(50 * minute);
+  expect(await runRequests(page)).toHaveLength(2);
+});
+
+test('an idle chat stays as it is unless Settings turned compaction on, or below its size', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  await longReply(page);
+  await page.getByRole('button', { name: /Show context usage details/ }).click();
+  // The cache shows wherever the reply says how long it lasts.
+  await expect(page.getByTestId('prompt-cache')).toHaveText(/^Prompt cache until \d/);
+  await expect(page.getByTestId('idle-compact')).toHaveCount(0);
+  await page.clock.fastForward(55 * minute);
+  await page.clock.fastForward(minute);
+  expect(await runRequests(page)).toHaveLength(1);
+  // The hour since the request ends.
+  await page.clock.fastForward(5 * minute);
+  await expect(page.getByTestId('prompt-cache')).toHaveText('Prompt cache expired');
+
+  // On, from 300K: a chat of 250K stays as it is.
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  await pick(page, 'Compact idle Claude chats before their cache expires', 'From 300K tokens');
+  await settings.click();
+  await page.getByLabel('Message', { exact: true }).fill('Add a second floor');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => runRequests(page).then((requests) => requests.length)).toBe(2);
+  const at = await page.evaluate(() => new Date().toISOString());
+  await emit(page, {
+    kind: 'usage',
+    revision: 1,
+    scope: 'reply',
+    contextInput: 250_000,
+    model: 'claude-opus-5-5',
+    cache: { at, ttl: 3600 },
+  });
+  await emit(page, { kind: 'text', text: 'Added.' });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await page.clock.fastForward(55 * minute);
+  await page.clock.fastForward(minute);
+  expect(await runRequests(page)).toHaveLength(2);
+});

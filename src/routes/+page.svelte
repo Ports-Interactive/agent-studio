@@ -390,6 +390,8 @@
     startedPlan,
     waitingPlan,
   } from '$lib/auto-continue';
+  import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
+  import { exhaustedUntil } from '$lib/workflow-usage';
   import { accountColorIndex, accountColorValue, assignAccountColors } from '$lib/account-colors';
   import {
     accountActivity,
@@ -3841,7 +3843,11 @@
     // Nothing reports a reply this computer runs without its run, so it is looked for.
     const abandonPoll = setInterval(() => void endAbandonedReplies(), 10_000);
     // A chat a usage limit stopped goes on once the limit resets, from the computer running it.
-    const continuePoll = setInterval(continueLimitedChats, 15_000);
+    // So does an idle chat whose prompt cache is about to expire compact, where that is on.
+    const continuePoll = setInterval(() => {
+      continueLimitedChats();
+      compactIdleChats();
+    }, 15_000);
     // Replies other devices asked for that ran on through a reload wait this long for the relay
     // to take their requests up again, then end here on their own.
     let jobResumeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -7674,6 +7680,9 @@
       // The mission a workflow's orchestrator chat drives, which gives it the mission tools.
       mission?: { runId: string; role: 'orchestrator' };
       resume?: Message;
+      // A compaction this computer runs while the chat is idle, which leaves the chat where
+      // its list had it (src/lib/idle-compact.ts).
+      idle?: boolean;
     },
   ) {
     const { now, compact, takeOver, resume } = options;
@@ -7723,6 +7732,7 @@
         : `${statusFor(responseSettings.provider)?.location ?? 'This computer'} · CLI login`,
       runId,
       ...(compact ? { compact: true } : {}),
+      ...(options.idle ? { idleCompact: true } : {}),
       ...(takeOver ? { tookOver: takeOver.reply.id } : {}),
       promptTokensEstimate: estimatePromptTokens(responseSettings, history),
       blocks: [],
@@ -7747,7 +7757,7 @@
       }
       if (!resume) {
         conversation.messages.push(placeholder);
-        conversation.updatedAt = now;
+        if (!options.idle) conversation.updatedAt = now;
       }
       runs[conversation.id] = runId;
       holdWork(conversation.id);
@@ -7877,7 +7887,8 @@
         delete message().backgroundWait;
         delete heardWaits[runId];
         delete questionDrafts[runId];
-        conversation.updatedAt = new Date().toISOString();
+        if (!options.idle && !message().idleCompact)
+          conversation.updatedAt = new Date().toISOString();
         if (runs[conversation.id] === runId) {
           delete runs[conversation.id];
           delete stopping[conversation.id];
@@ -8142,6 +8153,68 @@
       now,
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
     });
+  }
+  /** Whether this computer compacts a chat while it is idle, where Settings turned that on. */
+  function compactsWhenIdle(conversation: Conversation) {
+    return (
+      !!workspace.preferences.idleCompactTokens &&
+      drivesContinue(conversation) &&
+      !comparisonsByChat.has(conversation.id)
+    );
+  }
+  // Idle chats compacting now, so each starts once.
+  const idleCompacting = new Set<string>();
+  /**
+   * Compacts each idle Claude chat this computer runs whose prompt cache is about to expire, once
+   * its context reached the size Settings names (src/lib/idle-compact.ts): one with nothing queued
+   * whose account can answer, the way the chat's next message would go.
+   */
+  function compactIdleChats() {
+    const tokens = workspace.preferences.idleCompactTokens;
+    if (!loaded || !desktop() || !installation || !tokens) return;
+    const now = Date.now();
+    for (const conversation of workspace.conversations) {
+      // Most chats wait in History, where nothing compacts.
+      if (conversation.archived || conversation.settings.provider !== 'claude') continue;
+      const id = conversation.id;
+      const plan = idleCompactPlan(conversation, tokens);
+      if (!plan || !idleCompactDue(plan, now) || idleCompacting.has(id)) continue;
+      if (!compactsWhenIdle(conversation) || queued[id]?.length || takingOver[id]) continue;
+      if (!canSendQueued(conversation)) continue;
+      const { provider, model, connectionId } = conversation.settings;
+      const reading = snapshotFor(usageSnapshots, { provider, model: '', connectionId });
+      if (exhaustedUntil(reading, { provider, model }, now) != null) continue;
+      idleCompacting.add(id);
+      const sent = new Date(now).toISOString();
+      conversation.messages.push({
+        ...userMessage({ text: '/compact', images: [] }, sent),
+        idleCompact: true,
+      });
+      const catalog = modelCache.get(modelScopeKey(conversation.settings))?.catalog ?? fallbackModels;
+      void startReply(conversation, {
+        now: sent,
+        modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
+        compact: true,
+        idle: true,
+      }).finally(() => idleCompacting.delete(id));
+    }
+  }
+  /** Settings → Idle compaction: from which context this computer's idle Claude chats compact. */
+  async function setIdleCompactTokens(tokens: number | undefined) {
+    if (!loaded) throw new Error('The workspace is still loading.');
+    const preferences = workspace.preferences;
+    const before = preferences.idleCompactTokens;
+    const set = (value: number | undefined) => {
+      if (value) preferences.idleCompactTokens = value;
+      else delete preferences.idleCompactTokens;
+    };
+    set(tokens);
+    try {
+      await persistLocal();
+    } catch {
+      set(before);
+      throw new Error('The setting could not be saved.');
+    }
   }
   /**
    * A chat the user moves to History or snoozes while it waits to go on after a usage limit waits
@@ -10047,6 +10120,9 @@
               compact={() => void send(false, '/compact')}
               changeAutoCompact={(autoCompactTokens) => changeSettings({ ...selectedSettings, autoCompactTokens })}
               compactionSettingsDisabled={activeRunning}
+              idleCompactTokens={active && compactsWhenIdle(active)
+                ? workspace.preferences.idleCompactTokens
+                : undefined}
               bind:expanded={usageExpanded}
               conversation={active}
               settings={selectedSettings}
@@ -10188,6 +10264,8 @@
           {setBalanceIncluded}
           claudeInstructions={workspace.claudeInstructions}
           {saveClaudeInstructions}
+          idleCompactTokens={workspace.preferences.idleCompactTokens}
+          {setIdleCompactTokens}
           importChats={desktop() ? openImport : undefined}
         />
       {/key}

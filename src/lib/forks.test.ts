@@ -96,6 +96,15 @@ describe('conversation forks', () => {
     original.messages[1].tookOver = crypto.randomUUID();
     expect(forkConversation(original).messages[1]).not.toHaveProperty('tookOver');
   });
+  it('leaves the prompt cache to its source, whose CLI holds it', () => {
+    const original = source();
+    const cache = { at: '2026-09-19T12:00:00.000Z', ttl: 3600 };
+    original.messages[3].usage = { contextInput: 250_000, cache };
+    const fork = forkConversation(original);
+    expect(fork.messages[3].usage).toEqual({ contextInput: 250_000 });
+    expect(original.messages[3].usage).toEqual({ contextInput: 250_000, cache });
+    expect(conversationSchema.safeParse(fork).success).toBe(true);
+  });
   it('branches at the chosen finished reply and retains that reply settings', () => {
     const original = source();
     const fork = forkConversation(original, original.messages[1].id);

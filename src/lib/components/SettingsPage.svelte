@@ -7,6 +7,7 @@
   import ClaudeInstructions from './ClaudeInstructions.svelte';
   import CliUpdates from './CliUpdates.svelte';
   import DesktopNotifications from './DesktopNotifications.svelte';
+  import IdleCompactSettings from './IdleCompactSettings.svelte';
   import NewChatSettings, { type BalanceAgent } from './NewChatSettings.svelte';
   import PushNotifications from './PushNotifications.svelte';
   import ReservationSettings from './ReservationSettings.svelte';
@@ -28,6 +29,8 @@
     setBalanceIncluded,
     claudeInstructions,
     saveClaudeInstructions,
+    idleCompactTokens,
+    setIdleCompactTokens,
   }: {
     paired: boolean;
     workspaceSession?: number;
@@ -49,6 +52,9 @@
       value: string | undefined,
       previous: string | undefined,
     ) => Promise<void>;
+    /** From which context this computer's idle Claude chats compact; the desktop app only. */
+    idleCompactTokens?: number;
+    setIdleCompactTokens: (tokens: number | undefined) => Promise<void>;
   } = $props();
   let busy = $state(false);
   let error = $state('');
@@ -91,6 +97,10 @@
           value={claudeInstructions}
           save={saveClaudeInstructions}
         />{/key}
+      {#if desktop()}<IdleCompactSettings
+          tokens={idleCompactTokens}
+          save={setIdleCompactTokens}
+        />{/if}
       <WorkspaceAdministration {paired} {workspaceSession} />
       <section class="workspace-data" aria-labelledby="workspace-data-heading">
         <h2 id="workspace-data-heading"><ShieldCheck size={18} />Workspace data</h2>

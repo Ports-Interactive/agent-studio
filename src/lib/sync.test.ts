@@ -949,6 +949,31 @@ describe('workspace replication', () => {
     expect(kept.map((c) => c.messages[0].status)).toEqual(['running', 'cancelled']);
     expect(kept[1].messages[0].error).toBe(copiedReplyError);
   });
+  it('leaves the prompt cache to the original, whose CLI holds it', () => {
+    const base = emptyShared();
+    const conversation = chat();
+    const cache = { at: '2026-12-06T15:00:00.000Z', ttl: 3600 };
+    conversation.messages.push({
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      status: 'complete',
+      createdAt: '2026-12-06T15:00:00.000Z',
+      runId: crypto.randomUUID(),
+      settings: conversation.settings,
+      blocks: [{ type: 'markdown', text: 'Mapped' }],
+      usage: { contextInput: 250_000, cache },
+    });
+    base.conversations.push(conversation);
+    // The next reply's settings changed on both devices, which keeps both copies.
+    const local = structuredClone(base);
+    local.conversations[0].settings = { ...conversation.settings, instructions: 'Here' };
+    const remote = structuredClone(base);
+    remote.conversations[0].settings = { ...conversation.settings, instructions: 'There' };
+    const [original, copy] = mergeShared(base, local, remote).conversations;
+    expect(original.messages[0].usage).toEqual({ contextInput: 250_000, cache });
+    expect(copy.title).toBe('Original (conflict copy)');
+    expect(copy.messages[0].usage).toEqual({ contextInput: 250_000 });
+  });
   it('surfaces conflicting connection routing instead of silently choosing an account', () => {
     const base = emptyShared();
     base.fleet.computers.push({ id: crypto.randomUUID(), name: 'Desktop' });

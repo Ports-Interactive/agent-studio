@@ -523,7 +523,9 @@ export function pushService({
       for (const conversation of after.conversations) {
         const previous = earlier.get(conversation.id);
         const message = conversation.messages.at(-1);
-        if (!message || message.role !== 'assistant' || !message.runId) continue;
+        // A compaction a computer ran while the chat was idle is no news (src/lib/idle-compact.ts).
+        if (!message || message.role !== 'assistant' || !message.runId || message.idleCompact)
+          continue;
         // A conflict copy's reply, or one its computer found abandoned, ended without its run.
         // Its run's own end alerts once, under the receipt a copy's would have taken.
         if (endedWithoutRun(message)) continue;

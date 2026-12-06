@@ -10,6 +10,7 @@
   import type { ModelInfo } from '$lib/models';
   import { contextPace, quotaPace, recommendation, recommendationTitle } from '$lib/pace';
   import { limitTotals, shareLabel, windowShare, type LimitUse } from '$lib/limit-use';
+  import { cacheLabel, chatCache, clockTime, idleCompactPlan } from '$lib/idle-compact';
   import {
     checkedLabel,
     compactTokens,
@@ -40,6 +41,7 @@
     compact = () => {},
     changeAutoCompact = () => {},
     compactionSettingsDisabled = false,
+    idleCompactTokens,
   }: {
     conversation?: Conversation;
     settings: ChatSettings;
@@ -63,6 +65,11 @@
     compact?: () => void;
     changeAutoCompact?: (tokens?: number) => void;
     compactionSettingsDisabled?: boolean;
+    /**
+     * From which context this computer compacts the chat while it is idle, when it runs the chat
+     * and that is on (src/lib/idle-compact.ts).
+     */
+    idleCompactTokens?: number;
   } = $props();
   let now = $state(Date.now());
   onMount(() => {
@@ -87,6 +94,12 @@
   const chatLimits = $derived(limitTotals(chatLimitUse));
   const chatShare = (share: number) => (share > 0 ? ` This chat: ${shareLabel(share)}.` : '');
   const contextHealth = $derived(contextPace(conversation, settings, context));
+  // How long the provider keeps the chat's prompt cache, and when this computer compacts the chat
+  // before it lapses, should nothing else happen first.
+  const cache = $derived(chatCache(conversation));
+  const idlePlan = $derived(
+    conversation && idleCompactTokens ? idleCompactPlan(conversation, idleCompactTokens) : undefined,
+  );
   const showContextGuidance = $derived(
     contextHealth.tone === 'watch' ||
       contextHealth.tone === 'danger' ||
@@ -304,6 +317,15 @@
               disabled={compactionSettingsDisabled}
               change={changeAutoCompact}
             />
+            {#if cache}<p
+                data-testid="prompt-cache"
+                title={`Kept ${cache.ttl >= 3600 ? 'an hour' : `${Math.round(cache.ttl / 60)} minutes`} from the latest request`}
+              >
+                {cacheLabel(cache, now)}
+              </p>{/if}
+            {#if idlePlan && now < idlePlan.until}<p data-testid="idle-compact">
+                Compacts at {clockTime(idlePlan.due)} if idle
+              </p>{/if}
           </div>{/if}
         {#each limits as window (window.id)}
           <div

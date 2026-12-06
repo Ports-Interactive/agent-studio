@@ -29,7 +29,8 @@ export function pendingChatCount(
   ).length;
 }
 function working(m: Message, runStatuses?: ReadonlyMap<string, string>) {
-  if (m.role !== 'assistant' || m.status !== 'running') return false;
+  // A compaction Agent Studio runs while the chat is idle leaves it waiting for the user.
+  if (m.role !== 'assistant' || m.status !== 'running' || m.idleCompact) return false;
   const run = runStatuses?.get(m.runId ?? '');
   if (run) return !['complete', 'cancelled', 'error', 'waiting'].includes(run);
   return !awaitingAnswer(m);

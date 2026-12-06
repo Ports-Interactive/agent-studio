@@ -6,6 +6,7 @@ pub mod compaction;
 pub mod file_changes;
 pub(crate) mod hooks;
 pub mod plan;
+pub mod prompt_cache;
 pub mod proposed_plan;
 mod reasoning;
 #[cfg(test)]
@@ -29,6 +30,10 @@ pub struct TokenUsage {
     pub compact_window: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact_at: Option<u64>,
+    /// Claude: when the reply's latest request of its own began and how long the provider keeps
+    /// the conversation's prompt cache from then (`prompt_cache`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<prompt_cache::PromptCache>,
     pub cost_usd: Option<f64>,
     /// Claude: the running total `cost_usd` was counted from, where it is known. Without it the
     /// cost may hold what the session had cost before this reply's CLI (`follow_cost`), which the
@@ -236,6 +241,8 @@ pub struct Decoder {
     model: Option<String>,
     /// Where Claude Code compacts the conversation by itself, which the reply asks the CLI.
     compact_window: compact_window::Questions,
+    /// The conversation's prompt cache after the reply's latest request of its own.
+    prompt_cache: prompt_cache::Follow,
     tools: activity::ToolDecoder,
     file_changes: file_changes::FileChangeDecoder,
     plan: plan::PlanDecoder,
@@ -316,11 +323,14 @@ impl Decoder {
     /// reports it. A turn reports its result only when it ends, which can be hundreds of calls
     /// later, and a reply stopped or cut off before then keeps this reading.
     fn context_reading(&mut self) -> Option<RunEvent> {
+        let cache = self.prompt_cache.reading();
         let unchanged = match &self.reading {
             Some(reading) => {
-                reading.context_input == self.context_input && reading.model == self.model
+                reading.context_input == self.context_input
+                    && reading.model == self.model
+                    && reading.cache == cache
             }
-            None => self.context_input.is_none(),
+            None => self.context_input.is_none() && cache.is_none(),
         };
         if unchanged {
             return None;
@@ -335,6 +345,7 @@ impl Decoder {
         }
         reading.context_input = self.context_input;
         reading.model.clone_from(&self.model);
+        reading.cache = cache;
         (reading.compact_window, reading.compact_at) =
             self.compact_window.of(self.model.as_deref());
         Some(RunEvent::Usage {
@@ -546,8 +557,10 @@ impl Decoder {
                     // The page drops the reading it had, so the next request reports its own.
                     if let Some(reading) = &mut self.reading {
                         reading.context_input = None;
+                        reading.cache = None;
                     }
                     self.compact_window.compacted();
+                    self.prompt_cache.compacted();
                 }
                 events.push(RunEvent::Compaction { compaction });
             }
@@ -567,6 +580,7 @@ impl Decoder {
         {
             self.context_input = input_with_cache(&v["message"]["usage"]);
             self.model = v["message"]["model"].as_str().map(String::from);
+            self.prompt_cache.request(&v["message"], prompt_cache::now);
             events.extend(self.context_reading());
         }
         // A request's response starts with its input, before its first block, which a long
@@ -583,6 +597,7 @@ impl Decoder {
                 if let Some(model) = message["model"].as_str() {
                     self.model = Some(model.into());
                 }
+                self.prompt_cache.request(message, prompt_cache::now);
                 events.extend(self.context_reading());
             }
         }
@@ -778,6 +793,7 @@ impl Decoder {
                         context_window: model_usage.and_then(|m| m["contextWindow"].as_u64()),
                         compact_window,
                         compact_at,
+                        cache: self.prompt_cache.reading(),
                         cost_usd,
                         cost_from: cost_usd.and(self.cost_baseline),
                         model: self.model.clone(),
@@ -1244,6 +1260,62 @@ mod tests {
         };
         assert_eq!(usage.input, Some(5000));
         assert_eq!(usage.context_input, None);
+    }
+    #[test]
+    fn claude_readings_say_how_long_the_prompt_cache_lasts() {
+        let readings = |events: Vec<RunEvent>| -> Vec<TokenUsage> {
+            events
+                .into_iter()
+                .filter_map(|e| match e {
+                    RunEvent::Usage { usage } => Some(usage),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = |id: &str, hour: u64| {
+            serde_json::json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":id,"model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_read_input_tokens":9000,"cache_creation_input_tokens":hour,"cache_creation":{"ephemeral_1h_input_tokens":hour,"ephemeral_5m_input_tokens":0}}}}}).to_string()
+        };
+        let mut d = Decoder::default();
+        // A reply before this change, and Codex, report no cache.
+        assert_eq!(TokenUsage::default().cache, None);
+        let first = readings(d.decode("claude", &start("m1", 905)));
+        let cache = first[0].cache.clone().expect("The request's cache");
+        assert_eq!(cache.ttl, prompt_cache::HOUR);
+        let began = chrono::DateTime::parse_from_rfc3339(&cache.at).unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339(&prompt_cache::now().unwrap()).unwrap();
+        assert!((now - began).num_seconds().abs() < 60);
+        // Its blocks keep the time it began, and a sub-agent's requests keep their own cache.
+        let block = r#"{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_read_input_tokens":9000,"cache_creation_input_tokens":905,"cache_creation":{"ephemeral_1h_input_tokens":905,"ephemeral_5m_input_tokens":0}},"content":[]}}"#;
+        assert!(readings(d.decode("claude", block)).is_empty());
+        let mut child: Value = serde_json::from_str(&start("c1", 50)).unwrap();
+        child["parent_tool_use_id"] = serde_json::json!("call");
+        assert!(readings(d.decode("claude", &child.to_string())).is_empty());
+        // Claude Code's own messages ran no request.
+        let own = r#"{"type":"assistant","message":{"id":"s","model":"<synthetic>","usage":{"input_tokens":0},"content":[]}}"#;
+        assert!(readings(d.decode("claude", own)).is_empty());
+        // The result keeps the cache of the reply's latest request.
+        let result = readings(d.decode("claude", r#"{"type":"result","usage":{"input_tokens":2,"cache_read_input_tokens":9000,"output_tokens":4}}"#));
+        assert_eq!(result[0].cache, Some(cache.clone()));
+        assert_eq!(
+            serde_json::to_value(&result[0]).unwrap()["cache"],
+            serde_json::json!({"at": cache.at, "ttl": 3600})
+        );
+        // A compaction leaves nothing cached until the next request writes the summary.
+        let compacted = readings(d.decode(
+            "claude",
+            r#"{"type":"system","subtype":"compact_boundary","uuid":"b","compact_metadata":{"trigger":"auto"}}"#,
+        ));
+        assert!(compacted.iter().all(|u| u.cache.is_none()));
+        let result = readings(d.decode(
+            "claude",
+            r#"{"type":"result","usage":{"input_tokens":2,"output_tokens":4}}"#,
+        ));
+        assert_eq!(result[0].cache, None);
+        let next = readings(d.decode("claude", &start("m2", 0)));
+        assert_eq!(
+            next[0].cache.as_ref().map(|c| c.ttl),
+            Some(prompt_cache::HOUR)
+        );
     }
     #[test]
     fn claude_reports_each_requests_context_while_its_turn_runs() {

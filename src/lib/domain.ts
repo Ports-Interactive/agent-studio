@@ -159,6 +159,10 @@ export const preferencesSchema = z.object({
   // (`balanceExcluded`), which counts until the list is next changed.
   balanceExcludedConnections: z.array(z.string().uuid()).optional(),
   balanceExcluded: z.array(z.string().uuid()).optional(),
+  // Idle Claude chats this computer runs compact shortly before their prompt cache expires once
+  // their context reached this many tokens (src/lib/idle-compact.ts). Off unless set, on this
+  // device only.
+  idleCompactTokens: z.number().int().positive().optional(),
 });
 export type Preferences = z.infer<typeof preferencesSchema>;
 // One part of a message: reasoning, text, or a call, comment or note of the work.
@@ -187,6 +191,15 @@ export const tokenUsageSchema = z.object({
   // and the context it compacts at by itself (src-tauri/src/protocol/compact_window.rs).
   compactWindow: tokenCount,
   compactAt: tokenCount,
+  // Claude: when the reply's latest request of its own began, on its computer's clock, and how
+  // long the provider keeps the conversation's prompt cache from then, in seconds
+  // (src-tauri/src/protocol/prompt_cache.rs).
+  cache: z
+    .object({
+      at: z.string(),
+      ttl: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    })
+    .optional(),
   costUsd: z.number().nonnegative().nullable().optional(),
   // Claude: the session's running total that the reply's cost was counted from, where it was known
   // (src-tauri/src/protocol.rs, src/lib/claude-costs.ts).
@@ -301,6 +314,11 @@ export const messageSchema = z
     // A message the user did not write: a workflow's, such as a mission's update, or the one
     // Agent Studio sends once a usage limit that stopped the chat resets (`limit`).
     sentBy: z.enum(['workflow', 'limit']).optional(),
+    // The /compact Agent Studio sends by itself while the chat is idle, before the prompt cache
+    // of its last reply expires, and the reply that answers it: neither raises an alert, marks
+    // the chat or moves it up its list (src/lib/idle-compact.ts). Apart from sentBy, whose values
+    // earlier releases validate strictly.
+    idleCompact: z.boolean().optional(),
   })
   .refine(
     (message) =>

@@ -185,6 +185,21 @@ pub struct Snapshot {
     /// the memory new work may start on, which say what they wait for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub builds: Option<BuildsView>,
+    /// Messages chats sent each other (`chat_message`) that their readers have not read yet,
+    /// oldest first: the sidebar shows each travel from its sender's row to its reader's, which
+    /// marks it until it is read (requested 2026-12-06).
+    pub messages: Vec<MailView>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailView {
+    pub id: u64,
+    pub from: String,
+    pub to: String,
+    pub sent_at: u64,
+    /// The chat holding the computer asks its reader to hand over what it holds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hand_over: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -576,6 +591,13 @@ struct Message {
     text: String,
     /// The chat holding the computer asks the reader to hand over what it holds.
     hand_over: bool,
+    /// A chat's message: its number and when it was sent, for the window (`MailView`).
+    sent: Option<Sent>,
+}
+#[derive(Clone, Copy)]
+struct Sent {
+    id: u64,
+    at: u64,
 }
 /// A reply that reads messages: where it shows them, and for Codex the thread of its own agent,
 /// whose commands alone take them.
@@ -1276,7 +1298,8 @@ impl Broker {
     }
 
     /// `conversation` no longer replies: what it was asked to hand over ends, and the messages
-    /// it did not read go back to their senders as a notice. Returns whether an ask ended.
+    /// it did not read go back to their senders as a notice. Returns whether an ask ended or a
+    /// chat's message went, which the window shows.
     fn reply_gone(&self, state: &mut State, conversation: &str, now: Instant) -> bool {
         let mut ended = false;
         // What it stopped without reserving afterwards reports nowhere.
@@ -1306,6 +1329,7 @@ impl Broker {
             .into_iter()
             .partition(|m| m.to == conversation && state.outcomes.get(&m.to) != Some(&m.text));
         state.messages = rest;
+        ended |= unread.iter().any(|m| m.sent.is_some());
         for message in unread {
             let Some(from) = message.from else { continue };
             if state.runs.values().any(|r| r.conversation == from) {
@@ -1317,6 +1341,7 @@ impl Broker {
                         self.named(conversation)
                     ),
                     hand_over: false,
+                    sent: None,
                 });
             }
         }
@@ -1377,11 +1402,17 @@ impl Broker {
                     first.others.clear();
                 }
             }
+            state.next += 1;
+            let sent = Sent {
+                id: state.next,
+                at: epoch_ms(),
+            };
             state.messages.push(Message {
                 from: Some(from.into()),
                 to: to.clone(),
                 text: text.trim().into(),
                 hand_over,
+                sent: Some(sent),
             });
             self.settled(&mut state, now);
             self.view(&state)
@@ -1403,7 +1434,7 @@ impl Broker {
     /// Takes the messages waiting for `conversation`, as text for its agent, and shows each in its
     /// reply's Work history. None when none waits.
     pub fn deliver(&self, conversation: &str) -> Option<String> {
-        let (text, sink, shown) = {
+        let (text, sink, shown, snapshot) = {
             let mut state = self.lock();
             if !state.messages.iter().any(|m| m.to == conversation) {
                 return None;
@@ -1462,15 +1493,23 @@ impl Broker {
                 .values()
                 .find(|r| r.conversation == conversation)
                 .and_then(|r| r.sink.clone());
-            (texts.join("\n\n"), sink, shown)
+            // A chat's message read leaves the reader's row in the sidebar.
+            let snapshot = mine
+                .iter()
+                .any(|m| m.sent.is_some())
+                .then(|| self.view(&state));
+            (texts.join("\n\n"), sink, shown, snapshot)
         };
         if let Some(sink) = sink {
             for (id, from, text, hand_over) in shown {
                 sink(ToolActivity::received_message(&id, &from, &text, hand_over));
             }
         }
-        // An ask read changes nothing the window shows, and a sender may wait on its reader.
-        self.version.send_modify(|version| *version += 1);
+        // A sender may wait on its reader.
+        match snapshot {
+            Some(snapshot) => self.publish(snapshot),
+            None => self.version.send_modify(|version| *version += 1),
+        }
         Some(text)
     }
 
@@ -2307,6 +2346,7 @@ impl Broker {
                     to,
                     text,
                     hand_over: false,
+                    sent: None,
                 });
             }
         }
@@ -2324,6 +2364,7 @@ impl Broker {
                         plural(others, "chat waited", "chats waited")
                     ),
                     hand_over: false,
+                    sent: None,
                 });
             }
         }
@@ -2455,6 +2496,7 @@ impl Broker {
                     capitalized(&self.named(holder))
                 ),
                 hand_over: false,
+                sent: None,
             });
         }
         // Waits that ended before every reservation still in line began report nothing more.
@@ -3648,6 +3690,20 @@ impl Broker {
         // When something that began at `at` began, on the window's clock.
         let at_ms = |at: Instant| now_ms.saturating_sub(ms(now.saturating_duration_since(at)));
         Snapshot {
+            messages: state
+                .messages
+                .iter()
+                .filter_map(|m| {
+                    let sent = m.sent?;
+                    Some(MailView {
+                        id: sent.id,
+                        from: m.from.clone()?,
+                        to: m.to.clone(),
+                        sent_at: sent.at,
+                        hand_over: m.hand_over,
+                    })
+                })
+                .collect(),
             waits: {
                 // Each chat's earliest wait, with what the reservation refused it last.
                 let mut waits: Vec<WaitView> = vec![];
@@ -5056,6 +5112,7 @@ impl Broker {
                     to: to.into(),
                     text,
                     hand_over: false,
+                    sent: None,
                 });
             };
             for car in &landed {
@@ -5135,6 +5192,7 @@ impl Broker {
                             plural(landed.len(), "branch", "branches")
                         ),
                         hand_over: false,
+                        sent: None,
                     });
                 }
                 state.landings.push(train::Landing {

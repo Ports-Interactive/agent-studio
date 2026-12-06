@@ -654,6 +654,51 @@ async fn a_message_ends_a_wait_and_says_where_the_computer_stands() {
     assert!(broker.deliver("ui").is_none());
 }
 
+/// Messages chats send each other show in the window until their readers read them, so the
+/// sidebar can show each travel from its sender's row to its reader's (requested 2026-12-06).
+#[tokio::test]
+async fn the_window_shows_a_chats_message_until_its_reader_reads_it() {
+    let published = Arc::new(Mutex::new(vec![]));
+    let record = published.clone();
+    let broker = Broker::new(
+        Box::new(move |snapshot: &Snapshot| record.lock().unwrap().push(snapshot.messages.clone())),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    let last = || published.lock().unwrap().last().cloned();
+    broker.run_started("run-bench", "bench");
+    broker.run_started("run-ui", "ui");
+    broker
+        .message("bench", "ui", "About ten minutes.", false)
+        .unwrap();
+    let mail = broker.snapshot().messages;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(
+        (
+            mail[0].from.as_str(),
+            mail[0].to.as_str(),
+            mail[0].hand_over
+        ),
+        ("bench", "ui", false)
+    );
+    assert!(mail[0].sent_at > 0);
+    assert_eq!(last(), Some(mail.clone()));
+    // Its reader's next tool call reads it, and it leaves the window.
+    assert!(broker.deliver("ui").is_some());
+    assert!(broker.snapshot().messages.is_empty());
+    assert_eq!(last(), Some(vec![]));
+    // One its reader never reads leaves once the reader's reply ends, and the notice its sender
+    // hears instead is Agent Studio's, which the window does not show.
+    broker.message("ui", "bench", "Done yet?", false).unwrap();
+    let unread = broker.snapshot().messages;
+    assert!(unread[0].id > mail[0].id);
+    broker.run_ended("run-bench");
+    assert!(broker.snapshot().messages.is_empty());
+    assert_eq!(last(), Some(vec![]));
+    assert!(broker.deliver("ui").unwrap().contains("was not read"));
+}
+
 #[tokio::test]
 async fn only_what_a_chat_that_no_longer_replies_left_running_is_stopped() {
     let background = vec![BackgroundWork {

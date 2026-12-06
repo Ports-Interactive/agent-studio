@@ -1348,6 +1348,23 @@ pre {
   flex: none;
   color: var(--text-muted);
 }
+/* What agents do to each other and to their context, as they work (requested 2026-12-06): an
+   envelope in the accent while a message another chat sent waits for this chat's agent, hidden
+   while that message still travels to it (MessageFlights.svelte), and two arrows pressing a line
+   flat while the running reply compacts its context. */
+.conversation-item .conversation-mail {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--accent-strong);
+  font-style: normal;
+}
+.conversation-item .conversation-mail.arriving {
+  opacity: 0;
+}
+.conversation-item .conversation-compacting {
+  color: var(--accent-strong);
+}
 /* Screens sit under their computer, each marked by a page in the gutter; one whose jobs run
    ends with a spinner in the accent. */
 .screen-item > svg {

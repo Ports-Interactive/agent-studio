@@ -74,8 +74,8 @@ describe('lulls, turns, build slots and what ran beside a measurement', () => {
     expect(pcBusy(snapshot)).toBe(true);
     // A turn held with nobody waiting, and nothing else, is no reason to show the indicator.
     expect(pcBusy({ reservations: [], turns: [snapshot.turns[0]], slots: [] })).toBe(false);
-    // A host older than turns and slots sends neither, nor the chats waiting, the grants and the
-    // merge trains.
+    // A host older than turns and slots sends neither, nor the chats waiting, the grants, the
+    // merge trains and the messages chats sent each other.
     expect(pcSnapshotSchema.parse({ reservations: [] })).toEqual({
       reservations: [],
       turns: [],
@@ -84,6 +84,7 @@ describe('lulls, turns, build slots and what ran beside a measurement', () => {
       waits: [],
       grants: [],
       trains: [],
+      messages: [],
     });
   });
 

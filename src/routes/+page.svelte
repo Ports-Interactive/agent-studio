@@ -107,7 +107,9 @@
     Columns3,
     TimerReset,
     Play,
+    Mail,
   } from '@lucide/svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import {
     pcBusy,
     pcChatState,
@@ -118,12 +120,22 @@
     pcReservationTitle,
     type PcBuilds,
     type PcGrant,
+    type PcMessage,
     type PcReservation,
     type PcSlot,
     type PcTrain,
     type PcTurn,
     type PcWait,
   } from '$lib/pc-reservations';
+  import {
+    arrivingMail,
+    compactingNow,
+    mailRead,
+    unreadByChat,
+    unreadNote,
+  } from '$lib/sidebar-motion';
+  import MessageFlights from '$lib/components/MessageFlights.svelte';
+  import CompactingMark from '$lib/components/CompactingMark.svelte';
   import {
     abandonedReplyError,
     initialWorkspace,
@@ -2359,6 +2371,14 @@
   // The memory builds and runs hold, and the builds running while others wait for room.
   let pcGrants = $state<PcGrant[]>([]);
   let pcBuilds = $state<PcBuilds>();
+  // Messages chats sent each other that their agents have not read yet: each travels from its
+  // sender's row in the sidebar to its reader's, which shows an envelope until it is read
+  // (src/lib/sidebar-motion.ts). `flownMessages` holds those whose envelope may show: landed, or
+  // never flown.
+  let pcMessages = $state<PcMessage[]>([]);
+  const flownMessages = new SvelteSet<number>();
+  const pcUnread = $derived(unreadByChat(pcMessages));
+  const mailArriving = $derived(arrivingMail(pcMessages, flownMessages, Date.now()));
   // A chat's title, or a repository's merge train where its id stands for a chat's, or the
   // workflow, run or screen whose job waits at the gate or runs past it.
   const pcChatTitle = (id: string) =>
@@ -3724,6 +3744,7 @@
       pcTrains = snapshot.trains;
       pcGrants = snapshot.grants;
       pcBuilds = snapshot.builds;
+      pcMessages = snapshot.messages;
     });
     const stopUsageRefresh = watchUsageRefresh(refreshUsageConnection);
     const stopNotificationView = watchNotificationView(
@@ -8801,8 +8822,11 @@
     pcNow,
     c.id,
     pcChatTitle,
-  )}{@const notes = [
+  )}{@const compacting = compactingNow(runningReply)}{@const mail = pcUnread.get(c.id)}{@const mailNote =
+    mail && unreadNote(mail, pcChatTitle)}{@const notes = [
     ...rowNotes(finished, monitors, plan, snoozed),
+    ...(compacting ? ['Compacting context'] : []),
+    ...(mailNote ? [mailNote] : []),
     ...(pc ? [pc.title] : []),
   ]}{@const uses = rowUses(c, runningReply)}{@const compared = comparisonsByChat.get(c.id)}{@const current =
     chatShown(c)}
@@ -8857,7 +8881,14 @@
           icon={folderIconOf(iconsByFolder, pinned.location)?.icon}
           size={13}
         />{:else if pinned}<MessageCircle size={13} aria-hidden="true" />{/if}<span>{c.title}</span
-      >{#if plan}<small class="conversation-plan" aria-hidden="true"
+      ><!-- A message another chat sent it waits in an envelope, where its flight lands, until its
+           agent reads it; the envelope's block is its chat's, so a row reused for another chat
+           never plays its going. -->{#key c.id}{#if mail}<i
+            class="conversation-mail"
+            class:arriving={mailArriving.has(c.id)}
+            aria-hidden="true"
+            out:mailRead><Mail size={14} /></i
+          >{/if}{/key}{#if plan}<small class="conversation-plan" aria-hidden="true"
           >{plan.count}/{plan.total}</small
         >{/if}<!-- Where it stands with this computer, as the monitoring pulse marks a monitor:
            reserving it, waiting for it (or a build slot, or its turn), or holding a landing turn.
@@ -8873,6 +8904,8 @@
           size={14}
           class="conversation-turn"
           aria-hidden="true"
+        />{/if}{#if compacting}<CompactingMark
+          class="conversation-compacting"
         />{/if}{#if runningReply && awaitingAnswer(runningReply)}<MessageCircleQuestionMark
           size={14}
           class="conversation-waiting"
@@ -8959,6 +8992,7 @@
     aria-modal={mobile && sidebarOpen ? true : undefined}
     aria-label="Conversations"
   >
+    {#if desktop()}<MessageFlights messages={pcMessages} flown={flownMessages} />{/if}
     <button
       class="icon-button mobile-close"
       aria-label="Close conversations"

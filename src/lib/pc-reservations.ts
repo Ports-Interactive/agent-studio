@@ -132,6 +132,19 @@ export const pcTrainSchema = z.object({
   cars: z.array(pcCarSchema).catch([]),
 });
 export type PcTrain = z.infer<typeof pcTrainSchema>;
+/**
+ * A message a chat sent another with chat_message that its reader has not read yet, which the
+ * sidebar shows travel between their rows (requested 2026-12-06; `reservations::MailView`).
+ */
+export const pcMessageSchema = z.object({
+  id: z.number(),
+  from: z.string(),
+  to: z.string(),
+  sentAt: z.number(),
+  /** The chat holding the computer asks its reader to hand over what it holds. */
+  handOver: z.boolean().optional(),
+});
+export type PcMessage = z.infer<typeof pcMessageSchema>;
 export const pcSnapshotSchema = z.object({
   reservations: z.array(pcReservationSchema),
   turns: z.array(pcTurnSchema).catch([]),
@@ -143,6 +156,8 @@ export const pcSnapshotSchema = z.object({
   grants: z.array(pcGrantSchema).catch([]),
   trains: z.array(pcTrainSchema).catch([]),
   builds: pcBuildsSchema.optional().catch(undefined),
+  /** Messages chats sent each other that their readers have not read yet, oldest first. */
+  messages: z.array(pcMessageSchema).catch([]),
 });
 export type PcSnapshot = z.infer<typeof pcSnapshotSchema>;
 

@@ -480,7 +480,12 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   own, Message from another chat, with the text in its details. A chat that is not replying
   cannot read one, so the sender is told at once, and a message its reader's reply ended before
   reading goes back to its sender as a notice. Codex refuses a steer without input, so no message
-  reaches a chat as the user's.
+  reaches a chat as the user's. The window's snapshot lists the messages chats sent each other
+  that their readers have not read yet (`messages`: an id, sender, reader, when it was sent and
+  whether it asks to hand over), published as one is sent, read or goes back, so the sidebar
+  shows each fly from its sender's row to its reader's and marks the reader's row with an
+  envelope until it is read (requested 2026-12-06, `src/lib/sidebar-motion.ts`); the text stays
+  with its reader.
 - **Handing over.** A chat may still need something the measurement waits for, such as an editor
   it works with. Rather than waiting for its whole reply, the chat holding the computer asks it
   with `chat_message` and `hand_over`: that chat's commands run again while it finishes, and the

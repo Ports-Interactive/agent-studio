@@ -1,6 +1,6 @@
 [Unit]
 Description=Install new Agent Studio releases
-Documentation=https://github.com/simpx-tech/agent-studio/blob/main/docs/DEPLOYMENT.md
+Documentation=https://github.com/Ports-Interactive/agent-studio/blob/main/docs/DEPLOYMENT.md
 Wants=network-online.target
 After=network-online.target
 

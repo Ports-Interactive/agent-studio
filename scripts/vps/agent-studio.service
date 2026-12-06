@@ -1,6 +1,6 @@
 [Unit]
 Description=Agent Studio PWA and relay
-Documentation=https://github.com/simpx-tech/agent-studio/blob/main/docs/DEPLOYMENT.md
+Documentation=https://github.com/Ports-Interactive/agent-studio/blob/main/docs/DEPLOYMENT.md
 After=network-online.target
 Wants=network-online.target
 

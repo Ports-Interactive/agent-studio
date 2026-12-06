@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## The app and the VPS updater read releases from the repository's new address — 2026-12-06
+
+Asked by the user, after moving the repository: "I had updated the repository for this project recently, will it break the auto-updates? It's on https://github.com/Ports-Interactive/agent-studio now", then, to pointing the app and the VPS updater there instead of relying on GitHub's redirect: "Yes, make the switch".
+
+- Reading: the move broke nothing. It was a transfer, so GitHub answers the old address with a 301, which the Tauri updater and the VPS updater's `fetch` follow, and the signing secrets went along. v1.4.6, the first release whose `latest.json` names the new owner, v1.4.7 and v1.4.8 were built and signed there; this computer's app, which asks the old address, updated itself to each, and the VPS activated each. GitHub's documentation says the redirect is deleted for good once a repository or a fork is created at the old address; the VPS updater would then read the 404 as no release and log nothing.
+- Change: the endpoint in `src-tauri/tauri.conf.json`, the default repository in `scripts/vps/update.ts`, both units' `Documentation` lines and the tests' fixtures. The old address is not kept as a second endpoint, since it only leads to the new one. docs/UPDATES.md says why nothing may be created at the old address and what to change if the repository moves again.
+- Real GitHub: with this commit's addresses, the manifest names 1.4.8 and its NSIS, MSI, AppImage and macOS packages verify against the app's key for that version (`verifySignature` in `scripts/release.ts`), and the VPS updater's own code (`createSystem`) finds v1.4.8, its commit and its source and authenticates its installer and AppImage. None of the 13 requests was sent on from a moved repository; with the addresses before, 5 were. The compiled app library holds the new endpoint and not the old one.
+- Unit: `vps-update.test.ts`: the VPS updater's default repository is the one the app's endpoint names; with only the endpoint put back to the old address, it fails.
+- VPS: `node scripts/vps/smoke.mjs` (28 minutes): all 29 checks, everything it made removed, and the production relay not restarted. It names a repository of its own, so the new default is covered by the reading of the real GitHub above.
+- Pipeline: the branch was level with a freshly fetched `origin/development`; `npm run check` (0 errors and 0 warnings in 5,535 files), `npm run test` (1,193 tests in 130 files), `npm run build`, `npm run test:e2e` (546 tests: 542 in the whole run, and the 4 that timed out or missed a sync there, three pairing tests of federation and a WebKit one of account-colors, while other chats' Unreal sessions loaded the computer, passed alone); `cargo fmt --check`; Clippy with warnings denied; 813 Rust tests with `--test-threads=8` (62 opt-in ignored).
+- Not exercised: an installed app asking the new address, which comes with the next release.
+
 ## The limit estimate weighs each model line's cost by what its limit's climbs show — 2026-12-06
 
 Asked by the user, after learning that the estimate split each climb by cost alone: "So, does it consider that the cost/usage may change per day, hour, model and account?", then, to checking whether a point costs a different amount per model and weighing models by it if the difference was consistent: "Do it please".

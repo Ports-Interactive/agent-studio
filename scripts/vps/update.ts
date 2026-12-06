@@ -103,7 +103,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   const value = (name: string, fallback: string) => env[`AGENT_STUDIO_UPDATE_${name}`] || fallback;
   const config: Config = {
     api: value('API', 'https://api.github.com').replace(/\/+$/, ''),
-    repo: value('REPO', 'simpx-tech/agent-studio'),
+    repo: value('REPO', 'Ports-Interactive/agent-studio'),
     root: value('ROOT', '/opt/agent-studio'),
     data: value('DATA', '/var/lib/agent-studio'),
     backups: value('BACKUPS', '/var/backups/agent-studio'),

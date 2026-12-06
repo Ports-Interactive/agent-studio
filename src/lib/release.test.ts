@@ -156,7 +156,7 @@ describe('updater signatures', () => {
     const manifest = stageAssets({
       input,
       output,
-      repo: 'simpx-tech/agent-studio',
+      repo: 'Ports-Interactive/agent-studio',
       version: '0.3.0',
       publicKey: key,
       notes: '- Automatic updates\n',
@@ -175,7 +175,7 @@ describe('updater signatures', () => {
       'windows-x86_64-msi',
       'windows-x86_64-nsis',
     ]);
-    const base = 'https://github.com/simpx-tech/agent-studio/releases/download/v0.3.0/';
+    const base = 'https://github.com/Ports-Interactive/agent-studio/releases/download/v0.3.0/';
     expect(manifest.platforms['windows-x86_64'].url).toBe(
       `${base}Agent-Studio_0.3.0_x64-setup.exe`,
     );
@@ -213,7 +213,7 @@ describe('updater signatures', () => {
       stageAssets({
         input,
         output: retry,
-        repo: 'simpx-tech/agent-studio',
+        repo: 'Ports-Interactive/agent-studio',
         version: '0.3.0',
         publicKey: key,
         notes: '',

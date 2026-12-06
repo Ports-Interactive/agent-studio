@@ -1,11 +1,19 @@
 # Automatic updates
 
 Installed desktop apps update themselves from this repository's
-[GitHub Releases](https://github.com/simpx-tech/agent-studio/releases). The app uses the
+[GitHub Releases](https://github.com/Ports-Interactive/agent-studio/releases). The app uses the
 official [Tauri updater](https://v2.tauri.app/plugin/updater/): it reads
-`https://github.com/simpx-tech/agent-studio/releases/latest/download/latest.json`, downloads the
-package for its platform, and installs it only after verifying its signature. The repository is
-public, so no GitHub token is involved.
+`https://github.com/Ports-Interactive/agent-studio/releases/latest/download/latest.json`, downloads
+the package for its platform, and installs it only after verifying its signature. The repository
+is public, so no GitHub token is involved.
+
+The repository moved there from `simpx-tech/agent-studio` in December 2026. Copies up to 1.4.8
+still ask the old address, which GitHub redirects. Never create a repository or a fork at the old
+address: GitHub then deletes the redirect for good, and those copies find no updates until a newer
+version is installed by hand. Keep the `simpx-tech` organization too, since a name given up can be
+taken by someone else. If the repository moves again, change the endpoint in
+`src-tauri/tauri.conf.json` and the default repository in `scripts/vps/update.ts` together (a unit
+test compares them), and [reinstall the VPS updater](DEPLOYMENT.md#automatic-updates).
 
 ## In the app
 

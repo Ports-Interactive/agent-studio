@@ -99,7 +99,7 @@ const [A, B, C, D] = ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(40));
 
 function githubRelease(version: string, data = installer, linux = false) {
   const name = installerName(version);
-  const base = `https://github.com/simpx-tech/agent-studio/releases/download/v${version}`;
+  const base = `https://github.com/Ports-Interactive/agent-studio/releases/download/v${version}`;
   const url = `${base}/${name}`;
   const image = appImageName(version);
   return {
@@ -594,10 +594,17 @@ describe('release discovery', () => {
     expect(allowedUrl('file:///etc/passwd')).toBe(false);
   });
 
+  it('reads the releases installed apps update from', () => {
+    const { plugins } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+    expect(plugins.updater.endpoints).toEqual([
+      `https://github.com/${config.repo}/releases/latest/download/latest.json`,
+    ]);
+  });
+
   it('accepts only loopback overrides for plain HTTP', () => {
     expect(config).toMatchObject({
       api: 'https://api.github.com',
-      repo: 'simpx-tech/agent-studio',
+      repo: 'Ports-Interactive/agent-studio',
       root: '/opt/agent-studio',
       port: 4317,
     });

@@ -389,22 +389,19 @@ test('a chat moved to History while it waits to go on after a usage limit waits 
   await expect(page.locator('#conversation-panel-active .conversation-item')).toHaveCount(0);
   await page.screenshot({ path: 'artifacts/usage-limit-reset-card.png' });
 
-  // Opened, it shows where it is, in History, and its own card offers the same.
+  // Opened, it shows where it is, in History, and its own card offers the same. The card waits
+  // atop Active until a choice, marked as the open chat, and the sidebar stays there.
   await card.getByRole('button', { name: 'Open' }).click();
   await expect(page.locator('.page-title')).toHaveText(title);
-  await expect(page.getByRole('tab', { name: /^History/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(page.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(card).toHaveClass(/\bcurrent\b/);
+  await expect(card.getByRole('button', { name: 'Open' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('tab', { name: /^History/ })).toHaveText(/1/);
   await expect(reply.locator('.usage-limit-continue')).toHaveText(
     /^Limit reset\s*Continue\s*Dismiss$/,
   );
   expect(await runRequests(page)).toHaveLength(1);
   await page.screenshot({ path: 'artifacts/usage-limit-reset-chat.png' });
-  // Its card waits until a choice.
-  await page.getByRole('tab', { name: /^Active/ }).click();
-  await expect(card).toBeVisible();
 
   // Continue sends it on, back to Active.
   await card.getByRole('button', { name: 'Continue' }).click();

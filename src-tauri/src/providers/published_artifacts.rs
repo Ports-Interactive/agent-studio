@@ -365,7 +365,7 @@ impl PublishedArtifacts {
             revision: index.map_or(1, |i| self.cards[i].revision + 1),
             id,
             url: url.into(),
-            title: title.into(),
+            title,
         };
         match index {
             Some(i) => self.cards[i] = card.clone(),

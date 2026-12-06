@@ -3,6 +3,7 @@ import type { Fleet } from './fleet';
 import type { UsageSnapshot } from './usage';
 import {
   accountKeys,
+  codexRates,
   createReplyReader,
   estimateLimitUse,
   keepUnchanged,
@@ -325,14 +326,111 @@ describe('limit use estimate', () => {
     expect(keys('gone', 'codex')).toEqual({ key: 'codex:gone', name: '' });
   });
 
-  it('weighs a reply by its cost, or by Codex tokens priced alike', () => {
+  it('weighs a reply by its cost, or a Codex reply by the credits it used', () => {
     expect(replyWeight('claude', { costUsd: 1.5, scope: 'reply' })).toBe(1.5);
     expect(replyWeight('claude', { costUsd: 1.5, scope: 'session' })).toBeNull();
+    // Codex's own estimate, where it reports one.
     expect(
-      replyWeight('codex', { input: 1000, cachedInput: 800, output: 100, scope: 'reply' }),
-    ).toBe(1080);
+      replyWeight('codex', {
+        input: 1000,
+        output: 100,
+        replyCredits: 0.75,
+        scope: 'reply',
+        model: 'gpt-6.2-sol',
+      }),
+    ).toBe(0.75);
+    // Otherwise its own tokens at its model's rates: GPT-6.2 Sol's 50, 2.5 and 250 credits a
+    // million of fresh input, cached input and output.
+    const sol = {
+      input: 1_000_000,
+      cachedInput: 800_000,
+      output: 100_000,
+      scope: 'reply' as const,
+      model: 'GPT-6.2-Sol',
+    };
+    expect(replyWeight('codex', sol)).toBeCloseTo(10 + 2 + 25);
+    expect(replyWeight('codex', sol, undefined, true)).toBeCloseTo(74);
+    // Counted from the reply before it, whose running totals it carries on.
+    const before = {
+      input: 500_000,
+      cachedInput: 400_000,
+      output: 50_000,
+      scope: 'reply' as const,
+    };
+    expect(replyWeight('codex', sol, before)).toBeCloseTo(5 + 1 + 12.5);
     expect(replyWeight('codex', { input: 1000, scope: 'reply' })).toBeNull();
     expect(replyWeight('gemini', { input: 1, output: 1, scope: 'reply' })).toBeNull();
+  });
+
+  it("prices Codex models by the rate card, a newer one at its line's nearest version", () => {
+    expect(codexRates('gpt-6.2-astra')).toEqual([200, 10, 1000]);
+    expect(codexRates('GPT-6.1 Terra')).toEqual([25, 1.25, 125]);
+    expect(codexRates('gpt-6.2-astra-law')).toEqual([200, 10, 1000]);
+    expect(codexRates('gpt-6-sol')).toEqual([50, 5, 250]);
+    expect(codexRates('gpt-6-luna')).toEqual([2.5, 0.25, 12.5]);
+    expect(codexRates('gpt-5.3-codex-spark')).toEqual([43.75, 4.375, 350]);
+    expect(codexRates('gpt-5.2')).toEqual([43.75, 4.375, 350]);
+    expect(codexRates('gpt-6.3-astra')).toEqual([200, 10, 1000]);
+    expect(codexRates('gpt-5.9-luna')).toEqual([2.5, 0.25, 12.5]);
+    expect(codexRates('gpt-7-terra')).toEqual([25, 1.25, 125]);
+    expect(codexRates('o4-mini')).toEqual([50, 2.5, 250]);
+    expect(codexRates(undefined)).toEqual([50, 2.5, 250]);
+  });
+
+  it('weighs a Codex reply by what its own turn added, in Fast mode twice', () => {
+    const read = createReplyReader();
+    const observed = (runId: string, at: number) => ({
+      version: 1,
+      revision: 2,
+      runId,
+      before: point(at, ['seven_day', 10, WEEK]),
+      after: point(at + 60, ['seven_day', 11, WEEK]),
+    });
+    const settings = { provider: 'codex', connectionId: 'c1', model: 'gpt-6.2-sol' };
+    const first = {
+      id: 'x1',
+      runId: 'run-x1',
+      role: 'assistant',
+      status: 'complete',
+      createdAt: '2026-12-06T10:00:00.000Z',
+      usage: {
+        input: 400_000,
+        cachedInput: 0,
+        output: 20_000,
+        scope: 'reply',
+        model: 'gpt-6.2-sol',
+      },
+      accountUsage: observed('run-x1', 1000),
+      settings,
+    };
+    // Saved before replies kept their own counts: the thread's totals, which go on.
+    const second = {
+      id: 'x2',
+      runId: 'run-x2',
+      role: 'assistant',
+      status: 'complete',
+      createdAt: '2026-12-06T10:05:00.000Z',
+      usage: {
+        input: 1_400_000,
+        cachedInput: 800_000,
+        output: 60_000,
+        scope: 'reply',
+        model: 'gpt-6.2-sol',
+      },
+      accountUsage: observed('run-x2', 2000),
+      settings: { ...settings, fastMode: true },
+    };
+    const conversations = [{ id: 'chat-x', settings, messages: [first, second] }];
+    const records = read(conversations);
+    expect(records.map((record) => record.weight)).toEqual([
+      expect.closeTo(400_000 * 50e-6 + 20_000 * 250e-6),
+      expect.closeTo(2 * (200_000 * 50e-6 + 800_000 * 2.5e-6 + 40_000 * 250e-6)),
+    ]);
+    // The reply before it changed, so it counts again.
+    first.usage = { ...first.usage, input: 600_000 };
+    expect(read(conversations)[1].weight).toBeCloseTo(
+      2 * (0 * 50e-6 + 800_000 * 2.5e-6 + 40_000 * 250e-6),
+    );
   });
 
   it("finds a chat's part of a bar's window and adds up its limits", () => {

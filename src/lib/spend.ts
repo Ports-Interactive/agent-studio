@@ -35,12 +35,73 @@ export function latestTokenUsage(a?: TokenUsage, b?: TokenUsage) {
   return (b?.revision ?? -1) > (a?.revision ?? -1) ? b : a;
 }
 
+export type ReplyTokens = {
+  input: number | null;
+  output: number | null;
+  cachedInput: number | null;
+  reasoningOutput: number | null;
+};
+type Counts = { [K in keyof ReplyTokens]?: number | null };
+const counts = (usage: Counts | null | undefined): ReplyTokens => ({
+  input: usage?.input ?? null,
+  output: usage?.output ?? null,
+  cachedInput: usage?.cachedInput ?? null,
+  reasoningOutput: usage?.reasoningOutput ?? null,
+});
+
+/**
+ * The tokens a reply used. Codex reports its thread's running totals (`input` and the rest), which
+ * go on across the chat's replies, parked or resumed: a reply its runner counted keeps its own
+ * beside them (`own`, src-tauri/src/providers/codex_usage.rs), and one saved before that counts how
+ * far they moved since `previous`, the usage of the chat's latest earlier reply that reported
+ * them, or all of them when one went back, as a new thread's start again from nothing.
+ */
+export function replyTokens(
+  provider: string | undefined,
+  usage: TokenUsage | undefined,
+  previous?: TokenUsage,
+): ReplyTokens {
+  if (provider !== 'codex' || !usage) return counts(usage);
+  if (usage.own) return counts(usage.own);
+  const now = counts(usage);
+  if (usage.scope !== 'reply' || previous?.scope !== 'reply' || now.input == null) return now;
+  const was = counts(previous);
+  const keys = ['input', 'output', 'cachedInput', 'reasoningOutput'] as const;
+  if (
+    was.input == null ||
+    keys.some((key) => {
+      const a = now[key],
+        b = was[key];
+      return a != null && b != null && a < b;
+    })
+  )
+    return now;
+  const less = (a: number | null, b: number | null) => (a == null ? null : a - (b ?? 0));
+  return {
+    input: less(now.input, was.input),
+    output: less(now.output, was.output),
+    cachedInput: less(now.cachedInput, was.cachedInput),
+    reasoningOutput: less(now.reasoningOutput, was.reasoningOutput),
+  };
+}
+
+/** The usage of each reply's latest earlier reply that reported tokens, by message id. */
+export function earlierUsage(messages: readonly Message[]) {
+  const earlier = new Map<string, TokenUsage>();
+  let previous: TokenUsage | undefined;
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    if (previous) earlier.set(message.id, previous);
+    if (message.usage?.input != null) previous = message.usage;
+  }
+  return earlier;
+}
+
 export function chatSpend(conversation: Conversation) {
   const replies = conversation.messages.filter((m) => m.role === 'assistant');
   const provider = conversation.settings.provider;
-  // A fresh Codex process resumes each reply with reset token counters. Only
-  // newly scoped readings have verified per-reply semantics; don't sum legacy
-  // counters from unknown adapter versions. Billing estimates stay session-wide.
+  // Codex replies saved before their usage was scoped to the reply hold counts of unknown
+  // meaning; scoped ones hold the thread's running totals, each reply's own counted apart.
   const measured =
     provider === 'codex' ? replies.filter((m) => m.usage?.scope === 'reply') : replies;
   // Claude replies saved before costs were reply-scoped hold the CLI's running total.
@@ -49,10 +110,13 @@ export function chatSpend(conversation: Conversation) {
     (m) => provider === 'claude' && m.usage?.costUsd != null && m.usage.scope !== 'reply',
   ).length;
   const latest = replies.at(-1)?.usage;
-  const sum = (key: 'input' | 'output' | 'costUsd', from = measured) => {
-    const values = from.flatMap((m) => (m.usage?.[key] == null ? [] : [m.usage[key]!]));
-    return values.length ? values.reduce((a, b) => a + b, 0) : null;
+  const earlier = provider === 'codex' ? earlierUsage(replies) : undefined;
+  const add = (values: (number | null | undefined)[]) => {
+    const known = values.filter((value): value is number => value != null);
+    return known.length ? known.reduce((a, b) => a + b, 0) : null;
   };
+  const tokens = (key: 'input' | 'output') =>
+    add(measured.map((m) => replyTokens(provider, m.usage, earlier?.get(m.id))[key]));
   const missing = replies.filter(
     (m) =>
       m.usage?.input == null ||
@@ -62,12 +126,12 @@ export function chatSpend(conversation: Conversation) {
       m.status === 'running',
   ).length;
   return {
-    input: sum('input'),
-    output: sum('output'),
+    input: tokens('input'),
+    output: tokens('output'),
     cost:
       provider === 'codex'
         ? (latest?.sessionCostUsd ?? null)
-        : sum('costUsd', provider === 'claude' ? priced : measured),
+        : add((provider === 'claude' ? priced : measured).map((m) => m.usage?.costUsd)),
     credits: provider === 'codex' ? (latest?.sessionCredits ?? null) : null,
     // Older Claude replies saved the conversation's running cost total; leaving it out makes the
     // total incomplete too.

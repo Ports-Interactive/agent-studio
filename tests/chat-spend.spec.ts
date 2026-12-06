@@ -87,6 +87,8 @@ for (const provider of ['claude', 'codex'] as const) {
     await page.screenshot({ path: `artifacts/credits/session-${provider}-mobile.png` });
     await page.keyboard.press('Escape');
     await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Keep my draft');
+    // The reply's part of each limit shows beside its time without opening it.
+    await expect(page.locator('.limit-share')).toHaveText(['Weekly ≈ 2%']);
     await page.getByRole('button', { name: 'Reply time, usage and cost', exact: true }).click();
     const footer = page.locator('.reply-usage');
     await expect(footer).toContainText(
@@ -238,9 +240,91 @@ test("the open chat's estimated part of each limit is hatched over its bar", asy
     .screenshot({ path: 'artifacts/limit-use/details-light.png' });
   await page.keyboard.press('Escape');
   await page.locator('.usage-panel').screenshot({ path: 'artifacts/limit-use/strip-light.png' });
+  await expect(page.locator('.limit-share')).toHaveText(['5-hour ≈ 4%', 'Weekly ≈ 6%']);
+  await expect(page.locator('.limit-share').first()).toHaveAttribute('title', '5-hour limit used');
   await page.getByRole('button', { name: 'Reply time, usage and cost', exact: true }).click();
   const footer = page.locator('.reply-usage');
   await expect(footer).toContainText('Weekly limit used');
   await expect(footer).toContainText('≈ 6%');
-  await footer.screenshot({ path: 'artifacts/limit-use/reply-light.png' });
+  await page.locator('.reply-footer').screenshot({ path: 'artifacts/limit-use/reply-light.png' });
+});
+
+test("a Codex reply's footer counts what its own turn added to its thread's running totals", async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  const workspace = initialWorkspace();
+  const now = new Date().toISOString();
+  const settings = { ...settingsFor(workspace.preferences), provider: 'codex' as const };
+  const ask = (text: string) => ({
+    id: crypto.randomUUID(),
+    role: 'user' as const,
+    status: 'complete' as const,
+    createdAt: now,
+    blocks: [{ type: 'markdown' as const, text }],
+  });
+  const answer = (text: string, usage: Record<string, unknown>) => ({
+    id: crypto.randomUUID(),
+    runId: crypto.randomUUID(),
+    role: 'assistant' as const,
+    status: 'complete' as const,
+    createdAt: now,
+    durationMs: 1000,
+    settings,
+    blocks: [{ type: 'markdown' as const, text }],
+    usage,
+  });
+  workspace.conversations.push({
+    id: crypto.randomUUID(),
+    title: 'Codex totals fixture',
+    settings,
+    createdAt: now,
+    updatedAt: now,
+    messages: [
+      ask('First'),
+      // Saved before replies kept their own counts: the thread's totals so far.
+      answer('First reply', { input: 40_000, cachedInput: 30_000, output: 1_200, scope: 'reply' }),
+      ask('Second'),
+      answer('Second reply', {
+        input: 100_000,
+        cachedInput: 85_000,
+        output: 2_000,
+        scope: 'reply',
+      }),
+      ask('Third'),
+      // A thread of its own, as after a rewind, its runner counting the reply's own beside it.
+      answer('Third reply', {
+        input: 30_000,
+        cachedInput: 25_000,
+        output: 600,
+        reasoningOutput: 200,
+        scope: 'reply',
+        own: { input: 30_000, cachedInput: 25_000, output: 600, reasoningOutput: 200 },
+      }),
+    ],
+  });
+  await page.addInitScript(
+    (w) => localStorage.setItem('test-workspace', JSON.stringify(w)),
+    workspace,
+  );
+  await page.goto('/');
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'Codex totals fixture', exact: true }).click();
+  const toggles = page.getByRole('button', { name: 'Reply time, usage and cost', exact: true });
+  const value = (footer: import('@playwright/test').Locator, label: string) =>
+    footer
+      .locator('dl > div')
+      .filter({ has: page.getByText(label, { exact: true }) })
+      .locator('dd');
+  const footers = page.locator('.reply-usage');
+  await toggles.nth(1).click();
+  await expect(value(footers.nth(1), 'Input tokens')).toHaveText('60,000');
+  await expect(value(footers.nth(1), 'Cached input tokens')).toHaveText('55,000');
+  await expect(value(footers.nth(1), 'Output tokens')).toHaveText('800');
+  await toggles.nth(2).click();
+  await expect(value(footers.nth(2), 'Input tokens')).toHaveText('30,000');
+  await expect(value(footers.nth(2), 'Reasoning tokens')).toHaveText('200');
+  await page.getByRole('button', { name: /Show context usage details/ }).click();
+  // The chat's tokens add up each reply's own: 40,000, 60,000 and 30,000.
+  await expect(page.getByRole('region', { name: 'Chat usage and spend' })).toContainText('130,000');
 });

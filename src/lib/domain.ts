@@ -203,6 +203,23 @@ export const tokenUsageSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER)
     .nullable()
     .optional(),
+  // Codex: what the reply itself used, where the counts above are its thread's running totals
+  // and `sessionCredits` the thread's credits so far (src-tauri/src/providers/codex_usage.rs).
+  own: z
+    .object({
+      input: tokenCount,
+      output: tokenCount,
+      cachedInput: tokenCount,
+      reasoningOutput: tokenCount,
+    })
+    .optional(),
+  replyCredits: z
+    .number()
+    .finite()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable()
+    .optional(),
   model: z.string().nullable().optional(),
 });
 export type TokenUsage = z.infer<typeof tokenUsageSchema>;

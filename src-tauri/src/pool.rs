@@ -171,6 +171,11 @@ pub struct Process {
     /// Claude's latest running cost total in this process. It continues while the process
     /// lives; a fresh process starts at zero because parked processes never exit cleanly.
     pub cost_total: f64,
+    /// Codex: the running totals of the thread this process serves, as its last reply left them:
+    /// its tokens (each report's `total`) and its estimated credits, which the next reply counts
+    /// its own from (`codex_usage`).
+    pub codex_tokens: Option<crate::providers::codex_usage::Totals>,
+    pub codex_credits: Option<f64>,
     /// Claude background work this process keeps running after the replies that started it.
     pub background: Option<Arc<crate::background_work::Watch>>,
     /// Background work an earlier reply still waited for when it handed this process to the
@@ -259,6 +264,8 @@ impl Process {
             next_id: 1,
             turns: 0,
             cost_total: 0.0,
+            codex_tokens: None,
+            codex_credits: None,
             background: None,
             carried: None,
             hand_off: None,

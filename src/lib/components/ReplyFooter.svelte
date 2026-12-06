@@ -2,7 +2,7 @@
   import { Bot, Brain, ChevronDown, FileCode2, Layers, ListChecks, Workflow } from '@lucide/svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { recall } from '$lib/chat-recall';
-  import type { Message } from '$lib/domain';
+  import type { Message, TokenUsage } from '$lib/domain';
   import { formatReplyTime, type ReplyTimeTotal } from '$lib/replies';
   import { changeBase, type ChangeSummary } from '$lib/file-changes';
   import type { BackgroundRun } from '$lib/background-work';
@@ -13,17 +13,18 @@
   import TimeReport from './TimeReport.svelte';
   import FileChanges from './FileChanges.svelte';
   import AccountChanges from './AccountChanges.svelte';
-  import { limitRows, limitTotals, type LimitUse } from '$lib/limit-use';
+  import { limitRows, limitTotals, shareLabel, type LimitUse } from '$lib/limit-use';
   import PlanPanel from './PlanPanel.svelte';
   import NativeWorkflowPanel from './NativeWorkflowPanel.svelte';
   import BackgroundWork from './BackgroundWork.svelte';
   import RunningSubagents from './RunningSubagents.svelte';
   import RunningReplyTime from './RunningReplyTime.svelte';
-  import { money } from '$lib/spend';
+  import { money, replyTokens } from '$lib/spend';
   let {
     message,
     timeTotal,
     limitUse,
+    earlierUsage,
     openTimeReport,
     responseChanges,
     chatChanges,
@@ -40,6 +41,11 @@
     timeTotal?: ReplyTimeTotal;
     /** How much of each usage limit this reply used, estimated (src/lib/limit-use.ts). */
     limitUse?: readonly LimitUse[];
+    /**
+     * The usage of the chat's latest earlier reply that reported tokens, which a Codex reply's
+     * own count from (src/lib/spend.ts).
+     */
+    earlierUsage?: TokenUsage;
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     /** File edits apart from the agent's memory, of this reply and of the whole chat. */
@@ -95,8 +101,12 @@
     if (expanded && !sections.includes(expanded)) show(null);
   });
   const usage = $derived(message.usage);
-  // How much of each limit the reply used, estimated, read once its panel opens.
-  const limits = $derived(opened.has('usage') ? limitRows(limitTotals(limitUse)) : []);
+  // Codex reports its thread's running totals, from which the reply's own are counted.
+  const tokens = $derived(replyTokens(message.settings?.provider, usage, earlierUsage));
+  // How much of each limit the reply used, estimated: beside its time, and in its panel once
+  // that opens.
+  const used = $derived(limitTotals(limitUse).filter((limit) => limit.percent > 0));
+  const limits = $derived(opened.has('usage') ? limitRows(used) : []);
   // Where this reply's time went, read once its panel opens. The report reads the reply without
   // making it reactive, so what changes it is named here.
   const responseTime = $derived.by(() => {
@@ -261,6 +271,11 @@
       {#if timeTotal}<span title="Recorded AI time in this conversation through this reply"
           >{timeTotal.durationMs == null ? 'Total time not recorded' : `${totalTime} total`}</span
         >{/if}
+      {#each used as limit (`${limit.account} ${limit.window}`)}<span
+          class="limit-share"
+          title={`${limit.label} limit used${limit.windows > 1 ? ` across ${limit.windows} windows` : ''}`}
+          >{limit.label} {shareLabel(limit.percent)}</span
+        >{/each}
     </span>
   </button>
   <button
@@ -304,22 +319,22 @@
       <dl>
         <div>
           <dt>{usage?.scope === 'session' ? 'Chat input tokens' : 'Input tokens'}</dt>
-          <dd>{usage?.input?.toLocaleString() ?? 'Not reported'}</dd>
+          <dd>{tokens.input?.toLocaleString() ?? 'Not reported'}</dd>
         </div>
         <div>
           <dt>{usage?.scope === 'session' ? 'Chat output tokens' : 'Output tokens'}</dt>
-          <dd>{usage?.output?.toLocaleString() ?? 'Not reported'}</dd>
+          <dd>{tokens.output?.toLocaleString() ?? 'Not reported'}</dd>
         </div>
-        {#if usage?.cachedInput != null}
+        {#if tokens.cachedInput != null}
           <div>
             <dt>Cached input tokens</dt>
-            <dd>{usage.cachedInput.toLocaleString()}</dd>
+            <dd>{tokens.cachedInput.toLocaleString()}</dd>
           </div>
         {/if}
-        {#if usage?.reasoningOutput != null}
+        {#if tokens.reasoningOutput != null}
           <div>
             <dt>Reasoning tokens</dt>
-            <dd>{usage.reasoningOutput.toLocaleString()}</dd>
+            <dd>{tokens.reasoningOutput.toLocaleString()}</dd>
           </div>
         {/if}
         {#if message.durationMs != null}

@@ -9,13 +9,13 @@
  * after it runs (`accountUsage`, docs/USAGE.md), so the readings of all the replies of an account
  * trace that share as it climbs. Each climb goes to the replies that ran while it built up, from
  * the reading where the share last moved to the one where it moved again, in proportion to what
- * each cost meanwhile: its API-equivalent cost spread evenly over its run, Codex's tokens priced
- * alike, and how long each ran when one cost is unknown. A chat running alone on its account so
- * gets the climb the account reports, within a point that evens out over the chat, and chats
- * running side by side share each climb by cost. A fixed rate would not do: on 2026-12-06 one
- * account's weekly point cost $81 of API-equivalent use one week and $27 two weeks later. What
- * built up since the share last moved, under a point, is estimated at the rate of the account's
- * recent climbs.
+ * each cost meanwhile, spread evenly over its run: Claude's API-equivalent cost, the credits a
+ * Codex reply used as Codex estimates them or at its model's rates, and how long each ran when one
+ * cost is unknown. A chat running alone on its account so gets the climb the account reports,
+ * within a point that evens out over the chat, and chats running side by side share each climb by
+ * cost. A fixed rate would not do: on 2026-12-06 one account's weekly point cost between $27 and
+ * $81 of API-equivalent use from one week to another. What built up since the share last moved,
+ * under a point, is estimated at the rate of the account's recent climbs.
  *
  * That day nearly all of the user's limit use came through the app (1.4% of the 5-hour climbs and
  * 3.3% of the weekly ones happened while none of the account's replies ran), and 71% of replies
@@ -24,7 +24,7 @@
 import { untrack } from 'svelte';
 import { detached, liveField } from './detached';
 import type { Fleet } from './fleet';
-import type { AccountUsage } from './spend';
+import { replyTokens, type AccountUsage } from './spend';
 import type { TokenUsage } from './domain';
 import type { UsageSnapshot } from './usage';
 
@@ -56,7 +56,7 @@ export type ReplyRecord = {
   start: number;
   /** Seconds; none while it runs, when it ends now. */
   end: number | null;
-  /** What it cost: Claude's reported USD, or Codex's tokens priced alike. */
+  /** What it cost: Claude's reported USD, or the credits a Codex reply used (`replyWeight`). */
   weight: number | null;
   before: Reading | null;
   after: Reading | null;
@@ -98,17 +98,72 @@ function sameReset(a: number | null, b: number | null) {
 }
 
 /**
- * What a reply cost. Codex reports no cost per reply, so its tokens weigh as OpenAI prices them:
- * cached input at a tenth of fresh input, output at eight times.
+ * Codex's credits per million tokens of fresh input, cached input and output, by model, from its
+ * rate card (https://help.openai.com/en/articles/20001106-codex-rate-card, read 2026-12-06), which
+ * charges nothing for cache writes. Fast mode spends twice as much.
  */
-export function replyWeight(provider: string, usage: TokenUsage | undefined): number | null {
+const CODEX_RATES: Record<string, readonly [number, number, number]> = {
+  '6.2-astra': [200, 10, 1000],
+  '6.2-sol': [50, 2.5, 250],
+  '6.1-sol': [50, 2.5, 250],
+  '6.1-terra': [25, 1.25, 125],
+  '6-astra': [250, 25, 1250],
+  '6-sol': [50, 5, 250],
+  '6-luna': [2.5, 0.25, 12.5],
+  '5.6-sol': [125, 12.5, 750],
+  '5.6-terra': [50, 5, 300],
+  '5.6-luna': [5, 0.5, 30],
+  '5.3-codex': [43.75, 4.375, 350],
+  '5.2': [43.75, 4.375, 350],
+};
+const FAST_RATE = 2;
+
+/**
+ * A Codex model's rates, named as its replies save it (`gpt-6.2-astra`, `GPT-6.1 Terra`,
+ * `gpt-6.2-astra-law`): those of the longest name it starts with, else those of its line's nearest
+ * version for a model the card does not list yet, else GPT-6.2 Sol's.
+ */
+export function codexRates(model: string | null | undefined): readonly [number, number, number] {
+  const name = (model ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/^gpt-/, '');
+  const names = Object.keys(CODEX_RATES);
+  const listed = names
+    .filter((key) => name === key || name.startsWith(`${key}-`))
+    .sort((a, b) => b.length - a.length)[0];
+  if (listed) return CODEX_RATES[listed];
+  const [, version, line] = /^(\d+(?:\.\d+)?)-([a-z]+)/.exec(name) ?? [];
+  const nearest = names
+    .filter((key) => line && key.endsWith(`-${line}`))
+    .map((key) => ({ key, off: Math.abs(parseFloat(key) - parseFloat(version)) }))
+    .sort((a, b) => a.off - b.off || parseFloat(b.key) - parseFloat(a.key))[0];
+  return CODEX_RATES[nearest?.key ?? '6.2-sol'];
+}
+
+/**
+ * What a reply cost: Claude's reported USD, or the credits a Codex reply used, as Codex estimated
+ * them where it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from
+ * `previous`, the usage of the chat's latest earlier reply that reported tokens).
+ */
+export function replyWeight(
+  provider: string,
+  usage: TokenUsage | undefined,
+  previous?: TokenUsage,
+  fast = false,
+): number | null {
   if (!usage || usage.scope !== 'reply') return null;
   if (provider === 'claude') return usage.costUsd ?? null;
-  if (provider === 'codex' && usage.input != null && usage.output != null) {
-    const cached = Math.min(usage.cachedInput ?? 0, usage.input);
-    return usage.input - cached + cached / 10 + usage.output * 8;
-  }
-  return null;
+  if (provider !== 'codex') return null;
+  if (usage.replyCredits != null && usage.replyCredits > 0) return usage.replyCredits;
+  const tokens = replyTokens(provider, usage, previous);
+  if (tokens.input == null || tokens.output == null) return null;
+  const [fresh, cached, output] = codexRates(usage.model);
+  const reused = Math.min(tokens.cachedInput ?? 0, tokens.input);
+  const credits =
+    ((tokens.input - reused) * fresh + reused * cached + tokens.output * output) / 1e6;
+  return fast ? credits * FAST_RATE : credits;
 }
 
 export type AccountKey = { key: string; name: string };
@@ -463,26 +518,33 @@ export function createReplyReader() {
         const chatId = liveField(chat, 'id') as string;
         const chatSettings = liveField(chat, 'settings') as object | undefined;
         const length = (liveField(messages, 'length') as number | undefined) ?? 0;
+        // The usage of the latest reply that reported tokens, which a Codex reply's own count from.
+        let previous: object | undefined;
         for (let m = 0; m < length; m++) {
           const message = liveField(messages, m) as object | undefined;
           if (!message || liveField(message, 'role') !== 'assistant') continue;
           const settings = (liveField(message, 'settings') as object | undefined) ?? chatSettings;
+          const usage = liveField(message, 'usage') as object | undefined;
+          const earlier = previous;
+          if (usage && liveField(usage, 'input') != null) previous = usage;
           const inputs = [
             chatId,
             liveField(message, 'accountUsage'),
-            liveField(message, 'usage'),
+            usage,
             settings,
             settings && liveField(settings, 'connectionId'),
             chatSettings && liveField(chatSettings, 'connectionId'),
             liveField(message, 'status'),
             liveField(message, 'durationMs'),
             liveField(message, 'runId'),
+            earlier,
+            settings && liveField(settings, 'fastMode'),
           ];
           const was = kept.get(message);
           let record = was?.record ?? null;
           if (!was || was.inputs.some((value, n) => value !== inputs[n])) {
             const readings = was?.inputs[1] === inputs[1] ? was?.record : null;
-            const next = readReply(message, chatId, settings, chatSettings, readings);
+            const next = readReply(message, chatId, settings, chatSettings, readings, earlier);
             // A running reply replaces its usage with each request; its record stays the same
             // object while nothing the estimate reads changed.
             record = record && next && sameRecord(record, next) ? record : next;
@@ -507,13 +569,17 @@ const sameRecord = (a: ReplyRecord, b: ReplyRecord) =>
   a.before === b.before &&
   a.after === b.after;
 
-/** `readings` are the record's readings read before, when its `accountUsage` is the same. */
+/**
+ * `readings` are the record's readings read before, when its `accountUsage` is the same, and
+ * `earlier` the usage of the chat's latest earlier reply that reported tokens.
+ */
 function readReply(
   message: object,
   conversationId: string,
   settings: object | undefined,
   chatSettings: object | undefined,
   readings: Pick<ReplyRecord, 'before' | 'after'> | null | undefined,
+  earlier?: object,
 ): ReplyRecord | null {
   const status = liveField(message, 'status');
   if (!liveField(message, 'accountUsage') && status !== 'running') return null;
@@ -549,7 +615,12 @@ function readReply(
         ? null
         : (after?.checkedAt ??
           (typeof durationMs === 'number' ? start + durationMs / 1000 : start)),
-    weight: replyWeight(provider, usage),
+    weight: replyWeight(
+      provider,
+      usage,
+      detached(earlier) as TokenUsage | undefined,
+      Boolean(settings && liveField(settings, 'fastMode')),
+    ),
     before,
     after,
   };

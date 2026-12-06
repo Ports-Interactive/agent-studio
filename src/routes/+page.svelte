@@ -510,6 +510,7 @@
     selectedModelName,
     replyTimeTotals,
   } from '$lib/replies';
+  import { earlierUsage } from '$lib/spend';
   import UsagePanel from '$lib/components/UsagePanel.svelte';
   import QuotaBars, { quotaBarsWidth } from '$lib/components/QuotaBars.svelte';
   import type { BalanceAgent } from '$lib/components/NewChatSettings.svelte';
@@ -2448,6 +2449,11 @@
       lastReplyConnection !== selectedSettings.connectionId,
   );
   const timeTotals = $derived(replyTimeTotals(active?.messages ?? []));
+  // Codex reports its threads' running totals: each reply's own tokens count from the usage of
+  // the reply before it that reported them (src/lib/spend.ts).
+  const earlierUsages = $derived(
+    active?.settings.provider === 'codex' ? earlierUsage(active.messages) : undefined,
+  );
   // A chat from another day, or continued on one, shows where each of its days begins.
   const dayStarts = $derived(chatDays(active?.messages ?? [], today));
   const chatChanges = $derived(
@@ -9567,6 +9573,7 @@
                     limitUse={m.role === 'assistant'
                       ? limitUse.byRun.get(m.runId ?? m.id)
                       : undefined}
+                    earlierUsage={earlierUsages?.get(m.id)}
                     openTimeReport={m.role === 'assistant' && m.status !== 'running'
                       ? () => active && (timeReportOpen = { chat: active.id, reply: m.id })
                       : undefined}

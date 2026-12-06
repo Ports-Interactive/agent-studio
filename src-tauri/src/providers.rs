@@ -12,6 +12,7 @@ pub mod artifact_tool;
 pub mod background;
 pub mod claude_settings;
 pub mod codex_chat;
+pub mod codex_usage;
 pub mod defaults;
 pub mod elicitation;
 mod elicitation_schema;

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { accountChanges, accountUsageSchema, chatSpend, money, type AccountUsage } from './spend';
+import {
+  accountChanges,
+  accountUsageSchema,
+  chatSpend,
+  earlierUsage,
+  money,
+  replyTokens,
+  type AccountUsage,
+} from './spend';
 import { applyRunEvent, retainRunEvent } from './activity';
 import {
   historyFor,
@@ -70,22 +78,51 @@ describe('chat spend tracking', () => {
     expect(money(0.0000001)).toBe('<$0.000001');
     expect(money(null)).toBe('Not reported');
   });
-  it('sums scoped Codex reply counters but uses only the latest cumulative credit estimate', () => {
+  it("sums scoped Codex replies' own counts but uses only the latest cumulative credit estimate", () => {
+    // Scoped readings are the thread's running totals: the second reply added 15 and 2.
     const c = chat('codex', [
       reply({ input: 9999, output: 99 }),
       reply({ input: 10, output: 2, scope: 'reply', sessionCredits: 0.25 }),
       reply({ input: 25, output: 4, scope: 'reply', sessionCredits: 0.5, sessionCostUsd: 0 }),
     ]);
     expect(chatSpend(c)).toMatchObject({
-      input: 35,
-      output: 6,
+      input: 25,
+      output: 4,
       credits: 0.5,
       cost: 0,
       partial: true,
     });
     c.messages.push(reply());
-    expect(chatSpend(c)).toMatchObject({ input: 35, credits: null, partial: true });
+    expect(chatSpend(c)).toMatchObject({ input: 25, credits: null, partial: true });
     expect(chatSpend(chat('codex', [reply({ input: 9999 })])).input).toBeNull();
+  });
+  it("takes a Codex reply's own counts where its runner kept them, a new thread's totals as they stand", () => {
+    const messages = [
+      reply({ input: 1000, cachedInput: 600, output: 50, scope: 'reply' }),
+      reply({
+        input: 1800,
+        cachedInput: 1300,
+        output: 90,
+        scope: 'reply',
+        own: { input: 800, cachedInput: 700, output: 40, reasoningOutput: 10 },
+      }),
+      // A copy that lost `own` on the way keeps the totals, counted from the reply before.
+      reply({ input: 2500, cachedInput: 1900, output: 120, reasoningOutput: 30, scope: 'reply' }),
+      // A thread that started again, as a rewound one does, counts from nothing.
+      reply({ input: 300, cachedInput: 0, output: 20, scope: 'reply' }),
+    ];
+    const earlier = earlierUsage(messages);
+    expect(messages.map((m) => replyTokens('codex', m.usage, earlier.get(m.id)))).toEqual([
+      { input: 1000, output: 50, cachedInput: 600, reasoningOutput: null },
+      { input: 800, output: 40, cachedInput: 700, reasoningOutput: 10 },
+      { input: 700, output: 30, cachedInput: 600, reasoningOutput: 30 },
+      { input: 300, output: 20, cachedInput: 0, reasoningOutput: null },
+    ]);
+    expect(chatSpend(chat('codex', messages))).toMatchObject({ input: 2800, output: 140 });
+    // Claude's counts are each reply's own.
+    expect(
+      replyTokens('claude', { input: 5, output: 1, scope: 'reply' }, earlier.get(messages[3].id)),
+    ).toMatchObject({ input: 5, output: 1 });
   });
   it('keeps account credit and extra usage changes signed, from readings in order', () => {
     const m = reply();

@@ -417,6 +417,10 @@ pub async fn run(
         scope: Some("reply".into()),
         ..Default::default()
     };
+    // The reply's own tokens and credits: how far its thread's running totals move from where
+    // the process's last reply left them, or from nothing on a new thread.
+    let mut tokens = super::codex_usage::TurnTokens::new(process.codex_tokens.filter(|_| reused));
+    let mut credits_before = process.codex_credits.take().filter(|_| reused);
     let mut visualizer = super::visualize::Visualizer::default();
     let mut sender = super::sent_files::FileSender::default();
     let mut shower = super::artifact_tool::ArtifactShower::default();
@@ -588,6 +592,10 @@ pub async fn run(
                                 }
                                 process.default_effort = Some(request.agent.reasoning.clone()).filter(|e| !e.is_empty());
                             }
+                            if thread_method(request) == "thread/start" {
+                                tokens.new_thread();
+                                credits_before = Some(0.0);
+                            }
                             decoder.reported_model(value["result"]["model"].as_str());
                             process.reported_model = value["result"]["model"].as_str().map(String::from);
                             thread = value["result"]["thread"]["id"].as_str().ok_or("Codex did not return a thread identity")?.into();
@@ -708,7 +716,15 @@ pub async fn run(
                     if request.compact {
                         if let crate::protocol::RunEvent::Usage { usage } = &mut event { usage.context_input = None; }
                     }
-                    if let crate::protocol::RunEvent::Usage { usage } = &event { last_usage = usage.clone(); }
+                    if let crate::protocol::RunEvent::Usage { usage } = &mut event {
+                        if value["method"] == "thread/tokenUsage/updated" && value["params"]["threadId"] == thread && !turn.is_empty() && value["params"]["turnId"] == turn {
+                            if let Some((own, total)) = tokens.own(&value["params"]["tokenUsage"]) {
+                                usage.own = Some(own);
+                                process.codex_tokens = Some(total);
+                            }
+                        }
+                        last_usage = usage.clone();
+                    }
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
                 let outputs = decoder.take_tool_outputs();
@@ -764,9 +780,12 @@ pub async fn run(
                         _ = cancel.cancelled() => None,
                         result = tokio::time::timeout(Duration::from_secs(5), estimate) => result.ok().flatten(),
                     };
+                    let credits = reading.as_ref().and_then(|reading| crate::spend::micros(&reading["estimatedUsageCreditsMicros"]));
+                    process.codex_credits = credits;
                     if let Some(reading) = reading {
-                        last_usage.session_credits = crate::spend::micros(&reading["estimatedUsageCreditsMicros"]);
+                        last_usage.session_credits = credits;
                         last_usage.session_cost_usd = crate::spend::micros(&reading["estimatedUsageUsdMicros"]);
+                        last_usage.reply_credits = super::codex_usage::reply_credits(credits_before, credits);
                         if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Usage { usage: last_usage }); }
                     }
                     return Ok(("complete".into(), decoder.text));

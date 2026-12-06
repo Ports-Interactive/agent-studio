@@ -16,7 +16,13 @@
     TimerReset,
     Workflow,
   } from '@lucide/svelte';
-  import { messageText, providers, type Message, type ChatSettings } from '$lib/domain';
+  import {
+    messageText,
+    providers,
+    type Message,
+    type ChatSettings,
+    type TokenUsage,
+  } from '$lib/domain';
   import { awaitingAnswer } from '$lib/questions';
   import { recall } from '$lib/chat-recall';
   import { draftRequest, shownQuestionDrafts, type QuestionDraft } from '$lib/question-drafts';
@@ -69,6 +75,7 @@
     switchColor,
     timeTotal,
     limitUse,
+    earlierUsage,
     openTimeReport,
     chatChanges,
     folder,
@@ -104,6 +111,8 @@
     timeTotal?: ReplyTimeTotal;
     /** How much of each usage limit this reply used, estimated (src/lib/limit-use.ts). */
     limitUse?: readonly LimitUse[];
+    /** The usage a Codex reply's own tokens count from (src/lib/spend.ts). */
+    earlierUsage?: TokenUsage;
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     chatChanges?: SeparatedChanges;
@@ -512,6 +521,7 @@
     {message}
     {timeTotal}
     {limitUse}
+    {earlierUsage}
     {openTimeReport}
     responseChanges={responseChanges.files}
     chatChanges={allChanges.files}

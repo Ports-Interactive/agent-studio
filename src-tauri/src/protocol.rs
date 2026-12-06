@@ -37,8 +37,23 @@ pub struct TokenUsage {
     pub session_credits: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_cost_usd: Option<f64>,
+    /// Codex: what the reply itself used, where the counts above are its thread's running
+    /// totals and `session_credits` the thread's credits so far (`providers::codex_usage`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<OwnTokens>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_credits: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cached_input: u64,
+    pub reasoning_output: u64,
 }
 fn input_with_cache(v: &Value) -> Option<u64> {
     Some(

@@ -12,7 +12,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     $id = $request.id
     switch ($request.method) {
         'initialize' { [Console]::WriteLine('{"id":' + $id + ',"result":{}}') }
-        'account/usage/read' { [Console]::WriteLine('{"id":' + $id + ',"result":{"threadUsage":{"threadId":"fixture","estimatedUsageCreditsMicros":1250000,"estimatedUsageUsdMicros":250000}}}') }
+        'account/usage/read' { [Console]::WriteLine('{"id":' + $id + ',"result":{"threadUsage":{"threadId":"fixture","estimatedUsageCreditsMicros":' + ([int]$env:STUDIO_TEST_TURNS * 1250000) + ',"estimatedUsageUsdMicros":250000}}}') }
         'thread/start' {
             [Console]::WriteLine('{"method":"hook/started","params":{"threadId":"fixture","run":{"id":"startup-hook","eventName":"sessionStart","status":"running","entries":[{"text":"PRIVATE_HOOK_OUTPUT"}]}}}')
             [Console]::WriteLine('{"method":"hook/completed","params":{"threadId":"foreign","run":{"id":"foreign-hook","eventName":"sessionStart","status":"completed"}}}')
@@ -76,7 +76,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"method":"item/agentMessage/delta","params":{"threadId":"fixture","itemId":"reply' + $env:STUDIO_TEST_TURNS + '","delta":"READY' + $env:STUDIO_TEST_TURNS + '"}}')
             if ($env:STUDIO_TEST_QUESTION -ne 'true') {
                 while (-not (Test-Path -LiteralPath $env:STUDIO_TEST_GATE)) { Start-Sleep -Milliseconds 10 }
-                [Console]::WriteLine('{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","tokenUsage":{"total":{"inputTokens":10,"outputTokens":2},"last":{"inputTokens":10}}}}')
+                $n = [int]$env:STUDIO_TEST_TURNS
+                [Console]::WriteLine('{"method":"thread/tokenUsage/updated","params":{"threadId":"fixture","turnId":"turn' + $n + '","tokenUsage":{"total":{"inputTokens":' + (10 * $n) + ',"cachedInputTokens":' + (4 * $n) + ',"outputTokens":' + (2 * $n) + '},"last":{"inputTokens":10,"cachedInputTokens":4,"outputTokens":2}}}}')
                 [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '","status":"completed"}}}')
             }
         }
@@ -379,6 +380,10 @@ async fn native_run_survives_two_hours_and_still_completes_or_cancels() {
             }
             let usage = usage.expect("Billing estimate must survive the native protocol loop");
             assert_eq!(usage.session_credits, Some(1.25));
+            // A new thread's first reply used all of it.
+            assert_eq!(usage.reply_credits, Some(1.25));
+            let own = usage.own.expect("the reply's own tokens");
+            assert_eq!((own.input, own.cached_input, own.output), (10, 4, 2));
             assert_eq!(usage.session_cost_usd, Some(0.25));
             assert_eq!(usage.cost_usd, None);
         }
@@ -434,6 +439,7 @@ async fn a_parked_process_serves_the_next_reply_without_restarting_the_thread() 
     assert!(process.alive() && process.healthy);
     let mut models = vec![];
     let mut hooks = vec![];
+    let mut readings = vec![];
     while let Ok(event) = received.try_recv() {
         if let RunEvent::Tool { ref tool } = event {
             if tool.category == "hook" {
@@ -441,9 +447,23 @@ async fn a_parked_process_serves_the_next_reply_without_restarting_the_thread() 
             }
         }
         if let RunEvent::Usage { usage } = event {
-            models.push(usage.model);
+            models.push(usage.model.clone());
+            if usage.session_credits.is_some() {
+                readings.push(usage);
+            }
         }
     }
+    // Each reply counts only what its own turn added to the thread's running totals.
+    let [first, second] = &readings[..] else {
+        panic!("one estimate per reply: {readings:?}")
+    };
+    assert_eq!((first.input, second.input), (Some(10), Some(20)));
+    for reading in [first, second] {
+        let own = reading.own.as_ref().expect("the reply's own tokens");
+        assert_eq!((own.input, own.cached_input, own.output), (10, 4, 2));
+        assert_eq!(reading.reply_credits, Some(1.25));
+    }
+    assert_eq!(second.session_credits, Some(2.5));
     assert!(
         models.iter().all(|m| m.as_deref() == Some("fixture-model")),
         "the reused thread keeps reporting its model: {models:?}"

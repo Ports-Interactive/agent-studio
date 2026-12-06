@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { initialWorkspace, restoreWorkspace, settingsFor, type Conversation } from './domain';
-import { registerInstallation, registerWslEnvironments, type Fleet } from './fleet';
+import { registerInstallation, registerWslEnvironments, type Account, type Fleet } from './fleet';
 import {
   addHostAccounts,
+  anotherLogin,
   conversationLocation,
   ensureLocationConnections,
   groupConversations,
@@ -16,6 +17,7 @@ import {
   computerFolderEnvironments,
   insideDistribution,
   scratchLocation,
+  separateAccount,
   type LoginIdentity,
 } from './locations';
 import { emptyShared, mergeShared, sharedWorkspace } from './sync';
@@ -361,6 +363,84 @@ describe('computer and folder chat scope', () => {
     expect(loginIdentity({ auth: 'login', account: 'a@b' })).toBeNull();
     expect(loginIdentity({ auth: 'ready' })).toBeNull();
     expect(loginIdentity({ auth: 'ready', account: '  a@b ' })).toBe('a@b');
+  });
+  it('gives an account a name of its own on one computer, where it does not join again', () => {
+    const { workspace, installation, location } = fixture();
+    const { fleet, preferences } = workspace;
+    const ubuntu = location.environmentId;
+    const work = desktopClaude(fleet, installation.id, 'Work');
+    const personal = desktopClaude(fleet, installation.id, 'Personal');
+    const client = desktopClaude(fleet, installation.id, 'Client');
+    fleet.connections.push({
+      id: crypto.randomUUID(),
+      environmentId: ubuntu,
+      accountId: work.accountId,
+      profile: 'isolated',
+    });
+    // What an earlier release remembered of Ubuntu: the accounts it has had, by account alone.
+    preferences.distributionAccounts = { [ubuntu]: [work.accountId] };
+    const refresh = () => {
+      const known = new Set(preferences.distributionAccounts![ubuntu]);
+      addHostAccounts(fleet, ubuntu, 'claude', known, () => false);
+      preferences.distributionAccounts = { [ubuntu]: [...known] };
+    };
+    const names = (environmentId: string) =>
+      fleet.connections
+        .filter((c) => c.environmentId === environmentId)
+        .map((c) => fleet.accounts.find((a) => a.id === c.accountId)?.name);
+    const label = (name: string): Account => ({
+      id: crypto.randomUUID(),
+      name,
+      provider: 'claude',
+      purpose: 'personal',
+    });
+    // Renamed on Desktop alone, even before this release first checked Ubuntu, an account keeps
+    // its name there and does not join it a second time.
+    separateAccount(workspace, [work], label('Work on Desktop'));
+    refresh();
+    expect(names(installation.id)).toEqual(['Work on Desktop', 'Personal', 'Client']);
+    expect(names(ubuntu)).toEqual(['Work', 'Personal', 'Client']);
+    // Nor does one renamed from another device, which changes nothing this one remembers.
+    const elsewhere = { fleet, preferences: structuredClone(preferences) };
+    separateAccount(elsewhere, [client], label('Client on Desktop'));
+    refresh();
+    expect(names(installation.id)).toEqual(['Work on Desktop', 'Personal', 'Client on Desktop']);
+    expect(names(ubuntu)).toEqual(['Work', 'Personal', 'Client']);
+    // Renamed in Ubuntu alone. A save that fails puts everything back, an account left out of
+    // balancing included.
+    const inUbuntu = locationConnections(fleet, location, 'claude')[1];
+    preferences.balanceExcluded = [personal.accountId];
+    const before = structuredClone({ fleet, preferences });
+    const own = label('Personal in Ubuntu');
+    const rejoin = separateAccount(workspace, [inUbuntu], own);
+    expect(names(ubuntu)).toEqual(['Work', 'Personal in Ubuntu', 'Client']);
+    expect(preferences.balanceExcluded).toEqual([personal.accountId, own.id]);
+    rejoin();
+    expect({ fleet, preferences }).toEqual(before);
+    separateAccount(workspace, [inUbuntu], own);
+    refresh();
+    expect(names(installation.id)).toEqual(['Work on Desktop', 'Personal', 'Client on Desktop']);
+    expect(names(ubuntu)).toEqual(['Work', 'Personal in Ubuntu', 'Client']);
+    // Each label is beside the one it came from, in the order Connections lists accounts.
+    expect(fleet.accounts.map((a) => a.name)).toEqual([
+      'Work',
+      'Work on Desktop',
+      'Personal',
+      'Personal in Ubuntu',
+      'Client',
+      'Client on Desktop',
+    ]);
+  });
+  it('tells another login from the same one only by the identities both sides report', () => {
+    expect(anotherLogin(['me@example.com'], ['you@example.com'])).toBe(true);
+    expect(anotherLogin(['me@example.com'], [undefined, 'you@example.com'])).toBe(true);
+    expect(anotherLogin(['me@example.com'], ['you@example.com', 'me@example.com'])).toBe(false);
+    // Signed out, unchecked or on another computer, whose logins are not known here.
+    for (const unknown of [null, undefined]) {
+      expect(anotherLogin([unknown], ['you@example.com'])).toBe(false);
+      expect(anotherLogin(['me@example.com'], [unknown])).toBe(false);
+      expect(anotherLogin([unknown], [unknown])).toBe(false);
+    }
   });
   it('restores folders and archived messages and groups identical names independently by computer', () => {
     const { workspace, installation, location } = fixture();

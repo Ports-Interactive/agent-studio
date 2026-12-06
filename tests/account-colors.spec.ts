@@ -299,11 +299,11 @@ test('an account’s name shows whole on the Agent control, with no room left em
   expect(box.trigger).toBe(box.picker);
   expect(box.setting - box.trigger).toBeLessThanOrEqual(14);
 
-  // A narrower window gives every control less, the same way.
+  // A narrower window gives every control less, the same way, once its sidebar gave way too.
   await page.setViewportSize({ width: 1000, height: 800 });
+  await expect.poll(async () => (await widths()).trigger).toBeGreaterThan(170);
   box = await widths();
   expect(box.trigger).toBeLessThanOrEqual(220);
-  expect(box.trigger).toBeGreaterThan(170);
   expect(box.trigger).toBe(box.picker);
   expect(box.setting - box.trigger).toBeLessThanOrEqual(14);
   await pick('vinicius.portela.stm');

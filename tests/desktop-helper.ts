@@ -534,9 +534,10 @@ export async function mockDesktop(page: Page, mode = 'success') {
               const connection = fleet.connections.find((c: any) => c.id === connectionId);
               const wsl = connection?.environmentId === '33333333-3333-4333-8333-333333333333';
               const account =
-                connection?.profile === 'isolated'
+                localStorage.getItem(`test-account-connection-${connectionId}`) ??
+                (connection?.profile === 'isolated'
                   ? localStorage.getItem(`test-account-isolated-${args.provider}`)
-                  : localStorage.getItem(`test-account-${wsl ? 'wsl-' : ''}${args.provider}`);
+                  : localStorage.getItem(`test-account-${wsl ? 'wsl-' : ''}${args.provider}`));
               return {
                 account: account ?? undefined,
                 id: args.provider,

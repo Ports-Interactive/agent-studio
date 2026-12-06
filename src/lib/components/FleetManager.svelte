@@ -33,7 +33,9 @@
     sharedContextChoice,
     applySharedContextChoice,
     lendingConnection,
+    namedTogether,
   } from '$lib/fleet';
+  import { anotherLogin, loginIdentity, separateAccount } from '$lib/locations';
   import {
     accountColorIndex,
     accountColorLabel,
@@ -177,6 +179,10 @@
   let managedAccountId = $state('');
   let managedComputerId = $state<string | null>(null);
   let accountName = $state('');
+  // The other computers that show the managed account's name, as its dialog opened, and whether
+  // a new name goes to them too: one account has one name, wherever it is connected.
+  let namedElsewhere = $state<string[]>([]);
+  let renameElsewhere = $state(true);
   let accountColor = $state<AccountColorName>('gray');
   let sharedSources = $state<Record<string, string>>({});
   let sharedSourcesBaseline = $state<Record<string, string>>({});
@@ -303,6 +309,20 @@
       (c) => c.accountId === managedAccountId && onComputer(c.environmentId, managedComputerId),
     ),
   );
+  const elsewhereNames = $derived(
+    new Intl.ListFormat('en').format(
+      computers.filter((c) => namedElsewhere.includes(c.id)).map((c) => c.name),
+    ),
+  );
+  // An account's connections that a name given on one computer alone goes to, and its others.
+  function splitByName(accountId: string, computerId: string | null) {
+    const connections = workspace.fleet.connections.filter((c) => c.accountId === accountId);
+    const here = namedTogether(
+      workspace.fleet,
+      connections.filter((c) => onComputer(c.environmentId, computerId)),
+    );
+    return { here, elsewhere: connections.filter((c) => !here.some((own) => own.id === c.id)) };
+  }
   // Where the managed account can also connect while it has no connection there: this computer,
   // and each WSL distribution it manages that has the agent's CLI, where an account removed after
   // joining by itself is not added again.
@@ -326,6 +346,7 @@
                     managedRemotely(e.id) &&
                     cliAvailable(e.id, managedAccount.provider),
                 ))) &&
+            !namedElsewhere.includes(computer.id) &&
             !workspace.fleet.connections.some(
               (c) => c.accountId === managedAccountId && onComputer(c.environmentId, computer.id),
             ),
@@ -550,6 +571,13 @@
     managedAccountId = account.id;
     managedComputerId = computerId;
     accountName = account.name;
+    const { here, elsewhere } = splitByName(account.id, computerId);
+    namedElsewhere = computers
+      .filter((c) => elsewhere.some((other) => onComputer(other.environmentId, c.id)))
+      .map((c) => c.id);
+    const identities = (connections: Connection[]) =>
+      connections.map((c) => loginIdentity(statuses[c.id]));
+    renameElsewhere = !anotherLogin(identities(here), identities(elsewhere));
     accountColor = colorOf(account.id);
     sharedSources = Object.fromEntries(
       workspace.fleet.connections.map((c) => [c.id, sharedContextChoice(c)]),
@@ -1278,7 +1306,15 @@
           if (!managedAccount) return;
           const editedAccount = managedAccount;
           const previousName = editedAccount.name;
-          const nextAccount = accountSchema.parse({ ...editedAccount, name: accountName });
+          // A name for this computer alone is an account of its own, in the color shown here.
+          const { here, elsewhere } = splitByName(editedAccount.id, managedComputerId);
+          const renamedHere =
+            !renameElsewhere && !!elsewhere.length && accountName.trim() !== previousName;
+          const nextAccount = accountSchema.parse({
+            ...editedAccount,
+            id: renamedHere ? crypto.randomUUID() : editedAccount.id,
+            name: accountName,
+          });
           const editedConnections = managedConnections.map((connection) => ({
             connection,
             before: sharedContextChoice(connection),
@@ -1316,26 +1352,31 @@
                 'The shared context source changed. Reopen Manage account and choose it again.',
               );
           }
-          Object.assign(editedAccount, nextAccount);
           for (const connection of managedConnections)
             applySharedContextChoice(connection, sharedSources[connection.id] ?? '');
           const previousColors = workspace.accountColors;
           const recolored =
-            accountColor !== colorOf(editedAccount.id)
+            renamedHere || accountColor !== colorOf(editedAccount.id)
               ? withAccountColor(
                   accountColors,
-                  editedAccount.id,
+                  nextAccount.id,
                   accountColor,
                   new Date().toISOString(),
                 )
               : undefined;
+          const rejoin = renamedHere ? separateAccount(workspace, here, nextAccount) : undefined;
+          if (rejoin) managedAccountId = nextAccount.id;
+          else Object.assign(editedAccount, nextAccount);
           if (recolored) workspace.accountColors = recolored;
           try {
             await save();
           } catch (error) {
             if (recolored && sameAccountColors(workspace.accountColors, recolored))
               workspace.accountColors = previousColors;
-            if (editedAccount.name === nextAccount.name) editedAccount.name = previousName;
+            if (rejoin) {
+              rejoin();
+              managedAccountId = editedAccount.id;
+            } else if (editedAccount.name === nextAccount.name) editedAccount.name = previousName;
             for (const { connection, after, snapshot } of editedConnections) {
               if (sharedContextChoice(connection) !== after) continue;
               for (const key of Object.keys(connection) as (keyof Connection)[])
@@ -1361,8 +1402,9 @@
       }}
     >
       <p class="management-context">
-        {providers[managedAccount.provider].name}{#if managedComputerId}
-          · {computers.find((c) => c.id === managedComputerId)?.name ?? 'Unavailable computer'}{/if}
+        {providers[managedAccount.provider].name}{#if managedComputerId}{' · '}{computers.find(
+            (c) => c.id === managedComputerId,
+          )?.name ?? 'Unavailable computer'}{/if}
       </p>
       <label
         >Account name<input
@@ -1371,6 +1413,10 @@
           required
         /></label
       >
+      {#if elsewhereNames}<label class="checkbox"
+          ><input type="checkbox" bind:checked={renameElsewhere} disabled={busy} />Also rename on
+          {elsewhereNames}</label
+        >{/if}
       <div class="fleet-field">
         <span id="account-color-label">Color</span>
         <!-- svelte-ignore a11y_interactive_supports_focus -->

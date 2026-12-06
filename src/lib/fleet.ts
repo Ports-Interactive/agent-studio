@@ -183,6 +183,14 @@ export function lendingConnection(fleet: Fleet, connection: Connection): Connect
     (c) => c.accountId === connection.accountId && c.environmentId === environment.discoveredOn,
   );
 }
+// The connections that always share one name with these: themselves and, around a Codex login,
+// every WSL profile that borrows it, since the two find each other by their account.
+export function namedTogether(fleet: Fleet, connections: readonly Connection[]): Connection[] {
+  const login = (connection: Connection) =>
+    lendingConnection(fleet, connection)?.id ?? connection.id;
+  const logins = new Set(connections.map(login));
+  return fleet.connections.filter((connection) => logins.has(login(connection)));
+}
 // Effective shared-context choice: an account connection id, 'computer', or '' for none.
 // A terminal login is this computer's context by itself, so it reads as 'computer'.
 export function sharedContextChoice(connection: Connection): string {

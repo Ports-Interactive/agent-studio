@@ -5113,7 +5113,10 @@
         (id) => connectionStatus(id)?.auth === 'ready',
         loginIdentities(),
       );
-    const accounts = [...known].filter((id) => workspace.fleet.accounts.some((a) => a.id === id));
+    const { accounts: labels, connections } = workspace.fleet;
+    const accounts = [...known].filter((id) =>
+      [...labels, ...connections].some((entry) => entry.id === id),
+    );
     if (accounts.length === remembered.length && accounts.every((id, i) => id === remembered[i]))
       return false;
     workspace.preferences.distributionAccounts = {

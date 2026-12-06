@@ -11,6 +11,7 @@ import {
   sharedContextChoice,
   applySharedContextChoice,
   lendingConnection,
+  namedTogether,
   type Installation,
 } from './fleet';
 const windows = (): Installation => ({
@@ -166,11 +167,14 @@ describe('lent logins', () => {
     const fleet = emptyFleet();
     const windows = crypto.randomUUID();
     const ubuntu = crypto.randomUUID();
+    const laptop = crypto.randomUUID();
     const computerId = crypto.randomUUID();
-    fleet.computers.push({ id: computerId, name: 'Desktop' });
+    const laptopId = crypto.randomUUID();
+    fleet.computers.push({ id: computerId, name: 'Desktop' }, { id: laptopId, name: 'Laptop' });
     fleet.environments.push(
       { id: windows, computerId, name: 'Windows', platform: 'windows' },
       { id: ubuntu, computerId, name: 'WSL · Ubuntu', platform: 'wsl', discoveredOn: windows },
+      { id: laptop, computerId: laptopId, name: 'macOS', platform: 'macos' },
     );
     const account = (provider: 'claude' | 'codex') => {
       const value = {
@@ -195,6 +199,12 @@ describe('lent logins', () => {
     const desktop = connect(codex, windows, 'existing');
     const borrowing = connect(codex, ubuntu, 'isolated');
     expect(lendingConnection(fleet, borrowing)).toBe(desktop);
+    // Both sides of a lent login go by one name, since the account they share is how they find
+    // each other. The same account's login on another computer can have its own.
+    const elsewhere = connect(codex, laptop, 'isolated');
+    for (const side of [desktop, borrowing])
+      expect(namedTogether(fleet, [side])).toEqual([desktop, borrowing]);
+    expect(namedTogether(fleet, [elsewhere])).toEqual([elsewhere]);
     // Windows itself, Ubuntu's own terminal login and an account Windows lacks sign in where
     // they are.
     expect(lendingConnection(fleet, desktop)).toBeUndefined();
@@ -204,7 +214,9 @@ describe('lent logins', () => {
     ).toBeUndefined();
     // Claude Code signs in through its own login in WSL, even when Windows has the account.
     const claude = account('claude');
-    connect(claude, windows, 'isolated');
-    expect(lendingConnection(fleet, connect(claude, ubuntu, 'isolated'))).toBeUndefined();
+    const onWindows = connect(claude, windows, 'isolated');
+    const inUbuntu = connect(claude, ubuntu, 'isolated');
+    expect(lendingConnection(fleet, inUbuntu)).toBeUndefined();
+    for (const side of [onWindows, inUbuntu]) expect(namedTogether(fleet, [side])).toEqual([side]);
   });
 });

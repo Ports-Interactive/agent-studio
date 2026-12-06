@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
 const windows = '11111111-1111-4111-8111-111111111111';
@@ -11,6 +11,20 @@ async function claudeOnUbuntu(page: Page) {
   return page
     .getByRole('article', { name: 'WSL · Ubuntu computer' })
     .getByRole('article', { name: 'Claude connections' });
+}
+
+// Checks every account again, and waits until each check answered.
+async function refreshConnections(page: Page) {
+  const refresh = page.getByRole('button', { name: 'Refresh connections', exact: true });
+  await page.evaluate(() => ((window as any).holdCli = ['detect_connection']));
+  await refresh.click();
+  await expect(refresh).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => {
+    const state = window as any;
+    state.holdCli = [];
+    for (const request of (state.pendingCli ?? []).splice(0)) request.resolve();
+  });
+  await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
 }
 
 test('installs a CLI missing in WSL, where the Desktop accounts join and sign in once', async ({
@@ -75,19 +89,7 @@ test('installs a CLI missing in WSL, where the Desktop accounts join and sign in
   await management.getByRole('button', { name: 'Remove connection' }).click();
   await expect(management).toHaveCount(0);
   await expect(claude.locator('.fleet-account')).toHaveCount(0);
-  const refresh = page.getByRole('button', { name: 'Refresh connections', exact: true });
-  const refreshed = async () => {
-    await page.evaluate(() => ((window as any).holdCli = ['detect_connection']));
-    await refresh.click();
-    await expect(refresh).toHaveAttribute('aria-busy', 'true');
-    await page.evaluate(() => {
-      const state = window as any;
-      state.holdCli = [];
-      for (const request of (state.pendingCli ?? []).splice(0)) request.resolve();
-    });
-    await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
-  };
-  await refreshed();
+  await refreshConnections(page);
   await expect(claude.locator('.fleet-account')).toHaveCount(0);
   await expect(claude.getByRole('button', { name: 'Add account', exact: true })).toBeVisible();
 
@@ -117,9 +119,121 @@ test('installs a CLI missing in WSL, where the Desktop accounts join and sign in
     (id) => localStorage.setItem(`test-auth-connection-${id}`, 'login'),
     desktopClaude.id,
   );
-  await refreshed();
+  await refreshConnections(page);
   await expect(back.locator('.connection-hint')).toHaveCount(0);
   await expect(back).not.toContainText('Sign-in needed');
+});
+
+test('renames an account on every computer it is on, or on one of them alone', async ({ page }) => {
+  // Reported 2026-12-06: with two accounts on Windows and one signed in inside WSL, a new name
+  // for one showed on both computers at once, since the accounts that join a distribution are
+  // the Windows ones under the same names.
+  await mockDesktop(page, 'computer-routing');
+  await page.addInitScript(() => {
+    localStorage.setItem('test-wsl-installed-claude', '1');
+    localStorage.setItem('test-account-claude', 'me@example.com');
+    const native = (window as any).__TAURI_INTERNALS__;
+    const original = native.invoke;
+    native.invoke = async (command: string, args: any, options: any) => {
+      if (command.startsWith('save_workspace') && (window as any).failSaves)
+        throw new Error('Disk full');
+      return original(command, args, options);
+    };
+  });
+  await page.goto('/');
+  const ubuntuCard = await claudeOnUbuntu(page);
+  const desktop = page.getByRole('article', { name: 'Desktop computer' });
+  const desktopCard = desktop.getByRole('article', { name: 'Claude connections' });
+  const names = (card: Locator) => card.locator('.fleet-account h4');
+  const row = (card: Locator, name: string) =>
+    card
+      .locator('.fleet-account')
+      .filter({ has: page.getByRole('heading', { name, exact: true }) });
+  const color = (card: Locator, name: string) =>
+    row(card, name)
+      .locator('.account-dot')
+      .evaluate((dot) => (dot as HTMLElement).style.getPropertyValue('--account-color'));
+  const dialog = page.getByRole('dialog', { name: 'Manage account', exact: true });
+  const everywhere = dialog.getByRole('checkbox', { name: /^Also rename on / });
+  const manage = (card: Locator, name: string) =>
+    row(card, name).getByRole('button', { name: 'Manage account' }).click();
+  const save = async (name: string) => {
+    await dialog.getByRole('textbox', { name: 'Edit account name' }).fill(name);
+    await dialog.getByRole('button', { name: 'Save account', exact: true }).click();
+  };
+
+  await desktop.getByRole('button', { name: 'Add account', exact: true }).click();
+  const added = page.getByRole('dialog', { name: 'Add account', exact: true });
+  await added.getByRole('textbox', { name: 'Account name', exact: true }).fill('Work');
+  await added.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(added).toHaveCount(0);
+  await refreshConnections(page);
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Work']);
+  await expect(names(ubuntuCard)).toHaveText(['Claude CLI login', 'Work']);
+  const before = (await saved(page)).fleet;
+
+  // Manage account names the other computers a new name goes to.
+  await manage(ubuntuCard, 'Work');
+  await expect(everywhere).toHaveAccessibleName('Also rename on Desktop');
+  await expect(everywhere).toBeChecked();
+  await dialog.screenshot({ path: 'artifacts/manage-account-rename.png', animations: 'disabled' });
+  await save('Company');
+  await expect(dialog).toHaveCount(0);
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Company']);
+  await expect(names(ubuntuCard)).toHaveText(['Claude CLI login', 'Company']);
+
+  // Without them, the name is this computer's alone. A save that fails changes neither name and
+  // keeps what was entered.
+  const shared = await color(desktopCard, 'Company');
+  await manage(desktopCard, 'Company');
+  await expect(everywhere).toHaveAccessibleName('Also rename on WSL · Ubuntu');
+  await everywhere.uncheck();
+  await page.evaluate(() => ((window as any).failSaves = true));
+  await save('Company on Windows');
+  await expect(dialog.getByRole('alert')).toContainText('Disk full');
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Company']);
+  await expect(names(ubuntuCard)).toHaveText(['Claude CLI login', 'Company']);
+  await expect(everywhere).not.toBeChecked();
+  await page.evaluate(() => ((window as any).failSaves = false));
+  await dialog.getByRole('button', { name: 'Save account', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Company on Windows']);
+  await expect(names(ubuntuCard)).toHaveText(['Claude CLI login', 'Company']);
+  for (const [card, name] of [
+    [desktopCard, 'Company on Windows'],
+    [ubuntuCard, 'Company'],
+  ] as const)
+    expect(await color(card, name)).toBe(shared);
+
+  // Both keep their connection, with its login and chats, and the renamed account does not join
+  // Ubuntu a second time.
+  await refreshConnections(page);
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Company on Windows']);
+  await expect(names(ubuntuCard)).toHaveText(['Claude CLI login', 'Company']);
+  const connections = (fleet: any) =>
+    fleet.connections.map(({ accountId: _, ...connection }: any) => connection);
+  expect(connections((await saved(page)).fleet)).toEqual(connections(before));
+  await manage(desktopCard, 'Company on Windows');
+  await expect(dialog.getByRole('textbox', { name: 'Edit account name' })).toBeVisible();
+  await expect(everywhere).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // An account signed in to another login in Ubuntu is renamed there alone unless asked.
+  const login = before.accounts.find((a: any) => a.name === 'Claude CLI login');
+  const other = before.connections.find(
+    (c: any) => c.environmentId === ubuntu && c.accountId === login.id,
+  );
+  await page.evaluate(
+    (id) => localStorage.setItem(`test-account-connection-${id}`, 'other@example.com'),
+    other.id,
+  );
+  await refreshConnections(page);
+  await manage(ubuntuCard, 'Claude CLI login');
+  await expect(everywhere).not.toBeChecked();
+  await save('Other');
+  await expect(dialog).toHaveCount(0);
+  await expect(names(desktopCard)).toHaveText(['Claude CLI login', 'Company on Windows']);
+  await expect(names(ubuntuCard)).toHaveText(['Other', 'Company']);
 });
 
 test('an installer failure says why and can be tried again', async ({ page }) => {

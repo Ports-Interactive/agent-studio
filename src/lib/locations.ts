@@ -8,6 +8,7 @@ import {
 import {
   computerViewId,
   computerViews,
+  type Account,
   type Connection,
   type Fleet,
   type Installation,
@@ -110,6 +111,12 @@ export function loginIdentity(
   const account = status.account?.trim();
   return account ? account : null;
 }
+// Whether an account is known to be another login here than elsewhere: both report identities
+// and share none. Logins that report none, as other computers' do, leave that unknown.
+export function anotherLogin(here: readonly LoginIdentity[], elsewhere: readonly LoginIdentity[]) {
+  const [own, others] = [here, elsewhere].map((identities) => identities.filter((i) => !!i));
+  return !!own.length && !!others.length && !others.some((i) => own.includes(i));
+}
 // Account connections belong to the selected execution computer, independently of the folder.
 export function ensureLocationConnections(
   fleet: Fleet,
@@ -184,7 +191,8 @@ export function ensureEnvironmentConnections(
 // the distribution has no account of the agent, its terminal login joins as the account it
 // reports instead, and an account another connection there already reports is left out. `known`
 // holds every account the distribution has had and gains those connected now, so one removed
-// there is never added again.
+// there is never added again, and the Windows connections they joined from, so one given a name
+// of its own there (`separateAccount`), on this device or another, does not join a second time.
 export function addHostAccounts(
   fleet: Fleet,
   environmentId: string,
@@ -207,7 +215,10 @@ export function addHostAccounts(
       (c.profile === 'isolated' || signedIn(c.id)),
   );
   for (const account of accounts) {
-    if (known.has(account.accountId)) continue;
+    if (known.has(account.accountId) || known.has(account.id)) {
+      known.add(account.id);
+      continue;
+    }
     const identity = identities?.connection(account.id);
     if (identity && here().some((c) => identities!.connection(c.id) === identity)) continue;
     const terminal = !!login && login === identity && !here().some((c) => c.profile === 'existing');
@@ -217,8 +228,38 @@ export function addHostAccounts(
       accountId: account.accountId,
       profile: terminal ? 'existing' : 'isolated',
     });
-    known.add(account.accountId);
+    known.add(account.accountId).add(account.id);
   }
+}
+// Gives connections an account of their own, so that its name is theirs alone and the other
+// computers keep the one they had. It goes beside that one, so they keep their place in lists of
+// accounts, and chats and replies follow them, since those name their connection. Returns what
+// puts everything back.
+export function separateAccount(
+  workspace: Pick<Workspace, 'fleet' | 'preferences'>,
+  connections: readonly Connection[],
+  account: Account,
+) {
+  const before = new Map(connections.map((c) => [c.id, c.accountId]));
+  const left = new Set(before.values());
+  const { accounts } = workspace.fleet;
+  accounts.splice(accounts.findIndex((a) => left.has(a.id)) + 1, 0, account);
+  for (const connection of connections) connection.accountId = account.id;
+  // What this device remembers by account counts for the new one too: the distributions that have
+  // had it, which it does not join again, and an earlier release leaving it out of balancing.
+  const { balanceExcluded, distributionAccounts } = workspace.preferences;
+  const remembered = [balanceExcluded, ...Object.values(distributionAccounts ?? {})].filter(
+    (ids): ids is string[] => !!ids?.some((id) => left.has(id)),
+  );
+  for (const ids of remembered) ids.push(account.id);
+  return () => {
+    const { fleet } = workspace;
+    for (const connection of fleet.connections)
+      if (connection.accountId === account.id)
+        connection.accountId = before.get(connection.id) ?? connection.accountId;
+    fleet.accounts = fleet.accounts.filter((a) => a.id !== account.id);
+    for (const ids of remembered) if (ids.at(-1) === account.id) ids.pop();
+  };
 }
 export function locationConnections(fleet: Fleet, location?: ChatLocation, provider?: ProviderId) {
   if (!location) return [];

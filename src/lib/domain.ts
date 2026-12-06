@@ -149,8 +149,9 @@ export const preferencesSchema = z.object({
   lastProvider: z.enum(providerIds),
   modelByProvider: z.partialRecord(z.enum(providerIds), z.string()),
   reasoningByProvider: z.partialRecord(z.enum(providerIds), z.record(z.string(), reasoningSchema)),
-  // Every account each WSL distribution this computer manages has had, so adding its accounts
-  // there never brings back one removed there (`addHostAccounts`). Kept on this device only.
+  // Every account each WSL distribution this computer manages has had, and the connections here
+  // they joined from, so adding its accounts there never brings back one removed there or adds
+  // one renamed here again (`addHostAccounts`). Kept on this device only.
   distributionAccounts: z.record(z.string().uuid(), z.array(z.string().uuid())).optional(),
   // New chats start on the account of their agent that has used the least, instead of the one
   // last chosen (`src/lib/account-balance.ts`). Off unless set, on this device only.

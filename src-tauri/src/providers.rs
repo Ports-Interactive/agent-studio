@@ -2186,13 +2186,20 @@ mod tests {
             let artifacts = crate::artifacts::guidance(delivery);
             assert!(r.prompt().contains(&artifacts));
             assert_eq!(r.prompt().contains("show_artifact"), provider == "codex");
+            // A Claude chat publishes with the CLI's artifact tools, built in or MCP, and fences
+            // a page only without both.
             assert_eq!(
                 r.prompt()
-                    .contains("publish it with the Artifact tool right away"),
+                    .contains("publish it right away with Claude Code's own artifact tools"),
                 provider == "claude"
             );
             assert_eq!(
-                r.prompt().contains("has no Artifact tool"),
+                r.prompt().contains("mcp__claude-artifacts__publish_files"),
+                provider == "claude"
+            );
+            assert_eq!(
+                r.prompt()
+                    .contains("has neither the Artifact tool nor the claude-artifacts tools"),
                 provider == "claude"
             );
             assert!(!r.prompt().contains("only when the user asks"));

@@ -156,6 +156,32 @@ describe('claude.ai artifacts a Claude reply publishes', () => {
     expect(listed.target).toBeUndefined();
   });
 
+  it('names the claude-artifacts MCP calls as the built-in Artifact tools', () => {
+    // Claude Code gives a login the server's tools in place of its own; the computer running the
+    // chat names each call's action (`published_artifacts::mcp_tool_action`).
+    const mcp = (name: string, extra: Partial<ToolActivity>) =>
+      call({ id: `claude:${name}`, name: `mcp__claude-artifacts__${name}`, ...extra });
+    const publish = mcp('publish_files', { operation: 'artifact:publish', detail: 'Plan' });
+    expect(toolVisual(publish)).toMatchObject({
+      icon: 'artifact',
+      title: 'Publish artifact',
+      detail: 'Plan',
+    });
+    expect(liveAction(publish, 'complete')).toMatchObject({ verb: 'Published', target: 'Plan' });
+    const read = mcp('get_artifact', { operation: 'artifact:read', detail: 'Plan' });
+    expect(liveAction(read, 'running')).toMatchObject({ verb: 'Reading', target: 'Plan' });
+    // A call of the server that does nothing a built-in tool did stays a connected tool's.
+    const guide = mcp('guide', {});
+    expect(toolVisual(guide)).toMatchObject({ icon: 'plug', title: 'guide' });
+    expect(liveAction(guide, 'complete')).toMatchObject({ target: 'guide' });
+    // Its publishes count as the built-in tool's do, an artifact once.
+    const link = { label: 'Link', value: card(1).url };
+    const again = mcp('edit_version', { operation: 'artifact:publish', facts: [link] });
+    expect(
+      activityGroupSummary([{ ...publish, facts: [link] }, again, read], 'complete').label,
+    ).toBe('Published 1 artifact and used 1 tool');
+  });
+
   it('counts an artifact once however often it was published', () => {
     const link = { label: 'Link', value: card(1).url };
     const first = call({

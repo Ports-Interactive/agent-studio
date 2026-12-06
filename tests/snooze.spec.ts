@@ -210,7 +210,9 @@ test('snoozed chats come before the workflows that run now in Active', async ({ 
   ]);
 });
 
-test('Open shows the chat in History, and a message brings it back to Active', async ({ page }) => {
+test('Open shows the chat and keeps its card, and a message brings it back to Active', async ({
+  page,
+}) => {
   await start(page);
   await chats(page, 'Release notes', 'Open draft');
   // Snoozed from its row's menu, the chat leaves Active while the open chat stays.
@@ -237,15 +239,40 @@ test('Open shows the chat in History, and a message brings it back to Active', a
   await startApp(page);
   // A new start moves every chat to History; only the snoozed one waits on top.
   await expect(snoozed(page).getByRole('group')).toHaveCount(1);
-  await card(page, 'Release notes').getByRole('button', { name: 'Open' }).click();
+  const open = card(page, 'Release notes').getByRole('button', { name: 'Open' });
+  await expect(open).not.toHaveAttribute('aria-current');
+  await open.click();
   await expect(title(page)).toHaveText('Release notes');
-  await expect(snoozed(page)).toHaveCount(0);
-  await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
-  await expect(row(page, 'history', 'Release notes')).toHaveAttribute('aria-current', 'page');
-  await expect(row(page, 'history', 'Release notes')).toHaveAttribute('title', 'Release notes');
   await expect(input(page)).toBeFocused();
+  // It opens where it is, in History, still snoozed: its card stays atop Active, marked as the
+  // open chat, and so does the sidebar (requested 2026-12-06).
+  await expect(tab(page, 'Active')).toHaveAttribute('aria-selected', 'true');
+  await expect(card(page, 'Release notes')).toHaveClass(/\bcurrent\b/);
+  await expect(open).toHaveAttribute('aria-current', 'page');
+  await expect(snoozeButton(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(row(page, 'history', 'Release notes')).toHaveAttribute('aria-current', 'page');
+  await expect(row(page, 'history', 'Release notes')).toHaveAttribute(
+    'title',
+    'Release notes · Snoozed',
+  );
+  expect(await snoozes(page)).toHaveLength(1);
+  await page.screenshot({ path: 'artifacts/snooze/open.png', animations: 'disabled' });
+  // Once another chat is open, the card is no longer the open one.
+  await tab(page, 'History').click();
+  await row(page, 'history', 'Open draft').click();
+  await expect(title(page)).toHaveText('Open draft');
+  await tab(page, 'Active').click();
+  await expect(card(page, 'Release notes')).not.toHaveClass(/\bcurrent\b/);
+  await expect(open).not.toHaveAttribute('aria-current');
+  // The toolbar's Cancel snooze ends it, and its card goes; Snooze puts the History chat away
+  // again in place, until the next start.
+  await open.click();
+  await expect(title(page)).toHaveText('Release notes');
+  await snoozeButton(page).click();
+  await expect(snoozeButton(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(snoozed(page)).toHaveCount(0);
+  await expect(row(page, 'history', 'Release notes')).toHaveAttribute('title', 'Release notes');
   await expect.poll(() => snoozes(page)).toEqual([]);
-  // The toolbar offers to snooze a History chat in place, and to cancel it again.
   await snoozeButton(page).click();
   await expect(snoozeButton(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(snoozeButton(page)).toHaveAttribute('title', 'Cancel snooze');
@@ -254,11 +281,10 @@ test('Open shows the chat in History, and a message brings it back to Active', a
     'title',
     'Release notes · Snoozed',
   );
-  await snoozeButton(page).click();
-  await expect(snoozeButton(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(row(page, 'history', 'Release notes')).toHaveAttribute('title', 'Release notes');
-  // Sending brings the chat back to Active, as for any History chat.
+  await expect(snoozed(page)).toHaveCount(0);
+  // Sending brings the chat back to Active, as for any History chat, ending its snooze.
   await send(page, 'Picking this up again');
+  await expect(snoozeButton(page)).toHaveAttribute('aria-pressed', 'false');
   await expect(tab(page, 'Active')).toHaveAttribute('aria-selected', 'true');
   await expect(row(page, 'active', 'Release notes')).toHaveAttribute('aria-current', 'page');
 });
@@ -369,5 +395,14 @@ test('the snoozed list fits the phone drawer with touch-sized choices @webkit', 
   await page.screenshot({ path: 'artifacts/snooze/phone.png', animations: 'disabled' });
   await item.getByRole('button', { name: 'Open' }).click();
   await expect(title(page)).toHaveText(/^Phone snooze/);
+  // The drawer closes on the chat, and its card waits there, marked as the open chat.
+  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await expect(item).toHaveClass(/\bcurrent\b/);
+  await page.screenshot({ path: 'artifacts/snooze/phone-open.png', animations: 'disabled' });
+  await item.getByRole('button', { name: 'Open' }).click();
+  // A message sent there ends the snooze, and the card goes.
+  await send(page, 'Back to it');
+  await page.getByRole('button', { name: 'Open conversations' }).click();
   await expect(snoozed(page)).toHaveCount(0);
+  await expect(rows(page, 'active')).toHaveText([/^Phone snooze/]);
 });

@@ -276,8 +276,9 @@ memory, which the broker holds for it until it ends.
   (UnrealBuildTool, `dotnet`, `cargo`, MSBuild…): a chat's build left in the background, a Claude app
   or terminal session's, or one the user started by hand.
 - **Available memory** is the free commit less what the grants of the work started before have not
-  taken yet: each grant less what its chat's processes use now (`available`), so a build that has
-  not grown yet, or a game run between its loads, still keeps its room.
+  taken yet: each grant less what its chat's processes use now beyond what they used as its work
+  began, such as the chat's CLI (`available`), so a build that has not grown yet, or a game run
+  between its loads, still keeps its room.
 - **Room** is sized from bluevox's measurements: a compiler of its module commits 2.5 to 3.5 GB
   (`builds::COMPILER`), one build alone ran 8 compilers with 17 GB free, and two heavy builds
   together took free commit from 17 GB to 2.3. A build always starts alone. Beside others, one
@@ -295,6 +296,28 @@ memory, which the broker holds for it until it ends.
   beyond what they used as it began, read with every look at the computer while its grant holds,
   and kept with its kind when the grant ends, once it held ten seconds (`keep_peak`), in
   `reservations/peaks.json` beside the history.
+- **A build of a measured kind needs what builds of its kind took** (requested 2026-12-06, after an
+  incremental `cargo build` in one repository was granted the 26 GB an Unreal build of another
+  could have used, and held it back for 42 seconds: build slots are the computer's, shared by every
+  repository, while every build was sized like an Unreal build). A build's kind is the compiler
+  drivers it runs with their subcommand (`builds::build_signature`: `cargo build`,
+  `cargo test --release`, `dotnet build`, `cmake --build`, `tauri build`) in the repository it runs
+  in (`build_kind`): its `origin` remote, else its common Git folder, as a landing turn names it, so
+  that every checkout and worktree of a repository shares its kinds, or the folder outside one,
+  where the CLI reports the command runs (the hook's `cwd`, a sub-agent's worktree included, else
+  the chat's folder). Once builds of a kind were measured, one needs the most the last ten took, a
+  quarter more and half a gigabyte, between 2 GB and eight compilers (`builds::build_need`), is
+  granted exactly that, and starts beside others with a slot and that much available
+  (`builds::admits_sized`), waiting neither for the last build to grow nor for room for two
+  compilers: its compilers run whatever it is granted, and its grant holds what it will take, so it
+  leaves no last build to wait for either. Its peak is kept only once its chat's compilers were
+  seen (`Grant::compiled`): a build that compiled nothing, or one inside WSL, whose compilers this
+  computer does not see, would teach its kind to ask too little. A project's build script, which may
+  size its compilers by its grant (bluevox's `Tools/Build.ps1`), Unreal's own tools, which size
+  theirs by the memory free, a kind never measured, a chat inside WSL, whose folder this computer
+  does not read, and a workflow's command keep the rule above. A kind follows its largest recent
+  build, so a first full build after many incremental ones, in a worktree with a target folder of
+  its own, can take more than its grant; its peak then raises what the next builds of its kind need.
 - **A build waits a while for two compilers** (requested 2026-11-27, after two bluevox builds ran 12
   and 15 minutes on one compiler, granted 3.5 GB while 15.7 GB of commit was free and held for other
   chats' runs, where the same builds took about four minutes on six to eight): one that would be
@@ -302,8 +325,8 @@ memory, which the broker holds for it until it ends.
   free waits up to three minutes since it first asked (`FEW_WAIT`), then starts with what there is;
   alone, it starts at once.
 - **A grant** (`builds::grant`): a build gets what is available less 3 GB left to the rest of the
-  computer (`GRANT_KEEP`), between one compiler and eight (`GRANT_MOST`); a build of a few files up to
-  two compilers; a run what it needs. The broker writes it to the chat's file in app data,
+  computer (`GRANT_KEEP`), between one compiler and eight (`GRANT_MOST`), and a build of a measured
+  kind what its kind needs; a build of a few files up to two compilers; a run what it needs. The broker writes it to the chat's file in app data,
   `reservations/grants/<chat>.json` (`{"bytes": …, "weight": "build" | "light" | "run",
   "grantedAt": …}`), which every Windows chat CLI's commands find by the `AGENT_STUDIO_PC_GRANT`
   variable (`chat_env`, beside `AGENT_STUDIO_PC_CHAT`, the chat's id), so that a build script runs as
@@ -324,7 +347,8 @@ The wait shows in the reply's Time report as **Waiting for a build slot** (`slot
 from the build's own time, which before counted the wait inside a build script as compiling. The
 history keeps every wait for a slot or for room as it ends (requested 2026-11-27, since a chat's
 waits for room left no trace once its reply ended): `"kind": "wait"`, with the chat, what it asked
-(`weight`, its `label` and a run's `signature` and `needBytes`), why it waited when it was last
+(`weight`, its `label`, the `signature` of a run or of a build of a kind, and `needBytes` for a run
+and a build of a measured kind), why it waited when it was last
 refused (`why`: `line`, `slots`, `memory`, `ramp`, `compilers` or `room`), when it asked, when a
 slot was kept for it and when it ended, how long it waited (`waitedMs`), and how (`endedBy`:
 `started`, `unused` when the slot kept for it went to the next, `reply` or `closed`).

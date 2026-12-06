@@ -261,8 +261,22 @@ impl Session {
                     None if tool.starts_with("mcp__") => None,
                     None => {
                         let command = input["tool_input"]["command"].as_str().unwrap_or_default();
-                        self.broker
-                            .gate(&self.conversation, command, call.as_deref(), wait)
+                        // Where it runs, whose repository sizes a build: the folder its agent
+                        // works in, a sub-agent's own worktree included, else the chat's.
+                        let cwd = input["cwd"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|cwd| !cwd.is_empty())
+                            .map(std::path::Path::new);
+                        let folders: Vec<&std::path::Path> =
+                            cwd.into_iter().chain(self.folder.as_deref()).collect();
+                        self.broker.gate_in(
+                            &self.conversation,
+                            command,
+                            &folders,
+                            call.as_deref(),
+                            wait,
+                        )
                     }
                 }
             } else {

@@ -360,6 +360,7 @@ async fn answer(
                 chat,
                 request["tool"].as_str().unwrap_or_default(),
                 command,
+                request["cwd"].as_str(),
                 request["call"].as_str(),
             );
             // A sub-agent works in a thread of its own: messages wait for the chat's own agent.
@@ -381,19 +382,25 @@ async fn answer(
 }
 
 /// Whether `chat` must wait to call the hook's `tool`: an MCP server's tool, or else the shell
-/// with `command`. Agent Studio's own tools, pc_wait among them, answer for themselves.
+/// with `command`, run in `cwd`, whose repository sizes a build. Agent Studio's own tools,
+/// pc_wait among them, answer for themselves.
 #[cfg(any(windows, test))]
 fn decide(
     broker: &super::Broker,
     chat: &str,
     tool: &str,
     command: &str,
+    cwd: Option<&str>,
     call: Option<&str>,
 ) -> Option<String> {
     match crate::protocol::activity::mcp_tool(tool) {
         Some((server, called)) => broker.gate_call(chat, server, called, call, "pc_wait"),
         None if tool.starts_with("mcp__") => None,
-        None => broker.gate(chat, command, call, "pc_wait"),
+        None => {
+            let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
+            let folders: Vec<&Path> = cwd.map(Path::new).into_iter().collect();
+            broker.gate_in(chat, command, &folders, call, "pc_wait")
+        }
     }
 }
 
@@ -406,11 +413,12 @@ pub struct Reply {
     pub context: Option<String>,
 }
 
-/// What the gate asks the app: the hook's tool, the command a shell call runs, the call's
-/// activity identity and the thread it was made in.
+/// What the gate asks the app: the hook's tool, the command a shell call runs and the folder it
+/// runs in, the call's activity identity and the thread it was made in.
 pub struct Question<'a> {
     pub tool: &'a str,
     pub command: &'a str,
+    pub cwd: Option<&'a str>,
     pub call: Option<&'a str>,
     pub thread: Option<&'a str>,
 }
@@ -445,7 +453,7 @@ fn asked(pipe: &str, chat: &str, question: &Question) -> Option<Reply> {
     writeln!(
         file,
         "{}",
-        json!({"chat": chat, "tool": question.tool, "command": question.command, "call": question.call, "thread": question.thread})
+        json!({"chat": chat, "tool": question.tool, "command": question.command, "cwd": question.cwd, "call": question.call, "thread": question.thread})
     )
     .ok()?;
     let mut line = String::new();
@@ -488,6 +496,7 @@ fn refusal(input: &str, ask: impl FnOnce(&Question) -> Reply) -> Option<String> 
     let question = Question {
         tool: hook["tool_name"].as_str().unwrap_or_default(),
         command: hook["tool_input"]["command"].as_str().unwrap_or_default(),
+        cwd: hook["cwd"].as_str(),
         call: call.as_deref(),
         thread,
     };
@@ -566,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_hook_refuses_only_what_the_app_refuses_and_names_the_call() {
-        let input = json!({"session_id":"t1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo build"},"tool_use_id":"exec-1"}).to_string();
+        let input = json!({"session_id":"t1","cwd":"D:\\modeler","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo build"},"tool_use_id":"exec-1"}).to_string();
         let mut asked = None;
         let output = refusal(&input, |question| {
             asked = Some((
@@ -575,6 +584,8 @@ mod tests {
                 question.call.map(String::from),
                 question.thread.map(String::from),
             ));
+            // Where it runs, whose repository sizes a build.
+            assert_eq!(question.cwd, Some("D:\\modeler"));
             Reply {
                 deny: Some("Wait for the benchmark.".into()),
                 context: None,
@@ -631,7 +642,7 @@ mod tests {
             None,
         );
         broker.reserve("run-bench", "bench", "Benchmark", None);
-        let deny = |tool: &str, command: &str| decide(&broker, "ui", tool, command, None);
+        let deny = |tool: &str, command: &str| decide(&broker, "ui", tool, command, None, None);
         let reason = deny("mcp__unreal-mcp__execute_python", "").unwrap();
         assert!(reason.starts_with("This tool call did not run"), "{reason}");
         assert!(reason.contains("Call pc_wait"), "{reason}");
@@ -795,6 +806,7 @@ mod tests {
                 let question = Question {
                     tool: "Bash",
                     command,
+                    cwd: None,
                     call: Some("codex:t:c"),
                     thread: Some(thread),
                 };
@@ -844,6 +856,7 @@ mod tests {
                 let question = Question {
                     tool: "mcp__unreal-mcp__execute_python",
                     command: "",
+                    cwd: None,
                     call: None,
                     thread: Some("t"),
                 };
@@ -856,6 +869,7 @@ mod tests {
         let question = Question {
             tool: "Bash",
             command: "cargo build",
+            cwd: None,
             call: None,
             thread: None,
         };

@@ -2330,6 +2330,215 @@ async fn a_build_short_of_room_for_two_compilers_waits_a_while_and_its_wait_is_k
 }
 
 #[tokio::test]
+async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_others_at_once() {
+    // Requested 2026-12-06, after an incremental `cargo build` in one repository was granted the
+    // 26 GB an Unreal build in another could have used, and held that build back for 42 seconds.
+    let folder = tempfile::tempdir().unwrap();
+    let (main, worktrees) = repository_with_train(folder.path(), &["sizes"]);
+    let kind = "cargo build in github.com/simpx-tech/bluevox";
+    // Every checkout and worktree of a repository shares its kinds of build, and a folder this
+    // computer does not read, such as a chat's inside WSL, gives way to the next.
+    assert_eq!(
+        build_kind("cargo build", &[main.as_path()]).as_deref(),
+        Some(kind)
+    );
+    assert_eq!(
+        build_kind(
+            "cargo build",
+            &[Path::new("/home/me/bluevox"), worktrees[0].as_path()]
+        )
+        .as_deref(),
+        Some(kind)
+    );
+    assert_eq!(
+        build_kind("cargo build", &[Path::new("/home/me/bluevox")]),
+        None
+    );
+    assert_eq!(build_kind(r".\Tools\Build.ps1", &[main.as_path()]), None);
+    // A kind never measured is granted as every build was, and its peak is read for next time.
+    let unreal = r".\Tools\Build.ps1 -Target Bluevox";
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate_in("art", "cargo build", &[main.as_path()], None, "pc_wait")
+        .is_none());
+    {
+        let state = broker.lock();
+        let grant = &state.grants["art"];
+        assert_eq!(
+            (grant.bytes, grant.signature.as_deref()),
+            (builds::GRANT_MOST, Some(kind))
+        );
+        assert!(state.last_build.is_some());
+    }
+    // Builds of it took 1.5 GB at their most: one needs and is granted 2.4 GB, and leaves no
+    // last build to give time to grow.
+    let need = (3u64 << 29) + (3 << 27) + (512 << 20);
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker
+        .lock()
+        .peaks
+        .insert(kind.into(), vec![1 << 30, 3 << 29]);
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate_in(
+            "art",
+            "cargo build",
+            &[worktrees[0].as_path()],
+            Some("claude:cargo"),
+            "pc_wait"
+        )
+        .is_none());
+    let (cargo, _) = command("cargo", "cargo build");
+    broker.tool("run-art", &cargo);
+    {
+        let state = broker.lock();
+        let grant = &state.grants["art"];
+        assert_eq!(
+            (grant.bytes, grant.signature.as_deref()),
+            (need, Some(kind))
+        );
+        assert!(state.last_build.is_none());
+    }
+    // So an Unreal build of another chat starts beside it at once, granted the rest.
+    broker.run_started("run-ui", "ui");
+    assert!(broker.gate("ui", unreal, None, "pc_wait").is_none());
+    assert_eq!(broker.lock().grants["ui"].bytes, builds::GRANT_MOST);
+    // And beside an Unreal build that just began, one starts at once on what it needs.
+    let broker = broker_with(vec![], None);
+    broker.read_with(twenty_free);
+    broker
+        .lock()
+        .peaks
+        .insert(kind.into(), vec![1 << 30, 3 << 29]);
+    broker.run_started("run-ui", "ui");
+    assert!(broker
+        .gate("ui", unreal, Some("claude:build"), "pc_wait")
+        .is_none());
+    let (build, built) = command("build", unreal);
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate_in("art", "cargo build", &[main.as_path()], None, "pc_wait")
+        .is_none());
+    assert_eq!(broker.lock().grants["art"].bytes, need);
+    // Unless what it needs is not free: then it waits, told what builds of its kind took.
+    broker.lock().peaks.insert(
+        "cargo test in github.com/simpx-tech/bluevox".into(),
+        vec![4 << 30],
+    );
+    broker.run_started("run-bench", "bench");
+    let reason = broker
+        .gate_in("bench", "cargo test", &[main.as_path()], None, "pc_wait")
+        .unwrap();
+    assert!(
+        reason.contains(
+            "a build needs 5.5 GB of free memory (commit), from what builds of its kind (`cargo test in github.com/simpx-tech/bluevox`) took at their most, and 640 MB is free"
+        ),
+        "{reason}"
+    );
+    {
+        let view = broker.snapshot();
+        assert_eq!(
+            (view.slots[0].why, view.slots[0].need),
+            ("memory", Some(11 << 29))
+        );
+    }
+    // Once the Unreal build ended, the slot kept for it holds what its kind takes.
+    broker.tool("run-ui", &built);
+    {
+        let mut state = broker.lock();
+        let reading = twenty_free();
+        broker.grant(
+            &mut state,
+            reading.as_ref(),
+            None,
+            Instant::now() + builds::RAMP,
+        );
+        assert!(!state.grants.contains_key("ui"));
+        let kept = &state.slots[0];
+        assert!(kept.granted.is_some() && kept.sized);
+        assert_eq!(kept.bytes, 11 << 29);
+    }
+    assert!(broker
+        .gate_in("bench", "cargo test", &[main.as_path()], None, "pc_wait")
+        .is_none());
+    assert_eq!(broker.lock().grants["bench"].bytes, 11 << 29);
+    // A build's peak is kept once its chat's compilers were seen: one inside WSL, whose
+    // compilers this computer does not see, or one that compiled nothing would teach its kind
+    // to ask too little.
+    let mut state = broker.lock();
+    let mut unseen = grant_of(
+        builds::Weight::Build,
+        need,
+        Duration::from_secs(60),
+        Some(kind),
+    );
+    unseen.peak = 200 << 20;
+    state.grants.insert("art".into(), unseen);
+    broker.end_grant(&mut state, "art");
+    assert_eq!(state.peaks[kind], [1 << 30, 3 << 29]);
+    let mut seen = grant_of(
+        builds::Weight::Build,
+        need,
+        Duration::from_secs(60),
+        Some(kind),
+    );
+    seen.peak = 5 << 30;
+    seen.compiled = true;
+    state.grants.insert("art".into(), seen);
+    broker.end_grant(&mut state, "art");
+    assert_eq!(state.peaks[kind], [1 << 30, 3 << 29, 5 << 30]);
+}
+
+#[tokio::test]
+async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_it_began() {
+    let broker = broker_with(vec![], None);
+    let mut grant = grant_of(
+        builds::Weight::Build,
+        4 << 30,
+        Duration::ZERO,
+        Some("cargo build in github.com/simpx-tech/bluevox"),
+    );
+    // Its chat's CLI used 3 GB as its build began.
+    grant.base = Some(3 << 30);
+    broker.lock().grants.insert("art".into(), grant);
+    let members = jobs::Members {
+        chats: HashMap::from([(10, "art".to_string())]),
+        ..Default::default()
+    };
+    let using = |memory: u64| {
+        let cli = machine::Process {
+            pid: 10,
+            parent: 1,
+            name: "claude.exe".into(),
+            cpu_ms: 0,
+            memory,
+            began: 10,
+            system: false,
+        };
+        reading(Instant::now(), 0, 32, 10 << 30, vec![cli])
+    };
+    let state = broker.lock();
+    // The build took nothing yet: all of its grant is held.
+    let began = using(3 << 30);
+    let owners = machine::Owners::new(&began, &members, 999);
+    assert_eq!(
+        available(&state, Some(&began), Some(&owners)),
+        Some(6 << 30)
+    );
+    // It took 1 GB of it.
+    let later = using(4 << 30);
+    let owners = machine::Owners::new(&later, &members, 999);
+    assert_eq!(
+        available(&state, Some(&later), Some(&owners)),
+        Some(7 << 30)
+    );
+}
+
+#[tokio::test]
 async fn a_measurement_of_gpu_work_alone_holds_only_what_renders() {
     let broker = broker_with(vec![], None);
     broker.read_with(roomy);

@@ -247,6 +247,130 @@ describe('limit use estimate', () => {
     expect(points(estimate, second.run)).toBeCloseTo(0.99);
   });
 
+  // Weekly windows of two accounts in turn, each with six replies one after another, Opus and
+  // Fable alternately, each climbing `perDollar` points for each dollar it cost.
+  const windows = (count: number, perDollar: (window: number, model: string) => number) => {
+    const records: ReplyRecord[] = [];
+    let t = 0;
+    for (let w = 0; w < count; w++) {
+      const reset = Date.parse('2026-11-01T08:00:00.000Z') + w * 7 * 86_400_000;
+      let level = 0;
+      for (let n = 0; n < 6; n++) {
+        const model = n % 2 ? 'claude-fable-5-2' : 'claude-opus-5-5';
+        const weight = 1 + (n % 3);
+        const climb = weight * perDollar(w, model);
+        records.push(
+          reply({
+            connectionId: w % 2 ? 'c3' : 'c1',
+            conversationId: `chat-${w}-${n}`,
+            model,
+            start: t,
+            end: t + 100,
+            weight,
+            before: point(t, ['seven_day', level, reset]),
+            after: point(t + 100, ['seven_day', level + climb, reset]),
+          }),
+        );
+        level += climb;
+        t += 100;
+      }
+    }
+    return {
+      records,
+      t,
+      reset: (w: number) => Date.parse('2026-11-01T08:00:00.000Z') + w * 7 * 86_400_000,
+    };
+  };
+  // An Opus and a Fable reply side by side, a dollar each, while the share climbs 3 points.
+  const sideBySide = (t: number, reset: number) => {
+    const readings = {
+      before: point(t, ['seven_day', 0, reset]),
+      after: point(t + 100, ['seven_day', 3, reset]),
+    };
+    return [
+      reply({ conversationId: 'chat-opus', start: t, end: t + 100, weight: 1, ...readings }),
+      reply({
+        conversationId: 'chat-fable',
+        model: 'claude-fable-5-2',
+        start: t,
+        end: t + 100,
+        weight: 1,
+        ...readings,
+      }),
+    ];
+  };
+
+  it('weighs each model line by what a unit of its cost used of the limit, across accounts', () => {
+    // A dollar of Fable climbs 8 points where a dollar of Opus climbs 4.
+    const { records, t, reset } = windows(12, (_, model) => (model.includes('fable') ? 8 : 4));
+    const [opus, fable] = sideBySide(t, reset(12));
+    // Then two Opus climbs in a window of the other account, and a Fable reply under a point.
+    const opusFirst = reply({
+      connectionId: 'c3',
+      start: t + 200,
+      before: point(t + 200, ['seven_day', 0, reset(13)]),
+      after: point(t + 300, ['seven_day', 4, reset(13)]),
+    });
+    const opusSecond = reply({
+      connectionId: 'c3',
+      conversationId: 'chat-b',
+      start: t + 300,
+      before: point(t + 300, ['seven_day', 4, reset(13)]),
+      after: point(t + 400, ['seven_day', 8, reset(13)]),
+    });
+    const pending = reply({
+      connectionId: 'c3',
+      conversationId: 'chat-c',
+      model: 'claude-fable-5-2',
+      start: t + 400,
+      weight: 0.1,
+      before: point(t + 400, ['seven_day', 8, reset(13)]),
+      after: point(t + 500, ['seven_day', 8, reset(13)]),
+    });
+    const estimate = estimateLimitUse(
+      [...records, opus, fable, opusFirst, opusSecond, pending],
+      keys,
+      [],
+      t + 1000,
+    );
+    // Twice, held a little towards 1 by the prior.
+    const weight = estimate.weights.get('claude seven_day')?.get('fable');
+    expect(weight).toBeGreaterThan(1.85);
+    expect(weight).toBeLessThan(2);
+    expect(estimate.weights.get('claude seven_day')?.get('opus')).toBe(1);
+    // Side by side, each Fable dollar takes twice the points of an Opus dollar.
+    expect(points(estimate, fable.run)).toBeCloseTo((3 * weight!) / (1 + weight!));
+    expect(points(estimate, opus.run)).toBeCloseTo(3 / (1 + weight!));
+    // And what built up since the share last moved counts Fable's dollar at its weight.
+    expect(points(estimate, pending.run)).toBeCloseTo(0.1 * weight! * 4);
+    // The 5-hour limit of the same replies has nothing to fit.
+    expect(estimate.weights.has('claude five_hour')).toBe(false);
+  });
+
+  it('keeps cost alone where the climbs show no difference between lines', () => {
+    const { records, t, reset } = windows(12, () => 4);
+    const [opus, fable] = sideBySide(t, reset(12));
+    const estimate = estimateLimitUse([...records, opus, fable], keys, [], t + 1000);
+    expect(estimate.weights.size).toBe(0);
+    expect(points(estimate, opus.run)).toBe(1.5);
+    expect(points(estimate, fable.run)).toBe(1.5);
+  });
+
+  it('keeps cost alone when weights fitted to earlier climbs did not predict later ones', () => {
+    // Only the first window shows Fable taking more.
+    const { records, t, reset } = windows(12, (w, model) =>
+      w === 0 && model.includes('fable') ? 16 : 4,
+    );
+    const [opus, fable] = sideBySide(t, reset(12));
+    const estimate = estimateLimitUse([...records, opus, fable], keys, [], t + 1000);
+    expect(estimate.weights.size).toBe(0);
+    expect(points(estimate, opus.run)).toBe(1.5);
+    // Climbs that show a difference again are fitted again.
+    const differ = windows(12, (_, model) => (model.includes('fable') ? 8 : 4));
+    const again = estimateLimitUse(differ.records, keys, [], differ.t + 1000);
+    expect(again.weights.get('claude seven_day')?.get('fable')).toBeGreaterThan(1.85);
+  });
+
   it("reads a running reply's part from the account's latest reading", () => {
     const running = reply({
       start: 1000,

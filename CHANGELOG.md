@@ -5,6 +5,24 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.4.8 - 2026-12-06
+
+### Changed
+
+- Open on a snoozed chat's card keeps the card, marked as the open chat, and leaves the sidebar on
+  Active, as Open on a Limit reset card now does too
+
+### Fixed
+
+- Pages a Claude chat publishes on claude.ai show their cards again: since Claude Code 2.1.337 some
+  accounts publish with the claude-artifacts tools in place of the Artifact tool, and a card keeps
+  its page's title when an update to the page names none
+- A Claude chat's context meter counts against the window Claude Code compacts it in, 400K of a 1M
+  model's since Claude Code 2.1.334: its room, statuses and advice run to the 367K where Claude
+  compacts, so a chat about to compact no longer reads Room available
+- A message queued behind a running reply shows on every device, the phone included, and the
+  computer running the chat sends it when the reply ends, whichever device queued it
+
 ## 1.4.7 - 2026-12-05
 
 ### Added

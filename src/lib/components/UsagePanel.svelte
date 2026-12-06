@@ -9,6 +9,7 @@
   import { providers, type ChatSettings, type Conversation } from '$lib/domain';
   import type { ModelInfo } from '$lib/models';
   import { contextPace, quotaPace, recommendation, recommendationTitle } from '$lib/pace';
+  import { limitTotals, shareLabel, windowShare, type LimitUse } from '$lib/limit-use';
   import {
     checkedLabel,
     compactTokens,
@@ -26,6 +27,8 @@
     settings,
     model,
     snapshot,
+    chatLimitUse,
+    limitAccount,
     loading,
     renewing = false,
     error,
@@ -42,6 +45,9 @@
     settings: ChatSettings;
     model: ModelInfo;
     snapshot?: UsageSnapshot;
+    /** How much of each limit the chat used, estimated, and the account the bars show. */
+    chatLimitUse?: readonly LimitUse[];
+    limitAccount?: string;
     loading: boolean;
     /**
      * A newer reading of the account is under way or can be had, so its last one, however old,
@@ -71,8 +77,15 @@
       ...window,
       pace: quotaPace(window, snapshot, now, !!error, renewing),
       old: !!error || isStale(snapshot, window, now, renewing),
+      // The chat's part of the window the bar shows, within what the bar shows used.
+      share:
+        window.usedPercent == null || !limitAccount
+          ? 0
+          : Math.min(window.usedPercent, windowShare(chatLimitUse, limitAccount, window)),
     })),
   );
+  const chatLimits = $derived(limitTotals(chatLimitUse));
+  const chatShare = (share: number) => (share > 0 ? ` This chat: ${shareLabel(share)}.` : '');
   const contextHealth = $derived(contextPace(conversation, settings, context));
   const showContextGuidance = $derived(
     contextHealth.tone === 'watch' ||
@@ -111,7 +124,7 @@
       window.usedPercent > window.pace.expectedPercent}
     title={window.usedPercent == null
       ? undefined
-      : recommendationTitle(window.usedPercent, window.pace, now)}
+      : `${recommendationTitle(window.usedPercent, window.pace, now)}${chatShare(window.share)}`}
     role={compact ? 'progressbar' : 'meter'}
     aria-label={`${window.label} limit used`}
     aria-valuemin="0"
@@ -119,7 +132,7 @@
     aria-valuenow={window.usedPercent == null ? undefined : clampPercent(window.usedPercent)}
     aria-valuetext={window.usedPercent == null
       ? 'Checking usage'
-      : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${window.old ? ', last reported' : ''}`}
+      : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${window.share > 0 ? `, this chat ${shareLabel(window.share)}` : ''}${window.old ? ', last reported' : ''}`}
   >
     {#if window.usedPercent != null}<i
         class={`quota-fill tone-${window.pace.tone}`}
@@ -128,6 +141,13 @@
     {#if window.pace.expectedPercent != null}<span
         class="recommended-fill"
         style:width={`${clampPercent(window.pace.expectedPercent)}%`}
+        aria-hidden="true"
+      ></span>{/if}
+    <!-- The chat's part of what the bar shows used, a pattern over the end of the fill. -->
+    {#if window.share > 0}<span
+        class="chat-share"
+        style:left={`${clampPercent(window.usedPercent! - window.share)}%`}
+        style:width={`${clampPercent(window.share)}%`}
         aria-hidden="true"
       ></span>{/if}
   </span>
@@ -181,7 +201,7 @@
         onclick={() => (expanded = !expanded)}
         title={window.usedPercent == null
           ? undefined
-          : `${window.old ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${window.pace.label}. ${window.pace.advice}`}
+          : `${window.old ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${window.pace.label}. ${window.pace.advice}${chatShare(window.share)}`}
         aria-expanded={expanded}
         aria-controls="usage-details"
         aria-label={`Show ${window.label} usage details. ${window.pace.label}`}
@@ -307,6 +327,11 @@
               >
                 {resetLabel(window.resetsAt, now)}
               </p>
+              {#if window.share > 0}<p class="chat-share-line">
+                  <span class="chat-share-key" aria-hidden="true"></span>This chat {shareLabel(
+                    window.share,
+                  )}
+                </p>{/if}
             {/if}
             <div class="pace-details" data-testid="quota-pace">
               <PaceIndicator
@@ -330,6 +355,7 @@
       </div>
       {#if conversation && ['claude', 'codex'].includes(settings.provider)}<ChatSpend
           {conversation}
+          limits={chatLimits}
         />{/if}
       {#if credits}<div class="usage-card credit-card">
           <CreditUsage provider={settings.provider} {snapshot} {loading} {stale} />

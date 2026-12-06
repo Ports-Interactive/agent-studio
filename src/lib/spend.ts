@@ -74,40 +74,17 @@ export function chatSpend(conversation: Conversation) {
     partial: missing > 0 || runningTotals > 0,
   };
 }
-function resetMs(value: string | number | null) {
-  if (value == null) return NaN;
-  return typeof value === 'number' ? value * (value < 1e12 ? 1000 : 1) : Date.parse(value);
-}
+/**
+ * What the account's credit balance and extra usage did while a reply ran: account-wide
+ * readings that other chats may share. How much of each limit the reply used is estimated
+ * apart (src/lib/limit-use.ts).
+ */
 export function accountChanges(message?: Message) {
   const observation = message?.accountUsage;
   const before = observation?.before,
     after = observation?.after;
   if (!before || !after || after.checkedAt < before.checkedAt) return [];
-  // A limit neither reading reports with a share used is not shown, as the usage bars show none
-  // (docs/USAGE.md); one reported by only one of them is not comparable.
-  const reported = before.windows.filter(
-    (w) =>
-      w.usedPercent != null ||
-      after.windows.some((n) => n.id === w.id && n.usedPercent != null),
-  );
-  const rows: { label: string; value: string }[] = reported.map((w) => {
-    const next = after.windows.find((n) => n.id === w.id);
-    const end = resetMs(w.resetsAt);
-    const valid =
-      next &&
-      Number.isFinite(end) &&
-      end === resetMs(next.resetsAt) &&
-      end > after.checkedAt * 1000 &&
-      w.usedPercent != null &&
-      next.usedPercent != null &&
-      next.usedPercent >= w.usedPercent;
-    return {
-      label: w.label,
-      value: valid
-        ? `+${Number((next.usedPercent! - w.usedPercent!).toFixed(3))} percentage points`
-        : 'Not comparable (reset or missing reading)',
-    };
-  });
+  const rows: { label: string; value: string }[] = [];
   if (before.balance != null && after.balance != null)
     rows.push({
       label: 'Account credit balance',

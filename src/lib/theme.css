@@ -119,6 +119,8 @@
   --quota-guide: #5b7845;
   --quota-guide-over: #eeb168;
   --quota-excess: #ee8276;
+  /* The open chat's estimated part of a limit, hatched over the end of its bar's fill. */
+  --quota-share-stripe: rgb(14 14 16 / 0.6);
 
   /* Time report: who spent a reply's time */
   --time-model: #3987e5;
@@ -336,6 +338,7 @@
   --quota-guide: #b5d49a;
   --quota-guide-over: #f1ad5c;
   --quota-excess: #e9695e;
+  --quota-share-stripe: rgb(255 255 255 / 0.68);
 
   --time-model: #2a78d6;
   --time-work: #1baf7a;

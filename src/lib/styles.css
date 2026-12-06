@@ -3091,6 +3091,39 @@ pre {
 .usage-meter.over-guide i.quota-fill {
   background: var(--quota-excess);
 }
+/* The open chat's estimated part of what a limit's bar shows used, a pattern over the end of
+   the fill that keeps its colour, and the key beside its value in the usage details. */
+.usage-meter .chat-share,
+.chat-share-key {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--quota-share-stripe) 0 1.5px,
+    transparent 1.5px 3.5px
+  );
+}
+.usage-meter .chat-share {
+  position: absolute;
+  top: 0;
+  z-index: 3;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  pointer-events: none;
+}
+.usage-card p.chat-share-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-share-key {
+  flex: none;
+  width: 14px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--pace-muted);
+}
 .pace-indicator,
 .usage-chip .pace-indicator {
   display: inline-flex;

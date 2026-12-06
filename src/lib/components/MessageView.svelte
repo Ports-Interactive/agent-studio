@@ -29,6 +29,7 @@
     type ReplyTimeTotal,
   } from '$lib/replies';
   import { replyUsageLimit, savedLimitComment } from '$lib/usage-limits';
+  import type { LimitUse } from '$lib/limit-use';
   import { continueLabel } from '$lib/auto-continue';
   import { clock as ticks } from '$lib/clock';
   import { modelMark } from '$lib/model-marks';
@@ -67,6 +68,7 @@
     switchNotice = '',
     switchColor,
     timeTotal,
+    limitUse,
     openTimeReport,
     chatChanges,
     folder,
@@ -100,6 +102,8 @@
     /** The color of the account this reply switched to, which the notice names first. */
     switchColor?: string;
     timeTotal?: ReplyTimeTotal;
+    /** How much of each usage limit this reply used, estimated (src/lib/limit-use.ts). */
+    limitUse?: readonly LimitUse[];
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     chatChanges?: SeparatedChanges;
@@ -507,6 +511,7 @@
   <ReplyFooter
     {message}
     {timeTotal}
+    {limitUse}
     {openTimeReport}
     responseChanges={responseChanges.files}
     chatChanges={allChanges.files}

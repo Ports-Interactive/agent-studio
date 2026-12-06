@@ -19,7 +19,7 @@
   import { createFinishedChatTracker, type FinishedChats } from '$lib/finished-chats';
   import { createChangeMarks } from '$lib/change-marks';
   import { createChatSnapshots } from '$lib/chat-snapshots';
-  import { detached } from '$lib/detached';
+  import { detached, liveField } from '$lib/detached';
   import {
     watchDesktopNotifications,
     watchNotificationView,
@@ -398,6 +398,16 @@
   } from '$lib/account-balance';
   import { expectedLimits, rememberShownLimits } from '$lib/shown-limits';
   import { loadUsageReadings, saveUsageReadings } from '$lib/usage-cache';
+  import {
+    accountKeys,
+    createReplyReader,
+    estimateLimitUse,
+    keepUnchanged,
+    noLimitUse,
+    type AccountKeys,
+    type LimitUseEstimate,
+    type ReplyRecord,
+  } from '$lib/limit-use';
   import AccountMark from '$lib/components/AccountMark.svelte';
   import ChatUses from '$lib/components/ChatUses.svelte';
   import { chatUses } from '$lib/chat-uses';
@@ -698,6 +708,7 @@
   let usageSaveTimer: ReturnType<typeof setTimeout> | undefined;
   const knownConnections = () => new Set(workspace.fleet.connections.map((c) => c.id));
   function keepUsageSoon() {
+    estimateLimitUseSoon();
     if (usageSaveTimer) return;
     const scope = workspaceStorageScope();
     usageSaveTimer = setTimeout(() => {
@@ -2004,6 +2015,55 @@
   // Whether the selected account's last reading, which may be one this device kept from an
   // earlier start, stands as current until the newer one arrives.
   const selectedUsageRenewing = $derived(usageRenewing(selectedSettings));
+  // How much of each usage limit every chat and reply used, estimated from the account readings
+  // its replies saved and the readings this window holds (src/lib/limit-use.ts). It reads every
+  // reply, so it is worked out once the page is idle after a save, a sync or a new reading, at
+  // most every five seconds, and only when a reply, a reading or an account changed.
+  let limitUse = $state.raw<LimitUseEstimate>(noLimitUse);
+  const limitKeys = $derived(accountKeys(workspace.fleet));
+  const selectedLimitAccount = $derived(
+    limitKeys(selectedSettings.connectionId, selectedSettings.provider).key,
+  );
+  const readReplies = createReplyReader();
+  const limitUseEvery = 5_000;
+  let limitUseTimer: ReturnType<typeof setTimeout> | undefined;
+  let limitUseLast = 0;
+  let limitUseRead:
+    | { records: ReplyRecord[]; readings: UsageSnapshot[]; keys: AccountKeys }
+    | undefined;
+  function estimateLimitUseSoon() {
+    if (limitUseTimer !== undefined || !loaded) return;
+    limitUseTimer = setTimeout(
+      () => {
+        const work = () => {
+          limitUseTimer = undefined;
+          limitUseLast = Date.now();
+          updateLimitUse();
+        };
+        if (typeof requestIdleCallback === 'function')
+          requestIdleCallback(work, { timeout: 2_000 });
+        else work();
+      },
+      Math.max(0, limitUseLast + limitUseEvery - Date.now()),
+    );
+  }
+  function updateLimitUse() {
+    const records = readReplies(liveField(workspace, 'conversations'));
+    const readings = Object.values(usageSnapshots);
+    const keys = limitKeys;
+    const same = (a: readonly unknown[], b: readonly unknown[]) =>
+      a.length === b.length && a.every((item, n) => item === b[n]);
+    const was = limitUseRead;
+    if (was && was.keys === keys && same(was.records, records) && same(was.readings, readings))
+      return;
+    limitUseRead = { records, readings, keys };
+    const live = readings.map((snapshot) => ({
+      connectionId: snapshot.connectionId,
+      provider: snapshot.provider,
+      snapshot,
+    }));
+    limitUse = keepUnchanged(limitUse, estimateLimitUse(records, keys, live));
+  }
   const accountUsageTargets = $derived.by(() =>
     workspace.fleet.connections.flatMap((connection) => {
       const account = workspace.fleet.accounts.find((a) => a.id === connection.accountId);
@@ -3833,6 +3893,7 @@
         usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
         await loadSavedDrafts();
         loaded = true;
+        estimateLimitUseSoon();
         // What chats deleted while this computer was away held here goes (src-tauri/src/leases.rs).
         // Chats moved to History as the app starts are not closed, and keep theirs.
         void pruneLeases(workspace.conversations.map((c) => c.id)).catch(() => {});
@@ -4299,6 +4360,7 @@
   }
   async function flushWorkspace() {
     if (!loaded) return;
+    estimateLimitUseSoon();
     const scope = workspaceStorageScope();
     // Saving serializes the workspace anyway, so copying it first only walked every
     // conversation twice. The queued save keeps this workspace and writes its newest state,
@@ -9502,6 +9564,9 @@
                     {chatChanges}
                     folder={active.location?.path}
                     timeTotal={timeTotals.get(m.id)}
+                    limitUse={m.role === 'assistant'
+                      ? limitUse.byRun.get(m.runId ?? m.id)
+                      : undefined}
                     openTimeReport={m.role === 'assistant' && m.status !== 'running'
                       ? () => active && (timeReportOpen = { chat: active.id, reply: m.id })
                       : undefined}
@@ -9952,6 +10017,8 @@
               settings={selectedSettings}
               model={currentModel}
               snapshot={selectedUsage}
+              chatLimitUse={active ? limitUse.byChat.get(active.id) : undefined}
+              limitAccount={selectedLimitAccount}
               loading={selectedUsageChecking}
               renewing={selectedUsageRenewing}
               error={usageErrors[selectedUsageKey] ?? ''}

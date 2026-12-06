@@ -87,36 +87,22 @@ describe('chat spend tracking', () => {
     expect(chatSpend(c)).toMatchObject({ input: 35, credits: null, partial: true });
     expect(chatSpend(chat('codex', [reply({ input: 9999 })])).input).toBeNull();
   });
-  it('keeps shared account movements signed and rejects resets, missing and backwards readings', () => {
+  it('keeps account credit and extra usage changes signed, from readings in order', () => {
     const m = reply();
     m.accountUsage = observed(m.runId!);
+    // How much of each limit a reply used is estimated apart (src/lib/limit-use.ts).
     expect(accountChanges(m)).toEqual([
-      { label: 'Weekly', value: '+2 percentage points' },
       { label: 'Account credit balance', value: '-0.25 credits' },
     ]);
-    m.accountUsage.after!.windows[0].resetsAt = 2000;
-    expect(accountChanges(m)[0].value).toContain('Not comparable');
-    m.accountUsage.after!.windows[0].resetsAt = 1000;
-    m.accountUsage.after!.checkedAt = 1001;
-    expect(accountChanges(m)[0].value).toContain('Not comparable');
+    m.accountUsage.before!.extraUsed = 10;
+    m.accountUsage.before!.currency = 'USD';
+    m.accountUsage.after!.extraUsed = 12.5;
+    m.accountUsage.after!.currency = 'USD';
+    expect(accountChanges(m)[1]).toEqual({ label: 'Account extra usage', value: '+$2.50' });
     m.accountUsage.after!.checkedAt = 99;
     expect(accountChanges(m)).toEqual([]);
     m.accountUsage.after = null;
     expect(accountChanges(m)).toEqual([]);
-  });
-  it('leaves out a limit neither reading reports with a share used', () => {
-    const m = reply();
-    m.accountUsage = observed(m.runId!);
-    const fiveHour = { id: 'five-hour', label: '5-hour', resetsAt: 1000, usedPercent: null };
-    m.accountUsage.before!.windows.push(fiveHour);
-    m.accountUsage.after!.windows.push({ ...fiveHour });
-    expect(accountChanges(m).map((row) => row.label)).toEqual(['Weekly', 'Account credit balance']);
-    // Reported by one reading alone, it cannot be compared.
-    m.accountUsage.after!.windows[1].usedPercent = 4;
-    expect(accountChanges(m)[1]).toEqual({
-      label: '5-hour',
-      value: 'Not comparable (reset or missing reading)',
-    });
   });
   it('accepts only bounded, current-run observations and retains the final revision', () => {
     const m = reply();

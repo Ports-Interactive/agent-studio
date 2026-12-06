@@ -1,10 +1,16 @@
 <script lang="ts">
   import type { Conversation } from '$lib/domain';
   import { chatSpend, money } from '$lib/spend';
-  import AccountChanges from './AccountChanges.svelte';
-  let { conversation }: { conversation: Conversation } = $props();
+  import { limitRows, type LimitTotal } from '$lib/limit-use';
+  let {
+    conversation,
+    limits = [],
+  }: {
+    conversation: Conversation;
+    /** How much of each limit the chat's replies used, estimated. */
+    limits?: LimitTotal[];
+  } = $props();
   const spend = $derived(chatSpend(conversation));
-  const latest = $derived(conversation.messages.findLast((m) => m.role === 'assistant'));
 </script>
 
 <section class="chat-spend" aria-label="Chat usage and spend">
@@ -30,8 +36,11 @@
           {spend.credits?.toLocaleString(undefined, { maximumFractionDigits: 6 }) ?? 'Not reported'}
         </dd>
       </div>{/if}
+    {#each limitRows(limits) as row (row.key)}<div>
+        <dt>{row.label}</dt>
+        <dd title={row.title}>{row.value}</dd>
+      </div>{/each}
   </dl>
-  <AccountChanges message={latest} />
 </section>
 
 <style>

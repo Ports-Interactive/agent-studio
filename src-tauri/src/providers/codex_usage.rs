@@ -2,7 +2,9 @@
 //! `thread/tokenUsage/updated` names the tokens the thread used so far (`total`, which goes on
 //! across replies, parked processes and resumed ones) and those of its last request (`last`), and
 //! `account/usage/read` the credits the thread is estimated to have used so far. A reply's own
-//! share is how far each moved from where the thread stood when the reply began.
+//! share is how far each moved from where the thread stood when the reply began, where the runner
+//! knows that; elsewhere the window counts from the reply before (`replyTokens` in
+//! src/lib/spend.ts).
 use crate::protocol::OwnTokens;
 use serde_json::Value;
 
@@ -46,9 +48,11 @@ impl Totals {
 /// Where the reply's thread stood when it began.
 #[derive(Debug, Default)]
 pub struct TurnTokens {
-    /// The thread's total when the process's last reply ended, or none on a new thread.
+    /// The thread's total when the process's last reply ended, or nothing on a new thread; none
+    /// when the process resumed or forked the thread, whose totals it has not seen.
     before: Option<Totals>,
-    base: Option<Totals>,
+    /// Where the reply began, settled by its first report: `Some(None)` when that could not tell.
+    base: Option<Option<Totals>>,
 }
 
 impl TurnTokens {
@@ -62,27 +66,32 @@ impl TurnTokens {
         self.before = Some(Totals::default());
     }
 
-    /// The reply's own counts from a report of its turn (`tokenUsage`), and the thread's total.
-    /// The first report sets where the thread stood: the total the process last saw when this
-    /// one still covers it, else this total less its last request, which is the reply's first.
-    pub fn own(&mut self, usage: &Value) -> Option<(OwnTokens, Totals)> {
+    /// A report of the reply's turn (`tokenUsage`): the thread's total, and the reply's own
+    /// counts where it is known where the reply began. The first report settles that: the total
+    /// the process last saw while this one still covers it; nothing when this total is its last
+    /// request alone, the thread's counts having started again with it, as they do after some
+    /// resumes; otherwise unknown, since a turn's first report can repeat the report before it,
+    /// last request included, and a resumed thread's reply then counts from the reply before.
+    pub fn report(&mut self, usage: &Value) -> Option<(Totals, Option<OwnTokens>)> {
         usage["total"]["inputTokens"].as_u64()?;
         let total = Totals::read(&usage["total"]);
+        let last = Totals::read(&usage["last"]);
+        let before = self.before;
         let base = *self.base.get_or_insert_with(|| {
-            self.before
+            before
                 .filter(|before| total.covers(before))
-                .unwrap_or_else(|| total.minus(&Totals::read(&usage["last"])))
+                .or_else(|| (total == last).then(Totals::default))
         });
-        let own = total.minus(&base);
-        Some((
+        let own = base.map(|base| {
+            let own = total.minus(&base);
             OwnTokens {
                 input: own.input,
                 output: own.output,
                 cached_input: own.cached,
                 reasoning_output: own.reasoning,
-            },
-            total,
-        ))
+            }
+        });
+        Some((total, own))
     }
 }
 
@@ -104,15 +113,24 @@ mod tests {
         json!({"total":counts(total),"last":counts(last)})
     }
 
-    fn own(tokens: &mut TurnTokens, usage: &Value) -> (u64, u64, u64, u64) {
-        let (own, _) = tokens.own(usage).unwrap();
-        (
-            own.input,
-            own.cached_input,
-            own.output,
-            own.reasoning_output,
-        )
+    fn own(tokens: &mut TurnTokens, usage: &Value) -> Option<(u64, u64, u64, u64)> {
+        let (_, own) = tokens.report(usage).unwrap();
+        own.map(|own| {
+            (
+                own.input,
+                own.cached_input,
+                own.output,
+                own.reasoning_output,
+            )
+        })
     }
+
+    const BEFORE: Totals = Totals {
+        input: 10_000,
+        cached: 8_000,
+        output: 400,
+        reasoning: 100,
+    };
 
     #[test]
     fn a_new_thread_counts_from_nothing() {
@@ -120,78 +138,103 @@ mod tests {
         tokens.new_thread();
         assert_eq!(
             own(&mut tokens, &report((900, 100, 50, 20), (500, 0, 30, 10))),
-            (900, 100, 50, 20)
+            Some((900, 100, 50, 20))
         );
     }
 
     #[test]
     fn a_parked_thread_counts_from_where_its_last_reply_left_it() {
-        let before = Totals {
-            input: 10_000,
-            cached: 8_000,
-            output: 400,
-            reasoning: 100,
-        };
-        let mut tokens = TurnTokens::new(Some(before));
+        let mut tokens = TurnTokens::new(Some(BEFORE));
         assert_eq!(
             own(
                 &mut tokens,
                 &report((13_000, 10_000, 450, 110), (2_500, 1_900, 40, 8))
             ),
-            (3_000, 2_000, 50, 10)
+            Some((3_000, 2_000, 50, 10))
         );
         // Later reports of the same turn count from the same place.
-        let (own_counts, total) = tokens
-            .own(&report((16_000, 12_500, 500, 120), (3_000, 2_500, 50, 10)))
+        let (total, own_counts) = tokens
+            .report(&report((16_000, 12_500, 500, 120), (3_000, 2_500, 50, 10)))
             .unwrap();
+        let own_counts = own_counts.unwrap();
         assert_eq!((own_counts.input, own_counts.output), (6_000, 100));
         assert_eq!(total.input, 16_000);
     }
 
     #[test]
-    fn a_resumed_thread_counts_from_its_first_report() {
-        // A fresh process knows nothing of the thread: its first report's last request is the
-        // reply's first, so the total before it is where the thread stood.
-        let mut tokens = TurnTokens::new(None);
+    fn a_report_repeating_the_one_before_adds_nothing() {
+        // Codex can begin a turn by repeating its last report, last request included.
+        let mut tokens = TurnTokens::new(Some(BEFORE));
         assert_eq!(
             own(
                 &mut tokens,
-                &report((50_000, 40_000, 900, 300), (6_000, 5_000, 80, 20))
+                &report((10_000, 8_000, 400, 100), (2_000, 1_500, 30, 5))
             ),
-            (6_000, 5_000, 80, 20)
+            Some((0, 0, 0, 0))
         );
         assert_eq!(
             own(
                 &mut tokens,
-                &report((57_000, 46_000, 950, 310), (7_000, 6_000, 50, 10))
+                &report((12_000, 9_500, 440, 110), (2_000, 1_500, 40, 10))
             ),
-            (13_000, 11_000, 130, 30)
+            Some((2_000, 1_500, 40, 10))
         );
     }
 
     #[test]
-    fn a_thread_whose_totals_went_back_counts_from_its_first_report() {
-        // A rewound thread forked at an earlier reply has less than the process last saw.
-        let before = Totals {
-            input: 90_000,
-            cached: 0,
-            output: 2_000,
-            reasoning: 0,
-        };
-        let mut tokens = TurnTokens::new(Some(before));
+    fn a_resumed_thread_leaves_its_counts_to_the_reply_before() {
+        // A fresh process cannot tell a turn's first request from a repeated report, so its reply
+        // keeps the thread's totals alone; the process knows them for its next reply.
+        let mut tokens = TurnTokens::new(None);
+        let usage = report((50_000, 40_000, 900, 300), (6_000, 5_000, 80, 20));
+        assert_eq!(own(&mut tokens, &usage), None);
+        let (total, own_counts) = tokens
+            .report(&report((57_000, 46_000, 950, 310), (7_000, 6_000, 50, 10)))
+            .unwrap();
+        assert!(own_counts.is_none());
+        let mut next = TurnTokens::new(Some(total));
         assert_eq!(
             own(
-                &mut tokens,
-                &report((60_000, 0, 1_500, 0), (4_000, 0, 100, 0))
+                &mut next,
+                &report((60_000, 48_000, 980, 315), (3_000, 2_000, 30, 5))
             ),
-            (4_000, 0, 100, 0)
+            Some((3_000, 2_000, 30, 5))
+        );
+    }
+
+    #[test]
+    fn counts_that_started_again_count_from_nothing() {
+        // After some resumes a thread's totals start again with the turn's first request, below
+        // what the process last saw or above it.
+        let mut parked = TurnTokens::new(Some(BEFORE));
+        assert_eq!(
+            own(
+                &mut parked,
+                &report((4_000, 1_000, 100, 0), (4_000, 1_000, 100, 0))
+            ),
+            Some((4_000, 1_000, 100, 0))
+        );
+        let mut resumed = TurnTokens::new(None);
+        assert_eq!(
+            own(
+                &mut resumed,
+                &report((23_070, 21_248, 316, 0), (23_070, 21_248, 316, 0))
+            ),
+            Some((23_070, 21_248, 316, 0))
+        );
+        assert_eq!(
+            own(
+                &mut resumed,
+                &report((50_000, 45_000, 500, 0), (26_930, 23_752, 184, 0))
+            ),
+            Some((50_000, 45_000, 500, 0))
         );
     }
 
     #[test]
     fn reports_without_totals_count_nothing() {
         let mut tokens = TurnTokens::new(None);
-        assert!(tokens.own(&json!({"last":{"inputTokens":5}})).is_none());
+        assert!(tokens.report(&json!({"last":{"inputTokens":5}})).is_none());
     }
 
     #[test]

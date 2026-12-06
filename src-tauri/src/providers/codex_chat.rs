@@ -418,7 +418,8 @@ pub async fn run(
         ..Default::default()
     };
     // The reply's own tokens and credits: how far its thread's running totals move from where
-    // the process's last reply left them, or from nothing on a new thread.
+    // the process's last reply left them, or from nothing on a new thread. A process that resumed
+    // its thread has seen neither, and the window counts its reply from the reply before.
     let mut tokens = super::codex_usage::TurnTokens::new(process.codex_tokens.filter(|_| reused));
     let mut credits_before = process.codex_credits.take().filter(|_| reused);
     let mut visualizer = super::visualize::Visualizer::default();
@@ -718,8 +719,8 @@ pub async fn run(
                     }
                     if let crate::protocol::RunEvent::Usage { usage } = &mut event {
                         if value["method"] == "thread/tokenUsage/updated" && value["params"]["threadId"] == thread && !turn.is_empty() && value["params"]["turnId"] == turn {
-                            if let Some((own, total)) = tokens.own(&value["params"]["tokenUsage"]) {
-                                usage.own = Some(own);
+                            if let Some((total, own)) = tokens.report(&value["params"]["tokenUsage"]) {
+                                usage.own = own;
                                 process.codex_tokens = Some(total);
                             }
                         }

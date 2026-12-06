@@ -367,25 +367,47 @@ async fn installed_claude_reports_its_context_before_the_turn_ends() {
             _ => None,
         })
         .collect();
+    // The profile's hooks report themselves as records before the model's first request.
     let first_call = events
         .iter()
-        .position(|e| matches!(e, RunEvent::Tool { .. }))
+        .position(|e| matches!(e, RunEvent::Tool { tool } if tool.category != "hook"))
         .expect("The model ran no command");
     // The request that runs the command reports its context as its response starts, before
     // the call, the command's result and the turn's own result.
     let (at, first) = readings.first().expect("No usage reported");
-    assert!(*at < first_call, "{readings:?}");
+    assert!(
+        *at < first_call,
+        "{readings:?} {:?}",
+        &events[..=first_call]
+    );
     assert!(first.context_input.is_some_and(|n| n > 0), "{first:?}");
     assert_eq!((first.input, first.output), (None, None));
     // The request that answers after the command reads the larger context.
     let (_, last) = readings.last().unwrap();
     assert!(last.input.is_some() && last.output.is_some(), "{last:?}");
     assert!(last.context_input > first.context_input, "{readings:?}");
+    // Claude Code says where it compacts by itself when asked as the reply's requests begin,
+    // and the readings name it beside the model's own window (requested 2026-12-05).
+    let window = last.compact_window.expect("No compaction window reported");
+    assert!(
+        last.context_window.is_none_or(|model| window <= model),
+        "{readings:?}"
+    );
+    assert!(
+        last.compact_at.is_some_and(|at| at <= window),
+        "{readings:?}"
+    );
     eprintln!(
-        "Context readings: {:?}",
+        "Context readings (context, input, compaction window, compacts at, model window): {:?}",
         readings
             .iter()
-            .map(|(_, u)| (u.context_input, u.input))
+            .map(|(_, u)| (
+                u.context_input,
+                u.input,
+                u.compact_window,
+                u.compact_at,
+                u.context_window
+            ))
             .collect::<Vec<_>>()
     );
 }

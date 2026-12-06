@@ -1173,6 +1173,13 @@ async fn stream_turn(
                                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                                 }
                             }
+                            // Where Claude Code compacts the conversation by itself, asked as a
+                            // request of the reply's own begins; the decoder reads the answer.
+                            if prompt_sent && stdin_open && !interrupting && !request.compact {
+                                if let Some(question) = decoder.compact_question(&value, process.turns + 1) {
+                                    let _ = process.stdin.write_all(format!("{question}\n").as_bytes()).await;
+                                }
+                            }
                             if value["type"] == "user" && value["parent_tool_use_id"].is_null() {
                                 if let Some(delivery) = value["uuid"].as_str().and_then(|id| steering.remove(id)) {
                                     questions.as_ref().unwrap().steering.delivered(delivery, Ok(()));

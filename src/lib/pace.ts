@@ -231,9 +231,11 @@ export type ContextPace = {
   label: string;
   tone: PaceTone;
   advice: string;
+  /** Tokens until the CLI compacts by itself, when it said where, else until the window ends. */
   remainingTokens: number | null;
   growthPerReply: number | null;
   growthSamples: number;
+  /** Similar exchanges until the CLI compacts, when it said where, else until 80% of the window. */
   repliesToWarning: number | null;
 };
 const matching = (a: ChatSettings | undefined, b: ChatSettings) =>
@@ -281,8 +283,8 @@ export function contextPace(
       count < 0
     )
       break;
-    if (message.usage?.contextWindow != null && message.usage.contextWindow !== context.capacity)
-      break;
+    const window = message.usage?.compactWindow ?? message.usage?.contextWindow;
+    if (window != null && window !== context.capacity) break;
     if (points.length && (message.usage?.model !== latestModel || count > points.at(-1)!)) break;
     // A decrease can mean compaction or a reset. Start a new trend after it.
     latestModel = message.usage?.model;
@@ -290,11 +292,14 @@ export function contextPace(
   }
   const samples = Math.max(0, points.length - 1);
   const growth = samples >= 2 ? (points[0] - points.at(-1)!) / samples : null;
+  // The room ends where the CLI compacts by itself, when it said where (requested 2026-12-05).
+  const room = context.compactAt ?? context.capacity;
+  const mark = context.compactAt ?? context.capacity * 0.8;
   const toWarning =
     growth != null && growth > 0
-      ? Math.max(0, Math.ceil((context.capacity * 0.8 - context.reported) / growth))
+      ? Math.max(0, Math.ceil((mark - context.reported) / growth))
       : null;
-  const used = context.percent;
+  const used = (context.reported / room) * 100;
   const state =
     used >= 100
       ? 'full'
@@ -305,6 +310,8 @@ export function contextPace(
           : toWarning != null && toWarning <= 3
             ? 'growing'
             : 'room';
+  // Past that point the CLI compacts before its next request, rather than running out of room.
+  const compacts = context.compactAt != null;
   return {
     state,
     label: {
@@ -312,7 +319,7 @@ export function contextPace(
       growing: 'Growing quickly',
       watch: 'Watch context',
       near: 'Nearly full',
-      full: 'At capacity',
+      full: compacts ? 'Compacts next' : 'At capacity',
     }[state],
     tone:
       state === 'full' || state === 'near'
@@ -320,18 +327,22 @@ export function contextPace(
         : state === 'watch' || state === 'growing'
           ? 'watch'
           : 'good',
-    remainingTokens: Math.max(0, context.capacity - context.reported),
+    remainingTokens: Math.max(0, room - context.reported),
     growthPerReply: growth,
     growthSamples: samples,
     repliesToWarning: toWarning,
     advice:
       state === 'full'
-        ? 'Start a new chat with a summary before continuing.'
-        : state === 'near'
-          ? 'Start a new chat soon; carry over a short summary.'
-          : state === 'watch' || state === 'growing'
-            ? 'Summarize and start a new chat soon.'
-            : 'There is room to continue this chat.',
+        ? compacts
+          ? 'Claude compacts this chat at its next request.'
+          : 'Start a new chat with a summary before continuing.'
+        : compacts && state !== 'room'
+          ? 'Claude compacts this chat soon.'
+          : state === 'near'
+            ? 'Start a new chat soon; carry over a short summary.'
+            : state === 'watch' || state === 'growing'
+              ? 'Summarize and start a new chat soon.'
+              : 'There is room to continue this chat.',
   };
 }
 

@@ -1,6 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 pub(crate) mod activity;
+pub mod compact_window;
 pub mod compaction;
 pub mod file_changes;
 pub(crate) mod hooks;
@@ -22,6 +23,12 @@ pub struct TokenUsage {
     pub reasoning_output: Option<u64>,
     pub context_input: Option<u64>,
     pub context_window: Option<u64>,
+    /// The window Claude Code counts this model's context against, lower than the model's own
+    /// since Claude Code 2.1.334 (`compact_window`), and the context it compacts at by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_at: Option<u64>,
     pub cost_usd: Option<f64>,
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +178,8 @@ pub struct Decoder {
     /// Claude's running cost total in this process before the reply; the reply pays the change.
     pub cost_baseline: f64,
     model: Option<String>,
+    /// Where Claude Code compacts the conversation by itself, which the reply asks the CLI.
+    compact_window: compact_window::Questions,
     tools: activity::ToolDecoder,
     file_changes: file_changes::FileChangeDecoder,
     plan: plan::PlanDecoder,
@@ -270,6 +279,25 @@ impl Decoder {
         }
         reading.context_input = self.context_input;
         reading.model.clone_from(&self.model);
+        (reading.compact_window, reading.compact_at) =
+            self.compact_window.of(self.model.as_deref());
+        Some(RunEvent::Usage {
+            usage: reading.clone(),
+        })
+    }
+    /// The question to write to the CLI as this line begins a request of the reply's own, when
+    /// one is due: where Claude Code compacts the conversation by itself (`compact_window`).
+    pub fn compact_question(&mut self, value: &Value, turn: u64) -> Option<String> {
+        self.compact_window.ask(value, turn)
+    }
+    /// The reply's reading again, once the CLI said where it compacts and that changed it.
+    fn compact_reading(&mut self) -> Option<RunEvent> {
+        let reading = self.reading.as_mut()?;
+        let window = self.compact_window.of(reading.model.as_deref());
+        if (reading.compact_window, reading.compact_at) == window {
+            return None;
+        }
+        (reading.compact_window, reading.compact_at) = window;
         Some(RunEvent::Usage {
             usage: reading.clone(),
         })
@@ -453,6 +481,9 @@ impl Decoder {
             }
         }
         if provider == "claude" {
+            if self.compact_window.answer(v, self.model.as_deref()) {
+                events.extend(self.compact_reading());
+            }
             if let Some(compaction) = self.compactions.claude(v) {
                 if compaction.status == "complete" {
                     self.context_input = None;
@@ -460,6 +491,7 @@ impl Decoder {
                     if let Some(reading) = &mut self.reading {
                         reading.context_input = None;
                     }
+                    self.compact_window.compacted();
                 }
                 events.push(RunEvent::Compaction { compaction });
             }
@@ -676,6 +708,8 @@ impl Decoder {
                     let total = v["total_cost_usd"]
                         .as_f64()
                         .filter(|cost| cost.is_finite() && *cost >= 0.0);
+                    let (compact_window, compact_at) =
+                        self.compact_window.of(self.model.as_deref());
                     let usage = TokenUsage {
                         input,
                         output,
@@ -683,6 +717,8 @@ impl Decoder {
                         reasoning_output,
                         context_input: self.context_input,
                         context_window: model_usage.and_then(|m| m["contextWindow"].as_u64()),
+                        compact_window,
+                        compact_at,
                         // A lower total (a zeroed failure or a reset) leaves the cost unknown.
                         cost_usd: total
                             .filter(|total| *total >= self.cost_baseline)
@@ -1172,6 +1208,63 @@ mod tests {
         assert_eq!(
             (reading.context_input, reading.context_window),
             (Some(9805), None)
+        );
+    }
+    #[test]
+    fn claude_readings_carry_the_window_claude_code_compacts_in() {
+        let readings = |events: Vec<RunEvent>| -> Vec<TokenUsage> {
+            events
+                .into_iter()
+                .filter_map(|e| match e {
+                    RunEvent::Usage { usage } => Some(usage),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = |model: &str| serde_json::json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m","model":model,"usage":{"input_tokens":5,"cache_read_input_tokens":9700}}}});
+        let mut d = Decoder::default();
+        // The runner writes the question as it reads the line that begins the request.
+        let begins = start("claude-opus-5-5");
+        let question = d.compact_question(&begins, 1).expect("the request asks");
+        let first = readings(d.decode("claude", &begins.to_string()));
+        assert_eq!(
+            first
+                .iter()
+                .map(|u| (u.context_input, u.compact_window))
+                .collect::<Vec<_>>(),
+            [(Some(9705), None)]
+        );
+        let id = serde_json::from_str::<Value>(&question).unwrap()["request_id"].clone();
+        let answer = serde_json::json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"model":"claude-opus-5-5","rawMaxTokens":400000,"maxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment"}}});
+        let answered = readings(d.decode("claude", &answer.to_string()));
+        assert_eq!(
+            answered
+                .iter()
+                .map(|u| (u.context_input, u.compact_window, u.compact_at))
+                .collect::<Vec<_>>(),
+            [(Some(9705), Some(400000), Some(367000))]
+        );
+        // The same answer again changes nothing.
+        assert!(readings(d.decode("claude", &answer.to_string())).is_empty());
+        // The result keeps it beside the model's own window.
+        let result = readings(d.decode("claude", r#"{"type":"result","usage":{"input_tokens":5,"cache_read_input_tokens":9700,"output_tokens":3},"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000}}}"#));
+        assert_eq!(
+            result
+                .iter()
+                .map(|u| (u.context_window, u.compact_window, u.compact_at))
+                .collect::<Vec<_>>(),
+            [(Some(1000000), Some(400000), Some(367000))]
+        );
+        // A request another model answers is not measured by it, and asks again.
+        let fallback = start("claude-sonnet-5-5");
+        assert!(d.compact_question(&fallback, 1).is_some());
+        let other = readings(d.decode("claude", &fallback.to_string()));
+        assert_eq!(
+            other
+                .iter()
+                .map(|u| (u.model.as_deref(), u.compact_window, u.compact_at))
+                .collect::<Vec<_>>(),
+            [(Some("claude-sonnet-5-5"), None, None)]
         );
     }
     #[test]

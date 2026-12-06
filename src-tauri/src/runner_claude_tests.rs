@@ -116,6 +116,18 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":true,"num_turns":2,"result":"You''ve hit your session limit \u00b7 resets 1:50pm (America/Sao_Paulo)","usage":{"input_tokens":40,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
             continue
         }
+        if ($mode -eq 'Window') {
+            # As a request begins, the host asks where the CLI compacts by itself, which the CLI
+            # answers from its own state while the request goes on.
+            [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg-window","model":"fixture-model","usage":{"input_tokens":30,"cache_read_input_tokens":90000}}}}')
+            $question = [Console]::ReadLine()
+            Add-Content -LiteralPath $settingsLog -Value $question
+            $question = $question | ConvertFrom-Json
+            [Console]::WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $question.request_id + '","response":{"model":"fixture-model","rawMaxTokens":400000,"maxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment"}}}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg-window","model":"fixture-model","content":[{"type":"text","text":"Measured"}],"usage":{"input_tokens":30,"cache_read_input_tokens":90000,"output_tokens":2}}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Measured","usage":{"input_tokens":30,"cache_read_input_tokens":90000,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + ',"modelUsage":{"fixture-model":{"contextWindow":1000000}}}')
+            continue
+        }
         if ($mode -eq 'Compacting') {
             # The context fills up mid-reply: the CLI compacts it and goes on with the summary.
             [Console]::WriteLine('{"type":"system","subtype":"status","status":"compacting"}')
@@ -1369,7 +1381,12 @@ async fn claude_settings_acknowledged_before_prompt_and_reused_without_restart()
         ]);
     }
     process.as_mut().unwrap().kill().await;
-    let input = settings_input(root.path());
+    // Each reply also asks where the CLI compacts as its request begins (`compact_window`),
+    // which the fixture reads whenever it gets to it.
+    let input: Vec<_> = settings_input(root.path())
+        .into_iter()
+        .filter(|v| v["request"]["subtype"] != "get_context_usage")
+        .collect();
     let controls: Vec<_> = input
         .iter()
         .filter(|v| v["type"] == "control_request" && v["request"]["subtype"] != "initialize")
@@ -1413,6 +1430,61 @@ async fn claude_settings_acknowledged_before_prompt_and_reused_without_restart()
             "set_max_thinking_tokens",
             "user"
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_reply_reads_where_claude_code_compacts_while_its_request_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let request = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Window"}]),
+    );
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    let (result, events) = turn(
+        &mut process,
+        &request,
+        CancellationToken::new(),
+        false,
+        false,
+    )
+    .await;
+    process.kill().await;
+    assert_eq!(result.unwrap(), ("complete".into(), "Measured".into()));
+    let question = settings_input(root.path())
+        .into_iter()
+        .find(|v| v["request"]["subtype"] == "get_context_usage")
+        .expect("the request's start asks the CLI");
+    assert_eq!(question["request"]["detail"], "summary");
+    let readings: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::Usage { usage } => Some(usage),
+            _ => None,
+        })
+        .collect();
+    // The request's reading comes first, then again with the window the CLI compacts in, and
+    // the result keeps it beside the model's own window.
+    assert_eq!(
+        readings
+            .iter()
+            .map(|u| (u.context_input, u.compact_window, u.compact_at))
+            .collect::<Vec<_>>(),
+        [
+            (Some(90030), None, None),
+            (Some(90030), Some(400000), Some(367000)),
+            (Some(90030), Some(400000), Some(367000)),
+        ]
+    );
+    let last = readings.last().unwrap();
+    assert_eq!(last.context_window, Some(1000000));
+    let saved = serde_json::to_value(last).unwrap();
+    assert_eq!(
+        (&saved["compactWindow"], &saved["compactAt"]),
+        (&serde_json::json!(400000), &serde_json::json!(367000))
     );
 }
 

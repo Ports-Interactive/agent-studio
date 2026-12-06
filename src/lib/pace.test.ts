@@ -246,13 +246,54 @@ describe('context capacity and measured growth', () => {
   it('restarts trends after missing data, changed models/settings/windows, or a context decrease', () => {
     expect(health(chat([1000, 2000, 500])).growthPerReply).toBeNull();
     expect(health(chat([1000, null, 3000])).growthPerReply).toBeNull();
-    for (const change of ['provider', 'resolved-model', 'window'] as const) {
+    for (const change of ['provider', 'resolved-model', 'window', 'compact-window'] as const) {
       const c = chat([1000, 2000, 3000]);
       if (change === 'provider') c.messages[1].settings = { ...settings, provider: 'gemini' };
       if (change === 'resolved-model') c.messages[1].usage!.model = 'different-model';
       if (change === 'window') c.messages[1].usage!.contextWindow = 200000;
+      if (change === 'compact-window') c.messages[1].usage!.compactWindow = 50000;
       expect(health(c).growthPerReply).toBeNull();
     }
+  });
+  it('measures room until Claude Code compacts by itself, when it said where', () => {
+    const compacting = (readings: (number | null)[]) => {
+      const c = chat(readings);
+      for (const m of c.messages)
+        m.usage = { ...m.usage, contextWindow: 1e6, compactWindow: 400000, compactAt: 367000 };
+      return c;
+    };
+    for (const [reading, state] of [
+      [290000, 'room'],
+      [294000, 'watch'],
+      [331000, 'near'],
+      [367000, 'full'],
+    ] as const)
+      expect(health(compacting([reading])).state).toBe(state);
+    expect(health(compacting([300000]))).toMatchObject({
+      remainingTokens: 67000,
+      tone: 'watch',
+      advice: 'Claude compacts this chat soon.',
+    });
+    expect(health(compacting([340000]))).toMatchObject({
+      label: 'Nearly full',
+      advice: 'Claude compacts this chat soon.',
+    });
+    expect(health(compacting([200000])).advice).toBe('There is room to continue this chat.');
+    expect(health(compacting([380000]))).toMatchObject({
+      remainingTokens: 0,
+      label: 'Compacts next',
+      advice: 'Claude compacts this chat at its next request.',
+    });
+    // Exchanges are projected to compaction rather than to 80% of the window.
+    expect(health(compacting([150000, 200000, 250000]))).toMatchObject({
+      state: 'growing',
+      growthPerReply: 50000,
+      repliesToWarning: 3,
+    });
+    expect(health(compacting([100000, 150000, 200000]))).toMatchObject({
+      state: 'room',
+      repliesToWarning: 4,
+    });
   });
   it('keeps draft forecasts separate from measured status and preserves pending-reply trends', () => {
     const c = chat([20000, 30000, 40000]);

@@ -1024,6 +1024,101 @@ test('context growth indicators survive reload and stay independent of drafts', 
   await expect(meter).toHaveCount(0);
 });
 
+test('Claude context counts against the window Claude Code compacts in', async ({ page }) => {
+  await mockDesktop(page, 'usage-pace');
+  await page.addInitScript(() => {
+    if (localStorage.getItem('test-workspace')) return;
+    const settings = { provider: 'claude', model: 'sonnet', reasoning: '', instructions: '' };
+    const messages = [240000, 270000, 300000].flatMap((tokens) => [
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: '',
+        blocks: [{ type: 'markdown', text: 'Continue the garden plan.' }],
+      },
+      {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        status: 'complete',
+        createdAt: '',
+        settings,
+        blocks: [{ type: 'markdown', text: 'Here is the next step.' }],
+        promptTokensEstimate: 100,
+        usage: {
+          input: tokens,
+          contextInput: tokens,
+          output: 10,
+          contextWindow: 1000000,
+          compactWindow: 400000,
+          compactAt: 367000,
+          model: 'claude-sonnet',
+        },
+      },
+    ]);
+    localStorage.setItem(
+      'test-workspace',
+      JSON.stringify({
+        version: 2,
+        preferences: {
+          lastProvider: 'claude',
+          modelByProvider: { claude: 'sonnet' },
+          reasoningByProvider: {},
+        },
+        conversations: [
+          {
+            id: crypto.randomUUID(),
+            settings,
+            title: 'Compaction window fixture',
+            createdAt: '',
+            updatedAt: '',
+            messages,
+          },
+        ],
+      }),
+    );
+  });
+  const open = async () => {
+    await page.getByRole('tab', { name: /^History/ }).click();
+    await page.getByRole('button', { name: 'Compaction window fixture', exact: true }).click();
+  };
+  await page.goto('/');
+  await open();
+  const chip = page.locator('.context-chip');
+  // 300K of the 400K window, 82% of the way to where Claude Code compacts.
+  await expect(chip.locator('strong')).toHaveText('300K / 400K');
+  await expect(chip).toHaveAttribute(
+    'title',
+    '300,000 of 400,000 tokens used (75%); compacts at 367,000. Watch context. Claude compacts this chat soon.',
+  );
+  await expect(chip).toHaveClass(/usage-warning/);
+  await chip.click();
+  const card = page.getByTestId('reported-context');
+  await expect(card).toContainText('67K tokens until compaction');
+  await expect(page.getByTestId('context-pace')).toContainText(
+    '~3 similar exchanges to compaction',
+  );
+  await expect(
+    page.getByRole('meter', { name: 'Reported context used', exact: true }),
+  ).toHaveAttribute('aria-valuenow', '75');
+  // Past that point the chat compacts at its next request.
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    const last = workspace.conversations[0].messages.at(-1);
+    last.usage.contextInput = 370000;
+    last.usage.input = 370000;
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  await page.reload();
+  await open();
+  await expect(chip).toHaveAttribute(
+    'title',
+    /compacts at 367,000\. Compacts next\. Claude compacts this chat at its next request\.$/,
+  );
+  await chip.click();
+  await expect(card).toContainText('0 tokens until compaction');
+});
+
 test('reported context stays exact while typing and survives reload', async ({ page }) => {
   await mockDesktop(page, 'usage-success');
   await page.goto('/');

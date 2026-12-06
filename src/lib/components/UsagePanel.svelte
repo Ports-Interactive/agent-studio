@@ -143,10 +143,12 @@
   <div class="usage-strip" style:--usage-groups={limits.length + 1}>
     <button
       class="usage-chip context-chip"
-      class:usage-warning={(context.percent ?? 0) >= 80}
+      class:usage-warning={contextHealth.state === 'watch' ||
+        contextHealth.state === 'near' ||
+        contextHealth.state === 'full'}
       title={context.percent == null
         ? context.unavailableReason
-        : `${context.reported!.toLocaleString()} of ${context.capacity!.toLocaleString()} tokens used (${percentage(context.percent)}). ${contextHealth.label}. ${contextHealth.advice}`}
+        : `${context.reported!.toLocaleString()} of ${context.capacity!.toLocaleString()} tokens used (${percentage(context.percent)})${context.compactAt != null ? `; compacts at ${context.compactAt.toLocaleString()}` : ''}. ${contextHealth.label}. ${contextHealth.advice}`}
       onclick={() => (expanded = !expanded)}
       aria-expanded={expanded}
       aria-controls="usage-details"
@@ -252,7 +254,7 @@
             {context.reported == null
               ? 'Awaiting a provider reading'
               : contextHealth.remainingTokens != null
-                ? `${compactTokens(contextHealth.remainingTokens)} tokens left`
+                ? `${compactTokens(contextHealth.remainingTokens)} tokens ${context.compactAt != null ? 'until compaction' : 'left'}`
                 : 'Window size unknown'}
             {#if context.streaming}<small> · Updating…</small>{/if}
           </p>
@@ -267,7 +269,7 @@
                 >
                   ~{contextHealth.repliesToWarning} similar {contextHealth.repliesToWarning === 1
                     ? 'exchange'
-                    : 'exchanges'} to 80% (estimate)
+                    : 'exchanges'} to {context.compactAt != null ? 'compaction' : '80%'} (estimate)
                 </p>{/if}
             </div>{/if}
         </div>

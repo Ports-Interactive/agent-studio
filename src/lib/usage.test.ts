@@ -536,6 +536,55 @@ describe('usage and context semantics', () => {
       streaming: false,
     });
   });
+  it('counts Claude context against the window Claude Code compacts in', () => {
+    // Since Claude Code 2.1.334 a session counts its context against a window of its own,
+    // lower than its model's, and compacts short of its end (requested 2026-12-05).
+    const chat = measuredChat();
+    chat.messages[0].usage = {
+      input: 9000,
+      output: 200,
+      contextInput: 300000,
+      contextWindow: 1e6,
+      compactWindow: 400000,
+      compactAt: 367000,
+    };
+    const window = { ...snapshot, context: { model: 'opus', tokens: 1e6, source: 'Fixture' } };
+    expect(contextFor(chat, settings, '', automaticModel, window)).toMatchObject({
+      reported: 300000,
+      capacity: 400000,
+      compactAt: 367000,
+      percent: 75,
+      nextCapacity: 400000,
+      source: 'Compaction window reported with this response',
+    });
+    // It survives saving.
+    const workspace = initialWorkspace();
+    workspace.conversations = [chat];
+    expect(restoreWorkspace(workspace).conversations[0].messages[0].usage).toMatchObject({
+      compactWindow: 400000,
+      compactAt: 367000,
+    });
+    // A reply still running keeps the window for the next request before it reports.
+    chat.messages.push({
+      ...chat.messages[0],
+      id: crypto.randomUUID(),
+      status: 'running',
+      usage: undefined,
+    });
+    expect(contextFor(chat, settings, '', automaticModel, window)).toMatchObject({
+      reported: 300000,
+      capacity: 400000,
+    });
+    chat.messages.pop();
+    // Older replies, and providers that report no such window, keep the model's.
+    chat.messages[0].usage = { ...chat.messages[0].usage, compactWindow: null, compactAt: null };
+    expect(contextFor(chat, settings, '', automaticModel, window)).toMatchObject({
+      capacity: 1e6,
+      compactAt: null,
+      percent: 30,
+      nextCapacity: 1e6,
+    });
+  });
 });
 
 function measuredChat(): Conversation {

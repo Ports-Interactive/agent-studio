@@ -409,7 +409,12 @@ export function contextFor(
     compatible && !compacted && !latest?.compact && latest?.usage?.model !== syntheticModel
       ? (latest?.usage?.contextInput ?? null)
       : null;
-  const measuredCapacity = reported != null ? latest?.usage?.contextWindow : null;
+  // Claude Code counts the context against a window of its own and compacts short of its end
+  // (400K and 367K of Opus 5.5's 1M since 2.1.334), as its status line counts it (requested
+  // 2026-12-05).
+  const measuredCompactWindow = reported != null ? latest?.usage?.compactWindow : null;
+  const measuredCapacity =
+    reported != null ? (measuredCompactWindow ?? latest?.usage?.contextWindow) : null;
   const previous = conversation?.messages.findLast(
     (m) =>
       m.role === 'assistant' &&
@@ -420,14 +425,26 @@ export function contextFor(
   const lastInput = previous?.usage?.contextInput ?? previous?.usage?.input ?? null;
   const overhead = lastInput != null ? Math.max(0, lastInput - previous!.promptTokensEstimate!) : 0;
   const estimated = () => estimates().withDraft + overhead;
+  // A CLI asked before any request reports its model's window, which the session's first
+  // requests lower: the chat's own last reading tells the next request's better.
+  const lastCompactWindow =
+    (compatible ? latest?.usage?.compactWindow : null) ?? previous?.usage?.compactWindow ?? null;
   const nextCapacity =
-    snapshot?.context?.tokens ?? model.contextWindow ?? previous?.usage?.contextWindow ?? null;
+    lastCompactWindow ??
+    snapshot?.context?.tokens ??
+    model.contextWindow ??
+    previous?.usage?.contextWindow ??
+    null;
   const capacity = measuredCapacity ?? nextCapacity;
   const source = measuredCapacity
-    ? 'Window reported with this response'
-    : (snapshot?.context?.source ??
-      model.contextSource ??
-      (previous?.usage?.contextWindow ? 'Last provider response' : 'Capacity not reported'));
+    ? measuredCompactWindow
+      ? 'Compaction window reported with this response'
+      : 'Window reported with this response'
+    : lastCompactWindow
+      ? 'Last provider response'
+      : (snapshot?.context?.source ??
+        model.contextSource ??
+        (previous?.usage?.contextWindow ? 'Last provider response' : 'Capacity not reported'));
   return {
     reported,
     reportedModel: reported != null ? (latest?.usage?.model ?? settings.model) : null,
@@ -447,6 +464,8 @@ export function contextFor(
       return Math.max(0, estimates().withDraft - estimates().withoutDraft);
     },
     capacity,
+    /** Where the CLI compacts the conversation by itself, when it said so for this reading. */
+    compactAt: measuredCompactWindow != null ? (latest?.usage?.compactAt ?? null) : null,
     source,
     percent: reported != null && capacity && capacity > 0 ? (reported / capacity) * 100 : null,
     calibrated: lastInput != null,

@@ -183,6 +183,10 @@ export const tokenUsageSchema = z.object({
   reasoningOutput: tokenCount,
   contextInput: tokenCount,
   contextWindow: tokenCount,
+  // The window Claude Code counts the context against, lower than its model's since 2.1.334,
+  // and the context it compacts at by itself (src-tauri/src/protocol/compact_window.rs).
+  compactWindow: tokenCount,
+  compactAt: tokenCount,
   costUsd: z.number().nonnegative().nullable().optional(),
   scope: z.enum(['session', 'reply']).optional(),
   sessionCredits: z

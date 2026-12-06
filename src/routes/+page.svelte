@@ -2182,6 +2182,11 @@
   const listedSnoozes = $derived(searched(dueChats));
   const listedResets = $derived(searched(resetChats));
   const heldChat = (id: string) => workspace.conversations.find((c) => c.id === id);
+  // Whether a chat is the one on screen, also as the lead chat of the comparison on screen: its
+  // row, and a card atop Active, show it as the open chat.
+  const chatShown = (c: Conversation) =>
+    view === 'chat' &&
+    (activeId === c.id || (!!activeComparison && leadChat(activeComparison) === c.id));
   // The app's icon counts the same (`setUnlistedChats`), also as the workflows that leave chats
   // out load or change between saves.
   const pendingChats = $derived(
@@ -3498,7 +3503,7 @@
     // Unsent drafts stay with their own chat. Only an image still being read waits for it.
     if (activeId !== conversation.id && imagesLoading) return;
     notificationTarget = undefined;
-    if (activeId !== conversation.id) openConversation(conversation, true);
+    if (activeId !== conversation.id) openConversation(conversation, { latest: true });
     else {
       view = 'chat';
       sidebarOpen = false;
@@ -6117,11 +6122,12 @@
       )?.focus({ preventScroll: true });
     });
   }
-  // The Snoozed list's Open shows the chat where it is, in History, where sending a message
-  // brings it back to Active as usual.
-  function openSnoozed(c: Conversation) {
-    endSnooze(c);
-    openConversation(c);
+  // The Open of a card atop Active, Snoozed or Limit reset, shows its chat where it is, in History,
+  // and changes nothing else: the card stays, marked as the open chat, and so does the sidebar
+  // (requested 2026-12-06: "it doesn't dismiss it ... just opens the chat and keep the snoozed card
+  // there"). A message sent there brings the chat back to Active as usual, ending its snooze.
+  function openCard(c: Conversation) {
+    openConversation(c, { reveal: false });
     if (!mobile) void tick().then(() => composerInput?.focus({ preventScroll: true }));
   }
   // Snooze again and Close take the chat out of the list, so keyboard focus moves on to the chat
@@ -6147,19 +6153,14 @@
       )?.focus();
     });
   }
-  // A chat held for the user after a usage limit (src/lib/auto-continue.ts). Open shows it where
-  // it is, in History, ending a snooze that brought it back; Continue sends it on as its plan would
-  // have, back to Active; Dismiss leaves it in History with its plan off. An account that cannot
-  // answer now opens the chat instead, its composer saying why.
-  function openHeld(c: Conversation) {
-    if (snoozeOf(c)) endSnooze(c);
-    openConversation(c);
-    if (!mobile) void tick().then(() => composerInput?.focus({ preventScroll: true }));
-  }
+  // A chat held for the user after a usage limit (src/lib/auto-continue.ts). Open shows it as the
+  // Snoozed list's does; Continue sends it on as its plan would have, back to Active; Dismiss
+  // leaves it in History with its plan off. An account that cannot answer now opens the chat
+  // instead, its composer saying why.
   function continueHeld(c: Conversation) {
     const chat = heldChat(c.id);
     if (!chat || !heldUntil(chat)) return;
-    if (!canSendQueued(chat)) return void openHeld(chat);
+    if (!canSendQueued(chat)) return void openCard(chat);
     continueAfterLimit(chat);
     revealConversation(chat);
   }
@@ -6285,8 +6286,9 @@
     openConversation(conversation);
   }
   // Another chat opens as the reader left it in this window (`showPlace`), or at its end when
-  // `latest`, as from an alert about it.
-  function openConversation(c: Conversation, latest = false) {
+  // `latest`, as from an alert about it. The sidebar shows its tab and folder unless `reveal` is
+  // false, as for a card atop Active.
+  function openConversation(c: Conversation, { latest = false, reveal = true } = {}) {
     const compared = comparisonsByChat.get(c.id);
     if (compared && leadChat(compared) === c.id) delete comparisonRunOpen[compared.id];
     if (latest) recalled(recalls.get(c.id), 'chat').set('place', undefined);
@@ -6296,7 +6298,7 @@
     locationGeneration++;
     folderBrowserOpen = false;
     // A workflow's chat opens from its graph and keeps the sidebar where it is.
-    if (!hiddenChats.has(c.id)) revealConversation(c);
+    if (reveal && !hiddenChats.has(c.id)) revealConversation(c);
     locationPending = false;
     activeId = c.id;
     switchDraft(draftKey.chat(c.id));
@@ -8265,8 +8267,7 @@
     ...rowNotes(finished, monitors, plan, snoozed),
     ...(pc ? [pc.title] : []),
   ]}{@const uses = rowUses(c, runningReply)}{@const compared = comparisonsByChat.get(c.id)}{@const current =
-    view === 'chat' &&
-    (activeId === c.id || (!!activeComparison && leadChat(activeComparison) === c.id))}
+    chatShown(c)}
   <div class="conversation-row" data-order={c.id}>
     <button
       class="conversation-item"
@@ -8609,8 +8610,8 @@
                   c,
                   workspace.fleet,
                   installation,
-                )}
-                <div class="snoozed-chat" role="group" aria-label={c.title}>
+                )}{@const current = chatShown(c)}
+                <div class="snoozed-chat" class:current role="group" aria-label={c.title}>
                   <span class="snoozed-title" title={c.title}
                     >{#if location?.path}<FolderIcon
                         icon={folderIconOf(iconsByFolder, location)?.icon}
@@ -8624,7 +8625,8 @@
                       class="snoozed-open"
                       title="Open"
                       aria-label="Open"
-                      onclick={() => openSnoozed(c)}
+                      aria-current={current ? 'page' : undefined}
+                      onclick={() => openCard(c)}
                       ><MessageSquare size={14} aria-hidden="true" /></button
                     >
                     <button
@@ -8654,8 +8656,8 @@
                   c,
                   workspace.fleet,
                   installation,
-                )}
-                <div class="snoozed-chat" role="group" aria-label={c.title}>
+                )}{@const current = chatShown(c)}
+                <div class="snoozed-chat" class:current role="group" aria-label={c.title}>
                   <span class="snoozed-title" title={c.title}
                     >{#if location?.path}<FolderIcon
                         icon={folderIconOf(iconsByFolder, location)?.icon}
@@ -8665,7 +8667,11 @@
                     ></span
                   >
                   <div class="snoozed-actions">
-                    <button title="Open" aria-label="Open" onclick={() => openHeld(c)}
+                    <button
+                      title="Open"
+                      aria-label="Open"
+                      aria-current={current ? 'page' : undefined}
+                      onclick={() => openCard(c)}
                       ><MessageSquare size={14} aria-hidden="true" /></button
                     >
                     <button

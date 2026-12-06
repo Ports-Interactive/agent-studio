@@ -704,6 +704,31 @@ pre {
 .snoozed-actions :is(.snoozed-open, .reset-continue):not(:disabled):hover {
   color: var(--accent-text);
 }
+/* Open leaves its card in place, marked as the open chat's row is: the selected surface, a
+   brighter title and an accent bar on its left edge, where the rows' bars are. */
+.snoozed-chat.current {
+  position: relative;
+  border-color: var(--border-strong);
+  background: linear-gradient(var(--selected), var(--selected)), var(--surface-1);
+}
+.snoozed-chat.current .snoozed-title {
+  color: var(--text);
+  font-weight: 500;
+}
+.snoozed-chat.current .snoozed-title > svg {
+  color: var(--text-secondary);
+}
+.snoozed-chat.current::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-strong);
+}
 .search {
   display: flex;
   align-items: center;

@@ -30,6 +30,11 @@ pub struct TokenUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact_at: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// Claude: the running total `cost_usd` was counted from, where it is known. Without it the
+    /// cost may hold what the session had cost before this reply's CLI (`follow_cost`), which the
+    /// window works out (src/lib/claude-costs.ts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_from: Option<f64>,
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -61,6 +66,41 @@ fn input_with_cache(v: &Value) -> Option<u64> {
             + v["cache_read_input_tokens"].as_u64().unwrap_or(0)
             + v["cache_creation_input_tokens"].as_u64().unwrap_or(0),
     )
+}
+/// A Claude result's running cost total.
+fn cost_total(result: &Value) -> Option<f64> {
+    result["total_cost_usd"]
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+}
+/// What a Claude CLI spent since its result before this one, or since it started. Older CLIs and
+/// some failed results do not say.
+fn cost_since_last_result(result: &Value) -> Option<f64> {
+    result["model_usage_since_last_result"]
+        .as_object()?
+        .values()
+        .map(|model| model["costUSD"].as_f64().filter(|cost| cost.is_finite()))
+        .sum()
+}
+/// Follow a Claude CLI's running cost total through one of its results. The CLI saves its total
+/// in the session's transcript as it exits, and the next one to resume or fork that session goes
+/// on from there, so `last` is unknown in such a process until a result says how much of its
+/// total is the CLI's own. That result's answer is what the total began at.
+pub fn follow_cost(last: &mut Option<f64>, result: &Value) -> Option<f64> {
+    let total = cost_total(result)?;
+    let failed = result["is_error"] == true;
+    let began = match *last {
+        // A failed result can carry a zeroed total; it never lowers the last one.
+        Some(last) if failed && total < last => return None,
+        Some(_) => None,
+        None => match cost_since_last_result(result) {
+            Some(own) => Some((total - own).max(0.0)),
+            None if failed => return None,
+            None => None,
+        },
+    };
+    *last = Some(total);
+    began
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -190,8 +230,9 @@ pub struct Decoder {
     reading: Option<TokenUsage>,
     /// Claude input, output, cached input and reasoning summed over this reply's results.
     turn_usage: [Option<u64>; 4],
-    /// Claude's running cost total in this process before the reply; the reply pays the change.
-    pub cost_baseline: f64,
+    /// Claude's running cost total before this reply, which pays the change. Unknown on a CLI
+    /// that resumed its session and has not said yet (`follow_cost`).
+    pub cost_baseline: Option<f64>,
     model: Option<String>,
     /// Where Claude Code compacts the conversation by itself, which the reply asks the CLI.
     compact_window: compact_window::Questions,
@@ -707,7 +748,8 @@ impl Decoder {
                     let model_usage = self.model.as_ref().and_then(|m| v["modelUsage"].get(m));
                     // A reply spans several CLI turns while it waits for background work,
                     // and each result reports token usage for its own turn only. modelUsage
-                    // and total_cost_usd are running totals for the CLI process.
+                    // and total_cost_usd are running totals of the CLI and, when it resumed its
+                    // session, of the CLIs before it.
                     let turn = [
                         input_with_cache(&v["usage"]),
                         v["usage"]["output_tokens"].as_u64(),
@@ -720,9 +762,11 @@ impl Decoder {
                         }
                     }
                     let [input, output, cached_input, reasoning_output] = self.turn_usage;
-                    let total = v["total_cost_usd"]
-                        .as_f64()
-                        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+                    // A lower total (a zeroed failure or a reset) leaves the cost unknown.
+                    let before = self.cost_baseline.unwrap_or(0.0);
+                    let cost_usd = cost_total(v)
+                        .filter(|total| *total >= before)
+                        .map(|total| total - before);
                     let (compact_window, compact_at) =
                         self.compact_window.of(self.model.as_deref());
                     let usage = TokenUsage {
@@ -734,10 +778,8 @@ impl Decoder {
                         context_window: model_usage.and_then(|m| m["contextWindow"].as_u64()),
                         compact_window,
                         compact_at,
-                        // A lower total (a zeroed failure or a reset) leaves the cost unknown.
-                        cost_usd: total
-                            .filter(|total| *total >= self.cost_baseline)
-                            .map(|total| total - self.cost_baseline),
+                        cost_usd,
+                        cost_from: cost_usd.and(self.cost_baseline),
                         model: self.model.clone(),
                         scope: Some("reply".into()),
                         ..Default::default()
@@ -1070,7 +1112,7 @@ mod tests {
     fn claude_reply_usage_covers_its_turns_and_subtracts_the_process_running_total() {
         // The process had already reported 0.005 before this reply started.
         let mut d = Decoder {
-            cost_baseline: 0.005,
+            cost_baseline: Some(0.005),
             ..Default::default()
         };
         d.decode("claude",r#"{"type":"assistant","message":{"model":"claude-fable-5-1","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":90}}}"#);
@@ -1088,18 +1130,102 @@ mod tests {
         assert_eq!(usage.reasoning_output, Some(7));
         assert_eq!(usage.context_input, Some(200));
         assert!((usage.cost_usd.unwrap() - 0.025).abs() < 1e-12);
+        assert_eq!(usage.cost_from, Some(0.005));
         assert_eq!(usage.scope.as_deref(), Some("reply"));
         // A lower total, such as a zeroed failure result, leaves the cost unknown.
         let mut d = Decoder {
-            cost_baseline: 0.005,
+            cost_baseline: Some(0.005),
             ..Default::default()
         };
         let result = r#"{"type":"result","usage":{"output_tokens":1},"total_cost_usd":0.004}"#;
         let RunEvent::Usage { usage } = d.decode("claude", result).pop().unwrap() else {
             panic!("Missing usage")
         };
-        assert_eq!(usage.cost_usd, None);
+        assert_eq!((usage.cost_usd, usage.cost_from), (None, None));
         assert_eq!(usage.reasoning_output, None);
+        // Where the total began is unknown, the reply keeps all of it and says so.
+        let RunEvent::Usage { usage } = Decoder::default().decode("claude", result).pop().unwrap()
+        else {
+            panic!("Missing usage")
+        };
+        assert_eq!((usage.cost_usd, usage.cost_from), (Some(0.004), None));
+        assert!(serde_json::to_value(&usage)
+            .unwrap()
+            .get("costFrom")
+            .is_none());
+    }
+    #[test]
+    fn a_resumed_claude_session_goes_on_from_the_total_its_last_cli_saved() {
+        let result = |total: f64, own: Option<Value>, failed: bool| {
+            let mut result =
+                serde_json::json!({"type":"result","is_error":failed,"total_cost_usd":total});
+            if let Some(own) = own {
+                result["model_usage_since_last_result"] = own;
+            }
+            result
+        };
+        let spent = |costs: &[f64]| {
+            let models = costs.iter().enumerate();
+            Some(Value::Object(
+                models
+                    .map(|(n, cost)| (format!("model-{n}"), serde_json::json!({"costUSD":cost})))
+                    .collect(),
+            ))
+        };
+        // A new session's CLI counts from nothing, and from its last result after that.
+        let mut last = Some(0.0);
+        assert_eq!(
+            follow_cost(&mut last, &result(0.25, spent(&[0.25]), false)),
+            None
+        );
+        assert_eq!(last, Some(0.25));
+        // A failed result can carry a zeroed total, which changes nothing.
+        assert_eq!(follow_cost(&mut last, &result(0.0, None, true)), None);
+        assert_eq!(last, Some(0.25));
+        assert_eq!(follow_cost(&mut last, &result(0.5, None, true)), None);
+        assert_eq!(last, Some(0.5));
+        // A resumed session's first result holds what it cost before: the models' parts say how
+        // much is this CLI's own.
+        let mut last = None;
+        assert_eq!(
+            follow_cost(&mut last, &result(8.0, spent(&[0.5, 0.25]), false)),
+            Some(7.25)
+        );
+        assert_eq!(last, Some(8.0));
+        assert_eq!(
+            follow_cost(&mut last, &result(9.0, spent(&[1.0]), false)),
+            None
+        );
+        assert_eq!(last, Some(9.0));
+        // A first request the account's limit refused cost nothing.
+        let mut last = None;
+        assert_eq!(
+            follow_cost(&mut last, &result(8.0, spent(&[]), true)),
+            Some(8.0)
+        );
+        // Rounding never takes the start below nothing.
+        let mut last = None;
+        assert_eq!(
+            follow_cost(&mut last, &result(0.3, spent(&[0.1, 0.2]), false)),
+            Some(0.0)
+        );
+        // A failed result that does not say leaves it to the next; an older CLI never says, and
+        // its next reply still counts from the last total.
+        let mut last = None;
+        assert_eq!(follow_cost(&mut last, &result(0.0, None, true)), None);
+        assert_eq!(last, None);
+        assert_eq!(follow_cost(&mut last, &result(8.0, None, false)), None);
+        assert_eq!(last, Some(8.0));
+        // Unreadable totals and parts count as missing.
+        let mut last = None;
+        let odd = serde_json::json!({"a":{"costUSD":"0.5"}});
+        assert_eq!(
+            follow_cost(&mut last, &result(-1.0, spent(&[1.0]), false)),
+            None
+        );
+        assert_eq!(last, None);
+        assert_eq!(follow_cost(&mut last, &result(8.0, Some(odd), false)), None);
+        assert_eq!(last, Some(8.0));
     }
     #[test]
     fn missing_last_claude_request_never_reuses_earlier_context_or_cumulative_totals() {

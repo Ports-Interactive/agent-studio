@@ -940,7 +940,10 @@ async fn reply_cost(
     process: &mut crate::pool::Process,
     request: &RunRequest,
     reused: bool,
-) -> (Result<(String, String), String>, Option<f64>) {
+) -> (
+    Result<(String, String), String>,
+    Option<crate::protocol::TokenUsage>,
+) {
     let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
     let channel = EventSink::new(move |event| {
         let _ = tx.send(event);
@@ -963,13 +966,13 @@ async fn reply_cost(
     .await
     .expect("Installed CLI test timed out");
     drop(channel);
-    let mut cost = None;
+    let mut reading = None;
     while let Ok(event) = received.try_recv() {
         if let RunEvent::Usage { usage } = event {
-            cost = usage.cost_usd;
+            reading = Some(usage);
         }
     }
-    (result, cost)
+    (result, reading)
 }
 
 /// One reply over `process` and what it reported.
@@ -1112,7 +1115,7 @@ async fn installed_claude_a_later_reply_records_the_sub_agent_it_resumes() {
 
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity."]
-async fn installed_claude_reply_costs_follow_each_process_running_total() {
+async fn installed_claude_reply_costs_follow_the_running_total_across_processes() {
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path().join("chat-runtime");
     std::fs::create_dir_all(&runtime).unwrap();
@@ -1120,8 +1123,9 @@ async fn installed_claude_reply_costs_follow_each_process_running_total() {
     let exe = crate::providers::resolve("claude").await.unwrap();
     let mut messages = vec![];
     let mut process: Option<crate::pool::Process> = None;
-    let (mut costs, mut totals) = (vec![], vec![]);
-    // A new session, the same parked process, then a fresh process resuming the session.
+    let (mut costs, mut began, mut totals) = (vec![], vec![], vec![]);
+    // A new session, the same parked process, then a fresh process resuming the session once
+    // the first ended as a released chat's CLI does, saving its total.
     for (index, word) in ["ONE", "TWO", "THREE"].into_iter().enumerate() {
         messages.push(json!({"role":"user","text":format!("Reply with the single word {word}.")}));
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":conversation,"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":messages})).unwrap();
@@ -1134,8 +1138,8 @@ async fn installed_claude_reply_costs_follow_each_process_running_total() {
             parked.park();
             parked.claim().await;
         } else {
-            if let Some(mut previous) = process.take() {
-                previous.kill().await;
+            if let Some(previous) = process.take() {
+                previous.finish().await;
             }
             let mut command = crate::providers::chat_command(&request, &runtime, &exe)
                 .await
@@ -1150,27 +1154,31 @@ async fn installed_claude_reply_costs_follow_each_process_running_total() {
                 .unwrap(),
             );
         }
-        let (result, cost) = reply_cost(process.as_mut().unwrap(), &request, reused).await;
+        let (result, usage) = reply_cost(process.as_mut().unwrap(), &request, reused).await;
         let (status, text) = result.expect("Installed CLI failed");
         assert_eq!(status, "complete");
         assert!(text.contains(word), "{text}");
-        costs.push(cost.expect("Each reply reports its own cost"));
-        totals.push(process.as_ref().unwrap().cost_total);
+        let usage = usage.expect("Each reply reports its usage");
+        costs.push(usage.cost_usd.expect("Each reply reports its own cost"));
+        began.push(usage.cost_from.expect("and where the total began"));
+        totals.push(process.as_ref().unwrap().cost_total.unwrap());
         messages.push(json!({"role":"assistant","text":text}));
     }
     process.unwrap().kill().await;
     assert!(costs.iter().all(|cost| *cost > 0.0), "{costs:?}");
-    // The CLI's total runs on within one process: the reused reply pays only its change.
-    assert!((costs[0] - totals[0]).abs() < 1e-9, "{costs:?} {totals:?}");
-    assert!(
-        (costs[0] + costs[1] - totals[1]).abs() < 1e-9,
-        "{costs:?} {totals:?}"
-    );
-    // A fresh process that resumes the session restarts the total, since parked processes
-    // are terminated rather than exiting cleanly; this per-process accounting relies on it.
-    assert!(totals[2] < totals[1], "{totals:?}");
-    assert!((costs[2] - totals[2]).abs() < 1e-9, "{costs:?} {totals:?}");
-    eprintln!("Reply costs {costs:?} for running totals {totals:?}.");
+    // The total runs on within one process and into the next, which takes up what the last one
+    // saved; each reply pays only its own part of it.
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert_eq!(began[0], 0.0);
+    assert!(near(began[1], totals[0]), "{began:?} {totals:?}");
+    assert!(near(began[2], totals[1]), "{began:?} {totals:?}");
+    for index in 0..3 {
+        assert!(
+            near(began[index] + costs[index], totals[index]),
+            "{costs:?} {totals:?}"
+        );
+    }
+    eprintln!("Reply costs {costs:?} from {began:?} for running totals {totals:?}.");
 }
 
 #[tokio::test]

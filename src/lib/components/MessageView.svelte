@@ -76,6 +76,7 @@
     timeTotal,
     limitUse,
     earlierUsage,
+    ownCost,
     openTimeReport,
     chatChanges,
     folder,
@@ -113,6 +114,8 @@
     limitUse?: readonly LimitUse[];
     /** The usage a Codex reply's own tokens count from (src/lib/spend.ts). */
     earlierUsage?: TokenUsage;
+    /** What a Claude reply cost by itself, where it saved more (src/lib/claude-costs.ts). */
+    ownCost?: number;
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     chatChanges?: SeparatedChanges;
@@ -522,6 +525,7 @@
     {timeTotal}
     {limitUse}
     {earlierUsage}
+    {ownCost}
     {openTimeReport}
     responseChanges={responseChanges.files}
     chatChanges={allChanges.files}

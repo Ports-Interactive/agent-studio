@@ -8,8 +8,15 @@ use std::process::Stdio;
 const FIXTURE: &str = r#"
 $ErrorActionPreference = 'Stop'
 $turn = 0
-# Like the real CLI, results report the process's running cost total.
+# Like the real CLI, results report a running cost total, which a resumed session takes up from
+# the one its last CLI saved, with each result's own part beside it.
 $total = 0d
+$part = ''
+$saved = Join-Path (Split-Path $PSCommandPath) 'saved-cost'
+if (Test-Path -LiteralPath $saved) {
+    $total = [decimal](Get-Content -LiteralPath $saved)
+    $part = ',"model_usage_since_last_result":{"fixture-model":{"costUSD":0.001}}'
+}
 function Cost([decimal]$amount) {
     $script:total += $amount
     return $script:total.ToString([Globalization.CultureInfo]::InvariantCulture)
@@ -293,7 +300,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             $open = $true
             continue
         }
-        [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Turn ' + $turn + '","usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
+        [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Turn ' + $turn + '","usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + $part + '}')
     }
 }
 "#;
@@ -924,6 +931,63 @@ async fn declared_background_tests_hold_the_reply_until_the_model_reports_them()
         assert!(cost(&events, 0.001), "{mode}");
         process.kill().await;
     }
+}
+
+#[tokio::test]
+async fn a_reply_on_a_resumed_session_pays_only_for_its_own_work() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut messages = vec![];
+    let mut process: Option<crate::pool::Process> = None;
+    // A new session; a CLI that resumes it and goes on from the total the last one saved (what
+    // the session cost elsewhere included); then that CLI's next reply.
+    for (index, (saved, from)) in [(None, 0.0), (Some("7.5"), 7.5), (None, 7.501)]
+        .into_iter()
+        .enumerate()
+    {
+        messages.push(serde_json::json!({"role":"user","text":format!("Message {index}")}));
+        let request = request(root.path(), &conversation, messages.clone().into());
+        let session = request.native_session.as_ref().unwrap();
+        assert_eq!(session.resumed, index > 0);
+        if let Some(saved) = saved {
+            std::fs::write(root.path().join("saved-cost"), saved).unwrap();
+        }
+        let reused = index == 2;
+        if reused {
+            let parked = process.as_mut().unwrap();
+            parked.turns += 1;
+            parked.park();
+            parked.claim().await;
+        } else {
+            if let Some(mut previous) = process.take() {
+                previous.kill().await;
+            }
+            process = Some(fixture(root.path(), session.id(), false, false));
+        }
+        let (result, events) = turn(
+            process.as_mut().unwrap(),
+            &request,
+            CancellationToken::new(),
+            reused,
+            false,
+        )
+        .await;
+        let (status, text) = result.unwrap();
+        assert_eq!(status, "complete");
+        messages.push(serde_json::json!({"role":"assistant","text":text}));
+        let usage = events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                RunEvent::Usage { usage } => Some(usage),
+                _ => None,
+            })
+            .unwrap();
+        let (cost, began) = (usage.cost_usd.unwrap(), usage.cost_from.unwrap());
+        assert!((cost - 0.001).abs() < 1e-9, "Reply {index} cost {cost}");
+        assert!((began - from).abs() < 1e-9, "Reply {index} from {began}");
+    }
+    process.unwrap().kill().await;
 }
 
 #[tokio::test]

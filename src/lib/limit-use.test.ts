@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { TokenUsage } from './domain';
 import type { Fleet } from './fleet';
 import type { UsageSnapshot } from './usage';
 import {
@@ -9,9 +10,12 @@ import {
   keepUnchanged,
   limitRows,
   limitTotals,
+  replyWaits,
   replyWeight,
   shareLabel,
   windowShare,
+  workedSeconds,
+  type LimitPart,
   type LimitUse,
   type LimitUseEstimate,
   type ReplyRecord,
@@ -38,9 +42,12 @@ const reply = (fields: Partial<ReplyRecord> & Pick<ReplyRecord, 'start'>): Reply
   run: `run-${++runs}`,
   conversationId: 'chat-a',
   connectionId: 'c1',
+  accountLabel: null,
   provider: 'claude',
   model: 'claude-opus-5-5',
   end: fields.start + 100,
+  waits: [],
+  timed: false,
   weight: 1,
   before: null,
   after: null,
@@ -88,6 +95,7 @@ describe('limit use estimate', () => {
         reset: Date.parse('2026-12-06T15:00:00.000Z'),
         percent: 2,
         alone: 2,
+        left: 2,
       },
       {
         ...account,
@@ -96,6 +104,7 @@ describe('limit use estimate', () => {
         reset: Date.parse(WEEK),
         percent: 1,
         alone: 1,
+        left: 1,
       },
     ]);
     expect(estimate.byChat.get('chat-a')).toEqual(estimate.byRun.get(r.run));
@@ -174,6 +183,59 @@ describe('limit use estimate', () => {
     expect(estimate.byRun.get(later.run)).toMatchObject([{ percent: 2, reset: 20_000_000 }]);
   });
 
+  it('goes on from what is left when the provider gives part of a window back', () => {
+    const first = reply({
+      start: 0,
+      weight: 60,
+      before: point(0, ['seven_day', 20, WEEK]),
+      after: point(100, ['seven_day', 80, WEEK]),
+    });
+    // Half of it came back meanwhile.
+    const second = reply({
+      conversationId: 'chat-b',
+      start: 1000,
+      weight: 10,
+      before: point(1000, ['seven_day', 40, WEEK]),
+      after: point(1100, ['seven_day', 50, WEEK]),
+    });
+    const bar = { id: 'seven_day', resetsAt: WEEK };
+    const left = (estimate: LimitUseEstimate, chat: string) =>
+      windowShare(estimate.byChat.get(chat), 'claude:main', bar);
+    let estimate = estimateLimitUse([first, second], keys, [], 2000);
+    expect(points(estimate, first.run)).toBe(60);
+    expect(points(estimate, second.run)).toBe(10);
+    // The bar, at 50%, still holds half of the first chat's.
+    expect(left(estimate, 'chat-a')).toBe(30);
+    expect(left(estimate, 'chat-b')).toBe(10);
+    // Then all of it came back, and a reply used less than a point since.
+    const third = reply({
+      conversationId: 'chat-c',
+      start: 2000,
+      weight: 0.5,
+      before: point(2000, ['seven_day', 0, WEEK]),
+      after: point(2100, ['seven_day', 0, WEEK]),
+    });
+    estimate = estimateLimitUse([first, second, third], keys, [], 3000);
+    expect(chatPoints(estimate, 'chat-a')).toBe(60);
+    expect(chatPoints(estimate, 'chat-b')).toBe(10);
+    expect(points(estimate, third.run)).toBe(0.5);
+    expect(['chat-a', 'chat-b', 'chat-c'].map((chat) => left(estimate, chat))).toEqual([0, 0, 0.5]);
+  });
+
+  it('counts a point once when a reading falls short of the one before', () => {
+    const r = reply({
+      start: 0,
+      before: point(0, ['seven_day', 50, WEEK]),
+      after: point(100, ['seven_day', 49, WEEK]),
+    });
+    const next = reply({
+      start: 100,
+      before: point(100, ['seven_day', 50, WEEK]),
+      after: point(200, ['seven_day', 51, WEEK]),
+    });
+    expect(chatPoints(estimateLimitUse([r, next], keys, [], 1000), 'chat-a')).toBe(1);
+  });
+
   it("gives a model's limit to that model's replies", () => {
     const readings = {
       before: point(0, ['seven_day', 10, WEEK], ['fable-weekly', 20, WEEK]),
@@ -189,6 +251,20 @@ describe('limit use estimate', () => {
     expect(estimate.byRun.get(fable.run)!.find((use) => use.window === 'fable-weekly')!.label).toBe(
       'Fable weekly',
     );
+  });
+
+  it('names a window by days where an earlier reading gave its minutes', () => {
+    const label = (name: string) => {
+      const only = (checkedAt: number, usedPercent: number) => ({
+        checkedAt,
+        windows: [{ id: 'codex-primary', label: name, usedPercent, resetsAt: WEEK }],
+      });
+      const r = reply({ start: 0, before: only(0, 1), after: only(100, 3) });
+      return estimateLimitUse([r], keys, [], 1000).byRun.get(r.run)![0].label;
+    };
+    expect(label('43200-minute')).toBe('30-day');
+    expect(label('45-minute')).toBe('45-minute');
+    expect(label('Weekly')).toBe('Weekly');
   });
 
   it('counts a copied reply once, and in every chat that holds it', () => {
@@ -427,6 +503,93 @@ describe('limit use estimate', () => {
     expect(uses.reduce((sum, use) => sum + use.percent, 0)).toBe(2);
   });
 
+  it('leaves out of a climb the time a reply only waited', () => {
+    const building = reply({
+      start: 1000,
+      end: 1200,
+      weight: 2,
+      waits: [[1000, 1100]],
+      before: point(1000, ['seven_day', 10, WEEK]),
+      after: point(1200, ['seven_day', 19, WEEK]),
+    });
+    const working = reply({ start: 1000, end: 1100, weight: 2 });
+    const later = reply({
+      start: 1100,
+      end: 1200,
+      weight: 1,
+      before: point(1100, ['seven_day', 16, WEEK]),
+    });
+    const parts: LimitPart[] = [];
+    const estimate = estimateLimitUse([building, working, later], keys, [], 2000, parts);
+    // Six points climbed while one built, three while its whole cost ran beside half of it.
+    expect(points(estimate, working.run)).toBe(6);
+    expect(points(estimate, building.run)).toBe(2);
+    expect(points(estimate, later.run)).toBe(1);
+    expect(parts).toEqual([
+      {
+        record: working,
+        window: 'seven_day',
+        label: 'Weekly',
+        from: 1000,
+        to: 1100,
+        percent: 6,
+        cost: 2,
+      },
+      {
+        record: building,
+        window: 'seven_day',
+        label: 'Weekly',
+        from: 1100,
+        to: 1200,
+        percent: 2,
+        cost: 2,
+      },
+      {
+        record: later,
+        window: 'seven_day',
+        label: 'Weekly',
+        from: 1100,
+        to: 1200,
+        percent: 1,
+        cost: 1,
+      },
+    ]);
+    // A climb while every reply there waited still goes to them, its cost there being none.
+    const idle = reply({
+      start: 1000,
+      end: 1300,
+      weight: 2,
+      waits: [[1000, 1200]],
+      before: point(1000, ['seven_day', 10, WEEK]),
+      after: point(1300, ['seven_day', 12, WEEK]),
+    });
+    const read = reply({ start: 1100, end: 1100, before: point(1100, ['seven_day', 11, WEEK]) });
+    expect(points(estimateLimitUse([idle, read], keys, [], 2000), idle.run)).toBe(2);
+  });
+
+  it('reads when a reply only waited from its recorded time', () => {
+    const spent = { user: 20_000, commands: 50_000, thinking: 100_000, held: 10_000 };
+    const kinds = ['thinking', 'commands', 'user', 'held'];
+    const runs = [0, 60_000, 1, 50_000, 2, 20_000, 0, 40_000, 3, 10_000];
+    const waits = replyWaits({ spent, timeline: { kinds, runs } }, 1000);
+    expect(waits).toEqual([
+      [1060, 1130],
+      [1170, 1180],
+    ]);
+    const run = { start: 1000, end: 1180, waits };
+    expect(workedSeconds(run, 1000, 1180)).toBe(100);
+    expect(workedSeconds(run, 1100, 1150)).toBe(20);
+    expect(workedSeconds(run, 1070, 1120)).toBe(0);
+    expect(workedSeconds(run, 0, 1010)).toBe(10);
+    expect(workedSeconds(run, 1200, 1300)).toBe(0);
+    // Less than a minute in all, no order recorded, or no time recorded.
+    expect(replyWaits({ spent: { commands: 59_000 }, timeline: { kinds, runs } }, 1000)).toEqual(
+      [],
+    );
+    expect(replyWaits({ spent }, 1000)).toEqual([]);
+    expect(replyWaits(undefined, 1000)).toEqual([]);
+  });
+
   it('keeps accounts apart by agent and name, whichever computer connects them', () => {
     const windows = reply({
       start: 0,
@@ -448,6 +611,9 @@ describe('limit use estimate', () => {
       { account: 'claude:other', accountName: 'Other', percent: 5, alone: 5 },
     ]);
     expect(keys('gone', 'codex')).toEqual({ key: 'codex:gone', name: '' });
+    // A removed connection's replies stay their account's, by the name each saved.
+    expect(keys('gone', 'claude', 'Main')).toEqual({ key: 'claude:main', name: 'Main' });
+    expect(keys('c3', 'claude', 'Main')).toEqual({ key: 'claude:other', name: 'Other' });
   });
 
   it('weighs a reply by its cost, or a Codex reply by the credits it used', () => {
@@ -567,6 +733,7 @@ describe('limit use estimate', () => {
         reset: Date.parse(WEEK),
         percent: 1.5,
         alone: 1.5,
+        left: 1.5,
       },
       {
         ...main,
@@ -575,6 +742,7 @@ describe('limit use estimate', () => {
         reset: Date.parse('2026-12-03T08:00:00.000Z'),
         percent: 4,
         alone: 0,
+        left: 4,
       },
       {
         ...main,
@@ -583,6 +751,7 @@ describe('limit use estimate', () => {
         reset: Date.parse('2026-12-06T15:00:00.000Z'),
         percent: 0.25,
         alone: 0.25,
+        left: 0.25,
       },
       {
         account: 'claude:other',
@@ -592,6 +761,7 @@ describe('limit use estimate', () => {
         reset: Date.parse(WEEK),
         percent: 2,
         alone: 2,
+        left: 2,
       },
     ];
     expect(
@@ -646,6 +816,7 @@ describe('limit use estimate', () => {
         after: point(1060, ['seven_day', 11, WEEK]),
       },
       settings: { provider: 'claude', connectionId: 'c2', model: 'opus' },
+      executionLabel: 'Main · Desktop / Windows',
     };
     const running = {
       id: 'm2',
@@ -676,10 +847,13 @@ describe('limit use estimate', () => {
         run: 'run-read',
         conversationId: 'chat-a',
         connectionId: 'c2',
+        accountLabel: 'Main',
         provider: 'claude',
         model: 'claude-opus-5-5',
         start: 1000,
         end: 1060,
+        waits: [],
+        timed: false,
         weight: 0.5,
         before: message.accountUsage.before,
         after: message.accountUsage.after,
@@ -688,10 +862,13 @@ describe('limit use estimate', () => {
         run: 'm2',
         conversationId: 'chat-a',
         connectionId: 'c1',
+        accountLabel: null,
         provider: 'claude',
         model: 'opus',
         start: Date.parse('2026-12-06T10:05:00.000Z') / 1000,
         end: null,
+        waits: [],
+        timed: false,
         weight: null,
         before: null,
         after: null,
@@ -706,6 +883,74 @@ describe('limit use estimate', () => {
     // A running reply's usage, replaced at each request, changes nothing the estimate reads.
     message.usage = { ...message.usage, model: 'claude-opus-5-5' };
     expect(read(conversations)[0]).toBe(second[0]);
+  });
+
+  it('reads a reply without account readings only when its cost is known', () => {
+    const answered = (id: string, usage: TokenUsage) => ({
+      id,
+      role: 'assistant',
+      status: 'complete',
+      createdAt: '2026-12-06T10:00:00.000Z',
+      durationMs: 60_000,
+      usage,
+      settings: { provider: 'claude', connectionId: 'c1', model: 'opus' },
+    });
+    const start = Date.parse('2026-12-06T10:00:00.000Z') / 1000;
+    expect(
+      createReplyReader()([
+        {
+          id: 'chat-a',
+          messages: [
+            answered('priced', { input: 10, costUsd: 1, scope: 'reply' }),
+            // As an imported chat's replies save theirs.
+            answered('imported', { input: 10, scope: 'reply' }),
+          ],
+        },
+      ]),
+    ).toMatchObject([
+      { run: 'priced', start, end: start + 60, weight: 1, before: null, after: null },
+    ]);
+  });
+
+  it('counts what each Claude reply of a live chat cost by itself', () => {
+    const read = createReplyReader();
+    // A million cached, 100,000 fresh and 50,000 written tokens of Opus 5.5 cost $2.
+    const used = (costUsd: number, model = 'claude-opus-5-5'): TokenUsage => ({
+      input: 1_100_000,
+      cachedInput: 1_000_000,
+      output: 50_000,
+      costUsd,
+      model,
+      scope: 'reply',
+    });
+    const answered = (id: string, createdAt: string, usage: TokenUsage) => ({
+      id,
+      role: 'assistant',
+      status: 'complete',
+      createdAt,
+      durationMs: 60_000,
+      modelName: 'Opus 5.5',
+      usage,
+      settings: { provider: 'claude', connectionId: 'c1', model: 'opus' },
+    });
+    const first = answered('m1', '2026-11-02T10:00:00.000Z', used(2));
+    // Answered the next day by a CLI that went on from the chat's total, and by the same one.
+    const second = answered('m2', '2026-11-03T10:00:00.000Z', used(4, '<synthetic>'));
+    const third = answered('m3', '2026-11-03T10:05:00.000Z', used(2));
+    const chats = [
+      { id: 'chat-a', settings: { provider: 'claude' }, messages: [first, second, third] },
+    ];
+    const records = read(chats);
+    expect(records.map((record) => record.weight)).toEqual([2, 2, 2]);
+    // Claude Code's own messages name no model: the reply's name does.
+    expect(records[1].model).toBe('opus 5.5');
+    const again = read(chats);
+    expect(again.every((record, n) => record === records[n])).toBe(true);
+    // Worked out again once one of them says more: this one was counted from a total.
+    second.usage = { ...used(4), costFrom: 3 };
+    expect(read(chats).map((record) => record.weight)).toEqual([2, 4, 2]);
+    expect(read(chats)[0]).toBe(records[0]);
+    expect(read(chats)[2]).toBe(records[2]);
   });
 
   it('keeps the parts of an earlier estimate that stayed the same', () => {

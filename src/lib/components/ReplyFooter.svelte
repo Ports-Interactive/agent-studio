@@ -25,6 +25,7 @@
     timeTotal,
     limitUse,
     earlierUsage,
+    ownCost,
     openTimeReport,
     responseChanges,
     chatChanges,
@@ -46,6 +47,8 @@
      * own count from (src/lib/spend.ts).
      */
     earlierUsage?: TokenUsage;
+    /** What a Claude reply cost by itself, where it saved more (src/lib/claude-costs.ts). */
+    ownCost?: number;
     /** Opens the chat's time report on this reply. */
     openTimeReport?: () => void;
     /** File edits apart from the agent's memory, of this reply and of the whole chat. */
@@ -128,12 +131,13 @@
     minimumFractionDigits: 2,
     maximumFractionDigits: 6,
   });
+  const costUsd = $derived(ownCost ?? usage?.costUsd);
   const cost = $derived(
-    usage?.costUsd == null
+    costUsd == null
       ? null
-      : usage.costUsd > 0 && usage.costUsd < 0.000001
+      : costUsd > 0 && costUsd < 0.000001
         ? '<$0.000001'
-        : currency.format(usage.costUsd),
+        : currency.format(costUsd),
   );
   // Claude replies saved before costs were reply-scoped hold the CLI's running total.
   const runningTotal = $derived(

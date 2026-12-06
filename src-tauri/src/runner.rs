@@ -937,6 +937,11 @@ async fn stream_turn(
     if let Some(began) = channel.and_then(EventSink::began) {
         decoder.time_from(began);
     }
+    if !reused {
+        let resumes =
+            |s: &crate::providers::sessions::Session| s.resumed || s.transfer_path.is_some();
+        process.cost_total = (!request.native_session.as_ref().is_some_and(resumes)).then_some(0.0);
+    }
     decoder.cost_baseline = process.cost_total;
     decoder.expect_structured_output = request.agent.output_schema.is_some() && !request.compact;
     let mut tool_tick = tokio::time::interval(Duration::from_secs(1));
@@ -1284,9 +1289,8 @@ async fn stream_turn(
                             // is the empty turn of a notice before the CLI takes the message.
                             if context_result || (!prompt_replayed && !took_over && crate::providers::visualize::empty_result(&value)) { continue; }
                             let result = value["type"] == "result" && value["parent_tool_use_id"].is_null();
-                            // A failed result can carry a zeroed total; it never lowers the baseline.
-                            if let Some(total) = value["total_cost_usd"].as_f64().filter(|total| result && total.is_finite() && *total >= 0.0) {
-                                if value["is_error"] != true || total >= process.cost_total { process.cost_total = total; }
+                            if result {
+                                if let Some(began) = crate::protocol::follow_cost(&mut process.cost_total, &value) { decoder.cost_baseline = Some(began); }
                             }
                             if interrupting {
                                 // Stop ends the reply at the interrupted turn's result, even with

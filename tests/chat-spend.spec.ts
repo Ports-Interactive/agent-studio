@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
-import { initialWorkspace, settingsFor } from '../src/lib/domain';
+import { initialWorkspace, settingsFor, type Message, type TokenUsage } from '../src/lib/domain';
 
 for (const provider of ['claude', 'codex'] as const) {
   test(`${provider} chat spend survives history, preserves drafts and stays readable on mobile`, async ({
@@ -327,4 +327,68 @@ test("a Codex reply's footer counts what its own turn added to its thread's runn
   await page.getByRole('button', { name: /Show context usage details/ }).click();
   // The chat's tokens add up each reply's own: 40,000, 60,000 and 30,000.
   await expect(page.getByRole('region', { name: 'Chat usage and spend' })).toContainText('130,000');
+});
+
+test("a Claude reply that saved a resumed session's total shows what it cost by itself", async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  const workspace = initialWorkspace();
+  const settings = { ...settingsFor(workspace.preferences), provider: 'claude' as const };
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const turn = (text: string, createdAt: string, usage: TokenUsage): Message[] => [
+    {
+      id: crypto.randomUUID(),
+      role: 'user',
+      status: 'complete',
+      createdAt,
+      blocks: [{ type: 'markdown', text }],
+    },
+    {
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      role: 'assistant',
+      status: 'complete',
+      createdAt,
+      durationMs: 60_000,
+      settings,
+      blocks: [{ type: 'markdown', text: `${text} reply` }],
+      usage: { ...usage, model: 'claude-opus-5-5', scope: 'reply' },
+    },
+  ];
+  workspace.conversations.push({
+    id: crypto.randomUUID(),
+    title: 'Resumed total fixture',
+    settings,
+    createdAt: hoursAgo(50),
+    updatedAt: hoursAgo(1),
+    messages: [
+      ...turn('First', hoursAgo(50), { input: 50_000, output: 5_000, costUsd: 0.5 }),
+      // A day later its CLI was gone, and the next one went on from the session's total.
+      ...turn('Second', hoursAgo(26), { input: 75_000, output: 5_000, costUsd: 1.2 }),
+      // Saved since with the total its cost was counted from.
+      ...turn('Third', hoursAgo(1), { input: 25_000, output: 5_000, costUsd: 0.3, costFrom: 1.2 }),
+    ],
+  });
+  await page.addInitScript(
+    (w) => localStorage.setItem('test-workspace', JSON.stringify(w)),
+    workspace,
+  );
+  await page.goto('/');
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'Resumed total fixture', exact: true }).click();
+  const toggles = page.getByRole('button', { name: 'Reply time, usage and cost', exact: true });
+  for (const [index, cost] of ['$0.50', '$0.70', '$0.30'].entries()) {
+    await toggles.nth(index).click();
+    await expect(
+      page
+        .locator('.reply-usage')
+        .nth(index)
+        .locator('dl > div')
+        .filter({ has: page.getByText('Estimated cost (USD)', { exact: true }) })
+        .locator('dd'),
+    ).toHaveText(cost);
+  }
+  await page.getByRole('button', { name: /Show context usage details/ }).click();
+  await expect(page.getByRole('region', { name: 'Chat usage and spend' })).toContainText('$1.50');
 });

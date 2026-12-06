@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { claudeCosts } from './claude-costs.ts';
 import type { Conversation, Message, TokenUsage } from './domain';
 
 const amount = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable();
@@ -105,7 +106,6 @@ export function chatSpend(conversation: Conversation) {
   const measured =
     provider === 'codex' ? replies.filter((m) => m.usage?.scope === 'reply') : replies;
   // Claude replies saved before costs were reply-scoped hold the CLI's running total.
-  const priced = replies.filter((m) => m.usage?.scope === 'reply');
   const runningTotals = replies.filter(
     (m) => provider === 'claude' && m.usage?.costUsd != null && m.usage.scope !== 'reply',
   ).length;
@@ -131,7 +131,11 @@ export function chatSpend(conversation: Conversation) {
     cost:
       provider === 'codex'
         ? (latest?.sessionCostUsd ?? null)
-        : add((provider === 'claude' ? priced : measured).map((m) => m.usage?.costUsd)),
+        : add(
+            provider === 'claude'
+              ? [...claudeCosts(replies).values()]
+              : measured.map((m) => m.usage?.costUsd),
+          ),
     credits: provider === 'codex' ? (latest?.sessionCredits ?? null) : null,
     // Older Claude replies saved the conversation's running cost total; leaving it out makes the
     // total incomplete too.

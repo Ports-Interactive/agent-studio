@@ -9,36 +9,54 @@
  * after it runs (`accountUsage`, docs/USAGE.md), so the readings of all the replies of an account
  * trace that share as it climbs. Each climb goes to the replies that ran while it built up, from
  * the reading where the share last moved to the one where it moved again, in proportion to what
- * each cost meanwhile, spread evenly over its run: Claude's API-equivalent cost, the credits a
- * Codex reply used as Codex estimates them or at its model's rates, and how long each ran when one
- * cost is unknown. A chat running alone on its account so gets the climb the account reports,
- * within a point that evens out over the chat, and chats running side by side share each climb by
- * cost. A fixed rate would not do: on 2026-12-06 one account's weekly point cost between $27 and
- * $81 of API-equivalent use from one week to another. What built up since the share last moved,
- * under a point, is estimated at the rate of the account's recent climbs.
+ * each cost meanwhile, spread evenly over the time it worked: Claude's API-equivalent cost, the
+ * credits a Codex reply used as Codex estimates them or at its model's rates, and how long each
+ * worked when one cost is unknown. A chat running alone on its account so gets the climb the
+ * account reports, within a point that evens out over the chat, and chats running side by side
+ * share each climb by cost. No rate is assumed, since limits differ: a weekly point cost $20 to
+ * $26 of Opus in every week since mid-October on five of the user's accounts and $11 to $13 on two.
+ * What built up since the share last moved, under a point, is estimated at the rate of the
+ * account's recent climbs.
  *
- * That day nearly all of the user's limit use came through the app (1.4% of the 5-hour climbs and
- * 3.3% of the weekly ones happened while none of the account's replies ran), and 71% of replies
+ * That day nearly all of the user's limit use came through the app (2.7% of the 5-hour points and
+ * 3.5% of the weekly ones built up while none of the account's replies ran), and 70% of replies
  * ran beside another reply of the same account.
  *
  * A dollar of one model need not use as much of a limit as a dollar of another: asked that day to
- * check, the user's weekly climbs showed a dollar of Fable taking about twice the points of a
- * dollar of Opus, on six of their seven accounts with both, while their 5-hour climbs showed no
- * consistent difference. So each limit weighs a model line's cost by what its own climbs show
+ * check, the user's climbs showed a dollar of Fable taking 2 to 2.6 times the points of a dollar of
+ * Opus, of the weekly limit on each of their seven accounts with both and of the 5-hour limit on
+ * each of the three. So each limit weighs a model line's cost by what its own climbs show
  * (`lineWeights`), where weights fitted to earlier climbs predicted later ones better than cost
  * alone.
+ *
+ * A reply uses its model only while it works: not while it waits for the user, the computer, a
+ * build slot or its turn, or for its own commands and background work (`replyWaits`, from its
+ * recorded time), which took half of the user's. Checked that day against the times Claude Code's
+ * own transcripts give the requests of 827 replies, spreading a cost over the time without them put
+ * less of it in a wrong hour (10.3%) than spreading it over the whole run (13.8%), and it predicted
+ * the climbs better.
+ *
+ * The cost report (src/lib/cost-report.ts) adds up the same replies and climbs.
  */
 import { untrack } from 'svelte';
+import { costedReply, ownCosts, type CostedReply } from './claude-costs';
 import { detached, liveField } from './detached';
 import type { Fleet } from './fleet';
 import { replyTokens, type AccountUsage } from './spend';
 import type { TokenUsage } from './domain';
+import type { TimeSpent } from './time-spent';
 import type { UsageSnapshot } from './usage';
+import { syntheticModel } from './usage-limits';
 
 /** Readings within this of each other name the same reset: Claude's moves by under a second. */
 const SAME_RESET_MS = 5 * 60_000;
 /** A rate of points per cost needs this many points behind it. */
 const RATE_POINTS = 2;
+/**
+ * A share that falls by more than this before its window ends was given back by the provider, as
+ * the user's weekly limits were 11 times, by 22 to 96 points. Their readings never fell by less.
+ */
+const GIVEN_BACK = 5;
 
 type Window = {
   id: string;
@@ -56,6 +74,8 @@ export type ReplyRecord = {
   run: string;
   conversationId: string;
   connectionId: string | null;
+  /** Its account's name as the reply saved it, which tells the account once its connection is gone. */
+  accountLabel: string | null;
   provider: string;
   /** The model that answered, for a limit of one model such as Fable weekly, and its weight. */
   model: string;
@@ -63,10 +83,81 @@ export type ReplyRecord = {
   start: number;
   /** Seconds; none while it runs, when it ends now. */
   end: number | null;
-  /** What it cost: Claude's reported USD, or the credits a Codex reply used (`replyWeight`). */
+  /** The stretches in which it only waited (`replyWaits`), in seconds, in order. */
+  waits: Waits;
+  /** Its time was recorded, so those are all of them. */
+  timed: boolean;
+  /** What it cost by itself: a Claude reply in USD, a Codex reply in credits (`replyWeight`). */
   weight: number | null;
   before: Reading | null;
   after: Reading | null;
+};
+
+export type Waits = readonly (readonly [from: number, to: number])[];
+const noWaits: Waits = [];
+
+/**
+ * What a reply records as waiting for someone or something else, using no model. Sub-agents it left
+ * in the background use theirs while it waits for them, but few replies do (3% of those measured).
+ */
+const WAITING = ['user', 'held', 'slot', 'turn', 'commands', 'background'];
+/** Waits shorter than this in all change no hour and no climb worth telling. */
+const WAITS_FROM_MS = 60_000;
+
+/**
+ * The stretches of a reply that began at `start` (seconds) in which it only waited: for the user's
+ * answer, for the computer, a build slot or its turn, or for its commands and background work
+ * (`TimeSpent`). A reply saved before its time was recorded has none.
+ */
+export function replyWaits(timeSpent: object | undefined, start: number): Waits {
+  const spent = timeSpent && (liveField(timeSpent, 'spent') as object | undefined);
+  if (!spent) return noWaits;
+  const waited = WAITING.reduce((ms, kind) => ms + Number(liveField(spent, kind) ?? 0), 0);
+  if (waited < WAITS_FROM_MS) return noWaits;
+  const timeline = detached(liveField(timeSpent, 'timeline')) as TimeSpent['timeline'];
+  if (!timeline) return noWaits;
+  const waits: [number, number][] = [];
+  let at = start;
+  for (let n = 0; n + 1 < timeline.runs.length; n += 2) {
+    const to = at + timeline.runs[n + 1] / 1000;
+    if (WAITING.includes(timeline.kinds[timeline.runs[n]])) {
+      const last = waits[waits.length - 1];
+      if (last?.[1] === at) last[1] = to;
+      else waits.push([at, to]);
+    }
+    at = to;
+  }
+  return waits.length ? waits : noWaits;
+}
+
+/** How many seconds a reply worked between two moments: those it ran there without waiting. */
+export function workedSeconds(
+  reply: { start: number; end: number; waits: Waits },
+  from: number,
+  to: number,
+): number {
+  const a = Math.max(reply.start, from);
+  const b = Math.min(reply.end, to);
+  if (b <= a) return 0;
+  let seconds = b - a;
+  for (const [start, end] of reply.waits)
+    seconds -= Math.max(0, Math.min(end, b) - Math.max(start, a));
+  return Math.max(0, seconds);
+}
+
+/** A reply's part of one climb of a limit, as the cost report places it in time. */
+export type LimitPart = {
+  record: ReplyRecord;
+  /** The limit, as readings name it, and as it shows. */
+  window: string;
+  label: string;
+  /** The stretch the climb built up in, in seconds. */
+  from: number;
+  to: number;
+  /** Points of the limit. */
+  percent: number;
+  /** What the reply cost in the stretch; none when the cost of a reply in it is unknown. */
+  cost: number | null;
 };
 
 export type LimitUse = {
@@ -82,6 +173,8 @@ export type LimitUse = {
   percent: number;
   /** Of which built up while no other chat used the account. */
   alone: number;
+  /** Of which its share still holds, since the provider can give some back before the reset. */
+  left: number;
 };
 
 export type LimitUseEstimate = {
@@ -159,8 +252,9 @@ export function codexRates(model: string | null | undefined): readonly [number, 
 }
 
 /**
- * What a reply cost: Claude's reported USD, or the credits a Codex reply used, as Codex estimated
- * them where it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from
+ * What a reply cost: the USD a Claude reply saved, which holds more than its own where its chat
+ * says so (src/lib/claude-costs.ts), or the credits a Codex reply used, as Codex estimated them
+ * where it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from
  * `previous`, the usage of the chat's latest earlier reply that reported tokens).
  */
 export function replyWeight(
@@ -183,21 +277,33 @@ export function replyWeight(
 }
 
 export type AccountKey = { key: string; name: string };
-export type AccountKeys = (connectionId: string | null | undefined, provider: string) => AccountKey;
+export type AccountKeys = (
+  connectionId: string | null | undefined,
+  provider: string,
+  /** The account's name as a reply saved it, for a connection that is gone. */
+  label?: string | null,
+) => AccountKey;
 
 /**
  * Accounts by agent and name: the same account connected on Windows, in WSL and on the VPS shares
- * one set of limits under one name, though each computer may hold its own record of it.
+ * one set of limits under one name, though each computer may hold its own record of it. A reply
+ * whose connection was removed is its account's by the name it saved, so an account connected
+ * again goes on where it was.
  */
 export function accountKeys(fleet: Pick<Fleet, 'accounts' | 'connections'>): AccountKeys {
   const accounts = new Map(fleet.accounts.map((account) => [account.id, account]));
   const owners = new Map(
     fleet.connections.map((connection) => [connection.id, accounts.get(connection.accountId)]),
   );
-  return (connectionId, provider) => {
+  const named = (provider: string, name: string) => ({
+    key: `${provider}:${name.trim().toLowerCase()}`,
+    name,
+  });
+  return (connectionId, provider, label) => {
     const account = connectionId ? owners.get(connectionId) : undefined;
-    return account
-      ? { key: `${account.provider}:${account.name.trim().toLowerCase()}`, name: account.name }
+    if (account) return named(account.provider, account.name);
+    return label?.trim()
+      ? named(provider, label)
       : { key: `${provider}:${connectionId ?? 'default'}`, name: '' };
   };
 }
@@ -208,10 +314,16 @@ function windowModel(window: Window) {
   const at = window.label.indexOf(' · ');
   return at > 0 ? window.label.slice(0, at).toLowerCase() : null;
 }
-/** A saved reading names a model's limit `fable · Fable weekly`; it shows as `Fable weekly`. */
+/**
+ * A saved reading names a model's limit `fable · Fable weekly`; it shows as `Fable weekly`. One
+ * saved before 2026-12-06 gave a longer window in minutes: `43200-minute` is `30-day`.
+ */
 function windowLabel(window: Window) {
   const at = window.label.indexOf(' · ');
-  if (at < 0) return window.label;
+  if (at < 0) {
+    const days = Number(/^([0-9]+)-minute$/.exec(window.label)?.[1]) / 1440;
+    return days >= 1 && Number.isInteger(days) ? `${days}-day` : window.label;
+  }
   const rest = window.label.slice(at + 3);
   return rest.toLowerCase().includes(window.label.slice(0, at).toLowerCase()) ? rest : window.label;
 }
@@ -225,11 +337,19 @@ function add(map: Map<string, LimitUse[]>, key: string, use: LimitUse) {
   if (same) {
     same.percent += use.percent;
     same.alone += use.alone;
+    same.left += use.left;
   } else uses.push({ ...use });
 }
 
-/** A reply of an account, and its model's line (`lineOf`). */
-type Entry = { record: ReplyRecord; start: number; end: number; line: string };
+/** A reply of an account, how many seconds it worked, and its model's line (`lineOf`). */
+type Entry = {
+  record: ReplyRecord;
+  start: number;
+  end: number;
+  waits: Waits;
+  worked: number;
+  line: string;
+};
 type Sample = { t: number; pct: number; reset: number | null; label: string; model: string | null };
 /** Points and cost of climbs whose replies all had a cost. */
 type Rate = { points: number; cost: number };
@@ -237,13 +357,16 @@ type Rate = { points: number; cost: number };
 /** A climb of a limit, and the replies running while it built up. */
 type Climb = {
   points: number;
+  /** How much of them the share still holds, from 0 to 1. */
+  left: number;
   reset: number | null;
-  /** The window it built up in, counted within the account's limit. */
+  /** The window it built up in, counted within the account's limit, anew once some was given back. */
   window: number;
-  /** When the share moved, in seconds. */
+  /** When the share moved before, and when it moved, in seconds. */
+  start: number;
   end: number;
   shared: Entry[];
-  /** What each shared reply cost in it, or how long each ran there when a cost is unknown. */
+  /** What each shared reply cost in it, or how long each worked there when a cost is unknown. */
   weights: number[];
   priced: boolean;
 };
@@ -259,7 +382,7 @@ type LimitClimbs = {
   /** Its latest window, where the share last moved. */
   window: number;
   /** The replies with a cost that ran since then, and what each cost meanwhile. */
-  pending: { reset: number; shared: Entry[]; weights: number[] } | null;
+  pending: { reset: number; start: number; end: number; shared: Entry[]; weights: number[] } | null;
 };
 
 /**
@@ -277,18 +400,19 @@ function findClimbs(
   const running = (s: number, e: number) => {
     while (next < entries.length && entries[next].start < e) open.push(entries[next++]);
     open = open.filter((entry) => entry.end > s - 1);
-    const active = open.filter((entry) => entry.start < e && entry.end > s);
+    const there = open.filter((entry) => entry.start < e && entry.end > s);
+    // A reply that only waited through the stretch used nothing in it, unless none worked then.
+    const working = there.filter((entry) => workedSeconds(entry, s, e) > 0);
+    const active = working.length ? working : there;
     const matching = model ? active.filter((entry) => entry.record.model.includes(model)) : [];
     return { active, matching };
   };
-  // What each reply cost within the stretch, its cost spread evenly over its run, or how long it
-  // ran in it.
+  // What each reply cost within the stretch, its cost spread evenly over the time it worked, or
+  // how long it worked in it.
   const weigh = (shared: Entry[], s: number, e: number, priced: boolean) =>
     shared.map((entry) => {
-      const overlap = Math.max(0, Math.min(entry.end, e) - Math.max(entry.start, s));
-      return priced
-        ? (entry.record.weight! * overlap) / Math.max(1, entry.end - entry.start)
-        : overlap;
+      const worked = workedSeconds(entry, s, e);
+      return priced ? (entry.record.weight! * worked) / Math.max(1, entry.worked) : worked;
     });
 
   const climbs: Climb[] = [];
@@ -301,7 +425,7 @@ function findClimbs(
     if (!shared.length) return;
     const priced = shared.every((entry) => entry.record.weight != null);
     const weights = weigh(shared, s, e, priced);
-    climbs.push({ points, reset, window, end: e, shared, weights, priced });
+    climbs.push({ points, left: 1, reset, window, start: s, end: e, shared, weights, priced });
   };
 
   type Instance = { reset: number | null; level: number; since: number; last: number };
@@ -321,6 +445,13 @@ function findClimbs(
         share(x.pct - instance.level, instance.since, x.t, instance.reset);
         instance.level = x.pct;
         instance.since = x.t;
+      } else if (x.pct < instance.level - GIVEN_BACK) {
+        // The window goes on from there. What the share still holds is taken to be as much of each
+        // climb before.
+        const left = x.pct / instance.level;
+        for (let n = climbs.length - 1; n >= 0 && sameReset(climbs[n].reset, instance.reset); n--)
+          climbs[n].left *= left;
+        instance = begin(instance.reset, x.pct, x.t);
       }
       instance.last = Math.max(instance.last, x.t);
       continue;
@@ -349,7 +480,13 @@ function findClimbs(
   return {
     climbs,
     window,
-    pending: { reset: instance.reset, shared, weights: weigh(shared, s, e, true) },
+    pending: {
+      reset: instance.reset,
+      start: s,
+      end: e,
+      shared,
+      weights: weigh(shared, s, e, true),
+    },
   };
 }
 
@@ -361,7 +498,13 @@ function findClimbs(
 function splitClimbs(
   limit: LimitClimbs,
   lines: ReadonlyMap<string, number> | undefined,
-  use: (record: ReplyRecord, reset: number | null, percent: number, alone: boolean) => void,
+  use: (
+    record: ReplyRecord,
+    climb: { reset: number | null; start: number; end: number; left?: number },
+    percent: number,
+    alone: boolean,
+    cost: number | null,
+  ) => void,
 ) {
   const weighed = (shared: readonly Entry[], weights: number[]) =>
     lines ? weights.map((weight, n) => weight * (lines.get(shared[n].line) ?? 1)) : weights;
@@ -382,7 +525,13 @@ function splitClimbs(
     }
     const by = alone(climb.shared);
     climb.shared.forEach((entry, n) =>
-      use(entry.record, climb.reset, (climb.points * weights[n]) / total, by),
+      use(
+        entry.record,
+        climb,
+        (climb.points * weights[n]) / total,
+        by,
+        climb.priced ? climb.weights[n] : null,
+      ),
     );
   }
 
@@ -399,7 +548,9 @@ function splitClimbs(
   if (estimate <= 0) return;
   const scale = rate * Math.min(1, 0.99 / estimate);
   const by = alone(pending.shared);
-  pending.shared.forEach((entry, n) => use(entry.record, pending.reset, weights[n] * scale, by));
+  pending.shared.forEach((entry, n) =>
+    use(entry.record, pending, weights[n] * scale, by, pending.weights[n]),
+  );
 }
 
 /**
@@ -621,13 +772,15 @@ function lineWeights(evidence: Evidence): Map<string, number> | undefined {
 
 /**
  * Splits each account's climbs between its replies. `live` adds the account readings the window
- * holds, newer than any reply's, so a running reply's part shows as it runs.
+ * holds, newer than any reply's, so a running reply's part shows as it runs. `parts` collects each
+ * reply's part of each climb with the stretch it built up in, which the cost report needs.
  */
 export function estimateLimitUse(
   records: readonly ReplyRecord[],
   keys: AccountKeys,
   live: readonly { connectionId?: string | null; provider: string; snapshot: UsageSnapshot }[] = [],
   now = Date.now() / 1000,
+  parts?: LimitPart[],
 ): LimitUseEstimate {
   const byRun = new Map<string, LimitUse[]>();
   const holders = new Map<string, Set<string>>();
@@ -644,18 +797,16 @@ export function estimateLimitUse(
   >();
   const lineOfModel = new Map<string, string>();
   for (const record of runs.values()) {
-    const { key, name } = keys(record.connectionId, record.provider);
+    const { key, name } = keys(record.connectionId, record.provider, record.accountLabel);
     let account = accounts.get(key);
     if (!account)
       accounts.set(key, (account = { name, provider: record.provider, entries: [], readings: [] }));
     let line = lineOfModel.get(record.model);
     if (line === undefined) lineOfModel.set(record.model, (line = lineOf(record.model)));
-    account.entries.push({
-      record,
-      start: record.start,
-      end: Math.max(record.start, record.end ?? now),
-      line,
-    });
+    const { start, waits } = record;
+    const end = Math.max(start, record.end ?? now);
+    const worked = workedSeconds({ start, end, waits }, start, end);
+    account.entries.push({ record, start, end, waits, worked, line });
     if (record.before) account.readings.push(record.before);
     if (record.after) account.readings.push(record.after);
   }
@@ -714,16 +865,27 @@ export function estimateLimitUse(
     splitClimbs(
       limit,
       weights.get(`${limit.provider} ${limit.id}`),
-      (record, reset, percent, alone) =>
+      (record, climb, percent, alone, cost) => {
         add(byRun, record.run, {
           account: limit.account,
           accountName: limit.accountName,
           window: limit.id,
           label: limit.label,
-          reset,
+          reset: climb.reset,
           percent,
           alone: alone ? percent : 0,
-        }),
+          left: percent * (climb.left ?? 1),
+        });
+        parts?.push({
+          record,
+          window: limit.id,
+          label: limit.label,
+          from: climb.start,
+          to: climb.end,
+          percent,
+          cost,
+        });
+      },
     );
   const byChat = new Map<string, LimitUse[]>();
   for (const [run, uses] of byRun)
@@ -738,7 +900,8 @@ const sameUse = (a: LimitUse, b: LimitUse) =>
   a.label === b.label &&
   a.reset === b.reset &&
   Math.abs(a.percent - b.percent) < 1e-9 &&
-  Math.abs(a.alone - b.alone) < 1e-9;
+  Math.abs(a.alone - b.alone) < 1e-9 &&
+  Math.abs(a.left - b.left) < 1e-9;
 
 /**
  * `next` with the parts of `earlier` that did not change, so the replies and chats whose estimate
@@ -757,7 +920,7 @@ export function keepUnchanged(earlier: LimitUseEstimate, next: LimitUseEstimate)
   return next;
 }
 
-/** A chat's part of the window a bar shows: the same account, limit and reset. */
+/** A chat's part of the share a bar shows: the same account, limit and reset. */
 export function windowShare(
   uses: readonly LimitUse[] | undefined,
   account: string,
@@ -768,7 +931,7 @@ export function windowShare(
   let percent = 0;
   for (const use of uses)
     if (use.account === account && use.window === window.id && sameReset(use.reset, reset))
-      percent += use.percent;
+      percent += use.left;
   return percent;
 }
 
@@ -830,7 +993,14 @@ export function shareLabel(percent: number) {
   return `≈ ${percent.toLocaleString('en-US', { maximumFractionDigits: percent < 10 ? 1 : 0 })}%`;
 }
 
-type Kept = { inputs: unknown[]; record: ReplyRecord | null };
+type Kept = {
+  inputs: unknown[];
+  /** The reply as its message has it, and with what it cost by itself. */
+  read: ReplyRecord | null;
+  record: ReplyRecord | null;
+  /** What tells that cost, for a Claude reply. */
+  costed: CostedReply | null;
+};
 
 /**
  * Reads the replies of the page's live conversations for the estimate, through
@@ -839,6 +1009,26 @@ type Kept = { inputs: unknown[]; record: ReplyRecord | null };
  */
 export function createReplyReader() {
   const kept = new WeakMap<object, Kept>();
+  const charged = new WeakMap<object, { costed: CostedReply[]; own: (number | null)[] }>();
+  // Claude replies count what each cost by itself, which the whole chat tells
+  // (src/lib/claude-costs.ts); it is worked out again once one of them changed.
+  const charge = (chat: object, replies: readonly Kept[]) => {
+    const costed = replies.flatMap((reply) => reply.costed ?? []);
+    let known = charged.get(chat);
+    if (
+      !known ||
+      known.costed.length !== costed.length ||
+      known.costed.some((reply, n) => reply !== costed[n])
+    )
+      charged.set(chat, (known = { costed, own: ownCosts(costed) }));
+    let n = 0;
+    for (const reply of replies) {
+      if (!reply.costed) continue;
+      const weight = known.own[n++];
+      if (reply.read && reply.record?.weight !== weight)
+        reply.record = reply.read.weight === weight ? reply.read : { ...reply.read, weight };
+    }
+  };
   return (conversations: unknown): ReplyRecord[] =>
     untrack(() => {
       const records: ReplyRecord[] = [];
@@ -853,6 +1043,7 @@ export function createReplyReader() {
         const length = (liveField(messages, 'length') as number | undefined) ?? 0;
         // The usage of the latest reply that reported tokens, which a Codex reply's own count from.
         let previous: object | undefined;
+        const replies: Kept[] = [];
         for (let m = 0; m < length; m++) {
           const message = liveField(messages, m) as object | undefined;
           if (!message || liveField(message, 'role') !== 'assistant') continue;
@@ -872,28 +1063,64 @@ export function createReplyReader() {
             liveField(message, 'runId'),
             earlier,
             settings && liveField(settings, 'fastMode'),
+            liveField(message, 'executionLabel'),
+            liveField(message, 'timeSpent'),
           ];
-          const was = kept.get(message);
-          let record = was?.record ?? null;
-          if (!was || was.inputs.some((value, n) => value !== inputs[n])) {
-            const readings = was?.inputs[1] === inputs[1] ? was?.record : null;
+          let reply = kept.get(message);
+          if (!reply || reply.inputs.some((value, n) => value !== inputs[n])) {
+            const was = reply;
+            const readings = was?.inputs[1] === inputs[1] ? was?.read : null;
             const next = readReply(message, chatId, settings, chatSettings, readings, earlier);
+            const cost = readCost(message, settings);
             // A running reply replaces its usage with each request; its record stays the same
             // object while nothing the estimate reads changed.
-            record = record && next && sameRecord(record, next) ? record : next;
-            kept.set(message, { inputs, record });
+            const read = was?.read && next && sameRecord(was.read, next) ? was.read : next;
+            const record = was && read === was.read ? was.record : read;
+            const costed = was?.costed && cost && sameCost(was.costed, cost) ? was.costed : cost;
+            kept.set(message, (reply = { inputs, read, record, costed }));
           }
-          if (record) records.push(record);
+          replies.push(reply);
         }
+        charge(chat, replies);
+        for (const { record } of replies) if (record) records.push(record);
       }
       return records;
     });
 }
 
+/** A Claude reply's saved cost, and what tells how much of it is its own. */
+function readCost(message: object, settings: object | undefined): CostedReply | null {
+  if (!settings || liveField(settings, 'provider') !== 'claude') return null;
+  const timeSpent = liveField(message, 'timeSpent') as object | undefined;
+  const spent = timeSpent && (liveField(timeSpent, 'spent') as object | undefined);
+  return costedReply(
+    {
+      usage: detached(liveField(message, 'usage')) as TokenUsage | undefined,
+      modelName: liveField(message, 'modelName') as string | undefined,
+      createdAt: String(liveField(message, 'createdAt')),
+      durationMs: liveField(message, 'durationMs') as number | undefined,
+    },
+    Boolean(liveField(settings, 'fastMode')),
+    spent ? Number(liveField(spent, 'startup') ?? 0) : null,
+  );
+}
+const sameCost = (a: CostedReply, b: CostedReply) =>
+  a.cost === b.cost &&
+  a.from === b.from &&
+  a.tokens === b.tokens &&
+  a.start === b.start &&
+  a.end === b.end &&
+  a.startup === b.startup;
+
+const sameWaits = (a: Waits, b: Waits) =>
+  a.length === b.length && a.every(([from, to], n) => from === b[n][0] && to === b[n][1]);
 const sameRecord = (a: ReplyRecord, b: ReplyRecord) =>
   a.run === b.run &&
   a.conversationId === b.conversationId &&
   a.connectionId === b.connectionId &&
+  a.accountLabel === b.accountLabel &&
+  a.timed === b.timed &&
+  sameWaits(a.waits, b.waits) &&
   a.provider === b.provider &&
   a.model === b.model &&
   a.start === b.start &&
@@ -915,7 +1142,17 @@ function readReply(
   earlier?: object,
 ): ReplyRecord | null {
   const status = liveField(message, 'status');
-  if (!liveField(message, 'accountUsage') && status !== 'running') return null;
+  const usage = detached(liveField(message, 'usage')) as TokenUsage | undefined;
+  const provider = String((settings && liveField(settings, 'provider')) ?? '');
+  const weight = replyWeight(
+    provider,
+    usage,
+    detached(earlier) as TokenUsage | undefined,
+    Boolean(settings && liveField(settings, 'fastMode')),
+  );
+  // A reply whose account could not be read still cost what it says. One without either, such as
+  // an imported chat's, tells nothing.
+  if (!liveField(message, 'accountUsage') && weight == null && status !== 'running') return null;
   const observed = readings
     ? undefined
     : (detached(liveField(message, 'accountUsage')) as AccountUsage | undefined);
@@ -925,35 +1162,35 @@ function readReply(
   const start = before?.checkedAt ?? (Number.isFinite(createdAt) ? createdAt : null);
   if (start == null) return null;
   const durationMs = liveField(message, 'durationMs');
-  const usage = detached(liveField(message, 'usage')) as TokenUsage | undefined;
-  const provider = String((settings && liveField(settings, 'provider')) ?? '');
   const connectionId =
     ((settings && liveField(settings, 'connectionId')) as string | undefined) ??
     ((chatSettings && liveField(chatSettings, 'connectionId')) as string | undefined) ??
     null;
+  // Claude Code's own messages name no model that ran.
   const model =
-    usage?.model ??
+    (usage?.model === syntheticModel ? undefined : usage?.model) ??
     (liveField(message, 'modelName') as string | undefined) ??
     ((settings && liveField(settings, 'model')) as string | undefined) ??
     '';
+  // Saved as the account and its computer: `Work · Desktop / Windows`.
+  const label = liveField(message, 'executionLabel') as string | undefined;
+  const timeSpent = liveField(message, 'timeSpent') as object | undefined;
   return {
     run: (liveField(message, 'runId') as string | undefined) ?? String(liveField(message, 'id')),
     conversationId,
     connectionId,
+    accountLabel: label?.split(' · ')[0] || null,
     provider,
     model: model.toLowerCase(),
+    waits: replyWaits(timeSpent, start),
+    timed: !!(timeSpent && liveField(timeSpent, 'timeline')),
     start,
     end:
       status === 'running'
         ? null
         : (after?.checkedAt ??
           (typeof durationMs === 'number' ? start + durationMs / 1000 : start)),
-    weight: replyWeight(
-      provider,
-      usage,
-      detached(earlier) as TokenUsage | undefined,
-      Boolean(settings && liveField(settings, 'fastMode')),
-    ),
+    weight,
     before,
     after,
   };

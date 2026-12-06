@@ -511,6 +511,7 @@
     replyTimeTotals,
   } from '$lib/replies';
   import { earlierUsage } from '$lib/spend';
+  import { claudeCosts } from '$lib/claude-costs';
   import UsagePanel from '$lib/components/UsagePanel.svelte';
   import QuotaBars, { quotaBarsWidth } from '$lib/components/QuotaBars.svelte';
   import type { BalanceAgent } from '$lib/components/NewChatSettings.svelte';
@@ -2453,6 +2454,10 @@
   // the reply before it that reported them (src/lib/spend.ts).
   const earlierUsages = $derived(
     active?.settings.provider === 'codex' ? earlierUsage(active.messages) : undefined,
+  );
+  // What each Claude reply cost by itself, where it saved more (src/lib/claude-costs.ts).
+  const replyCosts = $derived(
+    active?.settings.provider === 'claude' ? claudeCosts(active.messages) : undefined,
   );
   // A chat from another day, or continued on one, shows where each of its days begins.
   const dayStarts = $derived(chatDays(active?.messages ?? [], today));
@@ -9574,6 +9579,7 @@
                       ? limitUse.byRun.get(m.runId ?? m.id)
                       : undefined}
                     earlierUsage={earlierUsages?.get(m.id)}
+                    ownCost={replyCosts?.get(m.id)}
                     openTimeReport={m.role === 'assistant' && m.status !== 'running'
                       ? () => active && (timeReportOpen = { chat: active.id, reply: m.id })
                       : undefined}

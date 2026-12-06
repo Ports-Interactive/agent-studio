@@ -157,8 +157,9 @@ fn reset(v: &Value) -> Value {
 }
 fn label(minutes: Option<u64>) -> String {
     match minutes {
-        Some(300) => "5-hour".into(),
         Some(10080) => "Weekly".into(),
+        Some(n) if n > 0 && n % 1440 == 0 => format!("{}-day", n / 1440),
+        Some(n) if n > 0 && n % 60 == 0 => format!("{}-hour", n / 60),
         Some(n) => format!("{n}-minute"),
         None => "Usage window".into(),
     }
@@ -451,7 +452,15 @@ mod tests {
         assert_eq!(result[0].used_percent, Some(26.));
         assert!(result[0].model.is_none());
         assert_eq!(result[1].used_percent, Some(0.));
+        assert_eq!(result[1].label, "5-hour");
         assert!(result[1].model.is_some());
+    }
+    #[test]
+    fn limit_windows_are_named_by_their_length() {
+        // Codex's free plan reports one window of 30 days.
+        for (minutes, name) in [(43200, "30-day"), (180, "3-hour"), (45, "45-minute")] {
+            assert_eq!(label(Some(minutes)), name);
+        }
     }
     #[test]
     fn claude_only_uses_labelled_fable_bucket_and_preserves_unknowns() {

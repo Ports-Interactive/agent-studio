@@ -188,6 +188,9 @@ export const tokenUsageSchema = z.object({
   compactWindow: tokenCount,
   compactAt: tokenCount,
   costUsd: z.number().nonnegative().nullable().optional(),
+  // Claude: the session's running total that the reply's cost was counted from, where it was known
+  // (src-tauri/src/protocol.rs, src/lib/claude-costs.ts).
+  costFrom: z.number().nonnegative().nullable().optional(),
   scope: z.enum(['session', 'reply']).optional(),
   sessionCredits: z
     .number()

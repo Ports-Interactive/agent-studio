@@ -35,6 +35,7 @@ COPY src/lib/queue.ts ./src/lib/
 COPY src/lib/sent-files.ts ./src/lib/
 COPY src/lib/tool-output.ts ./src/lib/
 COPY src/lib/usage-limits.ts ./src/lib/
+COPY src/lib/claude-costs.ts ./src/lib/
 COPY src/lib/time-spent.ts ./src/lib/
 COPY src/lib/question-drafts.ts ./src/lib/
 COPY src/lib/screens.ts ./src/lib/

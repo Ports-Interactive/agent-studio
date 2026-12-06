@@ -74,6 +74,14 @@ describe('chat spend tracking', () => {
       ]),
     );
     expect(older).toMatchObject({ input: 35, output: 7, cost: 0.1, partial: true });
+    // A reply on a CLI that went on from the chat's saved total counts its own part of it.
+    const tokens = { input: 1_100_000, cachedInput: 1_000_000, output: 50_000 };
+    const opus = { ...tokens, model: 'claude-opus-5-5', scope: 'reply' } as const;
+    const night = chat('claude', [
+      { ...reply({ ...opus, costUsd: 2 }), createdAt: '2026-11-02T18:00:00.000Z' },
+      { ...reply({ ...opus, costUsd: 4 }), createdAt: '2026-11-03T09:00:00.000Z' },
+    ]);
+    expect(chatSpend(night)).toMatchObject({ input: 2_200_000, cost: 4, partial: false });
     expect(money(0)).toBe('$0.00');
     expect(money(0.0000001)).toBe('<$0.000001');
     expect(money(null)).toBe('Not reported');

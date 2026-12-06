@@ -168,9 +168,11 @@ pub struct Process {
     pub default_effort: Option<String>,
     pub next_id: u64,
     pub turns: u64,
-    /// Claude's latest running cost total in this process. It continues while the process
-    /// lives; a fresh process starts at zero because parked processes never exit cleanly.
-    pub cost_total: f64,
+    /// Claude's running cost total as this process last reported it, which its next reply counts
+    /// its own cost from. It starts at zero with a new session; a process that resumed one goes on
+    /// from the total the session's last CLI saved, unknown until a result tells
+    /// (`protocol::follow_cost`).
+    pub cost_total: Option<f64>,
     /// Codex: the running totals of the thread this process serves, as its last reply left them:
     /// its tokens (each report's `total`) and its estimated credits, which the next reply counts
     /// its own from (`codex_usage`).
@@ -263,7 +265,7 @@ impl Process {
             default_effort: None,
             next_id: 1,
             turns: 0,
-            cost_total: 0.0,
+            cost_total: None,
             codex_tokens: None,
             codex_credits: None,
             background: None,

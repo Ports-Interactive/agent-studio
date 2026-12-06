@@ -22,8 +22,12 @@ import {
   fullLimit,
   hourLabel,
   hourSpan,
+  hoursAgainstNormal,
   hoursText,
   inPeriod,
+  normalMark,
+  normalText,
+  normalTicks,
   rateNote,
   seriesParts,
   tallyBy,
@@ -32,6 +36,7 @@ import {
   topSeries,
   uncountedReplies,
   weekdayLabel,
+  type CostFact,
   type CostFacts,
 } from './cost-report';
 import type { Fleet } from './fleet';
@@ -245,6 +250,28 @@ describe('cost facts', () => {
     expect(costValue(tallyOf(brief.facts, 0), 'cost', true)).toBeNull();
   });
 
+  it("reads no rate from dollars too few to have used a limit's points", () => {
+    const climb = (day: number, from: number, to: number) => ({
+      start: seconds(day, 9),
+      before: reading(seconds(day, 9), ['seven_day', 'Weekly', from]),
+      after: reading(seconds(day, 10), ['seven_day', 'Weekly', to]),
+    });
+    const { facts } = read(
+      reply({ ...climb(30, 0, 40), weight: 99.5 }),
+      // Most of these points came from elsewhere, such as a terminal.
+      reply({ ...climb(31, 40, 47), weight: 0.5 }),
+      // Another account's dollars go a tenth as far, and are judged by its own rate.
+      reply({ ...climb(31, 0, 8), weight: 2, connectionId: 'c2' }),
+    );
+    const [steady, stray, other] = facts.map((fact) => tallyOf([fact], 1));
+    expect(costValue(steady, 0, true)).toBeCloseTo(40.2);
+    expect(costValue(stray, 0, true)).toBeNull();
+    expect(costValue(other, 0, true)).toBeCloseTo(400);
+    // Its points count all the same.
+    expect(costValue(stray, 0, false)).toBeCloseTo(7);
+    expect(costValue(tallyOf(facts.slice(0, 2), 1), 0, true)).toBeCloseTo(47);
+  });
+
   it('says since when replies record their time, while older costs are shown', () => {
     const facts = read(
       reply({ start: seconds(20, 9), weight: 1, timed: false }),
@@ -405,6 +432,97 @@ describe('cost periods', () => {
   });
 });
 
+describe('hours against normal', () => {
+  const fact = (
+    [day, hour]: [number, number],
+    account: string,
+    usd: number,
+    points: number,
+    model = 'Opus 5.5',
+  ): CostFact => ({
+    at: at(day, hour),
+    account,
+    model,
+    usd,
+    timed: usd,
+    hours: 1,
+    points: [points],
+    paidPoints: [points],
+    paid: [usd],
+    expected: [points],
+  });
+
+  it('keeps who worked at an hour, and with what, out of it', () => {
+    // One account's limit goes a third as far, and one model takes twice as much of the other's.
+    const facts = [
+      fact([30, 9], 'small', 100, 300),
+      fact([30, 15], 'large', 100, 100),
+      fact([30, 21], 'large', 50, 100, 'Fable 5.2'),
+    ];
+    const plain = costHours(facts, 1).hours;
+    expect([9, 15, 21].map((hour) => costValue(plain[hour], 0, true))).toEqual([300, 100, 200]);
+    const { hours } = hoursAgainstNormal(facts, 0)!;
+    for (const hour of [9, 15, 21]) expect(hours[hour]).toBeCloseTo(0);
+  });
+
+  it('says how much more or less than normal an hour took', () => {
+    // Either account takes twice as much for its dollars at 10 as at 20.
+    const facts = [
+      fact([30, 10], 'small', 100, 600),
+      fact([30, 20], 'small', 100, 300),
+      fact([31, 10], 'large', 100, 200),
+      fact([31, 20], 'large', 100, 100),
+    ];
+    const { hours, cells, weekdays } = hoursAgainstNormal(facts, 0)!;
+    // 800 points and 400 where 600 are normal, with 100 normal ones beside each.
+    expect(hours[10]).toBeCloseTo(100 * (900 / 700 - 1));
+    expect(hours[20]).toBeCloseTo(100 * (500 / 700 - 1));
+    expect(hours[11]).toBeNull();
+    // Of the first account's 600 and 300, 450 are normal, and of the other's 150.
+    expect(cells[0][10]).toBeCloseTo(100 * (700 / 550 - 1));
+    expect(cells[1][20]).toBeCloseTo(100 * (200 / 250 - 1));
+    expect(cells[1][11]).toBeNull();
+    // Both days hold both hours.
+    expect(weekdays.map((day) => day && Math.round(day))).toEqual([0, 0, ...Array(5).fill(null)]);
+  });
+
+  it('keeps an hour with little behind it near normal, and says nothing of one with less', () => {
+    const { hours } = hoursAgainstNormal(
+      [
+        fact([30, 10], 'a', 1000, 1000),
+        fact([30, 10], 'b', 1000, 1000),
+        // Four times what is normal, of 3 points and of 1.
+        fact([30, 20], 'a', 3, 12),
+        fact([30, 22], 'a', 1, 4),
+      ],
+      0,
+    )!;
+    expect(hours[10]).toBeCloseTo(-0.6, 1);
+    expect(hours[20]).toBeCloseTo(8.7, 1);
+    expect(hours[22]).toBeNull();
+  });
+
+  it("leaves one account and one model to their limit's points", () => {
+    const one = [fact([30, 9], 'a', 10, 10), fact([30, 10], 'a', 10, 30)];
+    expect(hoursAgainstNormal([], 0)).toBeNull();
+    expect(hoursAgainstNormal(one, 0)).toBeNull();
+    // Points without a known cost compare with nothing.
+    const unknown = { ...fact([30, 9], 'b', 0, 0), points: [50] };
+    expect(hoursAgainstNormal([...one, unknown], 0)).toBeNull();
+    const other = fact([30, 9], 'a', 10, 20, 'Fable 5.2');
+    expect(hoursAgainstNormal([...one, other], 0)).not.toBeNull();
+  });
+
+  it('says it in words, and in signs where there is little room', () => {
+    const some = [15.4, -3.6, 0.4, -0.4, null];
+    expect(some.map(normalText)).toEqual(['15% more', '4% less', 'Normal', 'Normal', '—']);
+    expect(some.map(normalMark)).toEqual(['+15%', '−4%', '0%', '0%', '']);
+    expect(normalTicks([])).toEqual([-20, -10, 0, 10, 20]);
+    expect(normalTicks([3, null, -12])).toEqual([-20, -10, 0, 10, 20]);
+    expect(normalTicks([12, -36])).toEqual([-40, -20, 0, 20, 40]);
+  });
+});
+
 describe('cost rows', () => {
   const start = seconds(30, 9);
   const climb = (from: number, to: number) => ({
@@ -467,7 +585,7 @@ describe('cost rows', () => {
     expect(rows.map((row) => rateNote(row.tally, 0))).toEqual([
       '4% for $20.00',
       '6% for $60.00',
-      undefined,
+      '1% for $0.40',
     ]);
     expect(rateNote(tallies.get('claude:main')!, 'cost')).toBe('$60.00 in 1 h');
   });

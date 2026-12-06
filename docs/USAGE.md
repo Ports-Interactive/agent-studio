@@ -97,7 +97,7 @@ The chart button in the sidebar's footer, beside Connections, and `/costs` open 
 | **Total** or a rate | Amounts as they are, or **Per hour worked** for dollars and **Per $100** for a limit, with the hours, or what the full limit would cost, beside each row |
 | By hour, day, week or month | One column for each, divided by **Accounts** or **Models**: up to seven, else the six with the most and the rest as Other |
 | By account, By model | Each with its amount, its share and its change. A click shows only that account or model everywhere else on the page, and another click shows them all again. Connected accounts that spent nothing are listed too. Longer lists begin with eight rows |
-| By hour of the day | The period's amounts by hour, then by weekday and hour as a heat map; not for Today |
+| By hour of the day | The period's amounts by hour, then by weekday and hour as a heat map; not for Today. A limit **Per $100** is compared with normal there ([below](#hours-compared-with-normal)) |
 
 All of it is estimated:
 
@@ -105,12 +105,21 @@ All of it is estimated:
 - Limits are the limit estimate's points ([How much of a limit a chat used](#how-much-of-a-limit-a-chat-used)), so several windows, and several accounts, add up past 100%.
 - A reply's cost falls on the hours it worked, not the hour it ended: on 2026-12-06 the replies longer than an hour held 73% of the cost. Hours are those of the reader's clock.
 - Sub-agents count with the reply that started them, under its model.
-- Hours worked add up across replies running side by side, and are known only for replies that recorded their time (since 2026-11-24); the chart says since when. A rate needs two points of the limit or six minutes of work behind it.
+- Hours worked add up across replies running side by side, and are known only for replies that recorded their time (since 2026-11-24); the chart says since when.
+- A rate needs six minutes of work behind it, or two points of the limit and dollars that normally take as many at their account and model's own rate. What was used outside Agent Studio also moves a limit, so an hour with hardly any cost of its own could show 7 points for $0.50, 54 times that account and model's rate, and flatten every other column. Until the second condition was added (2026-12-06), a chart's highest rate over 12 weeks was up to 61 times its middle one; since then, at most 5 times.
 - Replies without a cost, those still running among them, are counted below the report.
 
 An account has its own colour and a model its line's (`--chart-*` in `theme.css`), versions of one line as shades of it, whatever the period or choice shows. Two accounts of one colour are told apart by shade too. Columns and cells give their values under the pointer, under a finger and with the arrow keys, and to assistive technology.
 
 Everything is derived in the window while the report shows (`src/lib/cost-report.ts`, `CostReport.svelte`), from the records the limit estimate keeps: 25 to 95 ms for the 3,980 replies saved on 2026-12-06. Nothing of it is saved, synced or exported, and what the reader chose stays in the window's memory.
+
+### Hours compared with normal
+
+Requested 2026-12-06. How much of a limit $100 took at an hour mostly tells who worked then, since the user's accounts differ threefold and their models twofold. Over the 12 weeks before that day, 9 PM looked like the dearest hour of the 5-hour limit that way, at 57% per $100 against 39% on average, only because of the accounts and models that worked then.
+
+So while a limit shows **Per $100**, **By hour of the day** compares each hour with normal: what the same accounts and models took for the same dollars over the whole period (`hoursAgainstNormal` in `src/lib/cost-report.ts`). 9 PM then reads 2% less than normal, and 11 AM, the dearest, 16% more. Columns stand above normal or hang below it, and the heat map goes from blue for less through gray for normal to orange for more, each on a scale of at least 20% either way, so that small differences look small. Picking an hour also tells the points and the dollars behind it. Where one account and one model did all of it, as when the reader chose one of each, their plain percentages already compare and show instead.
+
+Every hour is read with 100 points of normal use beside its own, so one with little behind it stays near normal: 50 points where 25 were normal read as 20% more, not as twice as much. That understates an hour that really differs, the more so the less it was used. It is what the user's own replies support: hours read from half of the days told the other half best with 80 to 160 points on the 5-hour limit over 12 weeks. On the weekly limits no hour was more than about 5% from normal in any period.
 
 ## Where a reply's time went
 

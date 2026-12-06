@@ -51,6 +51,8 @@ export type Tally = {
   /** Of which points whose cost is known, and the dollars that used them. */
   paidPoints: number[];
   paid: number[];
+  /** The points those dollars take at their account and model's own rate over all its replies. */
+  expected: number[];
 };
 
 /** What the replies of one account and one model did in one hour of the reader's clock. */
@@ -128,6 +130,7 @@ const emptyTally = (limits: number): Tally => ({
   points: new Array<number>(limits).fill(0),
   paidPoints: new Array<number>(limits).fill(0),
   paid: new Array<number>(limits).fill(0),
+  expected: new Array<number>(limits).fill(0),
 });
 
 function addTally(into: Tally, from: Tally, share = 1) {
@@ -138,6 +141,7 @@ function addTally(into: Tally, from: Tally, share = 1) {
     into.points[n] += from.points[n] * share;
     into.paidPoints[n] += from.paidPoints[n] * share;
     into.paid[n] += from.paid[n] * share;
+    into.expected[n] += from.expected[n] * share;
   }
 }
 
@@ -244,6 +248,12 @@ export function costFacts(source: CostSource, now = Date.now()): CostFacts {
       fact.paidPoints[limit] += part.percent * share;
       fact.paid[limit] += usd * share;
     }
+  }
+  for (const { hours } of groups.values()) {
+    const own = [...hours.values()];
+    const { paidPoints, paid } = tallyOf(own, limits.length);
+    for (const fact of own)
+      fact.expected = fact.paid.map((usd, n) => (usd > 0 ? (usd * paidPoints[n]) / paid[n] : 0));
   }
   return {
     facts: [...groups.values()]
@@ -378,7 +388,12 @@ export function tallyBy(
 /** What the report shows: dollars, or the limit at this place of `CostFacts.limits`. */
 export type CostMeasure = 'cost' | number;
 
-/** A rate needs this much behind it: two points of a limit, or six minutes of work. */
+/**
+ * A rate needs this much behind it: six minutes of work, or two points of a limit and dollars that
+ * normally take as many. Without the dollars, an hour whose limit was mostly used outside Agent
+ * Studio stood out instead of being left out: 7 points for $0.50, 54 times that account and model's
+ * rate, flattened every other column of the user's report.
+ */
 const RATE_POINTS = 2;
 const RATE_HOURS = 0.1;
 
@@ -390,18 +405,15 @@ export function costValue(tally: Tally, measure: CostMeasure, rate: boolean): nu
   if (measure === 'cost')
     return !rate ? tally.usd : tally.hours >= RATE_HOURS ? tally.timed / tally.hours : null;
   if (!rate) return tally.points[measure];
-  return tally.paidPoints[measure] >= RATE_POINTS && tally.paid[measure] > 0
-    ? (100 * tally.paidPoints[measure]) / tally.paid[measure]
-    : null;
+  const behind = Math.min(tally.paidPoints[measure], tally.expected[measure]);
+  return behind >= RATE_POINTS ? (100 * tally.paidPoints[measure]) / tally.paid[measure] : null;
 }
 
 /** What a rate was read from: `12% for $240`, `$120 in 4.2 h`. */
-export function rateNote(tally: Tally, measure: CostMeasure): string | undefined {
-  if (costValue(tally, measure, true) == null) return undefined;
-  return measure === 'cost'
+export const rateNote = (tally: Tally, measure: CostMeasure) =>
+  measure === 'cost'
     ? `${costText(tally.timed, 'cost')} in ${hoursText(tally.hours)}`
     : `${costText(tally.paidPoints[measure], measure)} for ${costText(tally.paid[measure], 'cost')}`;
-}
 
 /** What a whole limit took in dollars, when enough of it was used to tell. */
 export function fullLimit(tally: Tally, measure: CostMeasure): number | null {
@@ -458,21 +470,77 @@ export function costBuckets(
   return { unit, buckets };
 }
 
-/** Amounts by day of the week, Monday first, and hour of the day. */
-export function costHours(facts: readonly CostFact[], limits: number) {
-  const cells = Array.from({ length: 7 }, () =>
-    Array.from({ length: 24 }, () => emptyTally(limits)),
-  );
-  const hours = Array.from({ length: 24 }, () => emptyTally(limits));
-  const weekdays = Array.from({ length: 7 }, () => emptyTally(limits));
+/** The hours of the week by day, Monday first, the hours of the day, and the days. */
+export type CostHours<T> = { cells: T[][]; hours: T[]; weekdays: T[] };
+
+function byHour<T>(
+  facts: readonly CostFact[],
+  empty: () => T,
+  add: (into: T, fact: CostFact) => void,
+): CostHours<T> {
+  const cells = Array.from({ length: 7 }, () => Array.from({ length: 24 }, empty));
+  const hours = Array.from({ length: 24 }, empty);
+  const weekdays = Array.from({ length: 7 }, empty);
   for (const fact of facts) {
     const at = new Date(fact.at);
     const weekday = (at.getDay() + 6) % 7;
-    addTally(cells[weekday][at.getHours()], fact);
-    addTally(hours[at.getHours()], fact);
-    addTally(weekdays[weekday], fact);
+    add(cells[weekday][at.getHours()], fact);
+    add(hours[at.getHours()], fact);
+    add(weekdays[weekday], fact);
   }
   return { cells, hours, weekdays };
+}
+
+/** Amounts by day of the week and hour of the day. */
+export const costHours = (facts: readonly CostFact[], limits: number): CostHours<Tally> =>
+  byHour(facts, () => emptyTally(limits), addTally);
+
+/**
+ * Points of normal use that every hour is read with beside its own, so that one with little behind
+ * it stays near normal. Hours read from half of the user's days told the other half best with about
+ * as many (80 to 160, 2026-12-06) on the 5-hour limit over 12 weeks, where hours do differ, and an
+ * amount worked out from the replies shown instead could be off by 50 points of percent.
+ */
+const NORMAL_POINTS = 100;
+
+/**
+ * How much more or less of a limit each hour took than normal, in percent (requested 2026-12-06).
+ * Normal is what the same account and model took for their dollars over all of these facts. An
+ * hour's plain points for $100 mostly tell who worked then and with what, since the user's accounts
+ * differ threefold and their models twofold; beside normal, only the hour is left. None when one
+ * account and one model did it all, whose points for $100 already compare.
+ */
+export function hoursAgainstNormal(
+  facts: readonly CostFact[],
+  limit: number,
+): CostHours<number | null> | null {
+  const used = new Map<string, { points: number; usd: number }>();
+  const pairOf = (fact: CostFact) => `${fact.account}\n${fact.model}`;
+  for (const fact of facts) {
+    if (!(fact.paid[limit] > 0)) continue;
+    const pair = used.get(pairOf(fact)) ?? { points: 0, usd: 0 };
+    pair.points += fact.paidPoints[limit];
+    pair.usd += fact.paid[limit];
+    used.set(pairOf(fact), pair);
+  }
+  if (used.size < 2) return null;
+  const { cells, hours, weekdays } = byHour(
+    facts,
+    () => ({ took: 0, normal: 0 }),
+    (hour, fact) => {
+      if (!(fact.paid[limit] > 0)) return;
+      const { points, usd } = used.get(pairOf(fact))!;
+      hour.took += fact.paidPoints[limit];
+      hour.normal += (fact.paid[limit] * points) / usd;
+    },
+  );
+  const against = ({ took, normal }: { took: number; normal: number }) =>
+    normal < RATE_POINTS ? null : 100 * ((took + NORMAL_POINTS) / (normal + NORMAL_POINTS) - 1);
+  return {
+    cells: cells.map((day) => day.map(against)),
+    hours: hours.map(against),
+    weekdays: weekdays.map(against),
+  };
 }
 
 /** An account or a model in a list of them. */
@@ -659,15 +727,27 @@ export function costMark(value: number | null, measure: CostMeasure): string {
   return measure === 'cost' ? compactUsd.format(value) : `${compact.format(value)}%`;
 }
 
+const signed = (percent: number) => {
+  const whole = Math.round(percent);
+  return whole > 0 ? `+${whole}%` : whole < 0 ? `−${-whole}%` : '0%';
+};
+
 /**
  * How far an amount moved from the period before, as `+18%`: nothing when there is none to compare
  * with, or so little that the share says only that.
  */
-export function costChange(now: number | null, before: number | null): string {
-  if (now == null || !before || before < now / 10) return '';
-  const change = Math.round((now / before - 1) * 100);
-  return change > 0 ? `+${change}%` : change < 0 ? `−${-change}%` : '0%';
+export const costChange = (now: number | null, before: number | null) =>
+  now == null || !before || before < now / 10 ? '' : signed((now / before - 1) * 100);
+
+/** How far an hour is from normal: `15% more`, `4% less`, `Normal`. */
+export function normalText(percent: number | null): string {
+  if (percent == null) return '—';
+  const whole = Math.round(percent);
+  return whole > 0 ? `${whole}% more` : whole < 0 ? `${-whole}% less` : 'Normal';
 }
+
+/** The same where there is little room, as on an axis: `+15%`, `−4%`. */
+export const normalMark = (percent: number | null) => (percent == null ? '' : signed(percent));
 
 /** Round values up an axis, from 0 to the first that covers `max`. */
 export function axisTicks(max: number, count = 4): number[] {
@@ -679,6 +759,16 @@ export function axisTicks(max: number, count = 4): number[] {
   while (ticks[ticks.length - 1] < max * 0.999)
     ticks.push(Number((ticks.length * step).toPrecision(12)));
   return ticks;
+}
+
+/**
+ * Round values both ways from normal, to the first that covers the furthest of these: at least 20%,
+ * so that small differences look small.
+ */
+export function normalTicks(values: readonly (number | null)[]): number[] {
+  const furthest = Math.max(20, ...values.map((value) => Math.abs(value ?? 0)));
+  const up = axisTicks(furthest, 2).slice(1);
+  return [...up.map((tick) => -tick).reverse(), 0, ...up];
 }
 
 /** `4.2 h`, `<0.1 h`. */

@@ -143,6 +143,10 @@
   --chart-gpt: #138184;
   --chart-rest: #55555e;
   --chart-one: #3987e5;
+  /* Less and more than normal, and normal itself between them */
+  --chart-less: #3987e5;
+  --chart-more: #d95926;
+  --chart-even: #3a3a41;
 
   /* Code */
   --code-bg: #0c0c0e;
@@ -373,6 +377,9 @@
   --chart-gpt: #068486;
   --chart-rest: #bebec7;
   --chart-one: #2a78d6;
+  --chart-less: #2a78d6;
+  --chart-more: #d4581f;
+  --chart-even: #d8d8de;
 
   --code-bg: #f6f6f8;
   --code-inline-bg: rgb(0 0 0 / 0.05);

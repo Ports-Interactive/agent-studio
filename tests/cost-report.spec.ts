@@ -13,8 +13,22 @@ const at = (day: number, hour: number, minute = 0) => Date.UTC(2026, 10, day, ho
 const now = at(36, 15, 10);
 
 type Account = { provider: 'claude' | 'codex'; connectionId: string };
+/**
+ * Adds a chat of one reply: the dollars or credits it took, its account's weekly limit before and
+ * after it, and the minutes it worked, recorded unless an earlier release ran it.
+ */
+type Reply = (
+  account: Account,
+  model: string,
+  start: number,
+  minutes: number,
+  amount: number | null,
+  options?: { week?: [number, number]; timed?: boolean },
+) => void;
 
-function spentWorkspace(): Workspace {
+function workspaceOf(
+  fill: (reply: Reply, accounts: { work: Account; home: Account; codex: Account }) => void,
+): Workspace {
   const workspace = initialWorkspace();
   const { fleet } = workspace;
   // The desktop mock's own computer.
@@ -39,17 +53,13 @@ function spentWorkspace(): Workspace {
   const codex = connect('codex', 'Work');
   connect('claude', 'Spare');
 
-  /**
-   * A chat of one reply: the dollars or credits it took, its account's weekly limit before and
-   * after it, and the minutes it worked, recorded unless an earlier release ran it.
-   */
-  const reply = (
-    { provider, connectionId }: Account,
-    model: string,
-    start: number,
-    minutes: number,
-    amount: number | null,
-    { week, timed = true }: { week?: [number, number]; timed?: boolean } = {},
+  const reply: Reply = (
+    { provider, connectionId },
+    model,
+    start,
+    minutes,
+    amount,
+    { week, timed = true } = {},
   ) => {
     const runId = crypto.randomUUID();
     const durationMs = minutes * 60_000;
@@ -125,27 +135,45 @@ function spentWorkspace(): Workspace {
       messages: [asked, message],
     });
   };
-  // Three weeks ago, before replies recorded the time they worked.
-  reply(work, 'claude-opus-5-5', at(10, 10), 60, 40, { timed: false });
-  // The 7 days before these: $100.
-  reply(work, 'claude-opus-5-5', at(23, 10), 60, 80);
-  reply(home, 'claude-fable-5-2', at(24, 14), 30, 20);
-  // The last 7 days, Monday to today: $200 and 33 points of the weekly limits.
-  reply(work, 'claude-opus-5-5', at(30, 9), 120, 60, { week: [10, 16] });
-  reply(home, 'claude-fable-5-2', at(32, 14), 60, 100, { week: [20, 40] });
-  reply(codex, 'gpt-6.2-astra', at(34, 22), 30, 250, { week: [5, 9] });
-  reply(home, 'claude-fable-5-2', at(35, 9), 5, null, { week: [40, 40] });
-  reply(work, 'claude-opus-5-5', at(36, 10), 60, 30, { week: [16, 19] });
+  fill(reply, { work, home, codex });
   return workspace;
 }
 
-async function openDesktop(page: Page) {
+const spentWorkspace = () =>
+  workspaceOf((reply, { work, home, codex }) => {
+    // Three weeks ago, before replies recorded the time they worked.
+    reply(work, 'claude-opus-5-5', at(10, 10), 60, 40, { timed: false });
+    // The 7 days before these: $100.
+    reply(work, 'claude-opus-5-5', at(23, 10), 60, 80);
+    reply(home, 'claude-fable-5-2', at(24, 14), 30, 20);
+    // The last 7 days, Monday to today: $200 and 33 points of the weekly limits.
+    reply(work, 'claude-opus-5-5', at(30, 9), 120, 60, { week: [10, 16] });
+    reply(home, 'claude-fable-5-2', at(32, 14), 60, 100, { week: [20, 40] });
+    reply(codex, 'gpt-6.2-astra', at(34, 22), 30, 250, { week: [5, 9] });
+    reply(home, 'claude-fable-5-2', at(35, 9), 5, null, { week: [40, 40] });
+    reply(work, 'claude-opus-5-5', at(36, 10), 60, 30, { week: [16, 19] });
+  });
+
+/**
+ * A week in which Home, whose limit every dollar takes four times as much of, took twice as much at
+ * 10 AM as at 8 PM, and Work, always the same, worked only at 10 AM.
+ */
+const peakWorkspace = () =>
+  workspaceOf((reply, { work, home }) => {
+    reply(home, 'claude-fable-5-2', at(31, 10), 60, 50, { week: [0, 30] });
+    reply(home, 'claude-fable-5-2', at(31, 20), 60, 50, { week: [30, 45] });
+    reply(work, 'claude-opus-5-5', at(32, 10), 60, 300, { week: [0, 30] });
+    reply(work, 'claude-opus-5-5', at(33, 10), 60, 300, { week: [30, 60] });
+    reply(home, 'claude-fable-5-2', at(33, 20), 60, 50, { week: [45, 60] });
+  });
+
+async function openDesktop(page: Page, workspace = spentWorkspace()) {
   await mockDesktop(page);
   await page.clock.setFixedTime(now);
   await page.addInitScript((saved) => {
     if (window.top === window && !localStorage.getItem('test-workspace'))
       localStorage.setItem('test-workspace', saved);
-  }, JSON.stringify(spentWorkspace()));
+  }, JSON.stringify(workspace));
   await page.goto('/');
 }
 
@@ -165,6 +193,7 @@ const rows = (page: Page, list: string) =>
     .locator('button.row')
     .evaluateAll((found) => found.map((item) => item.getAttribute('aria-label')));
 const tip = (page: Page) => page.locator('.tip');
+const cell = (page: Page, name: string) => page.getByRole('gridcell', { name, exact: true });
 
 test('the cost report says what each account and model spent, and when @webkit', async ({
   page,
@@ -227,10 +256,9 @@ test('the cost report says what each account and model spent, and when @webkit',
     '10:00 AM – 11:00 AM: $60.00, Opus 5.5 $60.00',
   );
   await page.keyboard.press('Escape');
-  const cell = (name: string) => page.getByRole('gridcell', { name, exact: true });
-  await expect(cell('Monday, 9:00 AM – 10:00 AM: $30.00')).toBeVisible();
-  await expect(cell('Monday, 11:00 AM – 12:00 PM: $0')).toBeVisible();
-  await cell('Wednesday, 2:00 PM – 3:00 PM: $100').hover();
+  await expect(cell(page, 'Monday, 9:00 AM – 10:00 AM: $30.00')).toBeVisible();
+  await expect(cell(page, 'Monday, 11:00 AM – 12:00 PM: $0')).toBeVisible();
+  await cell(page, 'Wednesday, 2:00 PM – 3:00 PM: $100').hover();
   await expect(tip(page)).toContainText('Wednesday, 2:00 PM – 3:00 PM');
   await expect(tip(page).getByRole('listitem', { includeHidden: true })).toHaveText([
     /Fable 5\.2\s*\$100/,
@@ -268,6 +296,11 @@ test('the cost report says what each account and model spent, and when @webkit',
       'Work (Claude): 10%, full limit $1,000',
     ]);
   await expect(tile(page, 'Weekly limit')).toHaveText(/17%\s*per \$100/);
+  // Each took the same at every hour it worked, so no hour is more than normal, far as the accounts
+  // are apart.
+  await expect(cell(page, 'Monday, 9:00 AM – 10:00 AM: Normal')).toBeVisible();
+  await expect(cell(page, 'Wednesday, 2:00 PM – 3:00 PM: Normal')).toBeVisible();
+  await expect(cell(page, 'Friday, 10:00 PM – 11:00 PM: Normal')).toBeVisible();
   // Dollars an hour worked, known only since replies record their time.
   await tile(page, 'Estimated cost').click();
   await expect(tile(page, 'Estimated cost')).toHaveText(/\$44\.44\s*per hour/);
@@ -304,6 +337,75 @@ test('the cost report says what each account and model spent, and when @webkit',
   expect(errors).toEqual([]);
 });
 
+test('a limit per $100 compares each hour with what its accounts and models normally take @webkit', async ({
+  page,
+  browserName,
+}) => {
+  await openDesktop(page, peakWorkspace());
+  await reportButton(page).click();
+  await tile(page, 'Weekly limit').click();
+  await choice(page, 'Amounts', 'Per $100').click();
+  const hours = card(page, 'By hour of the day');
+  const compared = hours.getByText('Compared with what each account and model normally takes');
+  await expect(compared).toBeVisible();
+
+  // Plain, 8 PM would take twice as much as 10 AM, since only Home worked then: 30 points for $100,
+  // and 90 for $650. Those dollars normally take 40 and 80.
+  const columns = page.getByRole('slider', {
+    name: 'Weekly limit per $100, compared with normal, by hour of the day',
+    exact: true,
+  });
+  await columns.focus();
+  await page.keyboard.press('Home');
+  for (let hour = 0; hour < 10; hour++) await page.keyboard.press('ArrowRight');
+  await expect(columns).toHaveAttribute(
+    'aria-valuetext',
+    '10:00 AM – 11:00 AM: 6% more, 90% for $650',
+  );
+  await expect(tip(page)).toContainText('6% more');
+  for (let hour = 10; hour < 20; hour++) await page.keyboard.press('ArrowRight');
+  await expect(columns).toHaveAttribute(
+    'aria-valuetext',
+    '8:00 PM – 9:00 PM: 7% less, 30% for $100',
+  );
+  await page.keyboard.press('Escape');
+  // One column stands on the line of normal, and the other hangs from it.
+  const [more, less] = await hours.locator('.stack').evaluateAll((stacks) =>
+    stacks.map((stack) => {
+      const { top, bottom } = stack.getBoundingClientRect();
+      return { top, bottom };
+    }),
+  );
+  expect(Math.abs(more.bottom - less.top)).toBeLessThan(1);
+
+  await expect(cell(page, 'Tuesday, 10:00 AM – 11:00 AM: 8% more')).toBeVisible();
+  await expect(cell(page, 'Tuesday, 8:00 PM – 9:00 PM: 4% less')).toBeVisible();
+  await expect(page.getByRole('rowheader', { name: 'Tuesday 4% more' })).toBeVisible();
+  // An hour like any other looks different from one without use.
+  const shade = (name: string) =>
+    cell(page, name).evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(await shade('Wednesday, 10:00 AM – 11:00 AM: Normal')).not.toBe(
+    await shade('Wednesday, 11:00 AM – 12:00 PM: not known'),
+  );
+  await hours.screenshot({ path: `artifacts/cost-report/hours-${browserName}.png` });
+
+  // One account with one model compares by itself.
+  await row(page, 'By account', 'Home').click();
+  await expect(compared).toHaveCount(0);
+  await expect(cell(page, 'Tuesday, 10:00 AM – 11:00 AM: 60%')).toBeVisible();
+  await expect(cell(page, 'Tuesday, 8:00 PM – 9:00 PM: 30%')).toBeVisible();
+  await row(page, 'By account', 'Home').click();
+  await expect(compared).toBeVisible();
+  // Points as they are, and dollars, compare with nothing.
+  await choice(page, 'Amounts', 'Total').click();
+  await expect(compared).toHaveCount(0);
+  await expect(cell(page, 'Tuesday, 8:00 PM – 9:00 PM: 15%')).toBeVisible();
+  await tile(page, 'Estimated cost').click();
+  await choice(page, 'Amounts', 'Per hour worked').click();
+  await expect(cell(page, 'Tuesday, 8:00 PM – 9:00 PM: $50.00')).toBeVisible();
+  await expect(compared).toHaveCount(0);
+});
+
 test('the cost report fits a phone, and its button the narrowest sidebar @webkit', async ({
   page,
   browserName,
@@ -332,13 +434,27 @@ test('the cost report fits a phone, and its button the narrowest sidebar @webkit
   await reportButton(page).click();
   await expect(tile(page, 'Estimated cost')).toContainText('$200');
   await expect(page.locator('.sidebar')).not.toBeInViewport();
-  const overflow = await page.locator('.page-scroll').evaluate((element) => ({
-    page: document.documentElement.scrollWidth - innerWidth,
-    report: element.scrollWidth - element.clientWidth,
-  }));
-  expect(overflow.page).toBeLessThanOrEqual(0);
-  expect(overflow.report).toBeLessThanOrEqual(0);
+  const overflow = () =>
+    page
+      .locator('.page-scroll')
+      .evaluate((element) =>
+        Math.max(
+          document.documentElement.scrollWidth - innerWidth,
+          element.scrollWidth - element.clientWidth,
+        ),
+      );
+  expect(await overflow()).toBeLessThanOrEqual(0);
   await page.screenshot({ path: `artifacts/cost-report/phone-${browserName}.png` });
+
+  // So do hours compared with normal, whose line starts its name where the days below start theirs.
+  await tile(page, 'Weekly limit').click();
+  await choice(page, 'Amounts', 'Per $100').click();
+  const hours = card(page, 'By hour of the day');
+  const left = (text: string) =>
+    hours.getByText(text, { exact: true }).evaluate((name) => name.getBoundingClientRect().left);
+  expect(Math.abs((await left('Normal')) - (await left('Mon')))).toBeLessThan(2);
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await hours.screenshot({ path: `artifacts/cost-report/phone-hours-${browserName}.png` });
 });
 
 test('the Viewer shows the same costs from the chats its relay holds', async ({ page }) => {

@@ -52,6 +52,7 @@ named colors, so every surface follows the selected theme.
 | Accounts     | `--account-red`, `-orange`, `-yellow`, `-green`, `-teal`, `-blue`, `-violet`, `-pink`, `-brown`, `-gray`                         | The color that marks each account                           |
 | Time report  | `--time-model`, `--time-work`, `--time-hold`, `--time-overhead`, `--time-unknown`                                                | Who spent a reply’s time, in its report                     |
 | Cost report  | `--chart-opus`, `-fable`, `-sonnet`, `-haiku`, `-mythos`, `-astra`, `-sol`, `-luna`, `-terra`, `-gpt`, `-rest`, `-one`           | Each model line in a chart, Other, and one series alone     |
+| Comparison   | `--chart-less`, `--chart-even`, `--chart-more`                                                                                   | Less than normal, normal and more, in the Cost report       |
 | Code         | `--code-*`, `--syntax-*`, `--diff-*`                                                                                             | Code blocks, highlighting and diffs                         |
 | Type         | `--font-sans` (Geist), `--font-mono` (Geist Mono), `--text-2xs…3xl`, `--leading-*`, `--tracking-*`                               | All text                                                    |
 | Shape        | `--radius-*`, `--control-*`, `--shadow-sm…xl`, `--backdrop`                                                                      | Corners, control heights, elevation                         |
@@ -108,8 +109,11 @@ line's, `--chart-<line>`: a value per theme near the line's print, chosen so tha
 side stay apart, also for color-blind readers. A color stays with its account or line whatever the
 period or the filters show, in a paler shade for a second account of that color or another version
 of the line. `--chart-rest` is everything folded into Other, and `--chart-one` a series alone,
-whose hue also shades the heat map. Names and amounts stay in the text tokens, beside a mark of the
-color.
+whose hue also shades the heat map. Where amounts go both ways from normal, as the hours of a limit
+per $100 do, columns stand above their baseline in `--chart-more`, an orange, and hang below it in
+`--chart-less`, a blue, and the heat map fades both into `--chart-even`, a gray that an hour without
+use never has. Neither hue is a status: more of a limit is not an error. Names and amounts stay in
+the text tokens, beside a mark of the color.
 
 ## Themes
 

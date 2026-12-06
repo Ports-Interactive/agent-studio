@@ -13,10 +13,11 @@
 </script>
 
 <script lang="ts">
-  import { REST, axisTicks, type CostSeries } from '$lib/cost-report';
+  import { REST, axisTicks, normalTicks, type CostSeries } from '$lib/cost-report';
   import CostTip, { type CostLine } from './CostTip.svelte';
-  // Columns from one baseline, stacked by series when there are several. The pointer, a finger or
-  // the arrow keys pick a column, and a tip beside it says what it holds.
+  // Columns from one baseline, stacked by series when there are several, or above and below it
+  // where amounts go both ways. The pointer, a finger or the arrow keys pick a column, and a tip
+  // beside it says what it holds.
   let {
     label,
     columns,
@@ -27,6 +28,7 @@
     height = 190,
     labelled = true,
     anchor = 'end',
+    middle,
     width = $bindable(0),
   }: {
     label: string;
@@ -42,14 +44,20 @@
     labelled?: boolean;
     /** Which end keeps its name when there is no room for all. */
     anchor?: 'start' | 'end';
+    /** What the baseline is called where one series' amounts go both ways from it. */
+    middle?: string;
     /** How wide the columns are together. */
     width?: number;
   } = $props();
 
   const highest = $derived(Math.max(0, ...columns.map((column) => column.total ?? 0)));
-  const ticks = $derived(axisTicks(highest));
+  const ticks = $derived(
+    middle ? normalTicks(columns.map((column) => column.total)) : axisTicks(highest),
+  );
   const top = $derived(ticks[ticks.length - 1] || 1);
-  const pixels = (value: number) => (value / top) * height;
+  // The baseline's height, and an amount's from there.
+  const base = $derived(middle ? height / 2 : 0);
+  const pixels = (value: number) => (value / top) * (height - base);
   const slot = $derived(width / Math.max(1, columns.length));
   // As many names under the columns as fit, counted from the end the chart is read from.
   const every = $derived(
@@ -144,15 +152,25 @@
 >
   <div class="frame">
     {#each ticks as tick (tick)}
-      <span class="line" class:base={tick === 0} style:bottom={`${pixels(tick)}px`}
-        ><span class="tick">{short(tick)}</span></span
+      <span class="line" class:base={tick === 0} style:bottom={`${base + pixels(tick)}px`}
+        ><span class="tick">{tick === 0 && middle ? middle : short(tick)}</span></span
       >
     {/each}
     <div class="plot" bind:this={plot} bind:clientWidth={width}>
       {#each columns as column, index (index)}
         {@const tall = pixels(column.total ?? 0)}
         <span class="slot" class:active={index === active}>
-          {#if column.total}
+          {#if middle && column.total}
+            {@const below = column.total < 0}
+            {@const long = Math.max(Math.abs(tall), 1.5)}
+            <span
+              class="stack"
+              class:below
+              style:height={`${long}px`}
+              style:margin-bottom={`${below ? base - long : base}px`}
+              style:background-color={below ? 'var(--chart-less)' : 'var(--chart-more)'}
+            ></span>
+          {:else if column.total}
             <span class="stack" style:height={`${Math.max(tall, 1.5)}px`}>
               {#each series as item, n (item.key)}
                 {@const part = series.length > 1 ? pixels(column.parts?.[n] ?? 0) : tall}
@@ -195,8 +213,6 @@
 
 <style>
   .chart {
-    /* Room for the axis' amounts, which the heat map below gives its days. */
-    --gutter: var(--chart-gutter, 46px);
     position: relative;
     border-radius: var(--radius-sm);
     touch-action: pan-y;
@@ -206,7 +222,7 @@
     position: relative;
     /* With room for the amount above the highest column. */
     height: calc(var(--plot-height) + 20px);
-    margin-inline: var(--gutter) var(--chart-end, 0px);
+    margin-inline: var(--chart-gutter) var(--chart-end, 0px);
   }
   .line {
     position: absolute;
@@ -253,6 +269,9 @@
     border-radius: min(4px, 25%) min(4px, 25%) 0 0;
     overflow: hidden;
   }
+  .stack.below {
+    border-radius: 0 0 min(4px, 25%) min(4px, 25%);
+  }
   .stack > span {
     box-sizing: border-box;
     flex: 0 0 auto;
@@ -284,7 +303,7 @@
   .marks {
     display: flex;
     height: 22px;
-    margin-inline: var(--gutter) var(--chart-end, 0px);
+    margin-inline: var(--chart-gutter) var(--chart-end, 0px);
     color: var(--text-muted);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
@@ -305,6 +324,9 @@
     .stack {
       transform-origin: bottom;
       animation: rise var(--duration-slow) var(--ease-out) both;
+    }
+    .stack.below {
+      transform-origin: top;
     }
     @keyframes rise {
       from {

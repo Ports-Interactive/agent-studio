@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { hourSpan, weekdayLabel } from '$lib/cost-report';
+  import { hourSpan, normalTicks, weekdayLabel } from '$lib/cost-report';
   import CostTip, { type CostLine } from './CostTip.svelte';
   // The hours of the week, Monday first, each as deep as what it holds, with each day's amount at
-  // its end. The pointer, a finger or the arrow keys pick an hour, and a tip says what it holds.
-  // Its hours lie under those of the columns above it, which name them.
+  // its end, or in two hues where amounts go both ways. The pointer, a finger or the arrow keys pick
+  // an hour, and a tip says what it holds. Its hours lie under those of the columns above it, which
+  // name them.
   let {
     label,
     cells,
     days,
     text,
     short,
+    note,
     lines,
     from = 0,
+    both = false,
   }: {
     label: string;
     /** Seven days of 24 hours; none where too little is behind an hour to tell. */
@@ -20,19 +23,30 @@
     /** An amount whole, and where there is little room. */
     text: (value: number | null) => string;
     short: (value: number | null) => string;
-    /** What an hour was made of, read when it is picked. */
+    /** Other words for an hour, and what it was made of, read when it is picked. */
+    note: (day: number, hour: number) => string | undefined;
     lines: (day: number, hour: number) => CostLine[];
     /** The amount of the palest hour: nothing, or the lowest of a rate. */
     from?: number;
+    /** Whether amounts go both ways, so that nothing is an amount too and the middle of them. */
+    both?: boolean;
   } = $props();
   const id = $props.id();
-  const most = $derived(Math.max(0, ...cells.flat().map((value) => value ?? 0)));
+  const most = $derived(
+    both
+      ? normalTicks(cells.flat()).at(-1)!
+      : Math.max(0, ...cells.flat().map((value) => value ?? 0)),
+  );
+  const least = $derived(both ? -most : from);
+  const holds = (value: number | null) => value != null && (both || value > 0);
   // The palest hour still shows beside one without any.
   const PALE = 14;
-  const depth = (value: number) =>
-    Math.round(PALE + (100 - PALE) * (most > from ? (value - from) / (most - from) : 1));
-  const shade = (share: number) =>
-    `color-mix(in oklab, var(--chart-one) ${share}%, var(--surface-1))`;
+  function shade(value: number) {
+    if (both)
+      return `color-mix(in oklab, var(--chart-${value < 0 ? 'less' : 'more'}) ${Math.round((100 * Math.abs(value)) / most)}%, var(--chart-even))`;
+    const depth = most > least ? (value - least) / (most - least) : 1;
+    return `color-mix(in oklab, var(--chart-one) ${Math.round(PALE + (100 - PALE) * depth)}%, var(--surface-1))`;
+  }
 
   let heat: HTMLElement;
   let width = $state(0);
@@ -107,7 +121,7 @@
           aria-label={`${title(day, hour)}: ${value == null ? 'not known' : text(value)}`}
           data-day={day}
           data-hour={hour}
-          style:background-color={value ? shade(depth(value)) : undefined}
+          style:background-color={holds(value) ? shade(value!) : undefined}
         ></span>
       {/each}
       <span class="sum" aria-hidden="true">{short(days[day])}</span>
@@ -117,6 +131,7 @@
     <CostTip
       title={title(picked.day, picked.hour)}
       value={text(cells[picked.day][picked.hour])}
+      note={note(picked.day, picked.hour)}
       lines={cells[picked.day][picked.hour] ? lines(picked.day, picked.hour) : []}
       x={place.x}
       y={place.y}
@@ -125,11 +140,11 @@
     />
   {/if}
 </div>
-{#if most > 0}
+{#if cells.some((row) => row.some(holds))}
   <div class="scale" aria-hidden="true">
-    <span>{text(from)}</span>
+    <span>{text(least)}</span>
     {#each [0, 1, 2, 3, 4] as step (step)}<i
-        style:background-color={shade(PALE + ((100 - PALE) * step) / 4)}
+        style:background-color={shade(least + ((most - least) * step) / 4)}
       ></i>{/each}
     <span>{text(most)}</span>
   </div>
@@ -139,11 +154,10 @@
   .heat {
     position: relative;
     display: grid;
-    grid-template-columns: var(--chart-gutter, 46px) repeat(24, minmax(0, 1fr)) var(
-        --chart-end,
-        0px
-      );
+    grid-template-columns: var(--chart-gutter) repeat(24, minmax(0, 1fr)) var(--chart-end, 0px);
     gap: 2px 0;
+    /* Clear of the focus ring around the columns above. */
+    margin-top: 4px;
     border-radius: var(--radius-sm);
     touch-action: pan-y;
     user-select: none;

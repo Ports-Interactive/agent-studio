@@ -20,8 +20,11 @@
     fullLimit,
     hourLabel,
     hourSpan,
+    hoursAgainstNormal,
     hoursText,
     inPeriod,
+    normalMark,
+    normalText,
     rateNote,
     seriesParts,
     tallyBy,
@@ -206,9 +209,11 @@
   });
   let plotWidth = $state(0);
   const cut = $derived(costBuckets(shown, period, Math.floor((plotWidth || 900) / 10)));
-  const column = (tally: Tally) => ({
-    total: costValue(tally, measure, rate),
-    note: rate ? rateNote(tally, measure) : undefined,
+  const noteOf = (value: number | null, tally: Tally) =>
+    rate && value != null ? rateNote(tally, measure) : undefined;
+  const column = (tally: Tally, total = costValue(tally, measure, rate)) => ({
+    total,
+    note: noteOf(total, tally),
   });
   const columns = $derived(
     cut.buckets.map((bucket): CostColumn => {
@@ -251,17 +256,22 @@
     choices[by] = choices[by] === key ? '' : key;
   }
 
-  // By the hours of the day and of the week.
+  // By the hours of the day and of the week. Points for $100 there are told against normal: plain,
+  // they would mostly say which account and model worked at that hour.
   const hours = $derived(costHours(shown, limits));
+  const normal = $derived(rate && measure !== 'cost' ? hoursAgainstNormal(shown, measure) : null);
+  const hoursName = $derived(normal ? `${shownName}, compared with normal,` : shownName);
+  const hourText = $derived(normal ? normalText : text);
+  const hourMark = $derived(normal ? normalMark : short);
   const hourColumns = $derived(
     hours.hours.map((tally, hour) => ({
       mark: hourLabel(hour),
       title: hourSpan(hour),
-      ...column(tally),
+      ...column(tally, normal?.hours[hour]),
     })),
   );
   const amounts = (tallies: Tally[]) => tallies.map((tally) => costValue(tally, measure, rate));
-  const hourCells = $derived(hours.cells.map(amounts));
+  const hourCells = $derived(normal?.cells ?? hours.cells.map(amounts));
   const lowest = $derived(Math.min(...hourCells.flat().filter((value) => value != null)));
   function linesAt(hour: number, day?: number): CostLine[] {
     if (!split || rate) return [];
@@ -505,28 +515,34 @@
         <section class="card hours" aria-labelledby={`${id}-hours`}>
           <div class="card-heading">
             <h2 id={`${id}-hours`}><Clock size={14} aria-hidden="true" />By hour of the day</h2>
+            {#if normal}<p class="note">
+                Compared with what each account and model normally takes
+              </p>{/if}
           </div>
           {#key `${range} ${choices.measure} ${rate} ${account} ${model}`}
             <CostColumns
-              label={`${shownName} by hour of the day`}
+              label={`${hoursName} by hour of the day`}
               columns={hourColumns}
               series={one}
-              {text}
-              {short}
+              text={hourText}
+              short={hourMark}
               lines={(hour) => linesAt(hour)}
               height={110}
               labelled={false}
               anchor="start"
+              middle={normal ? 'Normal' : undefined}
             />
           {/key}
           <CostHeatmap
-            label={`${shownName} by day of the week and hour`}
+            label={`${hoursName} by day of the week and hour`}
             cells={hourCells}
-            days={amounts(hours.weekdays)}
-            {text}
-            {short}
+            days={normal?.weekdays ?? amounts(hours.weekdays)}
+            text={hourText}
+            short={hourMark}
+            note={(day, hour) => noteOf(hourCells[day][hour], hours.cells[day][hour])}
             lines={(day, hour) => linesAt(hour, day)}
             from={rate && Number.isFinite(lowest) ? lowest : 0}
+            both={!!normal}
           />
         </section>
       {/if}
@@ -537,6 +553,8 @@
 
 <style>
   .cost-page {
+    /* Room beside a chart for its axis' amounts and the heat map's days. */
+    --chart-gutter: 46px;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -558,7 +576,7 @@
     font-size: var(--text-xs);
   }
   .since {
-    margin: 8px 0 0 46px;
+    margin: 8px 0 0 var(--chart-gutter);
   }
   h2 {
     display: flex;
@@ -696,9 +714,10 @@
   }
   .card-heading {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 2px 10px;
     min-height: 26px;
     margin-bottom: 6px;
   }
@@ -706,7 +725,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px 16px;
-    margin: 8px 0 0 46px;
+    margin: 8px 0 0 var(--chart-gutter);
     padding: 0;
     list-style: none;
   }
@@ -860,7 +879,6 @@
     }
     .hours {
       --chart-end: 0px;
-      --chart-gutter: 40px;
     }
     /* A row's bar goes under its name, the numbers beside the name. */
     .rows {

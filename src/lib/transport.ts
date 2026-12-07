@@ -14,7 +14,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { version as packageVersion } from '../../package.json';
 
-import { appUpdateStatusSchema, type AppUpdateStatus } from './app-updates';
+import { appUpdateStatusSchema, type AppUpdateStatus, type UpdateChannel } from './app-updates';
 import { signInViewSchema, type SignInView } from './sign-in';
 import { cliUpdatesSchema, type CliUpdates, type UpdatedCli } from './cli-updates';
 import { windowBehaviorSchema, type WindowBehavior } from './window-behavior';
@@ -274,11 +274,14 @@ export async function watchDesktopNotifications(
   if (!desktop()) return () => {};
   return listen<string>('studio-notification-open', ({ payload }) => open(payload));
 }
-export type { AppUpdateStatus } from './app-updates';
+export type { AppUpdateStatus, UpdateChannel } from './app-updates';
 export const checkForAppUpdate = async (): Promise<AppUpdateStatus> =>
   appUpdateStatusSchema.parse(await invoke('check_app_update'));
 /** Replaces this app with the downloaded update; the installer closes and reopens it. */
 export const installAppUpdate = (): Promise<void> => invoke('install_app_update');
+/** Chooses the releases this device installs; the new channel is checked at once. */
+export const setAppUpdateChannel = async (channel: UpdateChannel): Promise<AppUpdateStatus> =>
+  appUpdateStatusSchema.parse(await invoke('set_app_update_channel', { channel }));
 export async function watchAppUpdates(
   onChange: (status: AppUpdateStatus) => void,
 ): Promise<() => void> {

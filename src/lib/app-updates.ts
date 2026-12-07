@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 const size = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** Which releases a device installs: GitHub's latest release, or pre-releases too. */
+export const updateChannels = ['stable', 'beta'] as const;
+export type UpdateChannel = (typeof updateChannels)[number];
 /** Desktop update state reported by the native updater. See docs/UPDATES.md. */
 export const appUpdateStatusSchema = z.object({
   currentVersion: z.string(),
@@ -14,12 +17,16 @@ export const appUpdateStatusSchema = z.object({
     'installing',
     'failed',
   ]),
+  /** Stable when left out. */
+  channel: z.enum(updateChannels).optional(),
   version: z.string().optional(),
   notes: z.string().optional(),
   downloaded: size.optional(),
   total: size.optional(),
   checkedAt: size.optional(),
   message: z.string().optional(),
+  /** The channel's newest release is older than this copy, which keeps its version. */
+  ahead: z.boolean().optional(),
   repliesRunning: z.boolean(),
 });
 export type AppUpdateStatus = z.infer<typeof appUpdateStatusSchema>;
@@ -41,6 +48,11 @@ export function updateSummary(status: AppUpdateStatus): string {
     case 'checking':
       return 'Checking for updates…';
     case 'current':
+      // Updates never go back, so a copy that left Beta waits for Stable to pass it.
+      if (status.ahead) {
+        const release = status.channel === 'beta' ? 'release' : 'stable release';
+        return `Stays on ${status.currentVersion} until a newer ${release}.`;
+      }
       return 'Up to date.';
     case 'downloading': {
       const progress = updateProgress(status);

@@ -7,6 +7,7 @@ import {
   loadChangelog,
   parseChangelog,
   releaseNotes,
+  updateNotes,
   withRelease,
 } from './changelog';
 
@@ -167,6 +168,56 @@ describe('changelog presentation', () => {
       'A summary that spans two lines.\n\nAdded\n- A feature with `code`\n- A long change that continues here\n\nFixed\n- A fix',
     );
     expect(releaseNotes(older)).toBe('Changed\n- An older change');
+  });
+
+  it('writes what an update brings since the last stable release, in whole versions', () => {
+    const releases = parseChangelog(
+      [
+        '## 1.6.2 - 2026-12-09',
+        '',
+        '### Fixed',
+        '',
+        '- A fix',
+        '',
+        '## 1.6.1 - 2026-12-08',
+        '',
+        '### Added',
+        '',
+        '- A feature',
+        '',
+        '## 1.6.0 - 2026-12-07',
+        '',
+        'A summary of the first beta of this line.',
+        '',
+        '### Changed',
+        '',
+        '- A change',
+        '',
+        '## 1.5.6 - 2026-12-01',
+        '',
+        '### Fixed',
+        '',
+        '- An older fix',
+        '',
+      ].join('\n'),
+    );
+    // A beta, or a stable release right after another, has its own notes.
+    expect(updateNotes(releases, '1.6.2')).toBe('Fixed\n- A fix');
+    expect(updateNotes(releases, '1.6.2', '1.6.1')).toBe('Fixed\n- A fix');
+    const newest = 'Version 1.6.2\n\nFixed\n- A fix';
+    const middle = 'Version 1.6.1\n\nAdded\n- A feature';
+    const oldest =
+      'Version 1.6.0\n\nA summary of the first beta of this line.\n\nChanged\n- A change';
+    const more = 'Earlier changes since 1.5.6 are in Settings → About.';
+    const whole = [newest, middle, oldest].join('\n\n');
+    expect(updateNotes(releases, '1.6.2', '1.5.6')).toBe(whole);
+    expect(updateNotes(releases, '1.6.2', '1.5.6', whole.length)).toBe(whole);
+    // Newest first while whole versions fit, then where the rest is; the newest always.
+    const two = [newest, middle, more].join('\n\n');
+    expect(updateNotes(releases, '1.6.2', '1.5.6', two.length)).toBe(two);
+    expect(updateNotes(releases, '1.6.2', '1.5.6', two.length - 1)).toBe(`${newest}\n\n${more}`);
+    expect(updateNotes(releases, '1.6.2', '1.5.6', 10)).toBe(`${newest}\n\n${more}`);
+    expect(() => updateNotes(releases, '1.6.3', '1.5.6')).toThrow('no section for 1.6.3');
   });
 
   it('separates code spans without interpreting other text', () => {

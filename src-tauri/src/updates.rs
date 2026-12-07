@@ -2,21 +2,33 @@
 //!
 //! Release installations check in the background and keep a verified package in memory.
 //! Installing replaces the running app, so it waits for an explicit restart or an idle
-//! close and never interrupts a reply running on this computer.
-use serde::Serialize;
+//! close and never interrupts a reply running on this computer. Each device follows a
+//! channel of its own: Stable, GitHub's latest release, or Beta, the newest release with
+//! pre-releases included.
+use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{utils::config::BundleType, AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use tauri::{utils::config::BundleType, AppHandle, Emitter, Manager, Url};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 
 const EVENT: &str = "studio-app-update";
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+const SETTINGS_FILE: &str = "updates.json";
+/// The configured feed reads GitHub's latest release, which is never a pre-release.
+const STABLE_FEED: &str = "/releases/latest/download/";
+/// The release whose `latest.json` the release workflow replaces with the newest release's,
+/// beta or stable, at every publish (docs/UPDATES.md).
+const BETA_FEED: &str = "/releases/download/beta-channel/";
 const NOT_READY: &str = "No update is ready to install.";
+const INSTALLING: &str = "Installing the update…";
+const NO_BETA: &str = "This copy has no beta releases to follow.";
 const REPLY_RUNNING: &str =
     "Wait for running replies and screen jobs to finish, then restart to update.";
 const INSTALL_FAILED: &str =
@@ -36,11 +48,30 @@ pub enum Phase {
     Failed,
 }
 
+/// Which releases this device installs, chosen in Settings and never synced.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// GitHub's latest release.
+    #[default]
+    Stable,
+    /// The newest release, pre-releases included, from the beta feed.
+    Beta,
+}
+
+/// This device's choices, kept in app data as `updates.json`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    channel: Channel,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     current_version: String,
     phase: Phase,
+    channel: Channel,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +84,10 @@ pub struct Status {
     checked_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'static str>,
+    /// The channel's newest release is older than this copy, as after leaving Beta: the
+    /// copy keeps its version until the channel passes it, since updates never go back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ahead: bool,
     /// Restarting now would interrupt a reply running on this computer.
     replies_running: bool,
 }
@@ -66,11 +101,16 @@ pub struct Package {
 struct Inner {
     status: Status,
     package: Option<Box<Package>>,
+    /// Moves on with each change of channel, so a check or download begun for the channel
+    /// before leaves the status alone.
+    generation: u64,
 }
 
 pub struct Updates {
     inner: Mutex<Inner>,
     checking: tokio::sync::Mutex<()>,
+    /// Ends a download begun for the channel before.
+    stop: tokio::sync::Notify,
 }
 
 impl Updates {
@@ -94,17 +134,21 @@ impl Updates {
                 status: Status {
                     current_version,
                     phase,
+                    channel: Channel::Stable,
                     version: None,
                     notes: None,
                     downloaded: None,
                     total: None,
                     checked_at: None,
                     message,
+                    ahead: false,
                     replies_running: false,
                 },
                 package: None,
+                generation: 0,
             }),
             checking: tokio::sync::Mutex::new(()),
+            stop: tokio::sync::Notify::new(),
         }
     }
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -188,6 +232,81 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 
+/// The beta feed beside a stable feed on GitHub Releases, or on a server laid out like it.
+fn beta_endpoint(stable: &str) -> Option<Url> {
+    stable
+        .contains(STABLE_FEED)
+        .then(|| stable.replacen(STABLE_FEED, BETA_FEED, 1))
+        .and_then(|feed| Url::parse(&feed).ok())
+}
+
+/// The beta feeds of the endpoints this build's configuration names; none where its feed is
+/// not laid out like GitHub Releases, so such a build follows Stable alone.
+fn beta_endpoints(app: &AppHandle) -> Vec<Url> {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("endpoints"))
+        .and_then(|endpoints| endpoints.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|endpoint| endpoint.as_str().and_then(beta_endpoint))
+        .collect()
+}
+
+/// The updater for a channel. It notes in `ahead` whether the channel's newest release is
+/// older than this copy, while keeping the plugin's rule of installing only newer versions.
+fn updater(app: &AppHandle, channel: Channel, ahead: Arc<Mutex<bool>>) -> Result<Updater, Error> {
+    let mut builder = app
+        .updater_builder()
+        .version_comparator(move |current, release| {
+            *ahead.lock().unwrap_or_else(PoisonError::into_inner) = release.version < current;
+            release.version > current
+        });
+    if channel == Channel::Beta {
+        builder = builder.endpoints(beta_endpoints(app))?;
+    }
+    builder.build()
+}
+
+fn settings_path(app: &AppHandle) -> Result<PathBuf, &'static str> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Cannot locate the update settings")?
+        .join(SETTINGS_FILE))
+}
+
+fn parse_settings(bytes: &[u8]) -> Settings {
+    if bytes.len() > 10_000 {
+        return Settings::default();
+    }
+    serde_json::from_slice(bytes).unwrap_or_default()
+}
+
+async fn save_settings(app: &AppHandle, settings: Settings) -> Result<(), String> {
+    let path = settings_path(app)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let root = path.parent().ok_or("Cannot locate the update settings")?;
+        std::fs::create_dir_all(root).map_err(|_| "Cannot save the update settings")?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(root).map_err(|_| "Cannot save the update settings")?;
+        file.write_all(
+            &serde_json::to_vec(&settings).map_err(|_| "Cannot encode the update settings")?,
+        )
+        .map_err(|_| "Cannot save the update settings")?;
+        file.as_file()
+            .sync_all()
+            .map_err(|_| "Cannot save the update settings")?;
+        file.persist(path)
+            .map_err(|_| "Cannot finish saving the update settings")?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Cannot save the update settings")?
+}
+
 /// Whether replies, or jobs screens started, run on this computer: an update waits for both.
 fn replies_running(app: &AppHandle) -> bool {
     app.state::<crate::runner::Runs>()
@@ -214,8 +333,29 @@ fn set(app: &AppHandle, change: impl FnOnce(&mut Inner)) {
     let _ = app.emit(EVENT, snapshot(app));
 }
 
-/// Check once shortly after startup, then periodically, retrying sooner after a failure.
+/// Changes the status only while the channel it was begun for is still chosen.
+fn set_for(app: &AppHandle, generation: u64, change: impl FnOnce(&mut Inner)) {
+    set(app, |inner| {
+        if inner.generation == generation {
+            change(inner);
+        }
+    });
+}
+
+/// Reads this device's channel, then checks once shortly after startup and periodically,
+/// retrying sooner after a failure. Runs before the window opens, so its first status
+/// already names the channel.
 pub fn start(app: &AppHandle) {
+    let mut channel = settings_path(app)
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .map(|bytes| parse_settings(&bytes).channel)
+        .unwrap_or_default();
+    // A build whose feed has no beta counterpart, such as a QA build, follows its own feed.
+    if channel == Channel::Beta && beta_endpoints(app).is_empty() {
+        channel = Channel::Stable;
+    }
+    app.state::<Updates>().lock().status.channel = channel;
     if app.state::<Updates>().lock().status.phase == Phase::Unavailable {
         return;
     }
@@ -240,7 +380,13 @@ async fn check(app: &AppHandle) -> Status {
     let Ok(_checking) = updates.checking.try_lock() else {
         return snapshot(app);
     };
-    {
+    check_now(app).await
+}
+
+/// Checks the chosen channel; the caller holds `checking`.
+async fn check_now(app: &AppHandle) -> Status {
+    let (channel, generation) = {
+        let updates = app.state::<Updates>();
         let mut inner = updates.lock();
         if matches!(
             inner.status.phase,
@@ -251,25 +397,31 @@ async fn check(app: &AppHandle) -> Status {
         }
         inner.status.phase = Phase::Checking;
         inner.status.message = None;
-    }
+        (inner.status.channel, inner.generation)
+    };
     let _ = app.emit(EVENT, snapshot(app));
-    let found = match app.updater_builder().build() {
+    let ahead = Arc::new(Mutex::new(false));
+    let found = match updater(app, channel, ahead.clone()) {
         Ok(updater) => updater.check().await,
         Err(error) => Err(error),
     };
     let checked_at = Some(now());
     match found {
-        Ok(Some(update)) => download(app, update, checked_at).await,
-        Ok(None) => set(app, |inner| {
-            let status = &mut inner.status;
-            status.phase = Phase::Current;
-            status.version = None;
-            status.notes = None;
-            status.downloaded = None;
-            status.total = None;
-            status.checked_at = checked_at;
-        }),
-        Err(error) => set(app, |inner| {
+        Ok(Some(update)) => download(app, update, checked_at, generation).await,
+        Ok(None) => {
+            let ahead = *ahead.lock().unwrap_or_else(PoisonError::into_inner);
+            set_for(app, generation, |inner| {
+                let status = &mut inner.status;
+                status.phase = Phase::Current;
+                status.version = None;
+                status.notes = None;
+                status.downloaded = None;
+                status.total = None;
+                status.checked_at = checked_at;
+                status.ahead = ahead;
+            });
+        }
+        Err(error) => set_for(app, generation, |inner| {
             inner.status.phase = Phase::Failed;
             inner.status.message = Some(check_error(&error));
         }),
@@ -277,10 +429,17 @@ async fn check(app: &AppHandle) -> Status {
     snapshot(app)
 }
 
-async fn download(app: &AppHandle, update: Update, checked_at: Option<u64>) {
+async fn download(app: &AppHandle, update: Update, checked_at: Option<u64>, generation: u64) {
+    let updates = app.state::<Updates>();
+    // Registered before the channel is looked at, so a change from here on ends the download.
+    let stopped = updates.stop.notified();
+    tokio::pin!(stopped);
+    if updates.lock().generation != generation {
+        return;
+    }
     let version = update.version.clone();
     let notes = update.body.as_deref().and_then(notes);
-    set(app, |inner| {
+    set_for(app, generation, |inner| {
         let status = &mut inner.status;
         status.phase = Phase::Downloading;
         status.version = Some(version);
@@ -288,34 +447,38 @@ async fn download(app: &AppHandle, update: Update, checked_at: Option<u64>) {
         status.downloaded = Some(0);
         status.total = None;
         status.checked_at = checked_at;
+        status.ahead = false;
     });
     let mut received = 0u64;
     let mut reported = Instant::now();
     // The plugin verifies the signature and signed version before returning the bytes.
-    let result = update
-        .download(
-            |chunk, total| {
-                received = received.saturating_add(chunk as u64);
-                if reported.elapsed() >= PROGRESS_EVERY {
-                    reported = Instant::now();
-                    set(app, |inner| {
-                        inner.status.downloaded = Some(received);
-                        inner.status.total = total;
-                    });
-                }
-            },
-            || {},
-        )
-        .await;
+    let downloading = update.download(
+        |chunk, total| {
+            received = received.saturating_add(chunk as u64);
+            if reported.elapsed() >= PROGRESS_EVERY {
+                reported = Instant::now();
+                set_for(app, generation, |inner| {
+                    inner.status.downloaded = Some(received);
+                    inner.status.total = total;
+                });
+            }
+        },
+        || {},
+    );
+    let result = tokio::select! {
+        result = downloading => result,
+        // Another channel was chosen; its own check follows.
+        () = &mut stopped => return,
+    };
     match result {
-        Ok(bytes) => set(app, |inner| {
+        Ok(bytes) => set_for(app, generation, |inner| {
             let size = Some(bytes.len() as u64);
             inner.status.phase = Phase::Ready;
             inner.status.downloaded = size;
             inner.status.total = size;
             inner.package = Some(Box::new(Package { update, bytes }));
         }),
-        Err(error) => set(app, |inner| {
+        Err(error) => set_for(app, generation, |inner| {
             inner.status.phase = Phase::Failed;
             inner.status.message = Some(download_error(&error));
             inner.status.downloaded = None;
@@ -374,6 +537,22 @@ pub fn install_on_close(app: &AppHandle, package: Box<Package>) -> bool {
     false
 }
 
+/// Moves to another channel: what was found or downloaded for the one before is dropped,
+/// so Restart to update never installs it, and the new channel is checked at once.
+fn switch_channel(inner: &mut Inner, channel: Channel) {
+    inner.generation += 1;
+    inner.package = None;
+    let status = &mut inner.status;
+    status.channel = channel;
+    status.phase = Phase::Idle;
+    status.version = None;
+    status.notes = None;
+    status.downloaded = None;
+    status.total = None;
+    status.message = None;
+    status.ahead = false;
+}
+
 #[tauri::command]
 pub async fn app_update_status(app: AppHandle) -> Status {
     snapshot(&app)
@@ -382,6 +561,51 @@ pub async fn app_update_status(app: AppHandle) -> Status {
 #[tauri::command]
 pub async fn check_app_update(app: AppHandle) -> Status {
     check(&app).await
+}
+
+#[tauri::command]
+pub async fn set_app_update_channel(app: AppHandle, channel: Channel) -> Result<Status, String> {
+    {
+        let updates = app.state::<Updates>();
+        let inner = updates.lock();
+        if inner.status.channel == channel {
+            drop(inner);
+            return Ok(snapshot(&app));
+        }
+        match inner.status.phase {
+            Phase::Unavailable => {
+                return Err(inner.status.message.unwrap_or(NOT_READY).to_string())
+            }
+            Phase::Installing => return Err(INSTALLING.into()),
+            _ => {}
+        }
+    }
+    if channel == Channel::Beta && beta_endpoints(&app).is_empty() {
+        return Err(NO_BETA.into());
+    }
+    save_settings(&app, Settings { channel }).await?;
+    let updates = app.state::<Updates>();
+    {
+        let mut inner = updates.lock();
+        // Restart to update began meanwhile: it installs what it took, and the next start
+        // follows the channel saved.
+        if inner.status.phase == Phase::Installing {
+            inner.status.channel = channel;
+            drop(inner);
+            return Ok(snapshot(&app));
+        }
+        switch_channel(&mut inner, channel);
+    }
+    updates.stop.notify_waiters();
+    let _ = app.emit(EVENT, snapshot(&app));
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let updates = handle.state::<Updates>();
+        // Waits for a check of the channel before to end, then checks this one.
+        let _checking = updates.checking.lock().await;
+        check_now(&handle).await;
+    });
+    Ok(snapshot(&app))
 }
 
 #[tauri::command]
@@ -509,11 +733,90 @@ mod tests {
             serde_json::json!({
                 "currentVersion": "1.2.3",
                 "phase": "downloading",
+                "channel": "stable",
                 "version": "1.3.0",
                 "downloaded": 10,
                 "checkedAt": 5,
                 "repliesRunning": false,
             })
         );
+        status.phase = Phase::Current;
+        status.channel = Channel::Beta;
+        status.ahead = true;
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["channel"], "beta");
+        assert_eq!(value["ahead"], true);
+    }
+
+    #[test]
+    fn the_beta_feed_sits_beside_the_stable_one() {
+        let config: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let stable = config["plugins"]["updater"]["endpoints"][0]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            beta_endpoint(stable).unwrap().as_str(),
+            "https://github.com/Ports-Interactive/agent-studio/releases/download/beta-channel/latest.json"
+        );
+        // A QA server laid out like GitHub Releases has a beta feed too; any other has none.
+        assert_eq!(
+            beta_endpoint("http://127.0.0.1:1471/releases/latest/download/latest.json")
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:1471/releases/download/beta-channel/latest.json"
+        );
+        assert_eq!(beta_endpoint("http://127.0.0.1:1471/latest.json"), None);
+    }
+
+    #[test]
+    fn the_channel_is_stable_unless_this_device_chose_beta() {
+        assert_eq!(parse_settings(b"").channel, Channel::Stable);
+        assert_eq!(parse_settings(b"{}").channel, Channel::Stable);
+        assert_eq!(
+            parse_settings(br#"{"channel":"beta"}"#).channel,
+            Channel::Beta
+        );
+        assert_eq!(
+            parse_settings(br#"{"channel":"nightly"}"#).channel,
+            Channel::Stable
+        );
+        let large = format!(r#"{{"channel":"beta","pad":"{}"}}"#, "x".repeat(10_000));
+        assert_eq!(parse_settings(large.as_bytes()).channel, Channel::Stable);
+        assert_eq!(
+            serde_json::to_string(&Settings {
+                channel: Channel::Beta
+            })
+            .unwrap(),
+            r#"{"channel":"beta"}"#
+        );
+    }
+
+    #[test]
+    fn switching_channel_drops_what_the_channel_before_found() {
+        let updates = Updates::with("1.2.3".into(), Ok(()));
+        let mut inner = updates.lock();
+        inner.status.phase = Phase::Downloading;
+        inner.status.version = Some("1.3.0".into());
+        inner.status.downloaded = Some(10);
+        inner.status.total = Some(100);
+        inner.status.message = Some(NOT_READY);
+        inner.status.ahead = true;
+        switch_channel(&mut inner, Channel::Beta);
+        assert_eq!(inner.generation, 1);
+        assert!(inner.package.is_none());
+        let status = &inner.status;
+        assert_eq!(status.channel, Channel::Beta);
+        assert_eq!(status.phase, Phase::Idle);
+        assert_eq!(status.version, None);
+        assert_eq!(status.downloaded, None);
+        assert_eq!(status.total, None);
+        assert_eq!(status.message, None);
+        assert!(!status.ahead);
     }
 }

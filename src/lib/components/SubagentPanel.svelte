@@ -5,6 +5,7 @@
   import { recalled, shownRecall } from '$lib/chat-recall';
   import type { Message } from '$lib/domain';
   import { renderMarkdown } from '$lib/markdown';
+  import { atEnd, createSeenEnd, watchReader } from '$lib/seen-end';
   import { panelRoom, showPanel } from '$lib/side-panels';
   import { openLink } from '$lib/transport';
   import {
@@ -121,6 +122,9 @@
   const chat = shownRecall();
   const remembered = $derived(recalled(chat, `subagent/${message.id}/${agentId}`));
   let following = false;
+  // A running sub-agent moves the end on while the reader scrolls to it.
+  const seenEnd = createSeenEnd();
+  let scrolledTo = 0;
   // A closed dialog has nothing to scroll, so each sub-agent's conversation is placed once the
   // panel shows it.
   let placed: string | undefined;
@@ -130,6 +134,7 @@
     const left = remembered.get<{ top: number; following: boolean }>('scroll');
     following = left ? left.following : live;
     scroller.scrollTop = following ? scroller.scrollHeight : (left?.top ?? 0);
+    seenEnd.clear();
   }
   $effect(() => {
     void agentId;
@@ -140,18 +145,32 @@
     const box = scroller;
     const observer = new ResizeObserver(() => {
       if (following) box.scrollTop = box.scrollHeight;
+      seenEnd.note(box.scrollHeight - box.clientHeight);
     });
     observer.observe(content);
-    return () => observer.disconnect();
+    const unwatch = watchReader(box, seenEnd, () => {
+      if (!following && atEnd(box)) scrolled();
+    });
+    return () => {
+      observer.disconnect();
+      unwatch();
+    };
   });
   function scrolled() {
     if (!scroller) return;
     following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 8;
-    remembered.set('scroll', { top: scroller.scrollTop, following });
+    if (!following && scroller.scrollTop > scrolledTo && seenEnd.reached(scroller.scrollTop)) {
+      following = true;
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+    scrolledTo = scroller.scrollTop;
+    remembered.set('scroll', { top: scrolledTo, following });
   }
   // Opening a call near the end reveals it below, where the reader keeps their place.
   function clicked(event: MouseEvent) {
-    if ((event.target as Element).closest('summary')) following = false;
+    if (!(event.target as Element).closest('summary')) return;
+    following = false;
+    seenEnd.toggled();
   }
   function linkClick(event: MouseEvent) {
     const link = (event.target as Element).closest('a');

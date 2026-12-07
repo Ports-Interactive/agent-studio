@@ -554,6 +554,7 @@
   } from '$lib/usage';
   import { mergeLiveUsage, type AccountUpdate } from '$lib/live-usage';
   import { createVirtualSpace, type VirtualSpace } from '$lib/virtual-space';
+  import { atEnd, createSeenEnd, watchReader } from '$lib/seen-end';
   import '$lib/styles.css';
   import { initAppearance } from '$lib/appearance.svelte';
 
@@ -1139,37 +1140,69 @@
         scroll.clientHeight >
         64;
   }
+  // Where the chat was last read at or put at, and how far it could scroll then.
+  type Position = { scroll: HTMLElement; top: number; range: number };
+  let scrolledTo: Position | undefined;
+  function positioned(scroll: HTMLElement) {
+    scrolledTo = { scroll, top: scroll.scrollTop, range: scrollRange(scroll) };
+  }
   // A scroll event arrives a frame after the scroll it reports. When the window becomes
   // narrower or shorter before the event of the chat's own return to its end arrives, as WebKit
   // orders them, the event finds the end moved away though nobody scrolled: reading the
   // position then stopped following, and the resize observers left the chat short of its end.
   // So an event that reports the position the chat was last read at or put at changes nothing.
-  let scrolledTo: { scroll: HTMLElement; top: number } | undefined;
+  // A smooth scroll ends in steps shorter than a pixel where Windows scales the display, so
+  // those add up until they are read: passed over one by one, they brought the chat to its very
+  // end while it was last read a few pixels above.
   function scrolled() {
     const scroll = chatScroll;
     if (!scroll) return;
-    const known = scrolledTo?.scroll === scroll && Math.abs(scrolledTo.top - scroll.scrollTop) < 1;
-    scrolledTo = { scroll, top: scroll.scrollTop };
-    if (!known) readingPosition();
+    const from = scrolledTo?.scroll === scroll ? scrolledTo : undefined;
+    if (from && Math.abs(from.top - scroll.scrollTop) < 1) return;
+    positioned(scroll);
+    readingPosition(from);
   }
-  // Runs after the reader scrolls, expands, or collapses content.
-  function readingPosition() {
+  // Runs after the reader scrolls, `from` where the chat was, expands, or collapses content.
+  function readingPosition(from?: Position) {
     holdPlace(undefined);
     if (glide) {
       // The glide's own scrolling keeps the chat following; any other scroll ends it here.
       if (!glide.frame || !chatScroll || !scrolledElsewhere(glide, chatScroll)) return;
       stopGlide();
     }
+    const scroll = chatScroll;
+    const down = !!from && !!scroll && scroll.scrollTop > from.top;
     const hold = virtualSpace?.scrolled() ?? 'free';
     // Scrolling up through held space is a deliberate reading position too. While space
     // holds the position, new content fills it before the chat follows.
     if (hold === 'up') nearBottom = false;
-    else if (hold === 'free' && chatScroll)
+    else if (hold === 'free' && scroll) {
+      if (atEnd(scroll)) {
+        // The first steps up from the end are still at it, though the reader is leaving. A chat
+        // that became shorter brings them up to its end without a scroll of theirs.
+        if (!from || down || scrollRange(scroll) < from.range) nearBottom = true;
+      } else if (down && seenEnd.reached(scroll.scrollTop)) {
+        // The end they were going to, which has moved on meanwhile.
+        followEnd(scroll);
+        return;
+      }
       // Only follow at the end. A reading position just above it is still deliberate.
-      nearBottom = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 2;
+      else nearBottom = false;
+    }
+    if (scroll && !from) positioned(scroll);
     followedHeight = chatColumn?.getBoundingClientRect().height ?? 0;
     showJump();
   }
+  // Follows the end from here on, held space included, which new content fills first.
+  function followEnd(scroll: HTMLElement) {
+    nearBottom = true;
+    virtualSpace?.trim();
+    stickToEnd(scroll);
+    followedHeight = chatColumn?.getBoundingClientRect().height ?? 0;
+    showJump();
+  }
+  // The end moves on while the reader scrolls to it (`src/lib/seen-end.ts`).
+  const seenEnd = createSeenEnd();
   // Returns to the end and follows it again, as scrolling there does.
   function jumpToEnd(event: MouseEvent) {
     nearBottom = true;
@@ -1206,7 +1239,7 @@
   function stickToEnd(scroll: HTMLElement) {
     if (glide) return;
     scroll.scrollTop = scroll.scrollHeight;
-    scrolledTo = { scroll, top: scroll.scrollTop };
+    positioned(scroll);
   }
   function startGlide(conversation: string) {
     if (glide?.conversation !== conversation || glide.frame || !chatScroll) return;
@@ -1257,7 +1290,10 @@
   $effect(() => {
     if (!chatScroll || !chatColumn || !chatSpace) return;
     // Expanding or collapsing content keeps the chat in place.
-    const space = createVirtualSpace(chatScroll, chatColumn, chatSpace, readingPosition);
+    const space = createVirtualSpace(chatScroll, chatColumn, chatSpace, () => {
+      seenEnd.toggled();
+      readingPosition();
+    });
     virtualSpace = space;
     return () => {
       space.destroy();
@@ -1279,16 +1315,23 @@
     // Passive, so a busy main thread never delays the start of a scroll.
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || !event.deltaY) return;
-      if (event.deltaY < 0) nearBottom = false;
       takeOver();
+      // A chat that fits its view goes nowhere.
+      if (event.deltaY < 0 && scroll.scrollTop > 0) nearBottom = false;
     };
     scroll.addEventListener('wheel', wheel, { passive: true });
     scroll.addEventListener('pointerdown', takeOver, { passive: true });
     scroll.addEventListener('keydown', takeOver);
+    // A wheel turned up inside a long output, or space held below the end, can leave the chat at
+    // its end without following it. Asking to go down there follows it again.
+    const unwatch = watchReader(scroll, seenEnd, () => {
+      if (!nearBottom && atEnd(scroll)) followEnd(scroll);
+    });
     return () => {
       scroll.removeEventListener('wheel', wheel);
       scroll.removeEventListener('pointerdown', takeOver);
       scroll.removeEventListener('keydown', takeOver);
+      unwatch();
       stopGlide();
     };
   });
@@ -1309,6 +1352,7 @@
         stickToEnd(scroll);
       }
       height = next;
+      seenEnd.note(scrollRange(scroll));
       showJump();
     });
     observer.observe(scroll);
@@ -1332,6 +1376,7 @@
         stickToEnd(scroll);
         followedHeight = next;
       } else if (heldPlace && !nearBottom) keepPlace();
+      seenEnd.note(scrollRange(scroll));
       // Replies arriving below a reading position move the end away without a scroll.
       showJump();
     });
@@ -1340,7 +1385,7 @@
   });
   // Another chat, a new one, Connections, Settings, a screen or a workflow replaces the chat on
   // screen, so the window recalls where its reader was before it goes (requested 2026-11-03):
-  // nowhere while they followed its end, else the place being read.
+  // nowhere at its end, followed or not, else the place being read.
   let placedChat: string | null = null;
   $effect.pre(() => {
     const next = panelChat;
@@ -1348,13 +1393,15 @@
       const left = placedChat;
       placedChat = next;
       if (!left || left === next) return;
+      // A place whose rest had not arrived yet stays the one to come back to.
+      const waiting = !!heldPlace?.place;
       holdPlace(undefined);
       const scroll = chatScroll,
         column = chatColumn;
-      if (!scroll?.isConnected || !column) return;
+      if (!scroll?.isConnected || !column || waiting) return;
       // A chat deleted while shown is forgotten.
       if (!workspace.conversations.some((c) => c.id === left)) return;
-      const place = nearBottom ? undefined : readPlace(scroll, column);
+      const place = nearBottom || atEnd(scroll) ? undefined : readPlace(scroll, column);
       recalled(recallOf(left), 'chat').set('place', place);
     });
   });
@@ -1365,6 +1412,7 @@
       column = chatColumn;
     if (!scroll || !column) return;
     holdPlace(undefined);
+    seenEnd.clear();
     const place =
       activeId && view === 'chat'
         ? recalled(recalls.get(activeId), 'chat').get<ChatPlace>('place')
@@ -1376,7 +1424,6 @@
       return;
     }
     holdAnchor(scroll, found.anchor);
-    scrolledTo = { scroll, top: scroll.scrollTop };
     readingPosition();
     if (found.complete) {
       if (!nearBottom) holdPlace({ anchor: found.anchor });
@@ -1398,7 +1445,7 @@
     const found = heldPlace.place && findPlace(scroll, column, heldPlace.place);
     if (found?.complete) holdPlace({ anchor: found.anchor });
     if (!heldPlace.anchor.element.isConnected) holdPlace(undefined);
-    else if (holdAnchor(scroll, heldPlace.anchor)) scrolledTo = { scroll, top: scroll.scrollTop };
+    else if (holdAnchor(scroll, heldPlace.anchor)) positioned(scroll);
   }
   // The chat mounts again at its top, as after Connections or Settings.
   $effect(() => {
@@ -7718,8 +7765,7 @@
     // A chat at its end, including one that fits in its view, glides to the new message and
     // follows the reply; a reading position above the end stays where it is.
     const scroll = shown ? chatScroll : undefined;
-    if (scroll && !nearBottom)
-      nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 2;
+    if (scroll && !nearBottom) nearBottom = atEnd(scroll);
     const glides = !!scroll && nearBottom && !reducedMotion();
     const now = new Date().toISOString();
     // A workflow chat's first message makes its workflow or mission first; a failure keeps it.

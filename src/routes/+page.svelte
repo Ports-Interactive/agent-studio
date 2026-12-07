@@ -446,12 +446,12 @@
   import { loadUsageReadings, saveUsageReadings } from '$lib/usage-cache';
   import {
     accountKeys,
-    createReplyReader,
-    estimateLimitUse,
-    keepUnchanged,
     noLimitUse,
+    type LimitAccounts,
     type LimitUseEstimate,
   } from '$lib/limit-use';
+  import { createReplyReader, inSlices } from '$lib/limit-replies';
+  import { createLimitThread } from '$lib/limit-thread';
   import AccountMark from '$lib/components/AccountMark.svelte';
   import ChatUses from '$lib/components/ChatUses.svelte';
   import { chatUses } from '$lib/chat-uses';
@@ -2305,15 +2305,24 @@
   // earlier start, stands as current until the newer one arrives.
   const selectedUsageRenewing = $derived(usageRenewing(selectedSettings));
   // How much of each usage limit every chat and reply used, estimated from the account readings
-  // its replies saved and the readings this window holds (src/lib/limit-use.ts). It reads every
-  // reply, so it is worked out once the page is idle after a save, a sync or a new reading, at
-  // most every five seconds, and only when a reply, a reading or an account changed.
+  // its replies saved and the readings this window holds (src/lib/limit-use.ts). It weighs every
+  // reply, so it is worked out on a thread of its own (src/lib/limit-thread.ts) once the page is
+  // idle after a save, a sync or a new reading, at most every five seconds, and only when a reply,
+  // a reading or an account changed.
   let limitUse = $state.raw<LimitUseEstimate>(noLimitUse);
-  const limitKeys = $derived(accountKeys(workspace.fleet));
+  const limitAccounts = $derived<LimitAccounts>({
+    accounts: workspace.fleet.accounts.map(({ id, provider, name }) => ({ id, provider, name })),
+    connections: workspace.fleet.connections.map(({ id, accountId }) => ({ id, accountId })),
+  });
+  const limitKeys = $derived(accountKeys(limitAccounts));
   const selectedLimitAccount = $derived(
     limitKeys(selectedSettings.connectionId, selectedSettings.provider).key,
   );
+  const limitThread = createLimitThread((estimate) => (limitUse = estimate));
   const readReplies = createReplyReader();
+  // The chats that changed since their replies were read for it, or every chat while none is named.
+  let limitChats: Set<string> | undefined;
+  let limitReading = Promise.resolve();
   const limitUseEvery = 5_000;
   let limitUseTimer: ReturnType<typeof setTimeout> | undefined;
   let limitUseLast = 0;
@@ -2335,8 +2344,21 @@
       Math.max(0, limitUseLast + limitUseEvery - Date.now()),
     );
   }
+  // One reading of the replies at a time.
   function updateLimitUse() {
-    const records = readReplies(liveField(workspace, 'conversations'));
+    limitReading = limitReading.catch(() => {}).then(readLimitUse);
+  }
+  async function readLimitUse() {
+    const session = workspaceSession;
+    const changed = limitChats;
+    limitChats = new Set();
+    const reading = readReplies(liveField(workspace, 'conversations'), changed);
+    const chats = await inSlices(reading, () => session === workspaceSession).catch((error) => {
+      if (session === workspaceSession) limitChats = undefined;
+      throw error;
+    });
+    if (!chats) return;
+    const records = chats.flatMap((chat) => chat.records);
     const readings = Object.values(usageSnapshots);
     const keys = limitKeys;
     const same = (a: readonly unknown[], b: readonly unknown[]) =>
@@ -2345,19 +2367,28 @@
     if (was && was.keys === keys && same(was.records, records) && same(was.readings, readings))
       return;
     limitUseRead = { records, readings, keys };
-    const live = readings.map((snapshot) => ({
-      connectionId: snapshot.connectionId,
-      provider: snapshot.provider,
-      snapshot,
-    }));
-    limitUse = keepUnchanged(limitUse, estimateLimitUse(records, keys, live));
+    limitThread.update({
+      chats,
+      accounts: limitAccounts,
+      // Plain copies, which is all a thread takes.
+      live: readings.map((snapshot) => ({
+        connectionId: snapshot.connectionId,
+        provider: snapshot.provider,
+        snapshot: { checkedAt: snapshot.checkedAt, windows: detached(snapshot.windows) },
+      })),
+      now: Date.now() / 1000,
+    });
   }
   // The cost report opens on every reply saved until then. What it shows stays as the reader left
   // it, in this window's memory.
   let costsShown = $state(costChoices());
   $effect(() => {
     void workspaceSession;
-    if (loaded && view === 'costs') untrack(updateLimitUse);
+    if (loaded && view === 'costs')
+      untrack(() => {
+        limitChats = undefined;
+        updateLimitUse();
+      });
   });
   const accountUsageTargets = $derived.by(() =>
     workspace.fleet.connections.flatMap((connection) => {
@@ -4334,7 +4365,9 @@
               contextOpen = false;
               timeReportOpen = null;
               costsShown = costChoices();
+              limitChats = undefined;
               limitUseRead = undefined;
+              limitThread.clear();
               editorOpen = false;
               templatesOpen = false;
               conversationMenu = null;
@@ -4532,6 +4565,7 @@
       stopPeerReplies();
       stopPcReservations();
       stopUsageRefresh();
+      limitThread.clear();
       stopNotificationView();
       stopNotifications();
       stopAppUpdates();
@@ -4677,8 +4711,13 @@
   // names its message, as each event of a running reply does, leaves the other messages' copies
   // as they are.
   const marks = createChangeMarks((chatId, messageId) => {
-    if (chatId === undefined) snapshots.touchAll();
-    else snapshots.touch(chatId, messageId);
+    if (chatId === undefined) {
+      snapshots.touchAll();
+      limitChats = undefined;
+    } else {
+      snapshots.touch(chatId, messageId);
+      limitChats?.add(chatId);
+    }
     // Tests read a copy after every change, so an edit the copies would miss shows at the next.
     if (verifyingCopies && chatId !== undefined)
       queueMicrotask(() => {

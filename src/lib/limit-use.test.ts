@@ -1,17 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { proxy } from 'svelte/internal/client';
+import { describe, expect, it, vi } from 'vitest';
 import type { TokenUsage } from './domain';
 import type { Fleet } from './fleet';
 import type { UsageSnapshot } from './usage';
 import {
   accountKeys,
-  codexRates,
-  createReplyReader,
+  changedLimitUse,
+  createLimitEstimate,
   estimateLimitUse,
   keepUnchanged,
   limitRows,
   limitTotals,
-  replyWaits,
-  replyWeight,
+  noLimitUse,
   shareLabel,
   windowShare,
   workedSeconds,
@@ -20,6 +20,15 @@ import {
   type LimitUseEstimate,
   type ReplyRecord,
 } from './limit-use';
+import {
+  codexRates,
+  createReplyReader,
+  inSlices,
+  replyWaits,
+  replyWeight,
+  type ChatReplies,
+} from './limit-replies';
+import { createLimitThread, type LimitInput } from './limit-thread';
 
 const labels: Record<string, string> = {
   five_hour: '5-hour',
@@ -53,7 +62,7 @@ const reply = (fields: Partial<ReplyRecord> & Pick<ReplyRecord, 'start'>): Reply
   after: null,
   ...fields,
 });
-const keys = accountKeys({
+const fleet = {
   accounts: [
     { id: 'a1', provider: 'claude', name: 'Main ' },
     { id: 'a2', provider: 'claude', name: 'Other' },
@@ -63,7 +72,20 @@ const keys = accountKeys({
     { id: 'c2', accountId: 'a1' },
     { id: 'c3', accountId: 'a2' },
   ],
-} as unknown as Fleet);
+} as unknown as Fleet;
+const keys = accountKeys(fleet);
+// Reads to the end without stopping.
+const finish = <T>(reading: Generator<void, T>): T => {
+  for (;;) {
+    const step = reading.next();
+    if (step.done) return step.value;
+  }
+};
+const replyReader = () => {
+  const read = createReplyReader();
+  return (conversations: unknown, changed?: ReadonlySet<string>) =>
+    finish(read(conversations, changed)).flatMap((chat) => chat.records);
+};
 const points = (estimate: LimitUseEstimate, run: string, window = 'seven_day') =>
   (estimate.byRun.get(run) ?? [])
     .filter((use) => use.window === window)
@@ -668,7 +690,7 @@ describe('limit use estimate', () => {
   });
 
   it('weighs a Codex reply by what its own turn added, in Fast mode twice', () => {
-    const read = createReplyReader();
+    const read = replyReader();
     const observed = (runId: string, at: number) => ({
       version: 1,
       revision: 2,
@@ -799,7 +821,7 @@ describe('limit use estimate', () => {
   });
 
   it('reads replies from live conversations, again only when one changed', () => {
-    const read = createReplyReader();
+    const read = replyReader();
     const message = {
       id: 'm1',
       runId: 'run-read',
@@ -897,7 +919,7 @@ describe('limit use estimate', () => {
     });
     const start = Date.parse('2026-12-06T10:00:00.000Z') / 1000;
     expect(
-      createReplyReader()([
+      replyReader()([
         {
           id: 'chat-a',
           messages: [
@@ -913,7 +935,7 @@ describe('limit use estimate', () => {
   });
 
   it('counts what each Claude reply of a live chat cost by itself', () => {
-    const read = createReplyReader();
+    const read = replyReader();
     // A million cached, 100,000 fresh and 50,000 written tokens of Opus 5.5 cost $2.
     const used = (costUsd: number, model = 'claude-opus-5-5'): TokenUsage => ({
       input: 1_100_000,
@@ -978,4 +1000,259 @@ describe('limit use estimate', () => {
     expect(next.byChat.get('chat-a')).toBe(earlier.byChat.get('chat-a'));
     expect(chatPoints(next, 'chat-b')).toBe(3);
   });
+});
+
+describe('limit use estimate, kept off the window', () => {
+  // Chats as the page holds them, in Svelte state: each reply costs a dollar and uses a point.
+  const saved = (id: string, ...starts: number[]) => ({
+    id,
+    settings: { provider: 'claude', connectionId: 'c1', model: 'opus' },
+    messages: starts.map((start) => ({
+      id: `${id}-${start}`,
+      runId: `${id}-${start}`,
+      role: 'assistant',
+      status: 'complete',
+      createdAt: new Date(start * 1000).toISOString(),
+      usage: { costUsd: 1, costFrom: 0, scope: 'reply', model: 'claude-opus-5-5' },
+      accountUsage: {
+        before: point(start, ['seven_day', start / 100, WEEK]),
+        after: point(start + 100, ['seven_day', start / 100 + 1, WEEK]),
+      },
+    })),
+  });
+  const ids = (chats: ChatReplies[]) => chats.map(({ id, records }) => [id, records.length]);
+  const input = (chats: ChatReplies[]): LimitInput => ({
+    chats,
+    accounts: fleet,
+    live: [],
+    now: 9000,
+  });
+
+  it('reads only the chats that changed, and those it never read', () => {
+    const read = createReplyReader();
+    const list = proxy([saved('a', 100), saved('b', 200), saved('c', 300)]);
+    const looked: string[] = [];
+    const reading = (changed?: Set<string>) => {
+      looked.length = 0;
+      const chats = list.map((chat) => chat.id);
+      const steps = read(list, changed);
+      // Each stop follows a chat that was looked at.
+      for (;;) {
+        const step = steps.next();
+        if (step.done) return step.value;
+        looked.push(chats[looked.length]);
+      }
+    };
+    const first = reading();
+    expect(looked).toHaveLength(3);
+    expect(ids(first)).toEqual([
+      ['a', 1],
+      ['b', 1],
+      ['c', 1],
+    ]);
+    const none = reading(new Set());
+    expect(looked).toHaveLength(0);
+    expect(none.every((chat, n) => chat === first[n])).toBe(true);
+    // Named, but none of its replies changed.
+    expect(reading(new Set(['b']))[1]).toBe(first[1]);
+    expect(looked).toHaveLength(1);
+    list[1].messages.push(...saved('b', 400).messages);
+    list.unshift(saved('d', 500));
+    const second = reading(new Set(['b']));
+    expect(looked).toHaveLength(2);
+    expect(ids(second)).toEqual([
+      ['d', 1],
+      ['a', 1],
+      ['b', 2],
+      ['c', 1],
+    ]);
+    expect(second[1]).toBe(first[0]);
+    expect(second[2].records[0]).toBe(first[1].records[0]);
+    // A chat that another took the place of, as when a sync brings one, and one that is gone.
+    list[1] = saved('a', 100, 600);
+    list.pop();
+    expect(ids(reading(new Set()))).toEqual([
+      ['d', 1],
+      ['a', 2],
+      ['b', 2],
+    ]);
+    expect(looked).toHaveLength(1);
+  });
+
+  it('lets the window go on while it reads every chat', async () => {
+    const read = createReplyReader();
+    const list = proxy([saved('a', 100), saved('b', 200), saved('c', 300)]);
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 4));
+    try {
+      const reading = inSlices(read(list));
+      // Chats that come and go meanwhile wait for the next reading.
+      list.unshift(saved('d', 400));
+      list.pop();
+      expect(ids((await reading)!)).toEqual([
+        ['a', 1],
+        ['b', 1],
+        ['c', 1],
+      ]);
+      expect(ids((await inSlices(read(list)))!)).toEqual([
+        ['d', 1],
+        ['a', 1],
+        ['b', 1],
+      ]);
+      // One that is no longer wanted ends at its next stop, and the next reads what it left.
+      expect(await inSlices(read(list, new Set(['d', 'a', 'b'])), () => false)).toBeUndefined();
+      expect(ids((await inSlices(read(list, new Set())))!)).toEqual([
+        ['d', 1],
+        ['a', 1],
+        ['b', 1],
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('comes to the same from what changed as from every reply', () => {
+    const work = createLimitEstimate();
+    const held = new Map<string, ReplyRecord[]>();
+    let estimate: LimitUseEstimate = noLimitUse;
+    const step = (now: number, ...chats: [string, ReplyRecord[] | null][]) => {
+      for (const [chat, records] of chats)
+        if (records) held.set(chat, records);
+        else held.delete(chat);
+      const changes = work({
+        changed: chats,
+        order: [...held.keys()],
+        accounts: fleet,
+        live: [],
+        now,
+      });
+      estimate = changedLimitUse(estimate, structuredClone(changes));
+      const whole = estimateLimitUse([...held.values()].flat(), keys, [], now);
+      expect(estimate.byRun).toEqual(whole.byRun);
+      expect(estimate.byChat).toEqual(whole.byChat);
+      expect(estimate.weights).toEqual(whole.weights);
+      return changes;
+    };
+    const used = (chat: string, start: number, from: number, to: number) =>
+      reply({
+        run: `${chat}-${start}`,
+        conversationId: chat,
+        start,
+        end: start + 100,
+        before: point(start, ['seven_day', from, WEEK]),
+        after: point(start + 100, ['seven_day', to, WEEK]),
+      });
+    const a = [used('chat-a', 1000, 10, 12)];
+    const b = [used('chat-b', 2000, 12, 15)];
+    expect(step(5000, ['chat-a', a], ['chat-b', b]).runs).toHaveLength(2);
+    // Nothing moved.
+    expect(step(5001)).toMatchObject({ runs: [], chats: [] });
+    // One more reply changes its own chat alone.
+    const more = step(6000, ['chat-b', [...b, used('chat-b', 3000, 15, 16)]]);
+    expect(more.runs.map(([run]) => run)).toEqual(['chat-b-3000']);
+    expect(more.chats.map(([chat]) => chat)).toEqual(['chat-b']);
+    // A chat that is gone takes its estimate along.
+    expect(step(7000, ['chat-a', null]).chats).toEqual([['chat-a', null]]);
+    expect(estimate.byRun.has('chat-a-1000')).toBe(false);
+  });
+
+  // A thread: it takes copies, and answers later.
+  class Thread {
+    static started: Thread[] = [];
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    onerror: ((event: { preventDefault(): void }) => void) | null = null;
+    sent: Parameters<ReturnType<typeof createLimitEstimate>>[0][] = [];
+    ended = false;
+    work = createLimitEstimate();
+    constructor() {
+      Thread.started.push(this);
+    }
+    postMessage(change: (typeof this.sent)[number]) {
+      const copy = structuredClone(change);
+      this.sent.push(copy);
+      queueMicrotask(() => this.onmessage?.({ data: structuredClone(this.work(copy)) }));
+    }
+    terminate() {
+      this.ended = true;
+    }
+  }
+  const threads = async (test: () => Promise<void>) => {
+    Thread.started = [];
+    vi.stubGlobal('Worker', Thread);
+    try {
+      await test();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('hands the thread the replies that changed and takes what changed of the estimate', () =>
+    threads(async () => {
+      const told: LimitUseEstimate[] = [];
+      const thread = createLimitThread((estimate) => told.push(estimate));
+      const read = createReplyReader();
+      const list = proxy([saved('a', 100), saved('b', 200)]);
+      thread.update(input(finish(read(list))));
+      expect(told).toHaveLength(0);
+      await Promise.resolve();
+      expect(chatPoints(told[0], 'a')).toBe(1);
+      expect(chatPoints(told[0], 'b')).toBe(1);
+      // Only what changed goes there, and nothing is told while the estimate stays the same.
+      thread.update(input(finish(read(list, new Set()))));
+      await Promise.resolve();
+      expect(told).toHaveLength(1);
+      list[1].messages.push(...saved('b', 300).messages);
+      list.splice(0, 1);
+      thread.update(input(finish(read(list, new Set(['b'])))));
+      await Promise.resolve();
+      const [{ sent }] = Thread.started;
+      expect(sent.map((change) => change.changed.map(([id]) => id))).toEqual([
+        ['a', 'b'],
+        [],
+        ['b', 'a'],
+      ]);
+      expect(sent[2].changed[1][1]).toBeNull();
+      expect(told[1].byChat.has('a')).toBe(false);
+      expect(chatPoints(told[1], 'b')).toBe(2);
+      // Another workspace starts with none of it.
+      const [first] = Thread.started;
+      thread.update(input(finish(read(list, new Set(['b'])))));
+      thread.clear();
+      await Promise.resolve();
+      expect(first.ended).toBe(true);
+      expect(told).toHaveLength(3);
+      expect(told[2].byChat.size).toBe(0);
+      thread.update(input(finish(read([saved('z', 100)]))));
+      await Promise.resolve();
+      expect(Thread.started).toHaveLength(2);
+      expect([...told[3].byChat.keys()]).toEqual(['z']);
+    }));
+
+  it('works the estimate out in the window where no thread runs', () =>
+    threads(async () => {
+      const told: LimitUseEstimate[] = [];
+      const read = createReplyReader();
+      const chats = finish(read([saved('a', 100)]));
+      vi.stubGlobal('Worker', undefined);
+      const alone = createLimitThread((estimate) => told.push(estimate));
+      alone.update(input(chats));
+      expect(chatPoints(told[0], 'a')).toBe(1);
+      alone.update(input([...chats, ...finish(read([saved('b', 200)]))]));
+      expect(chatPoints(told[1], 'b')).toBe(1);
+      // A thread that fails, as one whose file is gone does, leaves its work to the window.
+      vi.stubGlobal('Worker', Thread);
+      told.length = 0;
+      const thread = createLimitThread((estimate) => told.push(estimate));
+      thread.update(input(chats));
+      const [failed] = Thread.started;
+      failed.onerror?.({ preventDefault() {} });
+      expect(failed.ended).toBe(true);
+      expect(chatPoints(told[0], 'a')).toBe(1);
+      await Promise.resolve();
+      thread.update(input([...chats, ...finish(read([saved('b', 200)]))]));
+      expect(told).toHaveLength(2);
+      expect(chatPoints(told[1], 'b')).toBe(1);
+      expect(Thread.started).toHaveLength(1);
+    }));
 });

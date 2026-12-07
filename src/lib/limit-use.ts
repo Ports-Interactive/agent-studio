@@ -37,16 +37,11 @@
  * the climbs better.
  *
  * The cost report (src/lib/cost-report.ts) adds up the same replies and climbs.
+ *
+ * All of this is worked out again whenever a reply or a reading changes, on a thread of its own
+ * (src/lib/limit-thread.ts), so this module imports nothing it would have to load with it.
  */
-import { untrack } from 'svelte';
-import { costedReply, ownCosts, type CostedReply } from './claude-costs';
-import { detached, liveField } from './detached';
 import type { Fleet } from './fleet';
-import { replyTokens, type AccountUsage } from './spend';
-import type { TokenUsage } from './domain';
-import type { TimeSpent } from './time-spent';
-import type { UsageSnapshot } from './usage';
-import { syntheticModel } from './usage-limits';
 
 /** Readings within this of each other name the same reset: Claude's moves by under a second. */
 const SAME_RESET_MS = 5 * 60_000;
@@ -83,52 +78,17 @@ export type ReplyRecord = {
   start: number;
   /** Seconds; none while it runs, when it ends now. */
   end: number | null;
-  /** The stretches in which it only waited (`replyWaits`), in seconds, in order. */
+  /** The stretches in which it only waited (src/lib/limit-replies.ts), in seconds, in order. */
   waits: Waits;
   /** Its time was recorded, so those are all of them. */
   timed: boolean;
-  /** What it cost by itself: a Claude reply in USD, a Codex reply in credits (`replyWeight`). */
+  /** What it cost by itself: a Claude reply in USD, a Codex reply in credits. */
   weight: number | null;
   before: Reading | null;
   after: Reading | null;
 };
 
 export type Waits = readonly (readonly [from: number, to: number])[];
-const noWaits: Waits = [];
-
-/**
- * What a reply records as waiting for someone or something else, using no model. Sub-agents it left
- * in the background use theirs while it waits for them, but few replies do (3% of those measured).
- */
-const WAITING = ['user', 'held', 'slot', 'turn', 'commands', 'background'];
-/** Waits shorter than this in all change no hour and no climb worth telling. */
-const WAITS_FROM_MS = 60_000;
-
-/**
- * The stretches of a reply that began at `start` (seconds) in which it only waited: for the user's
- * answer, for the computer, a build slot or its turn, or for its commands and background work
- * (`TimeSpent`). A reply saved before its time was recorded has none.
- */
-export function replyWaits(timeSpent: object | undefined, start: number): Waits {
-  const spent = timeSpent && (liveField(timeSpent, 'spent') as object | undefined);
-  if (!spent) return noWaits;
-  const waited = WAITING.reduce((ms, kind) => ms + Number(liveField(spent, kind) ?? 0), 0);
-  if (waited < WAITS_FROM_MS) return noWaits;
-  const timeline = detached(liveField(timeSpent, 'timeline')) as TimeSpent['timeline'];
-  if (!timeline) return noWaits;
-  const waits: [number, number][] = [];
-  let at = start;
-  for (let n = 0; n + 1 < timeline.runs.length; n += 2) {
-    const to = at + timeline.runs[n + 1] / 1000;
-    if (WAITING.includes(timeline.kinds[timeline.runs[n]])) {
-      const last = waits[waits.length - 1];
-      if (last?.[1] === at) last[1] = to;
-      else waits.push([at, to]);
-    }
-    at = to;
-  }
-  return waits.length ? waits : noWaits;
-}
 
 /** How many seconds a reply worked between two moments: those it ran there without waiting. */
 export function workedSeconds(
@@ -206,75 +166,13 @@ function sameReset(a: number | null, b: number | null) {
   return a == null ? b == null : b != null && Math.abs(a - b) <= SAME_RESET_MS;
 }
 
-/**
- * Codex's credits per million tokens of fresh input, cached input and output, by model, from its
- * rate card (https://help.openai.com/en/articles/20001106-codex-rate-card, read 2026-12-06), which
- * charges nothing for cache writes. Fast mode spends twice as much.
- */
-const CODEX_RATES: Record<string, readonly [number, number, number]> = {
-  '6.2-astra': [200, 10, 1000],
-  '6.2-sol': [50, 2.5, 250],
-  '6.1-sol': [50, 2.5, 250],
-  '6.1-terra': [25, 1.25, 125],
-  '6-astra': [250, 25, 1250],
-  '6-sol': [50, 5, 250],
-  '6-luna': [2.5, 0.25, 12.5],
-  '5.6-sol': [125, 12.5, 750],
-  '5.6-terra': [50, 5, 300],
-  '5.6-luna': [5, 0.5, 30],
-  '5.3-codex': [43.75, 4.375, 350],
-  '5.2': [43.75, 4.375, 350],
+/** The accounts and connections that tell whose a reply is. */
+export type LimitAccounts = {
+  accounts: readonly Pick<Fleet['accounts'][number], 'id' | 'provider' | 'name'>[];
+  connections: readonly Pick<Fleet['connections'][number], 'id' | 'accountId'>[];
 };
-const FAST_RATE = 2;
-
-/**
- * A Codex model's rates, named as its replies save it (`gpt-6.2-astra`, `GPT-6.1 Terra`,
- * `gpt-6.2-astra-law`): those of the longest name it starts with, else those of its line's nearest
- * version for a model the card does not list yet, else GPT-6.2 Sol's.
- */
-export function codexRates(model: string | null | undefined): readonly [number, number, number] {
-  const name = (model ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, '-')
-    .replace(/^gpt-/, '');
-  const names = Object.keys(CODEX_RATES);
-  const listed = names
-    .filter((key) => name === key || name.startsWith(`${key}-`))
-    .sort((a, b) => b.length - a.length)[0];
-  if (listed) return CODEX_RATES[listed];
-  const [, version, line] = /^(\d+(?:\.\d+)?)-([a-z]+)/.exec(name) ?? [];
-  const nearest = names
-    .filter((key) => line && key.endsWith(`-${line}`))
-    .map((key) => ({ key, off: Math.abs(parseFloat(key) - parseFloat(version)) }))
-    .sort((a, b) => a.off - b.off || parseFloat(b.key) - parseFloat(a.key))[0];
-  return CODEX_RATES[nearest?.key ?? '6.2-sol'];
-}
-
-/**
- * What a reply cost: the USD a Claude reply saved, which holds more than its own where its chat
- * says so (src/lib/claude-costs.ts), or the credits a Codex reply used, as Codex estimated them
- * where it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from
- * `previous`, the usage of the chat's latest earlier reply that reported tokens).
- */
-export function replyWeight(
-  provider: string,
-  usage: TokenUsage | undefined,
-  previous?: TokenUsage,
-  fast = false,
-): number | null {
-  if (!usage || usage.scope !== 'reply') return null;
-  if (provider === 'claude') return usage.costUsd ?? null;
-  if (provider !== 'codex') return null;
-  if (usage.replyCredits != null && usage.replyCredits > 0) return usage.replyCredits;
-  const tokens = replyTokens(provider, usage, previous);
-  if (tokens.input == null || tokens.output == null) return null;
-  const [fresh, cached, output] = codexRates(usage.model);
-  const reused = Math.min(tokens.cachedInput ?? 0, tokens.input);
-  const credits =
-    ((tokens.input - reused) * fresh + reused * cached + tokens.output * output) / 1e6;
-  return fast ? credits * FAST_RATE : credits;
-}
+/** An account's reading that a window holds, newer than any reply's. */
+export type LiveReading = { connectionId?: string | null; provider: string; snapshot: Reading };
 
 export type AccountKey = { key: string; name: string };
 export type AccountKeys = (
@@ -290,7 +188,7 @@ export type AccountKeys = (
  * whose connection was removed is its account's by the name it saved, so an account connected
  * again goes on where it was.
  */
-export function accountKeys(fleet: Pick<Fleet, 'accounts' | 'connections'>): AccountKeys {
+export function accountKeys(fleet: LimitAccounts): AccountKeys {
   const accounts = new Map(fleet.accounts.map((account) => [account.id, account]));
   const owners = new Map(
     fleet.connections.map((connection) => [connection.id, accounts.get(connection.accountId)]),
@@ -778,7 +676,7 @@ function lineWeights(evidence: Evidence): Map<string, number> | undefined {
 export function estimateLimitUse(
   records: readonly ReplyRecord[],
   keys: AccountKeys,
-  live: readonly { connectionId?: string | null; provider: string; snapshot: UsageSnapshot }[] = [],
+  live: readonly LiveReading[] = [],
   now = Date.now() / 1000,
   parts?: LimitPart[],
 ): LimitUseEstimate {
@@ -920,6 +818,68 @@ export function keepUnchanged(earlier: LimitUseEstimate, next: LimitUseEstimate)
   return next;
 }
 
+/** What an estimate is worked out from, with only the chats whose replies changed since the last. */
+export type LimitChange = {
+  /** Each such chat's replies, or none once it is gone. */
+  changed: [chat: string, records: readonly ReplyRecord[] | null][];
+  /** Every chat, in order. */
+  order: string[];
+  accounts: LimitAccounts;
+  live: readonly LiveReading[];
+  /** Seconds. */
+  now: number;
+};
+/** How an estimate differs from the one before it: a run or chat without uses has none any more. */
+export type LimitChanges = {
+  runs: [run: string, uses: LimitUse[] | null][];
+  chats: [chat: string, uses: LimitUse[] | null][];
+  weights: LimitUseEstimate['weights'];
+};
+
+/**
+ * The estimate as it goes on from one change to the next. Both what goes in and what comes out are
+ * only what changed, since each passes between the window and the thread as a copy: a reply's end
+ * changes about 280 of 3,800 runs' estimates, copied in a millisecond, where all take nine.
+ */
+export function createLimitEstimate(): (change: LimitChange) => LimitChanges {
+  const chats = new Map<string, readonly ReplyRecord[]>();
+  let last = noLimitUse;
+  const differences = (was: Map<string, LimitUse[]>, now: Map<string, LimitUse[]>) => {
+    const changes: [string, LimitUse[] | null][] = [];
+    for (const [key, uses] of now) if (was.get(key) !== uses) changes.push([key, uses]);
+    for (const key of was.keys()) if (!now.has(key)) changes.push([key, null]);
+    return changes;
+  };
+  return ({ changed, order, accounts, live, now }) => {
+    for (const [chat, records] of changed)
+      if (records) chats.set(chat, records);
+      else chats.delete(chat);
+    const records = order.flatMap((chat) => chats.get(chat) ?? []);
+    const was = last;
+    last = keepUnchanged(was, estimateLimitUse(records, accountKeys(accounts), live, now));
+    return {
+      runs: differences(was.byRun, last.byRun),
+      chats: differences(was.byChat, last.byChat),
+      weights: last.weights,
+    };
+  };
+}
+
+/** An estimate with what changed since. */
+export function changedLimitUse(
+  estimate: LimitUseEstimate,
+  { runs, chats, weights }: LimitChanges,
+): LimitUseEstimate {
+  const changed = (was: Map<string, LimitUse[]>, changes: LimitChanges['runs']) => {
+    const next = new Map(was);
+    for (const [key, uses] of changes)
+      if (uses) next.set(key, uses);
+      else next.delete(key);
+    return next;
+  };
+  return { byRun: changed(estimate.byRun, runs), byChat: changed(estimate.byChat, chats), weights };
+}
+
 /** A chat's part of the share a bar shows: the same account, limit and reset. */
 export function windowShare(
   uses: readonly LimitUse[] | undefined,
@@ -991,207 +951,4 @@ export function limitRows(limits: readonly LimitTotal[]) {
 export function shareLabel(percent: number) {
   if (percent < 0.05) return '<0.1%';
   return `≈ ${percent.toLocaleString('en-US', { maximumFractionDigits: percent < 10 ? 1 : 0 })}%`;
-}
-
-type Kept = {
-  inputs: unknown[];
-  /** The reply as its message has it, and with what it cost by itself. */
-  read: ReplyRecord | null;
-  record: ReplyRecord | null;
-  /** What tells that cost, for a Claude reply. */
-  costed: CostedReply | null;
-};
-
-/**
- * Reads the replies of the page's live conversations for the estimate, through
- * src/lib/detached.ts: a reply is read again only when a field the estimate uses was replaced, as
- * every change of a message replaces the part it changes (src/lib/chat-snapshots.ts).
- */
-export function createReplyReader() {
-  const kept = new WeakMap<object, Kept>();
-  const charged = new WeakMap<object, { costed: CostedReply[]; own: (number | null)[] }>();
-  // Claude replies count what each cost by itself, which the whole chat tells
-  // (src/lib/claude-costs.ts); it is worked out again once one of them changed.
-  const charge = (chat: object, replies: readonly Kept[]) => {
-    const costed = replies.flatMap((reply) => reply.costed ?? []);
-    let known = charged.get(chat);
-    if (
-      !known ||
-      known.costed.length !== costed.length ||
-      known.costed.some((reply, n) => reply !== costed[n])
-    )
-      charged.set(chat, (known = { costed, own: ownCosts(costed) }));
-    let n = 0;
-    for (const reply of replies) {
-      if (!reply.costed) continue;
-      const weight = known.own[n++];
-      if (reply.read && reply.record?.weight !== weight)
-        reply.record = reply.read.weight === weight ? reply.read : { ...reply.read, weight };
-    }
-  };
-  return (conversations: unknown): ReplyRecord[] =>
-    untrack(() => {
-      const records: ReplyRecord[] = [];
-      if (!conversations || typeof conversations !== 'object') return records;
-      const count = (liveField(conversations, 'length') as number | undefined) ?? 0;
-      for (let c = 0; c < count; c++) {
-        const chat = liveField(conversations, c) as object | undefined;
-        const messages = chat && (liveField(chat, 'messages') as object | undefined);
-        if (!chat || !messages) continue;
-        const chatId = liveField(chat, 'id') as string;
-        const chatSettings = liveField(chat, 'settings') as object | undefined;
-        const length = (liveField(messages, 'length') as number | undefined) ?? 0;
-        // The usage of the latest reply that reported tokens, which a Codex reply's own count from.
-        let previous: object | undefined;
-        const replies: Kept[] = [];
-        for (let m = 0; m < length; m++) {
-          const message = liveField(messages, m) as object | undefined;
-          if (!message || liveField(message, 'role') !== 'assistant') continue;
-          const settings = (liveField(message, 'settings') as object | undefined) ?? chatSettings;
-          const usage = liveField(message, 'usage') as object | undefined;
-          const earlier = previous;
-          if (usage && liveField(usage, 'input') != null) previous = usage;
-          const inputs = [
-            chatId,
-            liveField(message, 'accountUsage'),
-            usage,
-            settings,
-            settings && liveField(settings, 'connectionId'),
-            chatSettings && liveField(chatSettings, 'connectionId'),
-            liveField(message, 'status'),
-            liveField(message, 'durationMs'),
-            liveField(message, 'runId'),
-            earlier,
-            settings && liveField(settings, 'fastMode'),
-            liveField(message, 'executionLabel'),
-            liveField(message, 'timeSpent'),
-          ];
-          let reply = kept.get(message);
-          if (!reply || reply.inputs.some((value, n) => value !== inputs[n])) {
-            const was = reply;
-            const readings = was?.inputs[1] === inputs[1] ? was?.read : null;
-            const next = readReply(message, chatId, settings, chatSettings, readings, earlier);
-            const cost = readCost(message, settings);
-            // A running reply replaces its usage with each request; its record stays the same
-            // object while nothing the estimate reads changed.
-            const read = was?.read && next && sameRecord(was.read, next) ? was.read : next;
-            const record = was && read === was.read ? was.record : read;
-            const costed = was?.costed && cost && sameCost(was.costed, cost) ? was.costed : cost;
-            kept.set(message, (reply = { inputs, read, record, costed }));
-          }
-          replies.push(reply);
-        }
-        charge(chat, replies);
-        for (const { record } of replies) if (record) records.push(record);
-      }
-      return records;
-    });
-}
-
-/** A Claude reply's saved cost, and what tells how much of it is its own. */
-function readCost(message: object, settings: object | undefined): CostedReply | null {
-  if (!settings || liveField(settings, 'provider') !== 'claude') return null;
-  const timeSpent = liveField(message, 'timeSpent') as object | undefined;
-  const spent = timeSpent && (liveField(timeSpent, 'spent') as object | undefined);
-  return costedReply(
-    {
-      usage: detached(liveField(message, 'usage')) as TokenUsage | undefined,
-      modelName: liveField(message, 'modelName') as string | undefined,
-      createdAt: String(liveField(message, 'createdAt')),
-      durationMs: liveField(message, 'durationMs') as number | undefined,
-    },
-    Boolean(liveField(settings, 'fastMode')),
-    spent ? Number(liveField(spent, 'startup') ?? 0) : null,
-  );
-}
-const sameCost = (a: CostedReply, b: CostedReply) =>
-  a.cost === b.cost &&
-  a.from === b.from &&
-  a.tokens === b.tokens &&
-  a.start === b.start &&
-  a.end === b.end &&
-  a.startup === b.startup;
-
-const sameWaits = (a: Waits, b: Waits) =>
-  a.length === b.length && a.every(([from, to], n) => from === b[n][0] && to === b[n][1]);
-const sameRecord = (a: ReplyRecord, b: ReplyRecord) =>
-  a.run === b.run &&
-  a.conversationId === b.conversationId &&
-  a.connectionId === b.connectionId &&
-  a.accountLabel === b.accountLabel &&
-  a.timed === b.timed &&
-  sameWaits(a.waits, b.waits) &&
-  a.provider === b.provider &&
-  a.model === b.model &&
-  a.start === b.start &&
-  a.end === b.end &&
-  a.weight === b.weight &&
-  a.before === b.before &&
-  a.after === b.after;
-
-/**
- * `readings` are the record's readings read before, when its `accountUsage` is the same, and
- * `earlier` the usage of the chat's latest earlier reply that reported tokens.
- */
-function readReply(
-  message: object,
-  conversationId: string,
-  settings: object | undefined,
-  chatSettings: object | undefined,
-  readings: Pick<ReplyRecord, 'before' | 'after'> | null | undefined,
-  earlier?: object,
-): ReplyRecord | null {
-  const status = liveField(message, 'status');
-  const usage = detached(liveField(message, 'usage')) as TokenUsage | undefined;
-  const provider = String((settings && liveField(settings, 'provider')) ?? '');
-  const weight = replyWeight(
-    provider,
-    usage,
-    detached(earlier) as TokenUsage | undefined,
-    Boolean(settings && liveField(settings, 'fastMode')),
-  );
-  // A reply whose account could not be read still cost what it says. One without either, such as
-  // an imported chat's, tells nothing.
-  if (!liveField(message, 'accountUsage') && weight == null && status !== 'running') return null;
-  const observed = readings
-    ? undefined
-    : (detached(liveField(message, 'accountUsage')) as AccountUsage | undefined);
-  const createdAt = Date.parse(String(liveField(message, 'createdAt'))) / 1000;
-  const before = readings ? readings.before : (observed?.before ?? null);
-  const after = readings ? readings.after : (observed?.after ?? null);
-  const start = before?.checkedAt ?? (Number.isFinite(createdAt) ? createdAt : null);
-  if (start == null) return null;
-  const durationMs = liveField(message, 'durationMs');
-  const connectionId =
-    ((settings && liveField(settings, 'connectionId')) as string | undefined) ??
-    ((chatSettings && liveField(chatSettings, 'connectionId')) as string | undefined) ??
-    null;
-  // Claude Code's own messages name no model that ran.
-  const model =
-    (usage?.model === syntheticModel ? undefined : usage?.model) ??
-    (liveField(message, 'modelName') as string | undefined) ??
-    ((settings && liveField(settings, 'model')) as string | undefined) ??
-    '';
-  // Saved as the account and its computer: `Work · Desktop / Windows`.
-  const label = liveField(message, 'executionLabel') as string | undefined;
-  const timeSpent = liveField(message, 'timeSpent') as object | undefined;
-  return {
-    run: (liveField(message, 'runId') as string | undefined) ?? String(liveField(message, 'id')),
-    conversationId,
-    connectionId,
-    accountLabel: label?.split(' · ')[0] || null,
-    provider,
-    model: model.toLowerCase(),
-    waits: replyWaits(timeSpent, start),
-    timed: !!(timeSpent && liveField(timeSpent, 'timeline')),
-    start,
-    end:
-      status === 'running'
-        ? null
-        : (after?.checkedAt ??
-          (typeof durationMs === 'number' ? start + durationMs / 1000 : start)),
-    weight,
-    before,
-    after,
-  };
 }

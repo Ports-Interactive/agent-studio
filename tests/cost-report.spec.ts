@@ -480,6 +480,10 @@ test('the Viewer shows the same costs from the chats its relay holds', async ({ 
     ]);
     await choice(page, 'Amounts', 'Per hour worked').click();
     await expect(tile(page, 'Estimated cost')).toContainText('$44.44');
+    // The built app's policy lets the limit estimate run beside the window too.
+    await expect
+      .poll(() => page.workers().map((worker) => worker.url()))
+      .toEqual([expect.stringContaining('limit-use.worker')]);
     expect(errors).toEqual([]);
   } finally {
     server.closeAllConnections();

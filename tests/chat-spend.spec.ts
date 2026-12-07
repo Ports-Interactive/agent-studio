@@ -216,6 +216,10 @@ test("the open chat's estimated part of each limit is hatched over its bar", asy
   const weekly = strip.getByRole('button', { name: /^Show Weekly usage details/ });
   const share = weekly.locator('.chat-share');
   await expect(share).toHaveAttribute('style', /left: 25%; width: 6%/, { timeout: 10_000 });
+  // It is worked out beside the window, which it would hold up (src/lib/limit-thread.ts).
+  expect(page.workers().map((worker) => worker.url())).toEqual([
+    expect.stringContaining('limit-use.worker'),
+  ]);
   await expect(weekly).toHaveAttribute('title', /This chat: ≈ 6%.$/);
   await expect(weekly.getByRole('progressbar')).toHaveAttribute(
     'aria-valuetext',

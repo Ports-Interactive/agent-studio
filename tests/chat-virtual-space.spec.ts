@@ -347,6 +347,99 @@ test('collapsing while following fills the space with new content before followi
   await page.evaluate(() => (window as any).finishCapabilities('complete'));
 });
 
+test('asking for the end where the chat cannot go further follows it again', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    const stdout = Array.from({ length: 300 }, (_, i) => `module ${i + 1} built\n`).join('');
+    (window as any).toolOutputs = { 'claude:build': { stdout, exitCode: 0 } };
+  });
+  await emit(page, {
+    kind: 'tool',
+    tool: {
+      id: 'claude:build',
+      name: 'Run command',
+      category: 'tool',
+      operation: 'command',
+      commandRun: true,
+      command: 'npm run build',
+      revision: 1,
+      status: 'complete',
+      sources: [],
+      agents: [],
+      output: { lines: 300, bytes: 5000, exitCode: 0 },
+    },
+  });
+  const summary = '.live-row > summary';
+  await page.locator(summary).click();
+  const output = page.getByRole('region', { name: 'Output text' });
+  await expect(output).toContainText('module 300 built');
+  const atEnd = async () => {
+    const end = await measure(page, summary);
+    return end.max - end.top;
+  };
+  const lines = () => output.evaluate((el) => Math.round(el.scrollTop));
+  // Beside the text, where the wheel scrolls the chat itself.
+  const beside = () => page.locator('.chat-scroll').hover({ position: { x: 20, y: 20 } });
+  const answer = (count: number) =>
+    emit(page, { kind: 'text', text: Array(count).fill('Streaming answer.').join('\n\n') });
+  await beside();
+  await page.mouse.wheel(0, 50000);
+  await expect.poll(atEnd).toBeLessThan(2);
+
+  // Turned up inside the output, the wheel stops following; turned down there, or with a key, it
+  // goes on in the output and not to the chat's end.
+  await output.hover();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(lines).toBe(600);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(lines).toBe(300);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(lines).toBe(400);
+  await output.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(lines).toBeGreaterThan(400);
+  const reading = (await measure(page, summary)).top;
+  await answer(2);
+  await expect(page.locator('.message-content > .prose p')).toHaveCount(2);
+  await page.waitForTimeout(300);
+  expect(Math.abs((await measure(page, summary)).top - reading)).toBeLessThan(1);
+  await beside();
+  await page.mouse.wheel(0, 50000);
+  await expect.poll(atEnd).toBeLessThan(2);
+
+  // At the end itself, the wheel turned down in the chat follows the reply again.
+  await output.hover();
+  await page.mouse.wheel(0, -200);
+  await expect.poll(lines).toBeLessThan(250);
+  await frames(page);
+  expect(await atEnd()).toBeLessThan(2);
+  await beside();
+  await page.mouse.wheel(0, 100);
+  await frames(page);
+  await answer(3);
+  await expect(page.locator('.message-content > .prose p')).toHaveCount(3);
+  await expect.poll(atEnd).toBeLessThan(2);
+
+  // So it does at held space, which new content fills first.
+  await page.mouse.wheel(0, -60);
+  await expect.poll(atEnd).toBeGreaterThan(50);
+  await page.locator(summary).click();
+  await frames(page);
+  const held = await measure(page, summary);
+  expect(held.space).toBeGreaterThan(150);
+  expect(held.max - held.top).toBeLessThan(1);
+  await beside();
+  await page.mouse.wheel(0, 100);
+  await frames(page);
+  expect(Math.abs((await measure(page, summary)).top - held.top)).toBeLessThan(1);
+  await answer(40);
+  await expect(page.locator('.message-content > .prose p')).toHaveCount(40);
+  await expect.poll(atEnd).toBeLessThan(2);
+  expect((await measure(page, summary)).space).toBe(0);
+  expect((await measure(page, summary)).top).toBeGreaterThan(held.top + 200);
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+});
+
 test('show fewer files keeps visible content or the control in place', async ({ page }) => {
   await start(page);
   await page.evaluate(() => {

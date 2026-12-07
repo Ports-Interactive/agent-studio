@@ -257,6 +257,15 @@ test('the Viewer opens a chat again where the reader left it, once it has read i
   const directory = mkdtempSync(join(tmpdir(), 'studio-light-places-'));
   const token = 'synthetic-viewer-light-places-owner-key';
   const server = createRelay({ token, directory, webDirectory: resolve('build') });
+  // Chats read whole wait for this before they arrive.
+  let arrival: Promise<void> | undefined;
+  const handleRequest = server.listeners('request')[0];
+  server.removeAllListeners('request');
+  server.on('request', (request, response) => {
+    const handle = () => handleRequest.call(server, request, response);
+    if (arrival && request.url === '/v1/state/chats') void arrival.then(handle);
+    else handle();
+  });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
@@ -327,6 +336,21 @@ test('the Viewer opens a chat again where the reader left it, once it has read i
     await expect(page.locator('summary[aria-label="Work history"]')).toHaveCount(0);
     await open('Fix the build');
     await expect(page.locator('.activity-summary')).toHaveAttribute('open', '');
+    await expect(page.locator('.activity-group').first()).toHaveAttribute('open', '');
+    await expect.poll(async () => Math.abs((await below()) - call)).toBeLessThanOrEqual(1);
+
+    // Left again before the rest of it arrived, it keeps that place.
+    let arrive = () => {};
+    arrival = new Promise<void>((done) => (arrive = done));
+    await open('Still running elsewhere');
+    await expect(page.getByText('Answer paragraph 1.', { exact: true })).toHaveCount(0);
+    await open('Fix the build');
+    await expect(page.getByText('Answer paragraph 1.', { exact: true })).toBeAttached();
+    await expect(page.locator('.activity-summary')).toHaveCount(0);
+    await open('Still running elsewhere');
+    await expect(page.getByText('Answer paragraph 1.', { exact: true })).toHaveCount(0);
+    arrive();
+    await open('Fix the build');
     await expect(page.locator('.activity-group').first()).toHaveAttribute('open', '');
     await expect.poll(async () => Math.abs((await below()) - call)).toBeLessThanOrEqual(1);
   } finally {

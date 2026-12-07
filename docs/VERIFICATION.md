@@ -1,5 +1,29 @@
 # Verification — 2026-09-08
 
+## A chat scrolled all the way down comes back at its end — 2026-12-06
+
+Reported by the user: "while in an active when you scroll all the way down and then move to another chat when you get back to it the scroll still where I leave but in this case as I scrolled all the way down it should have keep at the end of the chat when I get back".
+
+- Cause, where Windows scales the display: a smooth scroll ends in steps shorter than a pixel (0.67 px at 150%), and `scrolled` passed over each event that moved less than a pixel from the one before. The chat came to its very end while it was last read 2.7 to 8 px above, so it counted as being read there, and came back there.
+- Cause, at any scale: the browser carries a notch of the wheel, a key that scrolls or a press on the scrollbar's track to where the end was at that moment, in 150 to 200 ms. What a running reply wrote meanwhile left the chat a line or two short of the new end, and no longer following it.
+- Change: moves under a pixel add up until they are read. `src/lib/seen-end.ts` remembers where the end was lately, and a chat scrolled down to an end it had from 150 ms before the reader asked goes on to the end it has now and follows it. What the reader opened themselves does not count as having arrived, so going on into it stays in it.
+- Also changed: a chat left with its end in view comes back at its end though it was not following, as after the wheel turned up inside a long output there. At the end, the wheel turned down or a key that scrolls down follows it again. The wheel turned up in a chat that fits its view no longer stops it following, and the first pixel or two up from the end no longer resumes it. The sub-agent panel follows by the same rules. A chat the Viewer has not read whole yet keeps its place when it is left again.
+- Measured in Edge at 240 Hz: how often the chat follows its reply after a reader turned the wheel, a notch every 50 to 220 ms, until the end came into view. 12 rounds each, a paragraph being about 36 px:
+
+| Output | 100% before | 100% after | 150% before | 150% after |
+| --- | ---: | ---: | ---: | ---: |
+| None | 12 | 12 | 0 | 12 |
+| A paragraph every 1,000 ms | 11 | 12 | 1 | 12 |
+| Every 300 ms | 4 | 12 | 0 | 12 |
+| Every 120 ms | 0 | 12 | 0 | 12 |
+
+- At a paragraph every 60 ms it followed in 23 of 24 rounds after the change; in the other, the reader never caught up with the end.
+- Unit: `seen-end.test.ts` (11 tests).
+- Browser: `chat-end.spec.ts` (new, 12 tests) draws at a real 150% (`--force-device-scale-factor`; Playwright's own device scale keeps whole pixels) and turns the wheel through the browser's smooth scrolling (`chrome.gpuBenchmarking`; Playwright's wheel jumps). It covers the reported steps, a reply that writes on while the wheel, End, Page Down, the space bar or the scrollbar takes the reader down, and the sub-agent panel. New tests in `chat-places.spec.ts` and `viewer-light-chats.spec.ts` (Edge and WebKit) and in `chat-virtual-space.spec.ts` cover the rest. They fail on the original code, the reported steps with the real wheel in about half the runs and in steps shorter than a pixel in every run. Two tests guard the rule's limits, a long passage that arrived and a call just opened at the end: they pass on the original code and fail once their limit is taken out.
+- Pipeline: the branch was level with a freshly fetched `origin/development` (1943fb5); `npm run check` (0 errors and 0 warnings in 5,559 files), `npm run test` (1,279 tests in 136 files), `npm run build`, `npm run test:e2e` (589 tests: 583 in the whole run, none of them failing, until the computer was restarted, and the other 6 after that). An earlier whole run lost four, which passed alone: three federation tests that were under way when Vite first met `@xyflow/svelte` in this worktree and reloaded every open page, and a page whose request Windows refused with `ERR_NO_BUFFER_SPACE`. After the whole run only `chat-end.spec.ts` changed: one of its tests began while the browser still carried the last turn of the wheel and failed 5 times in 60, so the wheel now waits until the chat rests, and the 12 tests passed 25 times each. No Rust changed since 42df7a3, whose `cargo fmt`, `clippy` and `test` passed, so they were not run again.
+- Not exercised: the native app, whose WebView2 is the engine the Edge tests ran in, and touch screens.
+- Choices of mine, not confirmed: the 150 ms and the second after which a scroll no longer counts; that a chat left with its end in view always comes back at its end; the same rules for the sub-agent panel. A screen's job output and a workflow run's history follow their ends by rules of their own, which did not change.
+
 ## The composer's Branch is one button, and its tools show their icons alone — 2026-12-06
 
 Asked by the user: "Can you make it just one button where when we click on it, it expands into a dropdown/popover? Also make all buttons apart from the Build/Plan be icon only (remove label from fast and templates) for consistency".

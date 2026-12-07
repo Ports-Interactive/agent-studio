@@ -119,6 +119,56 @@ test('each chat opens where the reader left it, and at its end when they followe
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
+test('a chat left with its end in view comes back at its end @webkit', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await page.evaluate(() => {
+    const stdout = Array.from({ length: 300 }, (_, i) => `module ${i + 1} built\n`).join('');
+    (window as any).toolOutputs = { 'claude:build': { stdout, exitCode: 0 } };
+  });
+  await input(page).fill(`Build the project\n\n${paragraphs('Context', 30)}`);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  const emit = (event: unknown) =>
+    page.evaluate((event) => (window as any).emitCapability(event), event);
+  await emit({
+    kind: 'tool',
+    tool: {
+      id: 'claude:build',
+      name: 'Run command',
+      category: 'tool',
+      operation: 'command',
+      commandRun: true,
+      command: 'npm run build',
+      revision: 1,
+      status: 'complete',
+      sources: [],
+      agents: [],
+      output: { lines: 300, bytes: 5000, exitCode: 0 },
+    },
+  });
+  await page.locator('.live-row > summary').click();
+  const output = page.getByRole('region', { name: 'Output text' });
+  await expect(output).toContainText('module 300 built');
+  await jump(page).click();
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+
+  // The wheel turned up in the output at the end of the running chat scrolls the output alone.
+  const lines = () => output.evaluate((el) => Math.round(el.scrollTop));
+  await output.hover();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(lines).toBe(600);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(lines).toBe(400);
+  await frames(page);
+  expect(await fromEnd(page)).toBeLessThan(2);
+  await newChat(page);
+  await emit({ kind: 'text', text: paragraphs('Answer', 30) });
+  await choose(page, 'Build the project');
+  await expect(page.getByText('Answer paragraph 30.', { exact: true })).toBeInViewport();
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
 test('a chat comes back with what the reader opened in it, at the call being read @webkit', async ({
   page,
 }) => {

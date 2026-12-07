@@ -292,6 +292,8 @@ async function desktop(page: Page) {
         throw new Error(`The other computer's patch got ${response.status}`);
     },
     async close() {
+      // The page goes on polling, and would keep a connection busy at this moment open for good.
+      relay.closeAllConnections();
       await new Promise<void>((resolve) => relay.close(() => resolve()));
       rmSync(directory, { recursive: true, force: true });
     },

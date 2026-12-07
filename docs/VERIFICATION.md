@@ -1,5 +1,37 @@
 # Verification — 2026-09-08
 
+## The window no longer stutters while replies run, and messages start sooner — 2026-12-07
+
+Asked by the user: "I have a feeling that since the last update (1.5.0) the app is lagging more than usual, but I'm unsure if it's just because my PC is being exausted or it's trully a real performance regression, can you investigate that?", and then to fix, of what was found, "The estimate, the spinner and sidebar icons, and the account checks".
+
+- Found: both were true. The computer was busy with other chats' work, and 1.5.0 was slower than 1.4.8. Side by side in headless Edge, with a copy of the user's workspace (907 MB, 4,092 replies) and its six running replies streaming, 1.5.0 froze for more than 50 ms 9.1 times a minute and 1.4.8 2.4 times; without its limit estimate 1.5.0 did 2.4 times too. The icons that turn and the account lookups were there before, except the marks 1.5.0 put in the sidebar. What each cost, and the rules that keep it from coming back, are in [PERFORMANCE.md](PERFORMANCE.md).
+- Estimate: the page reads only the chats that changed, at most 5 ms at a time (`src/lib/limit-replies.ts`), and a thread works the estimate out (`src/lib/limit-thread.ts`). It comes to the same numbers: 39 estimates over the user's real replies, 1,007,388 numbers in all, were within 8.7e-10 points of 1.5.0's.
+- Icons: `Spinner.svelte` turns a box around the icon in all 41 places that turned the icon itself, and so do the sidebar's marks and its question. The gauge of a chat that measures needed more: two animations turned its needle, which the browser also moves on the window's thread, so each has a box of its own now. Pictures of the spinners and marks were the same as 1.5.0's, pixel for pixel, the gauge's at 42 moments of its movement.
+- Accounts: the app keeps the registry in memory (`saved::fleet`), and a message's history check takes its conversation from the last save. Images and tool results no chat names any more are looked for at most once an hour, where each reply's end read the whole file twice for them.
+- Measured again, the versions side by side on a newer copy of the workspace (909 MB):
+
+| | 1.5.0 | Now | 1.4.8 | Now |
+| --- | --- | --- | --- | --- |
+| Seconds measured, six replies streaming | 150 | 150 | 100 | 100 |
+| Window's thread busy, per second | 410 ms | 165 ms | 167 ms | 171 ms |
+| Freezes over 50 ms, per minute | 8.8 | 2.0 | 6.0 | 5.4 |
+
+| What moves, with nothing else going on | 1.5.0 | Now |
+| --- | --- | --- |
+| A running reply's spinner | 209 to 248 ms of each second | 11 to 13 ms |
+| Three chats' hourglasses | 93 ms | 14 ms |
+| The gauge of a chat waiting to measure | 155 ms | 11 ms |
+| The gauges of one measuring | 178 ms | 13 ms |
+| A compaction's mark | 74 ms | 17 ms |
+| Nothing | 8 to 13 ms | 11 to 15 ms |
+
+- Native: isolated debug builds of 1.5.0 and of this ran on a hidden desktop with a made-up workspace (151 MB of chats, 14 accounts) and Claude Code and Codex played by a script. A start read the file 25 times over and reached 2.6 GB of memory; now 6 times and 0.46 GB. A message's CLI started 1.9 to 2.3 seconds after Send, the file read 10 or 11 times meanwhile; now after 0.2 seconds, the file not read at all. The estimate's thread ran in WebView2 under the app's own policy.
+- Unit: `limit-use.test.ts` (5 more tests): only changed chats are read, the window goes on between chats, what changed comes to the same as everything, a thread is handed plain copies of what changed, and the window does the work where no thread runs. `saved.rs` and `lib.rs` (4 more): accounts come from memory until another file takes the place of theirs, also when 24 lookups come at once, and after a write or an open with the file's contents taken away.
+- Browser: every desktop test now fails the run when an icon goes on moving by itself, which a throwaway test proved. `sidebar-motion.spec.ts` counts how often the window works out its styles while all six marks move: 4 to 6 times a second, and 240 with the gauge's two animations put back, where 20 fails. `chat-spend.spec.ts` and `cost-report.spec.ts` find the estimate's thread on the desktop and in the Viewer.
+- Pipeline (on a freshly fetched `origin/development`, 418ac22): `npm run check` (0 errors and 0 warnings in 5,604 files), 1,388 Vitest tests in 146 files, the build, `cargo fmt --check`, Clippy with warnings denied, 881 Rust tests (65 opt-in ignored), and 680 browser tests: 679 in one whole run, and `performance.spec.ts:542` when run again alone. Each update it times had taken 25.7 ms, where 25 fails, with the processor 96% busy with other chats' work. The Rust tests passed whole the second time: in the first, `claude_settings_failure_never_sends_the_prompt_or_reuses_partial_state` read a file its PowerShell fixture still held open.
+- Not exercised: the user's own app with their workspace; macOS, Linux and a real phone; a Viewer left open while its relay is updated, whose thread's file is then gone.
+- Left as it was: each save still writes the whole file (911 MB in about 0.4 seconds on the user's computer); the Cost report works itself out in the window while it shows, 50 to 100 ms each time; the dashes of a running connection in a workflow's graph, which the graph's library draws, still move on the window's thread.
+
 ## The send button stops a running reply, and Steer has an icon — 2026-12-07
 
 Asked by the user, after pictures of the composer while a reply runs: "Move the stop button to the send button itself, and rename the steer now to just steer with an icon, you can show the icon only when there is no space".

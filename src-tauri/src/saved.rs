@@ -1,15 +1,55 @@
-//! Typed reads of the saved workspace file. Commands read the file again on every call, so it
-//! stays the source of truth, but most need only the account registry or a few fields of each
-//! conversation. Deserializing into these types lets serde skip everything else, chiefly
-//! conversation history, without building a `Value` tree of the whole file.
+//! Typed reads of the saved workspace file, for commands that need only the account registry or a
+//! few fields of each conversation. Deserializing into these types lets serde skip everything
+//! else, chiefly conversation history, without building a `Value` tree of the whole file.
+//!
+//! Even so a read goes through all of it, so the registry is kept in memory as the file holds it.
+//! Until 2026-12-07 every lookup of an account read the file again: 907 MB by then, for 0.8 seconds
+//! and as much memory each time. The two dozen account checks of a start did so at once, which took
+//! 23 GB, and each message sent did three or four times over before its CLI started
+//! (docs/PERFORMANCE.md).
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::Value;
-use std::path::Path;
+use serde_json::{value::RawValue, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The whole saved workspace file. It has no size limit: a reader that stopped short would
 /// silently drop the conversations past its bound and report the file as unreadable.
 pub fn bytes(root: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(root.join("workspace.json"))
+}
+
+/// What tells a workspace file from the one that replaces it: its size and when it was written.
+type Stamp = (u64, SystemTime);
+
+fn stamp(root: &Path) -> Option<Stamp> {
+    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
+    Some((file.len(), file.modified().ok()?))
+}
+
+/// The registry of each app data folder's workspace file, with the file it came from. The app has
+/// one such folder, and its tests many.
+static FLEETS: Mutex<BTreeMap<PathBuf, (Stamp, Value)>> = Mutex::new(BTreeMap::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps the registry of the workspace file in `root`, which was just written or read.
+pub fn keep_fleet(root: &Path, fleet: Option<&Value>) {
+    if let Some(stamp) = stamp(root) {
+        let fleet = fleet.cloned().unwrap_or_default();
+        lock(&FLEETS).insert(root.into(), (stamp, fleet));
+    }
+}
+
+/// The registry kept for `root`, while its file is the one it came from.
+fn kept_fleet(root: &Path) -> Option<Value> {
+    let stamp = stamp(root)?;
+    let fleets = lock(&FLEETS);
+    let (from, fleet) = fleets.get(root)?;
+    (*from == stamp).then(|| fleet.clone())
 }
 
 /// The computer and account registry (`fleet`) as saved in `root`'s workspace file.
@@ -19,10 +59,25 @@ pub fn fleet(root: &Path, missing: &str, unreadable: &str) -> Result<Value, Stri
         #[serde(default)]
         fleet: Value,
     }
+    // The first of the lookups that come at once reads the file for all of them.
+    static READING: Mutex<()> = Mutex::new(());
+    if let Some(fleet) = kept_fleet(root) {
+        return Ok(fleet);
+    }
+    let _reading = lock(&READING);
+    if let Some(fleet) = kept_fleet(root) {
+        return Ok(fleet);
+    }
+    let read = stamp(root);
     let bytes = bytes(root).map_err(|_| missing)?;
-    parse::<Saved>(&bytes)
+    let fleet = parse::<Saved>(&bytes)
         .map(|saved| saved.fleet)
-        .ok_or_else(|| unreadable.into())
+        .ok_or(unreadable)?;
+    // A file replaced meanwhile is read again by the next lookup.
+    if read.is_some() && read == stamp(root) {
+        keep_fleet(root, Some(&fleet));
+    }
+    Ok(fleet)
 }
 
 /// The fields of a saved conversation that commands check requests against. Messages keep
@@ -48,6 +103,10 @@ pub struct Message {
     #[serde(default, rename = "runId")]
     pub run_id: Value,
 }
+/// A conversation from the text it was saved as, or `None` if that is unreadable.
+pub fn conversation(text: &RawValue) -> Option<Conversation> {
+    serde_json::from_str(text.get()).ok()
+}
 /// The conversations of a workspace file's contents, or `None` if it is unreadable.
 pub fn conversations(bytes: &[u8]) -> Option<Vec<Conversation>> {
     #[derive(Deserialize)]
@@ -61,6 +120,24 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     // Skipped strings are not decoded, but a file with invalid text anywhere stays unreadable.
     std::str::from_utf8(bytes).ok()?;
     serde_json::from_slice(bytes).ok()
+}
+
+/// Looks for what no saved chat names any more, such as the images of deleted ones. Each reads the
+/// whole file, and what is found goes only once it is an hour old, so once an hour is enough.
+pub struct Sweep(Mutex<Option<Instant>>);
+impl Sweep {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+    /// Whether to look now.
+    pub fn due(&self, now: Instant) -> bool {
+        let mut last = lock(&self.0);
+        let due = last.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(3600));
+        if due {
+            *last = Some(now);
+        }
+        due
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +230,66 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_registry_until_its_file_is_replaced() {
+        let root = saved(&workspace());
+        let name = |fleet: Value| fleet["computers"][0]["name"].clone();
+        let look = || super::fleet(root.path(), "missing", "unreadable").map(name);
+        assert_eq!(look(), Ok("Host".into()));
+        // What a lookup finds comes from memory: it finds what is kept, whatever the file holds.
+        keep_fleet(root.path(), Some(&json!({"computers": [{"name": "Kept"}]})));
+        assert_eq!(look(), Ok("Kept".into()));
+        // Another app data folder is none of its business.
+        let other = saved(&workspace());
+        assert_eq!(
+            super::fleet(other.path(), "missing", "unreadable").map(name),
+            Ok("Host".into())
+        );
+        // A file that takes its place is read again, unreadable or gone ones included.
+        let file = root.path().join("workspace.json");
+        let mut renamed = workspace();
+        renamed["fleet"]["computers"][0]["name"] = "Another host".into();
+        std::fs::write(&file, serde_json::to_vec(&renamed).unwrap()).unwrap();
+        assert_eq!(look(), Ok("Another host".into()));
+        assert_eq!(look(), Ok("Another host".into()));
+        std::fs::write(&file, "[").unwrap();
+        assert_eq!(look(), Err("unreadable".into()));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(look(), Err("missing".into()));
+        // Without a file there is nothing to keep.
+        keep_fleet(root.path(), Some(&json!({"computers": []})));
+        assert_eq!(look(), Err("missing".into()));
+        // A workspace without a registry has an empty one.
+        std::fs::write(&file, r#"{"version":3,"conversations":[]}"#).unwrap();
+        keep_fleet(root.path(), None);
+        assert_eq!(look(), Ok(Value::Null));
+    }
+
+    #[test]
+    fn lookups_that_come_at_once_all_find_the_registry() {
+        let root = saved(&workspace());
+        std::thread::scope(|scope| {
+            let lookups: Vec<_> = (0..24)
+                .map(|_| scope.spawn(|| super::fleet(root.path(), "missing", "unreadable")))
+                .collect();
+            for lookup in lookups {
+                assert_eq!(lookup.join().unwrap(), Ok(workspace()["fleet"].clone()));
+            }
+        });
+    }
+
+    #[test]
+    fn sweeps_once_an_hour() {
+        let sweep = Sweep::new();
+        let start = Instant::now();
+        let after = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        assert!(sweep.due(start));
+        assert!(!sweep.due(after(1)) && !sweep.due(after(59)));
+        assert!(sweep.due(after(60)));
+        assert!(!sweep.due(after(61)));
+        assert!(sweep.due(after(300)));
+    }
+
+    #[test]
     fn conversations_keep_request_checks_and_skip_content() {
         let workspace = workspace();
         let list = conversations(&serde_json::to_vec(&workspace).unwrap()).unwrap();
@@ -171,6 +308,11 @@ mod tests {
         assert!(messages[0].role == "user" && messages[0].run_id.is_null());
         assert!(messages[1].status == "running" && messages[1].run_id == "run");
         assert!(standalone.messages.is_none() && standalone.location.is_null());
+        // One of them, from the text kept of it.
+        let text = serde_json::value::to_raw_value(&whole[0]).unwrap();
+        let one = conversation(&text).unwrap();
+        assert!(one.id == "chat" && one.history_revision.as_u64() == Some(3));
+        assert_eq!(one.messages.unwrap().len(), 2);
         assert!(conversations(br#"{"version":3}"#).unwrap().is_empty());
         assert!(conversations(br#"{"conversations":null}"#)
             .unwrap()

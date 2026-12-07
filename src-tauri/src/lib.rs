@@ -1160,6 +1160,7 @@ fn workspace_parts(
     let Some((chats, kept)) = parts::named(file.conversations) else {
         return Ok(None);
     };
+    saved::keep_fleet(root, file.rest.get("fleet"));
     state.saved = Some(kept);
     Ok(Some(parts::Opened::Parts {
         rest: serde_json::Value::Object(file.rest),
@@ -1511,6 +1512,7 @@ fn write_workspace_file(
     }
     replace_workspace(file, &path)
         .map_err(|_| "Cannot finish workspace save. The previous file was preserved.")?;
+    saved::keep_fleet(root, workspace.index.get("fleet"));
     state.current = true;
     state.saved = Some(workspace.kept());
     Ok(())
@@ -1551,6 +1553,23 @@ async fn run_agent(
     drop(channel);
     answer
 }
+/// A conversation as it was last saved: the text kept of the last write, or the file's where none
+/// is kept. A save under way ends first.
+async fn saved_conversation(app: &tauri::AppHandle, id: &str) -> Option<saved::Conversation> {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(chats) = &app.state::<Storage>().0.lock().ok()?.saved {
+            return saved::conversation(chats.get(&id)?);
+        }
+        let root = app.path().app_local_data_dir().ok()?;
+        saved::conversations(&saved::bytes(&root).ok()?)?
+            .into_iter()
+            .find(|conversation| conversation.id == *id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
 /// How a reply's events reach the window following it through `channel`.
 fn follower(channel: Channel<protocol::RunEvent>) -> reply_feed::Window {
     std::sync::Arc::new(move |event| channel.send(event).map_err(|e| e.to_string()))
@@ -1588,17 +1607,9 @@ async fn reply(
     // A request from a window or device that has not received a later rewind or file Undo
     // must not continue the replaced history. A newer request may arrive before sync does.
     if let Some(id) = &request.conversation_id {
-        let root = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?;
-        if let Ok(bytes) = std::fs::read(root.join("workspace.json")) {
-            if let Some(conversation) =
-                saved::conversations(&bytes).and_then(|list| list.into_iter().find(|c| c.id == *id))
-            {
-                if conversation.history_revision.as_u64().unwrap_or(0) > request.history_revision {
-                    return Err(providers::sessions::STALE_HISTORY.into());
-                }
+        if let Some(conversation) = saved_conversation(&app, id).await {
+            if conversation.history_revision.as_u64().unwrap_or(0) > request.history_revision {
+                return Err(providers::sessions::STALE_HISTORY.into());
             }
         }
     }
@@ -1679,6 +1690,10 @@ async fn follow_run(
 }
 /// Removes stored chat images no saved chat names any more, off the UI thread.
 fn prune_chat_images(app: &tauri::AppHandle) {
+    static SWEEP: saved::Sweep = saved::Sweep::new();
+    if !SWEEP.due(std::time::Instant::now()) {
+        return;
+    }
     if let Ok(root) = chat_images::root(app) {
         tauri::async_runtime::spawn_blocking(move || chat_images::prune(&root));
     }
@@ -1943,6 +1958,7 @@ async fn undo(
                 .map_err(|_| "Cannot flush Undo status")?;
             replace_workspace(file, &root.join("workspace.json"))
                 .map_err(|_| "Cannot save Undo status")?;
+            saved::keep_fleet(&root, workspace.get("fleet"));
         }
         Ok(preview)
     }
@@ -2471,7 +2487,7 @@ pub fn run() {
                     .clone();
                 if let Ok(root) = tool_output::root(&handle) {
                     let _ = tauri::async_runtime::spawn_blocking(move || {
-                        tool_output::prune(&root, &pending)
+                        tool_output::sweep(&root, &pending)
                     })
                     .await;
                 }
@@ -2885,6 +2901,53 @@ mod workspace_patch_tests {
             )
         );
         assert!(saved.current && saved.saved.as_ref().unwrap().len() == 2);
+    }
+
+    #[test]
+    fn accounts_are_found_without_reading_the_file_once_it_was_written_or_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("workspace.json");
+        let find = || {
+            crate::saved::fleet(folder.path(), "missing", "unreadable")
+                .map(|fleet| fleet["computers"][0]["name"].clone())
+        };
+        let write = |name: &str| {
+            let index = json!({
+                "version": 3, "preferences": {}, "fleet": {"computers": [{"name": name}]}
+            });
+            let mut saved = state(vec![chat("a", "First")]);
+            let workspace = patched_workspace(
+                &mut saved,
+                index,
+                vec![],
+                Default::default(),
+                vec!["a".into()],
+            )
+            .unwrap();
+            write_workspace_file(folder.path(), &mut saved, workspace).unwrap();
+        };
+        // Takes the file's contents away, and leaves nothing else that tells.
+        let empty = || {
+            let contents = std::fs::read(&file).unwrap();
+            let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+            std::fs::write(&file, vec![b' '; contents.len()]).unwrap();
+            let emptied = std::fs::File::options().write(true).open(&file).unwrap();
+            emptied.set_modified(written).unwrap();
+            contents
+        };
+        write("First");
+        empty();
+        assert_eq!(find(), Ok("First".into()));
+        // Each save brings the accounts up to date.
+        write("Later");
+        let contents = empty();
+        assert_eq!(find(), Ok("Later".into()));
+        // So does a window that opens the file, as after a start.
+        std::fs::write(&file, &contents).unwrap();
+        let opened = super::workspace_parts(folder.path(), &mut StorageState::default());
+        assert!(matches!(opened, Ok(Some(_))));
+        empty();
+        assert_eq!(find(), Ok("Later".into()));
     }
 
     #[test]

@@ -1139,14 +1139,13 @@ async fn source_profile(
         .path()
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?;
-    let bytes = crate::saved::bytes(&root).map_err(|_| "Cannot read account registry")?;
-    let workspace: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Cannot read account registry")?;
+    let unreadable = "Cannot read account registry";
+    let fleet = crate::saved::fleet(&root, unreadable, unreadable)?;
     let provider = &request.agent.provider;
     let selected = crate::profiles::current();
     let mut candidates = vec![None];
     candidates.extend(
-        workspace["fleet"]["connections"]
+        fleet["connections"]
             .as_array()
             .into_iter()
             .flatten()

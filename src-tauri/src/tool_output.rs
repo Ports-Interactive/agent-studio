@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
 
@@ -868,7 +868,7 @@ impl Worker {
         }
         let root = self.root.clone();
         let pending = self.pending.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || prune(&root, &pending)).await;
+        let _ = tauri::async_runtime::spawn_blocking(move || sweep(&root, &pending)).await;
     }
     /// A reported image path on this computer; Linux paths reach Windows through the
     /// distribution's own translation.
@@ -1469,11 +1469,18 @@ fn referenced_runs(workspace: &Path) -> Option<HashSet<String>> {
             .collect(),
     )
 }
+/// Prunes once the app has settled after its start, and then after a run once an hour.
+pub fn sweep(root: &Path, pending: &Pending) {
+    static SWEEP: crate::saved::Sweep = crate::saved::Sweep::new();
+    if SWEEP.due(Instant::now()) {
+        prune(root, pending);
+    }
+}
 static PRUNING: AtomicBool = AtomicBool::new(false);
 /// Removes the results of runs the saved workspace no longer has, such as deleted chats.
 /// Results of saved chats are kept, whatever their age or size; runs still recording and
 /// runs saved within the last hour are left alone.
-pub fn prune(root: &Path, pending: &Pending) {
+fn prune(root: &Path, pending: &Pending) {
     if PRUNING.swap(true, Ordering::SeqCst) {
         return;
     }

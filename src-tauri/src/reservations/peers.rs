@@ -85,7 +85,10 @@ pub fn received(value: &Value) -> Option<Received> {
     };
     Some(Received {
         uuid: value["uuid"].as_str().filter(|id| !id.is_empty())?.into(),
-        id: origin["msg_id"].as_str().filter(|id| !id.is_empty())?.into(),
+        id: origin["msg_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())?
+            .into(),
         from: origin["from"]
             .as_str()
             .and_then(|from| from.strip_prefix("uds:"))
@@ -136,7 +139,9 @@ fn calls(value: &Value) -> Vec<(String, String)> {
             {
                 return None;
             }
-            let to = input["to"].as_str().or_else(|| input["recipient"].as_str())?;
+            let to = input["to"]
+                .as_str()
+                .or_else(|| input["recipient"].as_str())?;
             Some((item["id"].as_str()?.to_string(), to.trim().to_string()))
         })
         .collect()
@@ -287,7 +292,8 @@ impl Drop for Follow {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        self.broker.peer_ended(&self.conversation, socket.as_deref());
+        self.broker
+            .peer_ended(&self.conversation, socket.as_deref());
     }
 }
 
@@ -343,7 +349,10 @@ mod tests {
         let call = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01YY","name":"SendMessage","input":{"to":"peer-probe-receiver-aa","message":"probe one","summary":"probe one","type":"message","recipient":"peer-probe-receiver-aa","recipient_kind":"name","content":"probe one"}}]},"parent_tool_use_id":null});
         assert_eq!(
             calls(&call),
-            vec![("toolu_01YY".to_string(), "peer-probe-receiver-aa".to_string())]
+            vec![(
+                "toolu_01YY".to_string(),
+                "peer-probe-receiver-aa".to_string()
+            )]
         );
         let answer = json!({"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01YY","type":"tool_result","content":[{"type":"text","text":"{\"success\":true}"}]}]},"parent_tool_use_id":null,"tool_use_result":{"success":true,"message":"“probe one” → peer-probe-receiver-aa","msg_id":"14574887"}});
         assert_eq!(

@@ -762,7 +762,11 @@ async fn a_turn_a_parked_process_begins_for_another_session_s_message_becomes_a_
         } else {
             "Thanks, I will run the tests."
         };
-        assert_eq!(result.unwrap(), ("complete".into(), answer.into()), "{mode}");
+        assert_eq!(
+            result.unwrap(),
+            ("complete".into(), answer.into()),
+            "{mode}"
+        );
         assert!(process.healthy && process.alive(), "{mode}");
         let recorded = serde_json::to_string(&all).unwrap();
         assert!(!recorded.contains("Another Claude session"), "{recorded}");

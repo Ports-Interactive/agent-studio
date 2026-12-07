@@ -3277,7 +3277,11 @@ async fn a_message_one_chats_session_sends_another_shows_until_its_reader_takes_
     let mail = broker.snapshot().messages;
     assert_eq!(mail.len(), 1);
     assert_eq!(
-        (mail[0].from.as_str(), mail[0].to.as_str(), mail[0].hand_over),
+        (
+            mail[0].from.as_str(),
+            mail[0].to.as_str(),
+            mail[0].hand_over
+        ),
         ("bench", "ui", false)
     );
     assert!(mail[0].sent_at > 0);
@@ -3331,7 +3335,10 @@ async fn a_message_read_before_its_sending_was_seen_still_travels_from_its_sende
     broker.native_read("ui", &received("m2", Some("bench"), None, "Done."));
     let mail = broker.snapshot().messages;
     assert_eq!(mail.len(), 1);
-    assert_eq!((mail[0].from.as_str(), mail[0].to.as_str()), ("bench", "ui"));
+    assert_eq!(
+        (mail[0].from.as_str(), mail[0].to.as_str()),
+        ("bench", "ui")
+    );
     broker.native_sent("bench", "m2", &[pipe("ui")]);
     assert_eq!(broker.snapshot().messages.len(), 1);
     tokio::time::sleep(READ_SHOWN * 3).await;
@@ -3339,7 +3346,10 @@ async fn a_message_read_before_its_sending_was_seen_still_travels_from_its_sende
     assert_eq!(published.lock().unwrap().last(), Some(&vec![]));
     // One from a session that is no chat here shows nothing travel, and reads by its name.
     let records = shown(&broker, "run-ui", "ui");
-    broker.native_read("ui", &received("m3", Some("terminal"), Some("notes-3f"), "Hi."));
+    broker.native_read(
+        "ui",
+        &received("m3", Some("terminal"), Some("notes-3f"), "Hi."),
+    );
     assert!(broker.snapshot().messages.is_empty());
     assert_eq!(
         records.lock().unwrap()[0].detail(),
@@ -3374,7 +3384,9 @@ async fn a_message_to_a_cli_that_went_no_longer_waits_for_it() {
     // The CLI before it ending later leaves the new one's pipe known.
     broker.peer_ended("ui", Some(r"\\.\pipe\LOCAL\cc-msg-ui"));
     assert_eq!(
-        broker.chat_of_socket(r"\\.\pipe\LOCAL\cc-msg-ui-2").as_deref(),
+        broker
+            .chat_of_socket(r"\\.\pipe\LOCAL\cc-msg-ui-2")
+            .as_deref(),
         Some("ui")
     );
     // Closing the chat drops what waits for it.

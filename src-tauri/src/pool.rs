@@ -255,9 +255,9 @@ impl Process {
                                 .unwrap_or_else(|e| e.into_inner())
                                 .clone();
                             let Some(adopter) = adopter else { continue };
-                            let Some(start) = turn_start(&mut started, &line, |message| {
-                                adopter(serial, message)
-                            }) else {
+                            let Some(start) =
+                                turn_start(&mut started, &line, |message| adopter(serial, message))
+                            else {
                                 continue;
                             };
                             // A reply took the turn over: it reads the turn from its start.
@@ -999,7 +999,11 @@ mod tests {
         turn_start(&mut started, LIFECYCLE, |_| unreachable!());
         assert!(turn_start(&mut started, PEER, |_| false).is_none());
         turn_start(&mut started, LIFECYCLE, |_| unreachable!());
-        turn_start(&mut started, r#"{"type":"stream_event"}"#, |_| unreachable!());
+        turn_start(
+            &mut started,
+            r#"{"type":"stream_event"}"#,
+            |_| unreachable!(),
+        );
         assert!(started.is_none());
         // A message taken without its start comes alone.
         assert!(turn_start(&mut started, PEER, |_| true).unwrap().is_empty());

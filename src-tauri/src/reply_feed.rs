@@ -468,7 +468,10 @@ mod tests {
         // Replies a window asked for list no message.
         let (window, _) = recorder();
         feeds.open("asked", None, false, window);
-        assert!(serde_json::to_value(&feeds.live()[0]).unwrap().get("peer").is_none());
+        assert!(serde_json::to_value(&feeds.live()[0])
+            .unwrap()
+            .get("peer")
+            .is_none());
     }
 
     #[tokio::test(start_paused = true)]

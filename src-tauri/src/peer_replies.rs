@@ -146,9 +146,11 @@ fn begin(
         return false;
     };
     // Saved chats name a reply's run in this form alone.
-    if !uuid::Uuid::parse_str(&message.uuid)
-        .is_ok_and(|id| id.hyphenated().to_string().eq_ignore_ascii_case(&message.uuid))
-    {
+    if !uuid::Uuid::parse_str(&message.uuid).is_ok_and(|id| {
+        id.hyphenated()
+            .to_string()
+            .eq_ignore_ascii_case(&message.uuid)
+    }) {
         return false;
     }
     let run_id = message.uuid;
@@ -235,7 +237,8 @@ mod tests {
         codex["agent"]["provider"] = "codex".into();
         assert!(!adopts(&request(codex)));
         let mut orchestrator = chat.clone();
-        orchestrator["mission"] = serde_json::json!({"runId":uuid::Uuid::new_v4(),"role":"orchestrator"});
+        orchestrator["mission"] =
+            serde_json::json!({"runId":uuid::Uuid::new_v4(),"role":"orchestrator"});
         assert!(!adopts(&request(orchestrator)));
     }
 

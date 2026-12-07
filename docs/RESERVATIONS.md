@@ -483,7 +483,7 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   reaches a chat as the user's. The window's snapshot lists the messages chats sent each other
   that their readers have not read yet (`messages`: an id, sender, reader, when it was sent and
   whether it asks to hand over), published as one is sent, read or goes back, so the sidebar
-  shows each fly from its sender's row to its reader's and marks the reader's row with an
+  draws each as a wire from its sender's row to its reader's and marks the reader's row with an
   envelope until it is read (requested 2026-12-06, `src/lib/sidebar-motion.ts`); the text stays
   with its reader.
 - **Handing over.** A chat may still need something the measurement waits for, such as an editor
@@ -619,8 +619,10 @@ is quiet and says Reservations. The window follows reservations through `studio-
 
 Each chat's row in the sidebar marks where it stands with this computer, beside its running time as
 the monitoring pulse marks a monitor (`pcChatState`, requested 2026-11-26): the gauge while it
-reserves the computer, in the accent once it measures; an hourglass in the warning colour while it
-waits for the computer another chat reserved, a place in line to reserve it, a build slot, room for
+reserves the computer, its needle idling low, then in the accent once it measures, the needle
+swinging up to read, as the footer's does then (`GaugeMark.svelte`, requested 2026-12-06); an
+hourglass in the warning colour, its sand running and the glass turning over
+(`HourglassMark.svelte`), while it waits for the computer another chat reserved, a place in line to reserve it, a build slot, room for
 a game or test run, its turn, or its branch's merge train, waiting or on its way (`waiting` in
 `pc_state` names the chats waiting in `pc_wait` for the computer, `trains` the trains and their
 cars); a quiet flag while it holds a landing turn. Its hover and accessible name say which.

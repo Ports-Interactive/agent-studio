@@ -9,9 +9,12 @@ import {
   freshMessages,
   FRESH_MS,
   liftTo,
-  messageFlight,
+  RAIL_GAP,
+  SETTLE,
   unreadByChat,
   unreadNote,
+  wireFlight,
+  wireRail,
 } from './sidebar-motion';
 
 const reply = (status: Message['status'], compactions?: Message['compactions']) =>
@@ -40,9 +43,9 @@ describe('sidebar motion', () => {
   it('marks a chat compacting only while its running reply compacts', () => {
     const running = { id: 'c1', revision: 1, status: 'running', trigger: 'auto' } as const;
     expect(compactingNow(reply('running', [running]))).toBe(true);
-    expect(
-      compactingNow(reply('running', [{ ...running, revision: 2, status: 'complete' }])),
-    ).toBe(false);
+    expect(compactingNow(reply('running', [{ ...running, revision: 2, status: 'complete' }]))).toBe(
+      false,
+    );
     // A reply that ended before its compaction was confirmed no longer compacts.
     expect(compactingNow(reply('cancelled', [running]))).toBe(false);
     expect(compactingNow(reply('running'))).toBe(false);
@@ -101,49 +104,63 @@ describe('sidebar motion', () => {
     expect(flightEnd(point, undefined, list)).toBeUndefined();
   });
 
-  it('flies from its sender to its reader over the titles, and lands upright at full size', () => {
-    const from = { x: 230, y: 300, shown: true };
-    const to = { x: 236, y: 120, shown: true };
-    const flight = messageFlight(from, to, 10)!;
-    expect(flight.lands).toBe(true);
-    expect(flight.to).toEqual({ x: 236, y: 120 });
-    const first = flight.frames[0];
-    const last = flight.frames.at(-1)!;
-    // Centred on each end: the envelope is 14px.
-    expect(place(first)).toEqual({ x: 223, y: 293 });
-    expect(place(last)).toEqual({ x: 229, y: 113 });
-    expect(first.opacity).toBe(0);
-    expect(last.opacity).toBe(1);
-    expect(String(last.transform)).toContain('rotate(0deg) scale(1)');
-    // It bends left of both ends, never past the left edge given.
-    const xs = flight.frames.map((f) => place(f).x + 7);
-    expect(Math.min(...xs)).toBeLessThan(220);
-    expect(Math.min(...xs)).toBeGreaterThanOrEqual(10);
-    expect(flight.arc).toMatch(/^M 230 300 Q [\d.]+ 210 236 120$/);
-    // Its dots trail it on the same path and are gone as it lands.
-    expect(flight.trail.map(place)).toEqual(flight.frames.map(place));
-    expect(flight.trail.at(-1)!.opacity).toBe(0);
-    // Longer flights take longer, within bounds.
-    expect(flight.duration).toBeGreaterThan(560);
-    expect(flight.duration).toBeLessThanOrEqual(1100);
-    expect(messageFlight(from, { ...from, y: 330 }, 10)!.duration).toBe(560);
+  it('draws a wire out to its rail, along it and into its reader, then runs it in', () => {
+    const from = { x: 13, y: 300, shown: true };
+    const to = { x: 13, y: 120, shown: true };
+    const wire = wireFlight(from, to, 4)!;
+    expect(wire.lands).toBe(true);
+    // Three straight parts: out to the rail, up it, and in.
+    expect(wire.segments.map((s) => s.width)).toEqual([10.5, 181.5, 10.5]);
+    const leg = (n: number, k: number) => String(wire.segments[n].frames[k].transform);
+    expect(leg(0, 0)).toMatch(/^translate\(13px, 300px\) rotate\(180deg\)/);
+    expect(leg(1, 0)).toMatch(/^translate\(4px, 300px\) rotate\(-90deg\)/);
+    expect(leg(2, 0)).toMatch(/^translate\(4px, 120px\) rotate\(0deg\)/);
+    // Nothing is drawn at first; by the time it arrives all of it is, and at its end none.
+    const drawn = (k: number) =>
+      wire.segments.map((s) =>
+        Number(/scaleX\(([\d.]+)\)/.exec(String(s.frames[k].transform))![1]),
+      );
+    expect(drawn(0)).toEqual([0, 0, 0]);
+    const arrived = Math.ceil((wire.arrives / wire.total) * 64);
+    expect(drawn(arrived)).toEqual([1, 1, 1]);
+    expect(drawn(64)).toEqual([0, 0, 0]);
+    // Its point leads it from one end to the other and fades once in.
+    const travel = wire.head.slice(0, -1);
+    expect(place(travel[0])).toEqual({ x: 13, y: 300 });
+    expect(place(travel.at(-1)!)).toEqual({ x: 13, y: 120 });
+    expect(travel[0].opacity).toBe(0);
+    expect(travel.at(-1)!.opacity).toBe(1);
+    expect(travel.at(-1)!.offset).toBeCloseTo(wire.arrives / (wire.arrives + SETTLE), 3);
+    expect(wire.head.at(-1)).toMatchObject({ offset: 1, opacity: 0 });
+    // Longer wires take longer, within bounds; it holds, then runs in.
+    expect(wire.arrives).toBe(Math.round(260 + 198 * 0.9));
+    expect(wire.total).toBe(wire.arrives + 240 + Math.round(200 + 198 * 0.4));
+    expect(wireFlight(from, { ...to, y: 270 }, 4)!.arrives).toBe(340);
+    // Off screen, an end is where the rail meets the list's edge, without a part of its own.
+    const entering = wireFlight({ x: 13, y: 40, shown: false }, to, 4)!;
+    expect(entering.segments).toHaveLength(2);
+    expect(place(entering.head[0])).toEqual({ x: 4, y: 40 });
+    expect(entering.head[0].opacity).toBe(0);
+    const leaving = wireFlight(from, { x: 13, y: 40, shown: false }, 4)!;
+    expect(leaving.lands).toBe(false);
+    expect(leaving.head.at(-2)!.opacity).toBe(0);
+    expect(wireFlight({ ...from, shown: false }, { ...to, shown: false }, 4)).toBeUndefined();
   });
 
-  it('fades in or out where a row is off screen, and drops in or lifts off without one', () => {
-    const shown = { x: 230, y: 300, shown: true };
-    const edge = { x: 236, y: 40, shown: false };
-    const leaving = messageFlight(shown, edge, 10)!;
-    expect(leaving.lands).toBe(false);
-    expect(leaving.frames.at(-1)!.opacity).toBe(0);
-    const entering = messageFlight(edge, shown, 10)!;
-    expect(entering.lands).toBe(true);
-    // From the edge it fades in more slowly than from a row.
-    const early = (f: ReturnType<typeof messageFlight>) => Number(f!.frames[3].opacity);
-    expect(early(entering)).toBeLessThan(early(messageFlight(shown, { ...shown, y: 40 }, 10)));
-    expect(messageFlight(edge, { ...edge, y: 500 }, 10)).toBeUndefined();
-    // Without a row for its sender it drops in above the reader's envelope, and without one for
-    // its reader it lifts off its sender's row.
-    expect(dropFrom({ x: 236, y: 120 })).toEqual({ x: 226, y: 86, shown: false });
-    expect(liftTo({ x: 230, y: 300 })).toEqual({ x: 200, y: 270, shown: false });
+  it('runs the rail in the gap left of the rows it joins, never past the edge', () => {
+    // Clear of the bar the open chat's row starts with, at the rows' left edge.
+    expect(wireRail([43, 43])).toBe(43 - RAIL_GAP);
+    expect(RAIL_GAP).toBeGreaterThan(4);
+    // Left of both when they differ, as a pinned row and a row in a folder do.
+    expect(wireRail([43, 10])).toBe(10 - RAIL_GAP);
+    expect(wireRail([5])).toBe(2);
+    expect(wireRail([])).toBe(2);
+  });
+
+  it('drops in or lifts off along the rail where a row has none', () => {
+    // Without a row for its sender it comes down from just above its reader's row, and without one
+    // for its reader it goes up from its sender's.
+    expect(dropFrom({ x: 49, y: 120 })).toEqual({ x: 49, y: 86, shown: false });
+    expect(liftTo({ x: 49, y: 300 })).toEqual({ x: 49, y: 270, shown: false });
   });
 });

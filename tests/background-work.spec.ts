@@ -397,6 +397,19 @@ test('a chat whose reply ended stays marked in the sidebar while its monitors ru
   await expect(row.locator('.conversation-running')).toHaveCount(0);
   await expect(row.locator('.conversation-finished')).toHaveCount(1);
   await expect(mark).toBeVisible();
+  // A pulse runs along its trace: a window crossing it and the lit copy it shows, moved by their
+  // transforms alone.
+  expect(
+    await mark.evaluate((el) =>
+      el
+        .getAnimations({ subtree: true })
+        .map((a) =>
+          ((a.effect as KeyframeEffect).getKeyframes() as Keyframe[]).every(
+            (k) => k.transform && k.opacity === undefined,
+          ),
+        ),
+    ),
+  ).toEqual([true, true]);
   await expect(row).toHaveAttribute('title', `${title} · New reply · Monitor still running`);
   await expect(row).toHaveAccessibleName(`${title}, new reply, monitor still running`);
 

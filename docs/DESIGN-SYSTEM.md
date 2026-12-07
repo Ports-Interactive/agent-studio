@@ -24,8 +24,9 @@ named colors, so every surface follows the selected theme.
   and a reply footer panel. A page, sidebar tab or mode fades its view in when chosen, and a new
   chat's welcome rises 6px; sidebar rows never animate on their own, since they are reused in
   place as chats reorder, so what they show of agents at work moves apart from them: a message one
-  chat sends another flies in a layer above the list (`MessageFlights.svelte`), and a live mark
-  loops only while its state lasts, as a compaction's does (`src/lib/sidebar-motion.ts`). Compact buttons give a little while pressed, through the `scale`
+  chat sends another is drawn as a wire in a layer above the list (`MessageFlights.svelte`), and
+  a live mark loops only while its state lasts, as a compaction's, a monitor's, a waiting
+  hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Compact buttons give a little while pressed, through the `scale`
   property so their own transforms stay (0.93 for icon buttons, 0.97 for text buttons; never
   rows, menu items or cards). A theme change crosses over through a view transition. A running
   reply's calls enter, fold into their group and slide into place with `--duration-slow`,
@@ -192,15 +193,17 @@ mark in the script and `BrandMark.svelte` together.
   elapsed time also reads; a reply whose start cannot be read keeps the spinner there. A reply
   working through a plan counts its steps just before that time in `--text-muted`, a step from its
   start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them. After the reply ends, a chat whose Monitor watches
-  still run ends its row with the accent `Activity` pulse that Work history gives Monitor calls,
-  beside any unread dot, until they report their outcome. A reply compacting its context adds
-  `CompactingMark` to its row while the compaction runs: two chevrons pressing a line flat, in the
-  accent. A message another chat sent that the chat's agent has not read yet (`chat_message`)
-  waits in an accent `Mail` envelope after the row's title: it flies there from its sender's row
-  along a faint dotted arc, small at first, banking into the curve and landing at full size with a
-  ripple, and the envelope lifts away, opened, once its agent reads it. While a reply waits for your answer to a
+  still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
+  a pulse running along it (`MonitorMark`), beside any unread dot, until they report their
+  outcome. A reply compacting its context adds `CompactingMark` to its row while the compaction
+  runs: two chevrons pressing a line flat, in the accent. A message another chat sent that the
+  chat's agent has not read yet (`chat_message`) waits in an accent `Mail` envelope after the
+  row's title: a hairline wire led by a glowing point is drawn from its sender's mark along a rail
+  6px left of the rows, clear of the open chat's bar, which it stops short of, into its reader's
+  mark, where the envelope then shows, and the envelope lifts away, opened, once its agent reads
+  it. While a reply waits for your answer to a
   question or form, it asks for attention in orange (`--warning`): its row and heading show
-  `MessageCircleQuestionMark` instead, the heading reads Waiting for you, and the waiting
+  `MessageCircleQuestionMark` instead, the row's tilting now and then, the heading reads Waiting for you, and the waiting
   question, plan approval or MCP form card has an orange border. Choices inside the card and its
   primary action keep the accent.
 - **Overlays:** `.modal` and `ConnectionDialog` for dialogs, `--surface-overlay` with

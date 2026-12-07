@@ -8,14 +8,13 @@ import type { PcMessage } from './pc-reservations';
  * menu while the agents are working ... when an agent sends a message to another agent, or a
  * animation/icon for when the chat is compacting"). Rows are reused in place as chats reorder, so
  * no row animates on its own: a compaction is a live mark that moves only while it runs, and a
- * message travels in a layer above the list (`MessageFlights.svelte`), from row to row.
+ * message travels as a wire drawn in a layer above the list (`MessageFlights.svelte`), from row
+ * to row.
  */
 
 /** A running reply compacts its context now, as its own live row says (`compactionLabel`). */
 export function compactingNow(reply: Message | undefined): boolean {
-  return (
-    reply?.status === 'running' && !!reply.compactions?.some((c) => c.status === 'running')
-  );
+  return reply?.status === 'running' && !!reply.compactions?.some((c) => c.status === 'running');
 }
 
 /** The messages other chats sent each chat that its agent has not read yet, by reader. */
@@ -88,103 +87,140 @@ export interface Point {
   y: number;
 }
 /**
- * An end of a message's flight in the layer's coordinates, and whether it is on screen: an end
- * past the list's top or bottom edge is where the message enters or leaves, faded.
+ * An end of a message's wire in the layer's coordinates, and whether it is on screen: an end past
+ * the list's top or bottom edge is where the wire enters or leaves, faded.
  */
 export interface FlightEnd extends Point {
   shown: boolean;
 }
 
+/**
+ * How a message travels: a wire drawn from its sender's row along a rail left of the rows and into
+ * its reader's, led by a point; once in, it holds a moment and then runs into its reader. The user
+ * chose it on 2026-12-06 from three ways shown side by side, after the envelope that first flew
+ * between rows felt "a little childish".
+ */
 export interface Flight {
-  /** The envelope, centred on the path: from its sender, landing on its reader's mark. */
-  frames: Keyframe[];
-  /** The dots trailing it, the same path without its turn and growth. */
-  trail: Keyframe[];
-  /** The faint arc it follows, as an SVG path in the layer's coordinates. */
-  arc: string;
-  duration: number;
-  /** It lands on its reader's mark, which shows once it does. */
+  /** Each straight part of the line: an element `width` long, drawn by its transform alone. */
+  segments: { width: number; frames: Keyframe[] }[];
+  /** The point that leads it, which dims as it plugs in. */
+  head: Keyframe[];
+  /** When it reaches its reader's row, whose envelope then shows, in ms from its start. */
+  arrives: number;
+  /** When the last of it has gone. */
+  total: number;
+  /** It reaches its reader's row on screen. */
   lands: boolean;
-  /** Where it ends. */
-  to: Point;
 }
 
-const clamp = (value: number, low: number, high: number) =>
-  Math.min(high, Math.max(low, value));
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const round = (value: number) => Math.round(value * 10) / 10;
+const fine = (value: number) => Math.round(value * 1000) / 1000;
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const easeIn = (t: number) => t ** 2;
+const at = ({ x, y }: Point) => `translate(${round(x)}px, ${round(y)}px)`;
 
-/** How many points of its path a flight's keyframes sample. */
+/** How many points of its path the leading point's keyframes sample. */
 const SAMPLES = 24;
+/** How long the leading point takes to fade once it plugs in. */
+export const SETTLE = 180;
+/** How thick the line is, which its parts overlap by at each corner. */
+const LINE = 1.5;
+/** How long it holds once in, before it runs into its reader. */
+const HOLD = 240;
+/**
+ * How far left of the rows it joins its rail runs, clear of the bar that marks the open chat's
+ * row (requested 2026-12-06: a rail down the rows' own edge "overlaps with the selected effect").
+ */
+export const RAIL_GAP = 6;
+/** How far short of the open chat's bar the wire stops, where other rows take it to their mark. */
+export const BAR_GAP = 3;
+
+/** Where the rail runs for rows whose left edges are given, never past `edge`. */
+export function wireRail(lefts: readonly number[], edge = 2): number {
+  return lefts.length ? Math.max(edge, Math.min(...lefts) - RAIL_GAP) : edge;
+}
+
+/** It fades in as it leaves a row shown, more slowly from the list's edge, and out at the edge. */
+function fading(from: { shown: boolean }, to: { shown: boolean }) {
+  const rise = from.shown ? 0.1 : 0.3;
+  return (t: number) => Math.min(clamp(t / rise, 0, 1), to.shown ? 1 : clamp((1 - t) / 0.3, 0, 1));
+}
 
 /**
- * A message's flight from its sender's row to its reader's: an arc bending over the rows' titles,
- * away from the marks at their ends, so it never covers the row it passes. It starts small at the
- * sender, grows on its way, banks into the curve and lands at its full size; an end that is off
- * screen fades it in or out at the list's edge. `left` is the leftmost the arc may bend to and
- * `size` the envelope's.
+ * The wire from its sender's end into its reader's: out to the rail at `rail`, along it and in,
+ * drawn by a leading point that eases off as it plugs in; once in, it holds and then runs into
+ * its reader. An end off screen is where the rail meets the list's edge.
  */
-export function messageFlight(
-  from: FlightEnd,
-  to: FlightEnd,
-  left: number,
-  size = 14,
-): Flight | undefined {
+export function wireFlight(from: FlightEnd, to: FlightEnd, rail: number): Flight | undefined {
   if (!from.shown && !to.shown) return undefined;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const distance = Math.hypot(dx, dy);
-  const bend = clamp(Math.abs(dy) * 0.35 + 18, 24, 96);
-  const control = {
-    x: Math.max(left, Math.min(from.x, to.x) - bend),
-    y: (from.y + to.y) / 2,
+  const corners: Point[] = [
+    ...(from.shown ? [{ x: from.x, y: from.y }] : []),
+    { x: rail, y: from.y },
+    { x: rail, y: to.y },
+    ...(to.shown ? [{ x: to.x, y: to.y }] : []),
+  ];
+  const legs: { from: Point; dx: number; dy: number; start: number; length: number }[] = [];
+  let length = 0;
+  for (const [i, corner] of corners.entries()) {
+    const last = corners[i - 1];
+    if (!last) continue;
+    const dx = corner.x - last.x;
+    const dy = corner.y - last.y;
+    const span = Math.hypot(dx, dy);
+    if (span < 0.5) continue;
+    legs.push({ from: last, dx: dx / span, dy: dy / span, start: length, length: span });
+    length += span;
+  }
+  if (!legs.length) return undefined;
+  const pointAt = (s: number): Point => {
+    const leg = legs.find((l) => s <= l.start + l.length) ?? legs.at(-1)!;
+    const along = clamp(s - leg.start, 0, leg.length);
+    return { x: leg.from.x + leg.dx * along, y: leg.from.y + leg.dy * along };
   };
-  const at = (t: number): Point => ({
-    x: (1 - t) ** 2 * from.x + 2 * (1 - t) * t * control.x + t ** 2 * to.x,
-    y: (1 - t) ** 2 * from.y + 2 * (1 - t) * t * control.y + t ** 2 * to.y,
+  const arrives = Math.round(clamp(260 + length * 0.9, 340, 820));
+  const retract = Math.round(clamp(200 + length * 0.4, 240, 480));
+  const total = arrives + HOLD + retract;
+  const drawn = (ms: number) => length * easeInOut(clamp(ms / arrives, 0, 1));
+  const gone = (ms: number) => length * easeIn(clamp((ms - arrives - HOLD) / retract, 0, 1));
+  const steps = 64;
+  const times = Array.from({ length: steps + 1 }, (_, i) => (i / steps) * total);
+  const segments = legs.map((leg) => {
+    const angle = round((Math.atan2(leg.dy, leg.dx) * 180) / Math.PI);
+    return {
+      width: round(leg.length + LINE),
+      frames: times.map((ms): Keyframe => {
+        const a = clamp(gone(ms) - leg.start, 0, leg.length);
+        const b = clamp(drawn(ms) - leg.start, 0, leg.length);
+        // Shown from a to b of its length, and half the line's width past each, for the corners.
+        const k = b > a ? (b - a + LINE) / (leg.length + LINE) : 0;
+        return {
+          offset: fine(ms / total),
+          opacity: k ? 1 : 0,
+          transform: `${at(leg.from)} rotate(${angle}deg) translateX(${round(a - LINE / 2)}px) scaleX(${fine(k)})`,
+        };
+      }),
+    };
   });
-  const heading = (t: number): Point => ({
-    x: 2 * (1 - t) * (control.x - from.x) + 2 * t * (to.x - control.x),
-    y: 2 * (1 - t) * (control.y - from.y) + 2 * t * (to.y - control.y),
-  });
-  // Fades in as it leaves a row shown, or more slowly from the list's edge, and out at the edge
-  // when its reader's row is off screen.
-  const opacity = (t: number) => {
-    const rise = from.shown ? 0.12 : 0.3;
-    const fall = to.shown ? 1 : clamp((1 - t) / 0.3, 0, 1);
-    return round(Math.min(clamp(t / rise, 0, 1), fall));
-  };
-  const half = size / 2;
-  const frames: Keyframe[] = [];
-  const trail: Keyframe[] = [];
+  const opacity = fading(from, to);
+  const head: Keyframe[] = [];
   for (let i = 0; i <= SAMPLES; i++) {
-    const t = i / SAMPLES;
-    const point = at(t);
-    const way = heading(t);
-    const length = Math.hypot(way.x, way.y) || 1;
-    // It banks into the curve on its way and is upright as it leaves and lands.
-    const bank = round((way.x / length) * 18 * Math.sin(Math.PI * t));
-    const scale = round(0.55 + 0.45 * t + 0.18 * Math.sin(Math.PI * t));
-    const place = `translate(${round(point.x - half)}px, ${round(point.y - half)}px)`;
-    frames.push({
-      offset: t,
-      opacity: opacity(t),
-      transform: `${place} rotate(${bank}deg) scale(${scale})`,
-    });
-    trail.push({
-      offset: t,
-      opacity: round(opacity(t) * (t < 0.92 ? 1 : (1 - t) / 0.08)),
-      transform: place,
+    // Its easing is in its frames, so the point can fade after it lands in the same animation.
+    const u = i / SAMPLES;
+    head.push({
+      offset: fine((u * arrives) / (arrives + SETTLE)),
+      opacity: fine(opacity(u)),
+      transform: at(pointAt(drawn(u * arrives))),
     });
   }
-  const duration = Math.round(clamp(480 + distance * 0.8, 560, 1100));
-  const arc = `M ${round(from.x)} ${round(from.y)} Q ${round(control.x)} ${round(control.y)} ${round(to.x)} ${round(to.y)}`;
-  return { frames, trail, arc, duration, lands: to.shown, to: { x: to.x, y: to.y } };
+  head.push({ offset: 1, opacity: 0, transform: head.at(-1)!.transform });
+  return { segments, head, arrives, total, lands: to.shown };
 }
 
 /**
- * Where an end of a flight lies in the layer: the point given when its row is on screen in the
- * list, else that point moved to the list's nearer edge, or nothing when its row is not shown at
- * all (its folder folded, another tab, no row).
+ * Where an end of a wire lies in the layer: the point given when its row is on screen in the list,
+ * else that point moved to the list's nearer edge, or nothing when its row is not shown at all
+ * (its folder folded, another tab, no row).
  */
 export function flightEnd(
   point: Point | undefined,
@@ -198,13 +234,13 @@ export function flightEnd(
 }
 
 /**
- * Where a message enters when its sender has no row shown (a workflow's chat, a folded folder):
- * from just above its reader's mark, so it drops in.
+ * Where a wire enters when its sender has no row shown (a workflow's chat, a folded folder): down
+ * the rail from just above its reader's row.
  */
 export function dropFrom(to: Point): FlightEnd {
-  return { x: to.x - 10, y: to.y - 34, shown: false };
+  return { x: to.x, y: to.y - 34, shown: false };
 }
-/** Where a message leaves when its reader has no row shown: up and over its sender's titles. */
+/** Where a wire leaves when its reader has no row shown: up the rail from its sender's row. */
 export function liftTo(from: Point): FlightEnd {
-  return { x: from.x - 30, y: from.y - 30, shown: false };
+  return { x: from.x, y: from.y - 30, shown: false };
 }

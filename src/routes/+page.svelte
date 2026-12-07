@@ -70,7 +70,6 @@
     LoaderCircle,
     MessageCircleQuestionMark,
     CirclePause,
-    Activity,
     CircleStop,
     X,
     Pencil,
@@ -101,8 +100,6 @@
     Target,
     History as HistoryIcon,
     SearchX,
-    Gauge,
-    Hourglass,
     Flag,
     Columns3,
     TimerReset,
@@ -136,6 +133,9 @@
   } from '$lib/sidebar-motion';
   import MessageFlights from '$lib/components/MessageFlights.svelte';
   import CompactingMark from '$lib/components/CompactingMark.svelte';
+  import GaugeMark from '$lib/components/GaugeMark.svelte';
+  import HourglassMark from '$lib/components/HourglassMark.svelte';
+  import MonitorMark from '$lib/components/MonitorMark.svelte';
   import {
     abandonedReplyError,
     initialWorkspace,
@@ -8892,14 +8892,11 @@
           >{plan.count}/{plan.total}</small
         >{/if}<!-- Where it stands with this computer, as the monitoring pulse marks a monitor:
            reserving it, waiting for it (or a build slot, or its turn), or holding a landing turn.
-      -->{#if pc?.kind === 'reserving'}<Gauge
-          size={14}
-          class={pc.measuring ? 'conversation-reserving measuring' : 'conversation-reserving'}
-          aria-hidden="true"
-        />{:else if pc?.kind === 'waiting'}<Hourglass
-          size={14}
+      -->{#if pc?.kind === 'reserving'}<GaugeMark
+          class="conversation-reserving"
+          reading={pc.measuring ? 'measuring' : 'waiting'}
+        />{:else if pc?.kind === 'waiting'}<HourglassMark
           class="conversation-held"
-          aria-hidden="true"
         />{:else if pc?.kind === 'turn'}<Flag
           size={14}
           class="conversation-turn"
@@ -8918,10 +8915,8 @@
             size={14}
             class="spinning conversation-running"
             aria-hidden="true"
-          />{/if}{:else if monitors}<Activity
-          size={14}
+          />{/if}{:else if monitors}<MonitorMark
           class="conversation-monitoring"
-          aria-hidden="true"
         />{:else if snoozed}<AlarmClock
           size={14}
           class="conversation-snoozed"
@@ -9531,7 +9526,10 @@
           aria-label={pcTitle}
           title={pcTitle}
           onclick={() => (reservationsOpen = true)}
-          ><Gauge size={17} aria-hidden="true" /></button
+          ><GaugeMark
+            size={17}
+            reading={pcShown && pcReservations[0]?.phase === 'open' ? 'measuring' : 'still'}
+          /></button
         >{/if}
       <button
         class="icon-button costs-button"

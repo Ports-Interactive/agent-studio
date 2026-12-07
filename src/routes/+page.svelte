@@ -1311,6 +1311,11 @@
   function positioned(scroll: HTMLElement) {
     scrolledTo = { scroll, top: scroll.scrollTop, range: scrollRange(scroll) };
   }
+  // The chat's own size when its observer last ran, which is after a frame's scroll events.
+  let seenSize: { scroll: HTMLElement; width: number; height: number } | undefined;
+  const resized = (scroll: HTMLElement) =>
+    seenSize?.scroll === scroll &&
+    (seenSize.width !== scroll.clientWidth || seenSize.height !== scroll.clientHeight);
   // A scroll event arrives a frame after the scroll it reports. When the window becomes
   // narrower or shorter before the event of the chat's own return to its end arrives, as WebKit
   // orders them, the event finds the end moved away though nobody scrolled: reading the
@@ -1324,6 +1329,13 @@
     if (!scroll) return;
     const from = scrolledTo?.scroll === scroll ? scrolledTo : undefined;
     if (from && Math.abs(from.top - scroll.scrollTop) < 1) return;
+    // The browser can lay a resized window out more than once, as when a phone is turned, and
+    // brings the chat up to an end it has only in between. A chat that follows its end goes to the
+    // one it has now.
+    if (nearBottom && !glide && resized(scroll)) {
+      followEnd(scroll);
+      return;
+    }
     // A held chat that can no longer scroll as far as it was, as in a window made wider, was brought
     // up to its end by the browser, not by its reader.
     if (heldPlace && from && scrollRange(scroll) < from.top) {
@@ -1513,6 +1525,7 @@
     let height = 0;
     const observer = new ResizeObserver(() => {
       const next = scroll.clientHeight;
+      seenSize = { scroll, width: scroll.clientWidth, height: next };
       if (next === height) return;
       // Usage details open over the conversation, so they must fit in what remains of it.
       area.style.setProperty('--chat-height', `${next}px`);

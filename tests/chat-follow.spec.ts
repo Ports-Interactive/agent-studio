@@ -437,6 +437,57 @@ test('a position the content moves under a glide keeps the chat following @webki
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
+test('a followed chat keeps its end as its window changes size or a phone turns @webkit', async ({
+  page,
+}) => {
+  const { composer, second, scroll } = await finishedChat(page);
+  const jump = page.getByRole('button', { name: 'Jump to latest', exact: true });
+  const resize = async (width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction((size) => innerWidth === size.width && innerHeight === size.height, {
+      width,
+      height,
+    });
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+  };
+  // Edge and WebKit lay some of these out more than once, and bring the chat up to an end it has
+  // only in between. Taken for the reader's own scroll, that left a phone turned back to portrait
+  // above the chat's end, no longer following it.
+  for (const [width, height] of [
+    [390, 844],
+    [844, 390],
+    [390, 844],
+    [1000, 700],
+    [360, 800],
+    [1380, 900],
+  ]) {
+    await resize(width, height);
+    expect(await fromEnd(page), `at ${width} by ${height}`).toBeLessThan(2);
+  }
+  await expect(jump).toBeHidden();
+  // It still follows.
+  await composer.fill('Next question');
+  await composer.press('Enter');
+  const run = await second();
+  await emit(page, run.runId, { kind: 'text', text: paragraphs('Reply', 40) });
+  await expect(page.getByText('Reply paragraph 40.', { exact: true })).toBeInViewport();
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+
+  // A reader above the end stays above it.
+  await scroll.evaluate((el) => (el.scrollTop -= 600));
+  await expect(jump).toBeVisible();
+  for (const [width, height] of [
+    [390, 844],
+    [1380, 900],
+  ]) {
+    await resize(width, height);
+    expect(await fromEnd(page), `at ${width} by ${height}`).toBeGreaterThan(300);
+  }
+  await expect(jump).toBeVisible();
+});
+
 test('a chat whose last reply holds a visualization opens at its end once the visual sizes itself', async ({
   page,
 }) => {

@@ -491,11 +491,23 @@
   import { provideFileViewer } from '$lib/file-viewer.svelte';
   import { carriedSubagents, findSubagent, replyTools } from '$lib/subagents';
   import ClaudePageViewer from '$lib/components/ClaudePageViewer.svelte';
-  import { leaveChats, newestPage, type ShownArtifact, type SubagentView } from '$lib/side-panels';
+  import {
+    closeShown,
+    createReplyOpens,
+    docks,
+    leaveChats,
+    newestPage,
+    panelRoom,
+    shownId,
+    showOpened,
+    type Reported,
+    type ShownArtifact,
+    type SubagentView,
+  } from '$lib/side-panels';
   import { provideRecall, recalled, type ChatRecall } from '$lib/chat-recall';
   import { findPlace, holdAnchor, readPlace, type Anchor, type ChatPlace } from '$lib/chat-places';
   import { codeBlockAction, consoleShells, performCodeBlockAction } from '$lib/code-blocks';
-  import { artifactCardAction, recordArtifact, type Artifact } from '$lib/artifacts';
+  import { artifactCardAction, deliveredPage, recordArtifact, type Artifact } from '$lib/artifacts';
   import ImageAttachments from '$lib/components/ImageAttachments.svelte';
   import {
     readImage,
@@ -948,6 +960,8 @@
   // chat while another chat, Connections or Settings is shown (`src/lib/side-panels.ts`).
   let artifactViews = $state<Record<string, ShownArtifact>>({});
   let subagentViews = $state<Record<string, SubagentView>>({});
+  // Which artifacts each chat's latest reply may open by itself.
+  let replyOpens = createReplyOpens();
   // What the window recalls of each chat it showed, by conversation (`src/lib/chat-recall.ts`):
   // where the reader was reading, what they opened in it and where its side panels were scrolled.
   const recalls = new Map<string, ChatRecall>();
@@ -961,6 +975,21 @@
   const panelChat = $derived(view === 'chat' ? activeId : null);
   const artifactView = $derived(panelChat ? artifactViews[panelChat] : undefined);
   const subagentView = $derived(panelChat ? subagentViews[panelChat] : undefined);
+  // The room a side panel and the chat beside it share, as last laid out.
+  let chatRoom = $state(0);
+  function measureRoom(workspace: HTMLElement) {
+    const measure = () => (chatRoom = panelRoom(workspace));
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    measure();
+    return () => observer.disconnect();
+  }
+  // Whether a panel has that room on screen. A workflow's graph and a comparison's runs fill it.
+  const roomBeside = $derived.by(
+    () => !graphFirst && !comparisonGrid && docks(viewportWidth, chatRoom),
+  );
+  // An artifact its reply opened beside the chat shows only there, until the reader opens it.
+  const shownArtifact = $derived(artifactView?.beside && !roomBeside ? undefined : artifactView);
   $effect(() => {
     const shown = panelChat;
     untrack(() => leaveChats(artifactViews, subagentViews, shown));
@@ -992,31 +1021,48 @@
         };
     }
   });
+  /**
+   * The reader closed the artifact the chat on screen shows, or `opened` something else in its
+   * place: the chat's reply leaves it away until they write again.
+   */
+  function putAway(opened?: string) {
+    const reply = active?.messages.findLast((m) => m.role === 'assistant');
+    if (panelChat && reply && shownArtifact && shownId(shownArtifact) !== opened)
+      replyOpens.putAway(panelChat, reply.id, shownId(shownArtifact));
+    if (panelChat && opened) replyOpens.reopened(panelChat, opened);
+  }
   function openArtifact(artifact: Artifact, mode: 'modal' | 'panel' = 'modal') {
     if (!activeId) return;
+    putAway(artifact.id);
     artifactViews[activeId] = { artifact, mode, focus: true };
     // One panel at a time sits beside the chat.
     if (mode === 'panel') delete subagentViews[activeId];
   }
+  function closeArtifact(chat: string) {
+    putAway();
+    closeShown(artifactViews, chat);
+  }
+  // The account whose claude.ai session shows an artifact inside the window, where it shows them.
+  const pageAccount = (connectionId: string | undefined) =>
+    claudePagesInApp()
+      ? workspace.fleet.connections.find((c) => c.id === connectionId)?.accountId
+      : undefined;
   /**
    * Opens a claude.ai artifact inside the window, in the claude.ai session of the account whose
    * reply published it (`src-tauri/src/claude_pages.rs`); elsewhere it opens in the browser.
    * The artifact a chat already shows stays as the reader left it.
    */
-  function openPage(
-    chat: string,
-    page: PublishedArtifact,
-    connectionId: string | undefined,
-    focus = true,
-  ) {
-    const account = workspace.fleet.connections.find((c) => c.id === connectionId)?.accountId;
-    if (!account || !claudePagesInApp()) {
+  function openPage(chat: string, page: PublishedArtifact, connectionId: string | undefined) {
+    const account = pageAccount(connectionId);
+    if (!account) {
       void openLink(page.url).catch(() => {});
       return;
     }
+    putAway(page.id);
     const shown = artifactViews[chat];
-    if (shown && 'page' in shown && shown.page.id === page.id) {
-      shown.focus = focus;
+    if (shown && shownId(shown) === page.id) {
+      shown.focus = true;
+      delete shown.beside;
       return;
     }
     // Its link shows the latest version, whichever reply's card opened it.
@@ -1027,9 +1073,106 @@
       account,
       load: crypto.randomUUID(),
       mode: 'panel',
-      focus,
+      focus: true,
     };
     delete subagentViews[chat];
+  }
+  /**
+   * Shows an artifact a chat's reply made, changed or opened (requested 2026-12-06,
+   * `src/lib/side-panels.ts`), wherever the reader is: beside its own chat, which has it there
+   * when it is shown again, without taking focus. A window without that room shows it over the
+   * chat, as its card does, only while the reader follows the reply there and does nothing else.
+   */
+  function openReported(chat: string, reported: Reported) {
+    // A workflow's agents open nothing for a reader, and nobody looks at a server's window.
+    if (installation?.server || workflows.readOnly(chat)) return;
+    const stays = panelChat === chat && !roomBeside;
+    if (stays && subagentShown) return;
+    const over =
+      stays &&
+      desktop() &&
+      !graphFirst &&
+      !comparisonGrid &&
+      nearBottom &&
+      !draftFilled &&
+      !document.querySelector('dialog[open]:not(#artifact-viewer, #claude-page-viewer)');
+    showOpened(
+      artifactViews,
+      subagentViews,
+      chat,
+      { ...reported, mode: 'panel', focus: false, ...(over ? {} : { beside: true }) },
+      stays && !!shownArtifact,
+    );
+  }
+  /**
+   * Adds what an event of a reply reports to its message, and shows the artifact it asks for.
+   * A reply that runs `here` reports again what its message holds once the window reloaded, while
+   * the synced copy of one another computer runs can be ahead of its events. Only a reply `sent`
+   * from this window opens the browser, where the window shows no claude.ai artifacts.
+   */
+  function applyReported(
+    conversation: Conversation,
+    reply: Message,
+    event: RunEvent,
+    { here, sent }: { here: boolean; sent: boolean },
+  ) {
+    const chat = conversation.id;
+    // The reader wrote to the reply, which may show them again what they closed.
+    if (
+      event.kind === 'steering' ||
+      (event.kind === 'question' && event.question?.status === 'answered')
+    )
+      replyOpens.wrote(chat);
+    if (event.kind === 'artifact' && event.artifact) {
+      const { id, revision } = event.artifact;
+      const record = () => reply.artifacts?.find((a) => a.id === id);
+      const held = here ? record()?.revision : 0;
+      applyRunEvent(reply, event);
+      const kept = record();
+      const artifact = kept && recordArtifact(reply.id, kept);
+      if (artifact && replyOpens.opens(chat, reply.id, artifact.id, revision, held))
+        openReported(chat, { artifact });
+      return;
+    }
+    if (event.kind !== 'publishedartifact' || !event.publishedArtifact)
+      return applyRunEvent(reply, event);
+    const { id, revision } = event.publishedArtifact;
+    const held = reply.publishedArtifacts?.find((card) => card.id === id)?.revision ?? 0;
+    const before = event.live ? newestPage(conversation.messages, id)?.version : undefined;
+    applyRunEvent(reply, event);
+    const newest = newestPage(conversation.messages, id);
+    if (!newest) return;
+    // A page that follows what is written to it stays loaded, if it showed all there was before.
+    const shown = artifactViews[chat];
+    if (
+      event.live &&
+      revision === held + 1 &&
+      shown &&
+      'page' in shown &&
+      shown.page.id === id &&
+      shown.version === before
+    ) {
+      shown.page = { ...newest.page };
+      shown.version = newest.version;
+    }
+    if (!event.open || !replyOpens.opens(chat, reply.id, id, revision, here ? held : 0)) return;
+    const account = pageAccount((reply.settings ?? conversation.settings).connectionId);
+    if (account)
+      openReported(chat, {
+        page: { ...newest.page },
+        version: newest.version,
+        account,
+        load: crypto.randomUUID(),
+      });
+    else if (sent) openInBrowser(chat, newest.page);
+  }
+  /** Shows the page a completed reply delivered as a card of its text, as one its tools made. */
+  function openDelivered(chat: string, reply: Message) {
+    if (reply.publishedArtifacts?.length || reply.artifacts?.length || reply.settings?.outputSchema)
+      return;
+    const artifact = deliveredPage(reply);
+    if (artifact && replyOpens.opens(chat, reply.id, artifact.id, 1))
+      openReported(chat, { artifact });
   }
   // The claude.ai sessions of accounts whose artifacts no chat shows close.
   const pageAccounts = $derived(
@@ -1052,17 +1195,25 @@
     const opened = artifactViews[chat];
     if (!opened) return;
     opened.mode = mode;
-    if (mode === 'panel') delete subagentViews[chat];
+    delete opened.beside;
+    if (mode !== 'panel') return;
+    // It takes the place of what waited behind it, and of a sub-agent.
+    delete opened.behind;
+    delete subagentViews[chat];
   }
   function openSubagent(messageId: string, agentId: string) {
     if (!activeId) return;
-    if (artifactViews[activeId]?.mode === 'panel') delete artifactViews[activeId];
+    if (artifactViews[activeId]?.mode === 'panel') {
+      putAway();
+      delete artifactViews[activeId];
+    }
     subagentViews[activeId] = { messageId, agentId, focus: true };
   }
   // A deleted chat's panels close, and the window forgets what it recalled of it.
   function forgetChat(chat: string) {
     delete artifactViews[chat];
     delete subagentViews[chat];
+    replyOpens.forget(chat);
     recalls.delete(chat);
   }
   // Conversations whose reply this window is stopping.
@@ -1171,6 +1322,12 @@
     if (!scroll) return;
     const from = scrolledTo?.scroll === scroll ? scrolledTo : undefined;
     if (from && Math.abs(from.top - scroll.scrollTop) < 1) return;
+    // A held chat that can no longer scroll as far as it was, as in a window made wider, was brought
+    // up to its end by the browser, not by its reader.
+    if (heldPlace && from && scrollRange(scroll) < from.top) {
+      keepPlace();
+      if (!atEnd(scroll)) return;
+    }
     positioned(scroll);
     readingPosition(from);
   }
@@ -1456,8 +1613,14 @@
     if (!scroll || !column || !heldPlace) return;
     const found = heldPlace.place && findPlace(scroll, column, heldPlace.place);
     if (found?.complete) holdPlace({ anchor: found.anchor });
-    if (!heldPlace.anchor.element.isConnected) holdPlace(undefined);
-    else if (holdAnchor(scroll, heldPlace.anchor)) positioned(scroll);
+    if (!heldPlace.anchor.element.isConnected) {
+      holdPlace(undefined);
+      return;
+    }
+    const top = scroll.scrollTop;
+    if (!holdAnchor(scroll, heldPlace.anchor)) return;
+    seenEnd.moved(scroll.scrollTop - top);
+    positioned(scroll);
   }
   // The chat mounts again at its top, as after Connections or Settings.
   $effect(() => {
@@ -2830,20 +2993,14 @@
     if (host) refreshScreens([host], true);
   }
   /**
-   * A claude.ai artifact that a reply sent from this window created or opened opens beside its
-   * chat, or in the browser where the window shows none, as Claude Code's terminal opens it: once
-   * per artifact in this window, while its chat is on screen in the focused desktop window. Its
-   * card opens it any time.
+   * Opens a claude.ai artifact in the browser where the window shows none, as Claude Code's
+   * terminal opens it: once per artifact in this window, since each time is another tab, while its
+   * chat is on screen in the focused desktop window. Its card opens it any time.
    */
-  function openPublished(
-    conversationId: string,
-    artifact: PublishedArtifact,
-    connectionId: string | undefined,
-  ) {
+  function openInBrowser(chat: string, artifact: PublishedArtifact) {
     if (
       !desktop() ||
-      activeId !== conversationId ||
-      view !== 'chat' ||
+      panelChat !== chat ||
       document.visibilityState !== 'visible' ||
       !windowFocused()
     )
@@ -2858,8 +3015,7 @@
     const ids = Array.isArray(opened) ? opened.filter((id) => typeof id === 'string') : [];
     if (ids.includes(artifact.id)) return;
     sessionStorage.setItem(key, JSON.stringify([...ids, artifact.id]));
-    // The reader may be typing: the panel leaves focus where it is.
-    openPage(conversationId, artifact, connectionId, false);
+    void openLink(artifact.url).catch(() => {});
   }
   /** What a screen's computer last reported of it, kept in its list. */
   function noteScreen(detail: ScreenDetail) {
@@ -4101,6 +4257,7 @@
               steeringPending = {};
               artifactViews = {};
               subagentViews = {};
+              replyOpens = createReplyOpens();
               recalls.clear();
               sidebarOpen = false;
               folderBrowserOpen = false;
@@ -4156,7 +4313,9 @@
                   if (activeId === conversation.id) void scrollToEnd(true);
                   return;
                 }
-                clock = applyRunEvent(message, event) === 'clock';
+                clock =
+                  applyReported(conversation, message, event, { here: true, sent: false }) ===
+                  'clock';
                 if (event.kind === 'screen' && event.screen)
                   screenSaved(event.screen.environmentId);
               }
@@ -4167,6 +4326,7 @@
                 delete heardWaits[request.runId];
                 delete questionDrafts[request.runId];
                 conversation.updatedAt = new Date().toISOString();
+                if (status === 'complete') openDelivered(conversation.id, message);
                 planContinue(conversation, message);
                 noteFinishedChats();
                 if (activeId === conversation.id) void scrollToEnd();
@@ -6105,6 +6265,34 @@
       leadChat(activeComparison) === active.id &&
       !comparisonRunOpen[activeComparison.id],
   );
+  // A panel that opens or closes beside the chat, or gives way to one of another width, makes its
+  // text narrower or wider, and the column's padding changes with it, which turns the browser's own
+  // scroll anchoring off. So a chat being read above its end is held where it is, as one shown
+  // again is.
+  let besidePanel: { chat: string | null; shown?: string } = { chat: null };
+  $effect.pre(() => {
+    const panel =
+      shownArtifact?.mode === 'panel' ? 'artifact' : subagentShown ? 'subagent' : undefined;
+    const next = { chat: panelChat, shown: roomBeside ? panel : undefined };
+    untrack(() => {
+      const last = besidePanel;
+      besidePanel = next;
+      const scroll = chatScroll,
+        column = chatColumn;
+      if (last.chat !== next.chat || last.shown === next.shown) return;
+      if (!scroll?.isConnected || !column) return;
+      // The reader is where they scrolled to, though the browser has yet to report it.
+      scrolled();
+      if (nearBottom) return;
+      if (!heldPlace) {
+        const place = readPlace(scroll, column);
+        const found = place && findPlace(scroll, column, place);
+        if (found?.complete) holdPlace({ anchor: found.anchor });
+      }
+      // At once, since a scroll under way would end the hold before the chat was resized.
+      void tick().then(keepPlace);
+    });
+  });
   /** A run's model, reasoning and account, as the run picker and its column name it. */
   function runLabel(settings: ChatSettings, modelName?: string) {
     const catalog = modelCache.get(modelScopeKey(settings))?.catalog ?? fallbackModels;
@@ -8218,6 +8406,7 @@
       if (session !== workspaceSession || !joined) return;
       message().status = result;
       if (result === 'complete') {
+        openDelivered(conversation.id, message());
         const s = responseSettings.connectionId
           ? connectionStatuses[responseSettings.connectionId]
           : statusFor(responseSettings.provider);
@@ -8296,14 +8485,9 @@
       const questionTool =
         event.kind === 'tool' && !!event.tool && !event.tool.parentId && asksTheUser(event.tool.name);
       const hadQuestion = questionTool && requestsAttention(m);
-      const clock = applyRunEvent(m, event) === 'clock';
+      const clock =
+        applyReported(conversation, m, event, { here: publishes, sent: true }) === 'clock';
       if (event.kind === 'screen' && event.screen) screenSaved(event.screen.environmentId);
-      if (event.kind === 'publishedartifact' && event.open && event.publishedArtifact)
-        openPublished(
-          conversation.id,
-          event.publishedArtifact,
-          (m.settings ?? conversation.settings).connectionId,
-        );
       localChanges++;
       // Every event goes out with the next sync, so other devices follow the text and
       // tool calls as they stream; saving to disk keeps its own, slower rate. Each changes this
@@ -9655,10 +9839,11 @@
     {#if view === 'chat'}
       <div
         class="chat-workspace card-layout"
-        class:has-side-panel={artifactView?.mode === 'panel' || subagentShown}
+        class:has-side-panel={shownArtifact?.mode === 'panel' || subagentShown}
         class:graph-first={graphFirst}
         class:chat-open={graphFirst && workflowChatShown}
         bind:clientWidth={chatWorkspaceWidth}
+        {@attach measureRoom}
       >
         {#if comparisonGrid && activeComparison}{@const comparison = activeComparison}<section
             id="chat-area"
@@ -10571,20 +10756,21 @@
             label="Resize chat"
             controls="chat-area"
           />{/if}
-        {#if artifactView && panelChat}{@const chat = panelChat}{#if 'page' in artifactView}{@const shown = artifactView}{#key `${chat}:${shown.page.id}`}<ClaudePageViewer
+        {#if shownArtifact && panelChat}{@const chat = panelChat}{#if 'page' in shownArtifact}{@const shown = shownArtifact}{#key `${chat}:${shown.page.id}`}<ClaudePageViewer
                 view={shown}
                 accountName={workspace.fleet.accounts.find((a) => a.id === shown.account)?.name}
                 accountColor={accountColorValue(colorsByAccount.get(shown.account)?.color)}
                 takeFocus={shown.focus}
                 changeMode={(mode) => showArtifactAs(chat, mode)}
                 reload={() => (shown.load = crypto.randomUUID())}
-                close={() => delete artifactViews[chat]}
-              />{/key}{:else}{#key `${chat}:${artifactView.artifact.id}`}<ArtifactViewer
-              artifact={artifactView.artifact}
-              mode={artifactView.mode}
-              takeFocus={artifactView.focus}
+                close={() => closeArtifact(chat)}
+              />{/key}{:else}{#key `${chat}:${shownArtifact.artifact.id}`}<ArtifactViewer
+              artifact={shownArtifact.artifact}
+              mode={shownArtifact.mode}
+              takeFocus={shownArtifact.focus}
+              beside={shownArtifact.beside}
               changeMode={(mode) => showArtifactAs(chat, mode)}
-              close={() => delete artifactViews[chat]}
+              close={() => closeArtifact(chat)}
             />{/key}{/if}{/if}
         {#if graphFirst && chatWorkflow}{@const workflowId = chatWorkflow}{#await workflowView() then { default: WorkflowView }}{#key `${workspaceSession}/${workflowId}`}<div
                 class="workflow-main"

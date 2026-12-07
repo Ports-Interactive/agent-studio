@@ -150,13 +150,16 @@ pub enum RunEvent {
     Artifact {
         artifact: crate::providers::artifact_tool::ArtifactRecord,
     },
-    /// A claude.ai artifact this reply published or opened, at its latest revision; `open` asks
-    /// the window running the reply to open it.
+    /// A claude.ai artifact this reply published, wrote to or opened, at its latest revision;
+    /// `open` asks the window running the reply to show it, and `live` says that a page already
+    /// shown follows the change by itself, so it need not load again.
     PublishedArtifact {
         #[serde(rename = "publishedArtifact")]
         published_artifact: crate::providers::published_artifacts::PublishedArtifact,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         open: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
     SentFiles {
         #[serde(rename = "sentFiles")]

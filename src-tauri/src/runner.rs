@@ -961,7 +961,8 @@ async fn stream_turn(
     // What a compaction hears again, worked out once its hooks ask (`after_compaction`).
     let mut compaction_guidance = crate::providers::after_compaction::Guidance::default();
     let mut sender = crate::providers::sent_files::FileSender::default();
-    let mut published = crate::providers::published_artifacts::PublishedArtifacts::default();
+    let mut published =
+        crate::providers::published_artifacts::PublishedArtifacts::after(&request.messages);
     let mut screen_tools = crate::screens::tools::Agent::default();
     let screen_context = channel.and_then(EventSink::screens);
     // Files this reply shows are checked and kept where the conversation runs.

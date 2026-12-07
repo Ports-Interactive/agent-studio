@@ -1,5 +1,16 @@
-import { expect, it } from 'vitest';
-import { leaveChats, newestPage, type ArtifactView, type SubagentView } from './side-panels';
+import { describe, expect, it } from 'vitest';
+import {
+  closeShown,
+  createReplyOpens,
+  docks,
+  leaveChats,
+  newestPage,
+  showOpened,
+  type ArtifactView,
+  type PageView,
+  type ShownArtifact,
+  type SubagentView,
+} from './side-panels';
 
 const artifact = (id: string, mode: ArtifactView['mode']): ArtifactView => ({
   artifact: { id, title: id, language: 'html', source: `<p>${id}</p>` },
@@ -53,6 +64,119 @@ it('closes the modal of a chat left behind, and keeps the one on screen', () => 
   expect(artifacts).toEqual({ b: artifact('b:0', 'modal') });
   // Its sub-agent stays beside the chat beneath the modal.
   expect(subagents).toEqual({ a: { ...subagent('reader'), focus: false } });
+});
+
+it('shows what waited behind the modal of a chat left behind, once that chat returns', () => {
+  const waiting = { ...artifact('b:0', 'panel'), focus: false, beside: true };
+  const artifacts: Record<string, ShownArtifact> = {
+    a: { ...artifact('a:0', 'modal'), behind: waiting },
+  };
+  leaveChats(artifacts, {}, null);
+  expect(artifacts).toEqual({ a: waiting });
+});
+
+describe('an artifact its reply opens', () => {
+  const opened = (id: string, over?: boolean): ArtifactView => ({
+    ...artifact(id, 'panel'),
+    focus: false,
+    ...(over ? {} : { beside: true }),
+  });
+  const page = (id: string, version: string): PageView => ({
+    page: {
+      id,
+      revision: 1,
+      title: 'Report',
+      url: 'https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax',
+    },
+    version,
+    account: 'work',
+    load: version,
+    mode: 'panel',
+    focus: false,
+    beside: true,
+  });
+
+  it('takes the place of what is beside the chat, a sub-agent included', () => {
+    const artifacts: Record<string, ShownArtifact> = { other: artifact('other', 'panel') };
+    const subagents: Record<string, SubagentView> = {
+      chat: subagent('reader'),
+      other: subagent('writer'),
+    };
+    showOpened(artifacts, subagents, 'chat', opened('first'));
+    expect(artifacts.chat).toEqual(opened('first'));
+    showOpened(artifacts, subagents, 'chat', page('second', 'reply:1'));
+    expect(artifacts.chat).toEqual(page('second', 'reply:1'));
+    // Another chat's panels stay as they are.
+    expect(artifacts.other).toEqual(artifact('other', 'panel'));
+    expect(subagents).toEqual({ other: subagent('writer') });
+  });
+
+  it('stays as the reader has it when the chat already shows it', () => {
+    const artifacts: Record<string, ShownArtifact> = { chat: artifact('page', 'modal') };
+    showOpened(artifacts, {}, 'chat', opened('page'));
+    expect(artifacts.chat).toEqual(artifact('page', 'modal'));
+    // Its newer versions are followed, so a claude.ai artifact keeps what it loaded too.
+    artifacts.chat = page('report', 'reply:1');
+    showOpened(artifacts, {}, 'chat', page('report', 'reply:2'));
+    expect(artifacts.chat).toEqual(page('report', 'reply:1'));
+    // One with no room beside the chat shows over it once its reply opens it there.
+    artifacts.chat = opened('page');
+    showOpened(artifacts, {}, 'chat', opened('page', true));
+    expect(artifacts.chat).toEqual(opened('page', true));
+  });
+
+  it('waits behind what lies over the chat, the latest alone, until that closes', () => {
+    const artifacts: Record<string, ShownArtifact> = { chat: artifact('read', 'modal') };
+    showOpened(artifacts, {}, 'chat', opened('first'));
+    showOpened(artifacts, {}, 'chat', opened('second'));
+    expect(artifacts.chat).toEqual({ ...artifact('read', 'modal'), behind: opened('second') });
+    closeShown(artifacts, 'chat');
+    expect(artifacts.chat).toEqual(opened('second'));
+    closeShown(artifacts, 'chat');
+    expect(artifacts).toEqual({});
+    // A panel stays too where the window has no room beside the chat.
+    artifacts.chat = artifact('read', 'panel');
+    showOpened(artifacts, {}, 'chat', opened('third', true), true);
+    expect(artifacts.chat).toEqual({ ...artifact('read', 'panel'), behind: opened('third', true) });
+  });
+
+  it('opens as news alone, and not again once the reader put it away, until they write', () => {
+    const opens = createReplyOpens();
+    expect(opens.opens('chat', 'reply', 'page', 1)).toBe(true);
+    // The same report again, as from another device's copy of the reply.
+    expect(opens.opens('chat', 'reply', 'page', 1)).toBe(false);
+    expect(opens.opens('chat', 'reply', 'page', 2)).toBe(true);
+    // What the message held before its window reloaded is no news.
+    expect(opens.opens('chat', 'reply', 'held', 3, 3)).toBe(false);
+    expect(opens.opens('chat', 'reply', 'held', 4, 3)).toBe(true);
+
+    opens.putAway('chat', 'reply', 'page');
+    expect(opens.opens('chat', 'reply', 'page', 3)).toBe(false);
+    expect(opens.opens('chat', 'reply', 'another', 1)).toBe(true);
+    opens.wrote('chat');
+    expect(opens.opens('chat', 'reply', 'page', 3)).toBe(false);
+    expect(opens.opens('chat', 'reply', 'page', 4)).toBe(true);
+
+    opens.putAway('chat', 'reply', 'page');
+    opens.reopened('chat', 'page');
+    expect(opens.opens('chat', 'reply', 'page', 5)).toBe(true);
+
+    // Another reply answers another message, and counts its revisions from one.
+    opens.putAway('chat', 'reply', 'page');
+    expect(opens.opens('chat', 'later', 'page', 1)).toBe(true);
+    // Each chat has its own.
+    opens.putAway('chat', 'later', 'page');
+    expect(opens.opens('other', 'reply', 'page', 1)).toBe(true);
+    expect(opens.opens('chat', 'later', 'page', 2)).toBe(false);
+    opens.forget('chat');
+    expect(opens.opens('chat', 'later', 'page', 2)).toBe(true);
+  });
+});
+
+it('docks a panel only with room for it and the chat', () => {
+  expect(docks(1100, 780)).toBe(true);
+  expect(docks(1099, 780)).toBe(false);
+  expect(docks(1100, 779)).toBe(false);
 });
 
 it('leaves every chat while none is on screen', () => {

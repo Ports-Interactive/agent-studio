@@ -5,20 +5,33 @@ import type { PublishedArtifact } from './published-artifacts';
 // artifact, in the modal or the side panel, and the sub-agent whose conversation the side panel
 // shows. A side panel belongs to its chat: another chat, Connections or Settings hides it, and it
 // is open again when its chat returns. These stay in the window's memory, never saved or synced.
+//
+// An artifact also opens by itself as its chat's reply makes it, changes it or makes another
+// (requested 2026-12-06: "when the agent generates an artifact it can open it automatically, same
+// if it updates it or if it generated another artifact"): beside its own chat, on screen or not,
+// without taking focus. One the reader closed, or opened something else in the place of, stays
+// away until they write again (`createReplyOpens`).
 
-/** An artifact a chat shows. */
-export type ArtifactView = {
-  artifact: Artifact;
+/** How a chat shows an artifact. */
+type Shown = {
   mode: 'modal' | 'panel';
   /** Whether it takes focus when it opens: only when the reader opened it in the chat. */
   focus: boolean;
+  /**
+   * Whether its reply opened it by itself, and the reader has not opened it since: it shows only
+   * where a panel has room beside the chat, never over it.
+   */
+  beside?: boolean;
 };
 
+/** A page of a reply. */
+type ReplyPage = { artifact: Artifact };
+
 /**
- * A claude.ai artifact a chat shows inside the window (requested 2026-10-29), in the claude.ai
- * session of the account that published it (`src-tauri/src/claude_pages.rs`).
+ * A claude.ai artifact the window shows itself (requested 2026-10-29), in the claude.ai session of
+ * the account that published it (`src-tauri/src/claude_pages.rs`).
  */
-export type PageView = {
+type ClaudePage = {
   page: PublishedArtifact;
   /** Which card of the chat it last loaded (`newestPage`). */
   version: string;
@@ -26,9 +39,12 @@ export type PageView = {
   account: string;
   /** Which loading of the artifact it shows: Reload and a newer publish load it again. */
   load: string;
-  mode: 'modal' | 'panel';
-  focus: boolean;
 };
+
+/** An artifact as a reply reports it, before its chat shows it. */
+export type Reported = ReplyPage | ClaudePage;
+export type ArtifactView = Shown & ReplyPage;
+export type PageView = Shown & ClaudePage;
 
 /**
  * The newest card of a claude.ai artifact in a chat, and what names it. Each reply counts its own
@@ -45,11 +61,97 @@ export function newestPage(
   }
 }
 
-/** What a chat shows in the modal or beside it: a page of a reply, or a claude.ai artifact. */
-export type ShownArtifact = ArtifactView | PageView;
+/**
+ * What a chat shows in the modal or beside it: a page of a reply, or a claude.ai artifact. One a
+ * reply opens while the reader has another over the chat waits behind it.
+ */
+export type ShownArtifact = (ArtifactView | PageView) & { behind?: ArtifactView | PageView };
+
+/** What tells the artifact a chat shows from any other. */
+export const shownId = (view: ArtifactView | PageView) =>
+  'page' in view ? view.page.id : view.artifact.id;
 
 /** The sub-agent whose conversation a chat's side panel shows, by the reply that started it. */
 export type SubagentView = { messageId: string; agentId: string; focus: boolean };
+
+/**
+ * Shows an artifact its chat's reply opened: in the place of what is beside the chat, or behind
+ * what the reader has in the modal, and behind a panel that `stays`, as one does that lies over
+ * the chat. One the chat already shows stays as it is and follows its newer versions.
+ */
+export function showOpened(
+  artifacts: Record<string, ShownArtifact>,
+  subagents: Record<string, SubagentView>,
+  chat: string,
+  opened: ArtifactView | PageView,
+  stays = false,
+) {
+  const shown = artifacts[chat];
+  if (shown && shownId(shown) === shownId(opened)) {
+    if (!opened.beside) delete shown.beside;
+    return;
+  }
+  if (shown && (stays || shown.mode === 'modal')) shown.behind = opened;
+  else artifacts[chat] = opened;
+  // One panel at a time sits beside the chat.
+  delete subagents[chat];
+}
+
+/** Closes the artifact a chat shows, and shows what waited behind it. */
+export function closeShown(artifacts: Record<string, ShownArtifact>, chat: string) {
+  const behind = artifacts[chat]?.behind;
+  if (behind) artifacts[chat] = behind;
+  else delete artifacts[chat];
+}
+
+/** Which artifacts the latest reply of each chat may open by itself, by conversation. */
+export interface ReplyOpens {
+  /**
+   * Whether `reply` opens an artifact it reports at `revision`: only as news, since a reply
+   * followed again after its window reloaded reports again what its message already `held`, and
+   * never one the reader put away.
+   */
+  opens(chat: string, reply: string, id: string, revision: number, held?: number): boolean;
+  /** The reader closed an artifact, or opened something else in its place, during `reply`. */
+  putAway(chat: string, reply: string, id: string): void;
+  /** The reader opened it again. */
+  reopened(chat: string, id: string): void;
+  /** The reader wrote to the running reply, which may then open everything again. */
+  wrote(chat: string): void;
+  forget(chat: string): void;
+}
+
+export function createReplyOpens(): ReplyOpens {
+  type Opens = { reply: string; seen: Map<string, number>; away: Set<string> };
+  const chats = new Map<string, Opens>();
+  // Another reply answers another message, and counts its revisions from one.
+  const of = (chat: string, reply: string) => {
+    let opens = chats.get(chat);
+    if (opens?.reply !== reply)
+      chats.set(chat, (opens = { reply, seen: new Map(), away: new Set() }));
+    return opens;
+  };
+  return {
+    opens(chat, reply, id, revision, held = 0) {
+      const { seen, away } = of(chat, reply);
+      if (revision <= Math.max(held, seen.get(id) ?? 0)) return false;
+      seen.set(id, revision);
+      return !away.has(id);
+    },
+    putAway(chat, reply, id) {
+      of(chat, reply).away.add(id);
+    },
+    reopened(chat, id) {
+      chats.get(chat)?.away.delete(id);
+    },
+    wrote(chat) {
+      chats.get(chat)?.away.clear();
+    },
+    forget(chat) {
+      chats.delete(chat);
+    },
+  };
+}
 
 /**
  * Leaves every chat but the one shown: its modal closes, and its side panel, shown again with
@@ -62,7 +164,7 @@ export function leaveChats(
 ) {
   for (const [id, view] of Object.entries(artifacts)) {
     if (id === shown) continue;
-    if (view.mode === 'modal') delete artifacts[id];
+    if (view.mode === 'modal') closeShown(artifacts, id);
     else view.focus = false;
   }
   for (const [id, view] of Object.entries(subagents)) if (id !== shown) view.focus = false;
@@ -83,11 +185,15 @@ export function panelRoom(workspace: HTMLElement) {
   );
 }
 
+/** Whether a side panel docks beside the chat, rather than open as a drawer over it. */
+export const docks = (viewportWidth: number, room: number) => viewportWidth >= 1100 && room >= 780;
+
 /**
  * Shows a panel's dialog beside the chat when docked, and otherwise as a drawer over it, which
- * takes focus as any modal does. Opening it moves focus to `control`; a docked panel shown again
- * with its chat puts focus back where it was, since the browser moves focus into any dialog it
- * shows.
+ * takes focus as any modal does. Opening it moves focus to `control`. A docked panel shown again
+ * with its chat, or opened by its reply, leaves focus where it is: `show()` moves it into the
+ * dialog and closes popovers, so that a picker the reader has open would close and an input
+ * method would lose what they are writing, while the `open` attribute alone shows it.
  */
 export function showPanel(
   dialog: HTMLDialogElement,
@@ -95,17 +201,12 @@ export function showPanel(
   control: string,
   keepFocus = false,
 ) {
-  const kept = keepFocus && docked ? document.activeElement : null;
   dialog.close();
+  if (docked && keepFocus) {
+    dialog.open = true;
+    return;
+  }
   if (docked) dialog.show();
   else dialog.showModal();
-  if (!kept) dialog.querySelector<HTMLElement>(control)?.focus();
-  else if (
-    (kept instanceof HTMLElement || kept instanceof SVGElement) &&
-    kept !== document.body &&
-    kept.isConnected
-  )
-    kept.focus({ preventScroll: true });
-  else if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement))
-    document.activeElement.blur();
+  dialog.querySelector<HTMLElement>(control)?.focus();
 }

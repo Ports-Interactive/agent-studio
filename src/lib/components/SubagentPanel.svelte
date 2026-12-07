@@ -6,7 +6,7 @@
   import type { Message } from '$lib/domain';
   import { renderMarkdown } from '$lib/markdown';
   import { atEnd, createSeenEnd, watchReader } from '$lib/seen-end';
-  import { panelRoom, showPanel } from '$lib/side-panels';
+  import { docks, panelRoom, showPanel } from '$lib/side-panels';
   import { openLink } from '$lib/transport';
   import {
     delegatingSubagent,
@@ -77,7 +77,7 @@
   let viewportWidth = $state(0);
   let workspaceWidth = $state(0);
   let panelWidth = $state<number>();
-  const docked = $derived(viewportWidth >= 1100 && workspaceWidth >= 780);
+  const docked = $derived(docks(viewportWidth, workspaceWidth));
   let dialog = $state<HTMLDialogElement>();
   let mounted = $state(false);
   let scroller = $state<HTMLDivElement>();

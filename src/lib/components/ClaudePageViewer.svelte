@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { X, RotateCcw, ExternalLink, PanelRightOpen, Maximize2 } from '@lucide/svelte';
-  import { panelRoom, showPanel, type PageView } from '$lib/side-panels';
+  import { docks, panelRoom, showPanel, type PageView } from '$lib/side-panels';
   import { samePlace, slotCovered, type Place } from '$lib/claude-pages';
   import { appearance } from '$lib/appearance.svelte';
   import { onClaudePageEnded, openLink, showClaudePage } from '$lib/transport';
@@ -22,7 +22,7 @@
     /** The account whose claude.ai session shows the artifact. */
     accountName?: string;
     accountColor?: string;
-    /** False for a side panel shown again with its chat. */
+    /** False for a side panel shown again with its chat, or opened by its reply. */
     takeFocus?: boolean;
     changeMode: (mode: 'modal' | 'panel') => void;
     reload: () => void;
@@ -32,7 +32,7 @@
   let viewportWidth = $state(0);
   let workspaceWidth = $state(0);
   let panelWidth = $state<number>();
-  const docked = $derived(mode === 'panel' && viewportWidth >= 1100 && workspaceWidth >= 780);
+  const docked = $derived(mode === 'panel' && docks(viewportWidth, workspaceWidth));
   let dialog = $state<HTMLDialogElement>();
   let slot = $state<HTMLDivElement>();
   let mounted = $state(false);
@@ -42,6 +42,8 @@
     if (!mounted || !dialog) return;
     const dock = docked;
     const box = dialog;
+    // One its reply opened beside the chat never lies over it.
+    if (!dock && view.beside) return box.close();
     untrack(() => showPanel(box, dock, '[aria-label="Close artifact"]', !shown && !takeFocus));
     shown = true;
     place();
@@ -95,15 +97,21 @@
     untrack(place);
   });
 
-  // Closing returns focus to what had it when the viewer opened; hidden with its chat, the
-  // viewer leaves focus where the reader moved it.
+  // Closing returns focus to what had it before the reader came into the viewer, which its reply
+  // may have opened long before; hidden with its chat, the viewer leaves focus where the reader
+  // moved it.
+  let focused: HTMLElement | null = null;
+  function entered(event: FocusEvent) {
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !dialog?.contains(from)) focused = from;
+  }
   let dismissed = false;
   function dismiss() {
     dismissed = true;
     close();
   }
   onMount(() => {
-    const focused = document.activeElement as HTMLElement | null;
+    focused = document.activeElement as HTMLElement | null;
     const workspace = dialog?.parentElement;
     const observer = new ResizeObserver(() => {
       if (workspace) workspaceWidth = panelRoom(workspace);
@@ -177,6 +185,7 @@
   class:side-panel={mode === 'panel'}
   class:docked
   aria-modal={docked ? undefined : 'true'}
+  onfocusin={entered}
   aria-labelledby="claude-page-title"
   onkeydown={(event) => {
     if (docked && event.key === 'Escape') {

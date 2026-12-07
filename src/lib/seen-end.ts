@@ -28,6 +28,11 @@ export interface SeenEnd {
    * not something that arrived as they scrolled.
    */
   toggled(now?: number): void;
+  /**
+   * The conversation was scrolled `by` pixels to keep what it shows in its place, as when a panel
+   * beside it makes it narrower: the ends the reader saw are as much further down.
+   */
+  moved(by: number): void;
   /** Another conversation is shown. */
   clear(): void;
 }
@@ -132,6 +137,9 @@ export function createSeenEnd(): SeenEnd {
     toggled(now = performance.now()) {
       ends = [];
       loaded = now + LOADS;
+    },
+    moved(by) {
+      for (const end of ends) end.range += by;
     },
     clear() {
       ends = [];

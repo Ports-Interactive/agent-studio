@@ -1,0 +1,203 @@
+# Runs an app on a Windows desktop of its own that is never shown, for checks of the real window
+# that neither cover what the user does nor take the keyboard from them (hidden-desktop.mjs).
+# Each line read is a request and each line written its answer, both JSON. Windows removes the
+# desktop once this process and the windows on it are gone.
+param([Parameter(Mandatory)][string]$Desktop)
+$ErrorActionPreference = 'Stop'
+Add-Type -ReferencedAssemblies System.Drawing @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class HiddenDesktop {
+  delegate bool EnumProc(IntPtr window, IntPtr data);
+  [StructLayout(LayoutKind.Sequential)]
+  struct Box { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct GuiThread {
+    public int Size, Flags;
+    public IntPtr Active, Focus, Capture, Menu, Move, Caret;
+    public Box CaretBox;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct Startup {
+    public int Size;
+    public string Reserved, Desktop, Title;
+    public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
+    public short Show, MoreSize;
+    public IntPtr More, Input, Output, Error;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct Started { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desktop);
+  [DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr desktop, EnumProc each, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, EnumProc each, IntPtr data);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+  [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr window);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CreateProcess(string program, StringBuilder line, IntPtr process, IntPtr thread, bool inherit, int flags, IntPtr environment, string folder, ref Startup startup, out Started started);
+
+  static IntPtr desktop;
+  static string name;
+  public static void Open(string desktopName) {
+    name = desktopName;
+    desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero); // GENERIC_ALL
+    if (desktop == IntPtr.Zero) throw new Win32Exception();
+  }
+  // PowerShell's own thread may hold a window, and then cannot move to another desktop.
+  static T There<T>(Func<T> work) {
+    T result = default(T);
+    Exception failure = null;
+    var thread = new Thread(() => {
+      try {
+        if (!SetThreadDesktop(desktop)) throw new Win32Exception();
+        SetThreadDpiAwarenessContext(new IntPtr(-4)); // per monitor, so places are in pixels
+        result = work();
+      } catch (Exception e) { failure = e; }
+    });
+    thread.Start();
+    thread.Join();
+    if (failure != null) throw new Exception(failure.Message);
+    return result;
+  }
+  // The program gets this process's environment.
+  public static int Start(string program, string folder) {
+    var startup = new Startup { Size = Marshal.SizeOf(typeof(Startup)), Desktop = "winsta0\\" + name };
+    Started started;
+    if (!CreateProcess(program, new StringBuilder("\"" + program + "\""), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, folder, ref startup, out started)) throw new Win32Exception();
+    CloseHandle(started.Thread);
+    CloseHandle(started.Process);
+    return started.ProcessId;
+  }
+  static Hashtable Describe(IntPtr window) {
+    StringBuilder kind = new StringBuilder(256), title = new StringBuilder(256);
+    GetClassName(window, kind, kind.Capacity);
+    GetWindowText(window, title, title.Capacity);
+    Box box;
+    GetWindowRect(window, out box);
+    return new Hashtable {
+      { "window", window.ToInt64() }, { "class", kind.ToString() }, { "title", title.ToString() },
+      { "visible", IsWindowVisible(window) }, { "minimized", IsIconic(window) },
+      { "x", box.Left }, { "y", box.Top },
+      { "width", box.Right - box.Left }, { "height", box.Bottom - box.Top }
+    };
+  }
+  public static Hashtable[] Windows(int process) {
+    return There(() => {
+      var found = new List<Hashtable>();
+      EnumDesktopWindows(desktop, (window, data) => {
+        int owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner == process) found.Add(Describe(window));
+        return true;
+      }, IntPtr.Zero);
+      return found.ToArray();
+    });
+  }
+  public static Hashtable[] Children(IntPtr parent) {
+    return There(() => {
+      var found = new List<Hashtable>();
+      EnumChildWindows(parent, (window, data) => { found.Add(Describe(window)); return true; }, IntPtr.Zero);
+      return found.ToArray();
+    });
+  }
+  static IntPtr FocusOf(IntPtr window) {
+    int process;
+    var info = new GuiThread { Size = Marshal.SizeOf(typeof(GuiThread)) };
+    GetGUIThreadInfo(GetWindowThreadProcessId(window, out process), ref info);
+    return info.Focus;
+  }
+  // The window with the keyboard in the app's input queue, then the windows that hold it.
+  public static Hashtable[] Focused(IntPtr window) {
+    return There(() => {
+      var chain = new List<Hashtable>();
+      var root = GetDesktopWindow();
+      for (var at = FocusOf(window); at != IntPtr.Zero && at != root; at = GetAncestor(at, 1)) chain.Add(Describe(at));
+      return chain.ToArray();
+    });
+  }
+  // What a click on it does; only the shown desktop has a window in front.
+  public static bool Activate(IntPtr window) {
+    return There(() => {
+      int process;
+      uint here = GetCurrentThreadId(), there = GetWindowThreadProcessId(window, out process);
+      AttachThreadInput(here, there, true);
+      SetActiveWindow(window);
+      SetFocus(window);
+      AttachThreadInput(here, there, false);
+      return true;
+    });
+  }
+  // Each character goes to whatever has the keyboard then, as Windows sends what is typed.
+  public static bool Type(IntPtr window, string text, int every) {
+    return There(() => {
+      foreach (var character in text) {
+        PostMessage(FocusOf(window), 0x0102, new IntPtr(character), new IntPtr(1)); // WM_CHAR
+        Thread.Sleep(every);
+      }
+      return true;
+    });
+  }
+  public static bool Show(IntPtr window, int command) {
+    return There(() => ShowWindowAsync(window, command));
+  }
+  public static bool Picture(IntPtr window, string path) {
+    return There(() => {
+      Box box;
+      GetWindowRect(window, out box);
+      using (var picture = new Bitmap(box.Right - box.Left, box.Bottom - box.Top))
+      using (var canvas = Graphics.FromImage(picture)) {
+        var target = canvas.GetHdc();
+        var drawn = PrintWindow(window, target, 2); // PW_RENDERFULLCONTENT
+        canvas.ReleaseHdc(target);
+        picture.Save(path);
+        return drawn;
+      }
+    });
+  }
+}
+'@
+[HiddenDesktop]::Open($Desktop)
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  try {
+    $request = $line | ConvertFrom-Json
+    $window = [IntPtr][long]$request.window
+    $result = switch ($request.action) {
+      'start' { [HiddenDesktop]::Start($request.program, $request.folder) }
+      'windows' { , @([HiddenDesktop]::Windows($request.process)) }
+      'children' { , @([HiddenDesktop]::Children($window)) }
+      'focused' { , @([HiddenDesktop]::Focused($window)) }
+      'activate' { [HiddenDesktop]::Activate($window) }
+      'type' { [HiddenDesktop]::Type($window, $request.text, $request.every) }
+      'show' { [HiddenDesktop]::Show($window, $request.command) }
+      'picture' { [HiddenDesktop]::Picture($window, $request.path) }
+      default { throw "Unknown request $($request.action)" }
+    }
+    $answer = @{ result = $result }
+  } catch {
+    $answer = @{ error = $_.Exception.Message }
+  }
+  [Console]::Out.WriteLine((ConvertTo-Json $answer -Compress -Depth 4))
+}

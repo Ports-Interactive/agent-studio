@@ -1,0 +1,667 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { mockDesktop } from './desktop-helper';
+import { chooseTestFolder } from './folder-helper';
+import { lastPageRequest, openedPages, recordPages } from './claude-pages-helper';
+
+// An artifact opens by itself as its chat's reply makes it, changes it or makes another (requested
+// 2026-12-06, `src/lib/side-panels.ts`): beside its own chat, on screen or not, without taking
+// focus. One the reader closed stays closed until they write again.
+
+const input = (page: Page) => page.getByLabel('Message', { exact: true });
+const row = (page: Page, title: string) => page.locator('.conversation-item', { hasText: title });
+const newChat = (page: Page) =>
+  page.getByRole('button', { name: 'New conversation', exact: true }).first().click();
+// Opens a chat from its sidebar row with the keyboard, which leaves focus on the row in every
+// engine: WebKit does not focus a button it clicks.
+async function choose(page: Page, title: string) {
+  await row(page, title).focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, title)).toHaveAttribute('aria-current', 'page');
+}
+
+/** Sends a message in the open chat, whose reply the mock CLI holds until the test ends it. */
+async function ask(page: Page, text: string): Promise<string> {
+  const runs = () => page.evaluate(() => Object.keys((window as any).capabilityRuns ?? {}));
+  const before = await runs();
+  await input(page).fill(text);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(async () => (await runs()).length).toBe(before.length + 1);
+  return (await runs()).find((run) => !before.includes(run))!;
+}
+const emit = (page: Page, runId: string, ...events: unknown[]) =>
+  page.evaluate(
+    ({ runId, events }) => {
+      for (const event of events) (window as any).capabilityRuns[runId].emit(event);
+    },
+    { runId, events },
+  );
+async function finish(page: Page, runId: string, text: string, status = 'complete') {
+  await emit(page, runId, { kind: 'text', text });
+  await page.evaluate(({ runId, status }) => (window as any).capabilityRuns[runId].finish(status), {
+    runId,
+    status,
+  });
+}
+
+type Published = { id: string; url: string; title: string };
+const claudePage = (digit: number, title: string): Published => {
+  const id = `00000000-0000-4000-8000-00000000000${digit}`;
+  return { id, url: `https://claude.ai/code/artifact/${id}`, title };
+};
+const report = claudePage(1, 'Quarterly report');
+const notes = claudePage(2, 'Release notes');
+/** A claude.ai artifact as the host reports it each time the reply publishes it. */
+const publish = (artifact: Published, revision: number, extra = {}) => ({
+  kind: 'publishedartifact',
+  publishedArtifact: { ...artifact, revision },
+  open: true,
+  ...extra,
+});
+/** A page the reply shows with its show_artifact tool: a button that counts its clicks. */
+const show = (id: string, revision: number, title: string) => ({
+  kind: 'artifact',
+  artifact: { id, revision, title, language: 'html', source: counter(`${title} ${revision}`) },
+});
+const counter = (heading: string) =>
+  `<!doctype html><title>${heading}</title><h1>${heading}</h1><button onclick="this.textContent=Number(this.textContent)+1">0</button>`;
+
+/** The claude.ai artifact on screen. */
+const claudeViewer = (page: Page) => page.locator('#claude-page-viewer');
+/** The page of a reply on screen. */
+const viewer = (page: Page) => page.locator('#artifact-viewer');
+const preview = (page: Page) => page.frameLocator('#artifact-viewer iframe');
+const named = (panel: Locator, title: string) =>
+  panel.getByRole('heading', { name: title, exact: true });
+const panels = (page: Page) => page.locator('#artifact-viewer, #claude-page-viewer');
+const modal = (panel: Locator) => panel.evaluate((element) => element.matches(':modal'));
+async function close(panel: Locator) {
+  await panel.getByRole('button', { name: 'Close artifact', exact: true }).click();
+}
+
+async function open(page: Page, platform?: string) {
+  await mockDesktop(page, 'capabilities');
+  await recordPages(page, platform);
+  await page.goto('/');
+  await chooseTestFolder(page);
+}
+
+test('an artifact opens beside the chat as the reply makes it, changes it or makes another @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  // The reader is already writing the next message.
+  await input(page).fill('Then compare it');
+  await emit(page, run, publish(report, 1));
+  const panel = claudeViewer(page);
+  await expect(panel).toHaveClass(/docked/);
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.type(' with last year');
+  await expect(input(page)).toHaveValue('Then compare it with last year');
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  const first = await lastPageRequest(page);
+  expect(first.url).toBe(report.url);
+
+  // Changed, it loads again where it is.
+  await emit(page, run, publish({ ...report, title: 'Quarterly report, checked' }, 2));
+  await expect(named(panel, 'Quarterly report, checked')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(first.load);
+  expect((await lastPageRequest(page)).url).toBe(report.url);
+
+  // Another takes its place, and a picker the reader has open stays open.
+  await page.getByRole('combobox', { name: 'Model', exact: true }).click();
+  const models = page.getByRole('option');
+  await expect(models.first()).toBeVisible();
+  const focus = () => page.evaluate(() => document.activeElement?.outerHTML);
+  const focused = await focus();
+  await emit(page, run, publish(notes, 1));
+  await expect(named(panel, 'Release notes')).toBeVisible();
+  await expect(panel).toHaveCount(1);
+  await expect(panel).toHaveClass(/docked/);
+  await expect(models.first()).toBeVisible();
+  expect(await focus()).toBe(focused);
+  await page.keyboard.press('Escape');
+  await expect(models).toHaveCount(0);
+  await expect.poll(async () => (await lastPageRequest(page)).url).toBe(notes.url);
+
+  // A page of the reply's own follows the same rule, and the reply's end leaves it there.
+  await emit(page, run, show('counter', 1, 'Counter'));
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await expect(panel).toHaveCount(0);
+  await finish(page, run, 'Both are published, and the counter works.');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(preview(page).getByRole('heading')).toHaveText('Counter 1');
+  await expect(input(page)).toHaveValue('Then compare it with last year');
+  // Nothing went to the browser.
+  expect(await openedPages(page)).toEqual([]);
+  await page.screenshot({ path: 'artifacts/artifact-opens.png' });
+});
+
+test('an artifact the reader closed stays closed until they write again', async ({ page }) => {
+  await open(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  const panel = claudeViewer(page);
+  // Each version has a title of its own, so its card shows when the window has it.
+  const version = (n: number) => ({ ...report, title: `Report ${n}` });
+  const card = (n: number) =>
+    page.getByRole('button', { name: `Report ${n} claude.ai`, exact: true });
+  await emit(page, run, publish(version(1), 1));
+  await expect(named(panel, 'Report 1')).toBeVisible();
+  await close(panel);
+  await expect(panel).toHaveCount(0);
+  await emit(page, run, publish(version(2), 2));
+  await expect(card(2)).toBeVisible();
+  await expect(panel).toHaveCount(0);
+
+  // Another is not the one they closed. Opening the first again puts the other away in turn.
+  await emit(page, run, publish(notes, 1));
+  await expect(named(panel, 'Release notes')).toBeVisible();
+  await card(2).click();
+  await expect(named(panel, 'Report 2')).toBeVisible();
+  await emit(page, run, publish({ ...notes, title: 'Release notes, revised' }, 2));
+  await expect(
+    page.getByRole('button', { name: 'Release notes, revised claude.ai' }),
+  ).toBeVisible();
+  await expect(named(panel, 'Report 2')).toBeVisible();
+  await emit(page, run, publish(version(3), 3));
+  await expect(named(panel, 'Report 3')).toBeVisible();
+
+  // A steer asks for what comes next.
+  await close(panel);
+  await input(page).fill('Add the totals');
+  await page.getByRole('button', { name: 'Steer now' }).click();
+  await expect(input(page)).toHaveValue('');
+  await expect(panel).toHaveCount(0);
+  await emit(page, run, publish(version(4), 4));
+  await expect(named(panel, 'Report 4')).toBeVisible();
+
+  // So does an answer.
+  await close(panel);
+  await page.evaluate((runId) => {
+    const w = window as any;
+    w.testQuestion = {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        {
+          id: 'color',
+          header: 'Color',
+          question: 'Choose a color',
+          multiSelect: false,
+          options: [{ label: 'Blue', description: 'Blue color' }],
+        },
+      ],
+    };
+    w.capabilityRuns[runId].emit({ kind: 'question', question: w.testQuestion });
+  }, run);
+  const form = page.getByRole('region', { name: 'Agent questions' });
+  await form.getByRole('radio', { name: 'Blue' }).check();
+  await form.getByRole('button', { name: /^Send answer/ }).click();
+  await expect(form).toHaveCount(0);
+  await emit(page, run, publish(version(5), 5));
+  await expect(named(panel, 'Report 5')).toBeVisible();
+
+  // And the next message, whose reply counts its revisions from one.
+  await close(panel);
+  await finish(page, run, 'Published it.');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  const next = await ask(page, 'Rename it');
+  await expect(panel).toHaveCount(0);
+  await emit(page, next, publish(version(6), 1));
+  await expect(named(panel, 'Report 6')).toBeVisible();
+  await expect(panel).toHaveClass(/docked/);
+});
+
+test('an artifact opens beside its own chat while the reader is elsewhere @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Build the counter');
+  await newChat(page);
+  await input(page).fill('Another task');
+  await emit(page, run, show('counter', 1, 'Counter'));
+  // Its sidebar row is there to wait for: the chat on screen gets no panel.
+  await expect(row(page, 'Build the counter')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.chat-workspace')).not.toHaveClass(/has-side-panel/);
+  await expect(input(page)).toBeFocused();
+
+  await choose(page, 'Build the counter');
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await expect(preview(page).getByRole('heading')).toHaveText('Counter 1');
+  await expect(row(page, 'Build the counter')).toBeFocused();
+  // Settings hides it, and what the reply makes meanwhile shows in its place.
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  await expect(panels(page)).toHaveCount(0);
+  await emit(page, run, show('counter', 2, 'Counter'), show('clock', 1, 'Clock'));
+  await settings.click();
+  await expect(named(viewer(page), 'Clock')).toBeVisible();
+  await expect(viewer(page)).toHaveClass(/docked/);
+
+  // The reader works in another app: it is there when they look back.
+  await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { value: () => false }));
+  await emit(page, run, show('counter', 3, 'Counter'));
+  await expect(preview(page).getByRole('heading')).toHaveText('Counter 3');
+  await finish(page, run, 'Both work.');
+});
+
+test('an artifact the reader reads in the modal stays, and the next waits behind it', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Build the counter and the clock');
+  await emit(page, run, show('counter', 1, 'Counter'));
+  await viewer(page).getByRole('button', { name: 'Open in modal', exact: true }).click();
+  expect(await modal(viewer(page))).toBe(true);
+  await preview(page).getByRole('button').click();
+  await emit(page, run, show('clock', 1, 'Clock'), publish(report, 1));
+  await expect(page.locator('.published-card')).toHaveCount(1);
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  expect(await modal(viewer(page))).toBe(true);
+  await expect(preview(page).getByRole('button')).toHaveText('1');
+  // Closing it shows the latest beside the chat.
+  await close(viewer(page));
+  await expect(viewer(page)).toHaveCount(0);
+  await expect(named(claudeViewer(page), 'Quarterly report')).toBeVisible();
+  await expect(claudeViewer(page)).toHaveClass(/docked/);
+  await close(claudeViewer(page));
+  await expect(panels(page)).toHaveCount(0);
+  await finish(page, run, 'All three are ready.');
+});
+
+test('a window without room beside the chat opens an artifact over it only for a reader who follows the reply', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await open(page);
+  const run = await ask(page, 'Build the counter');
+  const card = (title: string) =>
+    page.getByRole('button', { name: `${title} Open HTML`, exact: true });
+  // The reader writes: it waits as a card.
+  await input(page).fill('Then');
+  await emit(page, run, show('counter', 1, 'Counter'));
+  await expect(card('Counter')).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+  await expect(input(page)).toBeFocused();
+
+  // With nothing else at hand, it opens over the chat, as its card opens it.
+  await input(page).fill('');
+  await emit(page, run, show('counter', 2, 'Counter'));
+  await expect(preview(page).getByRole('heading')).toHaveText('Counter 2');
+  expect(await modal(viewer(page))).toBe(true);
+  // What comes next waits behind what they read.
+  await emit(page, run, show('clock', 1, 'Clock'));
+  await expect(card('Clock')).toHaveCount(1);
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  await close(viewer(page));
+  await expect(named(viewer(page), 'Clock')).toBeVisible();
+  await close(viewer(page));
+  await expect(panels(page)).toHaveCount(0);
+
+  // Above the end of the chat, they read something else.
+  const long = Array.from({ length: 60 }, (_, i) => `Step ${i + 1} of the notes.`).join('\n\n');
+  await emit(page, run, { kind: 'progress', id: 'notes', revision: 1, text: long });
+  await page.locator('.chat-scroll').hover();
+  await page.mouse.wheel(0, -900);
+  await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeVisible();
+  await emit(page, run, show('map', 1, 'Map'));
+  await expect(card('Map')).toHaveCount(1);
+  await expect(panels(page)).toHaveCount(0);
+
+  // With room, it stands beside the chat, and goes while there is none.
+  await page.setViewportSize({ width: 1380, height: 900 });
+  await expect(named(viewer(page), 'Map')).toBeVisible();
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(panels(page)).toHaveCount(0);
+  await expect(page.locator('.chat-workspace')).not.toHaveClass(/has-side-panel/);
+  await page.setViewportSize({ width: 1380, height: 900 });
+  await expect(viewer(page)).toHaveClass(/docked/);
+  // One the reader opened stays with them, as a drawer.
+  await viewer(page).getByRole('button', { name: 'Open in modal', exact: true }).click();
+  await viewer(page).getByRole('button', { name: 'Open in side panel', exact: true }).click();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(named(viewer(page), 'Map')).toBeVisible();
+  expect(await modal(viewer(page))).toBe(true);
+  await finish(page, run, 'All three work.');
+});
+
+test('a page written in the answer opens once its reply completes, and its card keeps it as it is', async ({
+  page,
+}) => {
+  await open(page);
+  const written = (title: string) =>
+    `Here it is.\n\n\`\`\`html ${title}\n${counter(title)}\n\`\`\`\n\nClick it to count.`;
+  const run = await ask(page, 'Write a counter');
+  await emit(page, run, { kind: 'text', text: written('Counter') });
+  const card = page.getByRole('button', { name: 'Counter Open HTML', exact: true });
+  await expect(card).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+  await finish(page, run, written('Counter'));
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await preview(page).getByRole('button').click();
+  await expect(preview(page).getByRole('button')).toHaveText('1');
+  // Its card shows what the reader has, without starting it again.
+  await card.click();
+  expect(await modal(viewer(page))).toBe(true);
+  await expect(preview(page).getByRole('button')).toHaveText('1');
+  await close(viewer(page));
+  await expect(panels(page)).toHaveCount(0);
+
+  // A stopped reply delivered nothing, and html it only explains is code.
+  const stopped = await ask(page, 'Write a clock');
+  await finish(page, stopped, written('Clock'), 'cancelled');
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'cancelled');
+  await expect(page.getByRole('button', { name: 'Clock Open HTML', exact: true })).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+  const explained = await ask(page, 'How do I center a div?');
+  await finish(page, explained, 'Use flexbox:\n\n```html\n<div class="center">Hi</div>\n```');
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await expect(page.getByTestId('message').last().locator('.code-block')).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+});
+
+test('an artifact that follows what is written to it stays loaded, until it is published again', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Keep the tracker up to date');
+  const panel = claudeViewer(page);
+  const version = (n: number) => ({ ...report, title: `Tracker ${n}` });
+  const loads = () =>
+    page.evaluate(
+      () =>
+        [...new Set((window as any).pageRequests.map((request: { load: string }) => request.load))]
+          .length,
+    );
+  // A write to a page no window shows yet opens it.
+  await emit(page, run, publish(version(1), 1, { live: true }));
+  await expect(named(panel, 'Tracker 1')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  expect(await loads()).toBe(1);
+  await emit(page, run, publish(version(2), 2, { live: true }));
+  await expect(named(panel, 'Tracker 2')).toBeVisible();
+  expect(await loads()).toBe(1);
+  await emit(page, run, publish(version(3), 3));
+  await expect(named(panel, 'Tracker 3')).toBeVisible();
+  await expect.poll(loads).toBe(2);
+  // Left out of sight, it catches up with what it missed.
+  await emit(page, run, publish(notes, 1));
+  await expect(named(panel, 'Release notes')).toBeVisible();
+  await emit(page, run, publish(version(4), 4, { live: true }));
+  await expect(named(panel, 'Tracker 4')).toBeVisible();
+  await expect.poll(loads).toBe(4);
+  await finish(page, run, 'The tracker is up to date.');
+});
+
+test('a reloaded window opens only what its reply does from then on', async ({ page }) => {
+  await open(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  await emit(page, run, publish(report, 1));
+  await expect(claudeViewer(page)).toHaveClass(/docked/);
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace') ?? 'null'));
+  await expect
+    .poll(async () => (await saved()).conversations[0].messages.at(-1).publishedArtifacts)
+    .toHaveLength(1);
+  // The app ran the reply on, and tells the new window all of it again.
+  await page.evaluate(
+    ({ runId, events }) => {
+      const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+      const session = workspace.appSessions.at(-1);
+      localStorage.setItem(
+        'test-app-session',
+        JSON.stringify({
+          id: session.id,
+          startedAt: Date.parse(session.startedAt),
+          reloaded: true,
+        }),
+      );
+      localStorage.setItem(
+        'test-live-runs',
+        JSON.stringify([{ runId, conversationId: workspace.conversations[0].id, events }]),
+      );
+    },
+    { runId: run, events: [{ kind: 'activity', text: 'Connected' }, publish(report, 1)] },
+  );
+  await page.reload();
+  await row(page, 'Publish the quarterly report').click();
+  await expect(
+    page.getByRole('button', { name: 'Quarterly report claude.ai', exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).followed)).toEqual([run]);
+  await expect(panels(page)).toHaveCount(0);
+  await page.evaluate(({ runId, event }) => (window as any).emitFollowed(runId, event), {
+    runId: run,
+    event: publish({ ...report, title: 'Annual report' }, 2),
+  });
+  await expect(named(claudeViewer(page), 'Annual report')).toBeVisible();
+  await expect(claudeViewer(page)).toHaveClass(/docked/);
+});
+
+test('the chat stays at the line being read as an artifact opens and closes beside it @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    // A sub-agent's conversation has a width of its own.
+    localStorage.setItem('agent-studio.subagent-panel-width', '360');
+    // The paragraph at the top of the view, and where it begins from there.
+    (window as any).reading = () => {
+      const scroll = document.querySelector('.chat-scroll')!;
+      const top = scroll.getBoundingClientRect().top;
+      const paragraph = [...scroll.querySelectorAll('.prose p')].find(
+        (p) => p.getBoundingClientRect().bottom > top + 1,
+      )!;
+      return {
+        paragraph: paragraph.textContent!.match(/^Paragraph \d+/)?.[0],
+        offset: Math.round(paragraph.getBoundingClientRect().top - top),
+      };
+    };
+  });
+  await open(page);
+  // Long enough to wrap, so that a narrower chat moves every line below the first.
+  const text = Array.from(
+    { length: 60 },
+    (_, i) =>
+      `Paragraph ${i + 1} of the notes, which goes on for long enough to take more lines once the chat beside an artifact becomes narrower than it was before the panel opened, as it does here.`,
+  ).join('\n\n');
+  const first = await ask(page, 'Write the notes');
+  await finish(page, first, text);
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  const run = await ask(page, 'Now draw them');
+  await emit(page, run, {
+    kind: 'tool',
+    tool: {
+      id: 'claude:agents',
+      name: 'Sub-agents',
+      category: 'agent',
+      revision: 1,
+      status: 'running',
+      sources: [],
+      agents: [{ id: 'drawer', name: 'Draw the map', status: 'running' }],
+    },
+  });
+  const scroll = page.locator('.chat-scroll');
+  const jump = page.getByRole('button', { name: 'Jump to latest', exact: true });
+  const reading = () => page.evaluate(() => (window as any).reading());
+  const width = () => scroll.evaluate((element) => element.clientWidth);
+  // The reader goes to a paragraph, whose second line is then the first in view. An event given
+  // reaches the window before the browser reports that they scrolled.
+  async function read(paragraph: number, event?: unknown) {
+    const before = await scroll.evaluate(
+      (element, { paragraph, run, event }) => {
+        const box = element.querySelectorAll('.prose p')[paragraph - 1].getBoundingClientRect();
+        element.scrollTop += box.top + 24 - element.getBoundingClientRect().top;
+        const before = (window as any).reading();
+        if (event) (window as any).capabilityRuns[run].emit(event);
+        return before;
+      },
+      { paragraph, run, event },
+    );
+    expect(before.paragraph).toBe(`Paragraph ${paragraph}`);
+    await expect(jump).toBeVisible();
+    return async () => {
+      await expect.poll(async () => (await reading()).paragraph).toBe(before.paragraph);
+      expect(Math.abs((await reading()).offset - before.offset)).toBeLessThanOrEqual(2);
+    };
+  }
+
+  // Far above the chat's end, and near it, where a wider chat is shorter than the reader's position
+  // in the narrower one: the browser then brings them up to its end.
+  const wide = await width();
+  for (const [paragraph, title] of [
+    [20, 'Map'],
+    [52, 'Plan'],
+  ] as const) {
+    const stays = await read(paragraph);
+    await emit(page, run, show(title.toLowerCase(), 1, title));
+    await expect(named(viewer(page), title)).toBeVisible();
+    await expect(viewer(page)).toHaveClass(/docked/);
+    await expect.poll(width).toBeLessThan(wide);
+    await stays();
+    // Nor does a larger window, which makes the chat beside it wider again.
+    const narrow = await width();
+    await page.setViewportSize({ width: 1900, height: 900 });
+    await expect.poll(width).toBeGreaterThan(narrow);
+    await stays();
+    await page.setViewportSize({ width: 1380, height: 900 });
+    await expect.poll(width).toBe(narrow);
+    await stays();
+    await close(viewer(page));
+    await expect.poll(width).toBe(wide);
+    await stays();
+    // Nor does what the reply writes then move them.
+    await emit(page, run, { kind: 'progress', id: title, revision: 1, text: `${title} is drawn.` });
+    await expect(page.getByText(`${title} is drawn.`)).toBeAttached();
+    await stays();
+  }
+
+  // Nor does an artifact that takes the place of a narrower panel as they scroll, in an engine that
+  // keeps no place by itself.
+  await page.addStyleTag({ content: '.chat-scroll { overflow-anchor: none; }' });
+  await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+  await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+  await expect(page.locator('#subagent-panel')).toHaveClass(/docked/);
+  const beside = await width();
+  expect(beside).toBeLessThan(wide);
+  let stays = await read(40, show('chart', 1, 'Chart'));
+  await expect(named(viewer(page), 'Chart')).toBeVisible();
+  await expect.poll(width).toBeLessThan(beside);
+  await stays();
+  // Nor one that opens as they leave the end they followed.
+  await close(viewer(page));
+  await expect.poll(width).toBe(wide);
+  await jump.click();
+  await expect(jump).toBeHidden();
+  stays = await read(30, show('table', 1, 'Table'));
+  await expect(named(viewer(page), 'Table')).toBeVisible();
+  await expect.poll(width).toBeLessThan(wide);
+  await stays();
+  await finish(page, run, 'Drawn.');
+});
+
+test('a chat in a worktree, started out of sight, has its artifact beside it', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await recordPages(page);
+  await page.goto('/');
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'test-repository',
+      JSON.stringify({
+        repository: true,
+        current: 'main',
+        default: 'main',
+        branches: [{ name: 'main' }],
+      }),
+    ),
+  );
+  await chooseTestFolder(page);
+  const other = await ask(page, 'First chat');
+  await finish(page, other, 'Done.');
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await page.getByRole('combobox', { name: 'Branch', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Worktree', exact: true }).check();
+  await page.keyboard.press('Escape');
+  // The reader goes on elsewhere while the worktree is made.
+  await page.evaluate(() => ((window as any).holdRepository = ['create']));
+  await input(page).fill('Design the page');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Making the worktree…' })).toBeVisible();
+  await choose(page, 'First chat');
+  await page.evaluate(() => (window as any).releaseRepository());
+  const runs = () => page.evaluate(() => Object.keys((window as any).capabilityRuns));
+  await expect.poll(async () => (await runs()).length).toBe(2);
+  const run = (await runs()).find((id) => id !== other)!;
+  await emit(page, run, publish(report, 1));
+  await expect(row(page, 'Design the page')).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+  await choose(page, 'Design the page');
+  await expect(page.getByRole('img', { name: /^Worktree · / })).toBeVisible();
+  await expect(claudeViewer(page)).toHaveClass(/docked/);
+  await expect(named(claudeViewer(page), 'Quarterly report')).toBeVisible();
+  await expect(row(page, 'Design the page')).toBeFocused();
+  await emit(page, run, publish(notes, 1));
+  await expect(named(claudeViewer(page), 'Release notes')).toBeVisible();
+  await finish(page, run, 'Published both.');
+});
+
+test("a comparison's runs stay in view, and each run's artifact is beside its own chat", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  await page.getByRole('group', { name: 'Runs', exact: true }).locator('.compare-add').click();
+  await input(page).fill('Build the counter');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const runs = () => page.evaluate(() => Object.keys((window as any).capabilityRuns ?? {}));
+  await expect.poll(async () => (await runs()).length).toBe(2);
+  const [first, second] = await runs();
+  const comparison = page.getByRole('region', { name: 'Comparison', exact: true });
+  await expect(comparison.locator('.comparison-run')).toHaveCount(2);
+  await emit(page, first, show('counter', 1, 'Counter one'));
+  await emit(page, second, show('counter', 1, 'Counter two'));
+  await expect(comparison.getByRole('button', { name: 'Counter two Open HTML' })).toBeVisible();
+  await expect(panels(page)).toHaveCount(0);
+  await finish(page, first, 'The first counter.');
+  await finish(page, second, 'The second counter.');
+  await comparison
+    .locator('.comparison-run')
+    .nth(1)
+    .getByRole('button', { name: 'Open chat' })
+    .click();
+  await expect(named(viewer(page), 'Counter two')).toBeVisible();
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await page.getByRole('button', { name: 'Back to comparison' }).click();
+  await expect(comparison.locator('.comparison-run')).toHaveCount(2);
+  await expect(panels(page)).toHaveCount(0);
+});
+
+test('where the window shows no claude.ai pages, each opens in the browser once, for the chat on screen', async ({
+  page,
+}) => {
+  await open(page, 'linux');
+  const run = await ask(page, 'Publish the quarterly report');
+  const card = (title: string) =>
+    page.getByRole('button', { name: `${title} Open on claude.ai`, exact: true });
+  await emit(page, run, publish(report, 1));
+  await expect.poll(() => openedPages(page)).toEqual([report.url]);
+  // Another tab for each change would bury the reader: the page they have open shows it.
+  await emit(page, run, publish({ ...report, title: 'Annual report' }, 2));
+  await expect(card('Annual report')).toBeVisible();
+  expect(await openedPages(page)).toEqual([report.url]);
+  await emit(page, run, publish(notes, 1));
+  await expect.poll(() => openedPages(page)).toEqual([report.url, notes.url]);
+  // The browser would cover whatever else the reader does.
+  await newChat(page);
+  const plan = claudePage(3, 'Launch plan');
+  await emit(page, run, publish(plan, 1));
+  await row(page, 'Publish the quarterly report').click();
+  await expect(card('Launch plan')).toBeVisible();
+  expect(await openedPages(page)).toEqual([report.url, notes.url]);
+  await expect(panels(page)).toHaveCount(0);
+  await finish(page, run, 'All three are published.');
+});

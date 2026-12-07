@@ -508,8 +508,10 @@ export type RunEvent = TokenUsage & {
   visualization?: Visualization;
   artifact?: ArtifactRecord;
   publishedArtifact?: PublishedArtifact;
-  // A claude.ai artifact the reply created or opened, which the window that runs it opens.
+  // A claude.ai artifact the reply made, changed or opened, which a window following it shows,
+  // and whether a page already shown follows that change without loading again.
   open?: boolean;
+  live?: boolean;
   sentFiles?: SentFiles;
   screen?: ScreenCard;
   question?: QuestionRequest;

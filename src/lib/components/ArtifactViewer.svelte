@@ -9,27 +9,30 @@
   import { recall } from '$lib/chat-recall';
   import { highlightCode } from '$lib/markdown';
   import { pageScrollReport, type PageScroll } from '$lib/page-scroll';
-  import { panelRoom, showPanel } from '$lib/side-panels';
+  import { docks, panelRoom, showPanel } from '$lib/side-panels';
   import { artifactPreviewUrl, downloadArtifact } from '$lib/transport';
   import PanelResize from './PanelResize.svelte';
   let {
     artifact,
     mode = 'modal',
     takeFocus = true,
+    beside = false,
     changeMode,
     close,
   }: {
     artifact: Artifact;
     mode?: 'modal' | 'panel';
-    /** False for a side panel shown again with its chat. */
+    /** False for a side panel shown again with its chat, or opened by its reply. */
     takeFocus?: boolean;
+    /** Whether its reply opened it, so that it never lies over the chat. */
+    beside?: boolean;
     changeMode: (mode: 'modal' | 'panel') => void;
     close: () => void;
   } = $props();
   let viewportWidth = $state(0);
   let workspaceWidth = $state(0);
   let panelWidth = $state<number>();
-  const docked = $derived(mode === 'panel' && viewportWidth >= 1100 && workspaceWidth >= 780);
+  const docked = $derived(mode === 'panel' && docks(viewportWidth, workspaceWidth));
   // How the reader left the artifact in its chat: its tab, and where its page and its source
   // were scrolled (`src/lib/chat-recall.ts`). Closing it forgets them.
   const remembered = recall(() => `artifact/${artifact.id}`);
@@ -61,13 +64,20 @@
     if (!mounted || !dialog) return;
     const dock = docked;
     const box = dialog;
+    if (!dock && beside) return box.close();
     // Keep the same sandboxed iframe when changing presentation.
     untrack(() => showPanel(box, dock, '[aria-label="Close artifact"]', !shown && !takeFocus));
     shown = true;
     untrack(placeSource);
   });
-  // Closing returns focus to what had it when the viewer opened; hidden with its chat, the
-  // viewer leaves focus where the reader moved it.
+  // Closing returns focus to what had it before the reader came into the viewer, which its reply
+  // may have opened long before; hidden with its chat, the viewer leaves focus where the reader
+  // moved it.
+  let focused: HTMLElement | null = null;
+  function entered(event: FocusEvent) {
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !dialog?.contains(from)) focused = from;
+  }
   let dismissed = false;
   function dismiss() {
     dismissed = true;
@@ -75,7 +85,7 @@
     close();
   }
   onMount(() => {
-    const focused = document.activeElement as HTMLElement | null;
+    focused = document.activeElement as HTMLElement | null;
     const workspace = dialog?.parentElement;
     const observer = new ResizeObserver(() => {
       if (workspace) workspaceWidth = panelRoom(workspace);
@@ -157,6 +167,7 @@
   class:side-panel={mode === 'panel'}
   class:docked
   aria-modal={docked ? undefined : 'true'}
+  onfocusin={entered}
   aria-labelledby="artifact-title"
   onkeydown={(event) => {
     if (docked && event.key === 'Escape') {

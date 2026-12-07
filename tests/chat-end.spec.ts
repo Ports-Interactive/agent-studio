@@ -176,6 +176,67 @@ for (const [name, input, scrollDown] of [
     await expect.poll(() => fromEnd(scroller(page))).toBeLessThan(1);
   });
 
+// An artifact that opens by itself beside the chat, whose text then takes more lines.
+const artifact = {
+  kind: 'artifact',
+  artifact: { id: 'map', revision: 1, title: 'Map', language: 'html', source: '<h1>Map</h1>' },
+};
+const passages = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, i) => `Passage ${i + 1}. ${'And so it goes on. '.repeat(50)}`,
+  ).join('\n\n');
+
+test('a chat an artifact opens beside while the wheel takes the reader to its end follows it', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await begin(page, 'First task');
+  await write(page, run, passages(20));
+  await expect(page.getByText('Passage 20.')).toBeInViewport();
+  const range = () => scroller(page).evaluate((el) => el.scrollHeight - el.clientHeight);
+  const before = await range();
+  await turnWheel(scroller(page), -1);
+  await expect.poll(() => fromEnd(scroller(page))).toBeGreaterThan(95);
+  await meanwhile(page, 'wheel', run, artifact);
+  await turnWheel(scroller(page), 1);
+  await expect(page.locator('#artifact-viewer')).toHaveClass(/docked/);
+  await expect.poll(range).toBeGreaterThan(before + 300);
+  await expect.poll(() => fromEnd(scroller(page))).toBeLessThan(2);
+  await write(page, run, passages(25));
+  await expect(page.getByText('Passage 25.')).toBeInViewport();
+});
+
+test('a reader who scrolls on as an artifact opens beside the chat goes on from the same line', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await begin(page, 'First task');
+  await write(page, run, passages(20));
+  await expect(page.getByText('Passage 20.')).toBeInViewport();
+  // How far below the top of the view the passage being read begins.
+  const passage = page.getByText('Passage 15.');
+  const offset = () =>
+    passage.evaluate(
+      (p) => p.getBoundingClientRect().top - p.closest('.chat-scroll')!.getBoundingClientRect().top,
+    );
+  const range = () => scroller(page).evaluate((el) => el.scrollHeight - el.clientHeight);
+  const before = await range();
+  await turnWheel(scroller(page), -1);
+  const above = await offset();
+  await scroller(page).evaluate((el, by) => el.scrollBy(0, by), above + 10);
+  await frames(page);
+  const start = await offset();
+  await meanwhile(page, 'wheel', run, artifact);
+  await turnWheel(scroller(page), 1);
+  await expect(page.locator('#artifact-viewer')).toHaveClass(/docked/);
+  // In the longer chat they are past where its end was, which they had not been going to.
+  await expect.poll(range).toBeGreaterThan(before + 300);
+  expect(await scroller(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(before);
+  expect(Math.abs((await offset()) - (start - 100))).toBeLessThan(2);
+  expect(await fromEnd(scroller(page))).toBeGreaterThan(300);
+});
+
 test('a reader who goes on into a long passage that arrived stays in it', async ({ page }) => {
   await open(page);
   const run = await begin(page, 'First task');

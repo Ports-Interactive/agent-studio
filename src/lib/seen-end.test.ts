@@ -81,6 +81,24 @@ describe('the end a reader saw', () => {
     expect(end.reached(5010, 1100)).toBe(false);
   });
 
+  it('moves with what the reader sees as the chat becomes narrower', () => {
+    const end = createSeenEnd();
+    end.note(5000, 0);
+    end.down(5000, 1000);
+    // At 4950, on their way to the end, when its text takes a third more room.
+    end.moved(1650);
+    end.note(6667, 1060);
+    expect(end.reached(6600, 1100)).toBe(false);
+    expect(end.reached(6650, 1150)).toBe(true);
+    // Far above it, the same turn of the wheel leaves them there, though beyond where it was.
+    const above = createSeenEnd();
+    above.note(5000, 0);
+    above.down(5000, 1000);
+    above.moved(1500);
+    above.note(6667, 1060);
+    expect(above.reached(6100, 1150)).toBe(false);
+  });
+
   it('is not one that what the reader opened moved on', () => {
     const end = createSeenEnd();
     end.note(5000, 0);

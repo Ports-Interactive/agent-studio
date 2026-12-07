@@ -1,5 +1,6 @@
 import { marked } from 'marked';
 import { fenceClosed } from './code-blocks';
+import { liveField } from './detached';
 import type { Message } from './domain';
 import type { ArtifactRecord } from './artifact-records';
 
@@ -64,23 +65,53 @@ export function artifactKey(artifact: Pick<Artifact, 'language' | 'source'>): st
   return `${artifact.language}\n${artifact.source}`;
 }
 
+// The complete html and svg fences of a text, in order. Most text has none, and is not parsed.
+function artifactFences(text: string): { fence: ArtifactFence; source: string }[] {
+  if (!/(?:`{3}|~{3})\s*(?:html|svg)/i.test(text)) return [];
+  return marked.lexer(text).flatMap((token) => {
+    if (token.type !== 'code') return [];
+    const fence = artifactFence(token.lang);
+    // A streaming unclosed fence is still a code token in marked.
+    return fence && fenceClosed(token.raw) ? [{ fence, source: token.text as string }] : [];
+  });
+}
+
 // Only complete, explicitly labelled output blocks become artifacts. Never read
 // provider tool arguments or arbitrary local paths to manufacture a preview.
 export function responseArtifacts(text: string, messageId: string): Artifact[] {
-  const artifacts: Artifact[] = [];
-  for (const token of marked.lexer(text)) {
-    if (token.type !== 'code') continue;
-    const fence = artifactFence(token.lang);
-    // A streaming unclosed fence is still a code token in marked.
-    if (!fence || !fenceClosed(token.raw)) continue;
-    artifacts.push({
-      id: `${messageId}:${artifacts.length}`,
-      title: artifactTitle(fence, token.text, artifacts.length),
-      language: fence.language,
-      source: token.text,
-    });
+  return artifactFences(text).map(({ fence, source }, index) => ({
+    id: `${messageId}:${index}`,
+    title: artifactTitle(fence, source, index),
+    language: fence.language,
+    source,
+  }));
+}
+
+/**
+ * The page a finished reply delivered as a card of its text, which opens beside its chat as one
+ * its tools made does (`src/lib/side-panels.ts`): the last of its answer, or else of its comments.
+ * A reply can hold thousands of calls, so none is made reactive to find it.
+ */
+export function deliveredPage(reply: Pick<Message, 'blocks'>): Artifact | undefined {
+  const blocks = liveField(reply, 'blocks') as object[];
+  let commented: Artifact | undefined;
+  for (let index = (liveField(blocks, 'length') as number) - 1; index >= 0; index--) {
+    const block = liveField(blocks, index) as object;
+    const answer = liveField(block, 'type') === 'markdown';
+    const comment =
+      liveField(block, 'type') === 'activity' &&
+      !!liveField(block, 'progress') &&
+      !liveField(block, 'tool');
+    if (!answer && (!comment || commented)) continue;
+    const fences = artifactFences(liveField(block, 'text') as string);
+    const last = fences.findLastIndex(({ fence, source }) => shownAsArtifact(fence, source));
+    if (last < 0) continue;
+    const { fence, source } = fences[last];
+    const page = cardArtifact(artifactTitle(fence, source, last), fence.language, source);
+    if (answer) return page;
+    commented = page;
   }
-  return artifacts;
+  return commented;
 }
 
 /**
@@ -102,10 +133,18 @@ export function artifactCardAction(
   if ((language !== 'html' && language !== 'svg') || !title || source == null) return;
   return {
     button,
-    artifact: { id: `card:${language}:${checksum(source)}`, title, language, source },
+    artifact: cardArtifact(title, language, source),
     mode: button.classList.contains('artifact-side') ? 'panel' : 'modal',
   };
 }
+
+// The artifact of a card, which its source tells from another.
+const cardArtifact = (title: string, language: 'html' | 'svg', source: string): Artifact => ({
+  id: `card:${language}:${checksum(source)}`,
+  title,
+  language,
+  source,
+});
 
 // Tells artifacts apart for the viewer that shows one, which starts again when it changes.
 function checksum(text: string): string {

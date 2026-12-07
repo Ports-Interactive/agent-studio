@@ -402,6 +402,23 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   await graph.getByRole('button', { name: 'Open the chat of Draft' }).click();
   await expect(page.locator('.page-title')).toHaveText('Poster · Draft');
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
+  // A page it makes waits behind its card: the graph keeps its place.
+  await page.evaluate(
+    (runId) =>
+      (window as any).capabilityRuns[runId].emit({
+        kind: 'artifact',
+        artifact: {
+          id: 'post',
+          revision: 1,
+          title: 'Post preview',
+          language: 'html',
+          source: '<h1>Swords</h1>',
+        },
+      }),
+    draft.runId,
+  );
+  await expect(card.getByRole('button', { name: 'Post preview Open HTML' })).toBeVisible();
+  await expect(page.locator('#artifact-viewer')).toHaveCount(0);
   await reply(page, draft.runId, 'A post about swords.');
   await expect(card.locator('.message').filter({ hasText: 'A post about swords.' })).toBeVisible();
   await expect(graph.locator('.run-status')).toHaveText('Running');

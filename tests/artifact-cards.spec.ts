@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
+import { lastPageRequest, openedPages, recordPages } from './claude-pages-helper';
 
 // An artifact a reply writes shows as a card that opens it, in place of its code: in the answer,
 // in the reply's own comments, and while the reply still writes it (src/lib/artifacts.ts).
@@ -62,11 +63,14 @@ test('an artifact shows as a card in place of its code, also while the reply wri
     'Open it beside the chat.',
   ]);
   await expect(reply.locator('.artifact-writing, .code-block, .response-artifacts')).toHaveCount(0);
+  // The finished reply opened it beside the chat (tests/artifact-opens.spec.ts).
+  const viewer = page.getByRole('dialog', { name: 'Quarterly report', exact: true });
+  await expect(viewer).toHaveClass(/docked/);
   const open = reply.getByRole('button', { name: 'Quarterly report Open HTML', exact: true });
   // From the keyboard, so the card holds focus to take back in every engine.
   await open.focus();
   await page.keyboard.press('Enter');
-  const viewer = page.getByRole('dialog', { name: 'Quarterly report', exact: true });
+  expect(await viewer.evaluate((element) => element.matches(':modal'))).toBe(true);
   await expect(
     page.frameLocator('iframe[title="Quarterly report preview"]').getByRole('heading'),
   ).toHaveText('Third quarter');
@@ -188,7 +192,7 @@ test('an artifact of an earlier turn stays in its comment and follows the answer
 });
 
 // A page the agent wrote to a file and showed with its show_artifact tool: the reply keeps its
-// source, places its card at the marker, and an open viewer follows each revision it shows.
+// source, places its card at the marker and opens the page, which follows each revision.
 test('a page shown with show_artifact sits at its marker and the viewer follows its revisions', async ({
   page,
 }) => {
@@ -210,9 +214,6 @@ test('a page shown with show_artifact sits at its marker and the viewer follows 
   await emit(page, shown(1, 'First draft'));
   const card = reply.getByRole('button', { name: 'Quarterly report Open HTML', exact: true });
   await expect(card).toBeVisible();
-  await reply
-    .getByRole('button', { name: 'Open Quarterly report in side panel', exact: true })
-    .click();
   const viewer = page.getByRole('dialog', { name: 'Quarterly report', exact: true });
   await expect(viewer).toHaveClass(/docked/);
   const frame = page.frameLocator('iframe[title="Quarterly report preview"]');
@@ -253,51 +254,22 @@ test('a page shown with show_artifact sits at its marker and the viewer follows 
 });
 
 // An artifact a Claude reply published to claude.ai with Claude Code's own Artifact tool
-// (requested 2026-10-21): its card opens it, a new artifact opens once in the window that sent
-// the message, as the CLI's terminal opens it, and saved history keeps the card. On Windows it
-// opens beside the chat (requested 2026-10-29), in a WebView2 of its own signed in to the
-// claude.ai session of the reply's account, which the page places over the panel's slot and
-// hides while anything covers it (src-tauri/src/claude_pages.rs).
+// (requested 2026-10-21): its card opens it, each publish opens it by itself
+// (tests/artifact-opens.spec.ts), and saved history keeps the card. On Windows it opens beside the
+// chat (requested 2026-10-29), in a WebView2 of its own signed in to the claude.ai session of the
+// reply's account, which the page places over the panel's slot and hides while anything covers it
+// (src-tauri/src/claude_pages.rs).
 const pageUrl = 'https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax';
-const published = (revision: number, open: boolean) => ({
+const published = (revision: number, title = 'Quarterly report') => ({
   kind: 'publishedartifact',
   publishedArtifact: {
     id: '61f14ff2-c402-429d-ad1b-42de9c796ca9',
     revision,
     url: pageUrl,
-    title: 'Quarterly report',
+    title,
   },
-  ...(open ? { open } : {}),
+  open: true,
 });
-/** Records the links the browser opens and what the page asks of the claude.ai panes. */
-async function recordPages(page: Page, platform?: string) {
-  await page.addInitScript((platform) => {
-    const w = window as any,
-      original = w.__TAURI_INTERNALS__.invoke;
-    w.openedPages = [];
-    w.pageRequests = [];
-    w.pageCloses = [];
-    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any, options: any) => {
-      if (command === 'plugin:opener|open_url') {
-        w.openedPages.push(args.url);
-        return;
-      }
-      if (command === 'claude_page') {
-        w.pageRequests.push(args.request);
-        return;
-      }
-      if (command === 'close_claude_pages') {
-        w.pageCloses.push(args.keep);
-        return;
-      }
-      const answer = await original(command, args, options);
-      return platform && command === 'get_installation' ? { ...answer, platform } : answer;
-    };
-  }, platform);
-}
-const opened = (page: Page) => page.evaluate(() => (window as any).openedPages as string[]);
-const lastPageRequest = (page: Page) =>
-  page.evaluate(() => (window as any).pageRequests.at(-1) ?? null);
 
 test('a claude.ai artifact opens beside the chat in the claude.ai session of its account', async ({
   page,
@@ -308,10 +280,10 @@ test('a claude.ai artifact opens beside the chat in the claude.ai session of its
   await chooseTestFolder(page);
   await ask(page, 'Publish the quarterly page on claude.ai');
   const reply = page.locator('.message').last();
-  await emit(page, published(1, true));
+  await emit(page, published(1));
   const card = reply.getByRole('button', { name: 'Quarterly report claude.ai', exact: true });
   await expect(card).toBeVisible();
-  // A new artifact opens beside the chat, and the pane covers the panel's slot.
+  // It opens beside the chat, and the pane covers the panel's slot.
   const viewer = page.locator('#claude-page-viewer');
   await expect(viewer.getByRole('heading', { name: 'Quarterly report' })).toBeVisible();
   await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
@@ -321,7 +293,7 @@ test('a claude.ai artifact opens beside the chat in the claude.ai session of its
   const slot = (await viewer.locator('.page-slot').boundingBox())!;
   for (const side of ['x', 'y', 'width', 'height'] as const)
     expect(shown.bounds[side]).toBeCloseTo(slot[side], 0);
-  expect(await opened(page)).toEqual([]);
+  expect(await openedPages(page)).toEqual([]);
   // Anything of the page over the slot hides the pane until it goes.
   await page.evaluate(() => {
     const cover = document.createElement('div');
@@ -336,11 +308,10 @@ test('a claude.ai artifact opens beside the chat in the claude.ai session of its
     window.dispatchEvent(new Event('pointerdown'));
   });
   await expect.poll(async () => (await lastPageRequest(page)).bounds).not.toBeNull();
-  // Republishing it loads it again; opening it again opens nothing more by itself.
+  // Republishing it loads it again, in place.
   const firstLoad = shown.load;
-  await emit(page, published(2, false));
+  await emit(page, published(2));
   await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(firstLoad);
-  await emit(page, published(3, true));
   await emit(page, { kind: 'text', text: 'Published it.' });
   await finish(page, 'complete');
   await expect(card).toHaveCount(1);
@@ -350,7 +321,7 @@ test('a claude.ai artifact opens beside the chat in the claude.ai session of its
   // The browser stays one click away, from the panel and from the card.
   await viewer.getByRole('button', { name: 'Open in browser', exact: true }).click();
   await reply.getByRole('button', { name: 'Open Quarterly report in browser', exact: true }).click();
-  await expect.poll(() => opened(page)).toEqual([pageUrl, pageUrl]);
+  await expect.poll(() => openedPages(page)).toEqual([pageUrl, pageUrl]);
   // Closing it hides the pane and closes the account's session.
   await viewer.getByRole('button', { name: 'Close artifact', exact: true }).click();
   await expect(viewer).toHaveCount(0);
@@ -376,13 +347,13 @@ test('a later reply that changes a claude.ai artifact loads it again beside the 
   await page.goto('/');
   await chooseTestFolder(page);
   await ask(page, 'Make the quarterly page');
-  await emit(page, published(1, true));
+  await emit(page, published(1));
   // The first reply publishes it twice, so what shows is at revision 2.
   const viewer = page.locator('#claude-page-viewer');
   await expect(viewer.getByRole('heading', { name: 'Quarterly report' })).toBeVisible();
   await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
   const first = (await lastPageRequest(page)).load;
-  await emit(page, published(2, false));
+  await emit(page, published(2));
   await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(first);
   await emit(page, { kind: 'text', text: 'Published it.' });
   await finish(page, 'complete');
@@ -390,10 +361,7 @@ test('a later reply that changes a claude.ai artifact loads it again beside the 
   const before = (await lastPageRequest(page)).load;
   // A reply counts its own revisions from one: this update reads below what shows.
   await ask(page, 'Rename it');
-  await emit(page, {
-    kind: 'publishedartifact',
-    publishedArtifact: { ...published(1, false).publishedArtifact, title: 'Annual report' },
-  });
+  await emit(page, published(1, 'Annual report'));
   await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(before);
   await expect(viewer.getByRole('heading', { name: 'Annual report' })).toBeVisible();
   await emit(page, { kind: 'text', text: 'Renamed it.' });
@@ -426,17 +394,17 @@ test('a claude.ai artifact opens in the browser where the window shows none', as
   await chooseTestFolder(page);
   await ask(page, 'Publish the quarterly page on claude.ai');
   const reply = page.locator('.message').last();
-  await emit(page, published(1, true));
+  await emit(page, published(1));
   const card = reply.getByRole('button', {
     name: 'Quarterly report Open on claude.ai',
     exact: true,
   });
   await expect(card).toBeVisible();
-  await expect.poll(() => opened(page)).toEqual([pageUrl]);
+  await expect.poll(() => openedPages(page)).toEqual([pageUrl]);
   await emit(page, { kind: 'text', text: 'Published it.' });
   await finish(page, 'complete');
   await card.click();
-  await expect.poll(() => opened(page)).toEqual([pageUrl, pageUrl]);
+  await expect.poll(() => openedPages(page)).toEqual([pageUrl, pageUrl]);
   await expect(page.locator('#claude-page-viewer')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).pageRequests)).toEqual([]);
 });

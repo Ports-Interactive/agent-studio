@@ -1,9 +1,10 @@
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { chooseTestFolder } from './folder-helper';
+import { signInPwa } from './pwa-helper';
 import { expectVisibleQuotaComparison } from './quota-helper';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
 import { modelViewsRenderer } from '../src/lib/tool-output';
 import { createHash } from 'node:crypto';
@@ -161,7 +162,9 @@ async function host(
           if (listener.event === event) callbacks.get(listener.handler)?.({ event, id: 0, payload });
       };
       w.__TAURI_INTERNALS__ = {
-        convertFileSrc: (path: string) => {
+        convertFileSrc: (path: string, protocol?: string) => {
+          if (protocol === 'studio-artifact')
+            return path === 'page' ? '/artifact-page' : '/artifact-preview';
           const image = storedImages()[path];
           return image ? `data:${image.mediaType};base64,${image.data}` : 'data:,';
         },
@@ -557,6 +560,19 @@ async function host(
                           },
                         ],
                       }),
+                },
+              });
+            // A page the reply shows with its show_artifact tool.
+            const shownPage = localStorage.getItem('fixture-page');
+            if (shownPage)
+              emit({
+                kind: 'artifact',
+                artifact: {
+                  id: 'page',
+                  revision: 1,
+                  title: 'Launch page',
+                  language: 'html',
+                  source: shownPage,
                 },
               });
             emit({ kind: 'usage', input: 2400, output: 50, costUsd: 0.012345 });
@@ -1929,21 +1945,20 @@ test('a server’s accounts are added and signed in from another computer throug
   }
 });
 
+type RemoteReply = { desktop: Page; mac: Page; answer: Locator; url: string; token: string };
+
 /**
- * Runs `check` on a reply the MacBook runs for the desktop through a real relay, which sends a
- * model the MacBook keeps, 40 MB by its record, or with `compare` two of them side by side. With
- * `refused`, the way to the relay cannot carry the whole model, as relays before 2026-10-10
- * refused a result past 24 MB.
+ * Runs `check` on a reply the MacBook runs for the desktop through a real relay, which reports
+ * what the MacBook's `fixtures` say.
  */
-async function modelReply(
+async function remoteReply(
   browser: Browser,
-  refused: boolean,
-  check: (reply: { desktop: Page; mac: Page; answer: Locator }) => Promise<void>,
-  compare = false,
+  fixtures: Record<string, string>,
+  check: (reply: RemoteReply) => Promise<void>,
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'agent-studio-e2e-'));
   const token = 'synthetic-relay-key-for-browser-checks-123456';
-  const relay = createRelay({ token, directory });
+  const relay = createRelay({ token, directory, webDirectory: resolve('build') });
   await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
   const a = await browser.newContext(),
@@ -1953,14 +1968,9 @@ async function modelReply(
       mac = await b.newPage();
     await host(desktop, url, token, 'Desktop', 'windows');
     await host(mac, url, token, 'MacBook', 'macos');
-    await mac.evaluate(
-      ({ data, refused, compare }) => {
-        localStorage.setItem('fixture-model', data);
-        if (refused) localStorage.setItem('fixture-relay-refuses-models', '1');
-        if (compare) localStorage.setItem('fixture-model-compare', '1');
-      },
-      { data: triangleGlbBase64({ animated: false }), refused, compare },
-    );
+    await mac.evaluate((fixtures) => {
+      for (const [key, value] of Object.entries(fixtures)) localStorage.setItem(key, value);
+    }, fixtures);
     await mac.getByRole('button', { name: 'Add account', exact: true }).click();
     await mac.getByLabel('Account name', { exact: true }).fill('Claude personal 1');
     await mac.getByRole('dialog').getByRole('button', { name: 'Add account', exact: true }).click();
@@ -1990,7 +2000,7 @@ async function modelReply(
       .getByTestId('message')
       .filter({ hasText: 'Response from MacBook, completed.' });
     await expect(answer).toHaveAttribute('data-status', 'complete', { timeout: 20_000 });
-    await check({ desktop, mac, answer });
+    await check({ desktop, mac, answer, url, token });
   } finally {
     await a.close();
     await b.close();
@@ -1998,6 +2008,87 @@ async function modelReply(
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+/**
+ * Runs `check` on such a reply that sends a model the MacBook keeps, 40 MB by its record, or with
+ * `compare` two of them side by side. With `refused`, the way to the relay cannot carry the whole
+ * model, as relays before 2026-10-10 refused a result past 24 MB.
+ */
+const modelReply = (
+  browser: Browser,
+  refused: boolean,
+  check: (reply: RemoteReply) => Promise<void>,
+  compare = false,
+) =>
+  remoteReply(
+    browser,
+    {
+      'fixture-model': triangleGlbBase64({ animated: false }),
+      ...(refused ? { 'fixture-relay-refuses-models': '1' } : {}),
+      ...(compare ? { 'fixture-model-compare': '1' } : {}),
+    },
+    check,
+  );
+
+test('a page a reply shows on another computer opens beside its chat on both, and in a Viewer with room', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const source = '<!doctype html><title>Launch</title><h1>Made on the MacBook</h1>';
+  await remoteReply(browser, { 'fixture-page': source }, async ({ desktop, mac, url, token }) => {
+    // On the desktop, which sent the message and shows the chat.
+    const page = (window: Page) => window.getByRole('dialog', { name: 'Launch page', exact: true });
+    const heading = (window: Page) =>
+      window.frameLocator('#artifact-viewer iframe').getByRole('heading');
+    await expect(page(desktop)).toHaveClass(/docked/);
+    await expect(heading(desktop)).toHaveText('Made on the MacBook');
+    // On the MacBook, which ran the reply with Connections on screen, once its chat is shown.
+    await expect(page(mac)).toHaveCount(0);
+    await mac.locator('.conversation-item').filter({ hasText: 'Show me the figure' }).click();
+    await expect(page(mac)).toHaveClass(/docked/);
+    await expect(heading(mac)).toHaveText('Made on the MacBook');
+    // Each window has its own: closed on one, it stays on the other.
+    await page(desktop).getByRole('button', { name: 'Close artifact' }).click();
+    await expect(page(desktop)).toHaveCount(0);
+    await expect(page(mac)).toBeVisible();
+
+    // A phone never covers its chat by itself: the next reply's page waits behind its card.
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const viewer = await context.newPage();
+      await viewer.goto(url);
+      await signInPwa(viewer, token);
+      await viewer.getByRole('button', { name: 'Open conversations', exact: true }).click();
+      await viewer.locator('.conversation-item').filter({ hasText: 'Show me the figure' }).click();
+      await expect(viewer.getByRole('button', { name: 'Launch page Open HTML' })).toHaveCount(1);
+      await viewer.getByRole('textbox', { name: 'Message', exact: true }).fill('Show it again');
+      await expect(viewer.getByRole('button', { name: 'Send message' })).toBeEnabled({
+        timeout: 15_000,
+      });
+      await viewer.getByRole('button', { name: 'Send message' }).click();
+      await expect(viewer.getByRole('button', { name: 'Launch page Open HTML' })).toHaveCount(2, {
+        timeout: 20_000,
+      });
+      await expect(viewer.getByTestId('message').last()).toHaveAttribute(
+        'data-status',
+        'complete',
+        { timeout: 20_000 },
+      );
+      await expect(viewer.getByRole('dialog')).toHaveCount(0);
+      // Where there is room it stands beside the chat.
+      await viewer.setViewportSize({ width: 1380, height: 900 });
+      await expect(page(viewer)).toHaveClass(/docked/);
+      await expect(heading(viewer)).toHaveText('Made on the MacBook');
+    } finally {
+      await context.close();
+    }
+    // The desktop did not send that message, and keeps what its reader closed away.
+    await expect(desktop.getByRole('button', { name: 'Launch page Open HTML' })).toHaveCount(2, {
+      timeout: 15_000,
+    });
+    await expect(page(desktop)).toHaveCount(0);
+  });
+});
 
 test('another computer’s model comes whole through the relay, whatever its size', async ({
   browser,

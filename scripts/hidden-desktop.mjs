@@ -1,0 +1,52 @@
+// A Windows desktop of its own for a check of the real app (hidden-desktop.ps1): its windows never
+// show on the user's screen, cover what they do or take the keyboard from them.
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+/** Opens the desktop. Programs started on it get `env`. */
+export function hiddenDesktop(env) {
+  const helper = spawn(
+    // By its path, since `env` may name other folders to find programs in.
+    join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    [
+      ...['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'],
+      ...['-File', fileURLToPath(new URL('hidden-desktop.ps1', import.meta.url))],
+      ...['-Desktop', `agent-studio-qa-${process.pid}`],
+    ],
+    { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true },
+  );
+  const answers = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+  // Answers come in the order of the requests.
+  let last = Promise.resolve();
+  const ask = (action, request = {}) =>
+    (last = last
+      .catch(() => {})
+      .then(async () => {
+        helper.stdin.write(`${JSON.stringify({ action, ...request })}\n`);
+        const { value, done } = await answers.next();
+        if (done) throw new Error('The hidden desktop closed.');
+        const { result, error } = JSON.parse(value);
+        if (error) throw new Error(`${action}: ${error}`);
+        return result;
+      }));
+  return {
+    /** Starts a program and tells its process id. */
+    start: (program, folder) => ask('start', { program, folder }),
+    /** The top-level windows of a process. */
+    windows: (process) => ask('windows', { process }),
+    /** Every window inside one. */
+    children: (window) => ask('children', { window }),
+    /** Gives a window the keyboard, as a click on it does. */
+    activate: (window) => ask('activate', { window }),
+    /** What has the keyboard in a window's app, then the windows that hold it. */
+    focused: (window) => ask('focused', { window }),
+    /** Types into whatever has the keyboard, a character every `every` ms. */
+    type: (window, text, every = 40) => ask('type', { window, text, every }),
+    /** `ShowWindow`: 0 hides it, 4 shows it and 7 minimizes it, none activating it. */
+    show: (window, command) => ask('show', { window, command }),
+    picture: (window, path) => ask('picture', { window, path }),
+    close: () => helper.stdin.end(),
+  };
+}

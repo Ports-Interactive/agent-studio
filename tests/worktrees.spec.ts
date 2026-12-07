@@ -478,12 +478,13 @@ test('short of room, the toolbar shows short names whole and the start of long o
 
 test("the composer's tools are icons alone but for Build/Plan, named on hover", async ({ page }) => {
   await open(page);
+  // In the row's order: Branch is the last of them.
   const tools = [
     ['button', 'Fast mode', 'Fast mode · 2x speed, increased usage'],
     ['button', 'Compare', 'Compare'],
-    ['combobox', 'Branch', 'Branch · main'],
     ['button', 'Attach images', 'Attach images'],
     ['button', 'Templates', 'Templates'],
+    ['combobox', 'Branch', 'Branch · main'],
   ] as const;
   const sizes = () =>
     Promise.all(
@@ -502,6 +503,13 @@ test("the composer's tools are icons alone but for Build/Plan, named on hover", 
   }
   await expect(composerRow(page).getByRole('combobox', { name: 'Mode' })).toHaveText(/Build/);
   expect(await sizes()).toEqual(tools.map(() => [32, 32]));
+  const lefts = await Promise.all(
+    tools.map(
+      async ([role, name]) =>
+        (await composerRow(page).getByRole(role, { name, exact: true }).boundingBox())!.x,
+    ),
+  );
+  expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
   // A phone's are full touch targets, as its send button is.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(sizes).toEqual(tools.map(() => [44, 44]));
@@ -510,6 +518,8 @@ test("the composer's tools are icons alone but for Build/Plan, named on hover", 
 
 test("the keys go through the branch's popover into Worktree and on", async ({ page }) => {
   await open(page);
+  // A message to send, so the button after the row's last tool takes focus.
+  await composer(page).fill('Look at the failing tests');
   await branch(page).focus();
   await page.keyboard.press('Enter');
   const search = page.getByRole('searchbox', { name: 'Find a branch' });
@@ -534,7 +544,7 @@ test("the keys go through the branch's popover into Worktree and on", async ({ p
   await expect(worktree(page)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(worktree(page)).toHaveCount(0);
-  await expect(composerRow(page).getByRole('button', { name: 'Attach images' })).toBeFocused();
+  await expect(send(page)).toBeFocused();
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
 });
 

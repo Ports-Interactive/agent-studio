@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## Branch is the last of the composer's tools — 2026-12-07
+
+Asked by the user: "From a worktree (other agents are working on this project right now), can you move the worktree/git button to be the last one from the left row?"
+
+- Change: in `+page.svelte` the Branch button (`ChatStart.svelte`) follows Attach images and Templates instead of Compare, so the row reads Build/Plan, Fast, Compare, Attach images, Templates, Branch, and a chat in a worktree shows its quiet icon in the same place. Tools keep their spacing, since `.composer-tools > :not(:last-child)` now pulls Templates in as it pulled Branch before, and the branch list, which `anchorPopover` keeps inside the window, opens above the button where it now is.
+- Browser: `worktrees.spec.ts` checks that the tools stand across the row in that order and that Tab from Worktree goes on to the send button when there is a message to send; both fail with the button where it was. All 17 tests passed, and the pictures it takes show the new order for a new chat, with the branch list open, and for a chat in a worktree.
+- Pipeline: the branch was level with a freshly fetched `origin/development` (3ee2f2b); `npm run check` (0 errors and 0 warnings in 5,589 files), `npm run test` (1,372 tests in 144 files), `npm run build`, `npm run test:e2e` (649 tests: 643 in the whole run, the first in a new worktree, and 5 of the other 6 alone: the workflow graph in `appearance.spec.ts`, which Vite reloaded as it first met `@xyflow/svelte`, an open 300-message sub-agent conversation at 28.0 ms per update against 25, the phone's shared queue, and two first pages that loaded late). The sixth, `sidebar-motion.spec.ts:212`, whose wire's parts started a frame apart, failed as often on the code before this change, 6 times in 16 there and 7 in 16 here, while two other chats ran their browser suites with the computer at 60% CPU; its page has no repository, so nothing it draws moved. f0f30bd, which moved the sidebar rows' marks, landed meanwhile; on the branch rebased onto it, `npm run check`, `npm run test`, `npm run build` and the 56 tests of `worktrees.spec.ts`, `sidebar-motion.spec.ts` and `appearance.spec.ts` passed again, the wire's among them. No Rust changed, so `cargo fmt`, `clippy` and `test` were not run.
+- Not exercised: the native app, whose WebView2 is the engine the Edge tests ran in; the change is markup only.
+- Choices of mine, not confirmed: the worktree icon of a chat in a worktree moved with the button.
+
 ## A row's marks come before its plan's count — 2026-12-07
 
 Asked by the user: "Can you make the icon sit on the left of the todo list (2/5)?", with a picture of a sidebar row ending `2/5`, an hourglass and `12m 8s`.

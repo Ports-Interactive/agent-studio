@@ -16,16 +16,19 @@ use (`src-tauri/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
 ## Choosing
 
 **Branch**, one button in the composer's row of a new chat whose folder is in a git repository,
-after Compare, where Claude's desktop app has Worktree, in the row under its prompt box, opens a
-popover with the branches and, below them, **Worktree**, a checkbox that leaves it open. Both were
-in the toolbar until the user found it "too cluttered" the same day, then two controls of the row
-until they asked: "make it just one button where when we click on it, it expands into a
-dropdown/popover". The toolbar keeps the chat's own settings. The button is its icon alone, as the
-row's other tools are: a branch, or a worktree's folder while Worktree is on, wearing the accent
-while Worktree is on or another branch than the folder's is chosen, and naming where the chat starts
-on hover (Branch · main, Worktree from main, or Commit · a1b2c3d for a folder on no branch). Tab
-goes from the list's field to Worktree, Shift+Tab back, and Tab again on past the button. The
-popover opens above the row, over the message.
+where Claude's desktop app has Worktree, in the row under its prompt box, opens a popover with the
+branches and, below them, **Worktree**, a checkbox that leaves it open. Both were in the toolbar
+until the user found it "too cluttered" the same day, then two controls of the row until they
+asked: "make it just one button where when we click on it, it expands into a dropdown/popover". It
+is the last of the row's tools, after Templates (requested 2026-12-07: "move the worktree/git
+button to be the last one from the left row"; it followed Compare until then), and a chat in a
+worktree shows its icon in the same place. The toolbar keeps the chat's own settings. The button
+is its icon alone, as the row's other tools are: a branch, or a worktree's folder while Worktree
+is on, wearing the accent while Worktree is on or another branch than the folder's is chosen, and
+naming where the chat starts on hover (Branch · main, Worktree from main, or Commit · a1b2c3d for
+a folder on no branch). Tab goes from the list's field to Worktree, Shift+Tab back, and Tab again
+on past the button, to the send button when there is a message to send. The popover opens above
+the row, over the message.
 
 Branch starts on the branch the folder is on, or its commit when it is on none. Its list has the
 repository's branches and its remotes' as last fetched, one entry a name: the folder's own, the

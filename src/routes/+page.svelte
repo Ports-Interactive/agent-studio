@@ -10650,21 +10650,6 @@
                       onclick={toggleCompare}
                       ><Columns3 size={16} aria-hidden="true" /></button
                     >{/if}
-                  {#if startRepository}<ChatStart
-                      repository={startRepository}
-                      branch={startingBranch(startRepository, draftBranch)}
-                      worktree={startApart}
-                      disabled={!loaded || selectingLocation || !!startingHere}
-                      bind:open={branchPickerOpen}
-                      onbranch={(branch) => (draftBranch = branch)}
-                      onworktree={chooseWorktree}
-                    />{:else if active?.worktree}{@const worktree = active.worktree}<span
-                      class="composer-worktree"
-                      role="img"
-                      aria-label={`Worktree · ${worktree.branch}`}
-                      title={`Worktree · ${worktree.branch}\n${active.location?.path ?? ''}`}
-                      ><FolderGit2 size={16} aria-hidden="true" /></span
-                    >{/if}
                   <button
                     type="button"
                     class="attach-button"
@@ -10681,6 +10666,22 @@
                     disabled={!loaded || !!startingHere}
                     onclick={() => (templatesOpen = true)}><FileText size={16} /></button
                   >
+                  <!-- Where a new chat starts, or the worktree a chat works in, is the last tool. -->
+                  {#if startRepository}<ChatStart
+                      repository={startRepository}
+                      branch={startingBranch(startRepository, draftBranch)}
+                      worktree={startApart}
+                      disabled={!loaded || selectingLocation || !!startingHere}
+                      bind:open={branchPickerOpen}
+                      onbranch={(branch) => (draftBranch = branch)}
+                      onworktree={chooseWorktree}
+                    />{:else if active?.worktree}{@const worktree = active.worktree}<span
+                      class="composer-worktree"
+                      role="img"
+                      aria-label={`Worktree · ${worktree.branch}`}
+                      title={`Worktree · ${worktree.branch}\n${active.location?.path ?? ''}`}
+                      ><FolderGit2 size={16} aria-hidden="true" /></span
+                    >{/if}
                 </div>
                 <!-- A running reply's Steer now and Stop response, then the send button, keep to
                      the end of the row's last line. -->

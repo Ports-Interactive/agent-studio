@@ -1062,6 +1062,21 @@ export async function readPcSettings(): Promise<PcSettings> {
 export async function savePcSettings(settings: PcSettings): Promise<PcSettings> {
   return pcSettingsSchema.parse(await invoke<unknown>('set_pc_settings', { settings }));
 }
+
+/**
+ * Where this computer keeps new worktrees of comparisons and chats (Settings → Worktrees), desktop
+ * only: in the folder the user chose (`chosen`), or in app data.
+ */
+export type WorktreeFolder = { chosen?: string; path: string };
+const worktreeFolderSchema = z.object({ chosen: z.string().optional(), path: z.string() });
+export async function readWorktreeFolder(): Promise<WorktreeFolder> {
+  return worktreeFolderSchema.parse(await invoke<unknown>('worktree_folder'));
+}
+export async function saveWorktreeFolder(folder: string | undefined): Promise<WorktreeFolder> {
+  return worktreeFolderSchema.parse(
+    await invoke<unknown>('set_worktree_folder', { folder: folder ?? null }),
+  );
+}
 let accountUpdatesStarted = false;
 export const accountUsageRevision = (connection?: string) =>
   connection ? accountUpdateGate.get(connection) : undefined;

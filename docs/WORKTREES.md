@@ -75,9 +75,36 @@ copied, as Claude Code copies them.
 
 Worktrees live in app data, `worktrees/<repository>/<name>` (`~/.local/share/<identifier>/worktrees/`
 inside a WSL distribution), never in the repository, where a dev server watching it would react.
+Settings → Worktrees can keep new ones on another disk instead (below).
 
 While it is made, the composer says so, with Cancel, which removes what was made. The reader may
 leave the chat meanwhile: it starts out of sight. A failure keeps the message and says why.
+
+## Room for worktrees
+
+A worktree is a whole checkout of its commit, the files Git LFS stores included, so a repository
+of 33 GB takes 33 GB a worktree (reported 2026-12-07, when three runs of a comparison in an Unreal
+project copied for minutes until C: was full, then showed git's line for each file it could not
+write). Before a chat's worktree or a comparison's are made, the computer measures one checkout
+from git (`src-tauri/src/worktrees/room.rs`): the sizes `ls-tree` reports, each Git LFS pointer
+read with `cat-file --batch` and counted at the size of the object it names, every file rounded up
+to 4 KiB blocks. It compares that, times the worktrees to make, with the free space where they go:
+the disk's, and in a WSL distribution the less of the distribution's own and that of the Windows
+drive holding its virtual disk (the `BasePath` Windows registered it in), which grows into it.
+Worktrees that cannot fit are refused in seconds, before anything is written, with what they need
+and what is free, and, on this computer's own system, that Settings → Worktrees can keep them on
+another disk. A measurement that fails decides nothing. Git's own failures name a full disk once
+and, past three reasons, count the rest (`git_error`).
+
+Settings → Worktrees, on the desktop, shows where new worktrees of this computer's own system go,
+with Change, which opens the folder picker on this computer, and Default. In the folder chosen the
+app makes `agent-studio-worktrees` (or uses the folder itself when it has that name) and keeps
+everything there, so nothing it makes mixes with the user's own folders. A folder that is not
+there or is inside a git repository, whose checkout would hold the worktrees, is refused with the
+reason, in the picker. The choice is the computer's own, in app data `worktree-folder.json`, never
+synced or exported; WSL distributions keep theirs in the distribution. Worktrees made before stay
+where they are, and they are still removed from there: a removal reaches the app's own folder and
+any `agent-studio-worktrees` above the worktree, and nothing outside them (`made_here`).
 
 ## The chat
 

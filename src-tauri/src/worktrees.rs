@@ -4,9 +4,12 @@
 //! touches another's files or the folder itself. Worktrees live in this app's data, never in the
 //! repository, each on a branch of its own. The host records the worktrees it made, so a window
 //! names a comparison and a run, never a path. The branch or worktree a chat starts in is in
-//! `branches` and `chats` (docs/WORKTREES.md).
+//! `branches` and `chats` (docs/WORKTREES.md). On this computer's own system the user can keep new
+//! worktrees in a folder of their own instead, on a disk with room for them (Settings →
+//! Worktrees), and none starts that cannot fit (`room`).
 mod branches;
 pub mod chats;
+mod room;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -15,6 +18,10 @@ use tauri::Manager;
 
 const VERSION: u32 = 1;
 const NOT_A_REPOSITORY: &str = "Compare needs a git repository, or Standalone.";
+/// The folder the user chose for new worktrees, in app data.
+const SETTING: &str = "worktree-folder.json";
+/// The folder made in the one the user chose, which holds everything this app makes there.
+const MADE: &str = "agent-studio-worktrees";
 /// The snapshot commit is git's object, written by no one: it names this app as its author.
 const AUTHOR: [&str; 4] = [
     "-c",
@@ -221,9 +228,19 @@ async fn text(
         .to_string())
 }
 
-/// Git's own reasons: its `fatal:` and `error:` lines, else its first line.
+/// What a failure says when the disk git writes to is full.
+const DISK_FULL: &str = "Git: No space left on device.";
+/// How many of git's reasons a failure names before it counts the rest.
+const REASONS: usize = 3;
+
+/// Git's own reasons: its `fatal:` and `error:` lines, else its first line. Git names each file it
+/// could not write, so a disk that filled up says so once, and a long list names its first reasons
+/// and counts the rest.
 fn git_error(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
+    if text.contains("No space left on device") {
+        return DISK_FULL.into();
+    }
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim)
@@ -242,11 +259,15 @@ fn git_error(stderr: &[u8]) -> String {
     } else {
         reasons
     };
-    let reason: String = reasons
+    let more = reasons.len().saturating_sub(REASONS);
+    let mut reason: String = reasons[..reasons.len().min(REASONS)]
         .join("; ")
         .chars()
         .filter(|c| !c.is_control())
         .collect();
+    if more > 0 {
+        reason.push_str(&format!("; and {more} more"));
+    }
     if reason.is_empty() {
         "Git failed.".into()
     } else {
@@ -290,9 +311,29 @@ async fn remove_file(place: &Place, path: &str) {
     }
 }
 
-/// Removes a folder this app made under `base`, and nothing outside it.
+/// Whether `path` is a folder inside one this app keeps worktrees in: `base`, its own, or the one
+/// it made in a folder its user chose, now or before.
+fn made_here(place: &Place, base: &str, path: &str) -> bool {
+    if path.split(['/', '\\']).any(|part| part == "..") {
+        return false;
+    }
+    let within = |root: &str| place.inside(path, root) && !place.inside(root, path);
+    within(base)
+        || (*place == Place::Here
+            && Path::new(path)
+                .ancestors()
+                .skip(1)
+                .find(|folder| {
+                    folder
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(MADE))
+                })
+                .is_some_and(|folder| within(&folder.to_string_lossy())))
+}
+
+/// Removes a folder this app made for worktrees, and nothing outside the folders it keeps them in.
 async fn remove_folder(place: &Place, base: &str, path: &str) -> bool {
-    if !place.inside(path, base) || place.inside(base, path) {
+    if !made_here(place, base, path) {
         return false;
     }
     match place {
@@ -525,16 +566,126 @@ fn save(file: &Path, record: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn records(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
+fn data(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
         .app_local_data_dir()
-        .map_err(|_| "Cannot locate the app data directory")?
-        .join("worktrees"))
+        .map_err(|_| "Cannot locate the app data directory".into())
+}
+
+fn records(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(data(app)?.join("worktrees"))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Setting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+}
+
+/// The folder the user chose for new worktrees of this computer's own system, if they chose one.
+fn chosen(data: &Path) -> Option<String> {
+    let bytes = std::fs::read(data.join(SETTING)).ok()?;
+    serde_json::from_slice::<Setting>(&bytes)
+        .ok()?
+        .folder
+        .filter(|folder| !folder.is_empty())
+}
+
+/// The folder this app keeps worktrees in within the one its user chose, which may be it.
+fn made_in(folder: &str) -> String {
+    let named = Path::new(folder)
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(MADE));
+    if named {
+        folder.to_string()
+    } else {
+        Place::Here.join(folder, MADE)
+    }
+}
+
+/// Where new worktrees of this computer's own system go, as Settings shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    /// The folder the user chose, when they chose one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<String>,
+    /// The folder they go in.
+    pub path: String,
+}
+
+pub async fn folder(app: &tauri::AppHandle) -> Result<Folder, String> {
+    let chosen = chosen(&data(app)?);
+    let path = match &chosen {
+        Some(folder) => made_in(folder),
+        None => records(app)?.to_string_lossy().into_owned(),
+    };
+    Ok(Folder { chosen, path })
+}
+
+/// Keeps new worktrees of this computer's own system in `folder`, or in app data again without
+/// one. Worktrees made before stay where they are.
+pub async fn set_folder(app: tauri::AppHandle, folder: Option<String>) -> Result<Folder, String> {
+    set_folder_at(&data(&app)?, folder).await?;
+    self::folder(&app).await
+}
+
+async fn set_folder_at(data: &Path, folder: Option<String>) -> Result<(), String> {
+    let folder = folder
+        .map(|folder| folder.trim().to_string())
+        .filter(|folder| !folder.is_empty());
+    if let Some(folder) = &folder {
+        crate::folders::validate_path(folder, !cfg!(windows))?;
+        let path = PathBuf::from(folder);
+        if !tokio::task::spawn_blocking(move || path.is_dir())
+            .await
+            .unwrap_or(false)
+        {
+            return Err("This folder is not there.".into());
+        }
+        // A checkout's own files would hold the worktrees, and its snapshots copy them.
+        if text(&Place::Here, folder, &["rev-parse", "--show-toplevel"], &[])
+            .await
+            .is_ok_and(|top| !top.is_empty())
+        {
+            return Err("This folder is in a git repository.".into());
+        }
+    }
+    const FAILED: &str = "Cannot save the worktrees folder.";
+    let file = data.join(SETTING);
+    let Some(folder) = folder else {
+        return match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(FAILED.into()),
+            _ => Ok(()),
+        };
+    };
+    std::fs::create_dir_all(data).map_err(|_| FAILED)?;
+    let bytes = serde_json::to_vec_pretty(&Setting {
+        folder: Some(folder),
+    })
+    .map_err(|_| FAILED)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(data).map_err(|_| FAILED)?;
+    std::io::Write::write_all(&mut temporary, &bytes).map_err(|_| FAILED)?;
+    temporary.as_file().sync_all().map_err(|_| FAILED)?;
+    temporary.persist(&file).map_err(|_| FAILED)?;
+    Ok(())
+}
+
+/// Where new worktrees of a place go: in the folder its user chose for them on this computer's own
+/// system, else where `base` keeps them.
+async fn new_base(app: &tauri::AppHandle, place: &Place) -> Result<String, String> {
+    if *place == Place::Here {
+        if let Some(folder) = chosen(&data(app)?) {
+            return Ok(made_in(&folder));
+        }
+    }
+    base(app, place).await
 }
 
 /// Where a place keeps this app's worktrees: app data here, and the app's own folder in a WSL
-/// distribution's home.
+/// distribution's home. Those made in a folder the user chose are removed from there as well
+/// (`made_here`).
 async fn base(app: &tauri::AppHandle, place: &Place) -> Result<String, String> {
     match place {
         Place::Here => Ok(records(app)?.to_string_lossy().into_owned()),
@@ -573,7 +724,7 @@ pub async fn create(
         return Err(NOT_A_REPOSITORY.into());
     }
     let place = distribution.clone().map_or(Place::Here, Place::Wsl);
-    let base = base(&app, &place).await?;
+    let base = new_base(&app, &place).await?;
     create_at(
         &records(&app)?,
         &base,
@@ -604,6 +755,14 @@ async fn create_at(
         return Err("This comparison already has its worktrees.".into());
     }
     let snapshot = snapshot(&place, &path).await?;
+    room::check(
+        &place,
+        &snapshot.top,
+        &snapshot.commit,
+        u64::from(count),
+        base,
+    )
+    .await?;
     let short = &comparison_id.replace('-', "")[..8];
     let mut record = Record {
         version: VERSION,
@@ -1220,6 +1379,14 @@ mod tests {
         let records = dir.path().join("worktrees");
         let base = format!("{root}/worktrees");
         let id = uuid::Uuid::new_v4().to_string();
+        // The room is read inside the distribution, the folder not made yet, and its checkout is
+        // measured through wsl.exe.
+        let wsl = Place::Wsl(distribution.clone());
+        assert!(room::free(&wsl, &base).await.is_some_and(|free| free > 0));
+        let measured = room::checkout(&wsl, &format!("{root}/repo"), "HEAD")
+            .await
+            .unwrap();
+        assert_eq!(measured, 3 * 4096, "a.txt, .gitignore, .worktreeinclude");
         let created = create_at(
             &records,
             &base,
@@ -1334,5 +1501,138 @@ mod tests {
             "Git: patch failed: a.txt:1; a.txt: patch does not apply"
         );
         assert_eq!(git_error(b""), "Git failed.");
+    }
+
+    #[test]
+    fn git_names_a_full_disk_once_and_counts_long_lists() {
+        // As git checks out until the disk is full: a line for each file it could not write.
+        let mut full: String = (0..2000)
+            .map(|n| format!("error: unable to write file art/{n}.png\n"))
+            .collect();
+        full.push_str(
+            "error: unable to create file art/x.png: No space left on device\nfatal: could not reset index file to revision 'HEAD'.\n",
+        );
+        assert_eq!(git_error(full.as_bytes()), DISK_FULL);
+        let many: String = (1..=5)
+            .map(|n| format!("error: {n}.txt: patch does not apply\n"))
+            .collect();
+        assert_eq!(
+            git_error(many.as_bytes()),
+            "Git: 1.txt: patch does not apply; 2.txt: patch does not apply; 3.txt: patch does not apply; and 2 more"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_comparison_that_cannot_fit_makes_nothing() {
+        if !git_available() {
+            return;
+        }
+        let (dir, repo) = repository();
+        let status = run(&repo, &["status", "--porcelain"]);
+        let records = dir.path().join("data").join("worktrees");
+        let base = records.to_string_lossy().into_owned();
+        let id = uuid::Uuid::new_v4().to_string();
+        room::FREE.with(|free| free.set(Some(4096)));
+        let error = create_at(
+            &records,
+            &base,
+            Place::Here,
+            "e".into(),
+            repo.to_string_lossy().into_owned(),
+            &id,
+            3,
+        )
+        .await
+        .unwrap_err();
+        room::FREE.with(|free| free.set(None));
+        assert!(
+            error.starts_with("3 worktrees of this folder need ")
+                && error.ends_with(
+                    " has 1 MB free. Settings → Worktrees can keep them on another disk."
+                ),
+            "{error}"
+        );
+        // No record, worktree or branch, and the folder as it was.
+        assert!(!record_file(&records, &id).unwrap().exists());
+        assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0);
+        assert!(run(&repo, &["branch", "--list", "agent-studio/*"]).is_empty());
+        assert_eq!(run(&repo, &["status", "--porcelain"]), status);
+    }
+
+    #[test]
+    fn only_folders_made_for_worktrees_are_removed() {
+        let base = if cfg!(windows) {
+            r"C:\data\worktrees"
+        } else {
+            "/data/worktrees"
+        };
+        let inside = |path: &str| made_here(&Place::Here, base, path);
+        assert!(inside(&Place::Here.join(base, "abcd1234-1")));
+        assert!(!inside(base));
+        assert!(!inside(
+            &Place::Here.join(base, "abcd1234-1/../../elsewhere")
+        ));
+        // In the folder made in one the user chose, whatever the user chose now.
+        let made = if cfg!(windows) {
+            r"E:\work\agent-studio-worktrees"
+        } else {
+            "/mnt/e/work/agent-studio-worktrees"
+        };
+        assert!(inside(&Place::Here.join(made, "bluevox/fix-a1b2c3")));
+        assert!(inside(
+            &Place::Here.join(made, "bluevox/fix-a1b2c3.removing")
+        ));
+        assert!(!inside(made));
+        assert!(!inside(if cfg!(windows) {
+            r"E:\work\bluevox"
+        } else {
+            "/mnt/e/work/bluevox"
+        }));
+        // The folder made in a chosen one, unless the user chose such a folder itself.
+        assert!(made_in(made).ends_with(MADE));
+        assert_eq!(made_in(made), made);
+        assert_eq!(
+            made_in(if cfg!(windows) { r"E:\" } else { "/mnt/e" }),
+            if cfg!(windows) {
+                r"E:\agent-studio-worktrees"
+            } else {
+                "/mnt/e/agent-studio-worktrees"
+            }
+        );
+        // WSL keeps its worktrees in its own folder alone.
+        let wsl = Place::Wsl("Ubuntu".into());
+        assert!(!made_here(
+            &wsl,
+            "/home/a/.local/share/x/worktrees",
+            "/home/a/agent-studio-worktrees/b"
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_chosen_folder_is_one_outside_every_repository() {
+        if !git_available() {
+            return;
+        }
+        let (dir, repo) = repository();
+        let data = dir.path().join("data");
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let path = |p: &Path| Some(p.to_string_lossy().into_owned());
+        assert_eq!(
+            set_folder_at(&data, path(&repo.join("app"))).await,
+            Err("This folder is in a git repository.".into())
+        );
+        assert_eq!(
+            set_folder_at(&data, path(&dir.path().join("missing"))).await,
+            Err("This folder is not there.".into())
+        );
+        assert!(set_folder_at(&data, Some("relative".into())).await.is_err());
+        assert_eq!(chosen(&data), None);
+        // A temporary folder can sit inside a repository of its own on a developer's machine.
+        if set_folder_at(&data, path(&plain)).await.is_ok() {
+            assert_eq!(chosen(&data), path(&plain));
+            set_folder_at(&data, None).await.unwrap();
+            assert_eq!(chosen(&data), None);
+        }
     }
 }

@@ -785,3 +785,52 @@ test('the app starts by naming the folders its chats work in', async ({ page }) 
     .poll(() => page.evaluate(() => (window as any).prunedWorktrees))
     .toEqual([[chat.location]]);
 });
+
+// Each worktree is a whole checkout, so a large repository needs a disk with room for it
+// (reported 2026-12-07, when three runs of a 33 GB repository filled C:): Settings → Worktrees
+// keeps new ones in a folder of the user's choice.
+test('Settings keeps new worktrees in a folder the user chooses', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const section = page.getByRole('region', { name: 'Worktrees', exact: true });
+  const inAppData = 'C:\\Users\\test\\AppData\\Local\\agent-studio\\worktrees';
+  await expect(section.getByText(inAppData, { exact: true })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Default', exact: true })).toHaveCount(0);
+
+  // A folder the app refuses keeps the picker open, with the reason.
+  await page.evaluate(() =>
+    localStorage.setItem('test-worktree-folder-error', 'This folder is in a git repository.'),
+  );
+  await section.getByRole('button', { name: 'Change', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a folder' });
+  const use = dialog.getByRole('button', { name: 'Use this folder', exact: true });
+  await expect(use).toBeEnabled();
+  await use.click();
+  await expect(dialog.getByText('This folder is in a git repository.')).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem('test-worktree-folder-error'));
+
+  await dialog
+    .getByRole('navigation', { name: 'Current folder' })
+    .getByRole('button', { name: 'Projects', exact: true })
+    .click();
+  await dialog
+    .getByRole('list', { name: 'Folders' })
+    .getByRole('button', { name: 'archive', exact: true })
+    .click();
+  await expect(use).toBeEnabled();
+  await use.click();
+  await expect(dialog).toHaveCount(0);
+  // The app keeps them in a folder of its own there.
+  await expect(
+    section.getByText('C:\\Projects\\archive\\agent-studio-worktrees', { exact: true }),
+  ).toBeVisible();
+  expect(
+    JSON.parse((await page.evaluate(() => localStorage.getItem('test-worktree-folder'))) ?? '{}'),
+  ).toMatchObject({ chosen: 'C:\\Projects\\archive' });
+
+  // Default keeps new ones in app data again.
+  await section.getByRole('button', { name: 'Default', exact: true }).click();
+  await expect(section.getByText(inAppData, { exact: true })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Default', exact: true })).toHaveCount(0);
+});

@@ -40,7 +40,12 @@ no run reads another's context, and runs of one comparison never fork from an ea
   chat names the worktree's copy of the chosen folder as its folder, so its CLI, console Run,
   Model context, mentions and Files edited all work there without knowing about comparisons. A
   folder outside git, on another computer or in the Viewer refuses Compare with the reason and
-  keeps the draft.
+  keeps the draft. Each worktree is a whole checkout, so right after the snapshot the computer
+  measures one and refuses runs whose worktrees cannot fit where they go, in seconds and before
+  any is made, with what they need and what is free (3 worktrees of this folder need 100.4 GB,
+  and C: has 26.2 GB free): three runs of a 33 GB Unreal project once copied for minutes until C:
+  was full (reported 2026-12-07). Settings → Worktrees can keep them on another disk. How both
+  work is in docs/WORKTREES.md, Room for worktrees.
 - **Standalone** runs need nothing more: each chat gets a Standalone folder of its own.
 
 A run's reply reads one line about it in its guidance, from the computer's own record of the

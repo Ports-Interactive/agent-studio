@@ -170,6 +170,26 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-pc-settings', JSON.stringify(args.settings));
             return args.settings;
           }
+          // Where this computer keeps new worktrees (src-tauri/src/worktrees.rs): a folder the
+          // user chose, where the app makes one of its own, or app data.
+          const worktreesInAppData = 'C:\\Users\\test\\AppData\\Local\\agent-studio\\worktrees';
+          if (command === 'worktree_folder')
+            return JSON.parse(
+              localStorage.getItem('test-worktree-folder') ??
+                JSON.stringify({ path: worktreesInAppData }),
+            );
+          if (command === 'set_worktree_folder') {
+            const refused = localStorage.getItem('test-worktree-folder-error');
+            if (args.folder && refused) throw refused;
+            const folder = args.folder
+              ? {
+                  chosen: args.folder,
+                  path: `${args.folder.replace(/\\$/, '')}\\agent-studio-worktrees`,
+                }
+              : { path: worktreesInAppData };
+            localStorage.setItem('test-worktree-folder', JSON.stringify(folder));
+            return folder;
+          }
           if (command === 'record_window_stall') {
             (held.windowStalls ??= []).push(args.stall);
             return;

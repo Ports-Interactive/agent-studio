@@ -1,8 +1,9 @@
 //! The git worktree a chat starts in when its reader asks for one (docs/WORKTREES.md): a checkout
 //! of the folder's repository of its own, on a branch of its own, so what the chat changes stays
-//! apart from the folder and from other chats. It lives in this app's data, never in the
-//! repository, and stays until its chat is deleted or its reader removes it. This computer records
-//! the worktrees it made, so a window names one by its id, never by a path.
+//! apart from the folder and from other chats. It lives in this app's data, or in the folder its
+//! user chose for worktrees, never in the repository, and stays until its chat is deleted or its
+//! reader removes it. This computer records the worktrees it made, so a window names one by its
+//! id, never by a path.
 use super::{branches, exists, git, remove_folder, text, Place};
 use crate::folders::ChatLocation;
 use serde::{Deserialize, Serialize};
@@ -221,7 +222,7 @@ pub async fn manage(
             name,
         } => {
             folder(&path)?;
-            let base = super::base(&app, &place).await?;
+            let base = super::new_base(&app, &place).await?;
             let made = create(
                 &records,
                 &base,
@@ -438,7 +439,11 @@ async fn add(place: &Place, record: &Record) -> Result<(), String> {
         args.extend(["-c", "core.longpaths=true"]);
     }
     args.extend(["worktree", "add", "--quiet"]);
-    if is_branch(place, &record.repository, branch).await {
+    let existing = is_branch(place, &record.repository, branch).await;
+    let reference = format!("refs/heads/{branch}");
+    let from = if existing { &reference } else { &record.start };
+    super::room::check(place, &record.repository, from, 1, &record.root).await?;
+    if existing {
         args.extend([record.root.as_str(), branch]);
     } else {
         args.extend(["-b", branch, &record.root, &record.start]);
@@ -854,6 +859,51 @@ mod tests {
         assert_eq!(run(&test.repo, &["status", "--porcelain"]), status);
         // Removing it again is nothing to do.
         test.remove(&id, true, true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_cannot_fit_is_never_begun() {
+        let Some(test) = Test::new() else { return };
+        let status = run(&test.repo, &["status", "--porcelain"]);
+        let id = id();
+        super::super::room::FREE.with(|free| free.set(Some(1)));
+        let error = test.create(&id, &test.repo, None).await.unwrap_err();
+        super::super::room::FREE.with(|free| free.set(None));
+        assert!(error.starts_with("This worktree needs "), "{error}");
+        // Nothing of it was made: no record, folder or branch, and the folder is as it was.
+        assert!(test.record(&id).is_none());
+        assert!(!Path::new(&test.base).join("project").exists());
+        assert_eq!(test.branches(), "");
+        assert_eq!(run(&test.repo, &["status", "--porcelain"]), status);
+    }
+
+    #[tokio::test]
+    async fn worktrees_in_a_folder_the_user_chose_are_removed_from_there() {
+        let Some(test) = Test::new() else { return };
+        let chosen = test.data.parent().unwrap().join("chosen");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let base = super::super::made_in(&chosen.to_string_lossy());
+        assert!(base.ends_with(super::super::MADE), "{base}");
+        let id = id();
+        let made = create(
+            &test.records(),
+            &base,
+            Place::Here,
+            New {
+                environment_id: "e".into(),
+                folder: test.repo.to_string_lossy().into_owned(),
+                id: id.clone(),
+                branch: None,
+                name: "elsewhere".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(Place::Here.inside(&made.path, &base), "{}", made.path);
+        // Removed later, from this app's own folder for worktrees, it still goes.
+        test.remove(&id, true, true).await.unwrap();
+        assert!(!Path::new(&made.path).exists());
+        assert_eq!(test.branches(), "");
     }
 
     #[tokio::test]

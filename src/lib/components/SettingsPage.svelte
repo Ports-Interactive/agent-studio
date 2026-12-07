@@ -13,6 +13,7 @@
   import PushNotifications from './PushNotifications.svelte';
   import ReservationSettings from './ReservationSettings.svelte';
   import WorkspaceAdministration from './WorkspaceAdministration.svelte';
+  import WorktreeSettings from './WorktreeSettings.svelte';
   import { desktop, type AppUpdateStatus, type CliUpdates as CliUpdateState } from '$lib/transport';
   import type { AutoCompactAgent, AutoCompactDefaults } from '$lib/auto-compact-defaults';
   let {
@@ -92,6 +93,7 @@
         />{/if}
       {#if desktop()}<BackgroundSettings />
         <ReservationSettings />
+        <WorktreeSettings />
         <AppUpdates status={appUpdate} restart={restartToUpdate} />
         <CliUpdates updates={cliUpdates} apply={applyCliUpdates} {environmentName} />{/if}
       <NewChatSettings

@@ -724,6 +724,18 @@ async fn list_folders(
 ) -> Result<folders::FolderListing, String> {
     folders::list(app, environment_id, path).await
 }
+/// Where this computer keeps new worktrees (Settings → Worktrees, worktrees.rs).
+#[tauri::command]
+async fn worktree_folder(app: tauri::AppHandle) -> Result<worktrees::Folder, String> {
+    worktrees::folder(&app).await
+}
+#[tauri::command]
+async fn set_worktree_folder(
+    app: tauri::AppHandle,
+    folder: Option<String>,
+) -> Result<worktrees::Folder, String> {
+    worktrees::set_folder(app, folder).await
+}
 /// The git worktrees that keep a comparison's runs apart (worktrees.rs, docs/COMPARISONS.md).
 #[tauri::command]
 async fn create_comparison_worktrees(
@@ -2592,6 +2604,8 @@ pub fn run() {
             discover_wsl,
             inspect_environment_clis,
             list_folders,
+            worktree_folder,
+            set_worktree_folder,
             create_comparison_worktrees,
             comparison_changes,
             remove_comparison_worktrees,

@@ -133,6 +133,37 @@ impl Runs {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+
+    /// Admits the reply `id` that takes over a turn the conversation's parked CLI began by itself
+    /// (`peer_replies`), only while nothing else runs for the conversation: a reply the window
+    /// asked for meanwhile takes the process as it is, and the turn goes on unseen as before.
+    pub fn adopt(&self, id: &str, conversation: &str, cancel: CancellationToken) -> bool {
+        let Ok(mut active) = self.0.lock() else {
+            return false;
+        };
+        if active.contains_key(id)
+            || active
+                .values()
+                .any(|run| run.conversation.as_deref() == Some(conversation))
+        {
+            return false;
+        }
+        active.insert(
+            id.into(),
+            Run {
+                conversation: Some(conversation.into()),
+                cancel,
+            },
+        );
+        true
+    }
+
+    /// The reply or file Undo `id` ended.
+    pub fn forget(&self, id: &str) {
+        if let Ok(mut active) = self.0.lock() {
+            active.remove(id);
+        }
+    }
 }
 #[derive(Clone)]
 pub struct EventSink {
@@ -268,6 +299,31 @@ pub async fn run(
     cancel: CancellationToken,
     connection_id: Option<String>,
 ) -> Result<String, String> {
+    run_reply(app, request, feed, cancel, connection_id, None).await
+}
+
+/// A reply that took over a turn its conversation's parked CLI began by itself for another
+/// session's message (`peer_replies`), on that process, which its output reader already
+/// forwards from the turn's start.
+pub async fn run_adopted(
+    app: tauri::AppHandle,
+    request: RunRequest,
+    feed: Arc<crate::reply_feed::Feed>,
+    cancel: CancellationToken,
+    connection_id: Option<String>,
+    process: crate::pool::Process,
+) -> Result<String, String> {
+    run_reply(app, request, feed, cancel, connection_id, Some(process)).await
+}
+
+async fn run_reply(
+    app: tauri::AppHandle,
+    request: RunRequest,
+    feed: Arc<crate::reply_feed::Feed>,
+    cancel: CancellationToken,
+    connection_id: Option<String>,
+    adopted: Option<crate::pool::Process>,
+) -> Result<String, String> {
     let usage_revision = AtomicU64::new(0);
     let changes = Arc::new(Mutex::new(None));
     let recorded_changes = changes.clone();
@@ -312,11 +368,31 @@ pub async fn run(
     output.screens = screens;
     output.time = timed.then(|| ledger.clone());
     let workflow = crate::providers::workflow_calls::context(&app, &request, connection_id.clone());
-    let mut questions = app.state::<crate::providers::questions::Questions>().open(
+    // What turns its parked process begins by itself for other sessions' messages become, once
+    // this reply has parked it. A reply that took over such a turn keeps the process's.
+    let adopter = adopted
+        .is_none()
+        .then(|| crate::peer_replies::adopter(&app, &request, connection_id.clone()))
+        .flatten();
+    let opened = app.state::<crate::providers::questions::Questions>().open(
         &request.run_id,
         connection_id,
         output.clone(),
-    )?;
+    );
+    let mut questions = match opened {
+        Ok(questions) => questions,
+        Err(error) => {
+            // The turn goes on unseen in its process, which stays with the conversation.
+            if let (Some(process), Some(conversation)) =
+                (adopted, request.conversation_id.as_deref())
+            {
+                app.state::<crate::pool::Pool>()
+                    .park(conversation, process)
+                    .await;
+            }
+            return Err(error);
+        }
+    };
     questions.workflow.attach(workflow);
     if let (Some(broker), Some(conversation)) = (&reservations, request.conversation_id.as_deref())
     {
@@ -359,8 +435,9 @@ pub async fn run(
     let provider = request.agent.provider.clone();
     let model = request.agent.model.clone();
     // A message that takes over a reply waiting for background work goes out at once. The
-    // reading the waiting reply takes as it ends marks the same moment.
-    if tracking && request.take_over.is_none() {
+    // reading the waiting reply takes as it ends marks the same moment. A turn the CLI began by
+    // itself runs already.
+    if tracking && request.take_over.is_none() && adopted.is_none() {
         observation.before = crate::usage::read_cancellable(
             app.clone(),
             &app.state::<crate::usage::UsageState>(),
@@ -385,15 +462,31 @@ pub async fn run(
     {
         broker.run_started(&request.run_id, conversation);
     }
-    let result = execute(
-        app.clone(),
-        request,
-        Some(output.clone()),
-        cancel.clone(),
-        "chat-runtime",
-        Some(questions),
-    )
-    .await
+    let result = match adopted {
+        Some(process) => {
+            execute_adopted(
+                app.clone(),
+                request,
+                output.clone(),
+                cancel.clone(),
+                questions,
+                process,
+            )
+            .await
+        }
+        None => {
+            execute(
+                app.clone(),
+                request,
+                Some(output.clone()),
+                cancel.clone(),
+                "chat-runtime",
+                Some(questions),
+                adopter,
+            )
+            .await
+        }
+    }
     .map(|(status, _)| status);
     // Its commands ended with it, and a reservation it held ends here.
     if let Some(broker) = &reservations {
@@ -441,7 +534,7 @@ pub async fn background_text(
     request: RunRequest,
     cancel: CancellationToken,
 ) -> Result<String, String> {
-    let (status, text) = execute(app, request, None, cancel, "title-runtime", None).await?;
+    let (status, text) = execute(app, request, None, cancel, "title-runtime", None, None).await?;
     if status == "complete" {
         Ok(text)
     } else {
@@ -455,6 +548,7 @@ pub(crate) async fn execute(
     cancel: CancellationToken,
     directory: &str,
     mut questions: Option<crate::providers::questions::Session>,
+    adopter: Option<crate::pool::Adopter>,
 ) -> Result<(String, String), String> {
     let root = app
         .path()
@@ -738,22 +832,42 @@ pub(crate) async fn execute(
                 .as_deref()
                 .filter(|_| parkable && channel.is_some() && request.agent.provider == "claude")
                 .map(|conversation| crate::background_work::watch(&app, conversation));
+            let mut observer = crate::background_work::observer(
+                channel
+                    .as_ref()
+                    .and_then(|_| crate::live_usage::observer(&app, &request.agent.provider)),
+                watch.clone(),
+            );
+            // What its Claude session sends other sessions and reads from them, with Claude
+            // Code's own SendMessage, shows as chat_message's messages do (reservations/peers.rs).
+            if let (Some(conversation), Some(broker), true) = (
+                request.conversation_id.as_deref(),
+                app.try_state::<Arc<crate::reservations::Broker>>(),
+                channel.is_some() && request.uses_claude_visualizer(),
+            ) {
+                observer = Some(crate::reservations::peers::observer(
+                    broker.inner().clone(),
+                    conversation.into(),
+                    exe.wsl
+                        .is_none()
+                        .then(crate::profiles::claude_config_dir)
+                        .flatten()
+                        .map(|folder| folder.join("sessions")),
+                    observer,
+                ));
+            }
             let mut process = crate::pool::Process::new_observed(
                 exe.clone(),
                 child,
                 fingerprint,
                 session_id,
-                crate::background_work::observer(
-                    channel
-                        .as_ref()
-                        .and_then(|_| crate::live_usage::observer(&app, &request.agent.provider)),
-                    watch.clone(),
-                ),
+                observer,
             )?;
             process.background = watch;
             process
         }
     };
+    process.adopt_turns(adopter);
     let reused = process.turns > 0;
     if reused
         && request.agent.provider == "claude"
@@ -826,6 +940,54 @@ pub(crate) async fn execute(
         )
         .await
     };
+    settle(&pool, &mut request, process, result, parkable).await
+}
+
+/// A reply that took over a turn its conversation's parked Claude CLI began by itself for another
+/// session's message (`peer_replies`): nothing is written to begin it, and the process parks again
+/// as after any reply. Its native session stays as the last reply bound it: the turn adds to the
+/// session a message the chat records as one another chat sent, which the next reply's history
+/// names as received (`sessions::PEER_MESSAGE`).
+async fn execute_adopted(
+    app: tauri::AppHandle,
+    mut request: RunRequest,
+    mut channel: EventSink,
+    cancel: CancellationToken,
+    mut questions: crate::providers::questions::Session,
+    mut process: crate::pool::Process,
+) -> Result<(String, String), String> {
+    let pool = app.state::<crate::pool::Pool>();
+    if let Some(conversation) = &request.conversation_id {
+        channel.outputs = crate::tool_output::Recorder::new(&app, conversation, &request.run_id);
+        if let Some(recorder) = &channel.outputs {
+            recorder.distribution(process.exe.wsl.as_ref().map(|w| w.distribution.clone()));
+        }
+    }
+    process.adopted().await;
+    let _ = channel.send(RunEvent::FileChanges {
+        file_changes: crate::protocol::file_changes::Snapshot::empty(),
+    });
+    let result = take_turn(
+        &mut process,
+        &request,
+        Some(&channel),
+        cancel,
+        Some(&mut questions),
+        Turn::Adopted,
+    )
+    .await;
+    settle(&pool, &mut request, process, result, true).await
+}
+
+/// Where a reply's process goes once its turn ended: to the conversation's next reply that took it
+/// over, back to the pool for the next reply, or ended.
+async fn settle(
+    pool: &crate::pool::Pool,
+    request: &mut RunRequest,
+    mut process: crate::pool::Process,
+    result: Result<(String, String), String>,
+    parkable: bool,
+) -> Result<(String, String), String> {
     process.turns += 1;
     // It describes only the turn that just ended, never one this process serves later.
     let limited = std::mem::take(&mut process.limited);
@@ -856,6 +1018,17 @@ pub(crate) async fn execute(
     }
     result
 }
+
+/// How a reply's turn begins on its process.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    /// A process launched for this reply, which initializes it before the prompt.
+    Fresh,
+    /// A parked process an earlier reply initialized, which takes the prompt at once.
+    Reused,
+    /// A turn the parked process began by itself, with nothing to send (`execute_adopted`).
+    Adopted,
+}
 /// Whether a reply's end leaves its CLI waiting for the conversation's next reply: a finished
 /// or cleanly interrupted turn, or one the account's usage limit refused (`Process::limited`),
 /// so the reply that continues the chat after the reset resumes in the same process.
@@ -879,20 +1052,34 @@ async fn stream_turn(
     request: &RunRequest,
     channel: Option<&EventSink>,
     cancel: CancellationToken,
-    mut questions: Option<&mut crate::providers::questions::Session>,
+    questions: Option<&mut crate::providers::questions::Session>,
     reused: bool,
+) -> Result<(String, String), String> {
+    let turn = if reused { Turn::Reused } else { Turn::Fresh };
+    take_turn(process, request, channel, cancel, questions, turn).await
+}
+async fn take_turn(
+    process: &mut crate::pool::Process,
+    request: &RunRequest,
+    channel: Option<&EventSink>,
+    cancel: CancellationToken,
+    mut questions: Option<&mut crate::providers::questions::Session>,
+    turn: Turn,
 ) -> Result<(String, String), String> {
     use crate::pool::Line;
     if cancel.is_cancelled() {
         process.healthy = false;
         return Ok(("cancelled".into(), String::new()));
     }
+    let (reused, adopted) = (turn != Turn::Fresh, turn == Turn::Adopted);
     let claude_visualizer = request.uses_claude_visualizer();
-    let persistent = claude_visualizer && request.native_session.is_some();
+    // A turn the CLI began by itself runs in a chat's process, which a reply binds to its session.
+    let persistent = claude_visualizer && (request.native_session.is_some() || adopted);
     let prompt = request.stdin_payload();
     let mut stdin_open = true;
     let mut initialized = reused;
-    let mut prompt_sent = false;
+    // A turn the CLI began by itself has its message: nothing is sent to begin it.
+    let mut prompt_sent = adopted;
     let mut settings = crate::providers::claude_settings::Update::new(
         &request.agent,
         process.claude_settings.as_ref(),
@@ -910,6 +1097,8 @@ async fn stream_turn(
         prompt_sent = true;
         stdin_open = false;
         process.stdin.shutdown().await.map_err(|_| send_failed)?;
+    } else if adopted {
+        // Its settings are those of the reply that parked it, and its session is bound already.
     } else if reused {
         if let Some(session) = &request.native_session {
             session.bind(session.id(), false)?;
@@ -973,7 +1162,7 @@ async fn stream_turn(
         cancel.clone(),
     );
     let mut input_lifetime = crate::providers::visualize::ClaudeInputLifetime::with_context(
-        request.native_session.is_none() || request.native_context().is_some(),
+        !adopted && (request.native_session.is_none() || request.native_context().is_some()),
     );
     // Background work an earlier reply handed over with this process, which this reply goes on
     // waiting for as for its own.
@@ -1202,8 +1391,8 @@ async fn stream_turn(
                             if !session_received && (value["type"] == "assistant" || (request.compact && value["type"] == "system" && value["subtype"] == "compact_boundary")) && value["parent_tool_use_id"].is_null() {
                                 if let Some(session) = &request.native_session {
                                     if let Err(error) = session.bind(&process.session_id, true) { process.healthy = false; break Err(error); }
-                                    session_received = true;
                                 }
+                                session_received = true;
                                 if let Some(q) = &questions { q.steering.ready(!request.compact && !interrupting); }
                             }
                             if value["type"] == "control_response" && value["response"]["request_id"] == "studio-init" && !initialized {
@@ -1418,10 +1607,13 @@ async fn stream_turn(
                     }
                     break Ok(("complete".into(), "Context compacted.".into()));
                 }
+                // Another session's message may need no words back, only its calls, such as a
+                // message of its own in return.
                 if decoder.text.trim().is_empty()
                     && !visualizer.has_visuals()
                     && !sender.has_files()
                     && !published.has_artifacts()
+                    && !adopted
                 {
                     process.healthy = false;
                     break Err("The CLI finished without a text response. Check Connections or try another model.".into());

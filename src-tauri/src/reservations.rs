@@ -51,6 +51,7 @@ pub mod jobs;
 mod light;
 pub mod machine;
 pub mod named;
+pub mod peers;
 pub mod programs;
 pub mod tools;
 pub mod train;
@@ -407,6 +408,14 @@ struct State {
     refused: HashSet<String>,
     /// Messages their chats have not read yet, oldest first.
     messages: Vec<Message>,
+    /// Messages chats' Claude sessions sent each other with Claude Code's own SendMessage
+    /// (`peers`), oldest first.
+    natives: Vec<Native>,
+    /// Each chat's Claude session, with the pipe it takes such messages on, by conversation.
+    peers: HashMap<String, peers::Peer>,
+    /// When such messages were read lately, by Claude Code's id, since their sender's report of
+    /// them can come after.
+    taken: HashMap<String, Instant>,
     /// The replies that read messages, by run id.
     readers: HashMap<String, Reader>,
     /// What chats stopped before they reserved, for the reservation each makes next.
@@ -530,6 +539,27 @@ fn landing_in(turns: &[Turn], conversation: &str) -> bool {
         .iter()
         .any(|t| t.landing && t.granted.is_some() && t.conversation == conversation)
 }
+/// The chat whose CLI takes other sessions' messages on `socket` (`peers`).
+fn chat_of_socket(state: &State, socket: &str) -> Option<String> {
+    state
+        .peers
+        .iter()
+        .find(|(_, peer)| peer.socket.as_deref() == Some(socket))
+        .map(|(conversation, _)| conversation.clone())
+}
+/// The chat a SendMessage call's session is, with the pipe its message went to.
+fn peer_chat(state: &State, target: &peers::Target) -> Option<(String, Option<String>)> {
+    match target {
+        peers::Target::Socket(socket) => {
+            chat_of_socket(state, socket).map(|chat| (chat, Some(socket.clone())))
+        }
+        peers::Target::Session(session) => state
+            .peers
+            .iter()
+            .find(|(_, peer)| peer.session == *session)
+            .map(|(conversation, peer)| (conversation.clone(), peer.socket.clone())),
+    }
+}
 /// What a chat refused a Git landing step hears, when it holds no landing turn.
 const LANDING_STEPS: &str = " Git's landing steps (add, commit, fetch, merge, pull and push) run even then for a chat that holds its repository's landing turn: once your pipeline has passed and you land, take it with pc_reserve and landing: true, then run them.";
 /// A chat whose build waits for a slot (`builds`), or whose run waits for room.
@@ -599,6 +629,30 @@ struct Sent {
     id: u64,
     at: u64,
 }
+/// A message one chat's Claude session sent another chat's with Claude Code's own SendMessage
+/// (`peers`), which that session reads by itself. The window shows it as it shows a chat's
+/// message, until a moment after its reader took it (`READ_SHOWN`).
+struct Native {
+    /// Claude Code's id of the message.
+    id: String,
+    from: String,
+    to: String,
+    /// The pipe it went to: its reader's CLI then.
+    socket: Option<String>,
+    sent: Sent,
+    /// When its reader's CLI took it.
+    read: Option<Instant>,
+}
+/// How long a message a chat's Claude session sent another stays in the window after its reader
+/// took it, which an idle reader does at once: long enough for the sidebar to show it travel to
+/// its reader's row and land there (`src/lib/sidebar-motion.ts`, at most 820 ms on the way).
+const READ_SHOWN: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_millis(1800)
+};
+/// How long the id of such a message read is kept, for its sender's report that may follow.
+const TAKEN_KEPT: Duration = Duration::from_secs(120);
 /// A reply that reads messages: where it shows them, and for Codex the thread of its own agent,
 /// whose commands alone take them.
 struct Reader {
@@ -1060,7 +1114,17 @@ impl Broker {
                 cars += before - line.waiting.len();
             }
             state.outcomes.remove(conversation);
-            if reports.is_empty() && waiting == state.slots.len() && !granted && cars == 0 {
+            // Its CLI goes, and with it what other chats' sessions sent it unread.
+            state.peers.remove(conversation);
+            let natives = state.natives.len();
+            state.natives.retain(|n| n.to != conversation);
+            let mailed = natives != state.natives.len();
+            if reports.is_empty()
+                && waiting == state.slots.len()
+                && !granted
+                && cars == 0
+                && !mailed
+            {
                 return;
             }
             (reports, self.view(&state))
@@ -1511,6 +1575,187 @@ impl Broker {
             None => self.version.send_modify(|version| *version += 1),
         }
         Some(text)
+    }
+
+    /// `conversation`'s CLI runs the Claude session `peer` names, which takes other sessions'
+    /// messages on its pipe (`peers`). What went to its CLI before and was never read cannot
+    /// arrive now.
+    pub fn peer(&self, conversation: &str, peer: peers::Peer) {
+        let snapshot = {
+            let mut state = self.lock();
+            if state.peers.get(conversation) == Some(&peer) {
+                return;
+            }
+            let before = state.natives.len();
+            if let Some(old) = state
+                .peers
+                .insert(conversation.into(), peer.clone())
+                .map(|p| p.socket)
+                .filter(|old| *old != peer.socket)
+            {
+                state
+                    .natives
+                    .retain(|n| !(n.to == conversation && n.read.is_none() && n.socket == old));
+            }
+            (state.natives.len() != before).then(|| self.view(&state))
+        };
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+        }
+    }
+
+    /// The CLI of `conversation` that took messages on `socket` has gone: what went to it and was
+    /// never read leaves the window.
+    pub fn peer_ended(&self, conversation: &str, socket: Option<&str>) {
+        let snapshot = {
+            let mut state = self.lock();
+            if state
+                .peers
+                .get(conversation)
+                .is_some_and(|p| p.socket.as_deref() == socket)
+            {
+                state.peers.remove(conversation);
+            }
+            let before = state.natives.len();
+            state.natives.retain(|n| {
+                !(n.to == conversation && n.read.is_none() && n.socket.as_deref() == socket)
+            });
+            (state.natives.len() != before).then(|| self.view(&state))
+        };
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+        }
+    }
+
+    /// The chat whose CLI takes messages on `socket`.
+    pub fn chat_of_socket(&self, socket: &str) -> Option<String> {
+        chat_of_socket(&self.lock(), socket)
+    }
+
+    /// `from`'s Claude session sent the message `id` to the session `targets` name, with Claude
+    /// Code's own SendMessage. When that session is a chat's here, the window shows the message
+    /// travel to it, and the reader's row holds it until its CLI takes it.
+    pub fn native_sent(&self, from: &str, id: &str, targets: &[peers::Target]) {
+        let snapshot = {
+            let mut state = self.lock();
+            if state.taken.contains_key(id) || state.natives.iter().any(|n| n.id == id) {
+                return;
+            }
+            let Some((to, socket)) = targets
+                .iter()
+                .find_map(|target| peer_chat(&state, target))
+                .filter(|(to, _)| to != from)
+            else {
+                return;
+            };
+            state.next += 1;
+            let sent = Sent {
+                id: state.next,
+                at: epoch_ms(),
+            };
+            state.natives.push(Native {
+                id: id.into(),
+                from: from.into(),
+                to,
+                socket,
+                sent,
+                read: None,
+            });
+            self.view(&state)
+        };
+        self.publish(snapshot);
+    }
+
+    /// `reader`'s Claude session took `received` from another session. It shows in the reply
+    /// running there, as a chat's message does, and leaves the window once the sidebar has shown
+    /// it arrive; one whose sending this computer did not see travels then, from a sender here.
+    pub fn native_read(&self, reader: &str, received: &peers::Received) {
+        let now = Instant::now();
+        let (sender, sink, snapshot) = {
+            let mut state = self.lock();
+            let state = &mut *state;
+            state
+                .taken
+                .retain(|_, at| now.saturating_duration_since(*at) < TAKEN_KEPT);
+            state.taken.insert(received.id.clone(), now);
+            let sender = received
+                .from
+                .as_deref()
+                .and_then(|socket| chat_of_socket(state, socket))
+                .filter(|from| from != reader);
+            let mut changed = false;
+            match state.natives.iter_mut().find(|n| n.id == received.id) {
+                Some(native) => {
+                    if native.read.is_none() {
+                        native.read = Some(now);
+                        changed = true;
+                    }
+                }
+                None => {
+                    if let Some(from) = sender.clone() {
+                        state.next += 1;
+                        let sent = Sent {
+                            id: state.next,
+                            at: epoch_ms(),
+                        };
+                        let socket = state.peers.get(reader).and_then(|p| p.socket.clone());
+                        state.natives.push(Native {
+                            id: received.id.clone(),
+                            from,
+                            to: reader.into(),
+                            socket,
+                            sent,
+                            read: Some(now),
+                        });
+                        changed = true;
+                    }
+                }
+            }
+            let sink = state
+                .readers
+                .values()
+                .find(|r| r.conversation == reader)
+                .and_then(|r| r.sink.clone());
+            (sender, sink, changed.then(|| self.view(state)))
+        };
+        if let Some(sink) = sink {
+            let from = match (&sender, &received.name) {
+                (Some(chat), _) => self.named(chat),
+                (None, Some(name)) => format!("the Claude session \"{name}\""),
+                (None, None) => "another Claude session".into(),
+            };
+            sink(ToolActivity::received_message(
+                &format!("peer-message:{}", received.id),
+                &from,
+                &received.text,
+                false,
+            ));
+        }
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+            self.sweep_later();
+        }
+    }
+
+    /// Takes the messages read `READ_SHOWN` ago out of the window once that has passed.
+    fn sweep_later(&self) {
+        let Some(broker) = self.me.upgrade() else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(READ_SHOWN).await;
+            let snapshot = {
+                let mut state = broker.lock();
+                let before = state.natives.len();
+                state
+                    .natives
+                    .retain(|n| n.read.is_none_or(|at| at.elapsed() < READ_SHOWN));
+                (state.natives.len() != before).then(|| broker.view(&state))
+            };
+            if let Some(snapshot) = snapshot {
+                broker.publish(snapshot);
+            }
+        });
     }
 
     /// The chat `name` names: its title, its id or the start of its id, among the chats that
@@ -3703,6 +3948,14 @@ impl Broker {
                         hand_over: m.hand_over,
                     })
                 })
+                // Those chats' sessions sent each other with Claude Code's own SendMessage.
+                .chain(state.natives.iter().map(|n| MailView {
+                    id: n.sent.id,
+                    from: n.from.clone(),
+                    to: n.to.clone(),
+                    sent_at: n.sent.at,
+                    hand_over: false,
+                }))
                 .collect(),
             waits: {
                 // Each chat's earliest wait, with what the reservation refused it last.
@@ -4047,14 +4300,39 @@ impl Broker {
                     }
                 }
             }
-            for message in state
+            let unread = state
                 .messages
                 .iter()
                 .filter(|m| m.from.as_deref() == Some(conversation))
-            {
+                .map(|m| &m.to)
+                .chain(
+                    state
+                        .natives
+                        .iter()
+                        .filter(|n| n.from == conversation && n.read.is_none())
+                        .map(|n| &n.to),
+                );
+            for to in unread {
                 text.push_str(&format!(
                     "\nYour message to {} is not read yet.",
-                    self.named(&message.to)
+                    self.named(to)
+                ));
+            }
+            // Those chat_message reaches: a chat reads messages while it replies.
+            let mut replying: Vec<String> = state
+                .runs
+                .values()
+                .map(|r| r.conversation.as_str())
+                .filter(|c| *c != conversation && !is_job(c) && !c.starts_with(train::PREFIX))
+                .collect::<HashSet<&str>>()
+                .into_iter()
+                .map(|c| self.named(c))
+                .collect();
+            if !replying.is_empty() {
+                replying.sort();
+                text.push_str(&format!(
+                    "\nOther chats replying now, which chat_message reaches: {}.",
+                    replying.join(", ")
                 ));
             }
             text.push_str(&self.turns_text(&state, conversation));

@@ -27,6 +27,7 @@ import {
   staleAlerts,
 } from './notifications';
 import { listedPendingCount } from './comparisons';
+import { peerReplySchema, peerTurnSchema, type PeerReply, type PeerTurn } from './peer-replies';
 import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
@@ -982,6 +983,30 @@ export function watchBackgroundWork(listener: (event: BackgroundWorkEvent) => vo
         receive({ ...(snapshot as object), kind: 'snapshot' });
     } catch {
       /* Older hosts report background work only while its reply runs. */
+    }
+  })();
+  return () => {
+    stopped = true;
+    unlisten();
+  };
+}
+// Replies this computer's chat processes begin by themselves for messages other chats sent them
+// after their replies ended (src-tauri/src/peer_replies.rs), which the window adds to their chats
+// and follows. Viewers have no host process of their own and see them as the chats sync.
+export function watchPeerReplies(listener: (reply: PeerReply) => void) {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  let unlisten = () => {};
+  void (async () => {
+    try {
+      const stop = await listen<unknown>('studio-peer-reply', ({ payload }) => {
+        const parsed = peerReplySchema.safeParse(payload);
+        if (parsed.success && !stopped) listener(parsed.data);
+      });
+      if (stopped) stop();
+      else unlisten = stop;
+    } catch {
+      /* Without the event, a reload of the window takes up such replies (`liveRuns`). */
     }
   })();
   return () => {
@@ -3947,12 +3972,20 @@ export async function runAgent(
  * A reply this computer runs that this window may follow (src-tauri/src/reply_feed.rs): a window
  * that reloads takes up again each reply its document saved as running.
  */
-export type LiveRun = { runId: string; conversationId?: string; job: boolean; ended: boolean };
+export type LiveRun = {
+  runId: string;
+  conversationId?: string;
+  job: boolean;
+  ended: boolean;
+  // The message another chat sent, whose turn of the chat's parked CLI the reply took over.
+  peer?: PeerTurn;
+};
 const liveRunSchema = z.object({
   runId: z.string().min(1),
   conversationId: z.string().optional(),
   job: z.boolean(),
   ended: z.boolean(),
+  peer: peerTurnSchema.optional().catch(undefined),
 });
 /** The replies this computer runs, and those that ended while no window followed them. */
 export async function liveRuns(): Promise<LiveRun[]> {

@@ -1,0 +1,293 @@
+//! A message another Claude session writes to a chat whose reply ended reaches the chat's parked
+//! CLI, which answers it in a turn of its own (requested 2026-12-07, after a chat's answer to
+//! another chat's message went unseen: "neither saw on the receiving chat that they received a
+//! message, only that they sent one back"). Such a turn becomes a reply of the chat: the window
+//! adds the message to the chat as one another chat sent (`fromChat`) and follows the turn as it
+//! follows a reply a reload left running (reply_feed.rs). The reply runs on the parked process
+//! with the settings of the reply that parked it, and nothing is written to the CLI to begin it.
+//! A dynamic workflow's orchestrator keeps its turns unseen, since its workflow drives its replies;
+//! the chats of a workflow's agents never park, since their process ends with each reply.
+
+use crate::{
+    pool::Adopter,
+    providers::{ChatMessage, RunRequest},
+};
+use serde::Serialize;
+use std::sync::Arc;
+use tauri::{Emitter, Manager};
+use tokio_util::sync::CancellationToken;
+
+/// What a published claude.ai artifact's line in a reply's history begins with
+/// (`published_artifacts::PublishedArtifacts::after`).
+const PUBLISHED: &str = "[Artifact on claude.ai: ";
+
+/// The message that began such a turn, as the window adds it to the chat.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTurn {
+    /// The chat whose session sent it, when that session is one of this computer's chats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    /// The sending session's name, as Claude Code lists it; empty when it named none.
+    pub name: String,
+    pub text: String,
+    /// When the turn began, in milliseconds since the epoch.
+    pub at: u64,
+}
+
+/// What windows hear as a reply takes over such a turn.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Taken<'a> {
+    run_id: &'a str,
+    conversation_id: &'a str,
+    peer: &'a PeerTurn,
+}
+
+/// Whether the process of the reply `request` asked for has the turns it begins for other
+/// sessions' messages taken over once parked: a saved Claude chat with tools that orchestrates
+/// no dynamic workflow.
+fn adopts(request: &RunRequest) -> bool {
+    request.uses_claude_visualizer()
+        && request.conversation_id.is_some()
+        && request.mission.is_none()
+}
+
+/// The lines naming the claude.ai artifacts a reply published, which end its history's text.
+fn published_lines(text: &str) -> String {
+    let mut lines: Vec<&str> = text
+        .rsplit("\n\n")
+        .take_while(|line| line.starts_with(PUBLISHED))
+        .collect();
+    lines.reverse();
+    lines.join("\n\n")
+}
+
+/// The request a reply that takes over such a turn runs with: the one whose reply parked the
+/// process, without what only that reply's message needed. Of the history it keeps the lines that
+/// name the claude.ai artifacts earlier replies published, which tell a new card from theirs.
+fn template(request: &RunRequest) -> RunRequest {
+    let mut template = request.clone();
+    template.native_session = None;
+    template.compact = false;
+    template.take_over = None;
+    template.last_reply = None;
+    template.rewound = false;
+    template.account_switch = false;
+    template.forked = false;
+    template.forked_from = Vec::new();
+    template.messages = request
+        .messages
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .map(|message| published_lines(&message.text))
+        .filter(|lines| !lines.is_empty())
+        .map(|text| ChatMessage {
+            role: "assistant".into(),
+            text,
+            images: Vec::new(),
+            skills: Vec::new(),
+            mentions: Vec::new(),
+            visualizations: Vec::new(),
+            artifacts: Vec::new(),
+        })
+        .collect();
+    template
+}
+
+/// What takes over the turns the process of the reply `request` asked for begins by itself for
+/// other sessions' messages once parked, run under that reply's account; None for a chat that
+/// keeps them unseen.
+pub fn adopter(
+    app: &tauri::AppHandle,
+    request: &RunRequest,
+    connection_id: Option<String>,
+) -> Option<Adopter> {
+    if !adopts(request) {
+        return None;
+    }
+    let conversation = request.conversation_id.clone()?;
+    let template = Arc::new(template(request));
+    let profile = crate::profiles::current();
+    let app = app.clone();
+    Some(Arc::new(move |serial, line| {
+        begin(
+            &app,
+            &conversation,
+            &template,
+            &profile,
+            connection_id.clone(),
+            serial,
+            line,
+        )
+    }))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or_default()
+}
+
+/// Takes over the turn the line of the parked process numbered `serial` begins, when it brings
+/// another session's message and nothing else runs for the conversation. Its reply's run is the
+/// id of that line, which the CLI's transcript keeps too, so a rewind finds where it began.
+fn begin(
+    app: &tauri::AppHandle,
+    conversation: &str,
+    template: &RunRequest,
+    profile: &crate::profiles::Profile,
+    connection_id: Option<String>,
+    serial: u64,
+    line: &serde_json::Value,
+) -> bool {
+    let Some(message) = crate::reservations::peers::received(line) else {
+        return false;
+    };
+    // Saved chats name a reply's run in this form alone.
+    if !uuid::Uuid::parse_str(&message.uuid)
+        .is_ok_and(|id| id.hyphenated().to_string().eq_ignore_ascii_case(&message.uuid))
+    {
+        return false;
+    }
+    let run_id = message.uuid;
+    let runs = app.state::<crate::runner::Runs>();
+    let cancel = CancellationToken::new();
+    if !runs.adopt(&run_id, conversation, cancel.clone()) {
+        return false;
+    }
+    let Some(process) = app
+        .state::<crate::pool::Pool>()
+        .take_serving(conversation, serial)
+    else {
+        runs.forget(&run_id);
+        return false;
+    };
+    let sender = app
+        .try_state::<Arc<crate::reservations::Broker>>()
+        .zip(message.from.as_deref())
+        .and_then(|(broker, socket)| broker.chat_of_socket(socket));
+    let peer = PeerTurn {
+        chat_id: sender,
+        name: message.name.unwrap_or_default(),
+        text: message.text,
+        at: now_ms(),
+    };
+    let feed = runs
+        .2
+        .open_unfollowed(&run_id, conversation.to_string(), peer.clone());
+    let _ = app.emit(
+        "studio-peer-reply",
+        Taken {
+            run_id: &run_id,
+            conversation_id: conversation,
+            peer: &peer,
+        },
+    );
+    let mut request = template.clone();
+    request.run_id = run_id.clone();
+    let (app, profile) = (app.clone(), profile.clone());
+    let (conversation, text) = (conversation.to_string(), peer.text);
+    tauri::async_runtime::spawn(async move {
+        // The chat's session received the message, however the chat's copies keep it.
+        if let Ok(root) = app.path().app_local_data_dir() {
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                crate::providers::sessions::note_peer_message(&root, &conversation, &text)
+            })
+            .await;
+        }
+        let result = crate::profiles::scope(
+            profile,
+            crate::runner::run_adopted(
+                app.clone(),
+                request,
+                feed.clone(),
+                cancel,
+                connection_id,
+                process,
+            ),
+        )
+        .await;
+        let runs = app.state::<crate::runner::Runs>();
+        runs.forget(&run_id);
+        runs.2.finish(&feed, result);
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(value: serde_json::Value) -> RunRequest {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn only_a_saved_claude_chat_that_orchestrates_nothing_has_its_turns_taken_over() {
+        let chat = serde_json::json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"opus","instructions":""},"messages":[{"role":"user","text":"hi"}]});
+        assert!(adopts(&request(chat.clone())));
+        let mut unsaved = chat.clone();
+        unsaved.as_object_mut().unwrap().remove("conversationId");
+        assert!(!adopts(&request(unsaved)));
+        let mut codex = chat.clone();
+        codex["agent"]["provider"] = "codex".into();
+        assert!(!adopts(&request(codex)));
+        let mut orchestrator = chat.clone();
+        orchestrator["mission"] = serde_json::json!({"runId":uuid::Uuid::new_v4(),"role":"orchestrator"});
+        assert!(!adopts(&request(orchestrator)));
+    }
+
+    #[test]
+    fn the_template_keeps_the_reply_s_settings_and_only_the_artifacts_its_history_names() {
+        let mut asked = request(serde_json::json!({
+            "runId": uuid::Uuid::new_v4(),
+            "conversationId": uuid::Uuid::new_v4(),
+            "compact": true,
+            "rewound": true,
+            "lastReply": {"runId": "earlier"},
+            "agent": {"provider":"claude","model":"opus","reasoning":"high","instructions":"Be brief"},
+            "messages": [
+                {"role":"user","text":"Make a dashboard"},
+                {"role":"assistant","text":"Here it is.\n\n[Artifact on claude.ai: Sales — https://claude.ai/artifact/abc]"},
+                {"role":"assistant","text":"No pages here."},
+                {"role":"user","text":"Thanks"}
+            ]
+        }));
+        asked.forked_from = vec!["source".into()];
+        let template = template(&asked);
+        assert_eq!(template.agent.model, "opus");
+        assert_eq!(template.agent.reasoning, "high");
+        assert_eq!(template.agent.instructions, "Be brief");
+        assert_eq!(template.conversation_id, asked.conversation_id);
+        assert!(!template.compact && !template.rewound);
+        assert!(template.last_reply.is_none() && template.forked_from.is_empty());
+        let texts: Vec<_> = template.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["[Artifact on claude.ai: Sales — https://claude.ai/artifact/abc]"]
+        );
+        assert!(template.messages.iter().all(|m| m.role == "assistant"));
+    }
+
+    #[test]
+    fn a_turn_s_message_lists_its_sender_for_the_window() {
+        let peer = PeerTurn {
+            chat_id: None,
+            name: "agent-studio-3f".into(),
+            text: "Done".into(),
+            at: 5,
+        };
+        let taken = serde_json::to_value(Taken {
+            run_id: "run",
+            conversation_id: "chat",
+            peer: &peer,
+        })
+        .unwrap();
+        assert_eq!(
+            taken,
+            serde_json::json!({"runId":"run","conversationId":"chat","peer":{"name":"agent-studio-3f","text":"Done","at":5}})
+        );
+    }
+}

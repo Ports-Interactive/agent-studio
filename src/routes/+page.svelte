@@ -19,6 +19,7 @@
   import { createFinishedChatTracker, type FinishedChats } from '$lib/finished-chats';
   import { createChangeMarks } from '$lib/change-marks';
   import { createChatSnapshots } from '$lib/chat-snapshots';
+  import { peerReplyMessages, type PeerReply } from '$lib/peer-replies';
   import { detached, liveField } from '$lib/detached';
   import {
     watchDesktopNotifications,
@@ -168,6 +169,7 @@
     readUsage,
     watchAccountUpdates,
     watchBackgroundWork,
+    watchPeerReplies,
     watchPcReservations,
     watchUsageRefresh,
     accountUsageRevision,
@@ -3940,6 +3942,13 @@
     });
     const stopAccountUpdates = watchAccountUpdates(applyAccountUpdate);
     const stopBackgroundWork = watchBackgroundWork(applyBackgroundWork);
+    // Replies chats' CLIs begin by themselves for messages other chats sent them: those heard
+    // before the replies a reload left running are taken up wait for them.
+    let heardPeerReplies: PeerReply[] | undefined = [];
+    const stopPeerReplies = watchPeerReplies((reply) => {
+      if (heardPeerReplies) heardPeerReplies.push(reply);
+      else takePeerReply(reply);
+    });
     const stopPcReservations = watchPcReservations((snapshot) => {
       pcReservations = snapshot.reservations;
       pcTurns = snapshot.turns;
@@ -4428,7 +4437,12 @@
         // another device asked for go on publishing their requests once the relay answers.
         const jobs = live.filter((run) => run.job).map((run) => run.runId);
         for (const run of liveInChatOrder(live.filter((run) => !run.job)))
-          followLiveReply(run.runId);
+          if (run.peer && run.conversationId)
+            takePeerReply({ runId: run.runId, conversationId: run.conversationId, peer: run.peer });
+          else followLiveReply(run.runId);
+        for (const reply of heardPeerReplies?.splice(0) ?? [])
+          if (!live.some((run) => run.runId === reply.runId)) takePeerReply(reply);
+        heardPeerReplies = undefined;
         if (jobs.length) {
           resumeJobs(jobs);
           jobResumeTimer = setTimeout(() => {
@@ -4456,6 +4470,7 @@
       shutdown.stop();
       stopAccountUpdates();
       stopBackgroundWork();
+      stopPeerReplies();
       stopPcReservations();
       stopUsageRefresh();
       stopNotificationView();
@@ -4852,7 +4867,7 @@
     if (loaded && desktop() && !installation?.server) untrack(() => void shutdown.start());
   });
   function openRewind(messageId?: string) {
-    if (!active?.messages.some((m) => m.role === 'user')) {
+    if (!active?.messages.some((m) => m.role === 'user' && !m.fromChat)) {
       historyError = 'There are no messages to rewind.';
       return;
     }
@@ -8159,14 +8174,54 @@
     },
     now: string,
   ) {
-    // The chat goes on now, so the plan to go on after the limit that stopped it is used up, and
-    // a rewind back to that reply leaves it waiting for the user.
+    endLimitPlan(conversation, now);
+    conversation.messages.push(userMessage(input, now));
+  }
+  // The chat goes on now, so the plan to go on after the limit that stopped it is used up, and
+  // a rewind back to that reply leaves it waiting for the user.
+  function endLimitPlan(conversation: Conversation, now: string) {
     const limited = limitedReply(conversation);
     if (limited?.autoContinue && !limited.autoContinue.off) {
       limited.autoContinue = { ...limited.autoContinue, off: true, changedAt: now };
       marks.chat(conversation.id, limited.id);
     }
-    conversation.messages.push(userMessage(input, now));
+  }
+  /**
+   * Adds to its chat the message another chat's agent sent it after its reply ended, and follows
+   * the reply its parked CLI began by itself to answer it (src/lib/peer-replies.ts). Like a sent
+   * message, it brings a chat in History back to Active. A chat that already holds the reply, as
+   * after a reload of the window, follows it as any reply the reload left running, and a reply
+   * whose chat is gone stops.
+   */
+  function takePeerReply(taken: PeerReply) {
+    const conversation = workspace.conversations.find((c) => c.id === taken.conversationId);
+    if (!conversation || holdsRun(conversation, taken.runId)) {
+      if (runs[taken.conversationId] !== taken.runId) followLiveReply(taken.runId);
+      return;
+    }
+    const { message, reply } = peerReplyMessages(conversation, taken);
+    if (conversation.archived) {
+      conversation.archived = false;
+      if (activeId === conversation.id) revealConversation(conversation);
+    }
+    endRewind(conversation);
+    endLimitPlan(conversation, message.createdAt);
+    conversation.messages.push(message, reply);
+    conversation.updatedAt = message.createdAt;
+    void persistChat(conversation.id);
+    if (activeId === conversation.id) void scrollToEnd(true);
+    void startReply(conversation, {
+      now: reply.createdAt,
+      modelName: reply.modelName ?? '',
+      resume: conversation.messages.at(-1)!,
+    });
+  }
+  /** Whether a chat holds the reply `runId`, read without making its messages reactive. */
+  function holdsRun(conversation: Conversation, runId: string) {
+    const messages = liveField(conversation, 'messages') as Message[];
+    for (let index = (liveField(messages, 'length') as number) - 1; index >= 0; index--)
+      if (liveField(liveField(messages, index) as Message, 'runId') === runId) return true;
+    return false;
   }
   function userMessage(
     input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & {
@@ -10263,6 +10318,7 @@
                     canRetry={!readOnlyChat &&
                       i === active.messages.length - 1 &&
                       (m.status === 'error' || m.status === 'cancelled') &&
+                      !active.messages[i - 1]?.fromChat &&
                       !activeRunning}
                     retry={() => void send(true)}
                     retryDisabled={!canSend}
@@ -10275,7 +10331,9 @@
                     continuation={i === active.messages.length - 1
                       ? continuationOf(active, m)
                       : undefined}
-                    rewind={m.role === 'user' && !readOnlyChat ? () => openRewind(m.id) : undefined}
+                    rewind={m.role === 'user' && !m.fromChat && !readOnlyChat
+                      ? () => openRewind(m.id)
+                      : undefined}
                     undoEdits={!readOnlyChat && m.runId && m.fileChanges?.edits.length
                       ? () => openUndoFiles(m.runId)
                       : undefined}

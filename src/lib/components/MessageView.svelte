@@ -11,6 +11,7 @@
     MessageCircleQuestionMark,
     LayoutDashboard,
     AppWindow,
+    Mail,
     ExternalLink,
     FoldVertical,
     ShipWheel,
@@ -144,7 +145,7 @@
      * the chat sees it; never above the work (requested 2026-11-28).
      */
     onHold?: PcHold;
-    /** The chats such a card names: their titles, and opening one. */
+    /** Chats a card or a message from another chat names: their titles, and opening one. */
     holdChats?: {
       self: string;
       title: (conversationId: string) => string;
@@ -231,6 +232,15 @@
       : '';
   };
   const sent = $derived(clock(message.createdAt));
+  // The chat that sent a message from another chat, when it is here to open, and its name: the
+  // chat's title, else the name its session went by.
+  const senderChat = $derived.by(() => {
+    const id = message.fromChat?.chatId;
+    return id && holdChats?.opens(id) ? id : undefined;
+  });
+  const sender = $derived(
+    senderChat ? holdChats!.title(senderChat) : message.fromChat?.name || 'Another chat',
+  );
   // What was written a moment ago fades in: a message just sent, the reply it starts, a steer
   // the reply just took. What a chat already holds when it opens shows at once, and so does a
   // message from a computer whose clock is far from this one's.
@@ -564,7 +574,10 @@
 
 <article
   class="message"
-  class:user={message.role === 'user' && message.sentBy !== 'limit' && !message.idleCompact}
+  class:user={message.role === 'user' &&
+    message.sentBy !== 'limit' &&
+    !message.idleCompact &&
+    !message.fromChat}
   class:continued={message.role === 'user' && (message.sentBy === 'limit' || !!message.idleCompact)}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
@@ -595,6 +608,20 @@
     <p class="reply-switch">
       <FoldVertical size={13} aria-hidden="true" />Compacted before the prompt cache expired
     </p>
+  {:else if message.role === 'user' && message.fromChat}
+    <!-- A message another chat's agent sent this chat, which its agent answers below
+         (src/lib/peer-replies.ts). -->
+    <div class="message-avatar workflow-avatar"><Mail size={15} aria-hidden="true" /></div>
+    <div class="message-content">
+      <div class="message-heading">
+        {#if senderChat}<button
+            type="button"
+            class="text-button sender-chat"
+            onclick={() => senderChat && holdChats?.open(senderChat)}>{sender}</button
+          >{:else}<strong>{sender}</strong>{/if}{#if sent}<span>{sent}</span>{/if}
+      </div>
+      <div class="user-text">{text}</div>
+    </div>
   {:else if message.role === 'user' && message.sentBy === 'workflow'}
     <div class="message-avatar workflow-avatar"><Workflow size={15} aria-hidden="true" /></div>
     <div class="message-content">
@@ -888,6 +915,15 @@
     font-size: var(--text-2xs);
     font-weight: 500;
     white-space: nowrap;
+  }
+  /* The chat that sent a message from another chat, which opens it. */
+  .sender-chat {
+    font-size: var(--text-base);
+    font-weight: 600;
+    color: var(--text);
+  }
+  .sender-chat:hover {
+    text-decoration: underline;
   }
   .workflow-avatar {
     display: grid;

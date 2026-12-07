@@ -1585,6 +1585,9 @@ export async function mockDesktop(page: Page, mode = 'success') {
               conversationId: run.conversationId,
               job: !!run.job,
               ended: !!run.ended,
+              // A reply that took over a turn its chat's parked CLI began for another chat's
+              // message (src-tauri/src/peer_replies.rs).
+              ...(run.peer ? { peer: run.peer } : {}),
             }));
           if (command === 'follow_run') {
             const w = window as any;

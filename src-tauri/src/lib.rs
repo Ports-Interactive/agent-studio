@@ -26,6 +26,7 @@ mod notifications;
 mod page_guard;
 mod page_preview;
 mod parts;
+mod peer_replies;
 mod plugins;
 mod pool;
 mod profiles;

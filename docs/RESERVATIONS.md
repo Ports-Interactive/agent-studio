@@ -486,6 +486,25 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   draws each as a wire from its sender's row to its reader's and marks the reader's row with an
   envelope until it is read (requested 2026-12-06, `src/lib/sidebar-motion.ts`); the text stays
   with its reader.
+- **Claude Code's own messages.** A Claude chat can also write to another Claude session with
+  Claude Code's own SendMessage, which its ListAgents finds (requested 2026-12-07, after a chat
+  asked to write to another did so and the user "didn't saw the animation playing, neither saw on
+  the receiving chat that they received a message, only that they sent one back";
+  `src-tauri/src/reservations/peers.rs`). Each Claude session takes such messages on a pipe of
+  its own, which its `init` line names (`messaging_socket_path`), so what each chat's CLI
+  prints tells which session is the chat's, which chat a SendMessage call wrote to (its `to`: a
+  session's name, looked up in the CLI's `sessions` folder, of which Agent Studio reads the
+  sessions' JSON files alone, or `uds:` and a pipe) and when its reader took it: the CLI
+  replays a message it takes as a parent user line of its own (`origin.kind: "peer"`). Such a
+  message joins the snapshot's `messages` as one `chat_message` sent does, so it travels to
+  its reader's row and waits there in an envelope until read, and it stays 1.8 seconds after its
+  reader took it (`READ_SHOWN`), since an idle reader takes it at once; one whose sending this
+  computer did not see, as from a WSL chat, travels as it is read, from a sender here. A replying
+  reader shows it in its Work history as Message from another chat; a reader whose reply had
+  ended answers it in a turn of its parked CLI, which becomes a reply of that chat with the
+  message above it ([NATIVE-SESSIONS.md](NATIVE-SESSIONS.md), Messages from other chats).
+  `pc_status` names the other chats replying now, which `chat_message` reaches, and the
+  caller's messages of either kind not read yet.
 - **Handing over.** A chat may still need something the measurement waits for, such as an editor
   it works with. Rather than waiting for its whole reply, the chat holding the computer asks it
   with `chat_message` and `hand_over`: that chat's commands run again while it finishes, and the

@@ -3223,3 +3223,185 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
         .iter()
         .all(|s| s.conversation_id != "workflow:run-2:job-2"));
 }
+
+/// Two chats' Claude sessions, each taking other sessions' messages on a pipe of its own, as their
+/// CLIs' `init` lines name them (`peers`).
+fn peered(broker: &Broker) {
+    for (chat, session) in [("bench", "s-bench"), ("ui", "s-ui")] {
+        broker.peer(
+            chat,
+            peers::Peer {
+                session: session.into(),
+                socket: Some(format!(r"\\.\pipe\LOCAL\cc-msg-{chat}")),
+            },
+        );
+    }
+}
+
+fn pipe(chat: &str) -> peers::Target {
+    peers::Target::Socket(format!(r"\\.\pipe\LOCAL\cc-msg-{chat}"))
+}
+
+/// What the reply reading `chat`'s messages shows.
+fn shown(broker: &Broker, run_id: &str, chat: &str) -> Arc<Mutex<Vec<ToolActivity>>> {
+    let records = Arc::new(Mutex::new(vec![]));
+    let sink = records.clone();
+    broker.attach(
+        run_id,
+        chat,
+        Some(Arc::new(move |tool: ToolActivity| {
+            sink.lock().unwrap().push(tool)
+        })),
+    );
+    records
+}
+
+fn received(id: &str, from: Option<&str>, name: Option<&str>, text: &str) -> peers::Received {
+    peers::Received {
+        uuid: format!("uuid-{id}"),
+        id: id.into(),
+        from: from.map(|chat| format!(r"\\.\pipe\LOCAL\cc-msg-{chat}")),
+        name: name.map(Into::into),
+        text: text.into(),
+    }
+}
+
+/// A message a chat's Claude session sends another with Claude Code's own SendMessage travels in
+/// the sidebar as a chat_message does, and shows in the reply that reads it (requested
+/// 2026-12-07, after neither showed anything).
+#[tokio::test]
+async fn a_message_one_chats_session_sends_another_shows_until_its_reader_takes_it() {
+    let broker = broker_with(vec![], None);
+    peered(&broker);
+    broker.native_sent("bench", "m1", &[pipe("ui")]);
+    let mail = broker.snapshot().messages;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(
+        (mail[0].from.as_str(), mail[0].to.as_str(), mail[0].hand_over),
+        ("bench", "ui", false)
+    );
+    assert!(mail[0].sent_at > 0);
+    assert!(
+        broker
+            .status("bench", None)
+            .contains("Your message to the chat \"Fix inventory UI\" (id ui) is not read yet."),
+        "{}",
+        broker.status("bench", None)
+    );
+    // Its reader's CLI takes it during a reply, which shows it.
+    let records = shown(&broker, "run-ui", "ui");
+    broker.native_read(
+        "ui",
+        &received("m1", Some("bench"), Some("bench-09"), "About ten minutes."),
+    );
+    let records = records.lock().unwrap().clone();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].id, "peer-message:m1");
+    assert_eq!(records[0].name, "Message from another chat");
+    assert_eq!(
+        records[0].detail(),
+        Some("the chat \"Chunk benchmark\" (id bench)")
+    );
+    assert_eq!(
+        serde_json::to_value(&records[0]).unwrap()["facts"][0],
+        json!({"label": "Message", "value": "About ten minutes."})
+    );
+    assert!(!broker.status("bench", None).contains("is not read yet"));
+    // It stays in the window while the sidebar shows it arrive, then goes.
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    tokio::time::sleep(READ_SHOWN * 3).await;
+    assert!(broker.snapshot().messages.is_empty());
+    // Its sender's report of it coming late adds nothing.
+    broker.native_sent("bench", "m1", &[pipe("ui")]);
+    assert!(broker.snapshot().messages.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_read_before_its_sending_was_seen_still_travels_from_its_sender() {
+    let published = Arc::new(Mutex::new(vec![]));
+    let record = published.clone();
+    let broker = Broker::new(
+        Box::new(move |snapshot: &Snapshot| record.lock().unwrap().push(snapshot.messages.clone())),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    peered(&broker);
+    // An idle reader's CLI takes it at once, before its sender's CLI reports it.
+    broker.native_read("ui", &received("m2", Some("bench"), None, "Done."));
+    let mail = broker.snapshot().messages;
+    assert_eq!(mail.len(), 1);
+    assert_eq!((mail[0].from.as_str(), mail[0].to.as_str()), ("bench", "ui"));
+    broker.native_sent("bench", "m2", &[pipe("ui")]);
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    tokio::time::sleep(READ_SHOWN * 3).await;
+    assert!(broker.snapshot().messages.is_empty());
+    assert_eq!(published.lock().unwrap().last(), Some(&vec![]));
+    // One from a session that is no chat here shows nothing travel, and reads by its name.
+    let records = shown(&broker, "run-ui", "ui");
+    broker.native_read("ui", &received("m3", Some("terminal"), Some("notes-3f"), "Hi."));
+    assert!(broker.snapshot().messages.is_empty());
+    assert_eq!(
+        records.lock().unwrap()[0].detail(),
+        Some("the Claude session \"notes-3f\"")
+    );
+    // And one to a session that is no chat here, or to the sender itself, shows nothing.
+    broker.native_sent("bench", "m4", &[pipe("terminal")]);
+    broker.native_sent("bench", "m5", &[pipe("bench")]);
+    assert!(broker.snapshot().messages.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_to_a_cli_that_went_no_longer_waits_for_it() {
+    let broker = broker_with(vec![], None);
+    peered(&broker);
+    // By the session's id, as a call that names it reaches it.
+    broker.native_sent("bench", "m1", &[peers::Target::Session("s-ui".into())]);
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    broker.peer_ended("ui", Some(r"\\.\pipe\LOCAL\cc-msg-ui"));
+    assert!(broker.snapshot().messages.is_empty());
+    // A new CLI of the chat takes messages on another pipe: what went to its last never arrives.
+    peered(&broker);
+    broker.native_sent("bench", "m2", &[pipe("ui")]);
+    broker.peer(
+        "ui",
+        peers::Peer {
+            session: "s-ui".into(),
+            socket: Some(r"\\.\pipe\LOCAL\cc-msg-ui-2".into()),
+        },
+    );
+    assert!(broker.snapshot().messages.is_empty());
+    // The CLI before it ending later leaves the new one's pipe known.
+    broker.peer_ended("ui", Some(r"\\.\pipe\LOCAL\cc-msg-ui"));
+    assert_eq!(
+        broker.chat_of_socket(r"\\.\pipe\LOCAL\cc-msg-ui-2").as_deref(),
+        Some("ui")
+    );
+    // Closing the chat drops what waits for it.
+    broker.native_sent(
+        "bench",
+        "m3",
+        &[peers::Target::Socket(r"\\.\pipe\LOCAL\cc-msg-ui-2".into())],
+    );
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    broker.chat_closed("ui");
+    assert!(broker.snapshot().messages.is_empty());
+    assert_eq!(broker.chat_of_socket(r"\\.\pipe\LOCAL\cc-msg-ui-2"), None);
+}
+
+/// pc_status names the chats chat_message reaches, since one that does not reply reads none.
+#[tokio::test]
+async fn the_status_names_the_chats_replying_now() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-bench", "bench");
+    assert!(!broker
+        .status("bench", None)
+        .contains("Other chats replying now"));
+    broker.run_started("run-ui", "ui");
+    broker.run_started("run-art", "art");
+    let status = broker.status("bench", None);
+    assert!(
+        status.contains("\nOther chats replying now, which chat_message reaches: another chat (id art), the chat \"Fix inventory UI\" (id ui)."),
+        "{status}"
+    );
+}

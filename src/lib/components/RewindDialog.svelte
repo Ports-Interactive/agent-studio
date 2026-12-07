@@ -14,13 +14,16 @@
     apply: (id: string) => Promise<void>;
   } = $props();
   let selected = $state(
-    untrack(() => conversation.messages.findLast((m) => m.role === 'user')?.id ?? ''),
+    untrack(
+      () => conversation.messages.findLast((m) => m.role === 'user' && !m.fromChat)?.id ?? '',
+    ),
   );
   let busy = $state(false);
   let error = $state('');
   const choices = $derived(
+    // A message another chat sent is no message of the user's to return to the composer.
     conversation.messages
-      .filter((m) => m.role === 'user')
+      .filter((m) => m.role === 'user' && !m.fromChat)
       .map((m, i) => ({
         id: m.id,
         name: `${i + 1}. ${messageText(m).slice(0, 100) || 'Image message'}`,

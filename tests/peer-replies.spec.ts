@@ -1,0 +1,167 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mockDesktop } from './desktop-helper';
+
+// A message another chat's agent sent a chat whose reply had ended reached the chat's parked CLI,
+// which answered it in a turn nobody saw (2026-12-07: "neither saw on the receiving chat that
+// they received a message, only that they sent one back"). That turn is now a reply of the chat,
+// below the message (src-tauri/src/peer_replies.rs, src/lib/peer-replies.ts).
+
+const saved = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace') ?? 'null'));
+
+const peerText = (from: string, text: string) =>
+  `\n\nMessage from another chat (earlier context):\n${JSON.stringify({ from, text })}`;
+
+/** Sends a first message and waits for its reply to complete. */
+async function answeredChat(page: Page, text: string) {
+  await page.getByLabel('Message', { exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect
+    .poll(async () => (await saved(page))?.conversations[0]?.messages.at(-1)?.status)
+    .toBe('complete');
+  return (await saved(page)).conversations[0];
+}
+
+/** What the computer reports as a chat's parked CLI begins a turn for another chat's message. */
+async function peerReply(page: Page, conversationId: string, name: string, text: string) {
+  const runId = crypto.randomUUID();
+  await page.evaluate(
+    ({ runId, conversationId, name, text }) => {
+      localStorage.setItem('test-live-runs', JSON.stringify([{ runId, conversationId }]));
+      (window as any).emitTauriEvent('studio-peer-reply', {
+        runId,
+        conversationId,
+        peer: { name, text, at: Date.now() },
+      });
+    },
+    { runId, conversationId, name, text },
+  );
+  return runId;
+}
+
+const finish = (page: Page, runId: string, text: string) =>
+  page.evaluate(
+    ({ runId, text }) => {
+      (window as any).emitFollowed(runId, { kind: 'text', text });
+      (window as any).endFollowed(runId, 'complete');
+    },
+    { runId, text },
+  );
+
+test('a message another chat sent shows in the chat with the reply that answers it', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Build the inventory screen');
+
+  const runId = await peerReply(page, chat.id, 'Fix the build', 'Your build passed on main.');
+  const message = page.locator('.message').filter({ hasText: 'Your build passed on main.' });
+  await expect(message.locator('.message-heading')).toContainText('Fix the build');
+  // Another chat's, never the user's: no bubble at the user's edge, and nothing to rewind to.
+  await expect(message).not.toHaveClass(/\buser\b/);
+  await expect(message.getByRole('button', { name: 'Rewind here' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).followed)).toEqual([runId]);
+
+  await finish(page, runId, 'Thanks, I will run the tests.');
+  await expect(page.locator('.message:not(.user)').last()).toContainText(
+    'Thanks, I will run the tests.',
+  );
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.slice(2))
+    .toMatchObject([
+      { role: 'user', fromChat: { name: 'Fix the build' }, status: 'complete' },
+      { role: 'assistant', runId, status: 'complete' },
+    ]);
+
+  // The next message's history names it as another chat's.
+  await page.getByLabel('Message', { exact: true }).fill('Good, go on');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request') ?? '{}').messages),
+    )
+    .toEqual([
+      { role: 'user', text: 'Build the inventory screen' },
+      { role: 'assistant', text: expect.any(String) },
+      { role: 'user', text: peerText('Fix the build', 'Your build passed on main.') },
+      { role: 'assistant', text: 'Thanks, I will run the tests.' },
+      { role: 'user', text: 'Good, go on' },
+    ]);
+});
+
+test('a chat in History that another chat writes to comes back to Active', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Review the save system');
+  await page.getByRole('button', { name: 'Move to history', exact: true }).click();
+  await expect.poll(async () => (await saved(page)).conversations[0].archived).toBe(true);
+
+  const runId = await peerReply(page, chat.id, 'Benchmark', 'The benchmark is done.');
+  await expect.poll(async () => (await saved(page)).conversations[0].archived).toBeFalsy();
+  await expect(page.getByRole('tab', { name: /^Active/ })).toContainText('1');
+  await finish(page, runId, 'I will read the results.');
+  await page.getByRole('tab', { name: /^Active/ }).click();
+  await page
+    .locator('.conversation-item')
+    .filter({ hasNotText: 'New conversation' })
+    .first()
+    .click();
+  await expect(
+    page.locator('.message').filter({ hasText: 'The benchmark is done.' }),
+  ).toBeVisible();
+  await expect(page.locator('.message:not(.user)').last()).toContainText(
+    'I will read the results.',
+  );
+});
+
+test('a reload of the window takes up such a reply once', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Draft the release notes');
+  const runId = crypto.randomUUID();
+
+  // The turn began while the window reloaded: the app lists it with its message.
+  await page.evaluate(
+    ({ runId, conversationId }) => {
+      const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+      const session = workspace.appSessions.at(-1);
+      localStorage.setItem(
+        'test-app-session',
+        JSON.stringify({
+          id: session.id,
+          startedAt: Date.parse(session.startedAt),
+          reloaded: true,
+        }),
+      );
+      localStorage.setItem(
+        'test-live-runs',
+        JSON.stringify([
+          {
+            runId,
+            conversationId,
+            peer: { name: 'Changelog', text: 'Add the beta channel.', at: Date.now() },
+            events: [{ kind: 'text', text: 'Added it to the notes.' }],
+            end: 'complete',
+          },
+        ]),
+      );
+    },
+    { runId, conversationId: chat.id },
+  );
+  await page.reload();
+  await page.locator('.conversation-item').first().click();
+  await expect(page.locator('.message').filter({ hasText: 'Add the beta channel.' })).toHaveCount(
+    1,
+  );
+  await expect(page.locator('.message:not(.user)').last()).toContainText('Added it to the notes.');
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.slice(2))
+    .toMatchObject([
+      { role: 'user', fromChat: { name: 'Changelog' } },
+      { role: 'assistant', runId, status: 'complete' },
+    ]);
+  expect(await page.evaluate(() => (window as any).followed)).toEqual([runId]);
+});

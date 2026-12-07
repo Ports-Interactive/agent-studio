@@ -193,6 +193,30 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Built after the tests.","origin":{"kind":"task-notification"}}')
             continue
         }
+        if ($mode -like 'Parked peer*') {
+            # The reply ends; then, its process parked, another session's message reaches the CLI,
+            # which begins a turn of its own for it, as Claude Code 2.1.337 does.
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"first","model":"fixture-model","content":[{"type":"text","text":"Building."}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Building.","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
+            $parked = Join-Path (Split-Path $PSCommandPath) 'parked'
+            while (-not (Test-Path -LiteralPath $parked)) { Start-Sleep -Milliseconds 20 }
+            $peer = (Get-Content -LiteralPath $parked -Raw).Trim()
+            [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"started"}')
+            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            [Console]::WriteLine('{"type":"system","subtype":"status","status":null}')
+            [Console]::WriteLine('{"type":"user","uuid":"' + $peer + '","parent_tool_use_id":null,"isReplay":true,"isSynthetic":true,"origin":{"kind":"peer","from":"uds:x","name":"Builder","body":"The build is done."},"message":{"role":"user","content":"Another Claude session sent a message: The build is done."}}')
+            if ($mode -eq 'Parked peer silent') {
+                # Its answer is a message of its own back, with no words for the chat.
+                [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"back","model":"fixture-model","content":[{"type":"tool_use","id":"send","name":"SendMessage","input":{"to":"uds:x","message":"Thanks"}}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+                [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"send","content":"Sent"}]}}')
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.002d) + '}')
+            } else {
+                [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"answer","model":"fixture-model","content":[{"type":"text","text":"Thanks, I will run the tests."}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Thanks, I will run the tests.","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.002d) + '}')
+            }
+            [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"completed"}')
+            continue
+        }
         if ($mode -eq 'Agents') {
             # A background agent works on after the turn ends.
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"launch","content":[{"type":"tool_use","id":"agent-call","name":"Agent","input":{"description":"Researcher","prompt":"Research","run_in_background":true}}]}}')
@@ -658,6 +682,124 @@ async fn a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would()
     assert_eq!(process.child.id(), pid);
     assert!(process.healthy && process.alive());
     process.kill().await;
+}
+
+#[tokio::test]
+async fn a_turn_a_parked_process_begins_for_another_session_s_message_becomes_a_reply() {
+    for silent in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let mode = if silent {
+            "Parked peer silent"
+        } else {
+            "Parked peer"
+        };
+        let first = request(
+            root.path(),
+            &conversation,
+            serde_json::json!([{ "role": "user", "text": mode }]),
+        );
+        let session = first.native_session.as_ref().unwrap().id().to_string();
+        let mut process = fixture(root.path(), &session, false, false);
+        process.fingerprint = crate::pool::fingerprint(&first, &process.exe).unwrap();
+        let (result, _) = turn(&mut process, &first, CancellationToken::new(), false, false).await;
+        assert_eq!(result.unwrap(), ("complete".into(), "Building.".into()));
+        let sent = || {
+            settings_input(root.path())
+                .into_iter()
+                .filter(|line| line["type"] == "user")
+                .count()
+        };
+        let before = sent();
+        // Parked, the process offers the turn the CLI begins by itself for the message.
+        let (offers, mut offered) = tokio::sync::mpsc::unbounded_channel();
+        process.adopt_turns(Some(Arc::new(move |serial, message| {
+            let id = message["uuid"].as_str().unwrap_or_default().to_owned();
+            offers.send((serial, id)).unwrap();
+            true
+        })));
+        process.turns += 1;
+        process.park();
+        let peer = uuid::Uuid::new_v4().to_string();
+        std::fs::write(root.path().join("parked.tmp"), &peer).unwrap();
+        std::fs::rename(root.path().join("parked.tmp"), root.path().join("parked")).unwrap();
+        let (serial, id) = tokio::time::timeout(Duration::from_secs(20), offered.recv())
+            .await
+            .expect("the turn was never offered")
+            .unwrap();
+        assert_eq!((serial, id.as_str()), (process.serial, peer.as_str()));
+        // The reply that takes it over runs with the parked reply's settings, under the message's
+        // id, and writes nothing to begin it.
+        let mut adopted = first.clone();
+        adopted.native_session = None;
+        adopted.run_id = peer.clone();
+        process.adopted().await;
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+        let mut questions = Questions::default()
+            .open(&adopted.run_id, None, channel.clone())
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            take_turn(
+                &mut process,
+                &adopted,
+                Some(&channel),
+                CancellationToken::new(),
+                Some(&mut questions),
+                Turn::Adopted,
+            ),
+        )
+        .await
+        .expect("the turn must finish");
+        drop((questions, channel));
+        let mut all = vec![];
+        while let Ok(event) = received.try_recv() {
+            all.push(event);
+        }
+        let answer = if silent {
+            ""
+        } else {
+            "Thanks, I will run the tests."
+        };
+        assert_eq!(result.unwrap(), ("complete".into(), answer.into()), "{mode}");
+        assert!(process.healthy && process.alive(), "{mode}");
+        let recorded = serde_json::to_string(&all).unwrap();
+        assert!(!recorded.contains("Another Claude session"), "{recorded}");
+        if silent {
+            assert!(
+                recorded.contains(r#""operation":"sendMessage""#),
+                "{recorded}"
+            );
+        }
+        assert_eq!(sent(), before, "{mode}: nothing written to begin the turn");
+        // The chat's next reply goes on in the same process and session, the message received.
+        process.turns += 1;
+        process.park();
+        drop((first, adopted));
+        let message = format!(
+            "{}{}",
+            crate::providers::sessions::PEER_MESSAGE,
+            serde_json::json!({"from":"Builder","text":"The build is done."})
+        );
+        let next = request(
+            root.path(),
+            &conversation,
+            serde_json::json!([
+                { "role": "user", "text": mode },
+                { "role": "assistant", "text": "Building." },
+                { "role": "user", "text": message },
+                { "role": "assistant", "text": answer },
+                { "role": "user", "text": "After" }
+            ]),
+        );
+        let fingerprint = crate::pool::fingerprint(&next, &process.exe).unwrap();
+        assert!(process.serves(&fingerprint, next.native_session.as_ref().unwrap()));
+        process.claim().await;
+        let (result, _) = turn(&mut process, &next, CancellationToken::new(), true, false).await;
+        assert_eq!(result.unwrap(), ("complete".into(), "Turn 2".into()));
+        process.kill().await;
+    }
 }
 
 /// The guidance a compaction's hooks gave, their pieces in order, from what the fixture read.

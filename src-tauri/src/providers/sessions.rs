@@ -13,6 +13,10 @@ use std::{
 pub(crate) const STALE_HISTORY: &str =
     "This conversation changed in another window or on another device. Wait for it to sync, then send again.";
 
+/// What a message another chat's session sent this chat's begins with in a run request's history
+/// (`peerHistory` in `src/lib/peer-replies.ts`). The chat's own session received it in a turn of
+/// its own, which became a reply of the chat (`peer_replies`).
+pub(crate) const PEER_MESSAGE: &str = "\n\nMessage from another chat (earlier context):\n";
 /// What a file Undo adds to a reply's saved text (`historyFor` in `src/lib/domain.ts`).
 pub(crate) const FILES_UNDONE_MARK: &str = "\n\n[The user undid this response’s recorded file edits after the response. Check the current files before continuing.]";
 /// The notes a session that kept its context reads once, in the words the Claude app uses.
@@ -112,6 +116,12 @@ struct Record {
     /// undone too, and no saved text tells of those.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     files_undone: bool,
+    /// The messages other chats' sessions sent this session since its last reply started, which
+    /// its parked CLI received by itself (`peer_replies`): each as the fingerprint of a user
+    /// message of that text, as a copy of the chat whose sender an earlier release left out holds
+    /// it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    peer_messages: Vec<String>,
 }
 impl Record {
     /// Whether the session may still hold the earlier rule for pages.
@@ -390,6 +400,37 @@ pub fn note_files_undone(root: &Path, conversation: &str) -> Result<(), String> 
     write_record(&path, &record)
 }
 
+/// Records a message another chat's session sent the conversation's native session, which its
+/// parked CLI received by itself and answered in a reply of its own (`peer_replies`): the next
+/// reply counts it as received however the chat's history holds it, since an app or relay of an
+/// earlier release leaves out who sent it and keeps it as an ordinary message. A conversation
+/// without a session has nothing to record.
+pub fn note_peer_message(root: &Path, conversation: &str, text: &str) -> Result<(), String> {
+    let conversation =
+        uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
+    let path = root
+        .join("native-sessions")
+        .join(format!("{conversation}.json"));
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(());
+    };
+    let mut record: Record =
+        serde_json::from_slice(&bytes).map_err(|_| "The native session binding is unreadable")?;
+    let plain = fingerprint(&crate::providers::ChatMessage {
+        role: "user".into(),
+        text: text.into(),
+        images: Vec::new(),
+        skills: Vec::new(),
+        mentions: Vec::new(),
+        visualizations: Vec::new(),
+        artifacts: Vec::new(),
+    })?;
+    if !record.peer_messages.contains(&plain) {
+        record.peer_messages.push(plain);
+    }
+    write_record(&path, &record)
+}
+
 /// Read an existing binding without creating a session, taking its run lock, or changing history.
 pub fn bound_id(
     root: &Path,
@@ -538,20 +579,22 @@ impl Session {
                         && previous.history.get(index) != Some(&history[index])
                 });
             // Ordinary follow-ups add the previous final answer (or answered
-            // question context after interruption), followed by one human input.
+            // question context after interruption), followed by one human input. A message
+            // another chat sent came to the session itself, before the reply it began.
             let unseen = continues
                 && history.len() > previous.history.len()
-                && request.messages[previous.history.len()..request.messages.len() - 1]
-                    .iter()
-                    .any(|m| {
-                        m.role != "assistant"
-                            && !m
-                                .text
-                                .starts_with("\n\nUser question responses (earlier context):\n")
-                            && !m.text.starts_with(
-                                "\n\nUser steering accepted during this reply (earlier context):\n",
-                            )
-                    });
+                && (previous.history.len()..request.messages.len() - 1).any(|index| {
+                    let m = &request.messages[index];
+                    m.role != "assistant"
+                        && !m
+                            .text
+                            .starts_with("\n\nUser question responses (earlier context):\n")
+                        && !m.text.starts_with(
+                            "\n\nUser steering accepted during this reply (earlier context):\n",
+                        )
+                        && !m.text.starts_with(PEER_MESSAGE)
+                        && !previous.peer_messages.contains(&history[index])
+                });
             if request.history_revision == previous.history_revision {
                 if !continues {
                     return Err("This conversation's history differs from its native session. Start a new conversation to keep the histories separate.".into());
@@ -630,6 +673,7 @@ impl Session {
                 turns: Vec::new(),
                 rewound_at: None,
                 files_undone: false,
+                peer_messages: Vec::new(),
             })
         });
         let shared_context_changed = previous
@@ -700,6 +744,7 @@ impl Session {
                 turns,
                 rewound_at: None,
                 files_undone: false,
+                peer_messages: Vec::new(),
             },
         }))
     }
@@ -1129,9 +1174,11 @@ async fn source_profile(
     Ok(None)
 }
 
-/// Whether a transcript entry starts another reply of the chat: a message the user sent, or a
-/// slash command, which Claude Code records without an origin, a compaction it asked for ahead of
-/// its command. The reply's own steering is a message too, of that reply.
+/// Whether a transcript entry starts another reply of the chat: a message the user sent, a
+/// message another session sent the idle CLI (`peer_replies`; one a reply reads while it runs is
+/// an attachment of that reply), or a slash command, which Claude Code records without an origin,
+/// a compaction it asked for ahead of its command. The reply's own steering is a message too, of
+/// that reply.
 fn starts_reply(entry: &serde_json::Value, steering: &[String]) -> bool {
     match entry["type"].as_str() {
         Some("user") => {
@@ -1143,7 +1190,7 @@ fn starts_reply(entry: &serde_json::Value, steering: &[String]) -> bool {
             }
             let content = &entry["message"]["content"];
             let text = content.as_str().or_else(|| content[0]["text"].as_str());
-            entry["origin"]["kind"] == "human"
+            matches!(entry["origin"]["kind"].as_str(), Some("human" | "peer"))
                 || text.is_some_and(|text| text.starts_with("<command-"))
         }
         Some("system") => {
@@ -2085,6 +2132,93 @@ mod tests {
         assert_eq!(whole.lines().count(), 7);
         // A reply this transcript does not hold is not cut for at all.
         assert!(kept_text(&entries, &after(&uuid::Uuid::new_v4().to_string(), &[])).is_none());
+    }
+    #[test]
+    fn a_message_another_session_sent_the_idle_cli_begins_a_reply_of_its_own() {
+        let ids: Vec<String> = (0..3).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let (kept, received, next) = (&ids[0], &ids[1], &ids[2]);
+        let peer = json!({"type":"user","uuid":received,"isMeta":true,"origin":{"kind":"peer","from":"uds:x","name":"Builder"},"message":{"role":"user","content":"Another Claude session sent a message:\nPEER-MESSAGE"}});
+        let entries = [
+            human(kept, "Start"),
+            answer("KEPT-ANSWER"),
+            peer,
+            answer("PEER-ANSWER"),
+            human(next, "Then this"),
+            answer("NEXT-ANSWER"),
+        ];
+        // A rewind to the reply before it holds neither the message nor its reply.
+        let copy = kept_text(&entries, &after(kept, &[])).unwrap();
+        assert!(copy.contains("KEPT-ANSWER"));
+        assert!(!copy.contains("PEER-MESSAGE") && !copy.contains("PEER-ANSWER"));
+        // Its reply is named by the message's id, and ends before the user's next message.
+        let copy = kept_text(&entries, &after(received, &[])).unwrap();
+        assert!(copy.contains("PEER-MESSAGE") && copy.contains("PEER-ANSWER"));
+        assert!(!copy.contains("NEXT-ANSWER"));
+    }
+    #[test]
+    fn a_message_another_chat_sent_reached_the_session_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let id = session.id().to_string();
+        session.bind(&id, true).unwrap();
+        drop(session);
+        r.messages.extend([
+            message("assistant", "First answer"),
+            message(
+                "user",
+                &format!("{PEER_MESSAGE}{}", json!({"from":"Builder","text":"Done"})),
+            ),
+            message("assistant", "Thanks, noted."),
+            message("user", "Next"),
+        ]);
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.history_rewritten && !session.retry);
+        assert_eq!(session.id(), id);
+    }
+    #[test]
+    fn a_message_another_chat_sent_still_counts_as_received_once_its_sender_is_left_out() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let conversation = r.conversation_id.clone().unwrap();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let id = session.id().to_string();
+        session.bind(&id, true).unwrap();
+        drop(session);
+        // An app or relay of an earlier release keeps it as an ordinary message.
+        r.messages.extend([
+            message("assistant", "First answer"),
+            message("user", "Your build is done."),
+            message("assistant", "Thanks, noted."),
+            message("user", "Next"),
+        ]);
+        let unrecorded = Session::prepare(root.path(), &r);
+        assert!(unrecorded.is_err_and(|e| e.contains("has not received")));
+        note_peer_message(root.path(), &conversation, "Your build is done.").unwrap();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.history_rewritten && !session.retry);
+        assert_eq!(session.id(), id);
+        // What the session received is in the history it binds from then on.
+        session.bind(&id, true).unwrap();
+        drop(session);
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                root.path()
+                    .join("native-sessions")
+                    .join(format!("{conversation}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(record.get("peer_messages").is_none());
+        // A chat without a session has nothing to record.
+        let other = uuid::Uuid::new_v4().to_string();
+        note_peer_message(root.path(), &other, "Hello").unwrap();
+        assert!(!root
+            .path()
+            .join("native-sessions")
+            .join(format!("{other}.json"))
+            .exists());
     }
     #[test]
     fn a_reply_keeps_its_steering_and_retries_go_with_the_attempt_they_retry() {

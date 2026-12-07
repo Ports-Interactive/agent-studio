@@ -32,6 +32,7 @@ COPY src/lib/pins.ts ./src/lib/
 COPY src/lib/sidebar-order.ts ./src/lib/
 COPY src/lib/comparisons.ts ./src/lib/
 COPY src/lib/chat-worktrees.ts ./src/lib/
+COPY src/lib/peer-replies.ts ./src/lib/
 COPY src/lib/queue.ts ./src/lib/
 COPY src/lib/sent-files.ts ./src/lib/
 COPY src/lib/tool-output.ts ./src/lib/

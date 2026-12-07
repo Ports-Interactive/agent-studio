@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     task::{Context, Poll},
@@ -34,6 +34,16 @@ pub enum Line {
 }
 
 pub type OutputObserver = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// What a turn a parked Claude process begins by itself for another session's message becomes: a
+/// reply of its chat (`peer_replies`). The process's output reader calls it with the process's
+/// `serial` and the line that brings the message; true when a reply took the turn over, whose
+/// lines the reader then forwards, those of the turn's start first.
+pub type Adopter = Arc<dyn Fn(u64, &serde_json::Value) -> bool + Send + Sync>;
+
+/// Numbers each process this app starts, so that a reply taking over a turn of a parked process's
+/// own takes that process and no other (`Pool::take_serving`).
+static SERIALS: AtomicU64 = AtomicU64::new(1);
 
 /// The CLI's input pipe. Tokio's `ChildStdin::shutdown` leaves the pipe open, and a one-shot
 /// run (background titles, Antigravity replies) ends only when the CLI reads the end of its
@@ -144,6 +154,10 @@ pub struct Process {
     idle: Arc<AtomicBool>,
     /// The input while parked (`Lent`).
     lent: Arc<Lent>,
+    /// This process among those the app started (`SERIALS`).
+    pub serial: u64,
+    /// What a turn of its own for another session's message becomes while it is parked.
+    adopter: Arc<Mutex<Option<Adopter>>>,
     /// Launch identity: provider, account/profile, computer, folder, executable,
     /// reasoning, and (except for Claude's in-band selection) model.
     pub fingerprint: String,
@@ -212,12 +226,19 @@ impl Process {
         let (tx, lines) = mpsc::channel(256);
         let idle = Arc::new(AtomicBool::new(false));
         let lent = Arc::new(Lent::default());
+        let serial = SERIALS.fetch_add(1, Ordering::Relaxed);
+        let adopter: Arc<Mutex<Option<Adopter>>> = Arc::default();
         // Readers live as long as the process. While parked, output is dropped so an idle
         // CLI can never fill its pipe or accumulate unbounded memory, and what a turn of its own
-        // asks is answered here, since no reply is there to answer it (`Lent`).
-        let (out_tx, out_idle, out_lent) = (tx.clone(), idle.clone(), lent.clone());
+        // asks is answered here, since no reply is there to answer it (`Lent`), unless a reply
+        // takes over a turn it began for another session's message (`Adopter`).
+        let (out_tx, out_idle, out_lent, out_adopter) =
+            (tx.clone(), idle.clone(), lent.clone(), adopter.clone());
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
+            // The start of a turn the parked CLI began by itself, until its message shows what
+            // began it.
+            let mut started = None;
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(observer) = &observer {
                     observer(&line);
@@ -227,8 +248,29 @@ impl Process {
                         Some(answer) if out_lent.write(&answer).await => continue,
                         // A reply claimed the process meanwhile: it answers.
                         Some(_) if !out_idle.load(Ordering::Relaxed) => {}
-                        _ => continue,
+                        Some(_) => continue,
+                        None => {
+                            let adopter = out_adopter
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone();
+                            let Some(adopter) = adopter else { continue };
+                            let Some(start) = turn_start(&mut started, &line, |message| {
+                                adopter(serial, message)
+                            }) else {
+                                continue;
+                            };
+                            // A reply took the turn over: it reads the turn from its start.
+                            out_idle.store(false, Ordering::Relaxed);
+                            for earlier in start {
+                                if out_tx.send(Line::Out(earlier)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
                     }
+                } else {
+                    started = None;
                 }
                 if out_tx.send(Line::Out(line)).await.is_err() {
                     break;
@@ -255,6 +297,8 @@ impl Process {
             lines,
             idle,
             lent,
+            serial,
+            adopter,
             fingerprint,
             claude_settings: None,
             session_id,
@@ -315,6 +359,19 @@ impl Process {
             self.stdin.0 = self.lent.reclaim().await;
         }
     }
+    /// Lets a reply take over the turns this process begins by itself for other sessions'
+    /// messages while it is parked (`Adopter`); None leaves them unseen, as before.
+    pub fn adopt_turns(&self, adopter: Option<Adopter>) {
+        *self.adopter.lock().unwrap_or_else(|e| e.into_inner()) = adopter;
+    }
+    /// Takes the input back for the reply that took over a turn this process began by itself,
+    /// whose lines its reader already forwards: unlike `claim`, nothing is drained.
+    pub async fn adopted(&mut self) {
+        self.idle.store(false, Ordering::Relaxed);
+        if self.stdin.0.is_none() {
+            self.stdin.0 = self.lent.reclaim().await;
+        }
+    }
     pub async fn kill(&mut self) {
         self.exe.kill(&mut self.child).await;
         // Background work belongs to the terminated process tree.
@@ -337,6 +394,37 @@ impl Process {
             watch.ended();
         }
     }
+}
+
+/// Reads a line a parked Claude process wrote while no reply listened, for the turns it begins by
+/// itself. Claude Code begins one with a `command_lifecycle` line and its system lines, then the
+/// message that began it: for another session's message a user line of its own whose origin is
+/// `peer`, which `take` may take over. Returns the turn's start, without that line, once taken.
+/// Only the start is kept, a few lines: a turn begun for anything else is dropped as before.
+fn turn_start(
+    started: &mut Option<Vec<String>>,
+    line: &str,
+    take: impl FnOnce(&serde_json::Value) -> bool,
+) -> Option<Vec<String>> {
+    if started.is_none() && !line.contains("\"command_lifecycle\"") && !line.contains("\"peer\"") {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    if value["type"] == "command_lifecycle" {
+        *started = (value["state"] == "started").then(|| vec![line.to_owned()]);
+        return None;
+    }
+    if value["type"] == "user" && value["parent_tool_use_id"].is_null() {
+        // A message of another session's even without the start, as a turn already under way
+        // takes it.
+        let start = started.take().unwrap_or_default();
+        return (value["origin"]["kind"] == "peer" && take(&value)).then_some(start);
+    }
+    match started.as_mut() {
+        Some(start) if value["type"] == "system" => start.push(line.to_owned()),
+        _ => *started = None,
+    }
+    None
 }
 
 /// The identity a parked process must share with the reply that wants to reuse it.
@@ -390,6 +478,15 @@ impl Pool {
     /// Remove the conversation's parked process so a reply can decide to reuse or replace it.
     pub fn take(&self, conversation: &str) -> Option<Process> {
         self.0.lock().ok()?.remove(conversation)
+    }
+    /// The conversation's parked process when it is the one numbered `serial`, whose turn of its
+    /// own a reply takes over (`Adopter`).
+    pub fn take_serving(&self, conversation: &str, serial: u64) -> Option<Process> {
+        let mut parked = self.0.lock().ok()?;
+        if parked.get(conversation)?.serial != serial {
+            return None;
+        }
+        parked.remove(conversation)
     }
     pub fn len(&self) -> usize {
         self.0.lock().map(|parked| parked.len()).unwrap_or(0)
@@ -868,5 +965,95 @@ mod tests {
         request.agent.output_schema = None;
         request.agent.fast_mode = Some(true);
         assert_ne!(base, fingerprint(&request, &exe()).unwrap());
+    }
+
+    // Lines a parked Claude Code 2.1.337 wrote as it began a turn for another session's message.
+    const LIFECYCLE: &str = r#"{"type":"command_lifecycle","command_uuid":"m1","state":"started"}"#;
+    const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"s"}"#;
+    const STATUS: &str = r#"{"type":"system","subtype":"status","status":null}"#;
+    const PEER: &str = r#"{"type":"user","uuid":"m1","parent_tool_use_id":null,"isReplay":true,"origin":{"kind":"peer","from":"uds:x","name":"Builder"},"message":{"role":"user","content":"Hi"}}"#;
+
+    #[test]
+    fn a_turn_the_parked_cli_begins_for_another_session_s_message_is_offered_with_its_start() {
+        let mut started = None;
+        for line in [LIFECYCLE, INIT, STATUS] {
+            assert!(turn_start(&mut started, line, |_| unreachable!()).is_none());
+        }
+        let mut offered = None;
+        let start = turn_start(&mut started, PEER, |message| {
+            offered = Some(message["uuid"].clone());
+            true
+        })
+        .unwrap();
+        assert_eq!(offered.unwrap(), "m1");
+        assert_eq!(start, [LIFECYCLE, INIT, STATUS]);
+        assert!(started.is_none());
+        // A turn begun for anything else, such as a background task's report, is not offered.
+        let report = r#"{"type":"user","uuid":"b","parent_tool_use_id":null,"message":{"role":"user","content":"<task-notification>"}}"#;
+        for line in [LIFECYCLE, INIT] {
+            turn_start(&mut started, line, |_| unreachable!());
+        }
+        assert!(turn_start(&mut started, report, |_| panic!("offered a task report")).is_none());
+        assert!(started.is_none());
+        // One no reply takes stays unseen, and a start other output interrupts is dropped.
+        turn_start(&mut started, LIFECYCLE, |_| unreachable!());
+        assert!(turn_start(&mut started, PEER, |_| false).is_none());
+        turn_start(&mut started, LIFECYCLE, |_| unreachable!());
+        turn_start(&mut started, r#"{"type":"stream_event"}"#, |_| unreachable!());
+        assert!(started.is_none());
+        // A message taken without its start comes alone.
+        assert!(turn_start(&mut started, PEER, |_| true).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reply_takes_over_a_turn_the_parked_cli_begins_and_reads_it_from_its_start() {
+        let mut process = process("peer");
+        let serial = process.serial;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        process.adopt_turns(Some(Arc::new(move |offered, message| {
+            let id = message["uuid"].as_str().unwrap_or_default().to_owned();
+            tx.send((offered, id)).unwrap();
+            true
+        })));
+        process.park();
+        let assistant = r#"{"type":"assistant","message":{"content":[]}}"#;
+        let lines = [LIFECYCLE, INIT, STATUS, PEER, assistant];
+        for line in lines {
+            assert!(process.lent.write(&format!("{line}\n")).await);
+        }
+        let (offered, id) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((offered, id.as_str()), (serial, "m1"));
+        process.adopted().await;
+        for expected in lines {
+            let line = tokio::time::timeout(Duration::from_secs(10), process.lines.recv())
+                .await
+                .unwrap();
+            assert!(matches!(line, Some(Line::Out(text)) if text == expected));
+        }
+        // The input is the reply's again.
+        process.stdin.write_all(b"answer\n").await.unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(10), process.lines.recv())
+            .await
+            .unwrap();
+        assert!(matches!(line, Some(Line::Out(text)) if text == "answer"));
+        process.kill().await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_taken_over_only_on_the_process_that_began_it() {
+        let pool = Pool::default();
+        let (first, second) = (process("first"), process("second"));
+        let (old, new) = (first.serial, second.serial);
+        pool.park("chat", first).await;
+        // A later reply's process took its place meanwhile.
+        pool.park("chat", second).await;
+        assert!(pool.take_serving("chat", old).is_none());
+        assert!(pool.take_serving("other", new).is_none());
+        let mut taken = pool.take_serving("chat", new).unwrap();
+        assert_eq!(pool.len(), 0);
+        taken.kill().await;
     }
 }

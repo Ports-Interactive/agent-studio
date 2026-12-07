@@ -196,6 +196,24 @@ test('Standalone runs one at a time start each after the one before it', async (
   await expect(page.locator('#conversation-panel-active .conversation-item')).toHaveCount(1);
 });
 
+test('Enter on One at a time starts nothing @webkit', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await compare(page).click();
+  await runsPicker(page).locator('.compare-add').click();
+  await composer(page).fill('Fix the');
+  const oneAtATime = runsPicker(page).getByLabel('One at a time');
+  await oneAtATime.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await expect(oneAtATime).toBeChecked();
+  await composer(page).fill('Fix the parser');
+  expect(await worktreeCalls(page)).toEqual([]);
+  await send(page).click();
+  await expect(comparison(page)).toContainText('Fix the parser');
+});
+
 test('a folder that cannot make worktrees keeps the draft and starts nothing', async ({ page }) => {
   await mockDesktop(page, 'capabilities');
   await page.goto('/');

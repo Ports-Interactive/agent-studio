@@ -34,6 +34,10 @@
     sequence: (oneAtATime: boolean) => void;
   } = $props();
   const total = $derived(choices.reduce((sum, choice) => sum + choice.count, 0));
+  // Enter on a checkbox submits its form: here the composer's, which would send what is written.
+  const sendNothing = (event: KeyboardEvent) => {
+    if (event.key === 'Enter') event.preventDefault();
+  };
 </script>
 
 <div class="compare-runs" role="group" aria-label="Runs">
@@ -75,6 +79,7 @@
         checked={oneAtATime}
         {disabled}
         onchange={(event) => sequence(event.currentTarget.checked)}
+        onkeydown={sendNothing}
       />One at a time</label
     >
     <span class="compare-total" class:short={total < 2}>{total} {total === 1 ? 'run' : 'runs'}</span

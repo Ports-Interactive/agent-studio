@@ -556,6 +556,22 @@ test("the keys go through the branch's popover into Worktree and on", async ({ p
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
 });
 
+test('Enter on Worktree leaves the message being written alone @webkit', async ({ page }) => {
+  await open(page);
+  await composer(page).fill('Fix the login');
+  await branch(page).click();
+  await worktree(page).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await expect(worktree(page)).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(worktree(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('Fix the login');
+  expect(await requests(page)).toEqual([]);
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+});
+
 test('the branch is found by typing', async ({ page }) => {
   await open(page, {
     ...repository,

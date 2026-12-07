@@ -45,6 +45,10 @@
         ? `Branch · ${branch}`
         : `Commit · ${repository.commit}`,
   );
+  // Enter on a checkbox submits its form: here the composer's, which would send what is written.
+  const sendNothing = (event: KeyboardEvent) => {
+    if (event.key === 'Enter') event.preventDefault();
+  };
 </script>
 
 <div class="branch-picker">
@@ -78,6 +82,7 @@
           checked={worktree}
           {disabled}
           onchange={(event) => onworktree(event.currentTarget.checked)}
+          onkeydown={sendNothing}
         />Worktree</label
       >{/snippet}
   </ChoicePicker>

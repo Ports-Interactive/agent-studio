@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Codex in WSL shows its limits and offers its models — 2026-12-07
+
+Found while starting a preview of `development` for the user: Codex in Ubuntu showed no limits, and its chats offered only CLI default as a model. Asked whether to fix it, the user answered: "Yes, make the fix on a worktree".
+
+- Reading: a Codex profile in WSL borrows its account's Windows login, and Codex 0.174.0 takes a lent login only from a client whose `initialize` declared `experimentalApi` ("account/login/start.chatgptAuthTokens requires experimentalApi capability"). Chats, app mentions and screens declare it. The query that reads limits, credits and earned resets did not, and neither did the one that lists models, so Codex refused their sign-in and both ended there. v1.4.8 sends the same two requests. Since when Codex refuses them is unknown: the check of 2026-10-02 was a probe of Codex 0.160.0, not a build of the app.
+- Change: both declare it (`codex_exchange` in `cli_queries.rs`, `codex_list` in `models.rs`). They also serve Codex on Windows, which answered them as before.
+- Unit: `a_lent_login_signs_in_before_the_query_it_is_for` and `codex_lists_its_models_with_a_lent_login` ask a scripted Codex that refuses as the real one does (`lending::fixture`). Both fail without the change.
+- Real CLI: the opt-in `codex_in_wsl_answers_queries_with_the_login_windows_lends_it` reads the limits and models of this computer's login with Ubuntu's Codex 0.174.0, in a throwaway profile and without sending a message. It also fails without the change.
+- Native: an isolated debug build on a hidden desktop, with this computer's Codex login and its Ubuntu. Ubuntu's Codex reported the same weekly limit, reset and list of models as Windows', shown in Connections and in a new chat, and answered one message with GPT-5.6-Luna, chosen from that list. No login was written in WSL.
+- Pipeline (on a freshly fetched `origin/development`, 3ee2f2b, with other chats' suites running beside it): `npm run check` (0 errors and 0 warnings in 5,589 files), 1,372 Vitest tests in 144 files, the build, `cargo fmt --check`, Clippy with warnings denied, 858 Rust tests (65 opt-in ignored) and 649 browser tests. What failed in a whole run passed when run again: `chat-snapshots.test.ts` ran past its five seconds; `screens.spec.ts:172` lost a request to `net::ERR_NO_BUFFER_SPACE`, so its page never started; `sidebar-motion.spec.ts:212` saw the parts of a wire start a frame apart; and in the first Rust run a parked Claude process waited more than 20 seconds for its answers. Then, rebased on two changes of the frontend alone (fffd3de): the check, the unit tests (`workspace-admin.test.ts` once more after a time-out), the build, and the 28 tests of the specs those changes touched.
+- Not exercised: an earned reset used from WSL; other versions of Codex.
+
 ## Branch is the last of the composer's tools — 2026-12-07
 
 Asked by the user: "From a worktree (other agents are working on this project right now), can you move the worktree/git button to be the last one from the left row?"

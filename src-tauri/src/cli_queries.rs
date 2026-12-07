@@ -62,7 +62,8 @@ async fn codex_exchange(
     let mut lines = BufReader::new(child.stdout.take().ok_or("Missing CLI output")?).lines();
     let query = async {
         let mut awaiting_reset = false;
-        let init = json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_studio","version":"0.1.0"}}});
+        // Codex takes a lent login only from a client that declares this capability.
+        let init = json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_studio","version":"0.1.0"},"capabilities":{"experimentalApi":true}}});
         input
             .write_all(format!("{init}\n").as_bytes())
             .await
@@ -263,6 +264,38 @@ pub async fn gemini_usage(directory: &Path, cancel: CancellationToken) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_lent_login_signs_in_before_the_query_it_is_for() {
+        let codex = crate::lending::fixture::Codex::new();
+        let read = |login| {
+            codex_exchange(
+                codex.exe(),
+                "account/rateLimits/read",
+                Value::Null,
+                CancellationToken::new(),
+                None,
+                Some(login),
+            )
+        };
+        let limits = read(codex.login()).await.unwrap();
+        assert_eq!(limits["rateLimits"]["primary"]["usedPercent"], 11);
+        assert_eq!(
+            codex.requests(),
+            [
+                "initialize",
+                "account/login/start",
+                "account/rateLimits/read"
+            ]
+        );
+        // A login Codex refuses ends the query before it is sent.
+        assert_eq!(
+            read(json!({"type":"chatgptAuthTokens","accessToken":"expired"}))
+                .await
+                .unwrap_err(),
+            "Codex in WSL did not accept this account's Windows login"
+        );
+        assert_eq!(codex.requests()[3..], ["initialize", "account/login/start"]);
+    }
     #[tokio::test]
     async fn reset_preflight_and_redemption_share_one_process_and_retry_key() {
         let root = tempfile::tempdir().unwrap();

@@ -11,8 +11,8 @@
 </script>
 
 <script lang="ts">
-  // The runs of a comparison a new chat will send (docs/COMPARISONS.md): each a choice from the
-  // toolbar's Agent, Model and Reasoning, run as many times as its count, the same one included.
+  // The runs of a comparison a new chat will send (docs/COMPARISONS.md): each a choice of the
+  // Agent, Model and Reasoning pickers, run as many times as its count, the same one included.
   import { Minus, Plus } from '@lucide/svelte';
   import ModelMark from './ModelMark.svelte';
   let {
@@ -25,7 +25,7 @@
     sequence,
   }: {
     choices: CompareChoice[];
-    /** What Add takes: the toolbar's choice now. */
+    /** What Add takes: what those pickers hold now. */
     next: { label: string; mark: Mark };
     oneAtATime: boolean;
     disabled?: boolean;

@@ -402,6 +402,10 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   await graph.getByRole('button', { name: 'Open the chat of Draft' }).click();
   await expect(page.locator('.page-title')).toHaveText('Poster · Draft');
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
+  // Without a composer to hold them, its model and reasoning show in its toolbar, not to change.
+  const toolbar = card.locator('.chat-configuration');
+  for (const name of ['Model', 'Reasoning'])
+    await expect(toolbar.getByRole('combobox', { name, exact: true })).toBeDisabled();
   // A page it makes waits behind its card: the graph keeps its place.
   await page.evaluate(
     (runId) =>
@@ -425,6 +429,14 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   await card.locator('.workflow-owned').getByRole('button', { name: 'Assistant' }).click();
   await expect(page.locator('.page-title')).toHaveText('Poster');
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  for (const name of ['Model', 'Reasoning']) {
+    await expect(toolbar.getByRole('combobox', { name, exact: true })).toHaveCount(0);
+    await expect(
+      card
+        .getByRole('form', { name: 'Message composer', exact: true })
+        .getByRole('combobox', { name, exact: true }),
+    ).toBeEnabled();
+  }
   await expect(graph.locator('.run-status')).toHaveText('Running');
   // The run asks for approval with the step's own buttons, opening its history to show it.
   const waiting = graph.getByRole('region', { name: 'Waiting for you' });

@@ -107,7 +107,7 @@ try {
   await pick('Agent', 'Codex');
   await sleep(1500);
 
-  // Compare: the toolbar's choice, run twice.
+  // Compare: what the pickers hold, run twice.
   await page.button('Compare');
   await page.waitFor(() => document.querySelector('.compare-add'));
   await page.click('.compare-add');

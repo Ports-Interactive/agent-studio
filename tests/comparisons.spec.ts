@@ -53,7 +53,7 @@ test('the same task and model run twice side by side in worktrees of their own',
   await page.goto('/');
   await chooseTestFolder(page);
 
-  // Compare mode starts with the toolbar's choice once; Add runs it once more.
+  // Compare mode starts with the model and reasoning chosen, once; Add runs them once more.
   await compare(page).click();
   await expect(compare(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(runsPicker(page)).toContainText('1 run');

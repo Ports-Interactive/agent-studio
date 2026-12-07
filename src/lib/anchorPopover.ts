@@ -1,8 +1,12 @@
 // A top-layer popover escapes the horizontally scrolling settings toolbar and
 // modal clipping, while remaining in the trigger's DOM/accessibility scope. It is as wide as
-// its trigger and at least `width`, within the viewport.
-type Anchor = { trigger: HTMLElement; width?: number };
-export function anchorPopover(node: HTMLElement, { trigger, width: least = 288 }: Anchor) {
+// its trigger and at least `width`, within the viewport, and begins where its trigger begins, or
+// with `end` ends where it ends.
+type Anchor = { trigger: HTMLElement; width?: number; end?: boolean };
+export function anchorPopover(
+  node: HTMLElement,
+  { trigger, width: least = 288, end = false }: Anchor,
+) {
   node.showPopover();
   const viewport = window.visualViewport;
   let frame = 0;
@@ -35,7 +39,8 @@ export function anchorPopover(node: HTMLElement, { trigger, width: least = 288 }
       (below < naturalHeight && above > below);
     node.style.maxHeight = `${openAbove ? above : below}px`;
     const panelHeight = node.getBoundingClientRect().height;
-    node.style.left = `${Math.max(left + margin, Math.min(anchor.left, left + width - panelWidth - margin))}px`;
+    const start = end ? anchor.right - panelWidth : anchor.left;
+    node.style.left = `${Math.max(left + margin, Math.min(start, left + width - panelWidth - margin))}px`;
     node.style.top = `${openAbove ? anchor.top - gap - panelHeight : anchor.bottom + gap}px`;
   }
   function schedule() {
@@ -53,6 +58,7 @@ export function anchorPopover(node: HTMLElement, { trigger, width: least = 288 }
   return {
     update(next: Anchor) {
       least = next.width ?? 288;
+      end = next.end ?? false;
       schedule();
     },
     destroy() {

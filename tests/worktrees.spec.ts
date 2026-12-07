@@ -476,7 +476,9 @@ test('short of room, the toolbar shows short names whole and the start of long o
   expect(await inside()).toBe(true);
 });
 
-test("the composer's tools are icons alone but for Build/Plan, named on hover", async ({ page }) => {
+test("the composer's tools are icons alone but for what Build/Plan, Model and Reasoning hold", async ({
+  page,
+}) => {
   await open(page);
   // In the row's order: Branch is the last of them.
   const tools = [
@@ -501,7 +503,13 @@ test("the composer's tools are icons alone but for Build/Plan, named on hover", 
     if (role === 'combobox') await expect(tool.locator('.selected-name')).toHaveCSS('clip-path', 'inset(50%)');
     else expect(await tool.evaluate((element) => (element as HTMLElement).innerText.trim())).toBe('');
   }
-  await expect(composerRow(page).getByRole('combobox', { name: 'Mode' })).toHaveText(/Build/);
+  for (const name of ['Mode', 'Model', 'Reasoning'])
+    await expect(
+      composerRow(page).getByRole('combobox', { name, exact: true }).locator('.selected-name'),
+    ).toHaveCSS('clip-path', 'none');
+  await expect(composerRow(page).getByRole('combobox', { name: 'Mode', exact: true })).toHaveText(
+    /Build/,
+  );
   expect(await sizes()).toEqual(tools.map(() => [32, 32]));
   const lefts = await Promise.all(
     tools.map(
@@ -518,8 +526,6 @@ test("the composer's tools are icons alone but for Build/Plan, named on hover", 
 
 test("the keys go through the branch's popover into Worktree and on", async ({ page }) => {
   await open(page);
-  // A message to send, so the button after the row's last tool takes focus.
-  await composer(page).fill('Look at the failing tests');
   await branch(page).focus();
   await page.keyboard.press('Enter');
   const search = page.getByRole('searchbox', { name: 'Find a branch' });
@@ -544,7 +550,9 @@ test("the keys go through the branch's popover into Worktree and on", async ({ p
   await expect(worktree(page)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(worktree(page)).toHaveCount(0);
-  await expect(send(page)).toBeFocused();
+  await expect(
+    composerRow(page).getByRole('combobox', { name: 'Model', exact: true }),
+  ).toBeFocused();
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
 });
 

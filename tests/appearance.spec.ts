@@ -306,7 +306,7 @@ test('larger text folds the chat’s actions, then wraps its settings, and cuts 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(actions).toBeFocused();
-  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.setViewportSize({ width: 780, height: 900 });
   await expect.poll(settings).toEqual({ lines: 2, cut: [] });
   // Both lines begin with their setting, and … stays by the first.
   const wrapped = await actions.evaluate((button) => {
@@ -322,7 +322,7 @@ test('larger text folds the chat’s actions, then wraps its settings, and cuts 
   });
   expect(wrapped).toEqual({ begun: 2, beside: 0 });
 
-  // At the usual size the same windows hold both on one line.
+  // At the usual size a smaller window than the first holds both on one line too.
   await openSettings(page);
   await page.getByRole('button', { name: 'Reset text', exact: true }).click();
   await page.locator('.conversation-list .conversation-item').first().click();
@@ -330,7 +330,7 @@ test('larger text folds the chat’s actions, then wraps its settings, and cuts 
     await page.setViewportSize({ width, height: 900 });
     await expect(context).toBeVisible();
     await expect(actions).toBeHidden();
-    await expect.poll(async () => (await settings()).lines).toBe(1);
+    await expect.poll(settings).toEqual({ lines: 1, cut: [] });
   }
 });
 
@@ -364,6 +364,9 @@ test('a phone holds the composer’s tools and a running command at the largest 
             .filter((box) => box.width);
           return {
             tools: tools.length,
+            cut: [...composer.querySelectorAll('.composer-send .selected-name')]
+              .filter((name) => name.scrollWidth > name.clientWidth)
+              .map((name) => name.textContent),
             outside: tools.filter(
               (box) => box.left < edge.left || box.right > edge.right || box.bottom > edge.bottom,
             ).length,
@@ -380,7 +383,7 @@ test('a phone holds the composer’s tools and a running command at the largest 
           };
         }),
       )
-      .toEqual({ tools: 7, outside: 0, touching: 0 });
+      .toEqual({ tools: 9, cut: [], outside: 0, touching: 0 });
   }
 
   // The command shows whole, its signal and time below it.

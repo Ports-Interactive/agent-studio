@@ -9,7 +9,7 @@ const sameModel = (a: ChatSettings, b: ChatSettings) =>
 
 /**
  * What a chat uses: its running reply's model and account while one runs (`running`, which the
- * caller found), else the settings of its next reply, which its toolbar shows. A model the
+ * caller found), else the settings of its next reply, which its pickers show. A model the
  * chat's latest reply ran is named as that reply names it (Opus 5.5 for the opus alias or the
  * CLI default), any other by its id.
  */

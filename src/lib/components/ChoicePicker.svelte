@@ -32,6 +32,7 @@
     optionAside,
     asideWidth = 248,
     width,
+    alignEnd = false,
     disabled = false,
     field = false,
     fallbackToFirst = true,
@@ -66,6 +67,9 @@
     asideWidth?: number;
     /** The list's width when that is wider than the trigger, within the viewport. */
     width?: number;
+    /** The popover ends where the trigger ends, for a trigger at the end of its row, which keeps
+     * that side in place as the choice's name changes. */
+    alignEnd?: boolean;
     disabled?: boolean;
     field?: boolean;
     fallbackToFirst?: boolean;
@@ -390,6 +394,7 @@
       use:anchorPopover={{
         trigger: anchor ?? trigger!,
         width: slider ? sliderWidth(options.length) : (width ?? 288 * appearance.textScale),
+        end: alignEnd,
       }}
     >
       {#if searchable}<div class="picker-search">

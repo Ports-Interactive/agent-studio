@@ -2669,9 +2669,9 @@ pre {
 .composer textarea::placeholder {
   color: var(--text-faint);
 }
-/* The tools, then a running reply's Steer now and Stop response with the model and the send
-   button: one row that wraps, the tools being its own items, so what follows them keeps to the
-   end of their last line while it has room. */
+/* The tools, a running reply's Steer now and Stop response, then the model, reasoning and send
+   button: one row that wraps, the tools being its own items, so what follows them keeps to the end
+   of their last line while it has room. */
 .composer-bottom {
   display: flex;
   flex-wrap: wrap;
@@ -2868,27 +2868,46 @@ pre {
   object-fit: contain;
   border-radius: var(--radius-md);
 }
-/* A running reply's Steer now and Stop response, then the model and the send button: one group
-   at the end of the row, which wraps within itself only when a line cannot hold it. */
-.composer-end {
+/* A running reply's Steer now and Stop response stand at the end of the line they are on, the
+   tools' while it has room for them: they take what is left of it. */
+.composer-running {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 4px 8px;
+}
+/* The next message's model and reasoning beside the button that sends it, never apart, at the end
+   of the row's last line. Short of room, the longer name gives way first, as the toolbar's do. */
+.composer-send {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(auto, max-content);
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   margin-left: auto;
 }
-/* The next message's model beside the send button, so a wrong model shows while writing. */
-.composer-send {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.composer-send > .agent-picker {
+  max-width: calc(220px * var(--text-scale));
 }
-.composer-model {
-  display: inline-flex;
-  /* As tall as the send button beside it. */
-  --model-badge-size: var(--control-md);
-  font-size: var(--text-base);
+.composer-send .picker-trigger {
+  max-width: 100%;
+}
+.composer-send > .send-button {
+  margin-left: 6px;
+}
+/* A small phone, or one with larger text, has room for both names, not for their arrows too. */
+@media (max-width: 360px) {
+  .composer-send .picker-trigger > svg:last-child {
+    display: none;
+  }
+}
+@media (max-width: 440px) {
+  .larger-text > .composer-send .picker-trigger > svg:last-child {
+    display: none;
+  }
 }
 .send-button {
   width: var(--control-md);
@@ -3694,9 +3713,8 @@ pre {
     width: 44px;
     height: 44px;
   }
-  .composer .composer-model {
-    --model-badge-size: 44px;
-    font-size: var(--text-md);
+  .composer-send .picker-trigger {
+    min-height: 44px;
   }
   .jump-to-end {
     --jump-size: min(var(--control-md), 34px);

@@ -2404,8 +2404,9 @@
       ]),
     ),
   );
-  const selectedModelTitle = $derived(selectedModelName(selectedSettings.model, availableModels));
-  const selectedModelMark = $derived(modelMark(selectedSettings.provider, selectedModelTitle));
+  const selectedModelMark = $derived(
+    modelMark(selectedSettings.provider, selectedModelName(selectedSettings.model, availableModels)),
+  );
   const currentModel = $derived(
     availableModels.find((model) => model.id === selectedSettings.model)!,
   );
@@ -6140,7 +6141,7 @@
     close: (switched?: Switched) => void;
   } | null>(null);
   /**
-   * Prepares where a new chat starts, as its toolbar shows: its worktree is made, or its folder
+   * Prepares where a new chat starts, as its composer shows: its worktree is made, or its folder
    * put on the branch chosen. Nothing when that failed or was given up, which keeps the draft.
    */
   async function prepareStart(location: ChatLocation, text: string): Promise<ChatStart | undefined> {
@@ -6390,7 +6391,7 @@
     a.model === b.model &&
     a.reasoning === b.reasoning &&
     !!a.fastMode === !!b.fastMode;
-  // Adds the toolbar's choice, or runs it once more when it is there already.
+  // Adds the agent, model and reasoning chosen now, or runs them once more when they are there.
   function addCompareChoice() {
     const draft = compareDrafts[scratchId];
     if (!draft) return;
@@ -9238,6 +9239,45 @@
       : undefined}
   />{/snippet}
 
+<!-- The next message's model and reasoning, chosen beside the send button. -->
+{#snippet modelChoice()}<ChoicePicker
+    bind:this={modelPicker}
+    label="Model"
+    value={selectedSettings.model}
+    options={availableModels}
+    disabled={!loaded ||
+      readOnlyChat ||
+      (desktop() && (locationPending || (!selectedLocation && !active)))}
+    onchange={chooseModel}
+  >
+    {#snippet icon()}{#if selectedModelMark.line}<ModelMark
+          mark={selectedModelMark}
+          variant="chip"
+        />{:else}<Cpu size={16} />{/if}{/snippet}
+    {#snippet optionMark(option)}{@const mark = modelMarks.get(option.id)}{#if mark}<ModelMark
+          {mark}
+          variant="pill"
+        />{/if}{/snippet}
+  </ChoicePicker>{/snippet}
+
+<!-- Its slider keeps to the send button's side, so that it stays under the pointer while the
+     level's name beside that button grows and shrinks. -->
+{#snippet reasoningChoice()}<ChoicePicker
+    bind:this={reasoningPicker}
+    label="Reasoning"
+    slider
+    alignEnd
+    value={selectedSettings.reasoning}
+    options={reasoningOptions}
+    disabled={!loaded ||
+      readOnlyChat ||
+      reasoningOptions.length < 2 ||
+      (desktop() && (locationPending || (!selectedLocation && !active)))}
+    onchange={(value) => changeSettings({ ...selectedSettings, reasoning: value as Reasoning })}
+  >
+    {#snippet icon()}<Brain size={16} />{/snippet}
+  </ChoicePicker>{/snippet}
+
 {#if !desktop() && !paired}
   <WorkspaceLogin
     checking={(!loaded || relayRestorePending) && !storageError && !syncError}
@@ -10138,44 +10178,9 @@
                       />{/if}{/snippet}
                 </ChoicePicker>
               </div>
-              <div class="chat-setting model-setting">
-                <ChoicePicker
-                  bind:this={modelPicker}
-                  label="Model"
-                  value={selectedSettings.model}
-                  options={availableModels}
-                  disabled={!loaded ||
-                    readOnlyChat ||
-                    (desktop() && (locationPending || (!selectedLocation && !active)))}
-                  onchange={chooseModel}
-                >
-                  {#snippet icon()}{#if selectedModelMark.line}<ModelMark
-                        mark={selectedModelMark}
-                        variant="chip"
-                      />{:else}<Cpu size={16} />{/if}{/snippet}
-                  {#snippet optionMark(option)}{@const mark = modelMarks.get(option.id)}{#if mark}<ModelMark
-                        {mark}
-                        variant="pill"
-                      />{/if}{/snippet}
-                </ChoicePicker>
-              </div>
-              <div class="chat-setting reasoning-setting">
-                <ChoicePicker
-                  bind:this={reasoningPicker}
-                  label="Reasoning"
-                  slider
-                  value={selectedSettings.reasoning}
-                  options={reasoningOptions}
-                  disabled={!loaded ||
-                    readOnlyChat ||
-                    reasoningOptions.length < 2 ||
-                    (desktop() && (locationPending || (!selectedLocation && !active)))}
-                  onchange={(value) =>
-                    changeSettings({ ...selectedSettings, reasoning: value as Reasoning })}
-                >
-                  {#snippet icon()}<Brain size={16} />{/snippet}
-                </ChoicePicker>
-              </div>
+              <!-- A chat a workflow runs has no composer to hold them. -->
+              {#if readOnlyChat}<div class="chat-setting">{@render modelChoice()}</div>
+                <div class="chat-setting">{@render reasoningChoice()}</div>{/if}
             </div>
             {#key activeId}<ToolbarActions>
               {#if active && !active.archived && !readOnlyChat && !chatWorkflow}<button
@@ -10673,7 +10678,7 @@
                 >
                   Images need Codex or Claude.
                 </p>{/if}
-              <div class="composer-bottom">
+              <div class="composer-bottom" class:larger-text={appearance.textScale > 1.1}>
                 <div class="composer-tools">
                   {#if currentScratch?.workflow && !currentScratch.workflow.id}
                     {#if currentScratch.workflow.mode === 'mission'}<DriverPicker
@@ -10741,10 +10746,7 @@
                       ><FolderGit2 size={16} aria-hidden="true" /></span
                     >{/if}
                 </div>
-                <!-- A running reply's Steer now and Stop response, then the send button, keep to
-                     the end of the row's last line. -->
-                <div class="composer-end">
-                  {#if activeRunning}
+                {#if activeRunning}<div class="composer-running">
                     {#if steeringSupported}<button type="button" class="steer-button" disabled={!canSteer} onclick={steer}
                       title={attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/') ? 'Images, mentions and commands wait for the next reply' : 'Send to the running reply'}
                       >{activeSteering ? 'Sending…' : 'Steer now'}</button>{/if}
@@ -10756,31 +10758,24 @@
                       ><CircleStop size={16} />{activeStopping
                         ? 'Stopping…'
                         : 'Stop response'}</button
+                    >
+                  </div>{/if}
+                <!-- The model and reasoning the message goes to stay beside the button that sends
+                     it, and wrap with it on narrow composers. -->
+                <div class="composer-send">
+                  {@render modelChoice()}{@render reasoningChoice()}{#if activeRunning}<button
+                      class="send-button"
+                      type="submit"
+                      disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
+                      aria-label={waitingReply ? 'Send message' : 'Queue message'}
+                      title={waitingReply ? 'Send now' : 'Send after this reply'}
+                      ><ArrowUp size={19} /></button
+                    >{:else}<button
+                      class="send-button"
+                      type="submit"
+                      disabled={!canSend || comparing || (!prompt.trim() && !attachedImages.length)}
+                      aria-label="Send message"><ArrowUp size={19} /></button
                     >{/if}
-                  <!-- The model the message goes to stays in sight while writing; the Model picker
-                       above chooses it. It wraps with the send button on narrow composers. A
-                       comparison's runs name their own models above the message instead. -->
-                  <div class="composer-send">
-                    {#if !compareDraft}<span
-                        class="composer-model"
-                        role="img"
-                        aria-label={selectedModelTitle}
-                        title={selectedModelTitle}
-                        ><ModelMark mark={selectedModelMark} variant="badge" /></span
-                      >{/if}{#if activeRunning}<button
-                        class="send-button"
-                        type="submit"
-                        disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
-                        aria-label={waitingReply ? 'Send message' : 'Queue message'}
-                        title={waitingReply ? 'Send now' : 'Send after this reply'}
-                        ><ArrowUp size={19} /></button
-                      >{:else}<button
-                        class="send-button"
-                        type="submit"
-                        disabled={!canSend || comparing || (!prompt.trim() && !attachedImages.length)}
-                        aria-label="Send message"><ArrowUp size={19} /></button
-                      >{/if}
-                  </div>
                 </div>
               </div>
             </form>

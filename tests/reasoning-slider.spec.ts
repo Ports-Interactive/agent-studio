@@ -71,8 +71,8 @@ test('the Reasoning picker opens a slider over the model levels @webkit', async 
   await page.keyboard.press('End');
   await expectReasoning(page, 'Max');
   await page
-    .locator('.chat-toolbar')
-    .screenshot({ path: 'artifacts/reasoning-slider-toolbar.png' });
+    .getByRole('form', { name: 'Message composer', exact: true })
+    .screenshot({ path: 'artifacts/reasoning-slider-composer.png' });
   await page.keyboard.press('Escape');
   await expect(slider(page)).toHaveCount(0);
   await expect(picker(page)).toBeFocused();
@@ -129,6 +129,58 @@ test('the Reasoning picker opens a slider over the model levels @webkit', async 
   ).toMatchObject({ provider: 'claude', model: 'opus', reasoning: 'max' });
 });
 
+test('the slider stays where it opened while the level’s name grows and shrinks @webkit', async ({
+  page,
+}) => {
+  // Wide enough that the window's edge does not hold the popover in place.
+  await page.setViewportSize({ width: 1700, height: 900 });
+  await claude(page, 'Opus', ['low', 'medium', 'high', 'xhigh', 'max']);
+  await picker(page).click();
+  await expect(slider(page)).toBeFocused();
+  // A trigger of another width places its popover again in the next frame.
+  const places = async () => {
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    return page.evaluate(() => {
+      const box = (selector: string) => {
+        const { left, right, top } = document.querySelector(selector)!.getBoundingClientRect();
+        return { left, right, top };
+      };
+      return {
+        panel: box('.picker-popover:popover-open'),
+        trigger: box('[role="combobox"][aria-label="Reasoning"]'),
+      };
+    });
+  };
+  const opened = await places();
+  expect(opened.panel.right).toBeCloseTo(opened.trigger.right, 0);
+  expect(opened.panel.right).toBeLessThan(1700 - 50);
+  const starts = new Set<number>();
+  await page.keyboard.press('Home');
+  for (const name of ['Default', 'Low', 'Medium', 'High', 'Extra high', 'Max']) {
+    await expectReasoning(page, name);
+    const now = await places();
+    expect(now.panel).toEqual(opened.panel);
+    starts.add(Math.round(now.trigger.left));
+    await page.keyboard.press('ArrowRight');
+  }
+  expect(starts.size).toBeGreaterThan(3);
+  // So a drag keeps the thumb under the pointer from the last stop to the first.
+  const from = await stopPoint(page, 5);
+  const to = await stopPoint(page, 0);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let step = 1; step <= 12; step++) {
+    const x = from.x + ((to.x - from.x) * step) / 12;
+    await page.mouse.move(x, from.y);
+    expect((await places()).panel).toEqual(opened.panel);
+    expect(Math.abs((await thumbCenter(page)) - x)).toBeLessThan(1.5);
+  }
+  await expectReasoning(page, 'Default');
+  await page.mouse.up();
+});
+
 test('the thumb and fill glide between stops and follow a drag at once', async ({ page }) => {
   await claude(page);
   await picker(page).click();
@@ -174,7 +226,12 @@ test('/reasoning opens the slider and keeps the draft', async ({ page }) => {
   await expect(input).toHaveValue('keep this draft');
   await page.keyboard.press('End');
   await expectReasoning(page, 'Max');
+  // Enter closes it. It lies within the composer, whose message it leaves unsent.
+  await page.keyboard.press('Enter');
+  await expect(slider(page)).toHaveCount(0);
+  await expect(input).toHaveValue('keep this draft');
   await expect(page.locator('.message')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('test-last-request'))).toBeNull();
 });
 
 test('seven levels keep their names apart in light @webkit', async ({ page }) => {

@@ -78,15 +78,12 @@ line and version and sets `--provider-color` to the line's token, which is the s
 `--model-opus`, `--model-sonnet`, `--model-fable`, `--model-haiku`, `--model-mythos`,
 `--model-astra`, `--model-sol`, `--model-luna`, `--model-terra`, `--model-flash` and `--model-pro`.
 GPT and Gemini models of no named line keep the provider color. `ModelMark.svelte` sets the line's
-print beside its version in semibold tabular numerals, in four shapes: a pill in each Model picker
-choice (one width for the usual versions, so the names line up), a badge beside the composer's send
-button that keeps the next message's model in sight while writing (the button's height and
-corners, which the composer sets through `--model-badge-size`, and as wide as it needs, the print
-or provider glyph alone without a version), a tile on reply avatars with the version beneath the
-print, and a chip on the Model trigger that draws the print alone, since the selected name beside
-it already shows the version. The mark's edge is drawn over the print, so pale prints keep their
-shape on light surfaces. A pill without a version keeps that width, with its print at the start
-or, without a known line, the provider glyph in the middle.
+print beside its version in semibold tabular numerals, in three shapes: a pill in each Model picker
+choice (one width for the usual versions, so the names line up), a tile on reply avatars with the
+version beneath the print, and a chip on the Model trigger that draws the print alone, since the
+selected name beside it already shows the version. The mark's edge is drawn over the print, so pale
+prints keep their shape on light surfaces. A pill without a version keeps that width, with its
+print at the start or, without a known line, the provider glyph in the middle.
 
 Model line prints (`ModelIcon.svelte`) are the one exception to the Lucide outline rule: small
 abstract compositions of flat shapes on a 64-unit canvas, like mid-century art prints, filling the
@@ -262,7 +259,8 @@ mark in the script and `BrandMark.svelte` together.
   outlined square reads as an unchecked checkbox.
 - **Fields:** text inputs, textareas and `ChoicePicker` in its `field` variant share one outline,
   hover and focus treatment. Checkboxes use `.checkbox`.
-- **Dropdowns:** always `ChoicePicker.svelte`; toolbar triggers are borderless pills with an icon.
+- **Dropdowns:** always `ChoicePicker.svelte`; the triggers in a chat's toolbar and composer are
+  borderless pills with an icon.
   Choices with icons of their own draw them through `optionIcon` at 16px, muted until the choice
   is highlighted or selected, as the Folder list does. A list that can be long, such as Branch's or
   a font's, is `searchable`: a field in its heading's place, focused as it opens, filters it by name.
@@ -273,18 +271,25 @@ mark in the script and `BrandMark.svelte` together.
   `footer` puts controls below the list, such as Branch's Worktree checkbox, which Tab reaches
   from the list's field, Shift+Tab leaving them for it and Tab from the last going on past the
   trigger.
+  A popover begins where its trigger begins; with `alignEnd` it ends where the trigger ends, for
+  one at the end of its row whose width changes while the popover is open, such as Reasoning's.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
-  and 220px in windows up to 1100px wide), times the text's scale: a cap on the trigger alone leaves
-  the room a longer name asked for empty beside it.
-- **Composer row:** the next message's settings and a new chat's start (Build/Plan, Fast, Compare,
-  Branch), then Attach and Templates, with the model badge and send button at its end. Every tool
-  but Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the
-  Build/Plan be icon only (remove label from fast and templates) for consistency"): a
-  `--control-md` square, 44px on phones like the attach and send buttons, named on hover.
-  Toggles share Fast's look: quiet while off, the accent while on, as Branch is while Worktree is
-  on or another branch than the folder's is chosen. The tools are items of the row itself
-  (`display: contents`), so the row wraps them like words and the send button keeps to the end of
-  the last line. The chat's own settings stay in the toolbar above.
+  and 220px in windows up to 1100px wide), and the composer its two at 220px, times the text's
+  scale: a cap on the trigger alone leaves the room a longer name asked for empty beside it.
+- **Composer row:** the tools (Build/Plan, Fast, Compare, Attach images, Templates and, for a new
+  chat, Branch), then the next message's Model and Reasoning beside the send button (requested
+  2026-12-07: "move the model and reasoning to sit next to the send button"). Every tool but
+  Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the Build/Plan be
+  icon only (remove label from fast and templates) for consistency"): a `--control-md` square, 44px
+  on phones like the attach and send buttons, named on hover. Toggles share Fast's look: quiet
+  while off, the accent while on, as Branch is while Worktree is on or another branch than the
+  folder's is chosen. The tools are items of the row itself (`display: contents`), so the row wraps
+  them like words and what follows them keeps to the end of the last line while it has room. Model,
+  Reasoning and the send button never part (`.composer-send`): the longer name gives way first, and
+  a small phone, or one with larger text, gives their arrows up for their names (`.larger-text`, as
+  in the toolbar). A running reply's Steer now and Stop response (`.composer-running`) come before
+  them, at the end of the tools' line while that has room, so the three stay in place as a reply
+  starts or ends. Where the chat runs and who answers stay in the toolbar above.
 - **Few choices:** two to four short ones worth seeing at once, such as Corners, are a
   `SegmentedChoice.svelte`: a radio group on `--hover`, like a list's filter.
 - **Numbers:** `NumberStepper.svelte` steps a number with its buttons and the arrow keys, and takes a

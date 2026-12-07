@@ -14,10 +14,10 @@ composer's run picker `CompareRuns.svelte`, the confirmation of Apply and Remove
 ## Starting one
 
 Compare, beside Build/Plan and Fast under a new chat's composer, turns the chat into a comparison.
-The runs picker above the message starts with the toolbar's Agent, Model and Reasoning once. Its
-last entry adds the toolbar's choice now, or runs it once more when it is there already, and each
-run has its count (− and +, ×N; at 0 it goes), so a comparison of three models, of one model at
-three reasoning levels, or of one model five times, takes a few clicks. One at a time starts each
+The runs picker above the message starts with the chat's Agent, Model and Reasoning once. Its last
+entry adds what those pickers hold now, or runs it once more when it is there already, and each run
+has its count (− and +, ×N; at 0 it goes), so a comparison of three models, of one model at three
+reasoning levels, or of one model five times, takes a few clicks. One at a time starts each
 run once the one before it ended, for comparisons of time where runs side by side would slow each
 other's builds and tests; by default they all start at once. Send needs two runs or more.
 

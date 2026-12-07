@@ -117,7 +117,7 @@ test('composer follows keyboard resize and pan, then fills the standalone screen
   await expect.poll(bottom).toBe(740);
 });
 
-test('mobile dropdowns stay beside their trigger and remain usable in a scrolled toolbar', async ({
+test('mobile dropdowns stay beside their trigger, in a scrolled toolbar and in the composer', async ({
   page,
   openPwa,
 }, testInfo) => {
@@ -135,23 +135,36 @@ test('mobile dropdowns stay beside their trigger and remain usable in a scrolled
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
 
+  const folder = page.getByRole('combobox', { name: 'Folder', exact: true });
+  const toolbar = page.locator('.chat-configuration');
+  await toolbar.evaluate((node) => (node.scrollLeft = node.scrollWidth));
+  await folder.click();
+  await expect(panel).toBeVisible();
+  anchor = (await folder.boundingBox())!;
+  box = (await panel.boundingBox())!;
+  expect(Math.abs(box.y - anchor.y - anchor.height - 6)).toBeLessThan(2);
+  expect(box.x + box.width).toBeLessThanOrEqual(382);
+  const toolbarScroll = await toolbar.evaluate((node) => node.scrollLeft);
+  expect(toolbarScroll).toBeGreaterThan(0);
+  await page.keyboard.press('End');
+  expect(await toolbar.evaluate((node) => node.scrollLeft)).toBe(toolbarScroll);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('anchored-mobile-picker.png') });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(folder).toBeFocused();
+
+  // The composer's open above theirs, clear of the send button.
   const model = page.getByRole('combobox', { name: 'Model', exact: true });
-  await model.scrollIntoViewIfNeeded();
   await model.click();
   await expect(panel).toBeVisible();
   anchor = (await model.boundingBox())!;
   box = (await panel.boundingBox())!;
-  expect(Math.abs(box.y - anchor.y - anchor.height - 6)).toBeLessThan(2);
+  expect(Math.abs(anchor.y - box.y - box.height - 6)).toBeLessThan(2);
+  expect(box.x).toBeGreaterThanOrEqual(8);
   expect(box.x + box.width).toBeLessThanOrEqual(382);
-  const toolbarScroll = await page
-    .locator('.chat-configuration')
-    .evaluate((node) => node.scrollLeft);
-  await page.keyboard.press('End');
-  expect(await page.locator('.chat-configuration').evaluate((node) => node.scrollLeft)).toBe(
-    toolbarScroll,
-  );
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  await page.screenshot({ path: testInfo.outputPath('anchored-mobile-picker.png') });
+  await page.screenshot({ path: testInfo.outputPath('anchored-mobile-composer-picker.png') });
   await page.getByRole('option').last().click();
   await expect(panel).toHaveCount(0);
   await expect(model).toBeFocused();

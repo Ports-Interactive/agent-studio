@@ -24,7 +24,7 @@ async function waitingReply(page: Page) {
   await input.press('Enter');
   await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
   const first = await lastRequest(page);
-  await expect(page.getByRole('button', { name: 'Queue message' })).toBeVisible();
+  await expect(input).toHaveAttribute('placeholder', /after this reply/);
   await page.evaluate(() => {
     const w = window as any;
     w.emitCapability({ kind: 'text', text: 'I will write the plan once the agents report back.' });
@@ -309,13 +309,14 @@ test('a message waits for a reply that is working, or whose next reply needs a n
   page,
 }) => {
   const { input } = await waitingReply(page);
+  await input.fill('After the agents');
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   // Other launch settings need a new process, which would end the background work.
   const reasoning = page.getByRole('combobox', { name: 'Reasoning', exact: true });
   const other = (await reasoning.textContent())?.includes('Low') ? 'High' : 'Low';
   await chooseReasoning(page, other);
   await expect(reasoning).toContainText(other);
   await expect(page.getByRole('button', { name: 'Queue message' })).toBeVisible();
-  await input.fill('After the agents');
   await input.press('Enter');
   const queue = page.getByRole('list', { name: 'Queued messages' });
   await expect(queue.getByText('After the agents')).toBeVisible();
@@ -360,13 +361,13 @@ test('a message for an account chosen meanwhile waits for the reply instead of t
     w.emitCapability({ kind: 'text', text: 'I will write the plan once the agents report back.' });
     w.emitCapability({ kind: 'backgroundwait', wait: 1 });
   });
+  await input.fill('After the agents, on the second account');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   // Another account needs a process of its own, which would end the background work.
   await agent.click();
   await page.getByRole('option', { name: 'Claude · Second Claude', exact: true }).click();
   await expect(agent).toContainText('Second Claude');
   await expect(page.getByRole('button', { name: 'Queue message' })).toBeVisible();
-  await input.fill('After the agents, on the second account');
   await input.press('Enter');
   const queue = page.getByRole('list', { name: 'Queued messages' });
   await expect(queue.getByText('After the agents, on the second account')).toBeVisible();

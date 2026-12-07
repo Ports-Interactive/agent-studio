@@ -235,7 +235,7 @@ try {
       () => document.querySelector('[aria-label="Send message"]')?.disabled === false,
     );
     await page.button('Send message');
-    await page.waitFor(() => !!document.querySelector('[aria-label="Queue message"]'));
+    await page.waitFor(() => !!document.querySelector('[aria-label="Stop response"]'));
     await type('Reply exactly QUEUED_OK. Do not use tools.');
     await page.waitFor(
       () => document.querySelector('[aria-label="Queue message"]')?.disabled === false,

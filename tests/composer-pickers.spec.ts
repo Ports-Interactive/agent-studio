@@ -9,7 +9,9 @@ import { chooseReasoning } from './reasoning-helper';
 const form = (page: Page) => page.getByRole('form', { name: 'Message composer', exact: true });
 const picker = (page: Page, name: string) =>
   form(page).getByRole('combobox', { name, exact: true });
-const send = (page: Page) => form(page).getByRole('button', { name: /^(Send|Queue) message$/ });
+// The button beside them, which stops a running reply while nothing is written.
+const send = (page: Page) =>
+  form(page).getByRole('button', { name: /^((Send|Queue) message|Stop response)$/ });
 const message = (page: Page) => page.getByLabel('Message', { exact: true });
 const toolbar = (page: Page) => page.locator('.chat-configuration');
 
@@ -88,27 +90,30 @@ test('Model and Reasoning stay beside the send button as replies start and end @
   const idle = [];
   for (const width of widths) idle.push(await places(page, width));
 
-  // A running reply's own buttons come before them, so nothing moves under the pointer.
+  // The button becomes Stop where it is and Steer comes before them, so nothing moves under the
+  // pointer.
   await message(page).fill('Keep it open');
   await send(page).click();
   const stop = form(page).getByRole('button', { name: 'Stop response', exact: true });
   await expect(stop).toBeVisible();
-  const steer = form(page).getByRole('button', { name: 'Steer now', exact: true });
+  const steer = form(page).getByRole('button', { name: 'Steer', exact: true });
   for (const [index, width] of widths.entries())
     await expect.poll(() => places(page, width), `at ${width}px`).toEqual(idle[index]);
   await page.setViewportSize({ width: 1380, height: 900 });
   const running = await besideSend(page);
-  const [first, second] = [(await steer.boundingBox())!, (await stop.boundingBox())!];
-  expect(first.x + first.width).toBeLessThan(second.x);
-  expect(second.x + second.width).toBeLessThan(running.model.x);
-  // A narrow chat has those two on the tools' line and the three on the next.
+  expect(running.button).toEqual(await stop.boundingBox());
+  const before = (await steer.boundingBox())!;
+  expect(before.x + before.width).toBeLessThan(running.model.x);
+  // Its word fits beside its icon here (composer-stop.spec.ts tries every width).
+  expect(before.width).toBeGreaterThan(2 * before.height);
+  // A narrow chat has it on the tools' line and the three on the next.
   await page.setViewportSize({ width: 780, height: 900 });
   const middle = async (each: Locator) => {
     const box = (await each.boundingBox())!;
     return Math.round(box.y + box.height / 2);
   };
   const tools = await middle(form(page).getByRole('button', { name: 'Templates', exact: true }));
-  expect([await middle(steer), await middle(stop)]).toEqual([tools, tools]);
+  expect(await middle(steer)).toBe(tools);
   expect((await besideSend(page)).model.y).toBeGreaterThan(tools);
   await page.setViewportSize({ width: 1380, height: 900 });
 

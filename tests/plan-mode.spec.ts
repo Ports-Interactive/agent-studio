@@ -86,7 +86,7 @@ test('Claude entry and implementation require explicit decisions, retain drafts 
     (window as any).emitCapability({ kind: 'text', text: 'I will keep planning.' });
     (window as any).finishCapabilities('complete');
   });
-  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1380, height: 900 });
   await page.reload();
   await page.getByRole('tab', { name: /History/ }).click();

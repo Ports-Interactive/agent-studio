@@ -24,7 +24,7 @@ const call = (id: string, operation: string, name: string, extra = {}) => ({
 async function steer(page: Page, text: string) {
   const input = page.getByLabel('Message', { exact: true });
   await input.fill(text);
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(input).toHaveValue('');
 }
 // The reply as it reads from top to bottom: each part of its work under a heading of its own,
@@ -78,9 +78,9 @@ test('steers the active reply, keeps queue behavior, and restores accepted histo
   const input = page.getByLabel('Message', { exact: true });
   await input.fill('Initial task');
   await input.press('Enter');
-  await expect(page.getByRole('button', { name: 'Steer now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
   await input.fill('Check the tests first');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(input).toHaveValue('');
   await expect(steers(page)).toContainText('Check the tests first');
   expect(await page.evaluate(() => localStorage.getItem('test-run-count'))).toBe('1');
@@ -89,7 +89,7 @@ test('steers the active reply, keeps queue behavior, and restores accepted histo
   expect(sent.runId).toBe(request.runId);
   expect(sent.connectionId).toBe(request.agent.connectionId);
   await input.fill('/some-skill');
-  await expect(page.getByRole('button', { name: 'Steer now' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeDisabled();
   await input.fill('Do this afterward');
   await input.press('Enter');
   await expect(page.getByRole('list', { name: 'Queued messages' })).toContainText(
@@ -97,7 +97,7 @@ test('steers the active reply, keeps queue behavior, and restores accepted histo
   );
   await page.screenshot({ path: 'artifacts/steering/desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('button', { name: 'Steer now' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Stop response' })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'artifacts/steering/mobile.png' });
@@ -123,7 +123,7 @@ test('failed delivery preserves text, and a late confirmation cannot erase a new
   await input.press('Enter');
   await page.evaluate(() => ((window as any).steeringFailure = true));
   await input.fill('Correction');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Your steering was not sent');
   await expect(input).toHaveValue('Correction');
   await expect(steers(page)).toHaveCount(0);
@@ -132,12 +132,15 @@ test('failed delivery preserves text, and a late confirmation cannot erase a new
     (window as any).holdSteering = true;
   });
   await input.fill('New correction');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Queue message' })).toBeDisabled();
+  // What the composer holds is on its way, so its button stops the reply.
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeEnabled();
   // Only a steer the reply took becomes a message.
   await expect(steers(page)).toHaveCount(0);
+  // Another message written meanwhile waits for the steer.
   await input.fill('Keep this draft');
+  await expect(page.getByRole('button', { name: 'Queue message' })).toBeDisabled();
   await page.evaluate(() => (window as any).releaseSteering());
   await expect(steers(page)).toContainText('New correction');
   await expect(input).toHaveValue('Keep this draft');
@@ -151,7 +154,7 @@ test('retry retains the stopped attempt and its accepted steering', async ({ pag
   await input.fill('Initial task');
   await input.press('Enter');
   await input.fill('Preserve the existing file');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(input).toHaveValue('');
   await page.getByRole('button', { name: 'Stop response' }).click();
   await page.getByRole('button', { name: 'Retry', exact: true }).click();

@@ -264,7 +264,7 @@ pre {
   :is(.icon-button, .send-button, .attach-button):not(:disabled):active {
     scale: 0.93;
   }
-  :is(.primary, .danger, .secondary, .stop-button, .steer-button):not(
+  :is(.primary, .danger, .secondary, .steer-button):not(
       :disabled,
       [role='menuitem'],
       .artifact-open,
@@ -2669,9 +2669,9 @@ pre {
 .composer textarea::placeholder {
   color: var(--text-faint);
 }
-/* The tools, a running reply's Steer now and Stop response, then the model, reasoning and send
-   button: one row that wraps, the tools being its own items, so what follows them keeps to the end
-   of their last line while it has room. */
+/* The tools, a running reply's Steer, then the model, reasoning and send button: one row that
+   wraps, the tools being its own items, so what follows them keeps to the end of their last line
+   while it has room. */
 .composer-bottom {
   display: flex;
   flex-wrap: wrap;
@@ -2868,15 +2868,48 @@ pre {
   object-fit: contain;
   border-radius: var(--radius-md);
 }
-/* A running reply's Steer now and Stop response stand at the end of the line they are on, the
-   tools' while it has room for them: they take what is left of it. */
-.composer-running {
+/* A running reply's Steer stands at the end of the line it is on, the tools' while that has room
+   for its icon, all the row counts as it wraps. This box then takes what the line has left, and
+   where that holds the word too the button is as wide as both; otherwise it is a square, and the
+   word wraps out of its face. */
+.composer-steer {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 1 0 var(--control-md);
   justify-content: flex-end;
-  align-items: center;
-  gap: 4px 8px;
+  min-width: 0;
+}
+.steer-button {
+  --with-word: calc(31px + 16px * var(--control-scale) + var(--word));
+  position: relative;
+  flex: none;
+  width: clamp(var(--control-md), (100% - var(--with-word)) * 9999, var(--with-word));
+  height: var(--control-md);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  animation: fade-in var(--duration) ease;
+}
+.steer-button:not(:disabled):hover {
+  background: var(--surface-3);
+  border-color: var(--border-hover);
+}
+.steer-face {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 7px;
+  height: calc(var(--control-md) - 2px);
+  overflow: hidden;
+}
+.steer-face > span {
+  display: grid;
+  place-items: center;
+  height: calc(var(--control-md) - 2px);
 }
 /* The next message's model and reasoning beside the button that sends it, never apart, at the end
    of the row's last line. Short of room, the longer name gives way first, as the toolbar's do. */
@@ -2927,24 +2960,31 @@ pre {
   color: var(--text-faint);
   box-shadow: none;
 }
-/* They show while a reply runs, fading in beside the send button. */
-.stop-button,
-.steer-button {
-  height: var(--control-md);
-  padding: 0 11px;
-  gap: 7px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: 500;
+/* Its glyph fades in as the button turns into Stop and back. */
+.send-button > .lucide:not(.spinning) {
   animation: fade-in var(--duration) ease;
 }
-.stop-button:not(:disabled):hover,
-.steer-button:not(:disabled):hover {
-  background: var(--surface-3);
+/* While a reply runs, the send button stops it whenever there is nothing to send: quieter than the
+   arrow it turns into once something is written. It looks the same in the moment before it answers,
+   and dims only while the reply is stopping. */
+.stop-button,
+.stop-button:disabled {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: none;
+  cursor: default;
+}
+.stop-button:not(:disabled) {
+  cursor: pointer;
+}
+.stop-button:not(:disabled):hover {
   border-color: var(--border-hover);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.stop-button > .spinning {
+  color: var(--text-muted);
 }
 .queued-messages {
   list-style: none;
@@ -3715,6 +3755,12 @@ pre {
   }
   .composer-send .picker-trigger {
     min-height: 44px;
+  }
+  /* A full touch target around Steer, which stays as small as its outline looks best. */
+  .steer-button::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
   }
   .jump-to-end {
     --jump-size: min(var(--control-md), 34px);

@@ -248,10 +248,8 @@ try {
     await page.button('Send message');
     await enabled('Stop response');
   }
-  const ended = () =>
-    page.waitFor(
-      () => ![...document.querySelectorAll('button')].some((b) => b.innerText === 'Stop response'),
-    );
+  // The button that stops or queues while a reply runs sends again.
+  const ended = () => page.waitFor(() => !!document.querySelector('[aria-label="Send message"]'));
   const sentence = 'Then compare the two quarters and list what changed between them. ';
   /** The reader types a sentence while something happens, and the message holds all of it. */
   async function typingThrough(happens) {
@@ -348,7 +346,7 @@ try {
   assert.equal(await paneShown(), false);
   assert.equal(loads.length, seen);
   await desktop.activate(main);
-  await page.button('Steer now');
+  await page.button('Steer');
   await until('the steer', async () => (await draft()) === '');
   await typingThrough(async () => {
     await publish(roadmap);

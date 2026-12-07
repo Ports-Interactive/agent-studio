@@ -107,7 +107,7 @@ test('the foreground PWA chat stays quiet, other chats notify, and leaving the a
     await update((state) => {
       state.conversations[0].messages[0].status = 'complete';
     });
-    await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
     await expect(page.locator('.pending-chat-count')).toHaveText('1');
     expect(deliveries).toEqual([]);
     await update((state) => {

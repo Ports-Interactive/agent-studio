@@ -128,7 +128,7 @@ try {
     !(await page.evaluate(
       () =>
         document.body.innerText.includes('ELICITATION_NATIVE_PASSED') &&
-        !document.querySelector('[aria-label="Stop response"]'),
+        !!document.querySelector('[aria-label="Send message"]'),
     ))
   ) {
     assert(Date.now() < deadline, 'Claude did not continue after receiving input');

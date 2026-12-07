@@ -124,7 +124,7 @@ try {
     await new Promise((r) => setTimeout(r, 2000));
     const marker = `STEERED_${crypto.randomUUID().slice(0, 8)}`;
     await type(`Change the final reply to exactly ${marker} instead of ORIGINAL.`);
-    await page.button('Steer now');
+    await page.button('Steer');
     await page.waitFor(() => !!document.querySelector('[aria-label="Steering message"]'));
     const first = await reply(chat);
     assert(text(first).includes(marker), text(first));

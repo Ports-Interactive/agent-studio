@@ -320,6 +320,8 @@ test('native workflow commands in chat retain reported phases and agents through
     page.locator('.reply-footer .progress-toggle', { hasText: /^\s*Plan/ }),
   ).toContainText('Verify sources');
   await page.screenshot({ path: 'artifacts/native-workflow-progress-browser.png' });
+  // A message being written has the send button. Queued, it leaves it to Stop, then comes back.
+  await page.getByLabel('Message', { exact: true }).press('Enter');
   await page.getByRole('button', { name: 'Stop response' }).click();
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Keep this draft');
   // The same toggle stays in the stopped reply's footer, keeping its panel open.

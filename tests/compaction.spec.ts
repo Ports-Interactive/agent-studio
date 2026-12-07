@@ -20,7 +20,7 @@ async function finish(page: Page, compact = false) {
     w.emitCapability({ kind: 'text', text: compact ? 'Context compacted.' : 'Ready' });
     w.finishCapabilities('complete');
   }, compact);
-  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
 }
 test('manual compaction preserves the draft, shows progress, and survives reload on desktop and mobile', async ({
   page,
@@ -109,6 +109,7 @@ test('Claude sizing and slash compaction preserve arguments, while unsupported a
       compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'manual' },
     }),
   );
+  await input.fill('');
   await page.getByRole('button', { name: 'Stop response' }).click();
   await expect(page.getByLabel('Context compaction')).toContainText('Compaction was not confirmed');
 });

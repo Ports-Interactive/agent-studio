@@ -89,6 +89,7 @@
     GitFork,
     GitPullRequest,
     Rewind,
+    ShipWheel,
     PenLine,
     RotateCcwClock,
     CalendarDays,
@@ -958,9 +959,12 @@
     const heard = m.runId ? heardWaits[m.runId] : undefined;
     return m.status === 'running' && !!(heard === undefined ? m.backgroundWait : heard);
   }
-  // Steering inputs still being delivered, by run.
-  let steeringPending = $state<Record<string, boolean>>({});
+  // The steer each running reply has yet to take, by run, as written: the composer holds it until
+  // then.
+  let steeringPending = $state<Record<string, string>>({});
   let steeringAttempt: { runId: string; text: string; id: string } | undefined;
+  // How wide the interface's font writes the word beside Steer's icon (styles.css).
+  let steerWord = $state(0);
   // Every file the open chat's replies show, connected in one viewer that steps through them.
   const shownFiles = provideFileViewer();
   // The artifact and the sub-agent each chat shows, by conversation. A side panel stays with its
@@ -2584,9 +2588,10 @@
   );
   const activeRunning = $derived((!!activeId && !!runs[activeId]) || !!observedReply);
   const activeStopping = $derived(!!activeId && !!stopping[activeId]);
-  const activeSteering = $derived(
-    !!observedReply?.runId && !!steeringPending[observedReply.runId],
+  const pendingSteer = $derived(
+    observedReply?.runId ? steeringPending[observedReply.runId] : undefined,
   );
+  const activeSteering = $derived(!!pendingSteer);
   // A reply this window started is running in any conversation.
   const localRunning = $derived(Object.keys(runs).length > 0);
   // Background work this computer still runs for each chat, including after its reply.
@@ -2840,6 +2845,33 @@
       (desktop() || paired) &&
       (desktop() || online),
   );
+  // While a reply runs, the send button stops it whenever the composer holds nothing to send
+  // (requested 2026-12-07): nothing is written, or what is written is already on its way to the
+  // reply as a steer. Images being read or kept are something to send.
+  const sendStops = $derived(
+    activeRunning &&
+      (activeStopping ||
+        (!attachedImages.length &&
+          !imagesLoading &&
+          !imagesSending &&
+          (!prompt.trim() || prompt.trim() === pendingSteer))),
+  );
+  // Sending a message turns the arrow into Stop under the same pointer, so Stop answers only after
+  // it has shown for as long as a double click lasts: its second half never stops the reply.
+  let stopReady = $state(false);
+  $effect(() => {
+    if (!sendStops) return;
+    const timer = setTimeout(() => (stopReady = true), 500);
+    return () => {
+      clearTimeout(timer);
+      stopReady = false;
+    };
+  });
+  // A stopped reply hands a queued message back to the composer, which turns Stop into the arrow:
+  // the second half of a double click on Stop does not send it.
+  const sendOnce = (event: MouseEvent) => {
+    if (event.detail > 1) event.preventDefault();
+  };
   // The computers that answer for screens: every host, named by its own environment.
   const screenHosts = $derived.by(() => {
     const fleet = workspace.fleet;
@@ -7986,7 +8018,7 @@
     if (steeringAttempt?.runId !== runId || steeringAttempt.text !== text)
       steeringAttempt = { runId, text, id: crypto.randomUUID() };
     const input = { id: steeringAttempt.id, text };
-    steeringPending[runId] = true;
+    steeringPending[runId] = text;
     attachmentError = '';
     try {
       await steerRun(runId, input, reply.settings?.connectionId);
@@ -10824,24 +10856,45 @@
                       ><FolderGit2 size={16} aria-hidden="true" /></span
                     >{/if}
                 </div>
-                {#if activeRunning}<div class="composer-running">
-                    {#if steeringSupported}<button type="button" class="steer-button" disabled={!canSteer} onclick={steer}
-                      title={attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/') ? 'Images, mentions and commands wait for the next reply' : 'Send to the running reply'}
-                      >{activeSteering ? 'Sending…' : 'Steer now'}</button>{/if}
+                {#if activeRunning && steeringSupported}<div class="composer-steer">
                     <button
-                      class="stop-button"
                       type="button"
-                      onclick={stop}
-                      disabled={activeStopping}
-                      ><CircleStop size={16} />{activeStopping
-                        ? 'Stopping…'
-                        : 'Stop response'}</button
+                      class="steer-button"
+                      style:--word={`${steerWord}px`}
+                      disabled={!canSteer}
+                      onclick={steer}
+                      aria-label={activeSteering ? 'Sending…' : undefined}
+                      title={activeSteering
+                        ? 'Sending…'
+                        : attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/')
+                          ? 'Images, mentions and commands wait for the next reply'
+                          : 'Send to the running reply'}
+                      ><span class="steer-face"
+                        ><span
+                          >{#if activeSteering}<LoaderCircle
+                              size={16}
+                              class="spinning"
+                              aria-hidden="true"
+                            />{:else}<ShipWheel size={16} aria-hidden="true" />{/if}</span
+                        ><span bind:clientWidth={steerWord}>Steer</span></span
+                      ></button
                     >
                   </div>{/if}
                 <!-- The model and reasoning the message goes to stay beside the button that sends
                      it, and wrap with it on narrow composers. -->
                 <div class="composer-send">
-                  {@render modelChoice()}{@render reasoningChoice()}{#if activeRunning}<button
+                  {@render modelChoice()}{@render reasoningChoice()}{#if sendStops}<button
+                      class="send-button stop-button"
+                      type="button"
+                      onclick={stop}
+                      disabled={activeStopping || !stopReady}
+                      aria-label={activeStopping ? 'Stopping…' : 'Stop response'}
+                      title={activeStopping ? 'Stopping…' : 'Stop response'}
+                      >{#if activeStopping}<LoaderCircle
+                          size={17}
+                          class="spinning"
+                        />{:else}<CircleStop size={19} />{/if}</button
+                    >{:else if activeRunning}<button
                       class="send-button"
                       type="submit"
                       disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
@@ -10851,6 +10904,7 @@
                     >{:else}<button
                       class="send-button"
                       type="submit"
+                      onclick={sendOnce}
                       disabled={!canSend || comparing || (!prompt.trim() && !attachedImages.length)}
                       aria-label="Send message"><ArrowUp size={19} /></button
                     >{/if}

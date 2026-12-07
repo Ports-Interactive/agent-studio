@@ -131,7 +131,7 @@ test('an artifact opens beside the chat as the reply makes it, changes it or mak
   await expect(viewer(page)).toHaveClass(/docked/);
   await expect(panel).toHaveCount(0);
   await finish(page, run, 'Both are published, and the counter works.');
-  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   await expect(preview(page).getByRole('heading')).toHaveText('Counter 1');
   await expect(input(page)).toHaveValue('Then compare it with last year');
   // Nothing went to the browser.
@@ -171,7 +171,7 @@ test('an artifact the reader closed stays closed until they write again', async 
   // A steer asks for what comes next.
   await close(panel);
   await input(page).fill('Add the totals');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(input(page)).toHaveValue('');
   await expect(panel).toHaveCount(0);
   await emit(page, run, publish(version(4), 4));

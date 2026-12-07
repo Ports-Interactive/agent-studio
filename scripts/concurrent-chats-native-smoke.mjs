@@ -208,18 +208,8 @@ try {
     chat.sentAt = Date.now();
   };
   const text = (message) => message.blocks.map((b) => b.text ?? '').join('\n');
-  const hasButton = (name) =>
-    page.evaluate(
-      (name) => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === name),
-      name,
-    );
-  const waitForStop = async () => {
-    const deadline = Date.now() + 30_000;
-    while (!(await hasButton('Stop response'))) {
-      assert(Date.now() < deadline, 'Stop response did not appear');
-      await sleep(100);
-    }
-  };
+  const waitForStop = () =>
+    page.waitFor(() => document.querySelector('[aria-label="Stop response"]')?.disabled === false);
   // Live reply states from the Active list's running indicators.
   const running = async () => {
     await page.click('#conversation-tab-active');

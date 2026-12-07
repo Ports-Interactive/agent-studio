@@ -47,7 +47,7 @@ test('what was just written fades in, and a chat opened again shows at once @web
   await expect(page.locator('.message.entering').first()).toHaveCSS('animation-name', 'fade-in');
   // A steer the reply takes fades in with its part of the reply.
   await input(page).fill('Also read two');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(page.locator('.steer-message')).toHaveClass(/entering/);
   await finish(page, 1);
 

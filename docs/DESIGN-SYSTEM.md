@@ -22,22 +22,23 @@ named colors, so every surface follows the selected theme.
   since the chat measures its content to keep its place: a message, the reply it starts or a
   steer written in the last 1.5 seconds (`fresh` in `MessageView.svelte`, so a chat's messages
   show at once when it opens), a question as Claude writes it, an opened disclosure's content
-  and a reply footer panel. A page, sidebar tab or mode fades its view in when chosen, and a new
-  chat's welcome rises 6px; sidebar rows never animate on their own, since they are reused in
-  place as chats reorder, so what they show of agents at work moves apart from them: a message one
-  chat sends another is drawn as a wire in a layer above the list (`MessageFlights.svelte`), and
-  a live mark loops only while its state lasts, as a compaction's, a monitor's, a waiting
-  hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Both move only while the
-  root element has the `sidebar-motion` class, which Sidebar animations in Settings → Appearance
-  takes off (requested 2026-12-07); the marks then stand as they do with motion reduced, and a
-  message's envelope shows without its wire. Compact buttons give a little while pressed, through the `scale`
-  property so their own transforms stay (0.93 for icon buttons, 0.97 for text buttons; never
-  rows, menu items or cards). Another theme crosses over through a view transition. A running
-  reply's calls enter, fold into their group and slide into place with `--duration-slow`,
-  animating only opacity and transforms: layout changes at once and the animation plays over
-  it. Sending a message from the end of a chat glides the conversation to it, while following
-  streamed output stays instant. The global reduced-motion rule stops CSS animations of
-  elements and their `::before` and `::after`; other pseudo-elements (`::backdrop`,
+  and a reply footer panel. In the composer, the send button's glyph fades in as the button turns
+  into Stop and back, and Steer as a reply starts. A page, sidebar tab or mode fades its view in
+  when chosen, and a new chat's welcome rises 6px; sidebar rows never animate on their own, since
+  they are reused in place as chats reorder, so what they show of agents at work moves apart from
+  them: a message one chat sends another is drawn as a wire in a layer above the list
+  (`MessageFlights.svelte`), and a live mark loops only while its state lasts, as a compaction's, a
+  monitor's, a waiting hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Both
+  move only while the root element has the `sidebar-motion` class, which Sidebar animations in
+  Settings → Appearance takes off (requested 2026-12-07); the marks then stand as they do with
+  motion reduced, and a message's envelope shows without its wire. Compact buttons give a little
+  while pressed, through the `scale` property so their own transforms stay (0.93 for icon buttons,
+  0.97 for text buttons; never rows, menu items or cards). Another theme crosses over through a
+  view transition. A running reply's calls enter, fold into their group and slide into place with
+  `--duration-slow`, animating only opacity and transforms: layout changes at once and the
+  animation plays over it. Sending a message from the end of a chat glides the conversation to it,
+  while following streamed output stays instant. The global reduced-motion rule stops CSS
+  animations of elements and their `::before` and `::after`; other pseudo-elements (`::backdrop`,
   `::details-content`) animate only under `prefers-reduced-motion: no-preference`, and script
   animations, that glide and the theme crossfade included, check it themselves.
 - **Cheap selectors.** Every hover change and transition frame restyles elements, so never pair
@@ -287,9 +288,17 @@ mark in the script and `BrandMark.svelte` together.
   them like words and what follows them keeps to the end of the last line while it has room. Model,
   Reasoning and the send button never part (`.composer-send`): the longer name gives way first, and
   a small phone, or one with larger text, gives their arrows up for their names (`.larger-text`, as
-  in the toolbar). A running reply's Steer now and Stop response (`.composer-running`) come before
-  them, at the end of the tools' line while that has room, so the three stay in place as a reply
-  starts or ends. Where the chat runs and who answers stay in the toolbar above.
+  in the toolbar). Where the chat runs and who answers stay in the toolbar above.
+- **Stop and Steer:** the send button also stops a running reply (requested 2026-12-07: "Move the
+  stop button to the send button itself, and rename the steer now to just steer with an icon, you
+  can show the icon only when there is no space"). It is Stop response, in `--surface-2` with an
+  outline, while there is nothing to send, a spinner while the reply is stopping, and the accent's
+  arrow once something is written or attached. Steer comes before Model and Reasoning, at the end of
+  the tools' line while that has room for its icon (`.composer-steer`), so the three stay in place
+  as a reply starts or ends. It shows its word too where that line holds both, and is a square with
+  its icon elsewhere: CSS alone chooses, from the line's room and the word's width, which the page
+  measures since fonts differ, so the word is never cut. On phones it stays `--control-md` high
+  inside a 44px touch area.
 - **Few choices:** two to four short ones worth seeing at once, such as Corners, are a
   `SegmentedChoice.svelte`: a radio group on `--hover`, like a list's filter.
 - **Numbers:** `NumberStepper.svelte` steps a number with its buttons and the arrow keys, and takes a

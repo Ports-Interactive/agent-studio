@@ -264,7 +264,7 @@ test('a retry after rewinding ends Undo rewind so removed messages cannot return
   await expect(page.locator('.message')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Undo rewind' })).toBeVisible();
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo rewind' })).toHaveCount(0);
   const saved = await page.evaluate(
     () => JSON.parse(localStorage.getItem('test-workspace')!).conversations[0],

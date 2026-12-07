@@ -116,7 +116,7 @@ test('a steer sent while the reply waits stands after the text it was sent after
   await page.evaluate(() => ((window as any).holdSteering = true));
   const input = page.getByLabel('Message', { exact: true });
   await input.fill('Stop for now, we will continue later');
-  await page.getByRole('button', { name: 'Steer now' }).click();
+  await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await emit(page, { kind: 'backgroundwait', wait: null });
   await emit(page, { kind: 'text', text: '' });
   await page.evaluate(() => (window as any).releaseSteering());

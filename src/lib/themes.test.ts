@@ -1,0 +1,310 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { contrast, difference, fromHsv, mix, parseColor, toHex, type Rgb } from './colors';
+import {
+  baseColors,
+  defaultTheme,
+  lookOf,
+  otherColors,
+  ownThemeSchema,
+  presets,
+  presetTheme,
+  readThemeText,
+  themeLook,
+  themeText,
+  withColor,
+  type Theme,
+  type ThemeMode,
+} from './themes';
+
+const declarations = (text: string) =>
+  Object.fromEntries(
+    [...text.matchAll(/^\s*(--[a-z0-9-]+):\s*([^;]+);/gm)].map((match) => [
+      match[1],
+      match[2].trim(),
+    ]),
+  );
+const [darkSheet, lightSheet] = readFileSync('src/lib/theme.css', 'utf8').split(
+  ":root[data-theme='light']",
+);
+const sheet: Record<ThemeMode, Record<string, string>> = {
+  dark: declarations(darkSheet),
+  light: { ...declarations(darkSheet), ...declarations(lightSheet) },
+};
+
+const rgb = (color: string) => parseColor(color)!;
+/** A token's color as it shows on a ground, its opacity included. */
+function shownOn(value: string, ground: Rgb): Rgb {
+  const parts = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(value);
+  if (!parts) return rgb(value);
+  const [r, g, b, alpha] = parts.slice(1).map(Number);
+  return mix(ground, { r, g, b }, alpha);
+}
+
+const theme = (colors: Partial<Theme['colors']>, rest: Partial<Theme> = {}): Theme => ({
+  id: 'mine',
+  name: 'Mine',
+  mode: 'dark',
+  colors: { accent: '#c4e88c', background: '#111113', text: '#ececee', ...colors },
+  ...rest,
+});
+
+describe('built-in themes', () => {
+  it('have their own ids and names, one default for each appearance', () => {
+    expect(new Set(presets.map(({ id }) => id)).size).toBe(presets.length);
+    expect(new Set(presets.map(({ name }) => name)).size).toBe(presets.length);
+    for (const mode of ['dark', 'light'] as const)
+      expect(presets.find((each) => each.mode === mode)?.id).toBe(defaultTheme[mode]);
+  });
+
+  it('are dark or light as they say', () => {
+    for (const each of presets) expect(themeLook(each).base, each.name).toBe(each.mode);
+  });
+
+  it('read like one of the user’s own', () => {
+    for (const each of presets) expect(ownThemeSchema.parse(each), each.name).toEqual(each);
+  });
+
+  it('leave the two looks theme.css holds whole to it', () => {
+    for (const mode of ['dark', 'light'] as const)
+      expect(lookOf(presetTheme(defaultTheme[mode])!).tokens).toEqual({});
+    expect(Object.keys(lookOf(presetTheme('nord')!).tokens).length).toBeGreaterThan(40);
+  });
+
+  it('keep text, controls, status and code readable', () => {
+    for (const each of presets) {
+      const { tokens, shown } = themeLook(each);
+      const ratio = (color: string, ground: string) => contrast(rgb(color), rgb(ground));
+      for (const ground of [shown.background, shown.sidebar, tokens['--surface-1']]) {
+        expect(ratio(shown.text, ground), `${each.name} text`).toBeGreaterThanOrEqual(5);
+        expect(ratio(shown.secondary, ground), `${each.name} secondary`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+        expect(ratio(shown.muted, ground), `${each.name} muted`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(tokens['--accent-text'], ground), each.name).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(ratio(tokens['--accent-fg'], shown.accent), each.name).toBeGreaterThanOrEqual(4.5);
+      for (const key of ['success', 'warning', 'danger', 'info'] as const)
+        expect(ratio(shown[key], shown.background), `${each.name} ${key}`).toBeGreaterThanOrEqual(
+          4.1,
+        );
+      for (const key of ['keyword', 'string', 'number', 'title', 'type'] as const)
+        expect(ratio(shown[key], shown.code), `${each.name} ${key}`).toBeGreaterThanOrEqual(4);
+      expect(ratio(shown.comment, shown.code), `${each.name} comment`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('show the colors they name as they name them', () => {
+    for (const each of presets) {
+      const { shown } = themeLook(each);
+      for (const [key, color] of Object.entries(each.colors))
+        expect(shown[key as keyof typeof shown], `${each.name} ${key}`).toBe(color);
+    }
+  });
+});
+
+describe('a theme’s tokens', () => {
+  it('copy theme.css’s status, syntax and series colors', () => {
+    for (const mode of ['dark', 'light'] as const)
+      for (const [name, color] of Object.entries(baseColors[mode]))
+        expect(sheet[mode][name], `${mode} ${name}`).toBe(color);
+  });
+
+  it('come out close to theme.css for its own colors', () => {
+    for (const [mode, apart] of [
+      ['dark', 0.02],
+      ['light', 0.045],
+    ] as const) {
+      const { tokens } = themeLook(presetTheme(defaultTheme[mode])!);
+      const ground = rgb(sheet[mode]['--bg']);
+      for (const [name, value] of Object.entries(tokens)) {
+        expect(sheet[mode][name], `${name} is a token of theme.css`).toBeTruthy();
+        expect(
+          difference(shownOn(value, ground), shownOn(sheet[mode][name], ground)),
+          `${mode} ${name}: ${value}, in theme.css ${sheet[mode][name]}`,
+        ).toBeLessThan(apart);
+      }
+    }
+  });
+
+  it('are colors alone, whatever was chosen', () => {
+    for (const each of presets)
+      for (const [name, value] of Object.entries(themeLook(each).tokens)) {
+        expect(name).toMatch(/^--[a-z0-9-]+$/);
+        expect(value).toMatch(/^(#[0-9a-f]{6}|rgb\(\d+ \d+ \d+ \/ [\d.]+\))$/);
+      }
+  });
+
+  it('take the colors a theme names', () => {
+    const { tokens } = themeLook(
+      theme({ sidebar: '#0a0a20', border: '#445566', danger: '#ff5555', bubble: '#7c4dff' }),
+    );
+    expect(tokens['--bg-sidebar']).toBe('#0a0a20');
+    expect(tokens['--border']).toBe('#445566');
+    expect(tokens['--danger']).toBe('#ff5555');
+    expect(tokens['--quota-excess']).toBe('#ff5555');
+    expect(tokens['--bubble-bg']).toBe('#7c4dff');
+    expect(contrast(rgb(tokens['--bubble-text']), rgb('#7c4dff'))).toBeGreaterThanOrEqual(3.5);
+    // What it does not name stays theme.css's or follows the main colors.
+    expect(tokens['--success']).toBeUndefined();
+    expect(themeLook(theme({})).tokens['--bubble-bg']).toBeUndefined();
+  });
+
+  it('follow the background, not the appearance it is chosen for', () => {
+    expect(themeLook(theme({ background: '#fafafa', text: '#222222' })).base).toBe('light');
+    expect(
+      themeLook(theme({ background: '#101010', text: '#eeeeee' }, { mode: 'light' })).base,
+    ).toBe('dark');
+  });
+
+  it('stay readable with colors that would hide everything', () => {
+    for (let hue = 0; hue < 360; hue += 45)
+      for (const value of [0.02, 0.2, 0.45, 0.7, 1]) {
+        const same = toHex(fromHsv({ h: hue, s: 0.8, v: value }));
+        const every = Object.fromEntries(
+          ['accent', 'background', 'text', ...otherColors].map((key) => [key, same]),
+        );
+        const { tokens, shown } = themeLook(theme(every));
+        const onBackground = (color: string) => contrast(rgb(color), rgb(shown.background));
+        // Black or white alone reaches 4.5 on every color, whichever is further from it.
+        expect(onBackground(shown.text), same).toBeGreaterThanOrEqual(4.5);
+        expect(onBackground(tokens['--text-prose']), same).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(rgb(shown.text), rgb(shown.sidebar)), same).toBeGreaterThanOrEqual(4.4);
+        expect(onBackground(shown.secondary), same).toBeGreaterThanOrEqual(3);
+        expect(onBackground(shown.danger), same).toBeGreaterThanOrEqual(3);
+        expect(
+          contrast(rgb(tokens['--accent-fg']), rgb(shown.accent)),
+          same,
+        ).toBeGreaterThanOrEqual(3.5);
+        expect(contrast(rgb(shown.keyword), rgb(shown.code)), same).toBeGreaterThanOrEqual(3);
+      }
+  });
+
+  it('stand further apart with more contrast, closer with less', () => {
+    const at = (contrast?: number) => themeLook(theme({}, { contrast }));
+    const ratio = (look: ReturnType<typeof at>) =>
+      contrast(rgb(look.shown.muted), rgb(look.shown.background));
+    expect(at(0)).toEqual(at());
+    expect(ratio(at(1))).toBeGreaterThan(ratio(at()) + 1);
+    expect(ratio(at(-1))).toBeLessThan(ratio(at()));
+    expect(ratio(at(-1))).toBeGreaterThanOrEqual(4.5);
+    const opacity = (look: ReturnType<typeof at>) =>
+      Number(/\/ ([\d.]+)\)/.exec(look.tokens['--border'])![1]);
+    expect(opacity(at(1))).toBeGreaterThan(opacity(at()));
+    expect(opacity(at(-1))).toBeLessThan(opacity(at()));
+  });
+
+  it('keep a chart’s six series apart from each other', () => {
+    for (const each of presets) {
+      const { base, tokens } = themeLook(each);
+      const series = [1, 2, 3, 4, 5, 6].map(
+        (n) => tokens[`--viz-${n}`] ?? sheet[base][`--viz-${n}`],
+      );
+      expect(new Set(series).size, `${each.name} ${series}`).toBe(6);
+    }
+  });
+});
+
+describe('changing a theme', () => {
+  const nord = presetTheme('nord')!;
+
+  it('changes one color', () => {
+    expect(withColor(nord, 'accent', '#ff0000')).toEqual({ ...nord.colors, accent: '#ff0000' });
+    expect(withColor(nord, 'bubble', '#ff0000')).toEqual({ ...nord.colors, bubble: '#ff0000' });
+  });
+
+  it('lets a color go back to following the main ones', () => {
+    expect(withColor(nord, 'sidebar', undefined).sidebar).toBeUndefined();
+    // The main colors are always there.
+    expect(withColor(nord, 'text', undefined).text).toBe(nord.colors.text);
+  });
+
+  it('lets go of what suited the old background, but not of the user’s own colors', () => {
+    const changed = withColor(nord, 'background', '#101820');
+    expect(changed.background).toBe('#101820');
+    expect(changed.sidebar).toBeUndefined();
+    expect(changed.code).toBeUndefined();
+    expect(changed.string).toBe(nord.colors.string);
+    const mine: Theme = {
+      ...nord,
+      id: 'mine',
+      from: 'nord',
+      colors: { ...nord.colors, sidebar: '#123456' },
+    };
+    expect(withColor(mine, 'background', '#101820').sidebar).toBe('#123456');
+    expect(withColor(mine, 'background', '#101820').code).toBeUndefined();
+  });
+
+  it('brings back what came with its first background once it has that again', () => {
+    const mine: Theme = { ...nord, id: 'mine', from: 'nord' };
+    const changed = { ...mine, colors: withColor(mine, 'background', '#101820') };
+    expect(withColor(changed, 'background', nord.colors.background)).toEqual(nord.colors);
+    const own = { ...changed, colors: { ...changed.colors, sidebar: '#123456' } };
+    expect(withColor(own, 'background', nord.colors.background)).toEqual({
+      ...nord.colors,
+      sidebar: '#123456',
+    });
+  });
+});
+
+describe('themes as text', () => {
+  it('come back as they were copied', () => {
+    const mine = theme({ sidebar: '#0a0a20' }, { contrast: 0.25, from: 'nord' });
+    const { name, mode, colors, contrast } = mine;
+    expect(readThemeText(themeText(mine))).toEqual({ name, mode, colors, contrast });
+    expect(themeText(mine)).not.toContain('"id"');
+    for (const each of presets)
+      expect(readThemeText(themeText(each)), each.name).toEqual({
+        name: each.name,
+        mode: each.mode,
+        colors: each.colors,
+      });
+  });
+
+  it('may be written by hand or come from a chat', () => {
+    const pasted = readThemeText(
+      '```json\n{"colors":{"accent":"F80","background":"rgb(250 250 250)","text":"#222"}}\n```',
+    );
+    expect(pasted).toEqual({
+      name: 'Imported theme',
+      mode: 'light',
+      colors: { accent: '#ff8800', background: '#fafafa', text: '#222222' },
+    });
+  });
+
+  it('keep what can be read', () => {
+    const pasted = readThemeText(
+      JSON.stringify({
+        name: ' Night\nshift ',
+        mode: 'sideways',
+        contrast: 9,
+        colors: {
+          accent: '#f80',
+          background: '#111',
+          text: '#eee',
+          sidebar: 'url(https://example.com)',
+          keyword: '#0af',
+          unknown: '#fff',
+        },
+      }),
+    );
+    expect(pasted).toEqual({
+      name: 'Night shift',
+      mode: 'dark',
+      colors: { accent: '#ff8800', background: '#111111', text: '#eeeeee', keyword: '#00aaff' },
+    });
+  });
+
+  it('are refused without the three main colors', () => {
+    for (const text of [
+      '',
+      'nord',
+      '[]',
+      'null',
+      '{}',
+      '{"colors":{"accent":"#fff","background":"#000"}}',
+      '{"colors":{"accent":"#fff","background":"#000","text":"red"}}',
+    ])
+      expect(readThemeText(text), text).toBeUndefined();
+  });
+});

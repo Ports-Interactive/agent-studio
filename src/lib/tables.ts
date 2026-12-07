@@ -14,8 +14,14 @@ export const numeric = (cell: string) =>
 /**
  * How wide each column starts: from the longest cell of each column, as the computer keeping the
  * table reports it, so a long value further down is never cut; else from what its first rows hold.
+ * `scale` is how much larger than usual its text is.
  */
-export function columnWidths(rows: string[][], columns: number, lengths?: number[]): number[] {
+export function columnWidths(
+  rows: string[][],
+  columns: number,
+  lengths?: number[],
+  scale = 1,
+): number[] {
   const longest = Array<number>(columns).fill(0);
   if (lengths) lengths.forEach((length, column) => (longest[column] = length));
   else
@@ -24,7 +30,9 @@ export function columnWidths(rows: string[][], columns: number, lengths?: number
         if (column < columns) longest[column] = Math.max(longest[column], cell.length);
       });
   return longest.map((length) =>
-    Math.min(360, Math.max(56, Math.round(Math.min(length, 48) * 7.4 + 22))),
+    Math.round(
+      Math.min(360 * scale, Math.max(56 * scale, Math.min(length, 48) * 7.4 * scale + 22)),
+    ),
   );
 }
 

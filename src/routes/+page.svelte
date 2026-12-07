@@ -568,7 +568,7 @@
   import { createVirtualSpace, type VirtualSpace } from '$lib/virtual-space';
   import { atEnd, createSeenEnd, watchReader } from '$lib/seen-end';
   import '$lib/styles.css';
-  import { initAppearance } from '$lib/appearance.svelte';
+  import { appearance, initAppearance } from '$lib/appearance.svelte';
 
   initAppearance();
 
@@ -9736,7 +9736,11 @@
                 >Back to comparison</button
               >
             </div>{/if}
-          <div class="chat-toolbar" aria-label="Conversation settings">
+          <div
+            class="chat-toolbar"
+            class:larger-text={appearance.textScale > 1.1}
+            aria-label="Conversation settings"
+          >
             <div class="chat-configuration">
               <div class="chat-setting computer-setting">
                 <ChoicePicker
@@ -9866,7 +9870,7 @@
                   value={selectedAgentOption}
                   options={agentOptions}
                   width={listedColumns.length
-                    ? quotaBarsWidth(listedColumns.length) + 312
+                    ? quotaBarsWidth(listedColumns.length) + 312 * appearance.textScale
                     : undefined}
                   asideWidth={quotaBarsWidth(listedColumns.length)}
                   fallbackToFirst={false}

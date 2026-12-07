@@ -168,8 +168,10 @@
   }
 </script>
 
+<!-- A graph's steps keep where they were put, so its cards keep their size and its zoom follows
+     the interface's size (WorkflowFit). -->
 <div
-  class="workflow-canvas"
+  class="workflow-canvas unscaled"
   role="application"
   aria-label={label}
   bind:clientWidth={width}
@@ -181,7 +183,7 @@
     {nodeTypes}
     {edgeTypes}
     minZoom={0.15}
-    maxZoom={1.75}
+    maxZoom={1.75 * appearance.textScale}
     colorMode={appearance.resolved}
     nodesConnectable={editable}
     elementsSelectable

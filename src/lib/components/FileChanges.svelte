@@ -279,7 +279,7 @@
     background: var(--hover);
   }
   .file-path {
-    flex: 1 1 160px;
+    flex: 1 1 calc(160px * var(--text-scale));
     overflow-wrap: anywhere;
     min-width: 0;
     color: var(--text);
@@ -297,7 +297,7 @@
     background: var(--hover);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 17px;
+    line-height: calc(17px * var(--text-scale));
   }
   .file-kind.new-file {
     background: var(--success-soft);

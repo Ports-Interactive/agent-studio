@@ -726,7 +726,7 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 6px;
-    max-width: min(86%, 680px);
+    max-width: min(86%, 680px * var(--chat-scale));
     /* The reply goes on as far below the bubble as a reply begins below any other message. */
     margin: 14px 0 48px;
   }
@@ -788,13 +788,14 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    flex: 1 1 220px;
+    flex: 1 1 calc(220px * var(--text-scale));
     min-width: 0;
   }
-  /* A 12px line at this leading is 19.2px tall, so the 15px icon sits 2px down. */
+  /* A 12px line at this leading is 19.2px tall, so the 15px icon sits 2px down, and further once
+     the text is larger, since the line grows faster than the icon. */
   .usage-limit-line > :global(svg) {
     flex-shrink: 0;
-    margin-top: 2px;
+    margin-top: calc(9.5px * var(--text-scale) / var(--control-scale) - 7.5px);
     color: var(--warning);
   }
   .usage-limit-text {

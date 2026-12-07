@@ -80,7 +80,7 @@
   }
   details {
     margin: 12px 0;
-    max-width: 640px;
+    max-width: calc(640px * var(--text-scale));
   }
   summary {
     width: fit-content;

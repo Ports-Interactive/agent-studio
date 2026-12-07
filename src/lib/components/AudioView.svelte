@@ -195,8 +195,8 @@
     display: grid;
     flex-shrink: 0;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: calc(32px * var(--control-scale));
+    height: calc(32px * var(--control-scale));
     padding: 0;
     border: 0;
     border-radius: 50%;
@@ -310,8 +310,8 @@
     display: grid;
     flex-shrink: 0;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: calc(28px * var(--control-scale));
+    height: calc(28px * var(--control-scale));
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
@@ -336,7 +336,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -391,8 +391,8 @@
     color: var(--viewer-text-muted);
   }
   .large .audio-play {
-    width: 48px;
-    height: 48px;
+    width: calc(48px * var(--control-scale));
+    height: calc(48px * var(--control-scale));
   }
   .large .audio-time {
     font-size: var(--text-sm);
@@ -403,8 +403,8 @@
     border-radius: 3px;
   }
   .large .audio-mute {
-    width: 36px;
-    height: 36px;
+    width: calc(36px * var(--control-scale));
+    height: calc(36px * var(--control-scale));
     color: var(--viewer-text-muted);
   }
   .large .audio-mute:hover,

@@ -56,6 +56,9 @@
     width: var(--mark-size);
     height: var(--mark-size);
   }
+  .glyph {
+    font-family: var(--font-brand);
+  }
   .version {
     font-family: var(--font-sans);
     font-weight: 600;
@@ -81,7 +84,7 @@
   }
   .pill {
     --mark-size: 26px;
-    min-width: 58px;
+    min-width: calc(38px + 20px * var(--text-scale));
     border-radius: var(--radius-md);
     font-size: var(--text-sm);
   }

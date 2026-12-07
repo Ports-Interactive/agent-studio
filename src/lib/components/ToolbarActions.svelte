@@ -4,6 +4,14 @@
   let { children }: { children: Snippet } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
+  let toggle: HTMLButtonElement;
+  // The button shows only where the actions are folded into its menu.
+  let toggleWidth = $state(0);
+  // What an action of the menu opens gives focus back to the button, which stays in sight.
+  function chosen(event: MouseEvent) {
+    if (open && toggleWidth && !(event.target as Element).closest('[aria-haspopup]'))
+      toggle.focus();
+  }
 </script>
 
 <svelte:document
@@ -19,9 +27,13 @@
     class="icon-button mobile-actions-toggle"
     aria-label="Conversation actions"
     aria-expanded={open}
+    bind:this={toggle}
+    bind:offsetWidth={toggleWidth}
     onclick={() => (open = !open)}><Ellipsis size={21} /></button
   >
-  <div class="action-items" class:open>{@render children()}</div>
+  <div class="action-items" class:open={open && toggleWidth > 0} onclickcapture={chosen}>
+    {@render children()}
+  </div>
 </div>
 
 <style>
@@ -36,33 +48,41 @@
   .mobile-actions-toggle {
     display: none;
   }
+  .action-items.open {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 31;
+    padding: 6px;
+    background: var(--surface-overlay);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
+    animation: fade-in var(--duration-fast) ease;
+  }
   @media (max-width: 1100px) {
-    .action-items {
+    .action-items:not(.open) {
       gap: 0;
     }
   }
   /* A narrow chat area keeps the actions in the same menu, at its own size. */
-  @container chat-area (max-width: 560px) {
+  @container chat-area (max-width: 40em) {
     .mobile-actions-toggle {
       display: flex;
     }
-    .action-items {
+    .action-items:not(.open) {
       display: none;
     }
-    .action-items.open {
-      display: grid;
-      grid-template-columns: repeat(3, auto);
-      gap: 2px;
-      position: absolute;
-      right: 0;
-      top: calc(100% + 6px);
-      z-index: 31;
-      padding: 6px;
-      background: var(--surface-overlay);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-xl);
-      box-shadow: var(--shadow-lg);
-      animation: fade-in var(--duration-fast) ease;
+  }
+  /* Larger text takes their room for the settings' names while the chat is wider still. */
+  @container chat-area (max-width: 55em) {
+    :global(.larger-text) .mobile-actions-toggle {
+      display: flex;
+    }
+    :global(.larger-text) .action-items:not(.open) {
+      display: none;
     }
   }
   @media (max-width: 650px) {
@@ -71,23 +91,13 @@
       width: 44px;
       height: 44px;
     }
-    .action-items {
+    .action-items:not(.open) {
       display: none;
     }
     .action-items.open {
-      display: grid;
       grid-template-columns: repeat(3, 44px);
       gap: 4px;
-      position: absolute;
-      right: 0;
       top: 48px;
-      z-index: 31;
-      padding: 6px;
-      background: var(--surface-overlay);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-xl);
-      box-shadow: var(--shadow-lg);
-      animation: fade-in var(--duration-fast) ease;
     }
     .action-items :global(.icon-button) {
       width: 44px;

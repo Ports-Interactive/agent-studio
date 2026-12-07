@@ -141,7 +141,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 18px 28px;
   }
-  @container (max-width: 450px) {
+  /* As wide as an account's own limits are when they fold, counted from this smaller text. */
+  @container (max-width: 40.98em) {
     .columns .pool-limits {
       grid-template-columns: minmax(0, 1fr);
       gap: 16px;

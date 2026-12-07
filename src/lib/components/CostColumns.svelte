@@ -13,6 +13,7 @@
 </script>
 
 <script lang="ts">
+  import { appearance } from '$lib/appearance.svelte';
   import { REST, axisTicks, normalTicks, type CostSeries } from '$lib/cost-report';
   import CostTip, { type CostLine } from './CostTip.svelte';
   // Columns from one baseline, stacked by series when there are several, or above and below it
@@ -59,19 +60,22 @@
   const base = $derived(middle ? height / 2 : 0);
   const pixels = (value: number) => (value / top) * (height - base);
   const slot = $derived(width / Math.max(1, columns.length));
-  // As many names under the columns as fit, counted from the end the chart is read from.
+  // As many names under the columns as fit, a letter taking 6px at the usual text size, counted
+  // from the end the chart is read from.
   const every = $derived(
     Math.max(
       1,
       Math.ceil(
-        (Math.max(0, ...columns.map((column) => column.mark.length)) * 6 + 12) / (slot || 1),
+        (Math.max(0, ...columns.map((column) => column.mark.length)) * 6 * appearance.textScale +
+          12) /
+          (slot || 1),
       ),
     ),
   );
   const named = (index: number) =>
     (anchor === 'end' ? columns.length - 1 - index : index) % every === 0;
   // Amounts above the columns: each one's where it fits, else the highest's alone.
-  const roomy = $derived(slot >= 52);
+  const roomy = $derived(slot >= 52 * appearance.textScale);
   const peak = $derived(columns.findIndex((column) => column.total === highest));
 
   let chart: HTMLElement;
@@ -221,7 +225,7 @@
   .frame {
     position: relative;
     /* With room for the amount above the highest column. */
-    height: calc(var(--plot-height) + 20px);
+    height: calc(var(--plot-height) + 20px * var(--text-scale));
     margin-inline: var(--chart-gutter) var(--chart-end, 0px);
   }
   .line {
@@ -247,7 +251,7 @@
   }
   .plot {
     position: absolute;
-    inset: 20px 0 0;
+    inset: calc(20px * var(--text-scale)) 0 0;
     display: flex;
   }
   .slot {
@@ -302,7 +306,7 @@
   }
   .marks {
     display: flex;
-    height: 22px;
+    height: calc(22px * var(--text-scale));
     margin-inline: var(--chart-gutter) var(--chart-end, 0px);
     color: var(--text-muted);
     font-size: var(--text-xs);

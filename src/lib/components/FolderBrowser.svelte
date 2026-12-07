@@ -523,7 +523,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 188px minmax(0, 1fr);
+    grid-template-columns: calc(188px * var(--text-scale)) minmax(0, 1fr);
     gap: 14px;
   }
   .browser-places {
@@ -617,7 +617,7 @@
     border-radius: var(--radius-sm);
     font-size: var(--text-base);
     color: var(--text-muted);
-    max-width: 240px;
+    max-width: calc(240px * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -693,8 +693,8 @@
     box-shadow: none;
   }
   .clear-filter {
-    width: 26px;
-    height: 26px;
+    width: calc(26px * var(--control-scale));
+    height: calc(26px * var(--control-scale));
   }
   .hidden-toggle {
     flex-direction: row;
@@ -772,7 +772,7 @@
     color: var(--accent-text);
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
-    line-height: 16px;
+    line-height: calc(16px * var(--text-scale));
   }
   .folder-open :global(.folder-chevron) {
     flex-shrink: 0;
@@ -858,7 +858,7 @@
       border-radius: var(--radius-full);
     }
     .place span {
-      max-width: 120px;
+      max-width: calc(120px * var(--text-scale));
     }
     .filter-bar {
       flex-wrap: wrap;

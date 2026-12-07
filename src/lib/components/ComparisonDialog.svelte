@@ -127,7 +127,7 @@
     overflow-wrap: anywhere;
   }
   .file-status {
-    flex: 0 0 64px;
+    flex: 0 0 calc(64px * var(--text-scale));
     color: var(--text-muted);
   }
   .file-status[data-status='added'] {

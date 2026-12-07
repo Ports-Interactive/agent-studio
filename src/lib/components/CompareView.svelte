@@ -337,7 +337,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 20px;
+    height: calc(20px * var(--control-scale));
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-xs);
@@ -357,7 +357,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 6px;
     border: 0;
     border-radius: var(--radius-sm);

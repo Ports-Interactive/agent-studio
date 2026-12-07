@@ -1,9 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { appearance } from '$lib/appearance.svelte';
 
   let { onresize }: { onresize: (width: number) => void } = $props();
   const storageKey = 'agent-studio.sidebar-width';
-  const minWidth = 180;
+  // What holds the tabs side by side at the usual text size, and more once the text is larger.
+  const least = 180;
+  const larger = $derived(Math.max(1, appearance.textScale));
+  const minWidth = $derived(Math.round(least * larger));
   let viewportWidth = $state(1380);
   let preferredWidth = $state<number>();
   let handle = $state<HTMLDivElement>();
@@ -13,8 +17,14 @@
     width: number;
     previous?: number;
   }>();
-  const maxWidth = $derived(Math.max(minWidth, Math.min(480, viewportWidth - 600)));
-  const defaultWidth = $derived(viewportWidth <= 900 ? 190 : viewportWidth <= 1150 ? 210 : 236);
+  const maxWidth = $derived(
+    Math.max(minWidth, Math.min(Math.round(480 * larger), viewportWidth - 600)),
+  );
+  const defaultWidth = $derived(
+    Math.round(
+      (viewportWidth <= 900 ? 190 : viewportWidth <= 1150 ? 210 : 236) * appearance.controlScale,
+    ),
+  );
   const width = $derived(Math.max(minWidth, Math.min(maxWidth, preferredWidth ?? defaultWidth)));
 
   $effect(() => {
@@ -31,7 +41,7 @@
   onMount(() => {
     try {
       const saved = Number(localStorage.getItem(storageKey));
-      if (Number.isFinite(saved) && saved >= minWidth && saved <= 480) preferredWidth = saved;
+      if (Number.isFinite(saved) && saved >= least) preferredWidth = saved;
     } catch {
       // This optional layout preference can stay in memory when storage is unavailable.
     }

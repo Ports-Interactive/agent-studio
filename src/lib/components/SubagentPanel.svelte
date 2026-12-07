@@ -385,17 +385,18 @@
     color: var(--text-muted);
   }
   .task p {
-    max-width: min(92%, 560px);
+    max-width: min(92%, 560px * var(--chat-scale));
     margin: 0;
     padding: 10px 15px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 18px 18px 6px 18px;
+    background: var(--bubble-bg);
+    border: 1px solid var(--bubble-border);
+    border-radius: var(--bubble-radius);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: var(--text-base);
-    line-height: var(--leading-normal);
-    color: var(--text);
+    font-family: var(--chat-font);
+    font-size: calc(13px * var(--chat-scale));
+    line-height: calc(var(--leading-prose) - 0.1);
+    color: var(--bubble-text);
   }
   .note {
     margin: 4px 0;

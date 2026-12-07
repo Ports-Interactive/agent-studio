@@ -34,6 +34,7 @@
   import WorkflowIcon from './WorkflowIcon.svelte';
   import DriverPicker from './DriverPicker.svelte';
   import ConnectionDialog from './ConnectionDialog.svelte';
+  import { appearance } from '$lib/appearance.svelte';
   import type { Conversation } from '$lib/domain';
   import { jsonEqual } from '$lib/json-equal';
   import { formatReplyTime } from '$lib/replies';
@@ -139,7 +140,7 @@
   let filter = $state<string>();
   // Narrow, the side details lie over the graph instead of beside it.
   let width = $state(0);
-  const narrow = $derived(variant === 'panel' || (width > 0 && width < 820));
+  const narrow = $derived(variant === 'panel' || (width > 0 && width < 820 * appearance.textScale));
 
   // ---- A definition being edited: saved as you go, merged with what the agent saves ----------
   let draft = $state<WorkflowDefinition>();
@@ -468,19 +469,16 @@
     event.preventDefault();
     items[(next + items.length) % items.length].focus();
   }
-  const menuPlace = $derived.by(() => {
-    if (!contextMenu) return undefined;
-    const x = Math.min(contextMenu.screen.x, window.innerWidth - 340);
-    const y = Math.min(contextMenu.screen.y, window.innerHeight - 340);
-    return { x: Math.max(8, x), y: Math.max(8, y) };
-  });
-  // The step menu where a connection was dropped stays within the window.
-  const dropPlace = $derived.by(() => {
-    if (!dropMenu) return undefined;
-    const x = Math.min(dropMenu.screen.x, window.innerWidth - 340);
-    const y = Math.min(dropMenu.screen.y, window.innerHeight - 320);
-    return { x: Math.max(8, x), y: Math.max(8, y) };
-  });
+  // A menu opens at its point of the graph, whole within the window whatever its size.
+  function openAt(menu: HTMLElement, at: { x: number; y: number }) {
+    const place = ({ x, y }: { x: number; y: number }) => {
+      const { width, height } = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    };
+    place(at);
+    return { update: place };
+  }
   // ---- A run being followed --------------------------------------------------------------------
   const runDoc = $derived(open?.doc.kind === 'run' ? readRun(open.doc.body) : undefined);
   // The chats that belong to the run, which deleting it may delete too.
@@ -545,7 +543,7 @@
   const sideBeside = $derived(
     kind === 'definition'
       ? (!!selectedNode || settingsOpen) && !narrow
-      : historyOpen && !!runDoc && width > 560,
+      : historyOpen && !!runDoc && width > 560 * appearance.textScale,
   );
   const sideDefault = $derived(
     kind === 'definition'
@@ -957,13 +955,12 @@
             >
           </aside>
         {/if}
-        {#if dropMenu && dropPlace}
+        {#if dropMenu}
           <div
             class="menu drop-menu"
             role="menu"
             aria-label="Add a step here"
-            style:left={`${dropPlace.x}px`}
-            style:top={`${dropPlace.y}px`}
+            use:openAt={dropMenu.screen}
           >
             {#each nodeTypeIds.filter((t) => t !== 'start') as type (type)}
               <button role="menuitem" onclick={() => addStep(type, dropMenu!.at, dropMenu!.from)}
@@ -1035,7 +1032,7 @@
       contextMenu = undefined;
   }}
 />
-{#if contextMenu && menuPlace}
+{#if contextMenu}
   {@const target = contextMenu}
   <div
     class="menu context-menu"
@@ -1045,8 +1042,7 @@
     role="menu"
     tabindex="-1"
     aria-label={target.kind === 'pane' ? 'Graph' : target.kind === 'edge' ? 'Connection' : 'Step'}
-    style:left={`${menuPlace.x}px`}
-    style:top={`${menuPlace.y}px`}
+    use:openAt={target.screen}
   >
     {#if kind === 'definition' && draft}
       {#if target.kind === 'pane'}
@@ -1216,7 +1212,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    flex: 1 1 150px;
+    flex: 1 1 calc(150px * var(--text-scale));
   }
   .workflow-heading > :global(svg) {
     flex-shrink: 0;
@@ -1246,7 +1242,7 @@
   }
   .title-input {
     width: 100%;
-    max-width: 480px;
+    max-width: calc(480px * var(--text-scale));
     padding: 2px 6px;
     margin-left: -7px;
     border-color: transparent;
@@ -1293,7 +1289,7 @@
     color: var(--accent-hover);
   }
   /* Too narrow for the buttons' names, they keep their icons and their names on hover. */
-  @container (max-width: 520px) {
+  @container (max-width: 37.2em) {
     .workflow-tools .label {
       display: none;
     }
@@ -1316,7 +1312,7 @@
   .runs-picker {
     flex-shrink: 1;
     min-width: 0;
-    max-width: 200px;
+    max-width: calc(200px * var(--text-scale));
   }
   .runs-picker :global(.runs-live) {
     color: var(--accent-text);
@@ -1351,14 +1347,15 @@
     box-shadow: var(--shadow-lg);
     animation: fade-in var(--duration-fast) ease;
   }
-  .drop-menu {
-    position: fixed;
-    z-index: 40;
-  }
-  /* A right-click menu: one column of actions, or the steps to add and the graph's actions. */
+  .drop-menu,
   .context-menu {
     position: fixed;
     z-index: 40;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+  /* A right-click menu: one column of actions, or the steps to add and the graph's actions. */
+  .context-menu {
     grid-template-columns: minmax(170px, 1fr);
   }
   .context-menu.steps {
@@ -1412,14 +1409,14 @@
     color: var(--danger);
   }
   .waiting-count {
-    min-width: 18px;
+    min-width: calc(18px * var(--text-scale));
     padding: 0 5px;
     border-radius: var(--radius-full);
     background: var(--warning-soft);
     color: var(--warning);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 18px;
+    line-height: calc(18px * var(--text-scale));
     text-align: center;
   }
   .workflow-settings {
@@ -1489,7 +1486,7 @@
   .narrow .workflow-body > :global(.run-sheet) {
     width: var(--workflow-side-width, min(340px, 48%));
   }
-  @container (max-width: 560px) {
+  @container (max-width: 40em) {
     .workflow-body > :global(.run-sheet) {
       position: absolute;
       top: 8px;

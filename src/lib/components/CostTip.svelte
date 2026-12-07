@@ -76,8 +76,8 @@
     gap: 2px;
     box-sizing: border-box;
     width: max-content;
-    min-width: 132px;
-    max-width: min(260px, 100%);
+    min-width: calc(132px * var(--text-scale));
+    max-width: min(260px * var(--text-scale), 100%);
     padding: 8px 11px 9px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);

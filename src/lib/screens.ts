@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { FrameLook } from './frame-look.ts';
 
 /**
  * Screens (docs/SCREENS.md): lasting pages a chat saves in Agent Studio, kept on the computer
@@ -497,9 +498,9 @@ export function screenReply(
     : { type: 'studio-screen-reply', token, id, ok: true, value: result.value };
 }
 
-/** What the window tells a page whose theme changed, without loading the page again. */
-export function screenTheme(token: string, theme: 'dark' | 'light') {
-  return { type: 'studio-screen-theme', token, theme };
+/** What the window tells a page whose look changed, without loading the page again. */
+export function screenTheme(token: string, look: FrameLook) {
+  return { type: 'studio-screen-theme', token, ...look };
 }
 
 // The host's theme variables, as visualizations receive them (src/lib/visualizations.ts).
@@ -536,8 +537,12 @@ addEventListener('message', (event) => {
   if (event.source !== parent || !data || data.token !== token) return;
   if (data.type === 'studio-screen-theme' && themes[data.theme]) {
     theme = data.theme;
-    const style = document.getElementById('studio-theme');
-    if (style) style.textContent = ':root{' + themes[theme] + '}';
+    const write = (id, text) => {
+      const style = document.getElementById(id);
+      if (style && style.textContent !== text) style.textContent = text;
+    };
+    write('studio-theme', ':root{' + (data.colors || themes[theme]) + '}');
+    write('studio-look', data.rules || '');
     dispatchEvent(new CustomEvent('studio-theme', { detail: theme }));
     return;
   }
@@ -677,21 +682,22 @@ Object.defineProperty(window, 'studio', { value: Object.freeze(studio), enumerab
 
 /**
  * A screen's page as its sandboxed frame receives it: the theme, gentle page defaults the page
- * may override, the bridge with the values the screen keeps and the shell its commands run in
- * unless they name one, then the page itself, which may be a fragment or a whole document.
+ * may override, the user's fonts, the bridge with the values the screen keeps and the shell its
+ * commands run in unless they name one, then the page itself, which may be a fragment or a whole
+ * document.
  */
 export function screenDocument(
   source: string,
   token: string,
   screen: { id: string; title: string },
-  theme: 'dark' | 'light' = 'dark',
+  look: FrameLook = { theme: 'dark' },
   values: Record<string, unknown> = {},
   shell: 'powershell' | 'bash' = 'powershell',
 ): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="studio-theme">:root{${screenThemes[theme]}}</style><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="studio-theme">:root{${look.colors ?? screenThemes[look.theme]}}</style><style>
 :root{--background:transparent;--card-foreground:var(--foreground);--muted:var(--card);--secondary:var(--card);--secondary-foreground:var(--foreground);--accent:var(--card);--accent-foreground:var(--foreground);--font-size-base:14px}
 *{box-sizing:border-box}html,body{background:transparent}body{margin:0;padding:20px 24px 32px;color:var(--foreground);font:14px/1.6 'Geist Variable',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}h1,h2,h3{color:var(--heading);line-height:1.25;letter-spacing:-.011em}h1{font-size:21px}h2{font-size:18px}h3{font-size:15.5px}a{color:var(--primary)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;padding:5px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px}input,select,textarea{padding:5px 8px;background:transparent;border:1px solid var(--border);border-radius:8px}table{border-collapse:collapse}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--border)}th{color:var(--muted-foreground);font-weight:500}code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}svg,canvas,img{max-width:100%}:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-</style><script>${bridge(token, theme, screen, values, shell)}</script></head><body>${source}</body></html>`;
+</style><style id="studio-look">${look.rules ?? ''}</style><script>${bridge(token, look.theme, screen, values, shell)}</script></head><body>${source}</body></html>`;
 }
 
 /** Where a screen's actions run, as a list names it. */

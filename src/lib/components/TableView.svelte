@@ -142,8 +142,8 @@
   }
   .sheet-tab {
     flex-shrink: 0;
-    max-width: 240px;
-    height: 28px;
+    max-width: calc(240px * var(--text-scale));
+    height: calc(28px * var(--control-scale));
     padding: 0 12px;
     border: 1px solid transparent;
     border-bottom: 0;
@@ -184,7 +184,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-sm);

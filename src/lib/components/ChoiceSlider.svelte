@@ -1,13 +1,18 @@
 <script module lang="ts">
+  import { appearance } from '$lib/appearance.svelte';
+
   // The thumb's width: a stop lies where the thumb's center rests on it.
   const thumb = 20;
+  // How far the first and last names reach past the middle of their stops, 36px from the popover's
+  // edge.
+  const reach = 34;
   // Each stop gets room for its name, and the slider adds the popover's padding and border, its
   // own side padding and the thumb.
   const spacing = 48;
   const frame = 54 + thumb;
   /** How wide a popover gives `count` stops room for their names. */
   export const sliderWidth = (count: number) =>
-    Math.max(288, frame + Math.max(0, count - 1) * spacing);
+    Math.max(288, frame + Math.max(0, count - 1) * spacing * appearance.textScale);
 </script>
 
 <script lang="ts">
@@ -32,6 +37,10 @@
   } = $props();
   let input = $state<HTMLInputElement>();
   let track = $state<HTMLElement>();
+  let names = $state<HTMLElement>();
+  let room = $state(0);
+  // Names that would touch, as larger text or a wider font makes them, take turns on more lines.
+  let lines = $state(1);
   // While a pointer drags the thumb, it follows the pointer between stops.
   let dragging = $state(false);
   let dragAt = $state(0);
@@ -98,6 +107,21 @@
     onclose?.();
   }
 
+  $effect(() => {
+    if (!names || !room) return;
+    const step = (room - thumb) / stops;
+    const gap = 3 * appearance.textScale;
+    const boxes = [...names.children].slice(0, options.length).map((name, i) => {
+      const width = name.getBoundingClientRect().width;
+      const inward = Math.max(0, width / 2 - reach);
+      const middle = i * step + (i === 0 ? inward : i === options.length - 1 ? -inward : 0);
+      return { left: middle - width / 2, right: middle + width / 2 };
+    });
+    let count = 1;
+    while (boxes.some((box, i) => i >= count && box.left - boxes[i - count].right < gap)) count++;
+    lines = count;
+  });
+
   // Setting the value before a larger maximum clamps it, so it is put right once both are set.
   $effect(() => {
     const at = String(index);
@@ -109,6 +133,7 @@
   class="choice-slider"
   class:dragging
   style:--thumb={`${thumb}px`}
+  style:--reach={`${reach}px`}
   style:--stops={stops}
   style:--progress={progress}
 >
@@ -144,11 +169,18 @@
         {onblur}
       />
     </div>
-    <div class="slider-names" aria-hidden="true">
+    <div
+      class="slider-names"
+      style:--lines={lines}
+      bind:this={names}
+      bind:clientWidth={room}
+      aria-hidden="true"
+    >
       {#each options as option, i (option.id)}<span
           data-stop={i}
           class:chosen={i === index}
-          style:--stop={i}>{option.name}</span
+          style:--stop={i}
+          style:--line={i % lines}>{option.name}</span
         >{/each}
     </div>
   </div>
@@ -259,21 +291,29 @@
     pointer-events: none;
   }
   .slider-names {
+    --name-height: calc(18px * var(--text-scale));
     position: relative;
-    height: 18px;
+    height: calc(var(--lines) * var(--name-height));
     margin-top: 2px;
   }
   .slider-names > span {
     position: absolute;
-    top: 0;
+    top: calc(var(--line) * var(--name-height));
     left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--stop) / var(--stops));
     color: var(--text-muted);
     font-size: var(--text-xs);
     font-weight: 500;
-    line-height: 18px;
+    line-height: var(--name-height);
     white-space: nowrap;
     translate: -50% 0;
     transition: color var(--duration-slow) ease;
+  }
+  /* The first and last names stay within the popover. */
+  .slider-names > :first-child {
+    translate: max(-50%, -1 * var(--reach)) 0;
+  }
+  .slider-names > :last-child:not(:first-child) {
+    translate: min(-50%, var(--reach) - 100%) 0;
   }
   .slider-names > .chosen {
     color: var(--text);
@@ -283,11 +323,10 @@
       --track-height: 40px;
     }
     .slider-names {
-      height: 20px;
+      --name-height: calc(20px * var(--text-scale));
     }
     .slider-names > span {
       font-size: var(--text-sm);
-      line-height: 20px;
     }
   }
 </style>

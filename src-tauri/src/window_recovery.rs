@@ -372,7 +372,7 @@ pub fn repair(
 /// Builds the window again in place of the one whose webview closed.
 #[cfg(windows)]
 fn rebuild(app: &AppHandle, recovery: &Recovery, failed: &mut dyn FnMut(String)) -> bool {
-    let Some(config) = app
+    let Some(mut config) = app
         .config()
         .app
         .windows
@@ -383,6 +383,9 @@ fn rebuild(app: &AppHandle, recovery: &Recovery, failed: &mut dyn FnMut(String))
         failed("No window to build".into());
         return false;
     };
+    // It shows as the page last did, also when that changed since the app started.
+    let appearance = app.state::<crate::appearance::Appearance>();
+    appearance.opening(&mut config);
     recovery.rebuilding.store(true, Ordering::SeqCst);
     let old = app.get_webview_window(MAIN);
     let place = old.as_ref().map(Place::of).unwrap_or_default();
@@ -404,6 +407,7 @@ fn rebuild(app: &AppHandle, recovery: &Recovery, failed: &mut dyn FnMut(String))
             .and_then(|builder| builder.visible(false).focused(place.shown.focused).build())
         {
             Ok(window) => {
+                appearance.opened(&window);
                 place.restore(&window);
                 prepare(app, &window, number);
                 break true;

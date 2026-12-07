@@ -180,6 +180,17 @@ pub fn page_loaded(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// The page's background or zoom changed, which the panes over it share.
+pub fn restyle(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || native::restyle(&handle));
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 /// The window moved, which WebView2 needs to hear to place the pane's own menus and dialogs.
 /// Runs on the window thread, as the window's events do.
 pub fn window_moved() {
@@ -192,6 +203,7 @@ mod native {
     use super::{
         answers_its_opener, destination, Bounds, Destination, Request, ENDED_EVENT, FOCUS_EVENT,
     };
+    use crate::appearance::Appearance;
     use std::cell::RefCell;
     use tauri::{AppHandle, Manager};
     use windows::Win32::{
@@ -243,20 +255,32 @@ mod native {
         answer.await.map_err(|_| "The window is not answering")?
     }
 
-    fn rect(bounds: Bounds) -> Rect {
+    /// A slot's place in the window, whose page shows each of its pixels `zoom` times as large.
+    pub fn rect(bounds: Bounds, zoom: f64) -> Rect {
         Rect {
-            position: LogicalPosition::new(bounds.x, bounds.y).into(),
-            size: LogicalSize::new(bounds.width, bounds.height).into(),
+            position: LogicalPosition::new(bounds.x * zoom, bounds.y * zoom).into(),
+            size: LogicalSize::new(bounds.width * zoom, bounds.height * zoom).into(),
         }
     }
 
-    /// The window's own background (`--bg`) while claude.ai loads, so a pane never flashes.
-    fn background(dark: bool) -> (u8, u8, u8, u8) {
-        if dark {
-            (17, 17, 19, 255)
-        } else {
-            (255, 255, 255, 255)
-        }
+    /// The page's background while claude.ai loads, so a pane never flashes.
+    fn background(app: &AppHandle) -> (u8, u8, u8, u8) {
+        app.state::<Appearance>()
+            .background()
+            .map_or((17, 17, 19, 255), Into::into)
+    }
+
+    fn zoom(app: &AppHandle) -> f64 {
+        app.state::<Appearance>().zoom()
+    }
+
+    pub fn restyle(app: &AppHandle) {
+        PANES.with_borrow(|panes| {
+            for pane in &panes.list {
+                let _ = pane.webview.set_background_color(background(app));
+                let _ = pane.webview.zoom(zoom(app));
+            }
+        });
     }
 
     pub fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
@@ -298,7 +322,7 @@ mod native {
                 .list
                 .iter_mut()
                 .find(|pane| pane.account == request.account)?;
-            Some(show(pane, &request, bounds))
+            Some(show(app, pane, &request, bounds))
         });
         if let Some(result) = shown {
             return result;
@@ -332,19 +356,25 @@ mod native {
         true
     }
 
-    fn show(pane: &mut Pane, request: &Request, bounds: Bounds) -> Result<(), String> {
+    fn show(
+        app: &AppHandle,
+        pane: &mut Pane,
+        request: &Request,
+        bounds: Bounds,
+    ) -> Result<(), String> {
         let failed = |e: wry::Error| format!("Cannot show claude.ai here: {e}");
         if pane.dark != request.dark {
             pane.dark = request.dark;
             let _ = pane.webview.set_theme(theme(request.dark));
-            let _ = pane.webview.set_background_color(background(request.dark));
         }
         if pane.url != request.url || pane.load != request.load {
             pane.webview.load_url(&request.url).map_err(failed)?;
             pane.url = request.url.clone();
             pane.load = request.load.clone();
         }
-        pane.webview.set_bounds(rect(bounds)).map_err(failed)?;
+        pane.webview
+            .set_bounds(rect(bounds, zoom(app)))
+            .map_err(failed)?;
         let _ = pane
             .webview
             .set_memory_usage_level(MemoryUsageLevel::Normal);
@@ -383,9 +413,9 @@ mod native {
         let opener = app.clone();
         let webview = WebViewBuilder::new_with_web_context(&mut context)
             .with_url(&request.url)
-            .with_bounds(rect(bounds))
+            .with_bounds(rect(bounds, zoom(app)))
             .with_focused(false)
-            .with_background_color(background(request.dark))
+            .with_background_color(background(app))
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(true)
             .with_clipboard(true)
@@ -400,6 +430,7 @@ mod native {
             .build_as_child(window)
             .map_err(|e| format!("Cannot show claude.ai here: {e}"))?;
         let _ = webview.set_theme(theme(request.dark));
+        let _ = webview.zoom(zoom(app));
         let controller = webview.controller();
         let mut container = HWND::default();
         // SAFETY: the pane's live WebView2 controller, on the window thread.
@@ -628,6 +659,15 @@ mod tests {
             ..SLOT
         };
         assert!(request(Some(broken)).checked().is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pane_covers_its_slot_at_any_zoom_of_the_page() {
+        use wry::dpi::{LogicalPosition, LogicalSize};
+        let rect = native::rect(SLOT, 1.5);
+        assert_eq!(rect.position, LogicalPosition::new(1140.0, 72.0).into());
+        assert_eq!(rect.size, LogicalSize::new(780.75, 1050.0).into());
     }
 
     #[test]

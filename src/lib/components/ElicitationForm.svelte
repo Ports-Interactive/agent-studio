@@ -282,7 +282,7 @@
     box-shadow: 0 0 0 4px var(--warning-soft);
     padding: 16px 18px;
     margin: 14px 0;
-    max-width: 640px;
+    max-width: calc(640px * var(--text-scale));
   }
   header,
   .actions {
@@ -345,9 +345,9 @@
     color: var(--text-secondary);
   }
   .choice input {
-    width: 16px;
-    height: 16px;
-    flex: 0 0 16px;
+    width: calc(16px * var(--control-scale));
+    height: calc(16px * var(--control-scale));
+    flex: 0 0 calc(16px * var(--control-scale));
     margin: 0;
     accent-color: var(--accent);
   }

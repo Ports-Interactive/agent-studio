@@ -291,7 +291,7 @@
   }
   .pc-facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(170px * var(--text-scale), 100%), 1fr));
     gap: 6px 16px;
     margin: 0;
   }

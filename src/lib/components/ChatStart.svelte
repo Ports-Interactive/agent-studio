@@ -3,6 +3,7 @@
   // chat works in a worktree of its own or in the folder itself. One button in the composer's row,
   // where Claude's desktop app has Worktree, opens both: the branches, with Worktree below them.
   import { FolderGit2, GitBranch } from '@lucide/svelte';
+  import { appearance } from '$lib/appearance.svelte';
   import { listedBranches, type Repository } from '$lib/chat-worktrees';
   import ChoicePicker from './ChoicePicker.svelte';
   let {
@@ -57,8 +58,8 @@
     bind:open
     value={branch ?? ''}
     options={branches.map(({ name, worktree: folder }) => ({ id: name, name, title: folder }))}
-    width={380}
-    asideWidth={96}
+    width={380 * appearance.textScale}
+    asideWidth={96 * appearance.textScale}
     fallbackToFirst={false}
     placeholder={repository.commit}
     emptyMessage="No branches"

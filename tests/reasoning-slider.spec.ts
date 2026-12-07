@@ -194,20 +194,60 @@ test('seven levels keep their names apart in light @webkit', async ({ page }) =>
   await popover(page).screenshot({ path: 'artifacts/reasoning-slider-light.png' });
 });
 
-// Every name sits inside the popover without touching its neighbors.
-async function expectApart(page: Page) {
+// Every name sits inside the popover without touching its neighbors, on as many lines as it takes.
+async function expectApart(page: Page, lines = 1) {
   const panel = (await popover(page).boundingBox())!;
   const boxes = await names(page).evaluateAll((spans) =>
     spans.map((span) => {
-      const { left, right } = span.getBoundingClientRect();
-      return { left, right };
+      const { left, right, top, bottom } = span.getBoundingClientRect();
+      return { left, right, top, bottom };
     }),
   );
-  expect(boxes[0].left).toBeGreaterThanOrEqual(panel.x);
-  expect(boxes.at(-1)!.right).toBeLessThanOrEqual(panel.x + panel.width);
-  for (let i = 1; i < boxes.length; i++)
-    expect(boxes[i].left - boxes[i - 1].right).toBeGreaterThanOrEqual(4);
+  const tops = [...new Set(boxes.map((box) => Math.round(box.top)))].sort((a, b) => a - b);
+  expect(tops).toHaveLength(lines);
+  for (const box of boxes) {
+    expect(box.left).toBeGreaterThanOrEqual(panel.x);
+    expect(box.right).toBeLessThanOrEqual(panel.x + panel.width);
+    expect(box.bottom).toBeLessThanOrEqual(panel.y + panel.height);
+  }
+  // The names take turns on the lines, so each follows the one that many before it.
+  for (let i = lines; i < boxes.length; i++) {
+    expect(boxes[i].top).toBeCloseTo(boxes[i - lines].top, 0);
+    expect(boxes[i].left - boxes[i - lines].right).toBeGreaterThanOrEqual(lines > 1 ? 3 : 4);
+  }
+  for (let i = 1; i < lines; i++)
+    expect(boxes[i].top).toBeGreaterThanOrEqual(boxes[i - 1].bottom - 1);
 }
+
+test('larger text and a wide font give the names the lines they need @webkit', async ({ page }) => {
+  await claude(page, 'Opus', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  const shown = async (width: number, look: object, lines: number) => {
+    await page.evaluate(
+      (look) => localStorage.setItem('agent-studio.appearance', JSON.stringify(look)),
+      look,
+    );
+    await page.setViewportSize({ width, height: 800 });
+    await page.reload();
+    await chooseTestFolder(page);
+    await pick(page, 'Agent', 'Claude');
+    await pick(page, 'Model', 'Opus');
+    await picker(page).scrollIntoViewIfNeeded();
+    await picker(page).click();
+    await expect(slider(page)).toBeFocused();
+    await expect.poll(() => names(page).count()).toBe(7);
+    await expectApart(page, lines);
+  };
+  // A desktop's popover widens with the text, and a phone's has only so much room.
+  await shown(1380, { sizes: { interface: 20 } }, 1);
+  await shown(390, { sizes: { interface: 16 } }, 2);
+  await shown(360, { sizes: { interface: 16 }, fonts: { interface: 'OpenDyslexic' } }, 3);
+  // A name on any line chooses its own stop.
+  for (const name of ['Extra high', 'Medium']) {
+    await page.locator('.slider-names').getByText(name, { exact: true }).click();
+    await expectReasoning(page, name);
+  }
+  await popover(page).screenshot({ path: 'artifacts/reasoning-slider-lines.png' });
+});
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

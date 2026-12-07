@@ -5,6 +5,7 @@
   import { artifactFilename } from '$lib/artifacts';
   import { visualizationPreview } from '$lib/visualization-preview';
   import { appearance } from '$lib/appearance.svelte';
+  import { frameBox, frameKey, frameLook } from '$lib/frame-look';
   import { recall } from '$lib/chat-recall';
   import { highlightCode } from '$lib/markdown';
   import { pageScrollReport, type PageScroll } from '$lib/page-scroll';
@@ -98,7 +99,7 @@
   let pageScroll = remembered.get<PageScroll[]>('page') ?? [];
   let frame: HTMLIFrameElement | undefined;
   let scrollToken = '';
-  function initialize(event: Event) {
+  async function initialize(event: Event) {
     // Send once to the constant renderer; this expanded viewer hears from it only where the
     // reader scrolls the page, under the token of this loading.
     const target = event.currentTarget as HTMLIFrameElement;
@@ -107,12 +108,10 @@
     frame = target;
     scrollToken = crypto.randomUUID();
     const scroll = { scrollToken, scroll: pageScroll };
-    target.contentWindow?.postMessage(
-      artifact.visualization
-        ? { ...visualizationPreview(artifact.source, undefined, appearance.resolved), ...scroll }
-        : { type: 'studio-artifact', source: artifact.source, ...scroll },
-      '*',
-    );
+    const page = artifact.visualization
+      ? visualizationPreview(artifact.source, await frameLook(appearance, 'visual'))
+      : { type: 'studio-artifact', source: artifact.source };
+    target.contentWindow?.postMessage({ ...page, ...scroll }, '*');
   }
   function heard(event: MessageEvent) {
     if (!frame || event.source !== frame.contentWindow) return;
@@ -224,7 +223,9 @@
       title="Restart preview"
       aria-label="Restart preview"><RotateCcw size={14} /></button
     >
-    <button class="secondary" onclick={download}><Download size={14} />Download</button>
+    <button class="secondary" aria-label="Download" onclick={download}
+      ><Download size={14} /><span class="download-label">Download</span></button
+    >
   </div>
   <div
     class="artifact-content"
@@ -237,9 +238,10 @@
     {#if tab === 'preview'}
       {#if error}<p role="alert">
           {error}
-        </p>{:else if url}{#key `${artifact.id}:${artifact.revision ?? 0}:${revision}:${artifact.visualization ? appearance.resolved : ''}`}<iframe
+        </p>{:else if url}{#key `${artifact.id}:${artifact.revision ?? 0}:${revision}:${artifact.visualization ? frameKey(appearance, 'visual') : ''}`}<iframe
             title={`${artifact.title} preview`}
             src={url}
+            style={artifact.visualization ? frameBox(appearance.chatScale, true) : ''}
             sandbox="allow-scripts"
             referrerpolicy="no-referrer"
             allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
@@ -322,11 +324,18 @@
     overflow-wrap: anywhere;
   }
   .artifact-toolbar {
+    container-type: inline-size;
     display: flex;
     gap: 8px;
     align-items: center;
     border-block: 1px solid var(--border);
     padding: 8px 14px;
+  }
+  /* Larger text in a narrow panel leaves Download its icon. */
+  @container (max-width: 23em) {
+    .download-label {
+      display: none;
+    }
   }
   [role='tablist'] {
     display: flex;
@@ -380,11 +389,12 @@
     background: var(--bg);
     color: var(--text);
     padding: 16px;
+    overflow: hidden;
   }
   pre {
     margin: 0;
     padding: 20px;
-    font-size: 12.5px;
+    font-size: var(--code-size);
     line-height: 1.65;
     tab-size: 2;
     min-height: 100%;

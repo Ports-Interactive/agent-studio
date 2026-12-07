@@ -70,7 +70,7 @@
   }
   dl {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(140px * var(--text-scale), 100%), 1fr));
     gap: 10px 16px;
     margin: 10px 0;
     font-size: var(--text-xs);

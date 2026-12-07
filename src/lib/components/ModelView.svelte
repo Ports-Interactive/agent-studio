@@ -227,7 +227,7 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    max-width: 160px;
+    max-width: calc(160px * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -242,7 +242,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 6px;
     border: 0;
     border-radius: var(--radius-sm);

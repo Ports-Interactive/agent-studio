@@ -72,7 +72,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 26px;
+    height: calc(26px * var(--control-scale));
     padding: 0 10px;
     border: 1px solid var(--viewer-border);
     border-radius: var(--radius-full);

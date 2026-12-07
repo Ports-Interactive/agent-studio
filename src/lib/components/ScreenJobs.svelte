@@ -233,7 +233,7 @@
   }
   .jobs-layout {
     display: grid;
-    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    grid-template-columns: minmax(200px, calc(280px * var(--text-scale))) minmax(0, 1fr);
     gap: 14px;
     flex: 1;
     min-height: 0;

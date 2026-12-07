@@ -890,8 +890,8 @@
 
 <style>
   .pc-dialog {
-    width: min(880px, calc(100vw - 32px));
-    max-height: min(92vh, 960px);
+    width: min(880px * var(--page-scale), 100vw - 32px);
+    max-height: min(92vh, 960px * var(--page-scale));
     padding: 0;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-2xl);
@@ -985,7 +985,7 @@
   }
   .identity-text {
     display: flex;
-    flex: 1 1 260px;
+    flex: 1 1 calc(260px * var(--text-scale));
     flex-direction: column;
     gap: 3px;
     min-width: 0;
@@ -998,7 +998,7 @@
   }
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(150px * var(--text-scale), 100%), 1fr));
     gap: 8px;
   }
   .tiles li {
@@ -1172,7 +1172,7 @@
   }
   .stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(140px * var(--text-scale), 100%), 1fr));
     gap: 8px 14px;
   }
   .stats dt {
@@ -1270,8 +1270,8 @@
   }
   .row-open {
     flex: none;
-    width: 26px;
-    height: 26px;
+    width: calc(26px * var(--control-scale));
+    height: calc(26px * var(--control-scale));
     color: var(--text-muted);
   }
   .tag {
@@ -1282,7 +1282,7 @@
     color: var(--warning);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 18px;
+    line-height: calc(18px * var(--text-scale));
   }
   .tag {
     display: inline-flex;
@@ -1360,7 +1360,7 @@
     .extra {
       flex-basis: 100%;
       order: 3;
-      padding-left: 21px;
+      padding-left: calc(8px + 13px * var(--control-scale));
     }
     .extra {
       order: 4;

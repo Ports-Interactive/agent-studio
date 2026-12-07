@@ -427,7 +427,7 @@
     margin-top: 12px;
     min-width: 0;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   /* A panel fades in each time its toggle shows it, as a disclosure's content does. */
   .reply-footer > [role='region'] {
@@ -498,7 +498,7 @@
     border-radius: var(--radius-lg);
     background: var(--surface-1);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   @media (max-width: 600px) {
     .progress-panel {
@@ -535,7 +535,7 @@
     border-radius: var(--radius-lg);
     background: var(--surface-1);
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: var(--leading-normal);
   }
   dl {
@@ -558,7 +558,7 @@
   }
   p {
     margin: 8px 0 0;
-    font-size: 11px;
+    font-size: var(--text-xs);
     color: var(--text-muted);
   }
 </style>

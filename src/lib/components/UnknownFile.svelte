@@ -36,7 +36,7 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    max-width: min(320px, 60%);
+    max-width: min(320px * var(--text-scale), 60%);
   }
   .unknown-name > span {
     overflow: hidden;

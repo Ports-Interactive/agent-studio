@@ -5,6 +5,7 @@
   import type { Visualization } from '$lib/visualizations';
   import { visualizationPreview } from '$lib/visualization-preview';
   import { appearance } from '$lib/appearance.svelte';
+  import { frameBox, frameKey, frameLook } from '$lib/frame-look';
   import type { Artifact } from '$lib/artifacts';
   let {
     visual,
@@ -21,6 +22,8 @@
   let frame = $state<HTMLIFrameElement>();
   let height = $state(96);
   let sizeToken = '';
+  const look = $derived(frameKey(appearance, 'visual'));
+  const scale = $derived(appearance.chatScale);
   const artifact = $derived<Artifact>({
     id: `${messageId}:visual:${visual.id}`,
     title: visual.title,
@@ -51,31 +54,32 @@
     window.addEventListener('message', resize);
     return () => window.removeEventListener('message', resize);
   });
-  function initialize(event: Event) {
+  async function initialize(event: Event) {
     const frame = event.currentTarget as HTMLIFrameElement;
     if (frame.dataset.initialized) return;
     frame.dataset.initialized = 'true';
-    sizeToken = crypto.randomUUID();
-    frame.contentWindow?.postMessage(
-      visualizationPreview(visual.source, sizeToken, appearance.resolved),
-      '*',
-    );
+    const token = (sizeToken = crypto.randomUUID());
+    const look = await frameLook(appearance, 'visual');
+    frame.contentWindow?.postMessage(visualizationPreview(visual.source, look, token), '*');
   }
 </script>
 
 <section class="visualization" aria-label={visual.title}>
   {#if error}<p role="status">
       {error}
-    </p>{:else if url}{#key `${visual.revision}:${restart}:${appearance.resolved}`}<iframe
-        bind:this={frame}
-        title={`${visual.title} visualization`}
-        src={url}
-        style:height={`${height}px`}
-        sandbox="allow-scripts"
-        referrerpolicy="no-referrer"
-        allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-        onload={initialize}
-      ></iframe>{/key}{:else}<p role="status">Loading visualization…</p>{/if}
+    </p>{:else if url}<div style:height={scale === 1 ? undefined : `${height * scale}px`}>
+      {#key `${visual.revision}:${restart}:${look}`}<iframe
+          bind:this={frame}
+          title={`${visual.title} visualization`}
+          src={url}
+          style={frameBox(scale)}
+          style:height={`${height}px`}
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+          onload={initialize}
+        ></iframe>{/key}
+    </div>{:else}<p role="status">Loading visualization…</p>{/if}
   <div class="visualization-actions">
     <button
       class="icon-button"
@@ -103,7 +107,7 @@
     min-width: 0;
     position: relative;
     margin: 0 0 12px;
-    padding-bottom: 22px;
+    padding-bottom: calc(22px * var(--control-scale));
   }
   .visualization-actions {
     position: absolute;
@@ -119,8 +123,8 @@
     opacity: 1;
   }
   .visualization-actions button {
-    width: 26px;
-    height: 22px;
+    width: calc(26px * var(--control-scale));
+    height: calc(22px * var(--control-scale));
     border-radius: var(--radius-sm);
     color: var(--text-muted);
   }
@@ -129,11 +133,11 @@
       opacity: 1;
     }
     .visualization {
-      padding-bottom: 34px;
+      padding-bottom: calc(34px * var(--control-scale));
     }
     .visualization-actions button {
-      width: 36px;
-      height: 34px;
+      width: calc(36px * var(--control-scale));
+      height: calc(34px * var(--control-scale));
     }
   }
   iframe {

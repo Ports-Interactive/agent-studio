@@ -141,7 +141,7 @@
   }
   .document-page {
     flex: 1;
-    max-width: 880px;
+    max-width: calc(880px * var(--chat-scale));
     min-width: 0;
     padding: 36px 44px 48px;
     border: 1px solid var(--border-strong);
@@ -175,7 +175,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 22px;
+    height: calc(22px * var(--control-scale));
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-sm);

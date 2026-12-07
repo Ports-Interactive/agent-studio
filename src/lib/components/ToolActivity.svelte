@@ -576,8 +576,8 @@
             >{toolElapsed(tool.elapsedMs)}</span
           >{/if}
         {#key status}{@render liveMark(status)}{/key}
+        <ChevronDown size={13} class="disclosure" aria-hidden="true" />
       </span>
-      <ChevronDown size={13} class="disclosure" aria-hidden="true" />
       {#if child}
         {@const doing = liveAction(child, toolDisplayStatus(child, replyStatus), { folder })}
         {#key child.id}<span class="live-child" title={doing.hint}
@@ -815,8 +815,8 @@
     min-width: 0;
   }
   .live-row > summary {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto 13px;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     column-gap: 8px;
     min-height: 28px;
@@ -832,14 +832,22 @@
   .live-row > summary:hover {
     background: var(--hover);
   }
-  .live-row > summary > :global(.disclosure) {
+  .live-row > summary > :global(.tool-icon) {
+    width: calc(16px * var(--control-scale));
+  }
+  /* The signal and time go below an action they would leave less room than this. */
+  .live-row > summary > .live-line {
+    flex: 1 1 calc(64px * var(--text-scale));
+  }
+  .live-meta > :global(.disclosure) {
+    flex: none;
     color: var(--text-faint);
   }
   .live-row.running > summary > :global(.tool-icon) {
     color: var(--text-secondary);
   }
   .live-row > .tool-body {
-    padding-left: 24px;
+    padding-left: calc(8px + 16px * var(--control-scale));
   }
   .live-line,
   .live-child {
@@ -873,6 +881,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    margin-left: auto;
     font-size: var(--text-xs);
     white-space: nowrap;
   }
@@ -893,8 +902,10 @@
     color: var(--danger);
   }
   .live-child {
-    grid-column: 2 / -1;
+    flex: none;
     align-items: center;
+    width: calc(100% - 8px - 16px * var(--control-scale));
+    margin-left: auto;
     padding-top: 1px;
     font-size: var(--text-xs);
     animation: live-in var(--duration) var(--ease-out);
@@ -908,7 +919,7 @@
   }
   .live-more {
     margin: 0;
-    padding: 2px 0 2px 24px;
+    padding: 2px 0 2px calc(8px + 16px * var(--control-scale));
     font-size: var(--text-xs);
     color: var(--text-muted);
   }
@@ -1037,10 +1048,10 @@
   /* Reasoning reads as quieter prose beside a brain mark, aligned with tool group labels. */
   .reasoning-entry {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-columns: calc(16px * var(--control-scale)) minmax(0, 1fr);
     gap: 8px;
     min-width: 0;
-    font-size: var(--text-base);
+    font-size: calc(13px * var(--chat-scale));
     line-height: var(--leading-prose);
   }
   .reasoning-mark {
@@ -1187,7 +1198,7 @@
     white-space: nowrap;
   }
   .tool-body {
-    padding: 2px 8px 10px 32px;
+    padding: 2px 8px 10px calc(17px + 15px * var(--control-scale));
     font-size: var(--text-sm);
     color: var(--text-secondary);
     min-width: 0;
@@ -1238,7 +1249,7 @@
     background: var(--surface-1);
   }
   .diff-path {
-    flex: 1 1 160px;
+    flex: 1 1 calc(160px * var(--text-scale));
     min-width: 0;
     overflow-wrap: anywhere;
     font-family: var(--font-mono);
@@ -1251,7 +1262,7 @@
     background: var(--hover);
     font-size: var(--text-2xs);
     font-weight: 600;
-    line-height: 17px;
+    line-height: calc(17px * var(--text-scale));
     color: var(--text-muted);
   }
   .tool-sources {

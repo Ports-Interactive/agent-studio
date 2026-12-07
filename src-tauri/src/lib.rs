@@ -1,3 +1,4 @@
+mod appearance;
 mod artifacts;
 mod background_work;
 mod badges;
@@ -2312,7 +2313,7 @@ pub fn run() {
         println!("{}", server::CHECKED);
         return;
     }
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
     // The elevated helper Windows starts, with the user's permission, to link two shared Claude
     // files (`linking`): it does only that and exits, before anything else of the app starts.
     #[cfg(windows)]
@@ -2357,6 +2358,11 @@ pub fn run() {
         return;
     }
     app_session_started();
+    // The window opens in the background its page last had.
+    let appearance = appearance::Appearance::saved(&context.config().identifier);
+    for window in &mut context.config_mut().app.windows {
+        appearance.opening(window);
+    }
     let app = tauri::Builder::default()
         // First, so a second launch shows the running window and exits before anything else
         // starts on the same data.
@@ -2415,6 +2421,7 @@ pub fn run() {
         .manage(shutdown::Shutdown::default())
         .manage(watchdog::Watchdog::default())
         .manage(window_recovery::Recovery::default())
+        .manage(appearance)
         .setup(|app| {
             let reservations = reservations_broker(app.handle());
             app.manage(reservations.clone());
@@ -2429,6 +2436,9 @@ pub fn run() {
             #[cfg(not(windows))]
             drop(reservations);
             tray::setup(app.handle());
+            if let Some(window) = app.get_webview_window("main") {
+                app.state::<appearance::Appearance>().opened(&window);
+            }
             // The taskbar overlay is set off the window thread, on the window's own handle.
             #[cfg(windows)]
             app.manage(badges::Overlay::new());
@@ -2646,6 +2656,8 @@ pub fn run() {
             run_in_console,
             screens::manage_screen,
             export_workspace,
+            appearance::set_window_look,
+            appearance::installed_fonts,
             tray::window_behavior,
             tray::set_close_to_tray,
             shutdown::shutdown_watch,

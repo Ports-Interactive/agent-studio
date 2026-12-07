@@ -508,7 +508,7 @@
     min-width: 0;
     width: 100%;
     resize: none;
-    font: 12px/1.6 var(--font-mono);
+    font: calc(12px * var(--code-scale)) / 1.6 var(--font-mono);
     overflow-wrap: anywhere;
   }
   [role='alert'] {

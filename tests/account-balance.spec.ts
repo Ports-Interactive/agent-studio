@@ -649,10 +649,31 @@ test('Connections shows what an agent’s accounts on a computer used together',
   const left = (locator: Locator) =>
     locator.evaluate((element) => Math.round(element.getBoundingClientRect().left));
   const own = page.getByRole('region', { name: 'Usage for Second Claude', exact: true });
-  expect(await left(overall.locator('.pool-limit').nth(1))).toBe(
-    await left(own.locator('.account-limit').nth(1)),
-  );
+  const inLine = async () =>
+    (await left(overall.locator('.pool-limit').nth(1))) ===
+    (await left(own.locator('.account-limit').nth(1)));
+  expect(await inLine()).toBe(true);
   await card('Claude').screenshot({ path: 'artifacts/connections-overall-usage.png' });
+  // With larger text both still go one below the other in windows of the same width.
+  const textSize = async (size: string) => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const field = page.getByRole('spinbutton', { name: 'Interface text size', exact: true });
+    await field.fill(size);
+    await field.press('Enter');
+    await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  };
+  await textSize('18');
+  const stacked = [];
+  for (const width of [1380, 1180, 1060, 960, 860, 780]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(inLine, String(width)).toBe(true);
+    const [first, second] = await overall
+      .locator('.pool-limit')
+      .evaluateAll((limits) => limits.map((limit) => limit.getBoundingClientRect().top));
+    stacked.push(second > first);
+  }
+  expect(new Set(stacked).size).toBe(2);
+  await textSize('13');
   // On a phone they go below their label, within the card.
   await page.setViewportSize({ width: 390, height: 844 });
   const box = (locator: Locator) =>

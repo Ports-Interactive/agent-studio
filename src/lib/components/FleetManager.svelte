@@ -1687,7 +1687,7 @@
   }
   .installation-status {
     flex-shrink: 0;
-    max-width: 120px;
+    max-width: calc(120px * var(--text-scale));
     padding: 1px 8px;
     border-radius: var(--radius-full);
     background: var(--hover);
@@ -1996,11 +1996,12 @@
     gap: 6px;
     margin: 0;
   }
-  /* Icons keep to the first line of a hint that wraps. */
+  /* Icons keep to the first line of a hint that wraps: a fifth of its height down, and further
+     once the text is larger, since the line grows faster than an icon. */
   .sign-in-progress > .connection-hint > :global(svg),
   .sign-in-ended > :global(svg) {
     flex-shrink: 0;
-    margin-top: 0.2lh;
+    margin-top: calc(10.59px * var(--text-scale) / var(--control-scale) - 6.75px);
   }
   .sign-in-code {
     display: grid;

@@ -3,12 +3,12 @@
   import {
     CircleAlert,
     LayoutDashboard,
-    LoaderCircle,
     MessageSquare,
     RotateCcw,
     SquareTerminal,
     Trash2,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import {
     artifactPreviewUrl,
     askScreenModel,
@@ -335,9 +335,7 @@
     </div>
     <div class="screen-tools">
       {#if callingNames.length}<span class="screen-running" role="status"
-          ><LoaderCircle size={13} class="spinning" aria-hidden="true" />Calling {callingNames.join(
-            ', ',
-          )}</span
+          ><Spinner size={13} />Calling {callingNames.join(', ')}</span
         >{/if}
       <button
         class="icon-button screen-jobs-button"
@@ -346,11 +344,10 @@
         aria-label={runningJobs ? `Jobs, ${runningJobs} running` : 'Jobs'}
         disabled={!online || !detail}
         onclick={() => (showingJobs = true)}
-        >{#if runningJobs}<LoaderCircle
+        >{#if runningJobs}<Spinner size={16} />{:else}<SquareTerminal
             size={16}
-            class="spinning"
             aria-hidden="true"
-          />{:else}<SquareTerminal size={16} aria-hidden="true" />{/if}</button
+          />{/if}</button
       >
       {#if openConversation}<button
           class="icon-button"

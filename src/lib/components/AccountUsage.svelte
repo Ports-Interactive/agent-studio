@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { LoaderCircle } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { ProviderId } from '$lib/domain';
   import { quotaPace, recommendation, recommendationTitle } from '$lib/pace';
   import {
@@ -68,9 +68,7 @@
   <div class="account-usage-heading">
     <span>Usage</span>
     <span class="reading-status" role="status" title={checked?.toLocaleString()}>
-      {#if loading}<LoaderCircle size={12} class="spinning" />{snapshot
-          ? 'Updating…'
-          : 'Checking usage…'}
+      {#if loading}<Spinner size={12} />{snapshot ? 'Updating…' : 'Checking usage…'}
       {:else if stale}Last reported
       {:else if snapshot}{checkedLabel(snapshot.checkedAt, now)}
       {:else}No reading yet{/if}

@@ -1,13 +1,6 @@
 <script lang="ts">
-  import {
-    AudioLines,
-    LoaderCircle,
-    Pause,
-    Play,
-    RotateCcw,
-    Volume2,
-    VolumeX,
-  } from '@lucide/svelte';
+  import { AudioLines, Pause, Play, RotateCcw, Volume2, VolumeX } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { formatBytes } from '$lib/tool-output';
   import type { SentFile } from '$lib/sent-files';
   import { formatName } from '$lib/shown-files.svelte';
@@ -95,7 +88,7 @@
       onclick={() => player.toggle()}
     >
       {#if player.media.loading}
-        <LoaderCircle size={icon} class="spinning" aria-hidden="true" />
+        <Spinner size={icon} />
       {:else if player.playing}
         <Pause size={icon} fill="currentColor" aria-hidden="true" />
       {:else}

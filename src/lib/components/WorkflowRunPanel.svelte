@@ -5,7 +5,6 @@
     CircleStop,
     CircleX,
     Hourglass,
-    LoaderCircle,
     MessageCircleQuestionMark,
     MessageSquare,
     Pencil,
@@ -16,6 +15,7 @@
     Trash2,
     X,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { untrack } from 'svelte';
   import QuestionForm from './QuestionForm.svelte';
   import PlanApproval from './PlanApproval.svelte';
@@ -266,7 +266,7 @@
   {/if}
 {/snippet}
 {#snippet mark(status: string)}
-  {#if status === 'running'}<LoaderCircle size={13} class="spinning" aria-hidden="true" />
+  {#if status === 'running'}<Spinner size={13} />
   {:else if status === 'attention'}<MessageCircleQuestionMark size={13} aria-hidden="true" />
   {:else if status === 'waiting' || status === 'queued'}<Hourglass size={13} aria-hidden="true" />
   {:else if status === 'done' || status === 'skipped'}<CircleCheck size={13} aria-hidden="true" />

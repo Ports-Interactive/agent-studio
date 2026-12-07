@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-  import { LoaderCircle, RefreshCw, Search, TriangleAlert } from '@lucide/svelte';
+  import { RefreshCw, Search, TriangleAlert } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import ChoicePicker from './ChoicePicker.svelte';
   import ConnectionDialog from './ConnectionDialog.svelte';
   import { providers, type Conversation } from '$lib/domain';
@@ -277,7 +278,7 @@
         Select all shown
       </label>
       <span class="import-status" role="status">
-        {#if loading}<LoaderCircle class="spin" size={14} aria-hidden="true" />
+        {#if loading}<Spinner size={14} />
           Reading chats on this computer{reading > 0
             ? ` (${reading} ${reading === 1 ? 'place' : 'places'} left)`
             : ''}…
@@ -549,14 +550,6 @@
     align-self: center;
     color: var(--text-secondary);
     font-size: var(--text-sm);
-  }
-  .import-chats :global(.spin) {
-    animation: spin 1s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
   @media (max-width: 650px) {
     .import-row {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Check, Circle, LoaderCircle, CircleAlert, Square } from '@lucide/svelte';
+  import { Check, Circle, CircleAlert, Square } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { Message } from '$lib/domain';
   import { planStepLabel } from '$lib/plans';
   // A reply's plan steps, opened from the Plan toggle in its footer row.
@@ -37,9 +38,8 @@
               )}
       <li class:done={state === 'complete'} class:working={state === 'running'}>
         <span class="step-icon" aria-label={label} title={label}>
-          {#if state === 'complete'}<Check size={15} />{:else if state === 'running'}<LoaderCircle
+          {#if state === 'complete'}<Check size={15} />{:else if state === 'running'}<Spinner
               size={15}
-              class="spinning"
             />{:else if state === 'error'}<CircleAlert
               size={15}
             />{:else if state === 'cancelled'}<Square size={13} />{:else}<Circle size={14} />{/if}

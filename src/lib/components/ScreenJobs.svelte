@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { LoaderCircle, Square, Trash2 } from '@lucide/svelte';
+  import { Square, Trash2 } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { clock } from '$lib/clock';
   import { forgetScreenJob, screenJobOutput, screenJobs, stopScreenJob } from '$lib/transport';
   import { jobDuration, terminalText, type ScreenDetail, type ScreenJob } from '$lib/screens';
@@ -176,11 +177,10 @@
                   class:running={job.state === 'running'}
                   class:failed={job.state === 'failed' ||
                     (job.state === 'done' && (job.exitCode !== 0 || job.timedOut))}
-                  >{#if job.state === 'running'}<LoaderCircle
-                      size={12}
-                      class="spinning"
-                      aria-hidden="true"
-                    />{/if}{outcome(job)} · {jobDuration(job, clock.now)}{#if job.where}
+                  >{#if job.state === 'running'}<Spinner size={12} />{/if}{outcome(job)} · {jobDuration(
+                    job,
+                    clock.now,
+                  )}{#if job.where}
                     · {job.where}{/if}</span
                 >
               </button>

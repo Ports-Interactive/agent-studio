@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { RefreshCw, Copy, Check } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { ChatSettings } from '$lib/domain';
   import type { NativeInstructions } from '$lib/context';
   import { readNativeInstructions } from '$lib/transport';
@@ -73,7 +74,7 @@
       aria-label="Refresh native instructions"
       title="Refresh native instructions"
       disabled={loading || !conversationId}
-      onclick={() => refresh++}><RefreshCw size={15} class={loading ? 'spinning' : ''} /></button
+      onclick={() => refresh++}><Spinner icon={RefreshCw} size={15} spinning={loading} /></button
     >
   </div>
   {#if !conversationId}

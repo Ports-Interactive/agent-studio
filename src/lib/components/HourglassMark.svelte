@@ -3,8 +3,9 @@
   // in the sidebar (requested 2026-12-06): sand runs from the hourglass's top to its bottom, and
   // the hourglass turns over, again and again while the chat waits. The sand left below falls to
   // the neck as it turns, where the sand above starts, so each turn begins as the last one did.
-  // Each part is an element of its own, so everything moves by transforms and opacity alone; with
-  // motion reduced or turned off in Settings (`sidebarMoves`) it stands still, the sand half run.
+  // Each part is an element of its own, with its icon inside it rather than one itself
+  // (Spinner.svelte), so everything moves by transforms and opacity alone; with motion reduced or
+  // turned off in Settings (`sidebarMoves`) it stands still, the sand half run.
   let { size = 14, class: className = '' }: { size?: number; class?: string } = $props();
 </script>
 
@@ -14,10 +15,9 @@
       ><path d="M5 22h14M5 2h14" /><path
         d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"
       /><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" /></svg
-    ><svg class="sand top" viewBox="0 0 24 24"><path d="M9.2 7.2h5.6L12 10z" /></svg><svg
-      class="sand stream"
-      viewBox="0 0 24 24"><path d="M12 11.5v7" /></svg
-    ><svg class="sand pile" viewBox="0 0 24 24"><path d="M9.2 20.6h5.6L12 17.8z" /></svg></i
+    ><i class="sand top"><svg viewBox="0 0 24 24"><path d="M9.2 7.2h5.6L12 10z" /></svg></i><i
+      class="sand stream"><svg viewBox="0 0 24 24"><path d="M12 11.5v7" /></svg></i
+    ><i class="sand pile"><svg viewBox="0 0 24 24"><path d="M9.2 20.6h5.6L12 17.8z" /></svg></i></i
   ></i
 >
 
@@ -35,13 +35,13 @@
     /* It grows with the controls it stands in, as the app's icons do (`.lucide`). */
     zoom: var(--control-scale);
   }
-  .glass {
+  .glass,
+  .sand,
+  svg {
     position: absolute;
     inset: 0;
   }
   svg {
-    position: absolute;
-    inset: 0;
     width: 100%;
     height: 100%;
     overflow: visible;

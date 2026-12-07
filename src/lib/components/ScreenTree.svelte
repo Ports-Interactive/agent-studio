@@ -7,10 +7,10 @@
     FolderPlus,
     Laptop,
     LayoutDashboard,
-    LoaderCircle,
     PencilLine,
     Ungroup,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import ScreenTreeMenu from './ScreenTreeMenu.svelte';
   import {
     insideGroup,
@@ -450,7 +450,7 @@
       }}
       ><LayoutDashboard size={13} aria-hidden="true" /><span>{screen.title}</span>{#if running}<span
           class="screen-jobs"
-          aria-hidden="true"><LoaderCircle size={12} class="spinning" /></span
+          aria-hidden="true"><Spinner size={12} /></span
         >{/if}</button
     >
   </div>

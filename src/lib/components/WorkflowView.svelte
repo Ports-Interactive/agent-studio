@@ -10,7 +10,6 @@
     CircleX,
     Copy,
     History,
-    LoaderCircle,
     Maximize2,
     MessageCircleQuestionMark,
     MessageSquare,
@@ -24,6 +23,7 @@
     Workflow,
     X,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import WorkflowView from './WorkflowView.svelte';
   import WorkflowCanvas from './WorkflowCanvas.svelte';
   import ChoicePicker from './ChoicePicker.svelte';
@@ -608,7 +608,7 @@
 {#snippet statusMark(s: WorkflowSummary)}
   <span class="run-mark status-{s.questions ? 'attention' : s.status}">
     {#if s.questions}<MessageCircleQuestionMark size={15} aria-hidden="true" />
-    {:else if s.status === 'running'}<LoaderCircle size={15} class="spinning" aria-hidden="true" />
+    {:else if s.status === 'running'}<Spinner size={15} />
     {:else if s.status === 'paused'}<CirclePause size={15} aria-hidden="true" />
     {:else if s.status === 'completed'}<CircleCheck size={15} aria-hidden="true" />
     {:else if s.status === 'failed'}<CircleX size={15} aria-hidden="true" />
@@ -627,10 +627,9 @@
         width={320}
         onchange={chooseRun}
       >
-        {#snippet icon()}{#if runsGoing}<LoaderCircle
+        {#snippet icon()}{#if runsGoing}<Spinner size={15} class="runs-live" />{:else}<History
               size={15}
-              class="spinning runs-live"
-            />{:else}<History size={15} />{/if}{/snippet}
+            />{/if}{/snippet}
         {#snippet optionIcon(option)}{@const item = client.summaries.get(option.id)}{#if item}{@render statusMark(
               item,
             )}{/if}{/snippet}

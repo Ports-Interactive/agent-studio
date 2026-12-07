@@ -2,7 +2,6 @@
   import {
     Brain,
     Bot,
-    LoaderCircle,
     Check,
     CircleAlert,
     ChevronDown,
@@ -13,6 +12,7 @@
     Layers,
     PanelRightOpen,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { Snippet } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
@@ -301,7 +301,7 @@
     class:done={current === 'complete'}
     title={current === 'complete' ? labels.complete : undefined}
   >
-    {#if current === 'running'}<LoaderCircle size={13} class="spinning" />
+    {#if current === 'running'}<Spinner size={13} />
     {:else if current === 'complete'}<Check size={13} />
     {:else if current === 'background' || current === 'left'}<Layers size={13} />
     {:else}<CircleAlert size={13} />{/if}<span class:sr-only={current === 'complete'}
@@ -485,7 +485,7 @@
   {@const progressTool = active.findLast((tool) => tool.progress)}
   <details class="activity-group" open={disclosures.open(key)} ontoggle={disclosures.opened(key)}>
     <summary title="Expand for tool details" onclick={disclosures.reveal(key)}>
-      {#if summary.running}<LoaderCircle size={16} class="spinning" aria-label="Running" />
+      {#if summary.running}<Spinner size={16} label="Running" />
       {:else}<ToolIcon icon={groupIcon(visible)} size={16} />{/if}
       {#if counted}{#key summary.label}<span class="group-label counted"
             >{@render labelParts(summary.parts)}</span
@@ -634,10 +634,8 @@
       {:else if group.kind === 'compaction'}
         {@const sizes = compactionTokens(group.compaction)}
         <div class="compaction-entry" role="group" aria-label="Context compaction">
-          {#if live && group.compaction.status === 'running'}<LoaderCircle
+          {#if live && group.compaction.status === 'running'}<Spinner
               size={16}
-              class="spinning"
-              aria-hidden="true"
             />{:else}<FoldVertical size={16} aria-hidden="true" />{/if}
           <p>
             {compactionLabel(group.compaction, replyStatus)}{#if sizes}<span>{` · ${sizes}`}</span
@@ -739,7 +737,8 @@
     background: var(--hover);
     color: var(--text);
   }
-  .activity-group > summary > :global(svg) {
+  .activity-group > summary > :global(svg),
+  .activity-group > summary > :global(.spinner) {
     flex-shrink: 0;
     color: var(--text-muted);
   }
@@ -1083,7 +1082,8 @@
     font-size: var(--text-base);
     color: var(--text-secondary);
   }
-  .compaction-entry > :global(svg) {
+  .compaction-entry > :global(svg),
+  .compaction-entry > :global(.spinner) {
     flex-shrink: 0;
     color: var(--text-muted);
   }

@@ -6,7 +6,6 @@
     GitFork,
     Rewind,
     Undo2,
-    LoaderCircle,
     Hourglass,
     MessageCircleQuestionMark,
     LayoutDashboard,
@@ -18,6 +17,7 @@
     TimerReset,
     Workflow,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import {
     messageText,
     providers,
@@ -331,11 +331,8 @@
       />{hold.heading}{:else if idle}<Hourglass
         size={13}
         aria-hidden="true"
-      />Waiting for background work{:else}<LoaderCircle
-        size={13}
-        class="spinning"
-        aria-hidden="true"
-      />{message.compact || message.compactions?.at(-1)?.status === 'running'
+      />Waiting for background work{:else}<Spinner size={13} />{message.compact ||
+      message.compactions?.at(-1)?.status === 'running'
         ? 'Compacting context'
         : 'Responding'}{/if}</span
   >

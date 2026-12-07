@@ -7,9 +7,9 @@
     RefreshCw,
     Settings2,
     ArrowUpRight,
-    LoaderCircle,
     CircleAlert,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { tick, untrack } from 'svelte';
   import {
     providers,
@@ -765,7 +765,7 @@
     {@const pasting = view.code && (view.codeExpected || codeShown[view.id])}
     <div class="sign-in-progress" role="group" aria-label={providers[provider].name + ' sign-in'}>
       <p class="connection-hint" role="status">
-        <LoaderCircle size={13} class="spinning" aria-hidden="true" />{view.message ||
+        <Spinner size={13} />{view.message ||
           `Finish signing in to ${providers[provider].name} in your browser.`}
       </p>
       {#if view.userCode}<p class="sign-in-user-code">
@@ -887,7 +887,7 @@
                 disabled={!!signingIn[connection.id] || !!blocked}
                 title={blocked || undefined}
                 onclick={() => openSignIn(account.provider, connection.id)}
-                >{#if signingIn[connection.id]}<LoaderCircle size={13} class="spinning" />Opening
+                >{#if signingIn[connection.id]}<Spinner size={13} />Opening
                   sign-in…{:else}Open sign-in{/if}</button
               >{/if}
           </div>
@@ -913,7 +913,7 @@
             </p>
             {#if statuses[connection.id]?.sharingPermission}<div class="fleet-actions">
                 <button class="text-button" disabled={allowing} onclick={allowSharing}
-                  >{#if allowing}<LoaderCircle size={13} class="spinning" />Waiting for
+                  >{#if allowing}<Spinner size={13} />Waiting for
                     Windows…{:else}Allow{/if}</button
                 >
               </div>
@@ -974,7 +974,7 @@
                 refreshingConnections = false;
               }
             })}
-          ><RefreshCw size={15} class={refreshingConnections ? 'spinning' : undefined} />Refresh
+          ><Spinner icon={RefreshCw} size={15} spinning={refreshingConnections} />Refresh
           connections</button
         >
       </div>
@@ -1104,10 +1104,8 @@
                               class="secondary"
                               disabled={!!installing[key] || !desktop()}
                               onclick={() => install(cliEnvironment.id, id)}
-                              >{#if installing[key]}<LoaderCircle
-                                  size={13}
-                                  class="spinning"
-                                />Installing…{:else}Install {providers[id].name}{/if}</button
+                              >{#if installing[key]}<Spinner size={13} />Installing…{:else}Install {providers[id]
+                                  .name}{/if}</button
                             >
                           </div>{/if}
                       {/if}
@@ -1145,10 +1143,8 @@
                                 disabled={!!signingIn[id] || !!blocked}
                                 title={blocked || undefined}
                                 onclick={() => openSignIn(id)}
-                                >{#if signingIn[id]}<LoaderCircle
-                                    size={13}
-                                    class="spinning"
-                                  />Opening sign-in…{:else}Open sign-in{/if}</button
+                                >{#if signingIn[id]}<Spinner size={13} />Opening sign-in…{:else}Open
+                                  sign-in{/if}</button
                               >{/if}{#if providerStatus(id)?.auth === 'ready'}<button
                                 class="secondary"
                                 onclick={() => chat(id, undefined, computer.id)}
@@ -1270,7 +1266,7 @@
         >
       </div>
       {#if creationStage}<p class="account-progress" role="status">
-          <LoaderCircle size={15} class="spinning" />{creationStage}
+          <Spinner size={15} />{creationStage}
         </p>{/if}
       <div class="dialog-actions">
         <button class="secondary" type="button" disabled={busy} onclick={closeDialog}>Cancel</button
@@ -1283,10 +1279,8 @@
             !name.trim() ||
             !cliAvailable(targetEnvironment.id, selectedProvider)}
         >
-          {#if busy}<LoaderCircle
-              size={15}
-              class="spinning"
-            />{creationStage}{:else if createdConnectionId}Retry sign-in{:else}Add account<Plus
+          {#if busy}<Spinner size={15} />{creationStage}{:else if createdConnectionId}Retry sign-in{:else}Add
+            account<Plus
               size={15}
             />{/if}
         </button>
@@ -1998,10 +1992,13 @@
   }
   /* Icons keep to the first line of a hint that wraps: a fifth of its height down, and further
      once the text is larger, since the line grows faster than an icon. */
-  .sign-in-progress > .connection-hint > :global(svg),
   .sign-in-ended > :global(svg) {
     flex-shrink: 0;
     margin-top: calc(10.59px * var(--text-scale) / var(--control-scale) - 6.75px);
+  }
+  /* The same beside a spinner, whose icon grows but not the box around it. */
+  .sign-in-progress > .connection-hint > :global(.spinner) {
+    margin-top: calc(10.59px * var(--text-scale) - 6.75px * var(--control-scale));
   }
   .sign-in-code {
     display: grid;

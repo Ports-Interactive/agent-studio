@@ -68,7 +68,6 @@
     ChevronRight,
     SlidersHorizontal,
     RefreshCw,
-    LoaderCircle,
     MessageCircleQuestionMark,
     CirclePause,
     CircleStop,
@@ -108,6 +107,7 @@
     Play,
     Mail,
   } from '@lucide/svelte';
+  import Spinner from '$lib/components/Spinner.svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     pcBusy,
@@ -9342,19 +9342,14 @@
           class="conversation-compacting"
         />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
           >{plan.count}/{plan.total}</small
-        >{/if}{#if runningReply && awaitingAnswer(runningReply)}<MessageCircleQuestionMark
-          size={14}
+        >{/if}{#if runningReply && awaitingAnswer(runningReply)}<i
           class="conversation-waiting"
-          aria-hidden="true"
-        />{:else if runningReply}{@const started = Date.parse(
+          aria-hidden="true"><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+        >{:else if runningReply}{@const started = Date.parse(
           runningReply.createdAt,
         )}{#if Number.isFinite(started)}<span class="conversation-running" aria-hidden="true"
             >{toolElapsed(Math.max(0, clock.now - started))}</span
-          >{:else}<LoaderCircle
-            size={14}
-            class="spinning conversation-running"
-            aria-hidden="true"
-          />{/if}{:else if monitors}<MonitorMark
+          >{:else}<Spinner size={14} class="conversation-running" />{/if}{:else if monitors}<MonitorMark
           class="conversation-monitoring"
         />{:else if snoozed}<AlarmClock
           size={14}
@@ -9578,11 +9573,12 @@
                     size={13}
                     aria-hidden="true"
                   />{:else}<Workflow size={13} aria-hidden="true" />{/if}<span>{summary.title}</span
-                >{#if run && runActive(run.status)}{#if run.questions}<MessageCircleQuestionMark
-                      size={14}
+                >{#if run && runActive(run.status)}{#if run.questions}<i
                       class="conversation-waiting"
+                      role="img"
                       aria-label="Waiting for you"
-                    />{:else if run.status === 'paused'}<CirclePause
+                      ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+                    >{:else if run.status === 'paused'}<CirclePause
                       size={14}
                       class="conversation-paused"
                       aria-label="Paused"
@@ -9762,22 +9758,16 @@
                         size={13}
                         aria-hidden="true"
                       />{:else}<Workflow size={13} aria-hidden="true" />{/if}<span>{s.title}</span
-                    >{#if s.questions}<MessageCircleQuestionMark
-                        size={14}
-                        class="conversation-waiting"
-                        aria-hidden="true"
-                      />{:else if s.status === 'paused'}<CirclePause
+                    >{#if s.questions}<i class="conversation-waiting" aria-hidden="true"
+                        ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+                      >{:else if s.status === 'paused'}<CirclePause
                         size={14}
                         class="conversation-paused"
                         aria-hidden="true"
                       />{:else if Number.isFinite(started)}<span
                         class="conversation-running"
                         aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
-                      >{:else}<LoaderCircle
-                        size={14}
-                        class="spinning conversation-running"
-                        aria-hidden="true"
-                      />{/if}</button
+                      >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
                   >
                 </div>
               {/each}
@@ -10633,7 +10623,7 @@
                 {:else if selectedSettings.connectionId && !selectedConnection}<Plug
                     size={15}
                   />This connection is no longer available.
-                {:else}<RefreshCw size={15} class="spinning" />Checking this computer’s CLIs…{/if}
+                {:else}<Spinner icon={RefreshCw} size={15} />Checking this computer’s CLIs…{/if}
               </div>
             {:else if !selectedStatus?.installed && !selectedCheckFailed && desktop()}<div
                 class="setup-hint"
@@ -10910,11 +10900,10 @@
                           : 'Send to the running reply'}
                       ><span class="steer-face"
                         ><span
-                          >{#if activeSteering}<LoaderCircle
+                          >{#if activeSteering}<Spinner size={16} />{:else}<ShipWheel
                               size={16}
-                              class="spinning"
                               aria-hidden="true"
-                            />{:else}<ShipWheel size={16} aria-hidden="true" />{/if}</span
+                            />{/if}</span
                         ><span bind:clientWidth={steerWord}>Steer</span></span
                       ></button
                     >
@@ -10929,10 +10918,9 @@
                       disabled={activeStopping || !stopReady}
                       aria-label={activeStopping ? 'Stopping…' : 'Stop response'}
                       title={activeStopping ? 'Stopping…' : 'Stop response'}
-                      >{#if activeStopping}<LoaderCircle
-                          size={17}
-                          class="spinning"
-                        />{:else}<CircleStop size={19} />{/if}</button
+                      >{#if activeStopping}<Spinner size={17} />{:else}<CircleStop
+                          size={19}
+                        />{/if}</button
                     >{:else if activeRunning}<button
                       class="send-button"
                       type="submit"

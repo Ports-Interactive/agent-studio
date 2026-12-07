@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LoaderCircle } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { toolElapsed } from '$lib/activity';
   import type { BackgroundRun } from '$lib/background-work';
   // A reply's running background work, opened from the Background work toggle in its footer.
@@ -23,7 +23,7 @@
   {#each runs as run (run.id)}
     {@const time = elapsed(run)}
     <li>
-      <LoaderCircle size={14} class="spinning" aria-hidden="true" />
+      <Spinner size={14} />
       <span class="run-label" title={run.label}>{run.label}</span>
       <small
         >{kinds[run.kind]}{#if time != null}<span
@@ -50,7 +50,7 @@
     font-size: var(--text-sm);
     color: var(--text-secondary);
   }
-  li > :global(svg) {
+  li > :global(.spinner) {
     flex-shrink: 0;
     color: var(--accent-strong);
   }

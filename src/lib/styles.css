@@ -300,6 +300,12 @@ pre {
   font-size: var(--text-xs);
   font-weight: 500;
 }
+/* What turns while something is under way (Spinner.svelte): a box around the icon, since an icon
+   that turned by itself would draw the whole window again at every frame. */
+.spinner {
+  display: inline-flex;
+  flex: none;
+}
 .spinning {
   animation: spin 1s linear infinite;
 }
@@ -1318,6 +1324,8 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 .conversation-item .conversation-waiting {
+  display: inline-flex;
+  flex: none;
   color: var(--warning);
 }
 /* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06), unless
@@ -2961,7 +2969,7 @@ pre {
   box-shadow: none;
 }
 /* Its glyph fades in as the button turns into Stop and back. */
-.send-button > .lucide:not(.spinning) {
+.send-button > .lucide {
   animation: fade-in var(--duration) ease;
 }
 /* While a reply runs, the send button stops it whenever there is nothing to send: quieter than the
@@ -3060,7 +3068,8 @@ pre {
   text-align: left;
   animation: fade-in var(--duration) ease;
 }
-.setup-hint > svg {
+.setup-hint > svg,
+.setup-hint > .spinner {
   color: var(--warning);
 }
 .setup-hint .text-button {

@@ -14,6 +14,7 @@
     Search,
     X,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import ConnectionDialog from './ConnectionDialog.svelte';
   import ChoicePicker from './ChoicePicker.svelte';
   import type { Environment } from '$lib/fleet';
@@ -442,7 +443,7 @@
             >
           {/if}
           {#if loading && !listing}
-            <p class="folder-state"><RefreshCw size={15} class="spinning" />Loading folders…</p>
+            <p class="folder-state"><Spinner icon={RefreshCw} size={15} />Loading folders…</p>
           {:else if listing}
             {#if visible.length}
               <ul class="folder-list" aria-label="Folders" bind:this={list}>

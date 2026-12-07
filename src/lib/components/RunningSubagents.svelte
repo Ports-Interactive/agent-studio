@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { LoaderCircle, PanelRightOpen } from '@lucide/svelte';
+  import { PanelRightOpen } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { toolDisplayStatus } from '$lib/activity';
   import { liveAction } from '$lib/activity-groups';
   import type { RunningSubagent } from '$lib/subagents';
@@ -38,7 +39,7 @@
         title="Open this sub-agent’s conversation beside the chat"
         onclick={() => open(agent)}
       >
-        <LoaderCircle size={14} class="spinning" aria-hidden="true" />
+        <Spinner size={14} />
         <span class="agent-line">
           <span class="agent-name">{agent.name}</span>
           {#if doing}<span class="agent-doing" title={doing.hint}
@@ -86,7 +87,8 @@
   button[aria-current='true'] {
     background: var(--selected);
   }
-  button > :global(svg) {
+  button > :global(svg),
+  button > :global(.spinner) {
     flex-shrink: 0;
     color: var(--accent-strong);
   }

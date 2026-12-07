@@ -1,16 +1,16 @@
 <script lang="ts">
   // A chat compacting its context, at the end of its row in the sidebar (requested 2026-12-06): two
   // chevrons press a line flat, again and again for as long as the compaction runs, as the context
-  // is pressed into a summary. Each part is an element of its own, so the press moves transforms
-  // alone; with motion reduced or turned off in Settings (`sidebarMoves`) it stands still.
+  // is pressed into a summary. Each part is an element of its own, with its icon inside it rather
+  // than one itself (Spinner.svelte), so the press moves transforms alone; with motion reduced or
+  // turned off in Settings (`sidebarMoves`) it stands still.
   let { size = 14, class: className = '' }: { size?: number; class?: string } = $props();
 </script>
 
 <i class={['compacting', className]} style:--size={`${size}px`} aria-hidden="true"
-  ><svg class="top" viewBox="0 0 24 24"><path d="m8 2.5 4 4 4-4" /></svg><svg
-    class="line"
-    viewBox="0 0 24 24"><path d="M5 12h14" /></svg
-  ><svg class="bottom" viewBox="0 0 24 24"><path d="m8 21.5 4-4 4 4" /></svg></i
+  ><i class="top"><svg viewBox="0 0 24 24"><path d="m8 2.5 4 4 4-4" /></svg></i><i class="line"
+    ><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></i
+  ><i class="bottom"><svg viewBox="0 0 24 24"><path d="m8 21.5 4-4 4 4" /></svg></i></i
 >
 
 <style>
@@ -24,9 +24,12 @@
     /* It grows with the controls it stands in, as the app's icons do (`.lucide`). */
     zoom: var(--control-scale);
   }
-  svg {
+  .compacting > i {
     position: absolute;
     inset: 0;
+  }
+  svg {
+    display: block;
     width: 100%;
     height: 100%;
     overflow: visible;

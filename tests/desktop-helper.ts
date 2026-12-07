@@ -13,13 +13,29 @@ import { join } from 'node:path';
  * With `verify`, each copy of a conversation the page syncs and saves is checked against a full
  * parse of it (src/lib/chat-snapshots.ts), and a copy that differs fails the run
  * (tests/global-teardown.ts): something edited a message or a block in place, or changed a
- * message without saying so. Tests that measure time leave it off.
+ * message without saying so. So does an icon that goes on moving by itself, which draws the whole
+ * window again at every frame (src/lib/components/Spinner.svelte). Tests that measure time leave it
+ * off.
  */
 export async function mockAppCalls(page: Page, { verify = true } = {}) {
   await page.addInitScript(
     ({ verify }) => {
       const w = window as any;
       if (verify) w.studioVerifySnapshots = true;
+      if (verify)
+        document.addEventListener('animationstart', ({ target, animationName }) => {
+          // A running workflow's connections are drawn by its graph's library.
+          if (!(target instanceof SVGElement) || animationName === 'dashdraw') return;
+          const endless = target
+            .getAnimations()
+            .some(
+              (a) =>
+                (a as CSSAnimation).animationName === animationName &&
+                a.effect?.getTiming().iterations === Infinity,
+            );
+          if (endless)
+            console.error(`[icon-animation] ${animationName}: ${target.outerHTML.slice(0, 160)}`);
+        });
       w.studioCallArguments = (command: string, args: unknown) =>
         args instanceof Uint8Array &&
         ['relay_request', 'save_workspace_patch', 'save_sync_state'].includes(command)
@@ -47,7 +63,8 @@ export async function mockAppCalls(page: Page, { verify = true } = {}) {
   );
   if (!verify) return;
   page.on('console', (message) => {
-    if (message.type() !== 'error' || !message.text().startsWith('[chat-snapshots]')) return;
+    const problems = ['[chat-snapshots]', '[icon-animation]'];
+    if (message.type() !== 'error' || !problems.some((p) => message.text().startsWith(p))) return;
     let title = 'a test';
     try {
       title = test.info().titlePath.join(' › ');

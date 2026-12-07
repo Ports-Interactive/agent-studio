@@ -12,6 +12,7 @@
     Copy,
     Check,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { providers, type ChatSettings, type ChatLocation } from '$lib/domain';
   import { contextCache, managePlugins } from '$lib/transport';
   import PluginManagement from './PluginManagement.svelte';
@@ -200,7 +201,7 @@
             onclick={() => refresh++}
             aria-label="Refresh model context"
             title="Refresh model context"
-            ><RefreshCw size={15} class={loading ? 'spinning' : ''} /></button
+            ><Spinner icon={RefreshCw} size={15} spinning={loading} /></button
           >
         </div>{/if}
       {#if error && category !== 'native'}<p class="error-banner" role="alert">{error}</p>{/if}

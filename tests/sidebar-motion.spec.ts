@@ -364,21 +364,21 @@ test('a chat compacting its context presses a line flat in its row until the com
 // What each running animation within an element moves, every property its keyframes set.
 const onlyMoves = (element: ReturnType<Page['locator']>) =>
   element.evaluate((el) =>
-    el
-      .getAnimations({ subtree: true })
-      .map((a) =>
-        [
-          ...new Set(
-            ((a.effect as KeyframeEffect).getKeyframes() as Keyframe[]).flatMap((k) =>
-              Object.keys(k).filter(
-                (p) => !['offset', 'easing', 'composite', 'computedOffset'].includes(p),
-              ),
+    el.getAnimations({ subtree: true }).map((a) =>
+      [
+        // An icon that moved by itself would draw the whole window again at every frame.
+        ...((a.effect as KeyframeEffect).target instanceof SVGElement ? ['icon'] : []),
+        ...new Set(
+          ((a.effect as KeyframeEffect).getKeyframes() as Keyframe[]).flatMap((k) =>
+            Object.keys(k).filter(
+              (p) => !['offset', 'easing', 'composite', 'computedOffset'].includes(p),
             ),
           ),
-        ]
-          .sort()
-          .join(),
-      ),
+        ),
+      ]
+        .sort()
+        .join(),
+    ),
   );
 
 test('the computer marks move while their state lasts: the hourglass turns and the gauge reads @webkit', async ({
@@ -435,6 +435,23 @@ test('the computer marks move while their state lasts: the hourglass turns and t
   expect(await onlyMoves(footer)).toEqual([]);
 });
 
+// How many times the window works out its styles in a second. What moves on the window's own
+// thread, such as an icon by itself or a box that two animations turn, has it do so at every frame,
+// with the rest of what a frame takes (docs/PERFORMANCE.md).
+async function restyles(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Performance.enable');
+  const count = async () => {
+    const { metrics } = await session.send('Performance.getMetrics');
+    return metrics.find(({ name }) => name === 'RecalcStyleCount')!.value;
+  };
+  const before = await count();
+  await page.waitForTimeout(1_000);
+  const styles = (await count()) - before;
+  await session.detach();
+  return styles;
+}
+
 // How each part of a mark is drawn, and how many animations run in it.
 const drawn = (mark: Locator) =>
   mark.evaluate((el) => ({
@@ -449,6 +466,7 @@ const drawn = (mark: Locator) =>
 // message (the one between agents) animation)".
 test('Sidebar animations off in Settings keeps every mark still and messages from travelling @webkit', async ({
   page,
+  browserName,
 }) => {
   const { bench, ui } = await twoChats(page);
   const benchRow = row(page, 'Chunk benchmark');
@@ -540,6 +558,14 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const [name, { moving }] of Object.entries(await look('open')))
     expect(moving, name).toBeGreaterThan(0);
+  // They move without the window: the gauges once their needles swung up, then as they wait.
+  if (browserName === 'chromium') {
+    await page.waitForTimeout(1_000);
+    expect(await restyles(page)).toBeLessThan(20);
+    await pc('draining');
+    await page.waitForTimeout(300);
+    expect(await restyles(page)).toBeLessThan(20);
+  }
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const option = page.getByRole('checkbox', { name: 'Sidebar animations', exact: true });

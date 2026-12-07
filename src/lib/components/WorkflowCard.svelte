@@ -7,11 +7,11 @@
     CircleStop,
     CircleX,
     Hourglass,
-    LoaderCircle,
     MessageCircleQuestionMark,
     MessageSquare,
     SquareArrowOutUpRight,
   } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import WorkflowIcon from './WorkflowIcon.svelte';
   import type { CardData, CardStatus } from '$lib/workflow-view';
   let {
@@ -35,7 +35,7 @@
 </script>
 
 {#snippet mark(status: CardStatus, size = 14)}
-  {#if status === 'running'}<LoaderCircle {size} class="spinning" aria-hidden="true" />
+  {#if status === 'running'}<Spinner {size} />
   {:else if status === 'attention'}<MessageCircleQuestionMark {size} aria-hidden="true" />
   {:else if status === 'waiting' || status === 'queued'}<Hourglass {size} aria-hidden="true" />
   {:else if status === 'done' || status === 'skipped'}<CircleCheck {size} aria-hidden="true" />

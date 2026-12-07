@@ -19,7 +19,8 @@
   // tokens, cost and changed files at the top beside Pick, then the run's own messages as its chat
   // shows them, live while it runs.
   import type { Snippet } from 'svelte';
-  import { Check, Columns3, GitBranch, LoaderCircle, Play, Trash2 } from '@lucide/svelte';
+  import { Check, Columns3, GitBranch, Play, Trash2 } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { Message } from '$lib/domain';
   import type { Comparison } from '$lib/comparisons';
   import { clock } from '$lib/clock';
@@ -173,11 +174,7 @@
             </div>
             <div class="run-controls">
               <span class="run-status" data-status={status}
-                >{#if status === 'running'}<LoaderCircle
-                    size={13}
-                    class="spinning"
-                    aria-hidden="true"
-                  />{/if}{statusName[status]}</span
+                >{#if status === 'running'}<Spinner size={13} />{/if}{statusName[status]}</span
               >
               <button
                 class="run-pick"

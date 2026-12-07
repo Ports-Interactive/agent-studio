@@ -31,7 +31,10 @@ named colors, so every surface follows the selected theme.
   monitor's, a waiting hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Both
   move only while the root element has the `sidebar-motion` class, which Sidebar animations in
   Settings → Appearance takes off (requested 2026-12-07); the marks then stand as they do with
-  motion reduced, and a message's envelope shows without its wire. Compact buttons give a little
+  motion reduced, and a message's envelope shows without its wire. What loops is an HTML box with
+  the icon inside, never the `svg` element or a part of it, which the browser would move on the
+  window's own thread at every frame of the display ([PERFORMANCE.md](PERFORMANCE.md)):
+  `Spinner.svelte` for anything under way. Compact buttons give a little
   while pressed, through the `scale` property so their own transforms stay (0.93 for icon buttons,
   0.97 for text buttons; never rows, menu items or cards). Another theme crosses over through a
   view transition. A running reply's calls enter, fold into their group and slide into place with
@@ -328,7 +331,7 @@ mark in the script and `BrandMark.svelte` together.
   `--text-xs` sits in the middle of a `--border` hairline that spans the conversation
   (`.message-day`), with more room above it than below, so it reads as the start of that day's
   messages.
-- **Live state:** a running reply shows the accent `LoaderCircle` spinner, like running calls and
+- **Live state:** a running reply shows the accent spinner (`Spinner.svelte`), like running calls and
   plan steps, beside Responding or Compacting context in its heading. Its sidebar row ends with
   its elapsed time instead, in `--accent-text` and the compact form running calls use (12s,
   1m 12s, 1h 7m), counted from the shared clock in `src/lib/clock.ts` that the reply footer's

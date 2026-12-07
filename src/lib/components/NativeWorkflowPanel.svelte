@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronDown, Check, LoaderCircle, Circle } from '@lucide/svelte';
+  import { ChevronDown, Check, Circle } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { Message } from '$lib/domain';
   import { formatReplyTime } from '$lib/replies';
   import { nativeWorkflowStatus, type NativeWorkflows } from '$lib/workflows';
@@ -25,10 +26,9 @@
           <summary>
             {#if label(agent.status) === 'Complete'}<Check
                 size={14}
-              />{:else if label(agent.status) === 'Running'}<LoaderCircle
+              />{:else if label(agent.status) === 'Running'}<Spinner size={14} />{:else}<Circle
                 size={14}
-                class="spinning"
-              />{:else}<Circle size={14} />{/if}
+              />{/if}
             <strong>{agent.label || `Agent ${agent.index}`}</strong><span
               >{label(agent.status)}</span
             ><ChevronDown size={12} />
@@ -114,7 +114,8 @@
     margin: 0 -8px;
     border-radius: var(--radius-md);
   }
-  .workflow-agent > summary > :global(svg:first-child) {
+  .workflow-agent > summary > :global(svg:first-child),
+  .workflow-agent > summary > :global(.spinner) {
     color: var(--text-muted);
   }
   .agent-detail {

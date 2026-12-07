@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle, WifiOff } from '@lucide/svelte';
+  import { ArrowRight, Eye, EyeOff, KeyRound, WifiOff } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import BrandMark from './BrandMark.svelte';
   import BrowserStatus from './BrowserStatus.svelte';
 
@@ -56,7 +57,7 @@
       </p>
     {:else if checking}
       <p class="login-status" role="status">
-        <LoaderCircle size={17} class="spinning" />Checking your workspace session…
+        <Spinner size={17} />Checking your workspace session…
       </p>
     {/if}
     {#if failure || error}
@@ -102,9 +103,7 @@
         </button>
       </div>
       <button class="primary" disabled={busy || checking || !ready || !online || !key.trim()}>
-        {#if busy}<LoaderCircle size={17} class="spinning" />Signing in…{:else}Sign in<ArrowRight
-            size={17}
-          />{/if}
+        {#if busy}<Spinner size={17} />Signing in…{:else}Sign in<ArrowRight size={17} />{/if}
       </button>
     </form>
     <BrowserStatus showConnection={false} />

@@ -7,7 +7,8 @@
 
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Check, Copy, ImageOff, LoaderCircle, RotateCcw } from '@lucide/svelte';
+  import { Check, Copy, ImageOff, RotateCcw } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import type { ToolActivity } from '$lib/activity';
   import type { Message } from '$lib/domain';
   import { recall } from '$lib/chat-recall';
@@ -270,7 +271,7 @@
             <p class="result-note">Output unavailable for this reply.</p>
           {:else if loading && !output}
             <p class="result-note" role="status">
-              <LoaderCircle size={13} class="spinning" aria-hidden="true" />Loading output…
+              <Spinner size={13} />Loading output…
             </p>
           {:else if error && !output}
             <p class="result-note failed" role="alert">
@@ -322,11 +323,7 @@
                       full = true;
                       remembered.set('full', true);
                     }}
-                    >{#if loading}<LoaderCircle
-                        size={12}
-                        class="spinning"
-                        aria-hidden="true"
-                      />{/if}Show full output</button
+                    >{#if loading}<Spinner size={12} />{/if}Show full output</button
                   >{/if}
               </p>{/if}
             {#if error}<p class="result-note failed" role="alert">

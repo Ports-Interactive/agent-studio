@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { Bot, Check, CircleAlert, Layers, LoaderCircle, X } from '@lucide/svelte';
+  import { Bot, Check, CircleAlert, Layers, X } from '@lucide/svelte';
+  import Spinner from './Spinner.svelte';
   import { activityDisplayStatus, type ActivityDisplayStatus } from '$lib/activity';
   import { recalled, shownRecall } from '$lib/chat-recall';
   import type { Message } from '$lib/domain';
@@ -217,7 +218,7 @@
       <h2 id="subagent-title">{agent?.name ?? 'Sub-agent'}</h2>
       <p class="meta">
         <span class="status" class:live class:failed={status === 'error' || status === 'blocked'}
-          >{#if live}<LoaderCircle size={13} class="spinning" aria-hidden="true" />
+          >{#if live}<Spinner size={13} />
           {:else if status === 'complete'}<Check size={13} aria-hidden="true" />
           {:else if status === 'left'}<Layers size={13} aria-hidden="true" />
           {:else}<CircleAlert size={13} aria-hidden="true" />{/if}{labels[status]}</span

@@ -24,6 +24,7 @@ COPY src/lib/mentions.ts ./src/lib/
 COPY src/lib/structured-output.ts ./src/lib/
 COPY src/lib/claude-options.ts ./src/lib/
 COPY src/lib/claude-instructions.ts ./src/lib/
+COPY src/lib/auto-compact-defaults.ts ./src/lib/
 COPY src/lib/app-sessions.ts ./src/lib/
 COPY src/lib/folder-icons.ts ./src/lib/
 COPY src/lib/account-colors.ts ./src/lib/

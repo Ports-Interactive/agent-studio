@@ -38,6 +38,11 @@ import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-l
 import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
 import { claudeInstructionsSchema } from './claude-instructions.ts';
+import {
+  autoCompactDefaultsSchema,
+  withStartingSize,
+  type AutoCompactDefaults,
+} from './auto-compact-defaults.ts';
 import { fromChatSchema, peerHistory } from './peer-replies.ts';
 import { appSessionsSchema } from './app-sessions.ts';
 import { folderIconsSchema } from './folder-icons.ts';
@@ -436,6 +441,8 @@ export const workspaceSchema = z.object({
   workflows: z.array(workflowSchema).optional(),
   inputTemplates: inputTemplatesSchema.optional(),
   claudeInstructions: claudeInstructionsSchema.optional(),
+  // The auto-compaction size new Claude and Codex chats start with; none is Automatic.
+  autoCompactDefaults: autoCompactDefaultsSchema.optional(),
   // Starts of the desktop app, which History groups chats by.
   appSessions: appSessionsSchema.optional(),
   // The icon a model chose for each project folder.
@@ -761,20 +768,29 @@ export function rememberAgent(
     };
 }
 
+/**
+ * What a new chat of `provider` starts with: the account, model and reasoning remembered on this
+ * device, and the workspace's auto-compaction size for its agent.
+ */
 export function settingsFor(
   preferences: Preferences,
   provider = preferences.lastProvider,
+  autoCompactDefaults?: AutoCompactDefaults,
 ): ChatSettings {
   const model =
     preferences.modelByProvider[provider] ?? (provider === 'gemini' ? 'gemini-3.8-flash' : '');
-  return {
-    ...(preferences.connectionByProvider?.[provider]
-      ? { connectionId: preferences.connectionByProvider[provider] }
-      : {}),
-    provider,
-    model,
-    reasoning:
-      preferences.reasoningByProvider[provider]?.[model] ?? (provider === 'gemini' ? 'medium' : ''),
-    instructions: '',
-  };
+  return withStartingSize(
+    {
+      ...(preferences.connectionByProvider?.[provider]
+        ? { connectionId: preferences.connectionByProvider[provider] }
+        : {}),
+      provider,
+      model,
+      reasoning:
+        preferences.reasoningByProvider[provider]?.[model] ??
+        (provider === 'gemini' ? 'medium' : ''),
+      instructions: '',
+    },
+    autoCompactDefaults,
+  );
 }

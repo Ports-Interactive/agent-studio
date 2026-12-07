@@ -24,6 +24,7 @@ import { latestAccountUsage, latestTokenUsage } from './spend.ts';
 import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
 import { latestTimeSpent } from './time-spent.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
+import { mergeAutoCompactDefaults, sameAutoCompactDefaults } from './auto-compact-defaults.ts';
 import { mergeAppSessions } from './app-sessions.ts';
 import { mergeFolderIcons, sameFolderIcons } from './folder-icons.ts';
 import { mergeAccountColors, sameAccountColors } from './account-colors.ts';
@@ -41,6 +42,7 @@ export type SharedWorkspace = Pick<
   | 'workflows'
   | 'inputTemplates'
   | 'claudeInstructions'
+  | 'autoCompactDefaults'
   | 'appSessions'
   | 'folderIcons'
   | 'accountColors'
@@ -56,6 +58,7 @@ export const sharedSchema = workspaceSchema.pick({
   workflows: true,
   inputTemplates: true,
   claudeInstructions: true,
+  autoCompactDefaults: true,
   appSessions: true,
   folderIcons: true,
   accountColors: true,
@@ -131,10 +134,10 @@ const byId = <T extends { id: string }>(items: T[] = []) =>
 const same = <T extends { id: string }>(x?: T[], y?: T[]) => equal(byId(x), byId(y));
 /**
  * Whether two shared workspaces hold the same data. Lists compare by item id: this device
- * adds new chats at the front, while a merge keeps its base order and appends them. App sessions,
- * folder icons, account colors, snoozes, pins, the sidebar's order, comparisons and queued
- * messages compare only when `a`, the relay's copy, holds them: an older relay drops them, and
- * this device keeps its own.
+ * adds new chats at the front, while a merge keeps its base order and appends them. Auto-compaction
+ * defaults, app sessions, folder icons, account colors, snoozes, pins, the sidebar's order,
+ * comparisons and queued messages compare only when `a`, the relay's copy, holds them: an older
+ * relay drops them, and this device keeps its own.
  */
 export function sameShared(a: SharedWorkspace, b: SharedWorkspace): boolean {
   return (
@@ -146,6 +149,8 @@ export function sameShared(a: SharedWorkspace, b: SharedWorkspace): boolean {
     same(a.workflows, b.workflows) &&
     same(a.inputTemplates, b.inputTemplates) &&
     a.claudeInstructions === b.claudeInstructions &&
+    (!a.autoCompactDefaults ||
+      sameAutoCompactDefaults(a.autoCompactDefaults, b.autoCompactDefaults)) &&
     (!a.appSessions || same(a.appSessions, b.appSessions)) &&
     (!a.folderIcons || sameFolderIcons(a.folderIcons, b.folderIcons)) &&
     (!a.accountColors || sameAccountColors(a.accountColors, b.accountColors)) &&
@@ -172,6 +177,7 @@ export function sameMeta(a: SharedMeta, b: SharedMeta): boolean {
     same(a.workflows, b.workflows) &&
     same(a.inputTemplates, b.inputTemplates) &&
     a.claudeInstructions === b.claudeInstructions &&
+    sameAutoCompactDefaults(a.autoCompactDefaults, b.autoCompactDefaults) &&
     same(a.appSessions, b.appSessions) &&
     sameFolderIcons(a.folderIcons, b.folderIcons) &&
     sameAccountColors(a.accountColors, b.accountColors) &&
@@ -757,6 +763,13 @@ export function mergeShared(
         remote.claudeInstructions,
       ),
     ),
+    ...autoCompactDefaultsField(
+      mergeAutoCompactDefaults(
+        base.autoCompactDefaults,
+        local.autoCompactDefaults,
+        remote.autoCompactDefaults,
+      ),
+    ),
     ...appSessionsField(mergeAppSessions(base.appSessions, local.appSessions, remote.appSessions)),
     ...folderIconsField(mergeFolderIcons(base.folderIcons, local.folderIcons, remote.folderIcons)),
     ...accountColorsField(
@@ -777,6 +790,8 @@ export function mergeShared(
 // An absent value follows the default text, so it stays absent rather than undefined.
 const claudeInstructionsField = (value: string | undefined) =>
   value === undefined ? {} : { claudeInstructions: value };
+const autoCompactDefaultsField = (value: SharedWorkspace['autoCompactDefaults']) =>
+  value === undefined ? {} : { autoCompactDefaults: value };
 const appSessionsField = (value: SharedWorkspace['appSessions']) =>
   value === undefined ? {} : { appSessions: value };
 const folderIconsField = (value: SharedWorkspace['folderIcons']) =>

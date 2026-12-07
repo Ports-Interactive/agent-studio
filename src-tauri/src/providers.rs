@@ -756,7 +756,7 @@ impl RunRequest {
             return Err("Plan mode is available only for Claude and Codex chats.".into());
         }
         if self.agent.auto_compact_tokens == Some(0) {
-            return Err("Claude auto-compaction size must be a positive number of tokens.".into());
+            return Err("Auto-compaction size must be a positive number of tokens.".into());
         }
         if self.compact
             && (self.conversation_only
@@ -1374,6 +1374,12 @@ pub async fn chat_command(
                 c.args(["app-server", "--stdio", "-c", "web_search=\"live\""]);
                 for entry in &request.shared_context.codex_overrides {
                     c.args(["-c", entry]);
+                }
+                // The chat's auto-compaction size, the context Codex compacts at; without one,
+                // the profile's configuration or the model's own (Automatic).
+                if let Some(tokens) = request.agent.auto_compact_tokens {
+                    c.arg("-c")
+                        .arg(format!("model_auto_compact_token_limit={tokens}"));
                 }
                 // Its commands wait while another chat measures (reservations/codex_gate.rs).
                 if let (Some(conversation), Some(data)) =
@@ -2021,7 +2027,7 @@ mod tests {
         assert!(r.validate().is_err());
     }
     #[tokio::test]
-    async fn compaction_sizes_are_validated_and_only_change_claude_chat_launches() {
+    async fn compaction_sizes_are_validated_and_only_change_claude_and_codex_chat_launches() {
         let root = tempfile::tempdir().unwrap();
         let mut r = request();
         r.agent.auto_compact_tokens = Some(150_000);
@@ -2048,6 +2054,33 @@ mod tests {
             .get_args()
             .any(|a| a == "--autocompact"));
         r.conversation_only = false;
+        // Codex takes the size as the context its chat's app-server compacts at.
+        r.agent.provider = "codex".into();
+        let codex = Executable {
+            provider: "codex".into(),
+            program: "fixture".into(),
+            prefix: vec![],
+            wsl: None,
+        };
+        let limit = |command: tokio::process::Command| {
+            command
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|a| a[0] == "-c" && a[1].starts_with("model_auto_compact_token_limit="))
+                .map(|a| a[1].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            limit(chat_command(&r, root.path(), &codex).await.unwrap()),
+            ["model_auto_compact_token_limit=150000"]
+        );
+        // Automatic leaves it to the profile's configuration and the model.
+        r.agent.auto_compact_tokens = None;
+        assert!(limit(chat_command(&r, root.path(), &codex).await.unwrap()).is_empty());
+        r.agent.provider = "claude".into();
         // Any positive size reaches the CLI, which reports the sizes its model accepts.
         for tokens in [1, 99_999, 1_000_001, 5_000_000] {
             r.agent.auto_compact_tokens = Some(tokens);

@@ -3,6 +3,7 @@
   import AboutSettings from './AboutSettings.svelte';
   import AppUpdates from './AppUpdates.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
+  import AutoCompactSettings from './AutoCompactSettings.svelte';
   import BackgroundSettings from './BackgroundSettings.svelte';
   import ClaudeInstructions from './ClaudeInstructions.svelte';
   import CliUpdates from './CliUpdates.svelte';
@@ -13,6 +14,7 @@
   import ReservationSettings from './ReservationSettings.svelte';
   import WorkspaceAdministration from './WorkspaceAdministration.svelte';
   import { desktop, type AppUpdateStatus, type CliUpdates as CliUpdateState } from '$lib/transport';
+  import type { AutoCompactAgent, AutoCompactDefaults } from '$lib/auto-compact-defaults';
   let {
     paired,
     workspaceSession = 0,
@@ -29,6 +31,8 @@
     setBalanceIncluded,
     claudeInstructions,
     saveClaudeInstructions,
+    autoCompactDefaults,
+    saveAutoCompactDefault,
     idleCompactTokens,
     setIdleCompactTokens,
   }: {
@@ -52,6 +56,9 @@
       value: string | undefined,
       previous: string | undefined,
     ) => Promise<void>;
+    /** The auto-compaction size new Claude and Codex chats start with, workspace-wide. */
+    autoCompactDefaults?: AutoCompactDefaults;
+    saveAutoCompactDefault: (agent: AutoCompactAgent, tokens: number | undefined) => Promise<void>;
     /** From which context this computer's idle Claude chats compact; the desktop app only. */
     idleCompactTokens?: number;
     setIdleCompactTokens: (tokens: number | undefined) => Promise<void>;
@@ -97,6 +104,7 @@
           value={claudeInstructions}
           save={saveClaudeInstructions}
         />{/key}
+      <AutoCompactSettings defaults={autoCompactDefaults} save={saveAutoCompactDefault} />
       {#if desktop()}<IdleCompactSettings
           tokens={idleCompactTokens}
           save={setIdleCompactTokens}

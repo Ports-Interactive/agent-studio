@@ -302,6 +302,11 @@
     type InputTemplate,
   } from '$lib/input-templates';
   import { claudeInstructions } from '$lib/claude-instructions';
+  import {
+    withAutoCompactDefault,
+    withStartingSize,
+    type AutoCompactAgent,
+  } from '$lib/auto-compact-defaults';
   import ConversationContextMenu from '$lib/components/ConversationContextMenu.svelte';
   import { forkConversation, forkPoint } from '$lib/forks';
   import ModelContext from '$lib/components/ModelContext.svelte';
@@ -3568,7 +3573,11 @@
     workflows.own(spec.id);
     workspace.conversations.unshift({
       id: spec.id,
-      settings: { ...spec.settings },
+      // A step names no auto-compaction size, so its chat starts with its agent's.
+      settings:
+        spec.settings.autoCompactTokens === undefined
+          ? withStartingSize(spec.settings, workspace.autoCompactDefaults)
+          : { ...spec.settings },
       ...(location ? { location: { ...location } } : {}),
       title: spec.title,
       titleStatus: 'fallback',
@@ -4189,7 +4198,11 @@
         draftLocation = workspace.preferences.recentLocations?.find(
           (l) => locationConnections(workspace.fleet, l).length,
         );
-        draftSettings = settingsFor(workspace.preferences);
+        draftSettings = settingsFor(
+          workspace.preferences,
+          undefined,
+          workspace.autoCompactDefaults,
+        );
         // The readings this device kept, shown until the accounts are read again.
         usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
         await loadSavedDrafts();
@@ -5120,6 +5133,44 @@
       throw new Error('The instructions could not be saved. Your text is still here; try again.');
     }
   }
+  /**
+   * Sets the auto-compaction size new chats of `agent` start with, on every device of the
+   * workspace (src/lib/auto-compact-defaults.ts). Chats that exist keep theirs; new chats not sent
+   * yet that still had the old size take the new one.
+   */
+  async function saveAutoCompactDefault(agent: AutoCompactAgent, tokens: number | undefined) {
+    if (!loaded) throw new Error('The workspace is still loading.');
+    const session = workspaceSession;
+    const before = workspace.autoCompactDefaults;
+    const previous = before?.[agent];
+    if (previous === tokens) return;
+    workspace.autoCompactDefaults = withAutoCompactDefault(before, agent, tokens);
+    try {
+      await persistSettings();
+    } catch {
+      if (session === workspaceSession) workspace.autoCompactDefaults = before;
+      throw new Error('The setting could not be saved.');
+    }
+    if (session !== workspaceSession) return;
+    const follows = (settings?: ChatSettings): settings is ChatSettings =>
+      settings?.provider === agent && settings.autoCompactTokens === previous;
+    const following = (settings: ChatSettings) =>
+      withStartingSize(settings, workspace.autoCompactDefaults);
+    if (!activeId && follows(draftSettings)) draftSettings = following(draftSettings);
+    for (const scratch of scratches) {
+      // The open one follows its draft's settings.
+      if (!activeId && scratch.id === scratchId) continue;
+      const settings = $state.snapshot(scratch.settings);
+      if (!follows(settings)) continue;
+      placeScratch(scratch.id, {
+        computerId: scratch.computerId,
+        location: $state.snapshot(scratch.location),
+        settings: following(settings),
+        branch: scratch.branch,
+        worktree: scratch.worktree,
+      });
+    }
+  }
   function closeTemplates() {
     templatesOpen = false;
     void tick().then(() => composerInput?.focus());
@@ -5731,7 +5782,11 @@
   function chooseProvider(value: string) {
     if (active) return;
     if (selectedLocation && !availableProviders.includes(value as ProviderId)) return;
-    const settings = settingsFor(workspace.preferences, value as ProviderId);
+    const settings = settingsFor(
+      workspace.preferences,
+      value as ProviderId,
+      workspace.autoCompactDefaults,
+    );
     if (workflowChat) {
       const remembered = workflowAgent(value as ProviderId);
       if (remembered.model) settings.model = remembered.model;
@@ -5781,7 +5836,7 @@
     const settings =
       option.provider === selectedSettings.provider
         ? selectedSettings
-        : settingsFor(workspace.preferences, option.provider);
+        : settingsFor(workspace.preferences, option.provider, workspace.autoCompactDefaults);
     changeSettings(
       {
         ...settings,
@@ -5837,21 +5892,25 @@
     locationGeneration++;
     if (!flow) conversationScope = 'active';
     locationPending = false;
-    draftSettings = settingsFor(workspace.preferences, provider);
+    draftSettings = settingsFor(workspace.preferences, provider, workspace.autoCompactDefaults);
     if (flow) {
       // Claude at its maximum reasoning, until other choices are remembered.
       const agent = workflowAgent(provider);
-      draftSettings = {
-        ...draftSettings,
-        provider: agent.provider,
-        ...(agent.model ? { model: agent.model } : {}),
-        reasoning: agent.reasoning,
-        instructions: '',
-        // The account chosen last, where it is connected.
-        ...(agent.connectionId && agent.connectionId !== WORKFLOW_ACCOUNT
-          ? { connectionId: agent.connectionId }
-          : {}),
-      };
+      // The auto-compaction size of the agent it starts with, which can be another one.
+      draftSettings = withStartingSize(
+        {
+          ...draftSettings,
+          provider: agent.provider,
+          ...(agent.model ? { model: agent.model } : {}),
+          reasoning: agent.reasoning,
+          instructions: '',
+          // The account chosen last, where it is connected.
+          ...(agent.connectionId && agent.connectionId !== WORKFLOW_ACCOUNT
+            ? { connectionId: agent.connectionId }
+            : {}),
+        },
+        workspace.autoCompactDefaults,
+      );
     }
     // A new chat on a WSL folder runs inside its distribution, whichever folder or recent
     // location it starts from.
@@ -5984,7 +6043,9 @@
         (supported.includes(settings.provider) ? settings.provider : supported[0]) ??
         settings.provider);
     return {
-      ...(provider === settings.provider ? settings : settingsFor(workspace.preferences, provider)),
+      ...(provider === settings.provider
+        ? settings
+        : settingsFor(workspace.preferences, provider, workspace.autoCompactDefaults)),
       instructions: settings.instructions,
       outputSchema: provider === 'gemini' ? undefined : settings.outputSchema,
       connectionId: preferredConnection(
@@ -6904,6 +6965,8 @@
   async function saveImported(conversation: Conversation) {
     const session = workspaceSession;
     if (!loaded) throw new Error('The workspace is still loading.');
+    // An imported chat continues here as a new one does, with its agent's auto-compaction size.
+    conversation.settings = withStartingSize(conversation.settings, workspace.autoCompactDefaults);
     workspace.conversations.push(conversation);
     try {
       await persistChat(conversation.id);
@@ -6963,7 +7026,9 @@
     const available = !!location && !!locationExecutionEnvironment(workspace.fleet, location);
     draftLocation = location && { ...location };
     draftComputerId = location ? locationComputerId(location) : scratch.computerId;
-    const settings = $state.snapshot(scratch.settings) ?? settingsFor(workspace.preferences);
+    const settings =
+      $state.snapshot(scratch.settings) ??
+      settingsFor(workspace.preferences, undefined, workspace.autoCompactDefaults);
     if (!location) delete settings.connectionId;
     draftSettings =
       !available ||
@@ -10934,6 +10999,8 @@
           {setBalanceIncluded}
           claudeInstructions={workspace.claudeInstructions}
           {saveClaudeInstructions}
+          autoCompactDefaults={workspace.autoCompactDefaults}
+          {saveAutoCompactDefault}
           idleCompactTokens={workspace.preferences.idleCompactTokens}
           {setIdleCompactTokens}
           importChats={desktop() ? openImport : undefined}

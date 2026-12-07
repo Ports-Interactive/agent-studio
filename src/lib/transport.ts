@@ -2492,12 +2492,15 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
         for (let attempt = 0; attempt < 4; attempt++) {
           remoteShared ??= sharedSchema.parse(remote.workspace);
           const merged = mergeShared(baseline, start, remoteShared, options);
-          // An older relay or app drops app sessions, folder icons, account colors, snoozes, pins,
-          // the sidebar's order, comparisons and queued messages. This device keeps its own and
-          // sends them with its next other change, instead of writing them back after every write
-          // there.
+          // An older relay or app drops auto-compaction defaults, app sessions, folder icons,
+          // account colors, snoozes, pins, the sidebar's order, comparisons and queued messages.
+          // This device keeps its own and sends them with its next other change, instead of
+          // writing them back after every write there.
           const unsent = {
             ...merged,
+            ...(!remote.workspace.autoCompactDefaults && merged.autoCompactDefaults
+              ? { autoCompactDefaults: undefined }
+              : {}),
             ...(!remote.workspace.appSessions && merged.appSessions
               ? { appSessions: undefined }
               : {}),

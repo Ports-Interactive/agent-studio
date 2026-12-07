@@ -6,7 +6,7 @@ import { chooseTestFolder } from './folder-helper';
 // when an agent sends a message to another agent, or a animation/icon for when the chat is
 // compacting" (src/lib/sidebar-motion.ts, MessageFlights.svelte, CompactingMark.svelte), then a
 // wire, chosen from three less childish ways for a message to travel, whose rail stays clear of
-// the open chat's bar, and animations for the other marks.
+// the open chat's bar, drawn as one smooth line, and animations for the other marks.
 const heldRuns = (page: Page) =>
   page.evaluate(() =>
     Object.entries((window as any).capabilityRuns ?? {}).map(([runId, run]: [string, any]) => ({
@@ -49,16 +49,19 @@ async function twoChats(page: Page) {
   return { bench, ui };
 }
 
-// Where a wire's leading point is at its start and as it arrives, where its parts lie then, and
-// the rows it joins, with the marks they start with and the bar of the open chat's row.
+// Where a wire's leading point is at its start and as it arrives, where its windows lie then and
+// how far they have slid, when its animations started, and the rows it joins, with the marks they
+// start with and the bar of the open chat's row.
 const course = (page: Page, from: string, to: string) =>
   page.evaluate(
-    ({ from, to }) => {
+    async ({ from, to }) => {
       const layer = document.querySelector('.message-flights')!;
       const head = layer.querySelector('.wire-head')!;
       const timer = layer.querySelector('.flight-timer')!;
       const arrives = Number(timer.getAnimations()[0].effect!.getTiming().duration);
       const animations = layer.getAnimations({ subtree: true });
+      await Promise.all(animations.map((a) => a.ready));
+      const started = [...new Set(animations.map((a) => Number(a.startTime)))];
       const box = (r: { left: number; right: number; top: number; bottom: number }) => ({
         left: r.left,
         right: r.right,
@@ -79,9 +82,19 @@ const course = (page: Page, from: string, to: string) =>
       };
       const start = at(0);
       const end = at(arrives);
-      const lines = [...layer.querySelectorAll('.wire-line')].map((line) =>
-        box(line.getBoundingClientRect()),
-      );
+      // Once in, what each window holds sits where the window does.
+      const windows = [...layer.querySelectorAll('.wire-window')].map((window) => {
+        const r = window.getBoundingClientRect();
+        const held = window.querySelector('.wire-piece')!.getBoundingClientRect();
+        return { ...box(r), slid: Math.abs(held.left - r.left) + Math.abs(held.top - r.top) };
+      });
+      // The stroke itself, in the layer's coordinates: its leftmost point is on the rail.
+      const wire = layer.querySelector('.wire-piece path') as SVGPathElement;
+      const shape = wire.getBBox();
+      const stroke = {
+        rail: layer.getBoundingClientRect().left + shape.x,
+        line: Number(wire.getAttribute('stroke-width')),
+      };
       for (const a of animations) a.play();
       const rowOf = (id: string) =>
         document.querySelector(`.conversation-item[data-conversation="${id}"]`)!;
@@ -99,7 +112,9 @@ const course = (page: Page, from: string, to: string) =>
       return {
         start,
         end,
-        lines,
+        windows,
+        stroke,
+        started,
         sender: box(rowOf(from).getBoundingClientRect()),
         senderMark: box(rowOf(from).querySelector(':scope > .chat-uses')!.getBoundingClientRect()),
         senderBar: bar(rowOf(from)),
@@ -111,22 +126,20 @@ const course = (page: Page, from: string, to: string) =>
     { from, to },
   );
 type Course = Awaited<ReturnType<typeof course>>;
-type Box = Course['sender'];
 
 const near = (a: number, b: number, within = 1) => expect(Math.abs(a - b)).toBeLessThan(within);
-// The wire runs on a rail in the gap left of the rows, and none of it crosses or touches the bar
-// of the open chat's row.
-function clearOfTheBar(path: Course) {
-  const rail = path.lines.reduce((a, b) => (b.bottom - b.top > a.bottom - a.top ? b : a));
-  expect(rail.right).toBeLessThan(Math.min(path.sender.left, path.reader.left) - 4);
-  const bar = (path.senderBar ?? path.readerBar)!;
-  const apart = (line: Box) =>
-    line.right <= bar.left - 1 ||
-    line.left >= bar.right + 1 ||
-    line.bottom <= bar.top ||
-    line.top >= bar.bottom;
-  expect(path.lines.length).toBeGreaterThan(1);
-  for (const line of path.lines) expect(apart(line)).toBe(true);
+// The wire is one stroke shown whole once in: its windows tile it, each meeting or reaching into
+// the next, and hold it where it was drawn, as everything that draws it started together. Its rail
+// runs in the gap left of the rows, clear of the bar of the open chat's row.
+function oneStroke(path: Course) {
+  expect(path.started).toHaveLength(1);
+  expect(path.windows).toHaveLength(3);
+  const windows = [...path.windows].sort((a, b) => a.top - b.top);
+  for (const window of windows) expect(window.slid).toBeLessThan(0.01);
+  for (const [i, window] of windows.slice(1).entries())
+    expect(window.top).toBeLessThanOrEqual(windows[i].bottom + 0.01);
+  const rows = Math.min(path.sender.left, path.reader.left);
+  expect(path.stroke.rail + path.stroke.line / 2).toBeLessThan(rows - 3);
 }
 
 test('a message between chats travels as a wire from its sender to its reader, whose envelope waits until it is read @webkit', async ({
@@ -148,15 +161,16 @@ test('a message between chats travels as a wire from its sender to its reader, w
   // Its envelope waits, hidden, for the message to reach it.
   await expect(envelope).toHaveClass(/arriving/);
   const path = await course(page, bench.conversationId, ui.conversationId);
-  // From its sender's mark, the model and account its row starts with, to just short of the bar
-  // that marks its reader, the open chat.
+  // From its sender's mark, the model and account its row starts with, into the bar that marks
+  // its reader, the open chat.
   near(path.start.y, path.senderMark.y);
-  near(path.start.x, path.senderMark.left - 1);
+  near(path.start.x, path.senderMark.left);
   expect(path.senderBar).toBeUndefined();
   near(path.end.y, path.reader.y);
-  near(path.end.x, path.readerBar!.left - 3);
+  near(path.end.x, path.readerBar!.left);
+  expect(path.end.x).toBeLessThanOrEqual(path.readerBar!.left + 0.5);
   expect(path.end.opacity).toBeGreaterThan(0.9);
-  clearOfTheBar(path);
+  oneStroke(path);
   await expect(travelling).toHaveCount(0);
   await expect(envelope).not.toHaveClass(/arriving/);
   await expect(envelope).toBeVisible();
@@ -169,17 +183,18 @@ test('a message between chats travels as a wire from its sender to its reader, w
   await expect(envelope).toHaveCount(0);
   await expect(reader).not.toHaveAttribute('title', /Message from/);
 
-  // From the open chat, it leaves just short of its bar and plugs into its reader's mark.
+  // From the open chat, it leaves its bar and plugs into its reader's mark.
   await messages(page, [
     { id: 8, from: ui.conversationId, to: bench.conversationId, sentAt: Date.now() },
   ]);
   await expect(travelling).toHaveCount(1);
   const back = await course(page, ui.conversationId, bench.conversationId);
   near(back.start.y, back.sender.y);
-  near(back.start.x, back.senderBar!.left - 3);
+  near(back.start.x, back.senderBar!.left);
+  expect(back.start.x).toBeLessThanOrEqual(back.senderBar!.left + 0.5);
   near(back.end.y, back.readerMark.y);
-  near(back.end.x, back.readerMark.left - 1);
-  clearOfTheBar(back);
+  near(back.end.x, back.readerMark.left);
+  oneStroke(back);
   await expect(sender.locator('.conversation-mail')).toBeVisible();
   await messages(page, []);
   await expect(sender.locator('.conversation-mail')).toHaveCount(0);

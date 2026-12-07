@@ -3,7 +3,6 @@
   import type { SvelteSet } from 'svelte/reactivity';
   import type { PcMessage } from '$lib/pc-reservations';
   import {
-    BAR_GAP,
     dropFrom,
     flightEnd,
     freshMessages,
@@ -74,8 +73,8 @@
       const r = element?.getBoundingClientRect();
       return r && (r.width || r.height) ? r : undefined;
     };
-    // The wire plugs into a chat's mark, the model and account its row starts with, and stops
-    // short of the bar that marks the open chat's row, which it never crosses.
+    // The wire plugs into a chat's mark, the model and account its row starts with, or into the
+    // bar that marks the open chat's row, which it meets without crossing.
     const end = (id: string) => {
       const row = sidebar.querySelector(
         `.conversation-item[data-conversation="${CSS.escape(id)}"]`,
@@ -83,11 +82,7 @@
       const r = rect(row);
       if (!row || !r) return undefined;
       const mark = rect(row.querySelector(':scope > .chat-uses'));
-      const x = row.classList.contains('current')
-        ? r.left - BAR_GAP
-        : mark
-          ? mark.left - 1
-          : r.left + 5;
+      const x = row.classList.contains('current') ? r.left : mark ? mark.left : r.left + 6;
       const point = { x: x - box.left, y: r.top - box.top + r.height / 2 };
       const at = flightEnd(point, { top: r.top - box.top, bottom: r.bottom - box.top }, bounds);
       return at && { ...at, left: r.left - box.left };
@@ -98,7 +93,8 @@
     const to = reader ?? (sender?.shown ? liftTo(sender) : undefined);
     if (!from || !to) return undefined;
     const rail = wireRail([sender, reader].flatMap((e) => (e ? [e.left] : [])));
-    const flight = wireFlight(from, to, rail);
+    const grid = { ratio: devicePixelRatio || 1, x: box.left, y: box.top };
+    const flight = wireFlight(from, to, rail, grid);
     return flight && { ...flight, id: message.id };
   }
 
@@ -131,12 +127,23 @@
       class="flight-timer"
       use:play={{ frames: timerFrames, duration: flight.arrives, done: () => land(flight) }}
     ></i>
-    {#each flight.segments as segment, n (n)}
+    {#each flight.pieces as piece, n (n)}
       <i
-        class="wire-line"
-        style:width={`${segment.width}px`}
-        use:play={{ frames: segment.frames, duration: flight.total }}
-      ></i>
+        class="wire-window"
+        style:width={`${piece.width}px`}
+        style:height={`${piece.height}px`}
+        use:play={{ frames: piece.frames, duration: flight.total }}
+      >
+        <svg
+          class="wire-piece"
+          width={piece.width}
+          height={piece.height}
+          viewBox={`${piece.x} ${piece.y} ${piece.width} ${piece.height}`}
+          use:play={{ frames: piece.back, duration: flight.total }}
+        >
+          <path d={flight.path} stroke-width={flight.line} />
+        </svg>
+      </i>
     {/each}
     <i class="wire-head" use:play={{ frames: flight.head, duration: flight.arrives + SETTLE }}></i>
   {/each}
@@ -155,20 +162,30 @@
     position: absolute;
     opacity: 0;
   }
-  .wire-line,
+  /* The wire is one stroke shown through windows that tile it: each slides open as the point
+     draws its part, while what it holds moves the other way and stays in place. Their frames
+     place them, from the layer's origin. */
+  .wire-window {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: hidden;
+  }
+  .wire-piece,
   .wire-head {
     position: absolute;
     top: 0;
     left: 0;
   }
-  /* The wire's straight parts, each drawn from its start by its transform. */
-  .wire-line {
-    height: 1.5px;
-    margin-top: -0.75px;
-    transform-origin: 0 50%;
-    border-radius: 1px;
-    background: var(--accent-strong);
-    opacity: 0;
+  .wire-piece {
+    display: block;
+    overflow: hidden;
+  }
+  .wire-piece path {
+    fill: none;
+    stroke: var(--accent-strong);
+    stroke-linecap: butt;
+    stroke-linejoin: round;
   }
   /* The bright point that leads it, with a soft glow. */
   .wire-head {

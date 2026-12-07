@@ -15,6 +15,7 @@ import {
   unreadNote,
   wireFlight,
   wireRail,
+  type WirePiece,
 } from './sidebar-motion';
 
 const reply = (status: Message['status'], compactions?: Message['compactions']) =>
@@ -37,6 +38,20 @@ const mail = (id: number, from: string, to: string, sentAt: number): PcMessage =
 const place = (frame: Keyframe) => {
   const [, x, y] = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(String(frame.transform))!;
   return { x: Number(x), y: Number(y) };
+};
+// How much of what a piece's window holds shows at a share of its flight, between its frames,
+// which place the window from the layer's origin.
+const showing = (piece: WirePiece, offset: number) => {
+  const { frames } = piece;
+  const i = frames.findIndex((f) => Number(f.offset) >= offset);
+  const [a, b] = [frames[Math.max(0, i - 1)], frames[i]];
+  const span = Number(b.offset) - Number(a.offset);
+  const k = span > 0 ? (offset - Number(a.offset)) / span : 1;
+  const [from, to] = [place(a), place(b)];
+  const x = from.x + (to.x - from.x) * k - piece.x;
+  const y = from.y + (to.y - from.y) * k - piece.y;
+  const shown = Math.max(0, piece.width - Math.abs(x)) * Math.max(0, piece.height - Math.abs(y));
+  return shown / (piece.width * piece.height);
 };
 
 describe('sidebar motion', () => {
@@ -104,47 +119,132 @@ describe('sidebar motion', () => {
     expect(flightEnd(point, undefined, list)).toBeUndefined();
   });
 
-  it('draws a wire out to its rail, along it and into its reader, then runs it in', () => {
-    const from = { x: 13, y: 300, shown: true };
-    const to = { x: 13, y: 120, shown: true };
-    const wire = wireFlight(from, to, 4)!;
+  it('draws one stroke with rounded corners out to its rail, along it and into its reader', () => {
+    const from = { x: 49, y: 300, shown: true };
+    const to = { x: 49, y: 120, shown: true };
+    const wire = wireFlight(from, to, 37)!;
     expect(wire.lands).toBe(true);
-    // Three straight parts: out to the rail, up it, and in.
-    expect(wire.segments.map((s) => s.width)).toEqual([10.5, 181.5, 10.5]);
-    const leg = (n: number, k: number) => String(wire.segments[n].frames[k].transform);
-    expect(leg(0, 0)).toMatch(/^translate\(13px, 300px\) rotate\(180deg\)/);
-    expect(leg(1, 0)).toMatch(/^translate\(4px, 300px\) rotate\(-90deg\)/);
-    expect(leg(2, 0)).toMatch(/^translate\(4px, 120px\) rotate\(0deg\)/);
-    // Nothing is drawn at first; by the time it arrives all of it is, and at its end none.
-    const drawn = (k: number) =>
-      wire.segments.map((s) =>
-        Number(/scaleX\(([\d.]+)\)/.exec(String(s.frames[k].transform))![1]),
-      );
-    expect(drawn(0)).toEqual([0, 0, 0]);
-    const arrived = Math.ceil((wire.arrives / wire.total) * 64);
-    expect(drawn(arrived)).toEqual([1, 1, 1]);
-    expect(drawn(64)).toEqual([0, 0, 0]);
-    // Its point leads it from one end to the other and fades once in.
+    // Out of its sender's row, round a corner, up the rail, round another and into its reader.
+    expect(wire.path).toBe('M 49 300 H 41 A 4 4 0 0 1 37 296 V 124 A 4 4 0 0 1 41 120 H 49');
+    expect(wire.line).toBe(1.5);
+    // Its windows tile it: round the first corner, the rail, the second. Each reaches a pixel
+    // past its ends and into the next, so that a browser rounding their sizes leaves no gap.
+    const [first, rail, last] = wire.pieces;
+    expect(wire.pieces.map(({ x, y, width, height }) => ({ x, y, width, height }))).toEqual([
+      { x: 35.25, y: 295, width: 14.75, height: 6.75 },
+      { x: 35.25, y: 123, width: 3.5, height: 174 },
+      { x: 35.25, y: 118.25, width: 14.75, height: 6.75 },
+    ]);
+    expect(rail.y + rail.height - first.y).toBe(2);
+    expect(last.y + last.height - rail.y).toBe(2);
+
+    const arrived = wire.arrives / wire.total;
+    for (const piece of wire.pieces) {
+      // What a window holds stays in place while it slides.
+      expect(piece.back.map((f) => f.offset)).toEqual(piece.frames.map((f) => f.offset));
+      for (const [i, frame] of piece.frames.entries()) {
+        const slid = place(frame);
+        const held = place(piece.back[i]);
+        expect(Math.abs(slid.x - piece.x + held.x)).toBeLessThan(1e-6);
+        expect(Math.abs(slid.y - piece.y + held.y)).toBeLessThan(1e-6);
+      }
+      // None of it shows at first, all of it once the point plugs in, and none at the end.
+      expect(showing(piece, 0)).toBe(0);
+      expect(showing(piece, arrived)).toBeCloseTo(1, 3);
+      expect(showing(piece, 1)).toBe(0);
+    }
+    // A window opens only once the one before it has, and closes only once it has closed: one
+    // stroke drawn by its point and run in from its tail.
+    const offsets = new Set(wire.pieces.flatMap((p) => p.frames.map((f) => Number(f.offset))));
+    for (const offset of offsets) {
+      const shares = wire.pieces.map((piece) => showing(piece, offset));
+      for (let i = 1; i < shares.length; i++) {
+        if (offset <= arrived && shares[i] > 0) expect(shares[i - 1]).toBeCloseTo(1, 3);
+        if (offset > arrived && shares[i] < 1) expect(shares[i - 1]).toBeCloseTo(0, 3);
+      }
+    }
+
+    // Its point leads it from one end to the other, round the corners, and fades once in.
     const travel = wire.head.slice(0, -1);
-    expect(place(travel[0])).toEqual({ x: 13, y: 300 });
-    expect(place(travel.at(-1)!)).toEqual({ x: 13, y: 120 });
+    expect(place(travel[0])).toEqual({ x: 49, y: 300 });
+    expect(place(travel.at(-1)!)).toEqual({ x: 49, y: 120 });
+    const corner = (p: { x: number; y: number }, cy: number) =>
+      p.x <= 41.01 && Math.abs(Math.hypot(p.x - 41, p.y - cy) - 4) < 0.01;
+    const onTheWire = (p: { x: number; y: number }) =>
+      (Math.abs(p.y - 300) < 0.01 && p.x >= 40.99) ||
+      (p.y >= 295.99 && corner(p, 296)) ||
+      (Math.abs(p.x - 37) < 0.01 && p.y >= 123.99 && p.y <= 296.01) ||
+      (p.y <= 124.01 && corner(p, 124)) ||
+      (Math.abs(p.y - 120) < 0.01 && p.x >= 40.99);
+    const points = travel.map(place);
+    for (const point of points) expect(onTheWire(point)).toBe(true);
+    expect(points.some((p) => p.x > 37.1 && p.x < 40.9 && p.y > 296)).toBe(true);
+    expect(points.some((p) => p.x > 37.1 && p.x < 40.9 && p.y < 124)).toBe(true);
     expect(travel[0].opacity).toBe(0);
     expect(travel.at(-1)!.opacity).toBe(1);
     expect(travel.at(-1)!.offset).toBeCloseTo(wire.arrives / (wire.arrives + SETTLE), 3);
     expect(wire.head.at(-1)).toMatchObject({ offset: 1, opacity: 0 });
+
     // Longer wires take longer, within bounds; it holds, then runs in.
-    expect(wire.arrives).toBe(Math.round(260 + 198 * 0.9));
-    expect(wire.total).toBe(wire.arrives + 240 + Math.round(200 + 198 * 0.4));
-    expect(wireFlight(from, { ...to, y: 270 }, 4)!.arrives).toBe(340);
-    // Off screen, an end is where the rail meets the list's edge, without a part of its own.
-    const entering = wireFlight({ x: 13, y: 40, shown: false }, to, 4)!;
-    expect(entering.segments).toHaveLength(2);
-    expect(place(entering.head[0])).toEqual({ x: 4, y: 40 });
+    const length = 16 + 4 * Math.PI + 172;
+    expect(wire.arrives).toBe(Math.round(260 + length * 0.9));
+    expect(wire.total).toBe(wire.arrives + 240 + Math.round(200 + length * 0.4));
+    expect(wireFlight(from, { ...to, y: 270 }, 37)!.arrives).toBe(340);
+
+    // Off screen, an end is where the rail meets the list's edge, with no corner of its own.
+    const entering = wireFlight({ x: 49, y: 40, shown: false }, to, 37)!;
+    expect(entering.path).toBe('M 37 40 V 116 A 4 4 0 0 0 41 120 H 49');
+    expect(entering.pieces).toHaveLength(2);
+    expect(place(entering.head[0])).toEqual({ x: 37, y: 40 });
     expect(entering.head[0].opacity).toBe(0);
-    const leaving = wireFlight(from, { x: 13, y: 40, shown: false }, 4)!;
+    const leaving = wireFlight(from, { x: 49, y: 40, shown: false }, 37)!;
+    expect(leaving.path).toBe('M 49 300 H 41 A 4 4 0 0 1 37 296 V 40');
     expect(leaving.lands).toBe(false);
     expect(leaving.head.at(-2)!.opacity).toBe(0);
-    expect(wireFlight({ ...from, shown: false }, { ...to, shown: false }, 4)).toBeUndefined();
+    expect(wireFlight({ ...from, shown: false }, { ...to, shown: false }, 37)).toBeUndefined();
+    expect(wireFlight(from, { ...to, y: 300.5 }, 37)).toBeUndefined();
+  });
+
+  it("keeps the wire's straight parts and its windows on the device's pixels", () => {
+    // A display at 150%, with the layer half a CSS pixel down its pixels.
+    const grid = { ratio: 1.5, x: 0, y: 37.5 };
+    const wire = wireFlight(
+      { x: 49.2, y: 300.4, shown: true },
+      { x: 49.1, y: 120.3, shown: true },
+      37.1,
+      grid,
+    )!;
+    // Two of its pixels thick, the nearest to 1.5 CSS pixels.
+    expect(wire.line).toBeCloseTo(4 / 3, 6);
+    const pixel = (v: number, origin: number) => {
+      const device = (origin + v) * grid.ratio;
+      expect(Math.abs(device - Math.round(device))).toBeLessThan(0.002);
+    };
+    const [sx, sy, , , , , , , x, , , , , , , , , ey, ex] = wire.path
+      .match(/-?[\d.]+/g)!
+      .map(Number);
+    // Its ends, and the edges of its rail and of the lines into its rows, fall between pixels,
+    // within a pixel of where they were asked for.
+    for (const [v, asked] of [
+      [sx, 49.2],
+      [ex, 49.1],
+    ]) {
+      pixel(v, grid.x);
+      expect(Math.abs(v - asked)).toBeLessThan(1 / grid.ratio);
+    }
+    for (const side of [-1, 1]) {
+      pixel(x + (side * wire.line) / 2, grid.x);
+      pixel(sy + (side * wire.line) / 2, grid.y);
+      pixel(ey + (side * wire.line) / 2, grid.y);
+    }
+    expect(Math.abs(x - 37.1)).toBeLessThan(1 / grid.ratio);
+    // Its windows' edges too, so that they meet on a pixel's edge.
+    for (const piece of wire.pieces) {
+      pixel(piece.x, grid.x);
+      pixel(piece.x + piece.width, grid.x);
+      pixel(piece.y, grid.y);
+      pixel(piece.y + piece.height, grid.y);
+    }
   });
 
   it('runs the rail in the gap left of the rows it joins, never past the edge', () => {

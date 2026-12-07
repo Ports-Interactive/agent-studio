@@ -198,9 +198,11 @@ mark in the script and `BrandMark.svelte` together.
   outcome. A reply compacting its context adds `CompactingMark` to its row while the compaction
   runs: two chevrons pressing a line flat, in the accent. A message another chat sent that the
   chat's agent has not read yet (`chat_message`) waits in an accent `Mail` envelope after the
-  row's title: a hairline wire led by a glowing point is drawn from its sender's mark along a rail
-  6px left of the rows, clear of the open chat's bar, which it stops short of, into its reader's
-  mark, where the envelope then shows, and the envelope lifts away, opened, once its agent reads
+  row's title: a hairline wire led by a glowing point, one stroke with rounded corners, is drawn
+  from its sender's mark along a rail 6px left of the rows, clear of the open chat's bar, which an
+  end at that row meets without crossing, into its reader's mark, where the envelope then shows;
+  windows holding its parts slide open over it, so only transforms move, and the envelope lifts
+  away, opened, once its agent reads
   it. While a reply waits for your answer to a
   question or form, it asks for attention in orange (`--warning`): its row and heading show
   `MessageCircleQuestionMark` instead, the row's tilting now and then, the heading reads Waiting for you, and the waiting

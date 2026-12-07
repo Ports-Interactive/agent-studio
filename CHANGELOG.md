@@ -5,6 +5,62 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.0 - 2026-12-07
+
+Agent Studio 1.5 lets you make its interface your own, starts chats on a branch or in a worktree,
+and shows what your accounts, models and chats use.
+
+### Added
+
+- Make the interface your own in Settings → Appearance: pick a theme or edit every color of one of
+  your own, and choose the fonts and text sizes of the interface, chats and code, line spacing,
+  chat width, corners and the window's zoom. Each device keeps its own look
+- Start a new chat in a git repository on another branch, or in a git worktree of its own, with
+  Branch in the composer. The worktree stays until you delete its chat
+- See what each account and model costs, and when, in the Cost report, from the chart button in the
+  sidebar's footer or /costs: estimated dollars or points of each usage limit, by hour, day, week
+  and weekday
+- See about how much of each usage limit every chat and reply used: beside the reply's time, in the
+  usage panel, and hatched over the composer's bars
+- Watch agents at work in the sidebar: a message from one chat to another travels as a line to an
+  envelope on its reader's row, and a chat's row shows when it compacts its context. Settings →
+  Appearance turns the motion off
+- Artifacts open by themselves beside their chat as a reply makes or changes them, without taking
+  the keyboard. One you close stays closed until you write again
+- Have idle Claude chats compacted just before their prompt cache expires, so going on costs less:
+  choose from which context size in Settings → Idle compaction. The usage panel shows until when a
+  chat's cache lasts
+- Choose the auto-compaction size new Claude and Codex chats start with in Settings →
+  Auto-compaction, and change a Codex chat's own in its usage panel
+- Get versions before everyone else does: choose Beta in Settings → App updates, for each device on
+  its own
+
+### Changed
+
+- Model and Reasoning sit beside the send button, and the composer's other tools but Build/Plan are
+  icons, named on hover
+- The send button stops a running reply while you have written nothing, in place of a Stop button
+  of its own, and the Steer now button is called Steer
+- Small builds, such as `cargo build`, and Unreal builds no longer hold each other back: a small one
+  asks only for the memory such builds took in its repository before
+- A chat's marks in the sidebar come before the count of its plan's steps
+- Updates come from the repository's new address, Ports-Interactive/agent-studio
+
+### Fixed
+
+- Codex in a WSL distribution shows its usage limits and offers all its models
+- A message one Claude chat sends another shows in the chat that reads it, and a chat whose reply
+  had ended answers it in a new reply, where that answer went unseen
+- Claude replies show only their own cost, where some repeated what their chat had cost before.
+  Replies saved that way show their own part too
+- A chat scrolled to its end stays there and follows its reply, also on a scaled display, when a
+  phone is turned, and when you leave the chat and come back
+- Manage account can rename an account on one computer alone, and names the other computers a new
+  name reaches
+- Import chats takes the Claude app's WSL chats whatever the case of their distribution's name, and
+  keeps their titles and accounts
+- Enter on One at a time, in Compare, no longer sends the message being written
+
 ## 1.4.8 - 2026-12-06
 
 ### Changed

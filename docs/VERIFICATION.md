@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## Sidebar animations can be turned off — 2026-12-07
+
+Asked by the user: "Can you also add a option on the settings to disable the icon animations (+ the agent message (the one between agents) animation)".
+
+- Change: the Layout group of Settings → Appearance ends with Sidebar animations, a checkbox that is on unless turned off on that device (`sidebarMotion`, saved only while off, and given back by Reset). While it is on the root element has the `sidebar-motion` class, and what moves in the sidebar moves only under it: the hourglass, gauge (in rows and in the footer), monitor and compaction marks, the question of a reply that waits for an answer, and a message between chats, whose envelope otherwise shows without its wire and goes at once when read (`sidebarMoves`). Turned off, the marks stand as they already did with the system's motion reduced.
+- Unit: `appearance-settings.test.ts` saves the option, reads it back, and takes a value it cannot read as on.
+- Browser: `sidebar-motion.spec.ts` has one more test, in Edge and WebKit. It reads how each part of six marks is drawn with the system's motion reduced, sees all six move without that, then turns the option off and finds them drawn as with motion reduced; sends a message and has it read; and reloads, finds the option still off and turns it on again. Each part of the change was undone in turn to see the test fail: eleven of twelve did, and the twelfth, a rule against the envelope's fade, had no effect and was removed. `appearance.spec.ts` also covers Reset, and the option in the Viewer on a phone. A throwaway spec pictured the settings and the still marks on the dark and light themes and at 20px interface text.
+- Pipeline (on a freshly fetched `origin/development`, 9a315b3): `npm run check` (0 errors and 0 warnings in 5,589 files), 1,372 Vitest tests in 144 files, the build, `cargo fmt --check`, and 653 browser tests: 652 in one whole run, and `notifications.spec.ts:376` when run again. That one waits for alerts pushed to the Viewer's service worker, and now and then Edge never shows one: run in turn on both versions while another chat ran its browser suite, it failed 4 times in 30 here and 6 in 30 on the commit before this one, at different steps. Clippy and the Rust tests were not run, since no Rust file changed.
+- Not exercised: the native app, whose WebView2 is the engine the Edge tests ran in.
+- Choices of mine, not confirmed: one option for both; its name and place; the question's tilt and the footer's gauge go with the other icons; spinners, which say that something is under way, keep turning.
+
 ## Codex in WSL shows its limits and offers its models — 2026-12-07
 
 Found while starting a preview of `development` for the user: Codex in Ubuntu showed no limits, and its chats offered only CLI default as a model. Asked whether to fix it, the user answered: "Yes, make the fix on a worktree".

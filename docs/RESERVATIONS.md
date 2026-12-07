@@ -626,7 +626,9 @@ hourglass in the warning colour, its sand running and the glass turning over
 (`HourglassMark.svelte`), while it waits for the computer another chat reserved, a place in line to reserve it, a build slot, room for
 a game or test run, its turn, or its branch's merge train, waiting or on its way (`waiting` in
 `pc_state` names the chats waiting in `pc_wait` for the computer, `trains` the trains and their
-cars); a quiet flag while it holds a landing turn. Its hover and accessible name say which.
+cars); a quiet flag while it holds a landing turn. Its hover and accessible name say which. With
+Sidebar animations off in Settings → Appearance (requested 2026-12-07) these marks stand still, and a
+message between chats shows its envelope without its wire.
 
 The running reply of a chat that waits shows a card in the warning colour (requested 2026-11-28:
 "render a full card in warning, with the reason and what is waiting"; `pcHold`,

@@ -142,7 +142,7 @@
   const mine = $derived(isOwn(settings, theme.id));
   const changed = $derived(changedAppearance(settings));
   const textKeys = ['fonts', 'sizes', 'lineSpacing', 'ligatures'] as const;
-  const layoutKeys = ['chatWidth', 'corners', 'zoom'] as const;
+  const layoutKeys = ['chatWidth', 'corners', 'zoom', 'sidebarMotion'] as const;
   const differs = (keys: readonly (keyof AppearanceSettings)[]) =>
     keys.some((key) => key in changed);
   const modes = $derived<ThemeMode[]>(
@@ -541,6 +541,13 @@
               onchange={(zoom) => change({ zoom: zoom / 100 })}
             />
           </div>{/if}
+        <label class="checkbox"
+          ><input
+            type="checkbox"
+            checked={settings.sidebarMotion}
+            onchange={(event) => change({ sidebarMotion: event.currentTarget.checked })}
+          /><span>Sidebar animations</span></label
+        >
       </div>
     </div>
     <div class="sample-place"><AppearanceSample /></div>

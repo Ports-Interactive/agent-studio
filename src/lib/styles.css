@@ -1320,9 +1320,10 @@ pre {
 .conversation-item .conversation-waiting {
   color: var(--warning);
 }
-/* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06). */
+/* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06), unless
+   Settings keeps the sidebar still (sidebarMoves in sidebar-motion.ts). */
 @media (prefers-reduced-motion: no-preference) {
-  .conversation-item .conversation-waiting {
+  :root.sidebar-motion .conversation-item .conversation-waiting {
     animation: ask 3.2s ease-in-out infinite;
   }
 }

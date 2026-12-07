@@ -943,8 +943,15 @@ test('contrast, chat width and corners change the layout, and Reset gives it bac
   expect(await corner()).toBeCloseTo(usual.corner * 1.5, 1);
 
   await openSettings(page);
-  await page.getByRole('button', { name: 'Reset layout', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Reset layout', exact: true })).toHaveCount(0);
+  const reset = page.getByRole('button', { name: 'Reset layout', exact: true });
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  // What the sidebar's animations do without it is in sidebar-motion.spec.ts.
+  const animations = page.getByRole('checkbox', { name: 'Sidebar animations', exact: true });
+  await animations.uncheck();
+  await reset.click();
+  await expect(animations).toBeChecked();
+  await expect(reset).toHaveCount(0);
   // More contrast is a change to the theme, so it is the user's own from here on.
   const contrast = page.getByRole('slider', { name: 'Contrast', exact: true });
   const muted = await token(page, '--text-muted');
@@ -1032,6 +1039,9 @@ test.describe('the Viewer on a phone', () => {
       await openSettings(page);
       await expect(page.getByRole('spinbutton', { name: 'Zoom', exact: true })).toHaveCount(0);
       await expect(page.getByRole('radiogroup', { name: 'Chat width', exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('checkbox', { name: 'Sidebar animations', exact: true }),
+      ).toBeVisible();
       await fits();
       await page.screenshot({ path: testInfo.outputPath('phone-appearance.png') });
       const size = page.getByRole('spinbutton', { name: 'Interface text size', exact: true });

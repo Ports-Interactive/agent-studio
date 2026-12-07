@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 
@@ -433,6 +433,158 @@ test('the computer marks move while their state lasts: the hourglass turns and t
   await pc({ reservations: [] });
   await expect(gauge).toHaveCount(0);
   expect(await onlyMoves(footer)).toEqual([]);
+});
+
+// How each part of a mark is drawn, and how many animations run in it.
+const drawn = (mark: Locator) =>
+  mark.evaluate((el) => ({
+    moving: el.getAnimations({ subtree: true }).length,
+    parts: [el, ...el.querySelectorAll('*')].map((part) => {
+      const { display, opacity, transform } = getComputedStyle(part);
+      return [display, opacity, transform].join(' ');
+    }),
+  }));
+
+// Requested 2026-12-07: "add a option on the settings to disable the icon animations (+ the agent
+// message (the one between agents) animation)".
+test('Sidebar animations off in Settings keeps every mark still and messages from travelling @webkit', async ({
+  page,
+}) => {
+  const { bench, ui } = await twoChats(page);
+  const benchRow = row(page, 'Chunk benchmark');
+  const uiRow = row(page, 'Fix inventory UI');
+  // A third chat's reply ended and left a monitor watching.
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await chooseTestFolder(page);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Watch CI');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => heldRuns(page).then((runs) => runs.length)).toBe(3);
+  const [, , ci] = await heldRuns(page);
+  await page.evaluate(({ runId, conversationId }) => {
+    const w = window as any;
+    w.emitTauriEvent('studio-background-work', {
+      kind: 'snapshot',
+      conversationId,
+      runs: [{ id: 'claude:ci', runId, kind: 'monitor', label: 'CI failures', elapsedMs: 1000 }],
+    });
+    w.capabilityRuns[runId].finish('complete');
+  }, ci);
+  // The benchmark compacts its context as it measures, and the UI fix waits for the computer and
+  // for an answer.
+  await emit(page, bench.runId, {
+    kind: 'compaction',
+    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
+  });
+  await emit(page, ui.runId, {
+    kind: 'question',
+    question: {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        {
+          id: 'grid',
+          header: 'Grid',
+          question: 'How many columns?',
+          multiSelect: false,
+          options: [],
+        },
+      ],
+    },
+  });
+  const pc = (phase: 'draining' | 'open') =>
+    page.evaluate(
+      ({ phase, bench, ui }) =>
+        (window as any).emitTauriEvent('studio-pc', {
+          reservations: [
+            {
+              id: 'pc-1',
+              conversationId: bench,
+              purpose: 'Frame timing',
+              phase,
+              askedAt: Date.now(),
+              ...(phase === 'open' ? { openedAt: Date.now() } : {}),
+              waitingFor: [],
+              held: 1,
+            },
+          ],
+          waiting: [ui],
+          waits: [{ conversationId: ui, since: Date.now(), label: 'Run `npm test`' }],
+        }),
+      { phase, bench: bench.conversationId, ui: ui.conversationId },
+    );
+  const footer = page.locator('.pc-button .gauge');
+  const marks = {
+    compacting: benchRow.locator('.conversation-compacting'),
+    gauge: benchRow.locator('.conversation-reserving'),
+    hourglass: uiRow.locator('.conversation-held'),
+    question: uiRow.locator('.conversation-waiting'),
+    monitor: row(page, 'Watch CI').locator('.conversation-monitoring'),
+    footer,
+  };
+  const look = async (phase: 'draining' | 'open') => {
+    await pc(phase);
+    await expect(marks.gauge).toHaveAttribute(
+      'data-reading',
+      phase === 'open' ? 'measuring' : 'waiting',
+    );
+    const looks: Record<string, Awaited<ReturnType<typeof drawn>>> = {};
+    for (const [name, mark] of Object.entries(marks)) looks[name] = await drawn(mark);
+    return looks;
+  };
+  // As a system that asks for less motion has them, each of them still.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const still = { waiting: await look('draining'), measuring: await look('open') };
+  for (const { moving } of Object.values({ ...still.waiting, ...still.measuring }))
+    expect(moving).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const [name, { moving }] of Object.entries(await look('open')))
+    expect(moving, name).toBeGreaterThan(0);
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const option = page.getByRole('checkbox', { name: 'Sidebar animations', exact: true });
+  await expect(option).toBeChecked();
+  await option.uncheck();
+  expect(await look('open')).toEqual(still.measuring);
+  expect(await look('draining')).toEqual(still.waiting);
+
+  // A message shows its envelope at once, whole, and the envelope goes as soon as it is read.
+  const envelopes = (list: object[]) =>
+    page.evaluate(async (messages) => {
+      (window as any).emitTauriEvent('studio-pc', { reservations: [], messages });
+      await new Promise(requestAnimationFrame);
+      return {
+        travelling: document.querySelectorAll('.message-flights > *').length,
+        shown: [...document.querySelectorAll('.conversation-mail')].map((el) => ({
+          opacity: getComputedStyle(el).opacity,
+          moving: el.getAnimations({ subtree: true }).length,
+        })),
+      };
+    }, list);
+  expect(
+    await envelopes([
+      { id: 7, from: bench.conversationId, to: ui.conversationId, sentAt: Date.now() },
+    ]),
+  ).toEqual({ travelling: 0, shown: [{ opacity: '1', moving: 0 }] });
+  await expect(uiRow).toHaveAttribute('title', /Message from Chunk benchmark/);
+  expect(await envelopes([])).toEqual({ travelling: 0, shown: [] });
+
+  // This device keeps the choice, and everything moves again once it is taken back.
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? 'null'));
+  await expect.poll(saved).toEqual({ version: 1, sidebarMotion: false });
+  await page.reload();
+  const measuring = async () => {
+    await pc('open');
+    return footer.getAttribute('data-reading');
+  };
+  await expect.poll(measuring).toBe('measuring');
+  expect(await drawn(footer)).toEqual(still.measuring.footer);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(option).not.toBeChecked();
+  await option.check();
+  expect((await drawn(footer)).moving).toBeGreaterThan(0);
+  await expect.poll(saved).toBeNull();
 });
 
 // Requested 2026-12-07: "make the icon sit on the left of the todo list (2/5)", of an hourglass

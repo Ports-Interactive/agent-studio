@@ -1,6 +1,7 @@
-// This device's appearance: Dark, Light or System, the theme each shows, and fonts, sizes and
-// layout. theme.css holds the app's own look, dark or light by the root data-theme attribute; what
-// the user changed is written over it on the root element. See docs/DESIGN-SYSTEM.md.
+// This device's appearance: Dark, Light or System, the theme each shows, fonts, sizes and layout,
+// and whether the sidebar moves. theme.css holds the app's own look, dark or light by the root
+// data-theme attribute; what the user changed is written over it on the root element. See
+// docs/DESIGN-SYSTEM.md.
 import { tick } from 'svelte';
 import {
   appearanceLook,
@@ -54,8 +55,10 @@ let written: Record<string, string> = {};
 function apply({ mode, look } = shown()) {
   appearance.mode = mode;
   appearance.look = look;
-  const { dataset, style } = document.documentElement;
+  const { classList, dataset, style } = document.documentElement;
   dataset.theme = look.base;
+  // What moves in the sidebar moves only under it (sidebarMoves in sidebar-motion.ts).
+  classList.toggle('sidebar-motion', appearance.settings.sidebarMotion);
   for (const name of Object.keys(written)) if (!(name in look.tokens)) style.removeProperty(name);
   for (const [name, value] of Object.entries(look.tokens))
     if (written[name] !== value) style.setProperty(name, value);

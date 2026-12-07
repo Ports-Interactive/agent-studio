@@ -2,7 +2,7 @@
   // A chat compacting its context, at the end of its row in the sidebar (requested 2026-12-06): two
   // chevrons press a line flat, again and again for as long as the compaction runs, as the context
   // is pressed into a summary. Each part is an element of its own, so the press moves transforms
-  // alone; with motion reduced it stands still.
+  // alone; with motion reduced or turned off in Settings (`sidebarMoves`) it stands still.
   let { size = 14, class: className = '' }: { size?: number; class?: string } = $props();
 </script>
 
@@ -38,13 +38,13 @@
   }
   /* The chevrons close in, hold a beat while the line squashes wider and thinner under them, and
      let go. They stop short of the line, so the mark never reads as a star. */
-  .top {
+  :global(:root.sidebar-motion) .top {
     animation: press-down 1.5s ease-in-out infinite;
   }
-  .bottom {
+  :global(:root.sidebar-motion) .bottom {
     animation: press-up 1.5s ease-in-out infinite;
   }
-  .line {
+  :global(:root.sidebar-motion) .line {
     animation: flatten 1.5s ease-in-out infinite;
   }
   @keyframes press-down {

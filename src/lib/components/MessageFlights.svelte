@@ -8,6 +8,7 @@
     freshMessages,
     liftTo,
     SETTLE,
+    sidebarMoves,
     wireFlight,
     wireRail,
     type Flight,
@@ -19,7 +20,7 @@
   // chats reorder, so the wire is drawn in a layer of its own above the list, which only reads
   // where the rows are. `flown` holds the messages whose envelope their reader's row may show:
   // those that landed, and those that never travelled (sent before this window heard of them,
-  // motion reduced, the list not shown).
+  // motion reduced or turned off in Settings, the list not shown).
   let { messages, flown }: { messages: PcMessage[]; flown: SvelteSet<number> } = $props();
 
   type Shown = Flight & { id: number };
@@ -53,8 +54,7 @@
   }
 
   function canMove() {
-    if (!layer || document.hidden) return false;
-    if (!matchMedia('(prefers-reduced-motion: no-preference)').matches) return false;
+    if (!layer || document.hidden || !sidebarMoves()) return false;
     // A sidebar folded away, as a phone's drawer is, shows nothing travel.
     const box = layer.getBoundingClientRect();
     return box.width > 0 && box.right > 0 && box.left < innerWidth;

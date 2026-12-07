@@ -4,7 +4,7 @@
   // the hourglass turns over, again and again while the chat waits. The sand left below falls to
   // the neck as it turns, where the sand above starts, so each turn begins as the last one did.
   // Each part is an element of its own, so everything moves by transforms and opacity alone; with
-  // motion reduced it stands still, the sand half run.
+  // motion reduced or turned off in Settings (`sidebarMoves`) it stands still, the sand half run.
   let { size = 14, class: className = '' }: { size?: number; class?: string } = $props();
 </script>
 
@@ -70,17 +70,17 @@
     transform: scale(0.7);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .glass {
+    :global(:root.sidebar-motion) .glass {
       animation: turn 3s infinite;
     }
     /* The sand runs evenly: what is left above shrinks as the square root of the time left. */
-    .top {
+    :global(:root.sidebar-motion) .top {
       animation: drain 3s linear infinite;
     }
-    .pile {
+    :global(:root.sidebar-motion) .pile {
       animation: fill 3s linear infinite;
     }
-    .stream {
+    :global(:root.sidebar-motion) .stream {
       animation: stream 3s linear infinite;
     }
   }

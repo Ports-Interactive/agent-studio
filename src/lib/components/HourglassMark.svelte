@@ -32,6 +32,8 @@
   .hourglass {
     position: relative;
     flex: none;
+    /* It grows with the controls it stands in, as the app's icons do (`.lucide`). */
+    zoom: var(--control-scale);
   }
   .glass {
     position: absolute;

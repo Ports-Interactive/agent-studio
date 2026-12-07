@@ -132,7 +132,8 @@ const near = (a: number, b: number, within = 1) => expect(Math.abs(a - b)).toBeL
 // the next, and hold it where it was drawn, as everything that draws it started together. Its rail
 // runs in the gap left of the rows, clear of the bar of the open chat's row.
 function oneStroke(path: Course) {
-  expect(path.started).toHaveLength(1);
+  // In one frame: the compositor hands back a start time a microsecond off the page's own.
+  expect(Math.max(...path.started) - Math.min(...path.started)).toBeLessThan(1);
   expect(path.windows).toHaveLength(3);
   const windows = [...path.windows].sort((a, b) => a.top - b.top);
   for (const window of windows) expect(window.slid).toBeLessThan(0.01);
@@ -206,6 +207,75 @@ test('a message between chats travels as a wire from its sender to its reader, w
   await expect(envelope).toBeVisible();
   await expect(envelope).not.toHaveClass(/arriving/);
   await expect(travelling).toHaveCount(0);
+});
+
+test('at a larger text size the wire still joins mark and bar, and the marks grow with the icons beside them @webkit', async ({
+  page,
+}) => {
+  // Settings → Appearance at a 20px interface text, where controls and icons grow by `grown`.
+  await page.addInitScript(() => {
+    if (top === window)
+      localStorage.setItem(
+        'agent-studio.appearance',
+        JSON.stringify({ version: 1, sizes: { interface: 20 } }),
+      );
+  });
+  const grown = 0.4 + (0.6 * 20) / 13;
+  const { bench, ui } = await twoChats(page);
+  const benchRow = row(page, 'Chunk benchmark');
+  const uiRow = row(page, 'Fix inventory UI');
+  const width = async (locator: ReturnType<Page['locator']>) =>
+    (await locator.boundingBox())?.width ?? 0;
+
+  await messages(page, [
+    { id: 7, from: bench.conversationId, to: ui.conversationId, sentAt: Date.now() },
+  ]);
+  await expect(page.locator('.message-flights .flight-timer')).toHaveCount(1);
+  const path = await course(page, bench.conversationId, ui.conversationId);
+  near(path.start.y, path.senderMark.y);
+  near(path.start.x, path.senderMark.left);
+  near(path.end.y, path.reader.y);
+  near(path.end.x, path.readerBar!.left);
+  expect(path.end.x).toBeLessThanOrEqual(path.readerBar!.left + 0.5);
+  oneStroke(path);
+  const envelope = uiRow.locator('.conversation-mail svg');
+  await expect.poll(() => width(envelope)).toBeCloseTo(14 * grown, 0);
+
+  // The marks of its own are as large as the icons beside them, here and in the footer.
+  await emit(page, bench.runId, {
+    kind: 'compaction',
+    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
+  });
+  const compacting = benchRow.locator('.conversation-compacting');
+  await expect(compacting).toBeVisible();
+  expect(await width(compacting)).toBeCloseTo(14 * grown, 0);
+  await page.evaluate(
+    ({ bench, ui }) =>
+      (window as any).emitTauriEvent('studio-pc', {
+        reservations: [
+          {
+            id: 'pc-1',
+            conversationId: bench,
+            purpose: 'Frame timing',
+            phase: 'open',
+            askedAt: Date.now(),
+            openedAt: Date.now(),
+            waitingFor: [],
+            held: 1,
+          },
+        ],
+        waiting: [ui],
+        waits: [{ conversationId: ui, since: Date.now(), label: 'Run `npm test`' }],
+      }),
+    { bench: bench.conversationId, ui: ui.conversationId },
+  );
+  const gauge = benchRow.locator('.conversation-reserving');
+  const held = uiRow.locator('.conversation-held');
+  await expect(gauge).toBeVisible();
+  await expect(held).toBeVisible();
+  expect(await width(gauge)).toBeCloseTo(14 * grown, 0);
+  expect(await width(held)).toBeCloseTo(14 * grown, 0);
+  expect(await width(page.locator('.pc-button .gauge'))).toBeCloseTo(17 * grown, 0);
 });
 
 test('with motion reduced a message shows its envelope at once, and the marks stand still', async ({

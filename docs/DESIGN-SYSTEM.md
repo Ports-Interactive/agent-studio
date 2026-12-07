@@ -187,7 +187,8 @@ A size is that of normal text: 13px for the interface (11 to 20), 14px for chat 
 
 - `--text-scale` scales `--text-2xs…3xl`. `--control-scale` grows at three fifths of its pace, since
   most of a control is room around its text, and scales `--control-*` and every icon (`.lucide` in
-  `styles.css`), so an icon is given its usual size.
+  `styles.css`, and the sidebar's drawn marks such as `GaugeMark`, which zoom by it too), so an icon
+  is given its usual size.
 - `--chat-scale` scales messages, the composer, plans and documents with the room between their
   paragraphs; `--code-scale` scales code blocks, diffs, commands and their output.
 - A length that holds text is written in pixels times its scale, such as

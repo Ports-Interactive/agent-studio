@@ -34,6 +34,8 @@
     width: var(--size);
     height: var(--size);
     font-style: normal;
+    /* It grows with the controls it stands in, as the app's icons do (`.lucide`). */
+    zoom: var(--control-scale);
   }
   svg {
     position: absolute;

@@ -119,6 +119,41 @@ test('each chat opens where the reader left it, and at its end when they followe
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
+test('a chat left as it was scrolled comes back where the reader scrolled to @webkit', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await reply(page, 'Write the long notes', [{ kind: 'text', text: paragraphs('Long', 90) }]);
+  await newChat(page);
+  await reply(page, 'Write the short notes', [{ kind: 'text', text: paragraphs('Short', 60) }]);
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  // Scrolls the open chat and opens the other before the browser reports the scroll.
+  const leave = (to: string, top?: number) =>
+    page.evaluate(
+      ({ to, top }) => {
+        const scroll = document.querySelector('.chat-scroll')!;
+        scroll.scrollTop = top ?? scroll.scrollHeight;
+        [...document.querySelectorAll<HTMLElement>('.conversation-item')]
+          .find((item) => item.textContent!.includes(to))!
+          .click();
+      },
+      { to, top },
+    );
+  // Before, a chat followed at its end until then came back there.
+  await leave('Write the long notes', 300);
+  await expect(row(page, 'Write the long notes')).toHaveAttribute('aria-current', 'page');
+  await choose(page, 'Write the short notes');
+  await expect.poll(async () => (await reading(page)).top).toBe(300);
+  await expect(jump(page)).toBeVisible();
+  // One taken back to its end follows it there.
+  await leave('Write the long notes');
+  await expect(row(page, 'Write the long notes')).toHaveAttribute('aria-current', 'page');
+  await choose(page, 'Write the short notes');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  await expect(jump(page)).toHaveCount(0);
+});
+
 test('a chat left with its end in view comes back at its end @webkit', async ({ page }) => {
   await mockDesktop(page, 'capabilities');
   await page.goto('/');

@@ -1562,11 +1562,13 @@
       const left = placedChat;
       placedChat = next;
       if (!left || left === next) return;
+      const scroll = chatScroll,
+        column = chatColumn;
+      // The reader is where they scrolled to, though the browser has yet to report it.
+      if (scroll?.isConnected) scrolled();
       // A place whose rest had not arrived yet stays the one to come back to.
       const waiting = !!heldPlace?.place;
       holdPlace(undefined);
-      const scroll = chatScroll,
-        column = chatColumn;
       if (!scroll?.isConnected || !column || waiting) return;
       // A chat deleted while shown is forgotten.
       if (!workspace.conversations.some((c) => c.id === left)) return;

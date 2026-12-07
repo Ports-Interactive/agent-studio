@@ -3,7 +3,9 @@
 //! app-server signs in with the Windows login's access token (`account/login/start` with
 //! `chatgptAuthTokens`) and asks for a fresh one when a request is refused
 //! (`account/chatgptAuthTokens/refresh`). The Windows Codex supplies the token and renews it,
-//! so it stays the only renewer, and nothing is written in WSL.
+//! so it stays the only renewer, and nothing is written in WSL. Codex refuses a lent login from
+//! a client whose `initialize` did not declare `experimentalApi`, so whatever borrows one
+//! declares it.
 //!
 //! Claude profiles in WSL sign in through Claude Code's own login instead: no Claude
 //! credential is read, copied or renewed by Agent Studio.
@@ -148,6 +150,70 @@ pub async fn codex_refresh(lender: &Profile, request: &Value) -> Value {
     }
 }
 
+/// A scripted Codex app-server for the tests of what borrows a login.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    use crate::providers::Executable;
+
+    /// It takes a lent login as Codex 0.174.0 does, only from a client that declared
+    /// `experimentalApi`, and answers nothing else until it is signed in.
+    pub(crate) struct Codex(tempfile::TempDir);
+    impl Codex {
+        pub(crate) fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(
+                root.path().join("codex.cjs"),
+                r#"
+const fs=require('node:fs');
+let experimental=false,signedIn=false;
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const q=JSON.parse(line); if(!q.id)return;
+ fs.appendFileSync(process.argv[2],q.method+'\n');
+ const answer=result=>console.log(JSON.stringify({id:q.id,result}));
+ const refuse=message=>console.log(JSON.stringify({id:q.id,error:{code:-32600,message}}));
+ if(q.method==='initialize') {experimental=q.params.capabilities?.experimentalApi===true;answer({});}
+ else if(q.method==='account/login/start' && !experimental) refuse('account/login/start.chatgptAuthTokens requires experimentalApi capability');
+ else if(q.method==='account/login/start') {
+  signedIn=q.params.type==='chatgptAuthTokens' && q.params.accessToken==='lent';
+  if(signedIn) answer({type:'chatgptAuthTokens'}); else refuse('invalid access token');
+ }
+ else if(!signedIn) refuse('codex account authentication required');
+ else if(q.method==='account/rateLimits/read') answer({rateLimits:{primary:{usedPercent:11,windowDurationMins:10080}}});
+ else if(q.method==='model/list') answer({data:[{model:'sol',displayName:'Sol',isDefault:true}],nextCursor:null});
+ else refuse('unknown method');
+});
+"#,
+            )
+            .unwrap();
+            Self(root)
+        }
+        fn path(&self, name: &str) -> String {
+            self.0.path().join(name).to_string_lossy().into()
+        }
+        pub(crate) fn exe(&self) -> Executable {
+            Executable {
+                provider: "codex".into(),
+                program: "node".into(),
+                prefix: vec![self.path("codex.cjs"), self.path("requests")],
+                wsl: None,
+            }
+        }
+        /// The login it accepts.
+        pub(crate) fn login(&self) -> Value {
+            json!({ "type": "chatgptAuthTokens", "accessToken": "lent", "chatgptAccountId": "acct" })
+        }
+        /// The methods it was asked for, in order.
+        pub(crate) fn requests(&self) -> Vec<String> {
+            std::fs::read_to_string(self.path("requests"))
+                .unwrap()
+                .lines()
+                .map(String::from)
+                .collect()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +242,57 @@ mod tests {
         assert!(
             codex_params(&json!({ "authMethod": "chatgpt", "authToken": "a.e30.b" })).is_none()
         );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Opt-in: reads the limits and models of this computer's Codex login with the Codex of a WSL distribution (AGENT_STUDIO_TEST_DISTRO, else Ubuntu) in a throwaway profile; sends no message"]
+    async fn codex_in_wsl_answers_queries_with_the_login_windows_lends_it() {
+        let distro = std::env::var("AGENT_STUDIO_TEST_DISTRO").unwrap_or_else(|_| "Ubuntu".into());
+        let namespace = format!("agent-studio-bridge-test-{}", uuid::Uuid::new_v4());
+        let profile = Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            provider: "codex".into(),
+            distribution: Some(distro.clone()),
+            namespace: namespace.clone(),
+            isolated: true,
+            lender: Some(Box::new(Profile {
+                id: uuid::Uuid::new_v4().to_string(),
+                provider: "codex".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let (limits, models) = profiles::scope(profile, async {
+            let limits = crate::cli_queries::codex(
+                "account/rateLimits/read",
+                Value::Null,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await;
+            (limits, crate::models::catalog("codex", None).await)
+        })
+        .await;
+        // Codex ends in the background, and its profile goes once it has.
+        while crate::providers::ending() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let mut cleanup = tokio::process::Command::new("wsl.exe");
+        cleanup
+            .args([
+                "-d",
+                &distro,
+                "--exec",
+                "bash",
+                "-c",
+                r#"case "$1" in agent-studio-bridge-test-*) rm -rf -- "$HOME/.local/share/$1";; *) exit 1;; esac"#,
+                "cleanup",
+                &namespace,
+            ])
+            .creation_flags(0x08000000);
+        assert!(cleanup.status().await.unwrap().success());
+        assert!(limits.unwrap()["rateLimits"].is_object());
+        // A list Codex refused holds CLI default alone.
+        assert!(models["codex"].len() > 1);
     }
 }

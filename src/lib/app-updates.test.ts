@@ -62,6 +62,23 @@ describe('app updates', () => {
       expect(updateSummary(status({ phase }))).toBeTruthy();
   });
 
+  it('reads the channel, Stable when an app reports none, and says when a copy is ahead', () => {
+    const native = { currentVersion: '1.6.10', phase: 'current', repliesRunning: false };
+    expect(appUpdateStatusSchema.parse(native).channel).toBeUndefined();
+    expect(appUpdateStatusSchema.parse({ ...native, channel: 'beta' }).channel).toBe('beta');
+    expect(appUpdateStatusSchema.safeParse({ ...native, channel: 'nightly' }).success).toBe(false);
+    // Updates never go back: a copy that left Beta keeps its version until Stable passes it.
+    expect(updateSummary(status({ ...native, phase: 'current', ahead: true }))).toBe(
+      'Stays on 1.6.10 until a newer stable release.',
+    );
+    expect(
+      updateSummary(status({ ...native, phase: 'current', channel: 'beta', ahead: true })),
+    ).toBe('Stays on 1.6.10 until a newer release.');
+    expect(updateSummary(status({ ...native, phase: 'current', ahead: false }))).toBe(
+      'Up to date.',
+    );
+  });
+
   it('allows restarting only for a ready update with no local reply running', () => {
     expect(restartBlocked(status({ phase: 'ready', version: '0.3.0' }))).toBeUndefined();
     expect(restartBlocked(status({ phase: 'ready', repliesRunning: true }))).toMatch(/replies/);

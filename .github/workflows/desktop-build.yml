@@ -1,10 +1,13 @@
 name: Desktop builds
 
-# Hosted runs only package and publish releases from the production branch and run no tests;
-# the local pipeline documented in docs/DEVELOPMENT.md verifies every push.
+# Hosted runs only package and publish releases and run no tests; the local pipeline documented
+# in docs/DEVELOPMENT.md verifies every push. A push to beta publishes its version as a beta, a
+# pre-release that only copies on the Beta channel install. A push to main publishes a stable
+# release or, when its version is already a beta of the same files, makes that beta the stable
+# release as it is. See docs/UPDATES.md.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   workflow_dispatch:
 
 permissions:
@@ -12,14 +15,34 @@ permissions:
 
 concurrency:
   group: desktop-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' }}
 
 jobs:
+  plan:
+    name: Plan release
+    # A merge updates its branch via a push, covering merge, squash, and rebase merges. Manual runs
+    # on other branches publish nothing.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.ts plan --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME"
+
   build:
     name: Build ${{ matrix.name }}
-    # A merge updates main via a push, covering merge, squash, and rebase merges. Manual runs on
-    # other branches build nothing.
-    if: github.ref == 'refs/heads/main'
+    needs: [plan]
+    # Only a new version is built: a beta made stable keeps the packages it was published with.
+    if: needs.plan.outputs.action == 'publish'
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -102,49 +125,84 @@ jobs:
 
   release:
     name: Publish release
-    # Publish only after every platform build succeeds. The production VPS installs each
-    # published release by itself; see docs/DEPLOYMENT.md.
-    needs: [build]
-    if: github.ref == 'refs/heads/main'
+    # Publish only after every platform build succeeds. The production VPS installs each stable
+    # release by itself, and never a beta; see docs/DEPLOYMENT.md.
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
+    # Releases and the beta feed change one run at a time, for main and beta alike.
+    concurrency:
+      group: desktop-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
-      - name: Check the release version
-        id: version
+      - name: Plan again
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(node scripts/release.ts version)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          # Never replace a published release; installed apps may already have it.
-          if gh release view "v$version" > /dev/null 2>&1; then
-            echo "::warning::v$version is already released. Run npm run release:version -- patch before merging to publish an update."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+        # Another run may have published this version while the packages were built. Never
+        # replace a published release; installed apps may already have it.
+        run: node scripts/release.ts plan --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME"
       - name: Download installers
-        if: steps.version.outputs.publish == 'true'
+        if: steps.plan.outputs.action == 'publish'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: agent-studio-*-${{ github.sha }}
           path: packages
       - name: Verify signatures and stage assets
-        if: steps.version.outputs.publish == 'true'
+        if: steps.plan.outputs.action == 'publish'
+        env:
+          SINCE: ${{ steps.plan.outputs.since }}
         run: |
-          # The version's CHANGELOG.md section, also shown in Settings → About.
-          node scripts/release.ts notes > notes.md
+          # The version's CHANGELOG.md section, also shown in Settings → About; a stable release
+          # adds the sections of the versions since the stable release before it.
+          node scripts/release.ts notes ${SINCE:+--since "$SINCE"} > notes.md
           node scripts/release.ts assets --input packages --output release --repo "$GITHUB_REPOSITORY" --notes notes.md
       - name: Publish release
-        if: steps.version.outputs.publish == 'true'
+        if: steps.plan.outputs.action == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-        # With assets, gh publishes the release only after every upload finishes.
-        run: gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Agent Studio $VERSION" --notes-file notes.md --latest
+          VERSION: ${{ steps.plan.outputs.version }}
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+        # With assets, gh publishes the release only after every upload finishes. A beta is a
+        # pre-release, which GitHub's latest release, and so the Stable channel, never is.
+        run: |
+          if [ "$CHANNEL" = beta ]; then kind=(--prerelease --latest=false); else kind=(--latest); fi
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Agent Studio $VERSION" --notes-file notes.md "${kind[@]}"
+      - name: Make the beta the stable release
+        if: steps.plan.outputs.action == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          SINCE: ${{ steps.plan.outputs.since }}
+        # The beta's own packages and signatures stay as they are; its latest.json and notes
+        # list the changes since the stable release before it.
+        run: |
+          node scripts/release.ts notes --since "$SINCE" > notes.md
+          gh release download "v$VERSION" --pattern latest.json --dir promoted
+          node scripts/release.ts promote --manifest promoted/latest.json --repo "$GITHUB_REPOSITORY" --notes notes.md
+          gh release upload "v$VERSION" promoted/latest.json --clobber
+          gh release edit "v$VERSION" --prerelease=false --latest --notes-file notes.md
+      - name: Update the beta feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Copies on the Beta channel read the newest release, beta or stable, from the latest.json
+        # of this fixed pre-release, the only release asset the workflow replaces.
+        run: |
+          newest=$(node scripts/release.ts newest --repo "$GITHUB_REPOSITORY")
+          gh release download "v$newest" --pattern latest.json --dir newest
+          if gh release download beta-channel --pattern latest.json --dir feed 2> /dev/null && cmp -s newest/latest.json feed/latest.json; then
+            echo "The beta feed already serves $newest."
+            exit 0
+          fi
+          if ! gh release view beta-channel > /dev/null 2>&1; then
+            gh release create beta-channel --prerelease --latest=false --target "$GITHUB_SHA" --title 'Beta channel' --notes 'Agent Studio copies on the Beta channel read the newest release, beta or stable, from this release’s latest.json.'
+          fi
+          gh release upload beta-channel newest/latest.json --clobber
+          echo "The beta feed now serves $newest."

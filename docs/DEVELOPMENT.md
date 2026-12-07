@@ -1,14 +1,19 @@
 # Development and desktop builds
 
-Use `development` for ongoing work. Merge tested changes from `development` into
-`main` when publishing a release. Keep `main` as the stable/default branch, and
-merge release fixes back into `development` before starting the next change.
-Do not force-push either branch. The setup change is published to both branches
+Use `development` for ongoing work. To try a version before everyone gets it,
+push it from `development` to `beta`, which publishes it as a beta that only
+copies on the Beta channel install, then push the tested beta to `main`;
+otherwise merge tested changes from `development` into `main` when publishing a
+release. Keep `main` as the stable/default branch, and merge release fixes back
+into `development` before starting the next change. Do not force-push any of
+these branches. The setup change is published to both branches
 so the workflow is available immediately.
 
 The [Desktop builds workflow](../.github/workflows/desktop-build.yml) only
-packages releases: pushes to `main` and manual runs on `main` build and sign
-every platform, then publish the release. It runs no tests, so the local
+packages releases: a push to `main` or `beta`, or a manual run on either,
+builds and signs every platform for a version without a release, then publishes
+it, as a beta from `beta`; a push to `main` holding a beta's files makes that
+beta the stable release without building. It runs no tests, so the local
 pipeline (frontend checks, unit tests, production build, browser tests, Rust
 formatting, Clippy, and Rust tests) is the only verification before a release
 is published; run it on the final commit candidate before every push. Pushes to
@@ -50,7 +55,7 @@ says so in its trace (`*.network` entries with `_failureText`); read it, then
 run the failures again alone with `npx playwright test --last-failed`, as for
 a timing test that failed while other jobs loaded the computer.
 
-Every push to `main`, including a merge, builds these downloadable artifacts:
+Every run that publishes a new version builds these downloadable artifacts:
 
 | Platform | Architecture | Packages |
 | --- | --- | --- |
@@ -64,8 +69,8 @@ Open **Actions → Desktop builds → the completed run → Artifacts** to downl
 them. Artifact names include the complete commit SHA and are retained for 30
 days. Platform builds run in parallel, and any failed build fails the workflow.
 Use installers from successful runs; a failed platform build does not cancel the
-others. **Run workflow** on `main` rebuilds it manually; on other branches it
-builds nothing.
+others. **Run workflow** on `main` or `beta` retries a version without a
+release; on other branches it builds nothing.
 
 The workflow uses Node 24, Rust stable, the npm/Cargo lockfiles, and pinned action
 revisions. Builds need the `TAURI_SIGNING_PRIVATE_KEY` and
@@ -76,23 +81,26 @@ notarized. Trusted publisher
 signing requires a separate certificate setup. Building an installer does not
 verify provider sign-in or desktop runtime behavior on that platform.
 
-After every platform build succeeds on `main`, the **Publish release** job
-verifies each updater signature and its signed version, then
-creates the GitHub Release `v<version>` with the installers, signatures, and the
-updater's `latest.json`. Installed apps update from it. A version that already
-has a release is never replaced: the job only warns. Bump the version on
-`development` with `npm run release:version -- patch` (or `minor`, `major`, or
-`x.y.z`) before merging a release. The bump adds the version's `CHANGELOG.md`
-section from the commits since the previous release; edit it before committing,
-because it becomes the release notes and the changelog in Settings → About. See
-[automatic updates](UPDATES.md) for the signing key, local `--no-sign` builds,
-and the release format.
+After every platform build succeeds, the **Publish release** job verifies each
+updater signature and its signed version, then creates the GitHub Release
+`v<version>` with the installers, signatures, and the updater's `latest.json`,
+as a pre-release when it came from `beta`. Installed apps on the Stable channel
+update from stable releases, and those on the Beta channel from the newest
+release of either kind. A version that already has a release is never replaced:
+the job only warns. Bump the version on `development` with
+`npm run release:version -- patch` (or `minor`, `major`, or `x.y.z`) before
+pushing a release to `beta` or merging a new version into `main`. The bump adds
+the version's `CHANGELOG.md` section from the commits since the previous
+release; edit it before committing, because it becomes the release notes and the
+changelog in Settings → About. See [automatic updates](UPDATES.md) for betas, the
+signing key, local `--no-sign` builds, and the release format.
 
-The production VPS then installs the release by itself, usually within fifteen
-minutes, and replaces its public Windows download. It authenticates the release
-by its signed installer, builds and tests it in a sandbox, and rolls back on a
-failed health check while preserving private workspaces, pairing keys, and
-browser sessions. See [automatic updates](DEPLOYMENT.md#automatic-updates).
+The production VPS then installs each stable release by itself, never a beta,
+usually within fifteen minutes, and replaces its public Windows download. It
+authenticates the release by its signed installer, builds and tests it in a
+sandbox, and rolls back on a failed health check while preserving private
+workspaces, pairing keys, and browser sessions. See
+[automatic updates](DEPLOYMENT.md#automatic-updates).
 
 Before pushing changes, run the full local verification in `CLAUDE.md`; no
 hosted job repeats it. Native packaging for other operating systems is verified

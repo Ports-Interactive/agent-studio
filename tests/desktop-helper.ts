@@ -180,11 +180,32 @@ export async function mockDesktop(page: Page, mode = 'success') {
             }
             return;
           }
-          if (['app_update_status', 'check_app_update', 'install_app_update'].includes(command)) {
+          if (
+            [
+              'app_update_status',
+              'check_app_update',
+              'set_app_update_channel',
+              'install_app_update',
+            ].includes(command)
+          ) {
             const status = JSON.parse(
               localStorage.getItem('test-app-update') ??
                 '{"currentVersion":"0.2.0","phase":"current","checkedAt":1790000000000,"repliesRunning":false}',
             );
+            if (command === 'set_app_update_channel') {
+              const refused = localStorage.getItem('test-app-update-channel-error');
+              if (refused) throw refused;
+              // As natively: what the channel before found is dropped and the new one checked.
+              const changed = {
+                currentVersion: status.currentVersion,
+                phase: 'checking',
+                channel: args.channel,
+                repliesRunning: status.repliesRunning,
+              };
+              localStorage.setItem('test-app-update', JSON.stringify(changed));
+              (window as any).emitTauriEvent('studio-app-update', changed);
+              return changed;
+            }
             if (command !== 'install_app_update') return status;
             const error = localStorage.getItem('test-app-update-error');
             if (error) throw error;

@@ -5,14 +5,30 @@
 //                                                   Set the version in every manifest and add its
 //                                                   CHANGELOG.md section from the commit subjects
 //                                                   since the previous release tag.
-//   node scripts/release.ts notes                   Print the current version's release notes
-//                                                   from CHANGELOG.md.
+//   node scripts/release.ts notes [--since <x.y.z>] Print the current version's release notes
+//                                                   from CHANGELOG.md, and every version's after
+//                                                   <x.y.z>, the stable release before it.
 //   node scripts/release.ts assets --input <dir> --output <dir> --repo <owner/name> [--notes <file>]
 //                                                   Verify built packages and stage release assets
 //                                                   with the updater's latest.json.
+//   node scripts/release.ts plan --repo <owner/name> --branch <main|beta>
+//                                                   Decide what a push publishes: a beta, a stable
+//                                                   release or a promoted beta (uses gh).
+//   node scripts/release.ts promote --manifest <file> --repo <owner/name> --notes <file>
+//                                                   Give a beta's latest.json its stable notes.
+//   node scripts/release.ts newest --repo <owner/name>
+//                                                   Print the newest published version, betas
+//                                                   included: what the beta feed serves (uses gh).
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -219,6 +235,14 @@ export type Manifest = {
   platforms: Record<string, { signature: string; url: string }>;
 };
 
+/** The release notes latest.json carries, as many characters as the app shows. */
+export const manifestNotesLimit = 4000;
+const manifestNotes = (notes: string) => notes.trim().slice(0, manifestNotesLimit);
+
+function checkRepo(repo: string): void {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`Invalid repository ${repo}.`);
+}
+
 /**
  * Finds each platform package under `input`, verifies updater signatures and their signed
  * version, and copies the release assets and latest.json into `output`.
@@ -233,12 +257,12 @@ export function stageAssets(options: {
   date?: Date;
 }): Manifest {
   const { input, output, repo, version, publicKey } = options;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`Invalid repository ${repo}.`);
+  checkRepo(repo);
   if (!validVersion(version)) throw new Error(`Invalid version ${version}.`);
   const found = files(input);
   const manifest: Manifest = {
     version,
-    notes: options.notes.trim().slice(0, 4000),
+    notes: manifestNotes(options.notes),
     pub_date: (options.date ?? new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z'),
     platforms: {},
   };
@@ -266,6 +290,121 @@ export function stageAssets(options: {
   return manifest;
 }
 
+/**
+ * A beta's latest.json as its stable release serves it: the same packages and signatures, with
+ * the notes of what the update brings since the stable release before it.
+ */
+export function promotedManifest(
+  value: unknown,
+  options: { version: string; repo: string; notes: string },
+): Manifest {
+  const { version, repo } = options;
+  checkRepo(repo);
+  const manifest = value as Partial<Manifest> | null;
+  if (manifest?.version !== version)
+    throw new Error(`The manifest announces ${String(manifest?.version)}, not ${version}.`);
+  const base = `https://github.com/${repo}/releases/download/v${version}/`;
+  const platforms = Object.values(manifest.platforms ?? {});
+  if (
+    !platforms.length ||
+    platforms.some(
+      (entry) =>
+        typeof entry?.signature !== 'string' ||
+        !entry.signature ||
+        typeof entry.url !== 'string' ||
+        !entry.url.startsWith(base),
+    )
+  )
+    throw new Error(`The manifest does not serve the packages of v${version}.`);
+  return { ...(manifest as Manifest), notes: manifestNotes(options.notes) };
+}
+
+/** A GitHub release as the release workflow reads it. */
+export type PublishedRelease = { tag: string; prerelease: boolean; draft: boolean };
+
+/** What a push to a release branch publishes. See releasePlan. */
+export type ReleasePlan =
+  | { action: 'publish'; channel: 'beta' | 'stable'; since?: string }
+  | { action: 'promote'; since: string }
+  | { action: 'none'; reason: string };
+
+function highest(releases: PublishedRelease[]): string | undefined {
+  let best: string | undefined;
+  for (const { tag } of releases) {
+    const version = tag.slice(1);
+    if (
+      tag.startsWith('v') &&
+      validVersion(version) &&
+      (!best || compareVersions(version, best) > 0)
+    )
+      best = version;
+  }
+  return best;
+}
+
+/** The newest version published, betas included: what the beta feed serves. */
+export function newestRelease(releases: PublishedRelease[]): string | undefined {
+  return highest(releases.filter((release) => !release.draft));
+}
+
+/** The newest stable version: GitHub's latest release, which the workflow always marks. */
+export function newestStable(releases: PublishedRelease[]): string | undefined {
+  return highest(releases.filter((release) => !release.draft && !release.prerelease));
+}
+
+const bump = 'Bump the version with npm run release:version -- patch to publish an update.';
+
+/**
+ * What a push to `branch` publishes at `version`. Beta publishes a new version as a
+ * pre-release, which only the Beta channel installs. Main publishes a new stable release or,
+ * when `version` is already a beta and `sameFiles` says this commit holds its files, makes that
+ * beta the stable release as it is, without building again. Versions only go up: a beta must be
+ * newer than every release, and a stable release newer than the last stable one.
+ */
+export function releasePlan(facts: {
+  branch: string;
+  version: string;
+  releases: PublishedRelease[];
+  sameFiles?: boolean;
+}): ReleasePlan {
+  const { branch, version, releases } = facts;
+  const tag = `v${version}`;
+  const existing = releases.find((release) => release.tag === tag);
+  const stable = newestStable(releases);
+  const since = stable && compareVersions(stable, version) < 0 ? stable : undefined;
+  if (branch !== 'beta' && branch !== 'main')
+    return { action: 'none', reason: 'Only main and beta publish releases.' };
+  if (existing?.draft)
+    return { action: 'none', reason: `${tag} is a draft on GitHub. Publish or delete it first.` };
+  if (branch === 'beta') {
+    if (existing) return { action: 'none', reason: `${tag} is already published. ${bump}` };
+    const newest = newestRelease(releases);
+    if (newest && compareVersions(version, newest) <= 0)
+      return {
+        action: 'none',
+        reason: `${version} is not newer than ${newest}, so no copy would install it. ${bump}`,
+      };
+    return { action: 'publish', channel: 'beta' };
+  }
+  if (existing?.prerelease) {
+    if (!since)
+      return {
+        action: 'none',
+        reason: `The ${version} beta is not newer than the stable ${stable}. ${bump}`,
+      };
+    if (!facts.sameFiles)
+      return {
+        action: 'none',
+        reason: `The ${version} beta was built from other files. Push beta to main as it is to make it stable, or bump the version with npm run release:version -- patch.`,
+      };
+    return { action: 'promote', since };
+  }
+  if (existing) return { action: 'none', reason: `${tag} is already released. ${bump}` };
+  if (stable && !since)
+    return { action: 'none', reason: `${version} is not newer than the stable ${stable}. ${bump}` };
+  return { action: 'publish', channel: 'stable', since };
+}
+
 // The VPS updater installs this file without the app's source, so only the commands that use
 // the changelog load it.
 const changelog = () => import('../src/lib/changelog.ts');
@@ -277,10 +416,33 @@ function today(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+const run = (root: string, command: string, ...args: string[]) =>
+  execFileSync(command, args, { cwd: root, encoding: 'utf8' }).trim();
+
+/** Every release of `repo` on GitHub, drafts only for a token that can push. */
+function publishedReleases(root: string, repo: string): PublishedRelease[] {
+  checkRepo(repo);
+  const lines = run(
+    root,
+    'gh',
+    'api',
+    '--paginate',
+    `repos/${repo}/releases?per_page=100`,
+    '--jq',
+    '.[] | [.tag_name, .prerelease, .draft] | @tsv',
+  );
+  return lines
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [tag, prerelease, draft] = line.split('\t');
+      return { tag, prerelease: prerelease === 'true', draft: draft === 'true' };
+    });
+}
+
 /** Commit subjects since the latest release tag, oldest last. */
 function commitSubjects(root: string): string[] {
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => run(root, 'git', ...args);
   let tag: string;
   try {
     tag = git('describe', '--tags', '--abbrev=0', '--match', 'v*');
@@ -315,13 +477,84 @@ async function main(argv: string[]) {
     );
   }
   if (command === 'notes') {
-    const version = currentVersion(root);
-    const { parseChangelog, releaseNotes } = await changelog();
-    const release = parseChangelog(readFileSync(join(root, 'CHANGELOG.md'), 'utf8')).find(
-      (entry) => entry.version === version,
+    const { values } = parseArgs({ args: rest, options: { since: { type: 'string' } } });
+    if (values.since && !validVersion(values.since))
+      throw new Error(`Invalid version ${values.since}.`);
+    const { parseChangelog, updateNotes } = await changelog();
+    const releases = parseChangelog(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'));
+    return console.log(
+      updateNotes(releases, currentVersion(root), values.since || undefined, manifestNotesLimit),
     );
-    if (!release) throw new Error(`CHANGELOG.md has no section for ${version}.`);
-    return console.log(releaseNotes(release));
+  }
+  if (command === 'plan') {
+    const { values } = parseArgs({
+      args: rest,
+      options: { repo: { type: 'string' }, branch: { type: 'string' } },
+    });
+    if (!values.repo || !values.branch) throw new Error('Pass --repo and --branch.');
+    const version = currentVersion(root);
+    const releases = publishedReleases(root, values.repo);
+    const existing = releases.find((release) => release.tag === `v${version}`);
+    // A beta becomes the stable release only from the very files it was built from.
+    const betaFiles = () =>
+      run(
+        root,
+        'gh',
+        'api',
+        `repos/${values.repo}/commits/v${version}`,
+        '--jq',
+        '.commit.tree.sha',
+      );
+    const sameFiles =
+      !!existing?.prerelease &&
+      !existing.draft &&
+      betaFiles() === run(root, 'git', 'rev-parse', 'HEAD^{tree}');
+    const plan = releasePlan({ branch: values.branch, version, releases, sameFiles });
+    const outputs = {
+      action: plan.action,
+      version,
+      channel: plan.action === 'publish' ? plan.channel : plan.action === 'promote' ? 'stable' : '',
+      since: plan.action === 'none' ? '' : (plan.since ?? ''),
+    };
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        Object.entries(outputs)
+          .map(([key, value]) => `${key}=${value}\n`)
+          .join(''),
+      );
+    if (plan.action === 'none') return console.log(`::warning::${plan.reason}`);
+    return console.log(
+      plan.action === 'promote'
+        ? `Make the ${version} beta the stable release.`
+        : `Publish ${version} as a ${plan.channel} release.`,
+    );
+  }
+  if (command === 'newest') {
+    const { values } = parseArgs({ args: rest, options: { repo: { type: 'string' } } });
+    if (!values.repo) throw new Error('Pass --repo.');
+    const newest = newestRelease(publishedReleases(root, values.repo));
+    if (!newest) throw new Error('No release is published yet.');
+    return console.log(newest);
+  }
+  if (command === 'promote') {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        manifest: { type: 'string' },
+        repo: { type: 'string' },
+        notes: { type: 'string' },
+      },
+    });
+    if (!values.manifest || !values.repo || !values.notes)
+      throw new Error('Pass --manifest, --repo, and --notes.');
+    const manifest = promotedManifest(JSON.parse(readFileSync(values.manifest, 'utf8')), {
+      version: currentVersion(root),
+      repo: values.repo,
+      notes: readFileSync(values.notes, 'utf8'),
+    });
+    writeFileSync(values.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
+    return console.log(`Gave the ${manifest.version} manifest its stable notes.`);
   }
   if (command === 'assets') {
     const { values } = parseArgs({
@@ -347,7 +580,7 @@ async function main(argv: string[]) {
     return console.log(`Staged ${Object.keys(manifest.platforms).length} updater targets.`);
   }
   throw new Error(
-    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets …',
+    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets | plan | promote | newest …',
   );
 }
 

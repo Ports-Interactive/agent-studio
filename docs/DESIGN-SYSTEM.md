@@ -27,7 +27,10 @@ named colors, so every surface follows the selected theme.
   place as chats reorder, so what they show of agents at work moves apart from them: a message one
   chat sends another is drawn as a wire in a layer above the list (`MessageFlights.svelte`), and
   a live mark loops only while its state lasts, as a compaction's, a monitor's, a waiting
-  hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Compact buttons give a little while pressed, through the `scale`
+  hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Both move only while the
+  root element has the `sidebar-motion` class, which Sidebar animations in Settings → Appearance
+  takes off (requested 2026-12-07); the marks then stand as they do with motion reduced, and a
+  message's envelope shows without its wire. Compact buttons give a little while pressed, through the `scale`
   property so their own transforms stay (0.93 for icon buttons, 0.97 for text buttons; never
   rows, menu items or cards). Another theme crosses over through a view transition. A running
   reply's calls enter, fold into their group and slide into place with `--duration-slow`,
@@ -129,12 +132,14 @@ Settings → Appearance makes the interface the user's own, on each device for i
 2026-12-06: "add full support for interface customization, be it theme (and colors), font, font
 size, etc"): Dark, the default, Light or System, the theme each of them shows, every color of a
 theme, the font and size of interface, chat and code text, line spacing, ligatures in code, how wide
-a chat gets, how round corners are and, on the desktop, the window's zoom. A sample beside the
-controls, drawn with a chat's own styles, shows the look as it changes.
+a chat gets, how round corners are, on the desktop the window's zoom, and whether the sidebar's marks
+and messages move. A sample beside the controls, drawn with a chat's own styles, shows the look as it
+changes.
 
 `theme.css` holds the app's own look whole: Graphite, and Paper under
 `:root[data-theme='light']`. What the user changed is written over it as inline custom properties
-of the root element (`src/lib/appearance.svelte.ts`), and nothing else is. A device left alone
+of the root element (`src/lib/appearance.svelte.ts`), and nothing else is but the `sidebar-motion`
+class, there while the sidebar's animations are on. A device left alone
 therefore shows `theme.css` as it is, and a token added there shows in every theme.
 
 ### Themes
@@ -315,7 +320,9 @@ mark in the script and `BrandMark.svelte` together.
   1m 12s, 1h 7m), counted from the shared clock in `src/lib/clock.ts` that the reply footer's
   elapsed time also reads; a reply whose start cannot be read keeps the spinner there. A reply
   working through a plan counts its steps just before that time in `--text-muted`, a step from its
-  start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them. After the reply ends, a chat whose Monitor watches
+  start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them; the
+  row's other marks, such as the hourglass of a chat that waits, come before the count, so count and
+  time stay together at the row's end. After the reply ends, a chat whose Monitor watches
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
   a pulse running along it (`MonitorMark`), beside any unread dot, until they report their
   outcome. A reply compacting its context adds `CompactingMark` to its row while the compaction

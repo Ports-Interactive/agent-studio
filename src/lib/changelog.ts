@@ -185,6 +185,42 @@ export function releaseNotes(release: ChangelogRelease): string {
   ].join('\n\n');
 }
 
+/**
+ * What an update from `since` brings: the notes of `version` and, newest first, of each version
+ * between, as many whole versions as fit in `limit` characters, `version`'s always. A stable
+ * release passes the stable release before it, whose readers skipped the betas between. With
+ * nothing between, these are `version`'s own notes.
+ */
+export function updateNotes(
+  releases: ChangelogRelease[],
+  version: string,
+  since?: string,
+  limit = Infinity,
+): string {
+  const newest = releases.find((release) => release.version === version);
+  if (!newest) throw new Error(`CHANGELOG.md has no section for ${version}.`);
+  const between = since
+    ? releases.filter(
+        (release) =>
+          compareVersions(release.version, since) > 0 &&
+          compareVersions(release.version, version) < 0,
+      )
+    : [];
+  if (!between.length) return releaseNotes(newest);
+  const [first, ...rest] = [newest, ...between].map(
+    (release) => `Version ${release.version}\n\n${releaseNotes(release)}`,
+  );
+  const whole = [first, ...rest].join('\n\n');
+  if (whole.length <= limit) return whole;
+  const more = `Earlier changes since ${since} are in Settings → About.`;
+  let notes = first;
+  for (const section of rest) {
+    if (`${notes}\n\n${section}\n\n${more}`.length > limit) break;
+    notes = `${notes}\n\n${section}`;
+  }
+  return `${notes}\n\n${more}`;
+}
+
 /** Splits `code` spans from plain text, so the UI renders them without interpreting HTML. */
 export function codeSpans(text: string): { text: string; code: boolean }[] {
   const parts = text.split('`');

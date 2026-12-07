@@ -142,6 +142,55 @@ test('Settings shows the version, checks on request, and explains update states'
   await expect(section.getByRole('alert')).toHaveText('The update could not be installed.');
 });
 
+test('Settings chooses this device’s update channel and says when the copy is ahead of it', async ({
+  page,
+}) => {
+  await openDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const section = page.getByRole('region', { name: 'App updates', exact: true });
+  const channel = section.getByRole('radiogroup', { name: 'Update channel', exact: true });
+  const stable = channel.getByRole('radio', { name: 'Stable', exact: true });
+  const beta = channel.getByRole('radio', { name: 'Beta', exact: true });
+  await expect(stable).toHaveAttribute('aria-checked', 'true');
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const invoke = internals.invoke.bind(internals);
+    (window as any).channels = [];
+    internals.invoke = (command: string, args: any, ...rest: unknown[]) => {
+      if (command === 'set_app_update_channel') (window as any).channels.push(args.channel);
+      return invoke(command, args, ...rest);
+    };
+  });
+  await beta.click();
+  await expect(beta).toHaveAttribute('aria-checked', 'true');
+  await expect(section.getByRole('status')).toHaveText('Checking for updates…');
+  expect(await page.evaluate(() => (window as any).channels)).toEqual(['beta']);
+
+  // A refused change keeps the channel and says why.
+  await page.evaluate(() =>
+    localStorage.setItem('test-app-update-channel-error', 'Installing the update…'),
+  );
+  await stable.click();
+  await expect(section.getByRole('alert')).toHaveText('Installing the update…');
+  await expect(beta).toHaveAttribute('aria-checked', 'true');
+
+  // Updates never go back: a copy that left Beta keeps its version until Stable passes it.
+  await setUpdate(page, {
+    currentVersion: '0.3.0',
+    phase: 'current',
+    channel: 'stable',
+    ahead: true,
+    checkedAt: 1790000000000,
+    repliesRunning: false,
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(stable).toHaveAttribute('aria-checked', 'true');
+  await expect(section.getByRole('status')).toContainText(
+    'Stays on 0.3.0 until a newer stable release.',
+  );
+});
+
 test('the web viewer has no desktop update controls', async ({ page }) => {
   const directory = mkdtempSync(join(tmpdir(), 'studio-updates-web-'));
   const token = 'synthetic-updates-workspace-owner-key';

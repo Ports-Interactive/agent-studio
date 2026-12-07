@@ -1,7 +1,8 @@
 <script lang="ts">
   import { RefreshCw } from '@lucide/svelte';
-  import { restartBlocked, updateSummary } from '$lib/app-updates';
-  import { checkForAppUpdate, type AppUpdateStatus } from '$lib/transport';
+  import { restartBlocked, updateSummary, type UpdateChannel } from '$lib/app-updates';
+  import { checkForAppUpdate, setAppUpdateChannel, type AppUpdateStatus } from '$lib/transport';
+  import SegmentedChoice from './SegmentedChoice.svelte';
   let {
     status,
     restart,
@@ -18,6 +19,10 @@
       status?.phase === 'installing',
   );
   const checked = $derived(status?.checkedAt ? new Date(status.checkedAt) : undefined);
+  const channels: { id: UpdateChannel; name: string }[] = [
+    { id: 'stable', name: 'Stable' },
+    { id: 'beta', name: 'Beta' },
+  ];
   async function act(action: () => Promise<unknown>) {
     if (busy) return;
     busy = true;
@@ -36,6 +41,17 @@
   <h2 id="updates-heading"><RefreshCw size={18} />App updates</h2>
   {#if status}
     <p class="state">Current version {status.currentVersion}</p>
+    {#if status.phase !== 'unavailable'}
+      <div class="field">
+        <span>Channel</span>
+        <SegmentedChoice
+          label="Update channel"
+          options={channels}
+          value={status.channel ?? 'stable'}
+          onchange={(channel) => act(() => setAppUpdateChannel(channel))}
+        />
+      </div>
+    {/if}
     <p role="status" title={checked?.toLocaleString()}>
       {updateSummary(status)}{#if status.phase === 'current' && checked}{' '}
         Checked {checked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.{/if}
@@ -77,6 +93,14 @@
   .state {
     color: var(--text);
     font-weight: 500;
+  }
+  .field {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    margin: 14px 0;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
   }
   details {
     margin: 12px 0;

@@ -423,6 +423,12 @@ async fn codex_models() -> Option<Vec<ModelInfo>> {
         Some(lender) => Some(crate::lending::codex_login(&lender, false).await.ok()?),
         None => None,
     };
+    codex_list(exe, login).await
+}
+async fn codex_list(
+    exe: crate::providers::Executable,
+    login: Option<Value>,
+) -> Option<Vec<ModelInfo>> {
     let mut child = exe
         .command()
         .args(["app-server", "--stdio"])
@@ -434,7 +440,8 @@ async fn codex_models() -> Option<Vec<ModelInfo>> {
     let mut input = child.stdin.take()?;
     let mut lines = BufReader::new(child.stdout.take()?).lines();
     let query = async {
-        let request = json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_studio","version":"0.1.0"}}});
+        // Codex takes a lent login only from a client that declares this capability.
+        let request = json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"agent_studio","version":"0.1.0"},"capabilities":{"experimentalApi":true}}});
         input
             .write_all(format!("{request}\n").as_bytes())
             .await
@@ -641,6 +648,17 @@ mod tests {
             .unwrap()
             .iter()
             .all(|m| m.get("fastModeBlocked").is_none()));
+    }
+    #[tokio::test]
+    async fn codex_lists_its_models_with_a_lent_login() {
+        let codex = crate::lending::fixture::Codex::new();
+        let models = codex_list(codex.exe(), Some(codex.login())).await.unwrap();
+        let names: Vec<_> = models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["CLI default · Sol", "Sol"]);
+        assert_eq!(
+            codex.requests(),
+            ["initialize", "account/login/start", "model/list"]
+        );
     }
     #[test]
     fn claude_aliases_name_the_resolved_model_and_never_promise_the_latest() {

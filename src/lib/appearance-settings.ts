@@ -35,6 +35,8 @@ export type AppearanceSettings = {
   corners: number;
   /** How large the desktop window shows everything, 1 as the display does. */
   zoom: number;
+  /** Whether the sidebar's marks of agents at work move and messages between them travel. */
+  sidebarMotion: boolean;
 };
 
 export const textRoles: TextRole[] = ['interface', 'chat', 'code'];
@@ -61,6 +63,7 @@ export const defaultAppearance: AppearanceSettings = {
   chatWidth: 820,
   corners: 1,
   zoom: 1,
+  sidebarMotion: true,
 };
 
 const number = (least: number, most: number) =>
@@ -97,6 +100,7 @@ const savedSchema = z.object({
   chatWidth: usual(number(0, 10_000), defaultAppearance.chatWidth),
   corners: usual(number(0, 2), defaultAppearance.corners),
   zoom: usual(number(zoomSteps[0], zoomSteps.at(-1)!), defaultAppearance.zoom),
+  sidebarMotion: usual(z.boolean(), defaultAppearance.sidebarMotion),
 });
 
 /** The settings a device saved, with the app's own look for whatever it did not or cannot say. */

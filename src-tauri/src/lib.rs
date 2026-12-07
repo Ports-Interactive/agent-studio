@@ -2561,6 +2561,7 @@ pub fn run() {
             notifications::desktop_notification,
             updates::app_update_status,
             updates::check_app_update,
+            updates::set_app_update_channel,
             updates::install_app_update,
             cli_updates::cli_update_status,
             cli_updates::set_cli_auto_update,

@@ -14,8 +14,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   currentVersion,
+  newestRelease,
+  newestStable,
   nextVersion,
+  promotedManifest,
   readVersions,
+  releasePlan,
   setVersion,
   stageAssets,
   validVersion,
@@ -222,5 +226,126 @@ describe('updater signatures', () => {
     expect(existsSync(retry)).toBe(false);
     cpSync(join(input, 'windows'), join(input, 'windows-copy'), { recursive: true });
     expect(stage).toThrow(/Expected one nsis package, found 2/);
+  });
+});
+
+describe('beta and stable releases', () => {
+  const release = (tag: string, prerelease = false, draft = false) => ({ tag, prerelease, draft });
+  // The stable 1.5.6, two betas since, and the beta feed's own release.
+  const releases = [
+    release('v1.5.6'),
+    release('v1.6.0', true),
+    release('v1.6.1', true),
+    release('beta-channel', true),
+  ];
+
+  it('finds the newest release, betas included, and the newest stable one', () => {
+    expect(newestRelease(releases)).toBe('1.6.1');
+    expect(newestStable(releases)).toBe('1.5.6');
+    expect(newestRelease([...releases, release('v1.7.0', true, true)])).toBe('1.6.1');
+    expect(newestRelease([release('v1.10.0'), release('v1.9.9')])).toBe('1.10.0');
+    expect(newestRelease([])).toBeUndefined();
+    expect(newestStable([release('v1.0.0', true)])).toBeUndefined();
+  });
+
+  it('publishes each new version pushed to beta as a pre-release', () => {
+    expect(releasePlan({ branch: 'beta', version: '1.6.2', releases })).toEqual({
+      action: 'publish',
+      channel: 'beta',
+    });
+    expect(releasePlan({ branch: 'beta', version: '1.6.1', releases })).toMatchObject({
+      action: 'none',
+      reason: expect.stringContaining('v1.6.1 is already published'),
+    });
+    // Updates never go back, so a beta older than a release would reach nobody.
+    expect(
+      releasePlan({ branch: 'beta', version: '1.6.0', releases: [release('v1.6.1')] }),
+    ).toMatchObject({ action: 'none', reason: expect.stringContaining('not newer than 1.6.1') });
+  });
+
+  it('makes a beta of the same files the stable release, with notes since the last stable one', () => {
+    expect(releasePlan({ branch: 'main', version: '1.6.1', releases, sameFiles: true })).toEqual({
+      action: 'promote',
+      since: '1.5.6',
+    });
+    // An older beta can be promoted too, skipping the betas after it.
+    expect(releasePlan({ branch: 'main', version: '1.6.0', releases, sameFiles: true })).toEqual({
+      action: 'promote',
+      since: '1.5.6',
+    });
+    expect(
+      releasePlan({ branch: 'main', version: '1.6.1', releases, sameFiles: false }),
+    ).toMatchObject({ action: 'none', reason: expect.stringContaining('built from other files') });
+    // A stable release published after the beta leaves it a beta.
+    expect(
+      releasePlan({
+        branch: 'main',
+        version: '1.6.0',
+        releases: [...releases, release('v1.6.5')],
+        sameFiles: true,
+      }),
+    ).toMatchObject({ action: 'none', reason: expect.stringContaining('the stable 1.6.5') });
+  });
+
+  it('publishes a new version pushed to main as the stable release', () => {
+    expect(releasePlan({ branch: 'main', version: '1.6.2', releases })).toEqual({
+      action: 'publish',
+      channel: 'stable',
+      since: '1.5.6',
+    });
+    expect(releasePlan({ branch: 'main', version: '0.1.0', releases: [] })).toEqual({
+      action: 'publish',
+      channel: 'stable',
+    });
+    expect(releasePlan({ branch: 'main', version: '1.5.6', releases })).toMatchObject({
+      action: 'none',
+      reason: expect.stringContaining('v1.5.6 is already released'),
+    });
+    expect(releasePlan({ branch: 'main', version: '1.5.5', releases })).toMatchObject({
+      action: 'none',
+      reason: expect.stringContaining('not newer than the stable 1.5.6'),
+    });
+  });
+
+  it('publishes nothing over a draft or from another branch', () => {
+    const draft = [...releases, release('v1.6.2', false, true)];
+    for (const branch of ['main', 'beta'])
+      expect(releasePlan({ branch, version: '1.6.2', releases: draft })).toMatchObject({
+        action: 'none',
+        reason: expect.stringContaining('v1.6.2 is a draft'),
+      });
+    expect(releasePlan({ branch: 'development', version: '1.6.2', releases })).toMatchObject({
+      action: 'none',
+    });
+  });
+
+  it('gives a beta’s latest.json its stable notes and keeps its packages', () => {
+    const repo = 'Ports-Interactive/agent-studio';
+    const url = `https://github.com/${repo}/releases/download/v1.6.1/Agent-Studio_1.6.1_x64-setup.exe`;
+    const beta = {
+      version: '1.6.1',
+      notes: 'Fixed\n- A fix',
+      pub_date: '2026-12-07T10:00:00Z',
+      platforms: { 'windows-x86_64': { signature: 'c2lnbmF0dXJl', url } },
+    };
+    const notes = ' Version 1.6.1\n\nFixed\n- A fix\n';
+    expect(promotedManifest(beta, { version: '1.6.1', repo, notes })).toEqual({
+      ...beta,
+      notes: 'Version 1.6.1\n\nFixed\n- A fix',
+    });
+    const long = promotedManifest(beta, { version: '1.6.1', repo, notes: 'x'.repeat(5000) });
+    expect(long.notes).toHaveLength(4000);
+    expect(() => promotedManifest(beta, { version: '1.6.2', repo, notes })).toThrow(
+      'announces 1.6.1, not 1.6.2',
+    );
+    expect(() => promotedManifest(null, { version: '1.6.1', repo, notes })).toThrow('announces');
+    for (const platforms of [
+      {},
+      { 'windows-x86_64': { signature: 'c2ln', url: 'https://example.com/setup.exe' } },
+      { 'windows-x86_64': { signature: '', url } },
+    ])
+      expect(() =>
+        promotedManifest({ ...beta, platforms }, { version: '1.6.1', repo, notes }),
+      ).toThrow('does not serve the packages of v1.6.1');
   });
 });

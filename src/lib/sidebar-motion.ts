@@ -12,6 +12,16 @@ import type { PcMessage } from './pc-reservations';
  * to row.
  */
 
+/**
+ * Whether any of it moves. Sidebar animations in Settings → Appearance turns it off (requested
+ * 2026-12-07: "add a option on the settings to disable the icon animations (+ the agent message
+ * (the one between agents) animation)") by taking this class off the root element, which the
+ * marks' own styles need to animate, and so does a system that asks for less motion.
+ */
+export const sidebarMoves = () =>
+  document.documentElement.classList.contains('sidebar-motion') &&
+  matchMedia('(prefers-reduced-motion: no-preference)').matches;
+
 /** A running reply compacts its context now, as its own live row says (`compactionLabel`). */
 export function compactingNow(reply: Message | undefined): boolean {
   return reply?.status === 'running' && !!reply.compactions?.some((c) => c.status === 'running');
@@ -72,8 +82,7 @@ export function arrivingMail(
  * the envelope itself goes.
  */
 export function mailRead(_node: Element): TransitionConfig {
-  if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
-    return { duration: 0 };
+  if (!sidebarMoves()) return { duration: 0 };
   return {
     duration: 360,
     easing: cubicOut,

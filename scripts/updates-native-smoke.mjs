@@ -1,9 +1,10 @@
 // Native Windows check of signed automatic updates with an isolated QA identity.
 //
 // Builds three signed NSIS releases of "Agent Studio Update QA" with a throwaway key, serves
-// their manifest locally, installs the first through an unpackaged scheduled task, and drives
-// the installed app over CDP: background download, Restart to update, a manifest pairing a
-// newer version with an older signed package, and installation on an idle close. The QA app
+// their stable and beta feeds locally as GitHub Releases lays them out, installs the first
+// through an unpackaged scheduled task, and drives the installed app over CDP: background
+// download, Restart to update, a manifest pairing a newer version with an older signed
+// package, a beta reaching only the Beta channel, and installation on an idle close. The QA app
 // has its own identifier, product name, executable name, and key, so its installers can never
 // close or replace the regular Agent Studio. See docs/UPDATES.md.
 //
@@ -25,6 +26,9 @@ const product = 'Agent Studio Update QA';
 const binary = 'agent-studio-update-qa';
 const identifier = 'com.vinicius.agentstudio.update-qa';
 const manifestPort = 1471;
+// GitHub Releases' layout, where the app finds the beta feed beside the stable one.
+const stableFeed = '/releases/latest/download/latest.json';
+const betaFeed = '/releases/download/beta-channel/latest.json';
 const debugPort = 9541;
 const installDir = join(process.env.LOCALAPPDATA, product);
 const executable = join(installDir, `${binary}.exe`);
@@ -131,40 +135,44 @@ function unpackaged(file, args) {
   return value;
 }
 
-// Builds are cached by version; delete artifacts/updates-qa/packages to rebuild.
+// Builds are cached by version and configuration; delete artifacts/updates-qa/packages to
+// rebuild them after changing the app.
 function build(version, key, password, pubkey) {
   const name = `${binary}_${version}_x64-setup.exe`;
   const target = join(packages, name);
-  if (existsSync(target) && existsSync(`${target}.sig`)) return name;
   const base = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
-  const config = join(qa, `native-updates-${version}.tauri.json`);
-  writeFileSync(
-    config,
-    JSON.stringify({
-      productName: product,
-      mainBinaryName: binary,
-      version,
-      identifier,
-      build: { beforeBuildCommand: '' },
-      app: {
-        windows: [
-          {
-            ...base.app.windows[0],
-            title: product,
-            additionalBrowserArgs: `--remote-debugging-port=${debugPort}`,
-          },
-        ],
-      },
-      plugins: {
-        updater: {
-          ...base.plugins.updater,
-          pubkey,
-          endpoints: [`http://127.0.0.1:${manifestPort}/latest.json`],
-          dangerousInsecureTransportProtocol: true,
+  const settings = JSON.stringify({
+    productName: product,
+    mainBinaryName: binary,
+    version,
+    identifier,
+    build: { beforeBuildCommand: '' },
+    app: {
+      windows: [
+        {
+          ...base.app.windows[0],
+          title: product,
+          additionalBrowserArgs: `--remote-debugging-port=${debugPort}`,
         },
+      ],
+    },
+    plugins: {
+      updater: {
+        ...base.plugins.updater,
+        pubkey,
+        endpoints: [`http://127.0.0.1:${manifestPort}${stableFeed}`],
+        dangerousInsecureTransportProtocol: true,
       },
-    }),
-  );
+    },
+  });
+  const used = `${target}.json`;
+  if (
+    [target, `${target}.sig`, used].every((file) => existsSync(file)) &&
+    readFileSync(used, 'utf8') === settings
+  )
+    return name;
+  const config = join(qa, `native-updates-${version}.tauri.json`);
+  writeFileSync(config, settings);
   const status = spawnSync(
     process.execPath,
     [tauri, 'build', '--ci', '--config', config, '--bundles', 'nsis'],
@@ -190,7 +198,20 @@ function build(version, key, password, pubkey) {
   mkdirSync(packages, { recursive: true });
   copyFileSync(built, target);
   copyFileSync(`${built}.sig`, `${target}.sig`);
+  writeFileSync(used, settings);
   return name;
+}
+
+function launch() {
+  execFileSync('powershell.exe', [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    join(root, 'scripts/start-windows.ps1'),
+    '-Executable',
+    executable,
+  ]);
 }
 
 async function connect() {
@@ -226,6 +247,41 @@ async function settingsText(page) {
     15_000,
   );
 }
+const updateReady = (page) =>
+  page.evaluate(() => {
+    const button = document.querySelector('.sidebar-tools .update-button');
+    return !!button && !button.disabled && button.innerText.trim() === 'Restart to update';
+  });
+const updateShown = (page) =>
+  page.evaluate(() => !!document.querySelector('.sidebar-tools .update-button'));
+const checkForUpdates = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('button')]
+      .find((button) => button.innerText.trim() === 'Check for updates')
+      .click(),
+  );
+const channels = '[role="radiogroup"][aria-label="Update channel"] [role="radio"]';
+async function chooseChannel(page, name) {
+  await settingsText(page);
+  await page.evaluate(
+    (selector, name) =>
+      [...document.querySelectorAll(selector)]
+        .find((radio) => radio.innerText.trim() === name)
+        .click(),
+    channels,
+    name,
+  );
+}
+const chosenChannel = (page) =>
+  page.evaluate(
+    (selector) =>
+      [...document.querySelectorAll(selector)]
+        .find((radio) => radio.getAttribute('aria-checked') === 'true')
+        ?.innerText.trim(),
+    channels,
+  );
+const settingsSay = (page, pattern, message) =>
+  until(async () => pattern.test(await settingsText(page)), message, 60_000);
 
 assert.equal(qaProcesses().length, 0, 'Close the running Update QA app before this check.');
 assert.equal(installedVersion(), undefined, 'Uninstall the previous Update QA app first.');
@@ -258,10 +314,16 @@ for (const [version, name] of Object.entries(names)) {
 }
 pass('bundler signatures carry their version and pass the release verifier');
 
-let manifest;
+const manifests = {};
 const server = createServer((request, response) => {
   const file = /^\/packages\/([\w.-]+)$/.exec(request.url ?? '')?.[1];
-  if (request.url === '/latest.json' && manifest) {
+  const manifest =
+    request.url === stableFeed
+      ? manifests.stable
+      : request.url === betaFeed
+        ? manifests.beta
+        : undefined;
+  if (manifest) {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify(manifest));
   } else if (file && existsSync(join(packages, file))) {
@@ -274,19 +336,21 @@ const server = createServer((request, response) => {
   } else response.writeHead(404).end();
 });
 await new Promise((done) => server.listen(manifestPort, '127.0.0.1', done));
-// `announced` may differ from the package to simulate a tampered manifest.
-function publish(announced, version = announced) {
+// As the release workflow does, every release goes to the beta feed and a stable one to the
+// stable feed too. `version` may differ from `announced` to simulate a tampered manifest.
+function publish(announced, { version = announced, beta = false } = {}) {
   const name = names[version];
   const entry = {
     signature: readFileSync(join(packages, `${name}.sig`), 'utf8').trim(),
     url: `http://127.0.0.1:${manifestPort}/packages/${name}`,
   };
-  manifest = {
+  manifests.beta = {
     version: announced,
     notes: `Update QA ${announced}`,
     pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     platforms: { 'windows-x86_64': entry, 'windows-x86_64-nsis': entry },
   };
+  if (!beta) manifests.stable = manifests.beta;
 }
 
 let page;
@@ -296,27 +360,12 @@ try {
   pass('installed 0.2.0 through an unpackaged task');
 
   publish('0.2.1');
-  execFileSync('powershell.exe', [
-    '-NoProfile',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-    join(root, 'scripts/start-windows.ps1'),
-    '-Executable',
-    executable,
-  ]);
+  launch();
   page = await connect();
   const first = qaProcesses();
   assert.equal(first.length, 1);
   // The first background check runs 30 seconds after startup.
-  await until(
-    () =>
-      page.evaluate(() => {
-        const button = document.querySelector('.sidebar-tools .update-button');
-        return !!button && !button.disabled && button.innerText.trim() === 'Restart to update';
-      }),
-    'The 0.2.1 update was not downloaded.',
-  );
+  await until(() => updateReady(page), 'The 0.2.1 update was not downloaded.');
   const ready = await settingsText(page);
   assert.match(ready, /Current version 0\.2\.0/);
   assert.match(ready, /Version 0\.2\.1 is ready/);
@@ -337,12 +386,8 @@ try {
   pass(`Restart to update installed 0.2.1 and relaunched it (process ${relaunched})`);
 
   // A manifest cannot pair a newer version number with an older signed package.
-  publish('0.2.9', '0.2.2');
-  await page.evaluate(() =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.innerText.trim() === 'Check for updates')
-      .click(),
-  );
+  publish('0.2.9', { version: '0.2.2' });
+  await checkForUpdates(page);
   const tampered = await until(
     () =>
       page.evaluate(
@@ -363,21 +408,27 @@ try {
   await screenshot(page, 'tampered.png');
   pass('rejected a manifest announcing 0.2.9 with the 0.2.2 package signature');
 
-  publish('0.2.2');
-  await page.evaluate(() =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.innerText.trim() === 'Check for updates')
-      .click(),
-  );
-  await until(
-    () =>
-      page.evaluate(() => {
-        const button = document.querySelector('.sidebar-tools .update-button');
-        return !!button && !button.disabled;
-      }),
-    'The 0.2.2 update was not downloaded.',
-    60_000,
-  );
+  // A beta reaches only copies that follow Beta, which download it as soon as it is chosen.
+  publish('0.2.1');
+  publish('0.2.2', { beta: true });
+  await checkForUpdates(page);
+  await settingsSay(page, /Up to date\./, 'Stable did not stay on 0.2.1.');
+  assert.equal(await chosenChannel(page), 'Stable');
+  assert.equal(await updateShown(page), false);
+  await chooseChannel(page, 'Beta');
+  await until(() => updateReady(page), 'Choosing Beta did not download 0.2.2.', 60_000);
+  assert.match(await settingsText(page), /Version 0\.2\.2 is ready/);
+  await screenshot(page, 'beta.png');
+  pass('Stable ignored the 0.2.2 beta, and choosing Beta downloaded it at once');
+
+  // Going back to Stable drops the beta it downloaded, so Restart to update cannot install it.
+  await chooseChannel(page, 'Stable');
+  await settingsSay(page, /Up to date\./, 'Choosing Stable again did not check Stable.');
+  assert.equal(await updateShown(page), false);
+  pass('choosing Stable again dropped the downloaded beta');
+
+  await chooseChannel(page, 'Beta');
+  await until(() => updateReady(page), 'Choosing Beta again did not download 0.2.2.', 60_000);
   await page.click('button[aria-label="Close window"]');
   page.close();
   page = undefined;
@@ -386,7 +437,26 @@ try {
   // Installing while closing must not reopen the app.
   await sleep(8000);
   assert.deepEqual(qaProcesses(), []);
-  pass('closing an idle app installed 0.2.2 without relaunching it');
+  pass('closing an idle app installed the 0.2.2 beta without relaunching it');
+
+  // The choice outlives the update, and a copy that leaves Beta keeps its newer version.
+  launch();
+  page = await connect();
+  assert.match(await settingsText(page), /Current version 0\.2\.2/);
+  assert.equal(await chosenChannel(page), 'Beta');
+  await chooseChannel(page, 'Stable');
+  await settingsSay(
+    page,
+    /Stays on 0\.2\.2 until a newer stable release\./,
+    'Leaving Beta did not keep 0.2.2.',
+  );
+  assert.equal(await updateShown(page), false);
+  await screenshot(page, 'ahead.png');
+  pass('Beta lasted through the update, and leaving it kept 0.2.2 until a newer stable release');
+  await page.click('button[aria-label="Close window"]');
+  page.close();
+  page = undefined;
+  await until(() => !qaProcesses().length, 'The QA app did not close.', 30_000);
   result.passed = true;
 } finally {
   page?.close();

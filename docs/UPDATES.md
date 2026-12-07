@@ -4,8 +4,10 @@ Installed desktop apps update themselves from this repository's
 [GitHub Releases](https://github.com/Ports-Interactive/agent-studio/releases). The app uses the
 official [Tauri updater](https://v2.tauri.app/plugin/updater/): it reads
 `https://github.com/Ports-Interactive/agent-studio/releases/latest/download/latest.json`, downloads
-the package for its platform, and installs it only after verifying its signature. The repository
-is public, so no GitHub token is involved.
+the package for its platform, and installs it only after verifying its signature. A copy on the
+Beta channel reads
+`https://github.com/Ports-Interactive/agent-studio/releases/download/beta-channel/latest.json`
+instead ([betas](#betas)). The repository is public, so no GitHub token is involved.
 
 The repository moved there from `simpx-tech/agent-studio` in December 2026. Copies up to 1.4.8
 still ask the old address, which GitHub redirects. Never create a repository or a fork at the old
@@ -22,6 +24,14 @@ test compares them), and [reinstall the VPS updater](DEPLOYMENT.md#automatic-upd
   installations show that updates are unavailable; install the next release manually or switch
   to the AppImage. MSI installations are per-machine, so Windows asks for administrator approval
   while installing. Copies older than 0.2.0 have no updater: install 0.2.0 once by hand.
+- **Channel.** **Settings → App updates** has **Stable** and **Beta**, chosen per device and kept
+  in app data as `updates.json`, never synced. Stable installs GitHub's latest release, which is
+  never a beta; Beta installs the newest release, beta or stable. Choosing a channel checks it at
+  once and drops an update the other channel had found or downloaded, so **Restart to update**
+  never installs it. Updates never go back: a copy that leaves Beta keeps its version, saying
+  **Stays on x.y.z until a newer stable release**, until Stable passes it. A build whose feed is
+  not laid out like GitHub Releases has no beta feed and follows Stable. Copies up to 1.4.8 have
+  no channel and follow Stable.
 - **Checking and downloading.** The first check runs 30 seconds after startup, then every six
   hours, or an hour after a failed check. **Settings → App updates** shows the current version and
   status and has **Check for updates**. A newer release downloads in the background and waits in
@@ -135,6 +145,39 @@ replaced with `update.ts trust <tauri.conf.json> --replace` (see
 [automatic VPS updates](DEPLOYMENT.md#automatic-updates)). To rotate a key deliberately, publish one release signed
 with the old key that contains the new public key, and switch the secret afterwards.
 
+## Betas
+
+A beta is a release that only copies on the Beta channel install, to try a version before
+everyone gets it. Each beta is a release with a version of its own, published as a GitHub
+pre-release, which GitHub's latest release, and so the Stable channel and the VPS, never is.
+Versions stay plain `x.y.z`, so betas ship with the MSI too, and a beta becomes the stable release
+as it is: the same packages and signatures that beta copies already run. Stable then skips the
+betas between, from 1.5.6 to 1.6.10 for instance.
+
+- **Branches.** Work goes to `development`. A push of a new version to `beta` publishes it as a
+  beta. A push to `main` makes a beta the stable release when `main` holds exactly that beta's
+  files (its tree is the beta tag's), without building again; a new version pushed to `main` is
+  built and published as a stable release directly, as before.
+- **Versions only go up.** A beta must be newer than every release, and a stable release newer
+  than the last stable one; otherwise the push publishes nothing and the workflow says why. A
+  beta that `main` holds with other files publishes nothing either: push `beta` to `main` as it
+  is, or bump the version.
+- **Notes.** A beta's notes are its own `CHANGELOG.md` section. A stable release, built or
+  promoted, lists the sections of every version since the stable release before it, newest
+  first, as many whole sections as fit the 4,000 characters `latest.json` carries, then a line
+  pointing to **Settings → About** (`node scripts/release.ts notes --since x.y.z`).
+- **The beta feed.** The pre-release `beta-channel` holds one asset, `latest.json`, a copy of the
+  newest release's (beta or stable), which every run on `main` or `beta` replaces when it
+  differs. It is never latest, since it is a pre-release. Its tag must never be `beta`, the
+  branch's name.
+- **Never replaced.** A published release's packages and signatures never change. The workflow
+  replaces only the beta feed's `latest.json` and, when it makes a beta stable, that release's
+  notes and its own `latest.json` notes, then marks it the latest release.
+- **Planning.** `node scripts/release.ts plan` decides what a push publishes from the version,
+  the releases on GitHub and the files of a beta's tag, and the release job plans again before it
+  publishes, since another run may have published the version while the packages were built.
+  Releases and the beta feed change one run at a time, whichever branch it is for.
+
 ## Publishing a release
 
 1. On `development`, bump the version: `npm run release:version -- patch` (or `minor`, `major`,
@@ -151,21 +194,26 @@ with the old key that contains the new public key, and switch the secret afterwa
    `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security` groups, and `- ` items, newest
    first. Unit tests reject any other format and require the newest section to match the app
    version.
-3. Run the local pipeline, commit, and merge to `main`. The workflow runs no tests, so this is the
-   only verification before the release is published.
-4. The [Desktop builds workflow](../.github/workflows/desktop-build.yml) builds and signs every
-   platform, then the **Publish release** job checks signatures and versions and
-   creates the release `v<version>` with the installers, their `.sig` files, and `latest.json`.
-   The release notes, on GitHub and in the app's update details, are the version's
-   `CHANGELOG.md` section as plain text (`node scripts/release.ts notes`). `gh` keeps the release
-   a draft until every asset is uploaded.
-5. The production VPS installs the published release by itself and replaces its public Windows
-   download. It deploys only releases whose NSIS installer carries this key's signature for their
-   version. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
+3. Run the local pipeline and commit. The workflow runs no tests, so this is the only
+   verification before the release is published.
+4. To try the version as a beta first, push it to `beta` (`git push origin development:beta`).
+   The [Desktop builds workflow](../.github/workflows/desktop-build.yml) builds and signs every
+   platform, then the **Publish release** job checks signatures and versions and creates the
+   pre-release `v<version>` with the installers, their `.sig` files, and `latest.json`, and
+   updates the beta feed. A fix is a new version, bumped and pushed to `beta` again.
+5. To publish to everyone, push the beta you tested to `main` as it is
+   (`git push origin beta:main`): the workflow makes that pre-release the stable release, without
+   building again. Or push a new version to `main` directly, which is built and published as a
+   stable release. The release notes, on GitHub and in the app's update details, are plain text
+   from `CHANGELOG.md` ([betas](#betas)). `gh` keeps a new release a draft until every asset is
+   uploaded.
+6. The production VPS installs each stable release by itself and replaces its public Windows
+   download; it never installs a beta. It deploys only releases whose NSIS installer carries this
+   key's signature for their version. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
 
-A push to `main` whose version already has a release publishes nothing and shows a warning;
-published releases are never replaced. Running the workflow manually on `main` retries a failed
-release for an unreleased version.
+A push whose version is already published publishes nothing and shows a warning; published
+releases are never replaced. Running the workflow manually on `main` or `beta` retries a failed
+release for an unreleased version, and puts the beta feed right.
 
 The manifest maps `windows-x86_64` and `windows-x86_64-nsis` to the NSIS installer,
 `windows-x86_64-msi` to the MSI, `linux-x86_64-appimage` to the AppImage, and both macOS
@@ -187,22 +235,27 @@ To sign locally, set `TAURI_SIGNING_PRIVATE_KEY` to the key file path and
 ## Verification
 
 - `src-tauri/src/updates.rs` tests cover which builds can update, the install gate, bounded
-  error messages, release-note sanitizing, and the status format.
+  error messages, release-note sanitizing, the status format, the beta feed beside the configured
+  one, the saved channel, and what a change of channel drops.
 - `src/lib/app-updates.test.ts` and `tests/app-updates.spec.ts` cover status parsing, the sidebar
-  and Settings controls, saving before installation, refused restarts, and the absence of update
-  controls in the web viewer.
+  and Settings controls, the channel choice and a copy ahead of its channel, saving before
+  installation, refused restarts, and the absence of update controls in the web viewer.
 - `src/lib/release.test.ts` covers version bumps across every manifest, verification of real
-  Tauri CLI signatures (including tampered data and trusted comments), and release staging.
+  Tauri CLI signatures (including tampered data and trusted comments), release staging, what a
+  push to `beta` or `main` publishes, the newest releases, and a promoted beta's `latest.json`.
 - `src/lib/changelog.test.ts` checks that the bundled `CHANGELOG.md` parses and starts with the
   app version, and covers format errors, sections generated from commit subjects with both line
-  endings, release notes, and inert code spans. `tests/about.spec.ts` covers **Settings →
-  About** on desktop (the native version, its release open and marked Current) and in the Viewer
-  (the build version, at phone width).
+  endings, release notes, notes since the last stable release, and inert code spans.
+  `tests/about.spec.ts` covers **Settings → About** on desktop (the native version, its release
+  open and marked Current) and in the Viewer (the build version, at phone width).
 - `node scripts/updates-native-smoke.mjs` (after `npm run build`) is the Windows end-to-end check.
   It builds three signed NSIS releases of **Agent Studio Update QA** with a throwaway key, serves
-  their manifest on `127.0.0.1:1471`, and installs through an unpackaged scheduled task. It then
-  verifies the background download, **Restart to update** and relaunch, rejection of a manifest
-  that pairs a newer version with an older signed package, and installation on an idle close
-  without relaunching, then uninstalls the QA app and removes its data. The QA app has its own
-  identifier, product name, and executable name (`agent-studio-update-qa.exe`), so its installers
-  never close or replace the regular app. Results are written to `artifacts/updates-qa/`.
+  their stable and beta feeds on `127.0.0.1:1471` as GitHub Releases lays them out, and installs
+  through an unpackaged scheduled task. It then verifies the background download, **Restart to
+  update** and relaunch, rejection of a manifest that pairs a newer version with an older signed
+  package, a beta that Stable ignores and Beta downloads at once, a return to Stable dropping it,
+  installation on an idle close without relaunching, the channel kept through the update, and a
+  copy that leaves Beta keeping its version, then uninstalls the QA app and removes its data. The
+  QA app has its own identifier, product name, and executable name (`agent-studio-update-qa.exe`),
+  so its installers never close or replace the regular app. Results are written to
+  `artifacts/updates-qa/`.

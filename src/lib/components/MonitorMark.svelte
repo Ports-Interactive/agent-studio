@@ -3,7 +3,7 @@
   // (requested 2026-12-06): a pulse of light runs along the trace, again and again while it
   // watches, as across a monitor's screen. The light is a copy of the trace seen through a window
   // that slides across while the copy slides back, so it moves by transforms alone; with motion
-  // reduced the trace stands lit.
+  // reduced or turned off in Settings (`sidebarMoves`) the trace stands lit.
   let { size = 14, class: className = '' }: { size?: number; class?: string } = $props();
   const trace =
     'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2';
@@ -43,12 +43,12 @@
     display: none;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .monitor > .trace {
+    :global(:root.sidebar-motion) .monitor > .trace {
       opacity: 0.4;
     }
     /* Half the mark wide, soft at both edges, it crosses from left to right and rests a moment
        out of sight. */
-    .window {
+    :global(:root.sidebar-motion) .window {
       position: absolute;
       top: -2px;
       bottom: -2px;
@@ -60,7 +60,7 @@
       mask-image: linear-gradient(90deg, transparent, #000 40%, #000 65%, transparent);
       animation: cross 1.9s linear infinite;
     }
-    .lit {
+    :global(:root.sidebar-motion) .lit {
       top: 2px;
       animation: stay 1.9s linear infinite;
     }

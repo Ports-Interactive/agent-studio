@@ -1,4 +1,5 @@
 //! Transient, exact-profile account notifications. Never part of a conversation/checkpoint.
+use crate::profiles::Profile;
 use crate::usage::{CreditUsage, LimitWindow, UsageSnapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,6 +32,8 @@ pub struct Update {
 pub struct LiveUsage {
     epoch: String,
     updates: Mutex<HashMap<String, Update>>,
+    /// Whose login each borrowing connection last signed in with, and none once signed out.
+    borrowed: Mutex<HashMap<String, Option<String>>>,
     attempts: tokio::sync::Mutex<HashMap<(String, String), Option<String>>>,
     slots: tokio::sync::Semaphore,
 }
@@ -39,6 +42,7 @@ impl Default for LiveUsage {
         Self {
             epoch: uuid::Uuid::new_v4().to_string(),
             updates: Mutex::new(HashMap::new()),
+            borrowed: Default::default(),
             attempts: Default::default(),
             slots: tokio::sync::Semaphore::new(3),
         }
@@ -124,6 +128,31 @@ impl LiveUsage {
                     .collect()
             })
             .unwrap_or_default()
+    }
+    /// What a line of this profile's chat process changes about its account.
+    fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {
+        if self.own_sign_in(profile, value) {
+            return None;
+        }
+        self.update(&profile.id, provider, value, at)
+    }
+    /// Whether Codex only announces the login this app lent the process, as it does each time a
+    /// process of a borrowing WSL profile starts (`lending`). The account is then the one it was,
+    /// and its readings stand, unless the login is another account's.
+    fn own_sign_in(&self, profile: &Profile, value: &Value) -> bool {
+        let Some(lender) = profile.lender.as_deref() else {
+            return false;
+        };
+        if value["method"] != "account/updated" {
+            return false;
+        }
+        let account = (value["params"]["authMode"] == "chatgptAuthTokens")
+            .then(|| crate::lending::lent_account(lender))
+            .flatten();
+        self.borrowed.lock().is_ok_and(|mut borrowed| {
+            let last = borrowed.insert(profile.id.clone(), account.clone());
+            account.is_some() && last.is_none_or(|last| last == account)
+        })
     }
     fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {
         if uuid::Uuid::parse_str(connection).is_err() {
@@ -255,7 +284,7 @@ pub fn observer(app: &tauri::AppHandle, provider: &str) -> Option<crate::pool::O
         let Some(state) = app.try_state::<LiveUsage>() else {
             return;
         };
-        if let Some(update) = state.update(&profile.id, &provider, &value, crate::usage::now()) {
+        if let Some(update) = state.observe(&profile, &provider, &value, crate::usage::now()) {
             app.state::<crate::usage::UsageState>()
                 .invalidate(&profile.id);
             let _ = app.emit("studio-account-update", update);
@@ -447,6 +476,50 @@ mod tests {
         );
         event["parent_tool_use_id"] = json!("child");
         assert!(state.update(&claude, "claude", &event, 300).is_none());
+    }
+    #[test]
+    fn signing_in_with_the_login_it_borrows_changes_nothing_until_another_account_is_lent() {
+        let lender = Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            provider: "codex".into(),
+            ..Default::default()
+        };
+        let profile = Profile {
+            id: CONNECTION.into(),
+            provider: "codex".into(),
+            lender: Some(Box::new(lender.clone())),
+            ..Default::default()
+        };
+        // As Codex 0.174.0 announces it after each `account/login/start`.
+        let signed_in = json!({"method":"account/updated","params":{"authMode":"chatgptAuthTokens","planType":"pro","reason":null}});
+        let signed_out =
+            json!({"method":"account/updated","params":{"authMode":null,"planType":null}});
+        let limits = json!({"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":11,"windowDurationMins":10080}}}});
+        let state = LiveUsage::default();
+        let read = |value: &Value| state.observe(&profile, "codex", value, 100);
+        crate::lending::fixture::lend(&lender, "one");
+        // The first process of the profile, and each one after it.
+        for _ in 0..2 {
+            assert!(read(&signed_in).is_none());
+            let update = read(&limits).unwrap();
+            assert_eq!(update.account_changed, 0);
+            assert_eq!(update.snapshot.windows.len(), 1);
+        }
+        crate::lending::fixture::lend(&lender, "two");
+        let update = read(&signed_in).unwrap();
+        assert!(update.account_changed > 0);
+        assert!(update.snapshot.windows.is_empty());
+        assert!(read(&signed_in).is_none());
+        // Signed out, whatever is lent next is a change.
+        assert!(read(&signed_out).is_some());
+        assert!(read(&signed_in).is_some());
+        assert!(read(&signed_in).is_none());
+        // A login of the profile's own, which this app never signs in by itself.
+        let own = Profile {
+            lender: None,
+            ..profile.clone()
+        };
+        assert!(state.observe(&own, "codex", &signed_in, 100).is_some());
     }
     #[test]
     fn redemption_requires_confirmation_and_core_eligibility_and_messages_stay_whole() {

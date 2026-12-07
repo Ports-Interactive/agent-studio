@@ -12,6 +12,18 @@ Reported by the user: "I tried asking a chat to send a message to another chat, 
 - Not exercised: a real SendMessage through this build, whose lines come from the probes above; WSL chats, whose `sessions` folder the host does not read, so a message they send to a name is known once read; macOS and Linux.
 - Choices of mine, not confirmed: a read message stays 1.8 seconds for its wire to land; a sender that is no chat here reads as the Claude session and its name; the message stands at the left with a mail mark and its sender's chat as a link; a chat in History comes back to Active; such a reply alerts as any reply does; no Rewind on the message and no Retry on its reply; a dynamic workflow's orchestrator keeps such turns unseen.
 
+## Starting a Codex chat in WSL keeps its account's limits — 2026-12-07
+
+Found in the pictures taken to check "Codex in WSL shows its limits and offers its models" (below): a message to Codex in Ubuntu turned the limits that had just appeared back into Checking…, and for a moment the composer said "We couldn't verify your Codex connection."
+
+- Reading: each chat process of a Codex profile in WSL signs in as it starts with the login it borrows from Windows, and Codex then announces `account/updated` with `authMode` `chatgptAuthTokens`. `live_usage.rs` took every such line for a change of account, which clears the account's limits and leaves it unverified until it is checked again. From the code, it also drops the reading kept on the device and closes an open confirmation of an earned reset. v1.4.8 does the same, though it never showed those limits in WSL.
+- Change: the app remembers whose login each borrowing profile last signed in with, and the same one announced again changes nothing (`own_sign_in`). Another account's login is still a change, and so are a sign-out and the sign-in after it.
+- Unit: `signing_in_with_the_login_it_borrows_changes_nothing_until_another_account_is_lent` goes through the first process and a later one, another account, a sign-out, and a profile with a login of its own. It fails without the change.
+- Real CLI: Ubuntu's Codex 0.174.0 makes that announcement after a borrowed sign-in, asked with a made-up token in a temporary home.
+- Native: two isolated debug builds on a hidden desktop, without and with the change, with this computer's Codex login and its Ubuntu. Each sent the same two messages to GPT-5.6-Luna while the composer was read every 40 ms: one whose reply ran `sleep 15`, and a short one in a second chat. Without the change the limits were gone for 2.4 and 6.8 seconds and the warning showed for 0.8 and 1.5. With it they stayed throughout, no warning showed, and the limits Codex reports during a reply still arrived. No login was written in WSL.
+- Pipeline (on a freshly fetched `origin/development`, f23c1ca): `npm run check` (0 errors and 0 warnings in 5,589 files), 1,372 Vitest tests in 144 files, the build, `cargo fmt --check`, Clippy with warnings denied and 859 Rust tests (65 opt-in ignored), all in one run each. The frontend is the one f23c1ca ran its 653 browser tests on (the entry below), so they were not run again.
+- Not exercised: another account's login, or a sign-out, with the real Codex.
+
 ## Sidebar animations can be turned off — 2026-12-07
 
 Asked by the user: "Can you also add a option on the settings to disable the icon animations (+ the agent message (the one between agents) animation)".

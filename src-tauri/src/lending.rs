@@ -128,6 +128,13 @@ pub async fn codex_login(lender: &Profile, renew: bool) -> Result<Value, String>
     }
 }
 
+/// The account whose login this lender last lent.
+pub fn lent_account(lender: &Profile) -> Option<String> {
+    let cache = codex_cache();
+    let (login, _) = cache.get(&lender.id)?;
+    Some(login["chatgptAccountId"].as_str()?.into())
+}
+
 /// The Windows login a WSL Codex app-server of the current profile borrows, if it borrows one.
 pub fn codex_lender() -> Option<Profile> {
     let profile = profiles::current();
@@ -155,6 +162,12 @@ pub async fn codex_refresh(lender: &Profile, request: &Value) -> Value {
 pub(crate) mod fixture {
     use super::*;
     use crate::providers::Executable;
+
+    /// Has `lender` lend the login of this account.
+    pub(crate) fn lend(lender: &Profile, account: &str) {
+        let login = json!({ "type": "chatgptAuthTokens", "accessToken": "lent", "chatgptAccountId": account });
+        codex_cache().insert(lender.id.clone(), (login, i64::MAX));
+    }
 
     /// It takes a lent login as Codex 0.174.0 does, only from a client that declared
     /// `experimentalApi`, and answers nothing else until it is signed in.

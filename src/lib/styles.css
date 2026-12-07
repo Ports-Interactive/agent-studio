@@ -1345,8 +1345,8 @@ pre {
     transform: rotate(2deg);
   }
 }
-/* A running reply with a plan counts its completed steps (1/3) before its elapsed time, as the
-   reply footer's Plan toggle does. */
+/* A running reply with a plan counts its steps (2/3) just before its elapsed time, after the row's
+   other marks (requested 2026-12-07), as the reply footer's Plan toggle does. */
 .conversation-item .conversation-plan {
   flex: none;
   color: var(--text-muted);
@@ -1366,10 +1366,10 @@ pre {
 .conversation-item.current .conversation-snoozed {
   color: var(--text-muted);
 }
-/* Where a chat stands with this computer, beside its running time (requested 2026-11-26): the
-   gauge of the sidebar's footer while it reserves the computer, in the accent once it measures;
-   an hourglass in the warning colour while it waits for the computer, a build slot or its turn;
-   a quiet flag while it holds a landing turn. */
+/* Where a chat stands with this computer, before its plan's count and running time (requested
+   2026-11-26): the gauge of the sidebar's footer while it reserves the computer, in the accent
+   once it measures; an hourglass in the warning colour while it waits for the computer, a build
+   slot or its turn; a quiet flag while it holds a landing turn. */
 .conversation-item .conversation-reserving {
   flex: none;
   color: var(--warning);

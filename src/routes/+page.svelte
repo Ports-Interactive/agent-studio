@@ -9120,10 +9120,10 @@
             class:arriving={mailArriving.has(c.id)}
             aria-hidden="true"
             out:mailRead><Mail size={14} /></i
-          >{/if}{/key}{#if plan}<small class="conversation-plan" aria-hidden="true"
-          >{plan.count}/{plan.total}</small
-        >{/if}<!-- Where it stands with this computer, as the monitoring pulse marks a monitor:
-           reserving it, waiting for it (or a build slot, or its turn), or holding a landing turn.
+          >{/if}{/key}<!-- Where it stands with this computer, as the monitoring pulse marks a
+           monitor: reserving it, waiting for it (or a build slot, or its turn), or holding a landing
+           turn. The row's marks come before its plan's count, which stays beside its time (requested
+           2026-12-07).
       -->{#if pc?.kind === 'reserving'}<GaugeMark
           class="conversation-reserving"
           reading={pc.measuring ? 'measuring' : 'waiting'}
@@ -9135,7 +9135,9 @@
           aria-hidden="true"
         />{/if}{#if compacting}<CompactingMark
           class="conversation-compacting"
-        />{/if}{#if runningReply && awaitingAnswer(runningReply)}<MessageCircleQuestionMark
+        />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
+          >{plan.count}/{plan.total}</small
+        >{/if}{#if runningReply && awaitingAnswer(runningReply)}<MessageCircleQuestionMark
           size={14}
           class="conversation-waiting"
           aria-hidden="true"

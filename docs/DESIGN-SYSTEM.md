@@ -315,7 +315,9 @@ mark in the script and `BrandMark.svelte` together.
   1m 12s, 1h 7m), counted from the shared clock in `src/lib/clock.ts` that the reply footer's
   elapsed time also reads; a reply whose start cannot be read keeps the spinner there. A reply
   working through a plan counts its steps just before that time in `--text-muted`, a step from its
-  start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them. After the reply ends, a chat whose Monitor watches
+  start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them; the
+  row's other marks, such as the hourglass of a chat that waits, come before the count, so count and
+  time stay together at the row's end. After the reply ends, a chat whose Monitor watches
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
   a pulse running along it (`MonitorMark`), beside any unread dot, until they report their
   outcome. A reply compacting its context adds `CompactingMark` to its row while the compaction

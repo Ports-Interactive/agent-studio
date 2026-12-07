@@ -617,10 +617,11 @@ colour while other chats' work finishes and in the accent while the measurement 
 is quiet and says Reservations. The window follows reservations through `studio-pc` events and
 `pc_state`; nothing about them is saved or synced.
 
-Each chat's row in the sidebar marks where it stands with this computer, beside its running time as
-the monitoring pulse marks a monitor (`pcChatState`, requested 2026-11-26): the gauge while it
-reserves the computer, its needle idling low, then in the accent once it measures, the needle
-swinging up to read, as the footer's does then (`GaugeMark.svelte`, requested 2026-12-06); an
+Each chat's row in the sidebar marks where it stands with this computer, before its plan's count
+(requested 2026-12-07) and running time, as the monitoring pulse marks a monitor (`pcChatState`,
+requested 2026-11-26): the gauge while it reserves the computer, its needle idling low, then in the
+accent once it measures, the needle swinging up to read, as the footer's does then
+(`GaugeMark.svelte`, requested 2026-12-06); an
 hourglass in the warning colour, its sand running and the glass turning over
 (`HourglassMark.svelte`), while it waits for the computer another chat reserved, a place in line to reserve it, a build slot, room for
 a game or test run, its turn, or its branch's merge train, waiting or on its way (`waiting` in

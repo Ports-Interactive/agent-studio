@@ -434,3 +434,92 @@ test('the computer marks move while their state lasts: the hourglass turns and t
   await expect(gauge).toHaveCount(0);
   expect(await onlyMoves(footer)).toEqual([]);
 });
+
+// Requested 2026-12-07: "make the icon sit on the left of the todo list (2/5)", of an hourglass
+// that stood between the count and the running time.
+test("a row's marks come before its plan's count, which stays beside its time @webkit", async ({
+  page,
+}) => {
+  const { bench, ui } = await twoChats(page);
+  const uiRow = row(page, 'Fix inventory UI');
+  // What the row shows after its title, as it is drawn from left to right.
+  const shown = () =>
+    uiRow.evaluate((el) =>
+      ['mail', 'held', 'reserving', 'turn', 'compacting', 'plan', 'running']
+        .flatMap((mark) => {
+          const found = el.querySelector(`:scope > .conversation-${mark}`);
+          return found ? [{ mark, left: found.getBoundingClientRect().left }] : [];
+        })
+        .sort((a, b) => a.left - b.left)
+        .map(({ mark }) => mark),
+    );
+  const pc = (snapshot: object) =>
+    page.evaluate((snapshot) => (window as any).emitTauriEvent('studio-pc', snapshot), {
+      reservations: [],
+      ...snapshot,
+    });
+  const reservation = (conversationId: string) => ({
+    id: 'pc-1',
+    conversationId,
+    purpose: 'Frame timing',
+    phase: 'open',
+    askedAt: Date.now(),
+    openedAt: Date.now(),
+    waitingFor: [],
+    held: 1,
+  });
+
+  await emit(page, ui.runId, {
+    kind: 'plan',
+    plan: {
+      revision: 1,
+      steps: [
+        { id: 'a', title: 'Find the grid', status: 'complete' },
+        { id: 'b', title: 'Fix its slots', status: 'running' },
+        { id: 'c', title: 'Run the checks', status: 'pending' },
+      ],
+    },
+  });
+  await expect(uiRow.locator('.conversation-plan')).toHaveText('2/3');
+  await expect.poll(shown).toEqual(['plan', 'running']);
+
+  // It waits for the computer another chat measures on.
+  await pc({
+    reservations: [reservation(bench.conversationId)],
+    waiting: [ui.conversationId],
+    waits: [{ conversationId: ui.conversationId, since: Date.now(), label: 'Run `npm test`' }],
+  });
+  await expect.poll(shown).toEqual(['held', 'plan', 'running']);
+  // It holds its repository's landing turn.
+  await pc({
+    turns: [
+      {
+        id: 'turn-1',
+        name: 'agent-studio',
+        landing: true,
+        conversationId: ui.conversationId,
+        purpose: 'Push the fix',
+        askedAt: Date.now(),
+        grantedAt: Date.now(),
+      },
+    ],
+  });
+  await expect.poll(shown).toEqual(['turn', 'plan', 'running']);
+  // It measures, compacts its context and has a message from another chat, all at once.
+  await emit(page, ui.runId, {
+    kind: 'compaction',
+    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
+  });
+  await pc({
+    reservations: [reservation(ui.conversationId)],
+    messages: [
+      {
+        id: 7,
+        from: bench.conversationId,
+        to: ui.conversationId,
+        sentAt: Date.now() - 60_000,
+      },
+    ],
+  });
+  await expect.poll(shown).toEqual(['mail', 'reserving', 'compacting', 'plan', 'running']);
+});

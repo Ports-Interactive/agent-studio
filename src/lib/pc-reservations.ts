@@ -187,10 +187,11 @@ export const pcName = (conversationId: string, title: (conversationId: string) =
     : title(conversationId);
 
 /**
- * Where a chat stands with this computer, which its row in the sidebar marks beside its running
- * time (requested 2026-11-26): it reserves the computer (`measuring` once its window opened), or
- * holds a named reservation such as a landing turn, or waits, for the computer another chat
- * reserved, a build slot, room for a game or test run, or its turn. Waiting shows before holding.
+ * Where a chat stands with this computer, which its row in the sidebar marks before its plan's
+ * count and running time (requested 2026-11-26): it reserves the computer (`measuring` once its
+ * window opened), or holds a named reservation such as a landing turn, or waits, for the computer
+ * another chat reserved, a build slot, room for a game or test run, or its turn. Waiting shows
+ * before holding.
  */
 export type PcChatState =
   | { kind: 'reserving'; measuring: boolean; title: string }

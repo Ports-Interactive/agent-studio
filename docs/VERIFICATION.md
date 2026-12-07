@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## A row's marks come before its plan's count — 2026-12-07
+
+Asked by the user: "Can you make the icon sit on the left of the todo list (2/5)?", with a picture of a sidebar row ending `2/5`, an hourglass and `12m 8s`.
+
+- Change: in `conversationRow` (`+page.svelte`) the plan's count moved to just before the running time, after the marks of where the chat stands with the computer (hourglass, gauge, flag) and of a compaction, which stood between the two. The spacing is the same 8px. Count and time now stand together at the row's end, whether or not a chat has a mark.
+- Browser: `sidebar-motion.spec.ts` has one more test, in Edge and WebKit, which reads a row with a plan as it is drawn from left to right while its chat waits for the computer, holds the landing turn, and measures, compacts and has an unread message at once. On the row as it was it failed in both engines, with the hourglass after the count. A throwaway spec pictured rows with each mark on the dark and light themes and at 20px interface text.
+- Pipeline (rebased on a freshly fetched `origin/development`, 3ee2f2b): `npm run check` (0 errors and 0 warnings in 5,589 files), 1,372 Vitest tests in 144 files, the build, `cargo fmt --check`, and 651 browser tests: 646 in one whole run, beside two other chats' browser suites, which took 16 minutes where it usually takes about ten (the median WebKit test 14.9 s), and the other five alone. Each had run out of time: `performance.spec.ts:540` over its budget, `chat-end.spec.ts:108` as its browser closed, and `appearance.spec.ts:580`, `reasoning-slider.spec.ts:222` and `reorder.spec.ts:82` waiting in WebKit for a page or a click. `appearance.spec.ts:580` missed its page once more on the rerun, then passed five times out of five, as it did on the commit before this one, the two run in turn. Clippy and the Rust tests were not run, since no Rust file changed.
+- Choices of mine, not confirmed: the gauge, flag and compaction mark moved with the hourglass, as they share its place; the question of a reply that waits for an answer stays at the row's end, where it takes the time's place.
+
 ## Artifacts open beside their chat as a reply makes and changes them — 2026-12-07
 
 Asked by the user: "From a worktree, when the agent generates an artifact it can open it automatically, same if it updates it or if it generated another artifact (like happens in Claude Code)".

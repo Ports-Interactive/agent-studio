@@ -1,15 +1,16 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { sessionStore } from './sessions.ts';
 import { workspaceRegistry, WorkspaceAdminError, type RelayWorkspace } from './workspaces.ts';
-import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { browserSessions, publicFiles, servePublic } from './web.ts';
 import { serveDownloads } from './downloads.ts';
 import { siteIcons, siteOrigin, type SiteIcons } from './icons.ts';
 import { sharedSchema, emptyShared, type Presence, type RelayJob } from '../src/lib/sync.ts';
-// Beside the updater, which reads the same file and is installed from that folder alone.
-import { readState, stateParts, writeState, type State } from '../scripts/vps/state-file.ts';
+import { jsonEqual } from '../src/lib/json-equal.ts';
+import { savedState, type RelayState } from './saved-state.ts';
+import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
@@ -279,26 +280,6 @@ const presenceInput = z.object({
   running: z.array(uuid),
 });
 const count = z.number().int().nonnegative();
-// Version 2 records which revision last changed each conversation and the rest of the workspace,
-// so a device can ask what moved and send only its own changes. The whole workspace stays on
-// disk and in memory: push, pending counts, titles and the whole-state routes all read it.
-const diskSchema = z.union([
-  z.object({
-    instanceId: uuid,
-    version: z.literal(1),
-    revision: count,
-    workspace: sharedSchema,
-  }),
-  z.object({
-    instanceId: uuid,
-    version: z.literal(2),
-    revision: count,
-    workspace: sharedSchema,
-    chatRevisions: z.record(uuid, count),
-    metaRevision: count,
-  }),
-]);
-type RelayState = Extract<z.infer<typeof diskSchema>, { version: 2 }>;
 /** The replicated fields other than the conversations, which move together. */
 const metaSchema = sharedSchema.omit({ conversations: true });
 const chatSchema = sharedSchema.shape.conversations.element;
@@ -411,41 +392,25 @@ export function createRelay({
       isolated: (id) => workflows.runChats().has(id),
     });
     const images = imageStore(directory, now);
-    const file = join(directory, 'workspace.json');
-    let state: RelayState = {
+    const saved = savedState(directory, now);
+    let found: ReturnType<typeof saved.read>;
+    try {
+      found = saved.read();
+    } catch {
+      throw new Error('Relay data is unreadable; preserved without overwriting.');
+    }
+    // The whole workspace stays in memory: push, pending counts, titles and the whole-state routes
+    // all read it.
+    let state: RelayState = found?.state ?? {
       instanceId: crypto.randomUUID(),
-      version: 2 as const,
+      version: 2,
       revision: 0,
       workspace: emptyShared(),
       chatRevisions: {},
       metaRevision: 0,
     };
-    let fresh = false;
-    try {
-      // Read a conversation at a time: one text of the file holds at most 536,870,888
-      // characters, which a workspace of a few hundred megabytes reaches.
-      const saved = diskSchema.parse(readState(file));
-      state =
-        saved.version === 2
-          ? saved
-          : {
-              // A file written before per-conversation revisions: everything it holds is as old
-              // as its revision, so a device asking what moved downloads it once and settles.
-              ...saved,
-              version: 2 as const,
-              chatRevisions: Object.fromEntries(
-                saved.workspace.conversations.map((c) => [c.id, saved.revision]),
-              ),
-              metaRevision: saved.revision,
-            };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw new Error('Relay data is unreadable; preserved without overwriting.');
-      fresh = true;
-    }
     const peers = new Map<string, Presence>();
     const jobs = new Map<string, RelayJob & { created: number; updated: number }>();
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     /**
      * Conversations as a device sent them, with the recorded work of each message that left it out
      * (tool calls, reasoning and file diffs) put back from this relay's copy of that message, its
@@ -473,17 +438,21 @@ export function createRelay({
       const revision = state.revision + 1;
       const before = new Map(state.workspace.conversations.map((c) => [c.id, c]));
       const chatRevisions: Record<string, number> = {};
-      for (const conversation of workspace.conversations)
-        chatRevisions[conversation.id] = same(before.get(conversation.id), conversation)
-          ? (state.chatRevisions[conversation.id] ?? revision)
-          : revision;
+      // One that did not change stays the object it was, which is saved.
+      const conversations = workspace.conversations.map((conversation) => {
+        const { id } = conversation;
+        const own = before.get(id);
+        const kept = own && jsonEqual(own, conversation) ? own : undefined;
+        chatRevisions[id] = kept ? (state.chatRevisions[id] ?? revision) : revision;
+        return kept ?? conversation;
+      });
       return {
         instanceId: state.instanceId,
         version: 2,
         revision,
-        workspace,
+        workspace: { ...workspace, conversations },
         chatRevisions,
-        metaRevision: same(metaOf(state.workspace), metaOf(workspace))
+        metaRevision: jsonEqual(metaOf(state.workspace), metaOf(workspace))
           ? state.metaRevision
           : revision,
       };
@@ -498,13 +467,13 @@ export function createRelay({
       for (const conversation of value.upsert ?? []) {
         const at = conversations.findIndex((c) => c.id === conversation.id);
         // Data a device already holds must not look new to the others.
-        if (at >= 0 && same(conversations[at], conversation)) continue;
+        if (at >= 0 && jsonEqual(conversations[at], conversation)) continue;
         if (at >= 0) conversations[at] = conversation;
         else conversations.push(conversation);
         chatRevisions[conversation.id] = revision;
       }
       const meta = metaOf(state.workspace);
-      const moved = !!value.meta && !same(meta, value.meta);
+      const moved = !!value.meta && !jsonEqual(meta, value.meta);
       return {
         instanceId: state.instanceId,
         version: 2,
@@ -521,21 +490,18 @@ export function createRelay({
       chats: state.chatRevisions,
     });
     const save = (next: RelayState) => {
-      const temporary = `${file}.tmp`;
-      // Written a conversation at a time and flushed, for the same reason it is read so.
-      writeState(temporary, next);
-      renameSync(temporary, file);
+      saved.save(next);
       state = next;
     };
-    // A paired but empty relay must retain its identity before the first workspace edit.
-    if (fresh) save(state);
     // Images saved inline before the image store move into it once, with the file they came
     // from kept beside it.
-    if (storeInlineImages(state.workspace.conversations, images)) {
+    if (found?.whole && storeInlineImages(state.workspace.conversations, images)) {
       const backup = join(directory, 'workspace-before-images.json');
-      if (!existsSync(backup)) copyFileSync(file, backup);
-      save(state);
+      if (!existsSync(backup)) copyFileSync(join(directory, 'workspace.json'), backup);
     }
+    // A paired but empty relay must retain its identity before the first workspace edit, and
+    // conversations that have no files of their own yet get them.
+    if (!found || found.whole) save(state);
     let imagesPrunedAt = 0;
     const expire = () => {
       for (const [id, job] of jobs) {
@@ -556,6 +522,7 @@ export function createRelay({
       }
       for (const [id, peer] of peers)
         if (now() - peer.seenAt > 24 * 60 * 60 * 1000) peers.delete(id);
+      saved.tidy();
       // Images nothing refers to any more leave the store, an hour apart at most.
       if (now() - imagesPrunedAt >= 60 * 60 * 1000) {
         imagesPrunedAt = now();

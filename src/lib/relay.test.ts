@@ -446,8 +446,9 @@ describe('image store', () => {
       );
       rmSync(directory, { recursive: true, force: true });
     });
-    const disk = JSON.parse(readFileSync(join(directory, 'workspace.json'), 'utf8'));
-    expect(disk.workspace.conversations[0].messages[0].images).toEqual([stored(png, id)]);
+    const [{ id: chat }] = workspace.conversations;
+    const disk = JSON.parse(readFileSync(join(directory, 'chats', `${chat}.json`), 'utf8'));
+    expect(disk.conversation.messages[0].images).toEqual([stored(png, id)]);
     expect(readFileSync(join(directory, 'images', sha256(png)))).toEqual(png);
     // The file it came from is kept once, unchanged.
     expect(

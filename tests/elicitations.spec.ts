@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
@@ -405,9 +405,13 @@ test('paired Viewer fetches private MCP input from its owning host without persi
     ).toBe(true);
     expect(calls[1].args.input).toEqual({ requestId: id, action: 'decline' });
     expect(received.some((j) => j.method === 'run')).toBe(false);
-    expect(readFileSync(join(directory, 'workspace.json'), 'utf8')).not.toMatch(
-      /transient-only|Private remote request/,
-    );
+    const chats = join(directory, 'chats');
+    const saved = [
+      join(directory, 'workspace.json'),
+      ...readdirSync(chats).map((name) => join(chats, name)),
+    ].map((path) => readFileSync(path, 'utf8'));
+    expect(saved.join()).toContain('Remote elicitation');
+    expect(saved.join()).not.toMatch(/transient-only|Private remote request/);
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(
       /transient-only|Private remote request/,
     );

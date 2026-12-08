@@ -296,6 +296,70 @@ test('the inline model leaves vertical swipes to the chat', async ({ page }) => 
   await expect(answer.getByRole('button', { name: 'Expand touch-0.glb' })).toBeFocused();
 });
 
+test('a drag turns a model while text is selected across it, and ends with its press @webkit', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.addInitScript((data) => {
+    (window as any).toolOutputs = { toolu_drag: { models: [{ format: 'glb', data, bytes: 1 }] } };
+  }, still);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await reply(
+    page,
+    [{ id: 'drag', toolId: 'toolu_drag', count: 1 }],
+    'Some prose above it.\n\n<!-- files:drag -->\n\nAnd some below it.',
+  );
+  const model = page.locator('.message:not(.user)').getByLabel('3D model drag-0.glb');
+  await expect(model).toBeVisible();
+  // The stage's gradient is dithered differently from one frame to the next.
+  await page.addStyleTag({ content: '.model-stage { background: none !important; }' });
+  /** How many pixels the model covers, without the tint of selected text over them. */
+  async function covered() {
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    const png = (await model.screenshot()).toString('base64');
+    return page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const { buffer } = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pixels = new Uint32Array(buffer);
+      return pixels.filter((pixel) => pixel !== pixels[0]).length;
+    }, png);
+  }
+  expect(await covered()).toBeGreaterThan(1000);
+
+  // Text selected from the paragraph above the model to the one below it.
+  const selected = await page.evaluate(() => {
+    const prose = document.querySelectorAll('.message:not(.user) .prose p');
+    const [above, below] = [prose[0].firstChild!, prose[prose.length - 1].firstChild!];
+    getSelection()!.setBaseAndExtent(above, 5, below, 8);
+    return getSelection()!.containsNode(document.querySelector('.model-canvas')!, true);
+  });
+  expect(selected).toBe(true);
+  // A drag as long as half the stage's height is half a turn, to the triangle's back, which is
+  // not drawn. The browser carried the text away instead, so the model hardly turned.
+  const box = (await model.boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + box.height / 2, middle.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(covered).toBe(0);
+  // With no button held the model stays there, where WebKit, which never reported the release,
+  // went on turning it. Home brings its front back.
+  await page.mouse.move(middle.x, middle.y, { steps: 8 });
+  await page.waitForTimeout(300);
+  expect(await covered()).toBe(0);
+  await page.keyboard.press('Home');
+  await expect.poll(covered).toBeGreaterThan(1000);
+});
+
 test('Shift with the arrow keys moves a focused model, and Home brings it back', async ({
   page,
 }) => {

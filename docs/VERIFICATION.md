@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## A drag turns a 3D model while text is selected across it — 2026-12-08
+
+Asked by the user, told with the entry below that a model had the same fault as a picture: "Yes".
+
+- Before: with text selected in the reply from above a model to below it, a drag on the model carried the text away. Edge cancelled the press after a few pixels, so the model hardly turned. WebKit never reported the release, so the model went on turning with the pointer, in the file viewer with everything selected as well. The eight views another computer shows of a model it cannot read whole did not turn either, in both browsers. Drags without selected text, drags that leave the model and drags with Shift were right, and stayed as they were.
+- Change: the guard of the entry below moved from `ZoomableImage.svelte` to `src/lib/native-drag.ts`, and `ModelStage.svelte` has it on the model's stage and on the views. The views also have `-webkit-user-select`, for Safari before 27.3.
+- Browser tests: `model-viewer.spec.ts` "a drag turns a model while text is selected across it, and ends with its press", in Edge and WebKit, turns the one-sided triangle by half a turn, to its back, which is not drawn, and moves on without a button. `federation.spec.ts` "another computer shows a model the relay cannot carry whole as eight views…" now turns the views across selected text too, in Edge, and in WebKit by a run that was not kept. Both fail without the change, and each when its own handler is taken out.
+- Pipeline: `npm run check` found no problems in 5,607 files; 1,407 unit tests in 147 files and the production build passed; 684 of 685 browser tests passed at the first run, beside another chat's whole suite. `artifact-opens.spec.ts:612` lost a request of its page's start to `ERR_NO_BUFFER_SPACE` and passed when run again. No Rust changed.
+- Not exercised: a real Mac; a touch screen.
+
 ## A right-click on an opened or compared picture offers Copy image — 2026-12-07
 
 Pull request #3 (gabaeba), reviewed in the chat, then merged on request: "Merge it as is, and add a follow-up commit directly on development".

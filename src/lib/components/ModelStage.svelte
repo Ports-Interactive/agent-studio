@@ -2,6 +2,7 @@
   import { RotateCcw } from '@lucide/svelte';
   import { modelViewCount } from '$lib/tool-output';
   import type { ModelPane, ModelPlace } from '$lib/model-pane.svelte';
+  import { preventNativeDrag } from '$lib/native-drag';
 
   let {
     pane,
@@ -37,6 +38,7 @@
           aria-valuetext={`View ${pane.turn + 1} of ${modelViewCount}`}
           onkeydown={pane.turnKeys}
           onpointerdown={pane.grab}
+          ondragstart={preventNativeDrag}
         >
           <img src={pane.views.urls[pane.turn]} alt="" draggable="false" />
         </div>
@@ -55,11 +57,13 @@
 {:else}
   {#key pane.key}
     <!-- The viewer adds the canvas that draws the parsed model; it runs no code from the file. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="model-stage"
       class:expanded={place === 'expanded'}
       class:compared
       use:pane.scene={place}
+      ondragstart={preventNativeDrag}
     >
       {#if status?.phase === 'failed'}
         <p class="model-note failed" role="alert">
@@ -128,6 +132,7 @@
     cursor: grab;
     touch-action: pan-y;
     user-select: none;
+    -webkit-user-select: none;
   }
   .model-turntable:active {
     cursor: grabbing;

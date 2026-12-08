@@ -11,6 +11,7 @@
     type Size,
     type ZoomView,
   } from '$lib/image-zoom';
+  import { preventNativeDrag } from '$lib/native-drag';
   import { engaged, takesWheel } from '$lib/wheel-focus';
 
   let {
@@ -245,11 +246,6 @@
       apply(zoom.toggleZoom(view, point, image, room));
     } else lastTap = { at: now, point };
   }
-
-  // With text selected across the picture, the browser would drag that text instead of letting
-  // the press pan, and WebKit never reports such a press's release, so the picture went on
-  // following the pointer.
-  const preventNativeDrag = (event: DragEvent) => event.preventDefault();
 
   // The wheel zooms where the pointer is; a sideways scroll pans a zoomed image. In the chat a
   // pane takes the wheel only while the reader works with its comparison.

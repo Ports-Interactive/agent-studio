@@ -2134,6 +2134,23 @@ test('another computer shows a model the relay cannot carry whole as eight views
     await desktop.mouse.up();
     await expect(turntable).toHaveAttribute('aria-valuetext', 'View 1 of 8');
     expect(await turntable.locator('img').getAttribute('src')).toBe(first);
+    // So it does while text selected in the answer runs across the views.
+    const across = await answer.evaluate((message) => {
+      const [prose, details] = ['.prose p', '.model-size'].map((at) => message.querySelector(at)!);
+      getSelection()!.setBaseAndExtent(prose, 0, details, details.childNodes.length);
+      return getSelection()!.containsNode(message.querySelector('.model-turntable')!, true);
+    });
+    expect(across).toBe(true);
+    await desktop.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await desktop.mouse.down();
+    await desktop.mouse.move(box.x + box.width / 2 + 70, box.y + box.height / 2, { steps: 5 });
+    await desktop.mouse.up();
+    await expect(turntable).toHaveAttribute('aria-valuetext', 'View 2 of 8');
+    // It ends with its press: with no button held the views stay.
+    await desktop.mouse.move(box.x + box.width / 2 - 70, box.y + box.height / 2, { steps: 5 });
+    await expect(turntable).toHaveAttribute('aria-valuetext', 'View 2 of 8');
+    await answer.getByRole('button', { name: 'Turn left' }).click();
+    await expect(turntable).toHaveAttribute('aria-valuetext', 'View 1 of 8');
     // Expanded, the same views turn at full size without asking again.
     await answer.getByRole('button', { name: 'Expand figure.glb' }).click();
     const preview = desktop.getByRole('dialog', { name: 'Model preview' });

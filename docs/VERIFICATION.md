@@ -1,5 +1,21 @@
 # Verification — 2026-09-08
 
+## A message's envelope always leaves the sidebar — 2026-12-08
+
+Reported by the user: "I noticed that one time the message icon stayed there forever, even after a long time, can you investigate and fix that?"
+
+- What the user saw: since 1.5.0 was installed, every message between chats on this computer had gone out with `chat_message`, 27 of them, and the transcripts show each one read. So the broker had them right and the window was left with an older state, or the message really lay unread, the longest for 10 minutes, during its reader's command, and one for 8 minutes while its reader only waited for a pipeline in the background. Which of these it was cannot be told afterwards.
+- Cause, the window: the broker told it each state after letting go of it. With four other chats in line for a turn, 12 of 4,000 messages that a chat in `pc_wait` read as they were sent left the window with the state from before. After the change, none of 12,000.
+- Cause, SendMessage: seven recorded exchanges between real sessions (Claude Code 2.1.339, Haiku), played back through the code before and after the change. Before, an envelope stayed for good in six: a message held in a session that plans, the same until it expired after 5 minutes, one refused, one refused that was sent by name, two read together, and two read together after a repeat, beside another session's. Now none does.
+- Waiting replies: `installed_claude_reads_another_chats_message_while_it_waits`, with the installed CLI and Sonnet, had the message read 1.6 seconds after it was sent, while the 45-second job it waited for still ran; the reply then waited on, and its last answer had both the job's output and what the message said.
+- Unit tests: the two about order fail on the code before (`[0, 1]` where the window must hear `[1, 0]`). Taking out either part of the change to the reply's loop fails the new tests of it.
+- Browser: `sidebar-motion.spec.ts` sends the window an older state after a newer one.
+- Pipeline, on 5851c45: `npm run check` found no problems in 5,612 files; 1,432 unit tests in 149 files, the production build, `cargo fmt --check`, clippy and 935 Rust tests passed, and so did all 690 browser tests, at the first run.
+- Found on the way: `queued-messages-viewer.spec.ts` failed in 2 runs of 24. It looked for a chat's row by its title alone, which says New reply too once the phone has heard that the reply ended. It takes either now, 36 of 36. Once, under load, the same test's first sync took more than 15 seconds; it did not again in 70 runs.
+- Not changed: a message still waits in its envelope while its reader is in the middle of a call, such as a long command, a question to the user or a sub-agent, since an agent reads nothing then.
+- Not exercised: Codex chats against the installed CLI; WSL chats; macOS and Linux.
+- Choices of mine, not confirmed: another chat's message wakes one that only waits, which costs it a short turn; a message a chat in Plan holds back leaves the sidebar, since its agent does not get it; one still unread goes a minute after its reader's last reply ended.
+
 ## The desktop window holds its chats light — 2026-12-07
 
 Asked by the user, after dropping a rewrite of the interface in Rust: "what can be moved to the rust side, so the web part keeps mostly the UI? (for it to become more slim and use less memory)", and of the three steps proposed, "Do the step 1 now".

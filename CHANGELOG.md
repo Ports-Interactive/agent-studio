@@ -5,6 +5,20 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.2 - 2026-12-08
+
+### Changed
+
+- On a phone, an open chat's composer rests as one line while you are not writing, which leaves the
+  conversation more room. The send button and small usage bars stay, and a tap on the line opens it
+- On a phone, the open composer takes two lines: your message starts at one and grows as you write,
+  and the tools, model, reasoning and send button share the other
+- A chat whose Claude Monitor still runs has not finished: its alert, chime, green dot and place in
+  the badges come once the Monitor's work is over. Questions and failed replies still alert at once
+- Start on the least used account goes by what is left of each account's week, weighed by how much
+  of its 5-hour limit is free. An account whose week resets within a day comes first while it has
+  room
+
 ## 1.5.1 - 2026-12-08
 
 ### Changed

@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## A new computer takes in however many chats there are — 2026-12-08
+
+Asked by the user, told that a newly connected computer could no longer sync their chats: "Do you want me to fix that next?" "Yes".
+
+- Before: a computer that has not synced yet asked the relay for the whole workspace in one answer. Above about 700 MB the relay closed the connection without one, and above 512 MB the window could not have read it. The user has 923 MB.
+- Change: such a computer syncs as any other does, as if every conversation had just moved (`syncIncremental` in `src/lib/transport.ts`). The settings come first, then the conversations, the newest first, one answer of about 32 MB with each poll, and the next poll at once. Each part is saved, in the workspace and in the checkpoint, before the next is asked for. Connections says how many chats are left. Chats the computer already has go to the relay in parts too.
+- Change: a poll whose upload is refused, because another device wrote first, keeps what it read. It used to read that again, which a first sync beside busy devices would have done over and over.
+- Relay: it sends the whole state, which earlier apps still ask for, only as fast as the device takes it, and answers `POST /v1/state/chats` in the order asked for, writing only what it sends.
+
+| The app itself as a new computer (an isolated optimized build), a relay beside it with a copy of the user's 1,156 chats | |
+| --- | --- |
+| Paired | 0.2 s |
+| First chats listed | 1.3 s |
+| Every chat there | 64 to 69 s |
+| The same with the relay of 1.5.0 | 77 s |
+| Window's memory, at most and afterwards | 3.7 GB and 1.8 GB |
+
+- Every chat was the same on the new computer, in its checkpoint and on the relay, apart from the last digit of 105 cost estimates, which the app rounds in any answer of the relay it reads (`serde_json`). The relay was sent one change, the new computer's settings, and the next start read nothing.
+- Cut short: killed three times on the way, while a stand-in for another device changed three chats 172 times, the app went on each time from what it had saved. It ended with all 1,156 chats as the relay had them, and the relay had lost none. In all it read 1,076 MB.
+- Browser test: `tests/first-sync.spec.ts` pairs a new computer with a real relay through Connections, loads its window again on the way, and finds all 130 chats, each sent once, with no alerts.
+- Unit tests: of 28 deliberate faults in the new code they noticed 26. The other two are each covered by a second guard.
+- Pipeline, on f9ab4c0: `npm run check` found no problems in 5,608 files; 1,418 unit tests in 147 files passed; the production build, `cargo fmt --check` and clippy were clean; 908 Rust tests passed, and no Rust changed; 685 of 686 browser tests passed at the first run, and `side-panels.spec.ts:79`, which lost a scroll position in WebKit, eight times of eight when run again.
+- Found, not changed: that rounding, which comes of reading the relay's answers into values and writing them again for the window.
+- Not exercised: the user's VPS and connection, over which 923 MB take as long as they take (75 seconds at 100 Mbit/s); macOS and Linux; a computer with little memory.
+- Choices of mine, not confirmed: the newest chats come first; while they come in, the window is busy for up to half a second at a time.
+
 ## A drag turns a 3D model while text is selected across it — 2026-12-08
 
 Asked by the user, told with the entry below that a model had the same fault as a picture: "Yes".
@@ -45,7 +71,7 @@ Asked by the user, told that the VPS had the problem of the entry below too, onl
 | Memory after the start | 2.4 GB | 1.7 to 1.9 GB |
 
 - Pipeline, on 445c34d: `npm run check` found no problems in 5,607 files; 1,407 unit tests in 147 files passed; the production build, `cargo fmt --check` and clippy were clean; 908 Rust tests and all 681 browser tests passed, at the first run.
-- Found, not changed: `GET /v1/state`, all of a workspace in one answer, which a computer that pairs anew asks for. With these 920 MB the relay closes the connection without an answer, before this change and after it, on Windows and on Linux. The app could not take it either, since a text in its page holds at most 536,870,888 characters.
+- Found, and changed since (above): `GET /v1/state`, all of a workspace in one answer, which a computer that pairs anew asked for. With these 920 MB the relay closes the connection without an answer, before this change and after it, on Windows and on Linux. The app could not take it either, since a text in its page holds at most 536,870,888 characters.
 - Not exercised: the VPS itself, and its updater from end to end (`scripts/vps/smoke.mjs` needs the VPS, and the updater did not change); a power cut.
 - Choices of mine, not confirmed: the relay keeps no copy of the file it was, which the updater's backup has; a removed chat's file stays for ten minutes; a chat whose file was lost keeps the relay from starting.
 

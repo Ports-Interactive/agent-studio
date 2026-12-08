@@ -1785,20 +1785,45 @@
   });
   let saveQueue = Promise.resolve();
   const active = $derived(workspace.conversations.find((c) => c.id === activeId));
-  // On a phone an open chat's composer rests as one line, without its tools, model or usage bars,
-  // while nobody writes in it, leaving the conversation the room (requested 2026-12-08: "shrink
-  // the chat when it's not active and make all buttons disappear"). Focus in its field opens it; a
-  // click elsewhere, outside dialogs and popovers, or a message sent with its button rests it.
+  // On a phone an open chat's composer rests as one line while nobody writes in it, leaving the
+  // conversation the room (pull request #4). The button that sends its draft or stops the reply
+  // stays beside the line, and the usage bars below it without their labels (requested 2026-12-08);
+  // the tools, Steer, Model and Reasoning wait until it opens. Its field opens it; a click
+  // elsewhere, outside dialogs and popovers, or a message that went out with a button rests it.
   let composerOpen = $state(false);
-  const composerAtRest = $derived(mobile && !!active && !composerOpen && !usageExpanded);
+  const composerAtRest = $derived(mobile && !!active && !composerOpen);
+  // A tap on the resting line goes on with its draft. The line shows only how the draft starts, so
+  // the caret goes to its end, not to where the finger was.
+  function openComposer() {
+    const input = composerInput;
+    if (!input) return;
+    composerOpen = true;
+    // Within the tap itself: a phone opens its keyboard for no later focus.
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    void tick().then(() => (input.scrollTop = input.scrollHeight));
+  }
+  $effect(() => {
+    // The open field was scrolled to its caret in a long draft; at rest the draft's start shows.
+    if (composerAtRest && composerInput && prompt) composerInput.scrollTo(0, 0);
+  });
+  // Rests the composer once a message went out with a button, which took focus and the keyboard
+  // from the field; a command, or a draft that stayed, leaves it as it was.
+  function restAfterSending() {
+    const focused = document.activeElement;
+    if (!mobile || focused === composerInput) return false;
+    composerOpen = false;
+    if (focused instanceof HTMLElement && composerArea?.contains(focused)) focused.blur();
+    return true;
+  }
   const restComposer = (event: MouseEvent) => {
     if (!composerOpen || !composerArea || composerArea.contains(document.activeElement)) return;
     // The path the click took, which a control that removes itself when clicked (an option
     // closing its list, Send turning into Stop) has already left.
     const path = event.composedPath();
     if (path.includes(composerArea)) return;
-    if (path.some((node) => node instanceof Element && node.matches('dialog[open], [popover]')))
-      return;
+    const apart = 'dialog, .modal-backdrop, [popover]';
+    if (path.some((node) => node instanceof Element && node.matches(apart))) return;
     composerOpen = false;
   };
   // The scratch chat shown, while no conversation is: a new chat, or a workflow chat.
@@ -8138,7 +8163,7 @@
     );
     prompt = '';
     clearImages();
-    void tick().then(() => composerInput?.focus());
+    if (!restAfterSending()) void tick().then(() => composerInput?.focus());
   }
   /**
    * Takes queued messages back into their chat's composer, ahead of its draft: the one whose X was
@@ -8327,7 +8352,10 @@
     try {
       await steerRun(runId, input, reply.settings?.connectionId);
       if (session !== workspaceSession) return;
-      if (activeId === selected && prompt === draft) prompt = '';
+      if (activeId === selected && prompt === draft) {
+        prompt = '';
+        restAfterSending();
+      }
       steeringAttempt = undefined;
       if (selected) saveSoon(selected);
     } catch (error) {
@@ -8492,6 +8520,7 @@
         if (shown) {
           prompt = '';
           clearImages();
+          restAfterSending();
         }
         forgetDraft(sentDraft);
       }
@@ -10839,8 +10868,8 @@
             class:at-rest={composerAtRest}
             bind:this={composerArea}
             onfocusin={(event) => {
-              // Only the field opens it: a tap on Stop beside it must land on Stop, not on the
-              // field the opening composer moves under the finger.
+              // Only the field opens it: a tap on the button or a bar beside it must land there,
+              // not on what the opening composer moves under the finger.
               if (event.target === composerInput) composerOpen = true;
             }}
           >
@@ -10925,12 +10954,6 @@
               onsubmit={(e) => {
                 e.preventDefault();
                 void send();
-                // A phone sends with the button, which took focus from the field and the keyboard.
-                const focused = document.activeElement;
-                if (mobile && focused !== composerInput && focused instanceof HTMLElement) {
-                  composerOpen = false;
-                  if (composerArea?.contains(focused)) focused.blur();
-                }
               }}
             >
               {#if activeQueue.length}<ul
@@ -11009,6 +11032,13 @@
                 bind:value={prompt}
                 readonly={!!startingHere}
                 rows="3"
+                onmousedown={(event) => {
+                  // The tap opens it (`openComposer`) instead of placing the caret.
+                  if (composerAtRest) event.preventDefault();
+                }}
+                onclick={() => {
+                  if (composerAtRest) openComposer();
+                }}
                 onpaste={(event) => {
                   const files = Array.from(event.clipboardData?.files ?? []);
                   if (files.length) {
@@ -11040,10 +11070,12 @@
                 busy={activeRunning}
                 scope={activeId ?? draftKey.scratch(scratchId)}
                 oncommand={(name) => {
-                  if (name === 'model') void tick().then(() => modelPicker?.showPicker());
-                  else if (name === 'reasoning')
-                    void tick().then(() => reasoningPicker?.showPicker());
-                  else if (name === 'instructions') editorOpen = true;
+                  if (name === 'model' || name === 'reasoning') {
+                    // Their pickers are among what a phone's resting composer hides.
+                    composerOpen = true;
+                    const picker = () => (name === 'model' ? modelPicker : reasoningPicker);
+                    void tick().then(() => picker()?.showPicker());
+                  } else if (name === 'instructions') editorOpen = true;
                   else if (name === 'fast' || name.startsWith('fast:')) commandFastMode(name);
                   else if (name === 'context') contextOpen = true;
                   else if (name === 'time') {

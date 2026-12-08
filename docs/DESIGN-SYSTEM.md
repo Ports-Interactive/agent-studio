@@ -302,6 +302,12 @@ mark in the script and `BrandMark.svelte` together.
   its icon elsewhere: CSS alone chooses, from the line's room and the word's width, which the page
   measures since fonts differ, so the word is never cut. On phones it stays `--control-md` high
   inside a 44px touch area.
+- **Composer at rest:** in an open chat on a phone the composer is one line until it is used
+  (`.composer-area.at-rest`, [MOBILE.md](MOBILE.md)). The field is that whole line, 54px high out to
+  the composer's border, for a finger to find; the 44px send button keeps 5px from the border above,
+  below and beside it; and a draft longer than the line fades out before the button. What stays in
+  view keeps its place as the composer opens: the start of the text, and the usage bars, whose labels
+  come above them.
 - **Few choices:** two to four short ones worth seeing at once, such as Corners, are a
   `SegmentedChoice.svelte`: a radio group on `--hover`, like a list's filter.
 - **Numbers:** `NumberStepper.svelte` steps a number with its buttons and the arrow keys, and takes a

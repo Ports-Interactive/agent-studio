@@ -2930,39 +2930,66 @@ pre {
   min-width: 0;
   margin-left: auto;
 }
-/* A phone's composer at rest in an open chat (`composerAtRest`): one line, without its tools,
-   Steer, model, reasoning, send button or usage bars, which come back when it is used. Stop stays
-   beside the line while a reply runs. Queued messages, images and notices keep their places. */
-.composer-area.at-rest .usage-panel,
+/* A phone's composer at rest in an open chat (`composerAtRest`): one line, the button that sends
+   its draft or stops the reply, and the usage bars alone below. The tools, Steer, Model and
+   Reasoning and the bars' labels come back when it is used. Queued messages, images and notices
+   keep their places above the line. */
 .composer-area.at-rest .composer-tools > *,
 .composer-area.at-rest .composer-steer,
-.composer-area.at-rest .composer-send > :not(.stop-button),
-.composer-area.at-rest .composer-bottom:not(:has(.stop-button)) {
+.composer-area.at-rest .composer-send > :not(.send-button),
+.composer-area.at-rest .usage-bar-heading,
+.composer-area.at-rest .usage-stale {
   display: none;
 }
 .composer-area.at-rest .composer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 8px;
-  padding: 10px 8px 10px 14px;
+  padding-bottom: 10px;
 }
 .composer-area.at-rest .composer > * {
   flex: 1 0 100%;
 }
-/* The field and Stop end the composer, on one line, after whatever else it shows. */
+.composer-area.at-rest .composer > p {
+  margin: 0 0 8px;
+}
+/* The field and the button end the composer, after whatever else it shows. The field is the whole
+   line, out to the composer's border, for a finger to find, and its text starts where the open
+   field's does. A longer draft runs on in the one line and fades out at its end. */
 .composer-area.at-rest .composer textarea {
+  --line: max(54px, 1em * (var(--leading-prose) - 0.15) + 20px);
   order: 1;
   flex: 1 1 0;
   min-width: 0;
-  min-height: calc(1lh + 2px);
-  max-height: calc(1lh + 2px);
+  min-height: var(--line);
+  max-height: var(--line);
+  margin: -10px 0 -10px -12px;
+  padding: 0 4px 0 12px;
+  line-height: var(--line);
+  white-space: nowrap;
   overflow: hidden;
+  mask-image: linear-gradient(to left, transparent 4px, #000 32px);
 }
+/* As far from the composer's border above, below and beside it. */
 .composer-area.at-rest .composer-bottom {
   order: 1;
   flex: 0 0 auto;
-  margin: -6px 0;
+  margin: -5px -3px -5px 0;
+}
+/* The bars stay where they are as it opens, their labels coming above them, and answer a finger
+   down to the edge of the page. */
+.composer-area.at-rest .usage-panel {
+  margin-top: 0;
+}
+.composer-area.at-rest .usage-chip {
+  position: relative;
+  min-height: 0;
+  padding-top: 8px;
+}
+.composer-area.at-rest .usage-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -10px;
 }
 .composer-send > .agent-picker {
   max-width: calc(220px * var(--text-scale));

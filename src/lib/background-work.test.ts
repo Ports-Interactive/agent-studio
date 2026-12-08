@@ -3,6 +3,7 @@ import type { ToolActivity } from './activity';
 import type { Message } from './domain';
 import {
   backgroundWorkEventSchema,
+  heardBackgroundWork,
   latestReply,
   messageBackgroundWork,
   replyBackgroundWork,
@@ -21,6 +22,30 @@ const tool = (id: string, extra: Partial<ToolActivity> = {}): ToolActivity => ({
 });
 
 describe('background work', () => {
+  it('keeps a chat monitored while a Monitor runs and while its agent acts on one', () => {
+    const heard = (value: object) => {
+      const event = backgroundWorkEventSchema.parse({
+        kind: 'snapshot',
+        conversationId: 'chat',
+        ...value,
+      });
+      return event.kind === 'snapshot' ? heardBackgroundWork(event, 5) : undefined;
+    };
+    const run = (kind: string) => ({ id: kind, runId: 'run', kind, label: kind, elapsedMs: 1 });
+    expect(heard({ runs: [run('monitor')], monitored: true })).toEqual({
+      runs: [run('monitor')],
+      at: 5,
+      monitored: true,
+    });
+    // A turn the CLI began for what a Monitor reported, with nothing left to list.
+    expect(heard({ runs: [], monitored: true })).toEqual({ runs: [], at: 5, monitored: true });
+    // A command left running, such as a server, keeps no chat from finishing.
+    expect(heard({ runs: [run('command')], monitored: false })?.monitored).toBe(false);
+    expect(heard({ runs: [run('monitor')] })?.monitored).toBe(true);
+    expect(heard({ runs: [], monitored: false })).toBeUndefined();
+    expect(heard({ runs: [] })).toBeUndefined();
+  });
+
   it('lists running background commands and monitors in order with reported labels only', () => {
     const runs = runningBackgroundWork([
       tool('foreground', { commandRun: true, detail: 'Run the tests' }),

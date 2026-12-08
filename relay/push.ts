@@ -17,6 +17,7 @@ import {
   type PushNotice,
   type StaleAlert,
 } from '../src/lib/notifications.ts';
+import { MonitorReports, putAway } from '../src/lib/monitored-chats.ts';
 import { questionRequestSchema, type QuestionRequest } from '../src/lib/questions.ts';
 import { elicitationReceiptSchema, type ElicitationReceipt } from '../src/lib/elicitations.ts';
 import { proposedPlanSchema, type ProposedPlan } from '../src/lib/proposed-plans.ts';
@@ -107,6 +108,15 @@ const pendingSchema = z.object({
   notice: noticeSchema,
   // What the alert announces, so a newer line for it can replace the one still held.
   receipt: z.string().max(120).optional(),
+  // The computer whose Monitors keep the chat at work: its reply completed, but the chat has not
+  // finished, so the alert waits until that computer says they no longer do.
+  monitor: z.string().uuid().optional(),
+  // The start of that computer's app that has them, and whether the reply was read meanwhile.
+  start: z.string().uuid().optional(),
+  read: z.literal(true).optional(),
+  // It waited so. The user moving the chat to History ends its Monitors too, which the relay can
+  // hear before the move.
+  waited: z.literal(true).optional(),
   created: z.number().optional(),
   expires: z.number(),
   next: z.number(),
@@ -213,6 +223,8 @@ export function pushService({
   conversationExists = () => true,
   quiet = () => false,
   isolated = () => false,
+  monitors = new MonitorReports(),
+  passed = () => false,
   active = () => true,
 }: {
   directory: string;
@@ -229,6 +241,10 @@ export function pushService({
   quiet?: (conversationId: string) => boolean;
   // A chat that belongs to a workflow run, whose questions its run reports too.
   isolated?: (conversationId: string) => boolean;
+  // The chats each computer's Monitors keep at work, as its heartbeats say.
+  monitors?: MonitorReports;
+  // Whether a chat left this reply behind: it is gone, or replied again since.
+  passed?: (conversationId: string, runId: string) => boolean;
   active?: () => boolean;
 }) {
   const file = join(directory, 'web-push.json');
@@ -264,11 +280,49 @@ export function pushService({
   function covered(item: State['pending'][number]): boolean {
     const id = item.notice.conversationId;
     if (!id) return false;
-    if (!conversationExists(id) || viewing(item.notice)) return true;
+    if (!conversationExists(id) || viewing(item.notice) || item.read) return true;
     const since = item.created ?? item.expires - day;
     return (read.get(id) ?? []).some(
       (last) => last.at >= since && (!last.session || sessionActive(last.session)),
     );
+  }
+  /** The run of the reply an alert announces the end of. */
+  const announced = (item: State['pending'][number]) => item.receipt?.split(':')[0] ?? '';
+  /** The computer whose Monitors keep the chat at work, though this reply of it completed. */
+  function keeper(kind: PushNotice['kind'], conversationId?: string): string | undefined {
+    return kind === 'complete' && conversationId
+      ? monitors.keeper(conversationId, now())
+      : undefined;
+  }
+  /**
+   * Alerts as the computers' Monitors leave them. One whose chat they keep at work waits, also when
+   * that is heard only after its reply's end. Once their computer says they no longer do, the chat
+   * finishes: its alert starts its wait for a computer now, whoever read the chat before, unless
+   * the chat is on screen, left that reply behind or ends quietly. A computer that fell silent, as
+   * one turned off, or whose app started anew, finishes nothing: its alert goes out only if nobody
+   * read the reply since, and otherwise waits for a silent computer to come back, for a day.
+   */
+  function monitored(next: State): State {
+    next.pending = next.pending.flatMap((item) => {
+      const chat = item.notice.conversationId;
+      const by = keeper(item.notice.kind, chat);
+      if (by) {
+        const start = monitors.start(by);
+        if (item.monitor === by && item.start === start) return [item];
+        return [{ ...item, monitor: by, ...(start ? { start } : {}) }];
+      }
+      if (!item.monitor || !chat) return [item];
+      const word = monitors.word(item.monitor, now(), item.start);
+      if (word === 'awaited') return [item];
+      if (passed(chat, announced(item)) || quiet(chat)) return [];
+      if (word !== 'said' && covered(item))
+        return word === 'silent' && item.expires > now() ? [item] : [];
+      if (viewing(item.notice)) return [];
+      const { monitor, start, read, ...finished } = item;
+      const created = word === 'said' ? now() : item.created;
+      return [{ ...finished, waited: true, created, next: now() + hold, expires: now() + day }];
+    });
+    return next;
   }
   function save(next: State) {
     // A rotated/disabled workspace can be replaced while a delivery is in
@@ -320,7 +374,7 @@ export function pushService({
       subscribers,
       seen: state.seen.filter(([, expires]) => expires > now()),
       pending: state.pending.filter(
-        (p) => p.expires > now() && subscribers.some((s) => s.id === p.subscriber),
+        (p) => (p.monitor || p.expires > now()) && subscribers.some((s) => s.id === p.subscriber),
       ),
       shown: state.shown.filter(
         (s) => devices.has(s.subscriber) && Math.max(s.sent ?? 0, s.read ?? 0) > now() - week,
@@ -371,8 +425,10 @@ export function pushService({
     }
     const notice = build();
     next.seen = [...next.seen.slice(-3999), [receipt, now() + day]];
-    // Record the receipt even when read in foreground; never replay it on blur.
-    if (viewing(notice)) return;
+    const monitor = keeper(notice.kind, notice.conversationId);
+    // Record the receipt even when read in foreground; never replay it on blur. A chat its Monitors
+    // keep at work has not finished yet, so whoever reads it now has not read its end.
+    if (!monitor && viewing(notice)) return;
     for (const subscriber of next.subscribers) {
       if (only && subscriber.id !== only) continue;
       next.pending.push({
@@ -380,6 +436,7 @@ export function pushService({
         subscriber: subscriber.id,
         notice,
         receipt,
+        ...(monitor ? { monitor, start: monitors.start(monitor) } : {}),
         created: now(),
         expires: now() + day,
         // A test is a button the reader is waiting on; chat alerts wait for the computer.
@@ -400,7 +457,7 @@ export function pushService({
     // Unwritable storage is the server's ten-second sweep to keep retrying, not this.
     if (unavailable) return;
     const due = state.pending.reduce(
-      (soonest, p) => Math.min(soonest, p.next),
+      (soonest, p) => (p.monitor ? soonest : Math.min(soonest, p.next)),
       Number.POSITIVE_INFINITY,
     );
     if (!Number.isFinite(due)) return;
@@ -417,10 +474,10 @@ export function pushService({
     if (draining || !active()) return;
     draining = true;
     try {
-      save(pruned());
+      save(monitored(pruned()));
       // Bounded sequential delivery. No response bodies or endpoints in errors/logs.
       for (let count = 0; count < 20; count++) {
-        const item = state.pending.find((p) => p.next <= now());
+        const item = state.pending.find((p) => !p.monitor && p.next <= now());
         if (!item) break;
         const subscriber = state.subscribers.find((s) => s.id === item.subscriber);
         if (!subscriber || !sessionActive(subscriber.session)) {
@@ -522,6 +579,11 @@ export function pushService({
       const earlier = new Map(before.conversations.map((c) => [c.id, c]));
       for (const conversation of after.conversations) {
         const previous = earlier.get(conversation.id);
+        // The user put the chat away, and its Monitors with it: their end tells nothing.
+        if (previous && putAway(previous, conversation))
+          next.pending = next.pending.filter(
+            (p) => p.notice.conversationId !== conversation.id || !(p.monitor || p.waited),
+          );
         const message = conversation.messages.at(-1);
         // A compaction a computer ran while the chat was idle is no news (src/lib/idle-compact.ts).
         if (!message || message.role !== 'assistant' || !message.runId || message.idleCompact)
@@ -542,7 +604,8 @@ export function pushService({
         const status = message.status;
         if (isolated(conversation.id)) continue;
         if (status !== 'running' && (!old || old.status === 'running')) {
-          if (quiet(conversation.id)) continue;
+          // One its Monitors keep at work is judged when it finishes.
+          if (!keeper(status, conversation.id) && quiet(conversation.id)) continue;
           enqueue(next, `${message.runId}:terminal`, () => ({
             ...base,
             kind: status,
@@ -569,6 +632,14 @@ export function pushService({
   return {
     changed,
     drain,
+    /** A computer said which chats its Monitors keep at work, which concerns few alerts. */
+    monitorsHeard(computer: string) {
+      const moved = state.pending.some((p) => {
+        const by = keeper(p.notice.kind, p.notice.conversationId);
+        return by !== p.monitor && (by === computer || p.monitor === computer);
+      });
+      if (moved) void drain();
+    },
     view(source: string, revision: number, conversationId: string | null, session?: string) {
       for (const [id, view] of views)
         if (now() - view.seenAt >= day || (view.session && !sessionActive(view.session)))
@@ -585,11 +656,15 @@ export function pushService({
         if (read.size <= 1000 && now() - (last.at(-1)?.at ?? 0) < day) break;
         read.delete(id);
       }
-      // Its alerts so far are stale wherever they show. Most readings find none left.
-      if (state.shown.some((s) => unread(s, conversationId)))
+      // Its alerts so far are stale wherever they show, and one its Monitors hold back remembers
+      // that, should their computer never tell how they ended. Most readings find none left.
+      const waits = (p: State['pending'][number]) =>
+        !!p.monitor && !p.read && p.notice.conversationId === conversationId;
+      if (state.shown.some((s) => unread(s, conversationId)) || state.pending.some(waits))
         try {
           const next = pruned();
           readAlerts(next, conversationId);
+          next.pending = next.pending.map((p) => (waits(p) ? { ...p, read: true } : p));
           save(next);
         } catch {
           unavailable = true;
@@ -640,7 +715,8 @@ export function pushService({
           ? 'attention'
           : undefined;
       const chat = request.data.conversationId;
-      if (!kind || isolated(chat) || (kind !== 'attention' && quiet(chat))) return;
+      if (!kind || isolated(chat)) return;
+      if (kind !== 'attention' && !keeper(kind, chat) && quiet(chat)) return;
       try {
         const next = pruned();
         // Built at most once per update, and only for an alert that goes out or is refreshed.

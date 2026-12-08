@@ -358,8 +358,8 @@ mark in the script and `BrandMark.svelte` together.
   row's other marks, such as the hourglass of a chat that waits, come before the count, so count and
   time stay together at the row's end. After the reply ends, a chat whose Monitor watches
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
-  a pulse running along it (`MonitorMark`), beside any unread dot, until they report their
-  outcome. A reply compacting its context adds `CompactingMark` to its row while the compaction
+  a pulse running along it (`MonitorMark`), until they report their outcome and its agent is done
+  with it; the unread dot comes after that, at once only for a reply that failed. A reply compacting its context adds `CompactingMark` to its row while the compaction
   runs: two chevrons pressing a line flat, in the accent. A message another chat sent that the
   chat's agent has not read yet (`chat_message`) waits in an accent `Mail` envelope after the
   row's title: a hairline wire led by a glowing point, one stroke with rounded corners, is drawn

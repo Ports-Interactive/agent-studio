@@ -9,6 +9,9 @@
 //! A parked CLI also begins turns by itself, for a Monitor's event or expiry or a background
 //! command's end, which no reply follows: the Monitors and background commands such a turn
 //! starts are listed from the CLI's own lines, under the last reply, until they end.
+//! A chat whose Monitor runs has not finished (requested 2026-12-08), so each list also says
+//! whether the chat is monitored: while a Monitor runs, and through the turns the CLI begins for
+//! what one reported, in which its agent often arms it again.
 use crate::pool::OutputObserver;
 use crate::protocol::activity::{status, ToolActivity, ToolDecoder};
 use crate::protocol::workflow::{Snapshot as Workflows, WorkflowDecoder};
@@ -23,6 +26,14 @@ use tauri::{Emitter, Manager};
 
 pub const EVENT: &str = "studio-background-work";
 const MAX_ELAPSED_MS: u64 = 31_536_000_000;
+/// How long the turn the CLI begins for a Monitor that ended, by itself or at its time limit, may
+/// take to start: Claude Code 2.1.339 took 6 to 83 ms (probed 2026-12-08).
+const REPORT_GRACE: Duration = Duration::from_secs(15);
+/// How long another turn may take to follow one, for a report that waited for its end.
+const NEXT_TURN_GRACE: Duration = Duration::from_secs(3);
+/// An app still here this long after it let go of every chat's CLI to end did not end: an update
+/// could not be installed, or something kept the computer on.
+const STAYED: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +51,9 @@ pub struct Run {
 pub struct Snapshot {
     pub conversation_id: String,
     pub runs: Vec<Run>,
+    /// Whether the chat goes on by itself once its reply ended: a Monitor runs, or the CLI is in a
+    /// turn it began for what one reported, or about to begin it.
+    pub monitored: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -130,9 +144,30 @@ impl Tracked {
     }
 }
 
+/// What the CLI does about what a Monitor reported while no reply follows.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Report {
+    #[default]
+    None,
+    /// A turn may begin for it until this wait, by its number, is over.
+    Expected(u64),
+    /// A turn the CLI began by itself runs.
+    Turn,
+}
+
 #[derive(Default)]
 struct State {
     tracked: Vec<Tracked>,
+    /// Whether the CLI is in a turn, a reply's or one of its own.
+    turn: bool,
+    report: Report,
+    /// The waits for a turn so far, which number them.
+    waits: u64,
+    /// A Monitor ended while a reply followed: the CLI begins a turn of its own right after that
+    /// reply when the report came too late for it.
+    report_left: bool,
+    /// The app let go of this process to end, while the chat was monitored (`leave`).
+    leaving: bool,
     /// CLI task identities and the tool call that launched each one.
     tasks: HashMap<String, String>,
     handed: Vec<Handed>,
@@ -149,6 +184,11 @@ struct State {
 }
 
 impl State {
+    fn monitored(&self) -> bool {
+        self.leaving
+            || self.report != Report::None
+            || self.tracked.iter().any(|t| t.tool.is_monitor())
+    }
     /// The calls of a turn no reply follows that may go on in the background: a Monitor, or a
     /// shell run in the background. Its task's start says whether it did.
     fn note_launches(&mut self, value: &Value) {
@@ -176,21 +216,28 @@ pub struct Watch {
     conversation: String,
     state: Mutex<State>,
     emit: Emit,
+    /// Itself, for the end of a wait (`expect_turn`).
+    me: Weak<Watch>,
 }
 
 impl Watch {
     pub fn new(conversation: &str, emit: Emit) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             conversation: conversation.into(),
             state: Mutex::new(State::default()),
             emit,
+            me: me.clone(),
         })
     }
-    fn list(&self, state: &State) -> Event {
-        Event::Snapshot(Snapshot {
+    fn listed(&self, state: &State) -> Snapshot {
+        Snapshot {
             conversation_id: self.conversation.clone(),
             runs: state.tracked.iter().map(Tracked::run).collect(),
-        })
+            monitored: state.monitored(),
+        }
+    }
+    fn list(&self, state: &State) -> Event {
+        Event::Snapshot(self.listed(state))
     }
     fn outcome(&self, tracked: Tracked, status: &str) -> Event {
         let elapsed = tracked.elapsed();
@@ -211,14 +258,61 @@ impl Watch {
     }
     pub fn snapshot(&self) -> Snapshot {
         match self.state.lock() {
-            Ok(state) => Snapshot {
-                conversation_id: self.conversation.clone(),
-                runs: state.tracked.iter().map(Tracked::run).collect(),
-            },
-            Err(_) => Snapshot {
-                conversation_id: self.conversation.clone(),
-                runs: vec![],
-            },
+            Ok(state) => self.listed(&state),
+            Err(_) => self.listed(&State::default()),
+        }
+    }
+    /// The CLI may begin a turn by itself within `wait`: the chat stays monitored until that turn
+    /// ended, or until the wait is over without one.
+    fn expect_turn(&self, state: &mut State, wait: Duration) {
+        state.waits += 1;
+        let number = state.waits;
+        state.report = Report::Expected(number);
+        let watch = self.me.clone();
+        // The CLI's lines are read, and its replies run, on the runtime; a test without one ends
+        // the wait itself.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Some(watch) = watch.upgrade() {
+                    watch.waited(number);
+                }
+            });
+        }
+    }
+    /// The wait of this number is over: no turn began in it unless another state took its place.
+    fn waited(&self, number: u64) {
+        let mut events = vec![];
+        if let Ok(mut state) = self.state.lock() {
+            if state.report == Report::Expected(number) {
+                state.report = Report::None;
+                if !state.monitored() {
+                    events.push(self.list(&state));
+                }
+            }
+        }
+        self.send(events);
+    }
+    /// A Monitor ended, which the CLI reports to its agent: in the turn under way, or in one it
+    /// begins at once.
+    fn monitor_ended(&self, state: &mut State) {
+        if state.following.is_some() {
+            state.report_left = true;
+        } else if state.report != Report::Turn {
+            self.expect_turn(state, REPORT_GRACE);
+        }
+    }
+    /// The start or the end of a turn. One no reply follows, begun while the chat is monitored,
+    /// keeps it so until the turn's end, whatever the turn does with its Monitors.
+    fn turn_line(&self, state: &mut State, value: &Value) {
+        state.turn = value["type"] != "result";
+        if state.following.is_some() || !state.monitored() {
+            return;
+        }
+        if state.turn {
+            state.report = Report::Turn;
+        } else if state.report != Report::None {
+            self.expect_turn(state, NEXT_TURN_GRACE);
         }
     }
     /// A running reply reported this call. Background launches are listed while they run;
@@ -234,7 +328,9 @@ impl Watch {
                     tracked.tool = tool.clone();
                 }
                 Some(index) => {
-                    state.tracked.remove(index);
+                    if state.tracked.remove(index).tool.is_monitor() {
+                        self.monitor_ended(&mut state);
+                    }
                     events.push(self.list(&state));
                 }
                 None if tool.background && tool.status == "running" => {
@@ -254,11 +350,19 @@ impl Watch {
     }
     /// A reply reads the process's output from now on: its decoder reports the calls it makes.
     pub fn follow(&self, run_id: &str) {
+        let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
+            let monitored = state.monitored();
             state.following = Some(run_id.into());
             state.launches.clear();
             state.ended.clear();
+            state.report = Report::None;
+            state.report_left = false;
+            if state.monitored() != monitored {
+                events.push(self.list(&state));
+            }
         }
+        self.send(events);
     }
     /// The reply ended. Later outcomes of the work it left running come from this watch, as
     /// does the outcome of work that ended after the last line the reply read, which no one
@@ -271,6 +375,7 @@ impl Watch {
             }
             state.last = Some(run_id.into());
             let ended = std::mem::take(&mut state.ended);
+            let monitored = state.monitored();
             let mut settled = false;
             let mut index = 0;
             while index < state.tracked.len() {
@@ -282,6 +387,7 @@ impl Watch {
                 match ended.get(&tracked.tool.id) {
                     Some(&outcome) => {
                         let tracked = state.tracked.remove(index);
+                        state.report_left |= tracked.tool.is_monitor();
                         events.push(self.outcome(tracked, outcome));
                         settled = true;
                     }
@@ -291,7 +397,17 @@ impl Watch {
                     }
                 }
             }
-            if settled {
+            // A report the reply did not take begins a turn within milliseconds of its result:
+            // before this, or any moment now.
+            let left = std::mem::take(&mut state.report_left);
+            if state.following.is_none() {
+                if state.turn && (left || state.monitored()) {
+                    state.report = Report::Turn;
+                } else if left {
+                    self.expect_turn(&mut state, NEXT_TURN_GRACE);
+                }
+            }
+            if settled || state.monitored() != monitored {
                 events.push(self.list(&state));
             }
         }
@@ -300,15 +416,16 @@ impl Watch {
     /// Each stdout line of the CLI, including while its process is parked between replies.
     pub fn observe(&self, line: &str) {
         let task = line.contains("\"task_") || line.contains("\"background_tasks_changed\"");
+        // The start or the end of a turn.
+        let turn = line.contains("\"init\"") || line.contains("\"result\"");
         // A Monitor, or a shell run in the background, that a turn no reply follows calls.
-        let launch = !task
-            && line.contains("\"tool_use\"")
+        let launch = line.contains("\"tool_use\"")
             && (line.contains("\"Monitor\"") || line.contains("\"run_in_background\""));
-        if !task && !launch {
+        if !task && !turn && !launch {
             return;
         }
         // A reply's decoder reads its own calls.
-        if launch && self.state.lock().map_or(true, |s| s.following.is_some()) {
+        if !task && !turn && self.state.lock().map_or(true, |s| s.following.is_some()) {
             return;
         }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -316,10 +433,13 @@ impl Watch {
         };
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
-            if launch {
-                state.note_launches(&value);
-            } else if value["type"] == "system" {
-                self.task_line(&mut state, &value, &mut events);
+            match (value["type"].as_str(), value["subtype"].as_str()) {
+                (Some("assistant"), _) if state.following.is_none() => state.note_launches(&value),
+                (Some("system"), Some("init")) | (Some("result"), _) => {
+                    self.turn_line(&mut state, &value)
+                }
+                (Some("system"), _) => self.task_line(&mut state, &value, &mut events),
+                _ => {}
             }
         }
         self.send(events);
@@ -346,6 +466,10 @@ impl Watch {
                 if state.tracked.iter().any(|t| t.tool.id == id) {
                     return;
                 }
+                // The turn that arms a Monitor goes on, whatever began it.
+                if monitor {
+                    state.report = Report::Turn;
+                }
                 let description = value["description"].as_str().or(description.as_deref());
                 state.tracked.push(Tracked {
                     run_id,
@@ -370,6 +494,9 @@ impl Watch {
                 match state.tracked.iter().position(|t| t.tool.id == id) {
                     Some(index) if state.tracked[index].detached => {
                         let tracked = state.tracked.remove(index);
+                        if tracked.tool.is_monitor() {
+                            self.monitor_ended(state);
+                        }
                         // No reply records a call of a turn the CLI began by itself.
                         if !tracked.unseen {
                             events.push(self.outcome(tracked, outcome));
@@ -415,6 +542,9 @@ impl Watch {
                     };
                     if state.tracked[index].detached {
                         let tracked = state.tracked.remove(index);
+                        if tracked.tool.is_monitor() {
+                            self.monitor_ended(state);
+                        }
                         if !tracked.unseen {
                             events.push(self.outcome(tracked, "unknown"));
                         }
@@ -430,13 +560,42 @@ impl Watch {
             _ => {}
         }
     }
+    /// The app lets go of every chat's CLI to end: it quits, restarts to update or turns the
+    /// computer off. That cuts short what this one's Monitors watch and finishes no chat, so the
+    /// chat stays monitored in all that is still told of it, or it would alert as the app leaves.
+    pub fn leave(self: &Arc<Self>) {
+        match self.state.lock() {
+            Ok(mut state) if state.monitored() => state.leaving = true,
+            _ => return,
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let watch = self.clone();
+            runtime.spawn(async move {
+                tokio::time::sleep(STAYED).await;
+                watch.stayed();
+            });
+        }
+    }
+    /// The app goes on after all, or the chat does in another process: what ended has ended.
+    fn stayed(&self) {
+        let mut events = vec![];
+        if let Ok(mut state) = self.state.lock() {
+            if std::mem::take(&mut state.leaving) && !state.monitored() {
+                events.push(self.list(&state));
+            }
+        }
+        self.send(events);
+    }
     /// The process tree was terminated, taking its background work with it. Calls of a
     /// running reply keep that reply's own stopped or unconfirmed outcome.
     pub fn ended(&self) {
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
             let tracked = std::mem::take(&mut state.tracked);
-            if !tracked.is_empty() {
+            // No turn begins any more for what a Monitor reported.
+            let report = std::mem::take(&mut state.report);
+            state.report_left = false;
+            if !tracked.is_empty() || report != Report::None {
                 for item in tracked.into_iter().filter(|t| t.detached && !t.unseen) {
                     events.push(self.outcome(item, "cancelled"));
                 }
@@ -547,9 +706,12 @@ pub struct Registry(Mutex<HashMap<String, Weak<Watch>>>);
 
 impl Registry {
     pub fn register(&self, watch: &Arc<Watch>) {
-        if let Ok(mut watches) = self.0.lock() {
+        let earlier = self.0.lock().ok().and_then(|mut watches| {
             watches.retain(|_, watch| watch.strong_count() > 0);
-            watches.insert(watch.conversation.clone(), Arc::downgrade(watch));
+            watches.insert(watch.conversation.clone(), Arc::downgrade(watch))
+        });
+        if let Some(earlier) = earlier.and_then(|watch| watch.upgrade()) {
+            earlier.stayed();
         }
     }
     pub fn snapshots(&self) -> Vec<Snapshot> {
@@ -560,7 +722,7 @@ impl Registry {
             .values()
             .filter_map(Weak::upgrade)
             .map(|watch| watch.snapshot())
-            .filter(|snapshot| !snapshot.runs.is_empty())
+            .filter(|snapshot| !snapshot.runs.is_empty() || snapshot.monitored)
             .collect()
     }
 }
@@ -898,8 +1060,10 @@ mod tests {
             runs(&ended[0]),
             [("claude:poll", "command", "Watch develop")]
         );
-        // A reply's own calls are its decoder's, which reports those it leaves running.
+        // A reply's own calls are its decoder's, which reports those it leaves running. The turn
+        // it finds under way keeps its chat monitored no longer.
         watch.follow("run-2");
+        assert_eq!(lists(taken(&events)), [(1, false)]);
         watch.observe(&line(
             json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"watch-3","name":"Monitor","input":{"description":"Own"}}]}}),
         ));
@@ -910,6 +1074,275 @@ mod tests {
         let stopped = taken(&events);
         assert_eq!(stopped.len(), 1);
         assert!(runs(&stopped[0]).is_empty());
+    }
+
+    fn init() -> String {
+        line(
+            json!({"type":"system","subtype":"init","session_id":"session","tools":["Bash","Monitor"]}),
+        )
+    }
+    /// A turn's last line, as Claude Code writes it: its type is not its first key.
+    fn result(origin: &str) -> String {
+        line(json!({"result":"Done.","subtype":"success","origin":{"kind":origin},"type":"result"}))
+    }
+    /// How many runs each list the watch sent holds, and whether it says its chat is monitored.
+    fn lists(events: Vec<Event>) -> Vec<(usize, bool)> {
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Snapshot(snapshot) => Some((snapshot.runs.len(), snapshot.monitored)),
+                _ => None,
+            })
+            .collect()
+    }
+    fn ended(task: &str, call: &str, status: &str) -> [String; 2] {
+        [
+            line(
+                json!({"type":"system","subtype":"task_notification","task_id":task,"tool_use_id":call,"status":status}),
+            ),
+            line(json!({"type":"system","subtype":"background_tasks_changed","tasks":[]})),
+        ]
+    }
+    /// A reply that left one Monitor running, and its process parked.
+    fn left_monitor(watch: &Watch) {
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        watch.observe(&init());
+        let monitor = launch(
+            &mut decoder,
+            "watch-1",
+            "Monitor",
+            json!({"description":"CI","command":"./ci.sh"}),
+            json!({"taskId":"b1","timeoutMs":1800000,"persistent":false}),
+        );
+        watch.observe(&started("b1", "watch-1", "CI"));
+        watch.tool("run-1", &monitor);
+        watch.observe(&result("human"));
+        watch.detach("run-1");
+    }
+    async fn pass(seconds: f64) {
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_stays_monitored_through_the_turns_its_monitors_begin() {
+        // Claude Code 2.1.339, probed 2026-12-08: a Monitor's event, its exit and its expiry each
+        // begin a turn of the CLI's own within a tenth of a second.
+        let (watch, events) = watch();
+        left_monitor(&watch);
+        assert_eq!(lists(taken(&events)), [(1, true)]);
+        // An event's turn, while it runs on.
+        watch.observe(&init());
+        pass(90.0).await;
+        watch.observe(&result("task-notification"));
+        pass(60.0).await;
+        assert!(taken(&events).is_empty());
+        assert!(watch.snapshot().monitored);
+        // It expires, and the turn the CLI begins for that arms it again.
+        for text in ended("b1", "watch-1", "stopped") {
+            watch.observe(&text);
+        }
+        assert_eq!(lists(taken(&events)), [(0, true)]);
+        pass(0.08).await;
+        watch.observe(&init());
+        // However long that turn takes.
+        pass(240.0).await;
+        watch.observe(&line(
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"watch-2","name":"Monitor","input":{"description":"CI","command":"./ci.sh"}}]}}),
+        ));
+        watch.observe(&started("b2", "watch-2", "CI"));
+        watch.observe(&result("task-notification"));
+        pass(60.0).await;
+        assert_eq!(lists(taken(&events)), [(1, true)]);
+        // That one exits by itself. Its report's turn is the last: none follows it.
+        for text in ended("b2", "watch-2", "completed") {
+            watch.observe(&text);
+        }
+        pass(0.01).await;
+        watch.observe(&init());
+        pass(45.0).await;
+        // A report that waited for a turn's end begins the next at once.
+        watch.observe(&result("task-notification"));
+        pass(0.01).await;
+        watch.observe(&init());
+        pass(45.0).await;
+        assert_eq!(lists(taken(&events)), [(0, true)]);
+        watch.observe(&result("task-notification"));
+        pass(2.9).await;
+        assert!(watch.snapshot().monitored && taken(&events).is_empty());
+        pass(0.2).await;
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+        assert!(!watch.snapshot().monitored);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_monitor_whose_end_begins_no_turn_keeps_its_chat_monitored_for_a_moment() {
+        let (watch, events) = watch();
+        let registry = Registry::default();
+        registry.register(&watch);
+        left_monitor(&watch);
+        for text in ended("b1", "watch-1", "stopped") {
+            watch.observe(&text);
+        }
+        taken(&events);
+        // A window that loads meanwhile hears of it, with nothing left to list.
+        let heard = registry.snapshots();
+        assert!(heard.len() == 1 && heard[0].runs.is_empty() && heard[0].monitored);
+        pass(14.9).await;
+        assert!(taken(&events).is_empty());
+        pass(0.2).await;
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+        assert!(registry.snapshots().is_empty());
+        // What only a turn about its end kept ends at once with the process.
+        let (released, events) = self::watch();
+        left_monitor(&released);
+        for text in ended("b1", "watch-1", "stopped") {
+            released.observe(&text);
+        }
+        released.observe(&init());
+        taken(&events);
+        released.ended();
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+        pass(60.0).await;
+        released.ended();
+        assert!(taken(&events).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_that_ends_finishes_no_chat_whose_monitor_runs() {
+        let (watch, events) = watch();
+        left_monitor(&watch);
+        taken(&events);
+        watch.leave();
+        assert!(taken(&events).is_empty());
+        // Its reply records that the Monitor was stopped, while the chat counts as monitored.
+        watch.ended();
+        let left = taken(&events);
+        assert_eq!(
+            outcome_of(&left[0]),
+            ("run-1", "claude:watch-1", "cancelled")
+        );
+        assert_eq!(lists(left), [(0, true)]);
+        // An app still here two minutes later did not end.
+        pass(119.0).await;
+        assert!(taken(&events).is_empty());
+        pass(1.1).await;
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+
+        // So did one whose chat goes on in another process.
+        let registry = Registry::default();
+        let (first, events) = self::watch();
+        registry.register(&first);
+        left_monitor(&first);
+        first.leave();
+        first.ended();
+        taken(&events);
+        let (second, _) = self::watch();
+        registry.register(&second);
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+        pass(130.0).await;
+        assert!(taken(&events).is_empty());
+
+        // A chat without one has nothing to keep.
+        let (idle, events) = self::watch();
+        idle.leave();
+        idle.ended();
+        pass(130.0).await;
+        assert!(taken(&events).is_empty() && !idle.snapshot().monitored);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_monitor_that_ends_during_a_reply_may_begin_a_turn_right_after_it() {
+        // Its report comes too late for the reply when the reply writes its last message: the
+        // CLI begins a turn 6 ms after the reply's result (probed 2026-12-08), which the reply
+        // leaves before the watch hears of its end, or just after.
+        for began_first in [true, false] {
+            let (watch, events) = watch();
+            let mut decoder = ToolDecoder::default();
+            watch.follow("run-1");
+            watch.observe(&init());
+            let monitor = launch(
+                &mut decoder,
+                "watch-1",
+                "Monitor",
+                json!({"description":"CI"}),
+                json!({"taskId":"b1"}),
+            );
+            watch.observe(&started("b1", "watch-1", "CI"));
+            watch.tool("run-1", &monitor);
+            let end = ended("b1", "watch-1", "completed");
+            watch.observe(&end[0]);
+            let told = decoder
+                .decode("claude", &serde_json::from_str(&end[0]).unwrap())
+                .remove(0);
+            watch.tool("run-1", &told);
+            watch.observe(&result("human"));
+            assert!(!watch.snapshot().monitored);
+            taken(&events);
+            if began_first {
+                watch.observe(&init());
+            }
+            watch.detach("run-1");
+            assert_eq!(lists(taken(&events)), [(0, true)]);
+            if !began_first {
+                pass(0.01).await;
+                watch.observe(&init());
+            }
+            pass(120.0).await;
+            assert!(taken(&events).is_empty());
+            watch.observe(&result("task-notification"));
+            pass(3.1).await;
+            assert_eq!(lists(taken(&events)), [(0, false)]);
+        }
+        // A reply that took the report is followed by none.
+        let (watch, events) = watch();
+        left_monitor(&watch);
+        watch.follow("run-2");
+        for text in ended("b1", "watch-1", "completed") {
+            watch.observe(&text);
+        }
+        watch.observe(&result("human"));
+        watch.detach("run-2");
+        taken(&events);
+        assert!(watch.snapshot().monitored);
+        pass(3.1).await;
+        assert_eq!(lists(taken(&events)), [(0, false)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_commands_and_their_turns_never_keep_a_chat_monitored() {
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        let server = launch(
+            &mut decoder,
+            "server",
+            "Bash",
+            json!({"description":"Serve","run_in_background":true}),
+            json!({"backgroundTaskId":"b1"}),
+        );
+        watch.observe(&started("b1", "server", "Serve"));
+        watch.tool("run-1", &server);
+        watch.detach("run-1");
+        for text in ended("b1", "server", "completed") {
+            watch.observe(&text);
+        }
+        watch.observe(&init());
+        assert_eq!(lists(taken(&events)), [(1, false), (0, false)]);
+        // Its turn arms a Monitor, which keeps the chat monitored from then on, and through that
+        // turn when the Monitor ends before it does.
+        watch.observe(&line(
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"watch-1","name":"Monitor","input":{"description":"CI"}}]}}),
+        ));
+        watch.observe(&started("b2", "watch-1", "CI"));
+        for text in ended("b2", "watch-1", "completed") {
+            watch.observe(&text);
+        }
+        pass(60.0).await;
+        assert_eq!(lists(taken(&events)), [(1, true), (0, true)]);
+        watch.observe(&result("task-notification"));
+        pass(3.1).await;
+        assert_eq!(lists(taken(&events)), [(0, false)]);
     }
 
     #[test]

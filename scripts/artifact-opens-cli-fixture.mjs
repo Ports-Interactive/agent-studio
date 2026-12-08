@@ -1,7 +1,9 @@
 // The Claude Code and the Codex of scripts/artifact-opens-native-smoke.mjs, which puts this module
 // on the app's PATH as both: no login, no network and no model. It answers what Agent Studio asks
 // of either CLI, and its reply to a message holding [steps:report] does what the check writes to
-// STUDIO_FIXTURE/report/1.json, 2.json and so on, until one of them ends it.
+// STUDIO_FIXTURE/report/1.json, 2.json and so on, until one of them ends it. One that ends it
+// `parked` leaves Claude Code going on by itself with the steps after it, as
+// scripts/monitored-chats-native-smoke.mjs needs.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,6 +60,7 @@ export async function claude() {
       ? [{ end: 'Artifacts in a worktree' }]
       : steps(input.message);
     for await (const step of work) {
+      for (const value of step.lines ?? []) line(value);
       if (step.say) says({ type: 'text', text: step.say });
       if (step.publish) {
         const id = `toolu_${randomUUID()}`;
@@ -69,7 +72,8 @@ export async function claude() {
       if (step.end) {
         says({ type: 'text', text: step.end });
         line({ type: 'result', subtype: 'success', num_turns: 1, result: step.end, usage });
-        break;
+        if (!step.parked) break;
+        running = false;
       }
     }
     running = false;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
-import { pendingChatCount } from './notifications.ts';
+import { failedLast, pendingChatCount } from './notifications.ts';
 
 /**
  * A comparison (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own with
@@ -203,20 +203,46 @@ export const comparisonRunning = <C extends Chat>(
   comparison.runs.some(
     (run) => chats.get(run.conversationId)?.messages.some((m) => m.status === 'running') ?? false,
   );
+const none: ReadonlySet<string> = new Set();
+/**
+ * The chats Monitors keep at work (src/lib/monitored-chats.ts) as the chat lists name them: a
+ * comparison by the chat it is listed by. One whose latest reply failed needs the reader whatever
+ * still runs, so it is not among them.
+ */
+export function monitoredRows<C extends Chat>(
+  chats: readonly C[],
+  list: readonly Comparison[] | undefined,
+  monitored: ReadonlySet<string>,
+  runStatuses?: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  if (!monitored.size) return none;
+  const index = comparisonIndex(list);
+  const rows = new Set<string>();
+  for (const chat of chats) {
+    if (!monitored.has(chat.id) || failedLast(chat.messages, runStatuses)) continue;
+    const comparison = index.get(chat.id);
+    rows.add(comparison ? leadChat(comparison) : chat.id);
+  }
+  return rows;
+}
 /**
  * The pending count (`pendingChatCount`) of the chats the chat lists show: each comparison once,
- * and none of `hidden`, the chats of workflows. The sidebar, the app's icon and phone pushes all
- * show it (requested 2026-12-01, after the icon also counted every chat a workflow had started).
+ * none of `hidden`, the chats of workflows, and none that Monitors keep at work (`monitored`). The
+ * sidebar, the app's icon and phone pushes all show it (requested 2026-12-01, after the icon also
+ * counted every chat a workflow had started).
  */
 export function listedPendingCount<C extends Chat & Pick<Conversation, 'archived' | 'messages'>>(
   chats: readonly C[],
   list: readonly Comparison[] | undefined,
   hidden: ReadonlySet<string>,
   runStatuses?: ReadonlyMap<string, string>,
+  monitored = none,
 ): number {
+  const rows = monitoredRows(chats, list, monitored, runStatuses);
   return pendingChatCount(
     listedChats(hidden.size ? chats.filter((c) => !hidden.has(c.id)) : chats, list),
     runStatuses,
+    (c) => rows.has(c.id),
   );
 }
 /**
@@ -239,13 +265,15 @@ export function listedChats<C extends Chat>(
     });
 }
 /**
- * Whether a run's end goes unannounced: another run of its comparison still runs or has not
- * started, and the last to end announces the comparison. Questions are announced as asked.
+ * Whether a run's end goes unannounced: another run of its comparison still runs, is kept at work
+ * by a Monitor (`monitored`) or has not started, and the last to end announces the comparison.
+ * Questions are announced as asked.
  */
 export function quietRun<C extends Chat>(
   id: string,
   chats: readonly C[],
   list: readonly Comparison[] = [],
+  monitored = none,
 ) {
   const comparison = comparisonIndex(list).get(id);
   if (!comparison) return false;
@@ -256,7 +284,8 @@ export function quietRun<C extends Chat>(
     return (
       !!chat &&
       (chat.messages.some((m) => m.status === 'running') ||
-        !chat.messages.some((m) => m.role === 'assistant'))
+        !chat.messages.some((m) => m.role === 'assistant') ||
+        (monitored.has(chat.id) && !failedLast(chat.messages)))
     );
   });
 }

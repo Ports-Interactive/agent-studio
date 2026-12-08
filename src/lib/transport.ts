@@ -456,7 +456,7 @@ function notifyDesktop(workspace: Pick<Workspace, 'conversations'>) {
   // No one sits at a server's screen; its replies reach phones through the relay instead.
   if (serverHost()) return;
   noticeWorkspace = workspace;
-  for (const notice of desktopNotices(workspace)) {
+  for (const notice of desktopNotices(workspace, monitored.keeps)) {
     // Consume all lifecycle events, including suppressed ones, so switching
     // chats later cannot replay an alert the reader already saw.
     const shown = foregroundConversation();
@@ -576,6 +576,34 @@ export async function recordWindowStall(stall: WindowStall): Promise<void> {
 export async function recordIpcFallback(fallback: IpcFallback): Promise<void> {
   if (desktop()) await invoke('record_ipc_fallback', { fallback });
 }
+// The chats Monitors keep at work, here and on other computers, which have not finished though
+// their replies ended (`MonitorWatch` in src/lib/monitor-watch.svelte.ts).
+let monitored: {
+  readonly chats: ReadonlySet<string>;
+  keeps: (id: string) => boolean | undefined;
+} = { chats: new Set(), keeps: () => false };
+export function setMonitoredChats(watch: typeof monitored) {
+  monitored = watch;
+}
+/**
+ * Those chats changed. One they no longer keep at work has finished, which its alert says now, and
+ * the relay hears at once which ones this computer's keep: before the reply that armed a Monitor
+ * ends, which would otherwise alert a phone.
+ */
+export function noteMonitoredChats() {
+  if (noticeWorkspace) notifyDesktop(noticeWorkspace);
+  tellMonitoring();
+}
+// This computer's, as its last heartbeat named them.
+let monitoringTold = '';
+const monitoringHere = () => (desktop() && runtime?.monitoring?.()) || [];
+function tellMonitoring() {
+  if (!desktop() || !relayConnected || !runtime) return;
+  if (monitoringHere().join() === monitoringTold) return;
+  // A heartbeat already under way may have read them before they changed.
+  if (heartbeating) void heartbeating.then(tellMonitoring);
+  else beat();
+}
 let badgeQueue = Promise.resolve();
 let lastBadgeCount: number | undefined;
 // The chats the chat lists leave out, a workflow's, which the app's icon leaves out of its count as
@@ -586,7 +614,13 @@ export function setUnlistedChats(chats: () => ReadonlySet<string>) {
 }
 /** The pending count the app's icon shows: the sidebar's (`listedPendingCount`). */
 const iconCount = (workspace: Pick<Workspace, 'conversations' | 'comparisons'>) =>
-  listedPendingCount(workspace.conversations, workspace.comparisons, unlistedChats());
+  listedPendingCount(
+    workspace.conversations,
+    workspace.comparisons,
+    unlistedChats(),
+    undefined,
+    monitored.chats,
+  );
 /** Shows the sidebar's pending count on the app's icon as it changes, as between saves. */
 export function showPendingCount(count: number) {
   updatePendingBadge(count);
@@ -727,6 +761,8 @@ type RuntimeContext = {
   revision?: () => number;
   statuses: () => Record<string, ProviderStatus>;
   localRuns: () => string[];
+  /** The chats this computer's Monitors keep at work, which its heartbeat names. */
+  monitoring?: () => string[];
   apply: (value: SharedWorkspace) => Promise<void>;
   /**
    * Replaces the Viewer's workspace. `unpublished` names what it changed and had not published,
@@ -2774,8 +2810,14 @@ async function sendCheckpoint(
 }
 // Settles when the poll under way ends, so a change that must go out at once can follow it.
 let pollDone: Promise<void> = Promise.resolve();
-// The heartbeat a poll sends while an earlier one still syncs, so a slow relay never piles them up.
+// The heartbeat sent beside the polls, one at a time, so a slow relay never piles them up: by a
+// poll while an earlier one still syncs, and when what it says of Monitors changed.
 let heartbeating: Promise<unknown> | undefined;
+function beat() {
+  heartbeating ??= relayTail(relayGeneration)
+    .catch(() => null)
+    .finally(() => (heartbeating = undefined));
+}
 /**
  * Polls once the poll under way, if any, has ended: that one may have read this device before
  * the change it is called for, such as the end of a reply.
@@ -2792,10 +2834,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
   // the VPS host read as offline while it saved a large workspace (requested 2026-10-11). A
   // browser takes no work, so it waits for its sync as before.
   if (relayBusy) {
-    if (desktop())
-      heartbeating ??= relayTail(relayGeneration)
-        .catch(() => null)
-        .finally(() => (heartbeating = undefined));
+    if (desktop()) beat();
     return null;
   }
   const generation = relayGeneration;
@@ -3042,6 +3081,13 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
     done();
   }
 }
+// This start of the app, which its heartbeats name.
+let appStart: Promise<string | undefined> | undefined;
+const thisStart = () =>
+  (appStart ??= appSession().then(
+    (session) => session?.id,
+    () => undefined,
+  ));
 /** Presence, live account readings from other computers, and any work this host must claim. */
 async function relayTail(generation: number): Promise<Presence[] | null> {
   if (!runtime) return null;
@@ -3053,6 +3099,9 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
       detail: s.detail,
       version: s.version,
     }));
+    const start = await thisStart();
+    const monitoring = monitoringHere();
+    monitoringTold = monitoring.join();
     const presence = await relayApi<Presence[]>('POST', 'v1/heartbeat', {
       environmentId: runtime.installation.id,
       ...(desktop()
@@ -3062,6 +3111,8 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
             queues: true,
             // It answers about its folders' git repositories.
             repositories: true,
+            ...(monitoring.length ? { monitoring } : {}),
+            ...(start ? { start } : {}),
           }
         : {}),
       connections,

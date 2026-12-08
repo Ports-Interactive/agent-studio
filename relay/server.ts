@@ -14,6 +14,7 @@ import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
+import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
 import { steeringInputSchema } from '../src/lib/steering.ts';
@@ -267,6 +268,10 @@ const presenceInput = z.object({
   queues: z.literal(true).optional(),
   // It answers other devices about its folders' git repositories (src/lib/chat-worktrees.ts).
   repositories: z.literal(true).optional(),
+  // The chats its Monitors keep at work (src/lib/monitored-chats.ts), and the start of its app,
+  // with which those of an earlier one ended.
+  monitoring: z.array(uuid).optional(),
+  start: uuid.optional(),
   environmentId: uuid,
   connections: z.array(
     z.object({
@@ -363,6 +368,8 @@ export function createRelay({
     const sessions = sessionStore(directory, token, now);
     // Definitions and runs of workflows, beside the workspace (docs/WORKFLOWS.md).
     const workflows = relayWorkflows(directory, now);
+    // The chats each computer's Monitors keep at work, which have not finished.
+    const monitors = new MonitorReports(now());
     const push = pushService({
       directory,
       token,
@@ -370,8 +377,8 @@ export function createRelay({
       active,
       sessionActive: (identity) => active() && sessions.active(identity),
       send: pushSender,
-      // A workflow's chats stay out of the count, as they stay out of the chat lists, and a
-      // comparison counts once.
+      // A workflow's chats stay out of the count, as they stay out of the chat lists, and so do
+      // the chats Monitors keep at work; a comparison counts once.
       pendingCount: () =>
         listedPendingCount(
           state.workspace.conversations,
@@ -382,14 +389,31 @@ export function createRelay({
               .filter((job) => job.method === 'run')
               .map((job) => [job.id, jobAwaitsAnswer(job) ? 'waiting' : job.status]),
           ),
+          monitors.chats(now()),
         ),
       conversationTitle: (id) => state.workspace.conversations.find((c) => c.id === id)?.title,
       conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),
       // The runs of a comparison end quietly but the last, which announces them all.
       quiet: (id) =>
         workflows.workflowChats().has(id) ||
-        quietRun(id, state.workspace.conversations, state.workspace.comparisons),
+        quietRun(
+          id,
+          state.workspace.conversations,
+          state.workspace.comparisons,
+          monitors.chats(now()),
+        ),
       isolated: (id) => workflows.runChats().has(id),
+      monitors,
+      passed: (id, runId) => {
+        const chat = state.workspace.conversations.find((c) => c.id === id);
+        if (!chat) return true;
+        // A run the chat does not hold yet ended before its computer's checkpoint arrived.
+        const reply = chat.messages.findLastIndex((m) => m.runId === runId);
+        return (
+          reply >= 0 &&
+          chat.messages.slice(reply + 1).some((m) => m.role === 'assistant' && !m.idleCompact)
+        );
+      },
     });
     const images = imageStore(directory, now);
     const saved = savedState(directory, now);
@@ -899,7 +923,8 @@ export function createRelay({
               value.accountUpdates?.length ||
               value.features?.length ||
               value.queues ||
-              value.repositories)
+              value.repositories ||
+              value.monitoring?.length)
           ) {
             send(403, { error: 'Browser devices cannot execute agent jobs.' });
             return;
@@ -927,6 +952,10 @@ export function createRelay({
             return;
           }
           peers.set(value.environmentId, { ...value, seenAt: now(), online: true });
+          if (bearer) {
+            monitors.hear(value.environmentId, value.monitoring, now(), value.start);
+            push.monitorsHeard(value.environmentId);
+          }
           for (const job of jobs.values())
             if (job.target === actor && job.status === 'running' && value.running.includes(job.id))
               job.updated = now();

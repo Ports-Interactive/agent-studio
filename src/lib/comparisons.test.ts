@@ -6,6 +6,7 @@ import {
   leadChat,
   listedChats,
   mergeComparisons,
+  monitoredRows,
   quietRun,
   sameComparisons,
   waitingRuns,
@@ -140,5 +141,22 @@ describe('comparisons', () => {
     expect(quietRun(id(13), ended, list)).toBe(false);
     // A chat outside comparisons is never quiet.
     expect(quietRun(id(99), ended, list)).toBe(false);
+    // A run that ended while its Monitor goes on is still at work, unless it failed.
+    expect(quietRun(id(13), ended, list, new Set([id(11)]))).toBe(true);
+    expect(quietRun(id(11), ended, list, new Set([id(11)]))).toBe(false);
+    const failed = [chat(11, 'error'), chat(12, 'complete'), chat(13, 'complete')];
+    expect(quietRun(id(13), failed, list, new Set([id(11)]))).toBe(false);
+  });
+
+  it('names the chats its Monitors keep at work as the lists do', () => {
+    const list = [comparison(1, [11, 12])];
+    const chats = [chat(11, 'complete'), chat(12, 'complete'), chat(98, 'error'), chat(99)];
+    const rows = (...monitored: number[]) => [
+      ...monitoredRows(chats, list, new Set(monitored.map(id))),
+    ];
+    expect(rows()).toEqual([]);
+    expect(rows(12, 99)).toEqual([id(11), id(99)]);
+    // A chat whose reply failed needs its reader whatever still runs.
+    expect(rows(98)).toEqual([]);
   });
 });

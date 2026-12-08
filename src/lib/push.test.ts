@@ -8,6 +8,7 @@ import { jobAwaitsAnswer, pushService, validPushEndpoint } from '../../relay/pus
 import { createRelay } from '../../relay/server';
 import { emptyShared, type RelayJob } from './sync';
 import type { Message } from './domain';
+import { MonitorReports, monitorSilence } from './monitored-chats';
 import { notificationConversation, requestsAttention } from './notifications';
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -40,6 +41,8 @@ function fixture() {
   const active = new Set(['session']);
   const titles = new Map<string, string>();
   const gone = new Set<string>();
+  const passed = new Set<string>();
+  const quiet = new Set<string>();
   const args = {
     directory,
     token: 'synthetic-notification-pairing-key',
@@ -49,8 +52,11 @@ function fixture() {
     pendingCount: () => pending,
     conversationTitle: (id: string) => titles.get(id),
     conversationExists: (id: string) => !gone.has(id),
+    passed: (id: string) => passed.has(id),
+    quiet: (id: string) => quiet.has(id),
   };
-  let service = pushService(args);
+  let monitors = new MonitorReports(time);
+  let service = pushService({ ...args, monitors });
   const device = subscription();
   service.subscribe('session', crypto.randomUUID(), device, 'https://studio.example.com');
   return {
@@ -61,10 +67,24 @@ function fixture() {
     active,
     titles,
     gone,
+    passed,
+    quiet,
     device,
     directory,
-    restart: (token = args.token) => (service = pushService({ ...args, token })),
+    restart: (token = args.token) => {
+      monitors = new MonitorReports(time);
+      return (service = pushService({ ...args, token, monitors }));
+    },
+    // A computer's heartbeat, which names the chats its Monitors keep at work, from the start of
+    // its app the test is in.
+    start: crypto.randomUUID() as string,
+    async heartbeat(computer: string, ...chats: string[]) {
+      monitors.hear(computer, chats, time, this.start);
+      service.monitorsHeard(computer);
+      await service.drain();
+    },
     advance: (ms: number) => (time += ms),
+    time: () => new Date(time).toISOString(),
     // The relay coming back for an alert once its hold for a computer has passed.
     settle: async () => {
       time += 20_001;
@@ -598,6 +618,310 @@ it('forgets alerts after a week, past 64 chats a device, and with a rotated key'
   expect(readFileSync(join(f.directory, 'web-push.json'), 'utf8')).not.toContain(
     kept.conversations[0].id,
   );
+});
+it('alerts for a chat its monitors keep at work once their computer says they no longer do', async () => {
+  // Requested 2026-12-08: "not consider a chat as finished while it has a monitor running".
+  const f = fixture();
+  const computer = crypto.randomUUID();
+  const done = workspace('complete');
+  const id = done.conversations[0].id;
+  await f.heartbeat(computer, id);
+  // Whoever reads the reply as it ends has not read the chat's end.
+  f.service.view('desktop', 1, id);
+  f.service.changed(emptyShared(), done);
+  f.service.view('desktop', 2, null);
+  for (let hour = 0; hour < 30; hour++) {
+    f.advance(3_600_000);
+    await f.heartbeat(computer, id);
+  }
+  f.service.view('desktop', 3, id);
+  f.service.view('desktop', 4, null);
+  expect(f.send).not.toHaveBeenCalled();
+  // The last Monitor's work is over: the alert waits for a computer from now, as any does.
+  f.advance(2_500);
+  await f.heartbeat(computer);
+  f.advance(19_000);
+  await f.service.drain();
+  expect(f.send).not.toHaveBeenCalled();
+  f.advance(1_001);
+  await f.service.drain();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(f.send.mock.calls[0][1])).toMatchObject({
+    kind: 'complete',
+    conversationId: id,
+    title: 'Release checklist',
+    body: 'Ready to ship today?',
+  });
+  f.service.changed(emptyShared(), done);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+it('holds an alert whose monitor it hears of after the reply ended, and other ends never', async () => {
+  const f = fixture();
+  const computer = crypto.randomUUID();
+  const done = workspace('complete');
+  const id = done.conversations[0].id;
+  f.service.changed(emptyShared(), done);
+  f.advance(2_500);
+  await f.heartbeat(computer, id);
+  f.advance(60_000);
+  await f.heartbeat(computer, id);
+  expect(f.send).not.toHaveBeenCalled();
+  // A reply that failed or was stopped needs its reader whatever goes on, and a question always.
+  for (const status of ['error', 'cancelled'] as const) {
+    const ended = workspace(status);
+    await f.heartbeat(computer, id, ended.conversations[0].id);
+    f.service.changed(emptyShared(), ended);
+  }
+  await f.settle();
+  expect(f.send.mock.calls.map((call) => JSON.parse(call[1]).kind)).toEqual([
+    'error',
+    'cancelled',
+  ]);
+  // A reply another device asked for, whose request ends before its chat's checkpoint arrives.
+  const remote = crypto.randomUUID();
+  await f.heartbeat(computer, id, remote);
+  f.service.jobUpdated(runJob(remote, 'complete', [{ kind: 'text', text: 'Watching the logs.' }]));
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(2);
+  await f.heartbeat(computer, id);
+  await f.settle();
+  expect(JSON.parse(f.send.mock.calls[2][1])).toMatchObject({
+    conversationId: remote,
+    body: 'Watching the logs.',
+  });
+});
+it('drops a held alert whose chat went on, is on screen or ends quietly when its monitors end', async () => {
+  const f = fixture();
+  const computer = crypto.randomUUID();
+  const chats = [1, 2, 3].map(() => workspace('complete'));
+  const [moved, shown, quiet] = chats.map((w) => w.conversations[0].id);
+  // One whose Monitor goes on is judged when it finishes, not while another run still works.
+  f.quiet.add(quiet);
+  await f.heartbeat(computer, moved, shown, quiet);
+  for (const done of chats) f.service.changed(emptyShared(), done);
+  f.passed.add(moved);
+  f.service.view('desktop', 1, shown);
+  await f.heartbeat(computer);
+  f.service.view('desktop', 2, null);
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  // The run of a comparison that finishes last announces it, also by its Monitor's end.
+  const last = workspace('complete');
+  const id = last.conversations[0].id;
+  f.quiet.add(id);
+  await f.heartbeat(computer, id);
+  f.service.changed(emptyShared(), last);
+  f.quiet.delete(id);
+  await f.heartbeat(computer);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+it('keeps a held alert through a restart until its computer speaks, or stays silent too long', async () => {
+  const f = fixture();
+  const [computer, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  const done = workspace('complete');
+  const id = done.conversations[0].id;
+  await f.heartbeat(computer, id);
+  f.service.changed(emptyShared(), done);
+  f.restart();
+  await f.settle();
+  // Another computer says nothing of this one's Monitors.
+  await f.heartbeat(other);
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  await f.heartbeat(computer, id);
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  // Turned off with its Monitor running, it leaves a reply nobody has read.
+  f.advance(monitorSilence - 20_001);
+  await f.service.drain();
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  // As when it never came back after the relay did.
+  const lost = workspace('complete');
+  lost.conversations[0].messages[0].createdAt = f.time();
+  await f.heartbeat(computer, lost.conversations[0].id);
+  f.service.changed(emptyShared(), lost);
+  f.restart();
+  f.advance(monitorSilence - 1);
+  await f.service.drain();
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(2);
+});
+it('alerts for no chat already read when its computer is turned off, only once that one is back', async () => {
+  const f = fixture();
+  const computer = crypto.randomUUID();
+  const chats = [1, 2].map(() => workspace('complete'));
+  const [back, gone] = chats.map((w) => w.conversations[0].id);
+  await f.heartbeat(computer, back, gone);
+  for (const [index, done] of chats.entries()) {
+    f.service.changed(emptyShared(), done);
+    f.advance(1_000);
+    f.service.view('desktop', 2 * index + 1, done.conversations[0].id);
+    f.service.view('desktop', 2 * index + 2, null);
+  }
+  f.advance(monitorSilence);
+  await f.service.drain();
+  await f.settle();
+  f.advance(3_600_000);
+  await f.service.drain();
+  expect(f.send).not.toHaveBeenCalled();
+  // It slept: one Monitor still runs, and the other one's work is over.
+  await f.heartbeat(computer, gone);
+  await f.settle();
+  expect(f.send.mock.calls.map((call) => JSON.parse(call[1]).conversationId)).toEqual([back]);
+  // Gone for good, it leaves nothing to wait for after a day.
+  f.advance(24 * 3_600_000);
+  await f.service.drain();
+  await f.heartbeat(computer);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+it('alerts for a chat its monitor kept at work when the app ended only if nobody read it', async () => {
+  // An app that starts again says that it has no Monitors, which ended with the one before it.
+  const f = fixture();
+  const computer = crypto.randomUUID();
+  const chats = [1, 2, 3].map(() => workspace('complete'));
+  const [read, unread, going] = chats.map((w) => w.conversations[0].id);
+  await f.heartbeat(computer, read, unread, going);
+  for (const done of chats) f.service.changed(emptyShared(), done);
+  f.advance(1_000);
+  f.service.view('desktop', 1, read);
+  f.service.view('desktop', 2, null);
+  // The relay restarts with the same release, and remembers who read what.
+  f.restart();
+  f.start = crypto.randomUUID();
+  f.advance(9_000);
+  // It started one of them again, in a reply of its own.
+  await f.heartbeat(computer, going);
+  await f.settle();
+  expect(f.send.mock.calls.map((call) => JSON.parse(call[1]).conversationId)).toEqual([unread]);
+  await f.heartbeat(computer);
+  await f.settle();
+  expect(f.send.mock.calls.map((call) => JSON.parse(call[1]).conversationId)).toEqual([
+    unread,
+    going,
+  ]);
+});
+it('counts and alerts over HTTP by what computers say of their monitors, never browsers', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'studio-push-monitors-'));
+  const token = 'synthetic-notification-pairing-key';
+  const send = vi.fn(async (_subscription: unknown, _payload: string) => {});
+  let time = Date.now();
+  const server = createRelay({ directory, token, pushSender: send, now: () => time });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanup.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const [actor, host] = [crypto.randomUUID(), crypto.randomUUID()];
+  const pair = await fetch(url + '/v1/browser-session', {
+    method: 'POST',
+    headers: { origin: url },
+    body: JSON.stringify({ token, environmentId: actor }),
+  });
+  const phone = {
+    cookie: pair.headers.get('set-cookie')!.split(';')[0],
+    origin: url,
+    'x-environment-id': actor,
+  };
+  const computer = { authorization: `Bearer ${token}`, 'x-environment-id': host };
+  const call = async (headers: Record<string, string>, method: string, path: string, body: unknown) =>
+    fetch(url + path, { method, headers, body: JSON.stringify(body) });
+  expect((await call(phone, 'PUT', '/v1/push', subscription())).status).toBe(200);
+  const beat = (headers: Record<string, string>, environmentId: string, monitoring?: string[]) =>
+    call(headers, 'POST', '/v1/heartbeat', {
+      environmentId,
+      connections: [],
+      running: [],
+      ...(monitoring ? { monitoring } : {}),
+    });
+  const write = async (change: (value: ReturnType<typeof workspace>) => void) => {
+    const state = await (await fetch(url + '/v1/state', { headers: computer })).json();
+    change(state.workspace);
+    const { revision } = state;
+    const sent = await call(computer, 'PUT', '/v1/state', { revision, workspace: state.workspace });
+    expect(sent.status).toBe(200);
+  };
+  const [watched, plain] = [workspace('complete'), workspace('complete')];
+  const [id, other] = [watched.conversations[0].id, plain.conversations[0].id];
+  expect((await beat(phone, actor, [id])).status).toBe(403);
+  expect((await beat(computer, host, ['not-a-chat'])).status).toBe(400);
+  // Every device reads them with the computers' presence.
+  expect(await (await beat(computer, host, [id])).json()).toEqual([
+    expect.objectContaining({ environmentId: host, monitoring: [id], online: true }),
+  ]);
+  const seen = await (await beat(phone, actor)).json();
+  expect(seen.find((p: { environmentId: string }) => p.environmentId === host).monitoring).toEqual([
+    id,
+  ]);
+  await write((value) =>
+    value.conversations.push(...watched.conversations, ...plain.conversations),
+  );
+  time += 20_001;
+  await beat(computer, host, [id]);
+  await write(() => {});
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  // The chat without a Monitor finished; the phone's icon counts it alone.
+  expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({
+    conversationId: other,
+    pendingCount: 1,
+  });
+  await beat(computer, host);
+  time += 20_001;
+  await write(() => {});
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(send.mock.calls[1][1])).toMatchObject({ conversationId: id, pendingCount: 2 });
+  // A chat its reader moved to History while its Monitor ran, which ends it, alerts nobody, also
+  // when the relay hears that the Monitor ended first.
+  const move = (id: string, byReader: boolean) =>
+    write((value) => {
+      const chat = value.conversations.find((c) => c.id === id)!;
+      chat.archived = true;
+      if (byReader) chat.updatedAt = new Date(time).toISOString();
+    });
+  for (const order of ['moved first', 'ended first']) {
+    const archived = workspace('complete');
+    const { id } = archived.conversations[0];
+    await beat(computer, host, [id]);
+    await write((value) => value.conversations.push(...archived.conversations));
+    if (order === 'moved first') await move(id, true);
+    await beat(computer, host);
+    if (order === 'ended first') await move(id, true);
+  }
+  // Nor does one that replied again since.
+  const again = workspace('complete');
+  await beat(computer, host, [again.conversations[0].id]);
+  await write((value) => value.conversations.push(...again.conversations));
+  await write((value) => {
+    const chat = value.conversations.find((c) => c.id === again.conversations[0].id)!;
+    chat.messages.push({
+      ...chat.messages[0],
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      status: 'running',
+    });
+  });
+  await beat(computer, host);
+  time += 20_001;
+  await write(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(send).toHaveBeenCalledTimes(2);
+  // A start of the desktop app moves there a chat whose Monitor goes on on the server, too.
+  const swept = workspace('complete');
+  await beat(computer, host, [swept.conversations[0].id]);
+  await write((value) => value.conversations.push(...swept.conversations));
+  await move(swept.conversations[0].id, false);
+  await beat(computer, host);
+  time += 20_001;
+  await write(() => {});
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  expect(JSON.parse(send.mock.calls[2][1]).conversationId).toBe(swept.conversations[0].id);
 });
 it('drops a saved alert it cannot read instead of refusing the whole file', async () => {
   const f = fixture();

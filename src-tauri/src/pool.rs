@@ -540,11 +540,15 @@ impl Pool {
             process.kill().await;
         }
     }
-    /// Ends every parked process at once, so quitting waits for the slowest rather than all.
+    /// Ends every parked process at once, so quitting waits for the slowest rather than all. The
+    /// app is ending, which finishes no chat whose Monitor still watches (`Watch::leave`).
     pub async fn shutdown(&self) {
         let mut ending = tokio::task::JoinSet::new();
         if let Ok(mut parked) = self.0.lock() {
             for (_, process) in parked.drain() {
+                if let Some(watch) = &process.background {
+                    watch.leave();
+                }
                 ending.spawn(process.finish());
             }
         }
@@ -743,6 +747,36 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), process.finish())
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_a_chat_ends_what_its_monitor_watches_and_ending_the_app_does_not() {
+        use crate::background_work::{Event, Watch};
+        use crate::protocol::activity::ToolActivity;
+        let pool = Pool::default();
+        let mut told = Vec::new();
+        for id in ["closed", "left"] {
+            let lists = Arc::new(Mutex::new(Vec::new()));
+            let sink = lists.clone();
+            let watch = Watch::new(
+                id,
+                Box::new(move |event| {
+                    if let Event::Snapshot(snapshot) = event {
+                        let mut lists = sink.lock().unwrap();
+                        lists.push((snapshot.runs.len(), snapshot.monitored));
+                    }
+                }),
+            );
+            watch.tool("run", &ToolActivity::background_launch("call", true, None));
+            let mut parked = process(id);
+            parked.background = Some(watch);
+            pool.park(id, parked).await;
+            told.push(lists);
+        }
+        pool.release("closed").await;
+        pool.shutdown().await;
+        let told: Vec<_> = told.iter().map(|t| t.lock().unwrap().clone()).collect();
+        assert_eq!(told, [[(1, true), (0, false)], [(1, true), (0, true)]]);
     }
 
     #[tokio::test]

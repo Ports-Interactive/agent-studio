@@ -618,11 +618,12 @@ async fn installed_claude_background_work_outlives_its_reply() {
 async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
     // A Monitor that expires while its chat is parked begins a turn of the CLI's own, whose agent
     // arms it again, as the Monitor's own result tells it to. Until 2026-12-08 nothing listed
-    // that Monitor, so its chat showed no monitor while one ran.
+    // that Monitor, so its chat showed no monitor while one ran. The chat is monitored all the
+    // while, and has finished once the turn about the last one's end is over.
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path().join("chat-runtime");
     std::fs::create_dir_all(&runtime).unwrap();
-    let text = "This is an Agent Studio integration test in a disposable folder. Call the Monitor tool once with command `sleep 300`, description `probe watch` and timeout_ms 15000, then end your turn at once by replying: armed. Later, when you get the notice that `probe watch` expired, call the Monitor tool once more with command `sleep 60`, description `probe watch again` and timeout_ms 600000, then reply: rearmed. Call no other tool.";
+    let text = "This is an Agent Studio integration test in a disposable folder. Call the Monitor tool once with command `sleep 300`, description `probe watch` and timeout_ms 15000, then end your turn at once by replying: armed. Later, when you get the notice that `probe watch` expired, call the Monitor tool once more with command `sleep 20`, description `probe watch again` and timeout_ms 600000, then reply: rearmed. When you get the notice that `probe watch again` ended, reply: done. Call no other tool.";
     let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
     request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
     request.native_session =
@@ -668,50 +669,63 @@ async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
     // As after a production reply: the watch takes over and the process waits, parked.
     watch.detach(&request.run_id);
     process.park();
-    let first = watch.snapshot().runs;
-    let mut outcomes = vec![];
-    let again = tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            match reported.recv().await {
-                Some(crate::background_work::Event::Tool(outcome)) => {
+    let first = watch.snapshot();
+    let parked = std::time::Instant::now();
+    while reported.try_recv().is_ok() {}
+    let (mut outcomes, mut lists) = (vec![], vec![]);
+    let finished = tokio::time::timeout(Duration::from_secs(150), async {
+        while let Some(event) = reported.recv().await {
+            match event {
+                crate::background_work::Event::Tool(outcome) => {
                     outcomes.push((outcome.tool.id.clone(), outcome.tool.status.clone()))
                 }
-                Some(crate::background_work::Event::Snapshot(snapshot))
-                    if snapshot
-                        .runs
-                        .iter()
-                        .any(|run| run.label == "probe watch again") =>
-                {
-                    break Some(snapshot.runs)
+                crate::background_work::Event::Snapshot(snapshot) => {
+                    let monitored = snapshot.monitored;
+                    lists.push((parked.elapsed().as_secs_f32(), snapshot));
+                    if !monitored {
+                        break;
+                    }
                 }
-                Some(_) => {}
-                None => break None,
+                _ => {}
             }
         }
     })
-    .await
-    .ok()
-    .flatten();
+    .await;
     // Release it before asserting. Without the job object a chat's CLI runs in, Windows can
-    // leave a Monitor's command running, so the second one ends by itself within a minute.
+    // leave a Monitor's command running, so the second one ends by itself.
     process.kill().await;
-    let mut stopped = vec![];
-    while let Ok(event) = reported.try_recv() {
-        if let crate::background_work::Event::Tool(outcome) = event {
-            stopped.push(outcome.tool.id.clone());
-        }
-    }
-    assert_eq!(first.len(), 1, "{first:?}");
-    assert_eq!(first[0].kind, "monitor");
-    assert_eq!(outcomes, [(first[0].id.clone(), "cancelled".to_string())]);
-    let again = again.expect("The Monitor armed again in a turn of the CLI's own was not listed");
-    assert_eq!(again.len(), 1, "{again:?}");
-    assert_eq!(again[0].kind, "monitor");
-    assert_eq!(again[0].run_id, request.run_id);
-    // No reply records its call, so its end only takes it off the list.
-    assert!(stopped.is_empty(), "{stopped:?}");
+    let late = reported.try_recv();
+    eprintln!("Listed {:?}, then {lists:#?}", first.runs);
+    assert!(finished.is_ok(), "The chat stayed monitored");
+    assert_eq!(first.runs.len(), 1, "{first:?}");
+    assert_eq!(first.runs[0].kind, "monitor");
+    assert!(first.monitored);
+    // No reply records the second one's call, so its end only takes it off the list.
+    let expired = (first.runs[0].id.clone(), "cancelled".to_string());
+    assert_eq!(outcomes, [expired]);
+    let shown: Vec<_> = lists
+        .iter()
+        .map(|(_, list)| {
+            let labels: Vec<_> = list.runs.iter().map(|run| run.label.as_str()).collect();
+            (labels, list.monitored)
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (vec![], true),
+            (vec!["probe watch again"], true),
+            (vec![], true),
+            (vec![], false)
+        ]
+    );
+    let again = &lists[1].1.runs[0];
+    assert_eq!(
+        (again.kind, again.run_id.as_str()),
+        ("monitor", &*request.run_id)
+    );
+    assert!(late.is_err(), "{late:?}");
     assert!(watch.snapshot().runs.is_empty());
-    eprintln!("Listed {first:?}, then {again:?} from the turn the CLI began by itself.");
 }
 
 #[tokio::test]

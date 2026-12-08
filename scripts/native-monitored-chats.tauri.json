@@ -1,0 +1,5 @@
+{
+  "productName": "Agent Studio Monitored Chats QA",
+  "identifier": "com.vinicius.agentstudio.monitored-chats-qa",
+  "build": { "beforeBuildCommand": "" }
+}

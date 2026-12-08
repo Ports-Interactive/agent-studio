@@ -61,6 +61,9 @@ export const backgroundWorkEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('snapshot'),
     conversationId: identity,
     runs: z.array(hostRunSchema),
+    // Whether the chat goes on by itself once its reply ended: a Monitor runs, or the CLI is in a
+    // turn it began for what one reported (src/lib/monitored-chats.ts).
+    monitored: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('tool'),
@@ -76,7 +79,20 @@ export const backgroundWorkEventSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type BackgroundWorkEvent = z.infer<typeof backgroundWorkEventSchema>;
-export type HostBackgroundWork = { runs: z.infer<typeof hostRunSchema>[]; at: number };
+export type HostBackgroundWork = {
+  runs: z.infer<typeof hostRunSchema>[];
+  at: number;
+  monitored?: boolean;
+};
+
+/** What the host's list says of a chat, or nothing once it runs nothing more for it. */
+export function heardBackgroundWork(
+  event: Extract<BackgroundWorkEvent, { kind: 'snapshot' }>,
+  at = Date.now(),
+): HostBackgroundWork | undefined {
+  const monitored = event.monitored || event.runs.some((run) => run.kind === 'monitor');
+  return event.runs.length || monitored ? { runs: event.runs, at, monitored } : undefined;
+}
 
 const none: BackgroundRun[] = [];
 

@@ -1496,12 +1496,13 @@ async function settledRelay(revisionEndpoint = true, lacking?: Set<string>) {
     { id: here, accountId: account, environmentId: installation.id, profile: 'existing' },
     { id: there, accountId: account, environmentId: peer, profile: 'existing' },
   );
-  const local = { changes: 0, reads: 0, runs: [] as string[] };
+  const local = { changes: 0, reads: 0, runs: [] as string[], monitoring: [] as string[] };
   const apply = vi.fn(async (value: SharedWorkspace) => {
     Object.assign(workspace, value);
   });
   transport.configureRuntime({
     installation,
+    monitoring: () => local.monitoring,
     workspace: () => {
       local.reads++;
       return workspace;
@@ -1610,6 +1611,51 @@ it('a poll whose sync fails still tells the relay this device is here', async ()
   expect(requests).toContain('POST v1/heartbeat');
   expect(requests).toContain('GET v1/jobs');
   await transport.disconnectRelay();
+});
+
+it('tells the relay at once which chats its monitors keep at work, and with every heartbeat', async () => {
+  const { transport, local, requests } = await settledRelay();
+  const said = () =>
+    native.invoke.mock.calls.flatMap(([command, args]) =>
+      command === 'relay_request' && args.path === 'v1/heartbeat' ? [args.body.monitoring] : [],
+    );
+  const beats = said().length;
+  expect(said().at(-1)).toBeUndefined();
+  requests.length = 0;
+  // Nothing changed, so nothing is sent for it.
+  transport.noteMonitoredChats();
+  await Promise.resolve();
+  expect(requests).toEqual([]);
+  const [ci, logs] = [crypto.randomUUID(), crypto.randomUUID()];
+  let release = () => {};
+  const answer = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    if (args?.path === 'v1/jobs') await new Promise<void>((resolve) => (release = resolve));
+    return answer(command, args);
+  });
+  local.monitoring = [ci];
+  transport.noteMonitoredChats();
+  await vi.waitFor(() => expect(said().slice(beats)).toEqual([[ci]]));
+  // It changes again while that heartbeat is under way, which read the first list.
+  local.monitoring = [ci, logs];
+  transport.noteMonitoredChats();
+  transport.noteMonitoredChats();
+  native.invoke.mockImplementation(answer);
+  release();
+  await vi.waitFor(() => expect(said().slice(beats)).toEqual([[ci], [ci, logs]]));
+  // A heartbeat alone: what it says never waits for a sync, nor makes one.
+  expect(requests.filter((r) => r.includes('state'))).toEqual([]);
+  await vi.waitFor(() => expect(requests.filter((r) => r === 'GET v1/jobs')).toHaveLength(2));
+  await transport.pollRelay();
+  expect(said().at(-1)).toEqual([ci, logs]);
+  local.monitoring = [];
+  transport.noteMonitoredChats();
+  await vi.waitFor(() => expect(said().at(-1)).toBeUndefined());
+  await transport.disconnectRelay();
+  const told = said().length;
+  local.monitoring = [ci];
+  transport.noteMonitoredChats();
+  expect(said()).toHaveLength(told);
 });
 
 it('a poll that finds the last one still syncing sends a heartbeat instead', async () => {

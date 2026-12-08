@@ -450,12 +450,13 @@ test('a chat whose reply ended stays marked in the sidebar while its monitors ru
   await expect(row.locator('.conversation-running')).toBeVisible();
   await expect(mark).toHaveCount(0);
 
-  // The reply ends while another chat is open: the dot marks it unread, the pulse active.
+  // The reply ends while another chat is open: the pulse marks the chat active, so no dot marks
+  // it finished yet (tests/monitored-chats.spec.ts).
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   await page.evaluate(() => (window as any).finishCapabilities('complete'));
   await expect(row.locator('.conversation-running')).toHaveCount(0);
-  await expect(row.locator('.conversation-finished')).toHaveCount(1);
   await expect(mark).toBeVisible();
+  await expect(row.locator('.conversation-finished')).toHaveCount(0);
   // A pulse runs along its trace: a window crossing it and the lit copy it shows, moved by their
   // transforms alone.
   expect(
@@ -469,12 +470,11 @@ test('a chat whose reply ended stays marked in the sidebar while its monitors ru
         ),
     ),
   ).toEqual([true, true]);
-  await expect(row).toHaveAttribute('title', `${title} · New reply · Monitor still running`);
-  await expect(row).toHaveAccessibleName(`${title}, new reply, monitor still running`);
+  await expect(row).toHaveAttribute('title', `${title} · Monitor still running`);
+  await expect(row).toHaveAccessibleName(`${title}, monitor still running`);
 
-  // Reading the chat clears the dot; the monitor keeps it marked, beside Move to history.
+  // The monitor keeps it marked while it is read, beside Move to history.
   await row.click();
-  await expect(row.locator('.conversation-finished')).toHaveCount(0);
   await expect(mark).toBeVisible();
   await expect(row).toHaveAccessibleName(`${title}, monitor still running`);
   await row.hover();

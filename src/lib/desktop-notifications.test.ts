@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createDesktopNotificationTracker, questionGrace } from './desktop-notifications';
 import { interruptedReplyError } from './domain';
 import type { Conversation, Message } from './domain';
@@ -200,4 +200,94 @@ it('keeps known long-running tasks eligible and only inspects the current reply'
     status: 'running',
   });
   expect(observe({ conversations: [c] })).toHaveLength(0);
+});
+
+describe('a chat its monitors keep at work', () => {
+  const started = () => {
+    const monitors = new Set<string>();
+    const c = chat();
+    c.title = 'Watch the release';
+    const observe = createDesktopNotificationTracker(() => time);
+    const look = () => observe({ conversations: [c] }, (id) => monitors.has(id));
+    look();
+    monitors.add(c.id);
+    return { monitors, c, look };
+  };
+
+  it('alerts once they no longer do, with the answer its reply ended with', () => {
+    const { monitors, c, look } = started();
+    c.messages[0].blocks.push({ type: 'markdown', text: 'The PR is up; I watch its **checks**.' });
+    c.messages[0].status = 'complete';
+    expect(look()).toEqual([]);
+    expect(look()).toEqual([]);
+    monitors.clear();
+    expect(look()).toEqual([
+      {
+        kind: 'complete',
+        conversationId: c.id,
+        tag: `${c.messages[0].runId}:terminal`,
+        title: 'Watch the release',
+        body: 'The PR is up; I watch its checks.',
+      },
+    ]);
+    // Told once, also when its agent arms another Monitor after that.
+    monitors.add(c.id);
+    expect(look()).toEqual([]);
+    monitors.clear();
+    expect(look()).toEqual([]);
+  });
+
+  it('alerts for the reply that came after, never for the one it replaced', () => {
+    const { monitors, c, look } = started();
+    c.messages[0].status = 'complete';
+    expect(look()).toEqual([]);
+    const next = { ...c.messages[0], id: crypto.randomUUID(), runId: crypto.randomUUID() };
+    c.messages.push({ ...next, status: 'running' });
+    monitors.clear();
+    expect(look()).toEqual([]);
+    c.messages[1].status = 'complete';
+    expect(look().map((n) => n.tag)).toEqual([`${next.runId}:terminal`]);
+  });
+
+  it('alerts at once when its reply asks, fails or was stopped', () => {
+    for (const status of ['cancelled', 'error'] as const) {
+      const { c, look } = started();
+      c.messages[0].status = status;
+      expect(look().map((n) => n.kind)).toEqual([status]);
+    }
+    const { c, look } = started();
+    c.messages[0].questions = [
+      { id: crypto.randomUUID(), revision: 1, status: 'pending', questions: [] },
+    ] as unknown as Message['questions'];
+    expect(look().map((n) => n.kind)).toEqual(['attention']);
+  });
+
+  it('waits for the word of another computer, and raises nothing for what ended before', () => {
+    const [before, during] = [chat('complete', time - 600_000), chat()];
+    const observe = createDesktopNotificationTracker(() => time);
+    const look = (said?: boolean) => observe({ conversations: [before, during] }, () => said);
+    observe({ conversations: [during] }, () => false);
+    during.messages[0].status = 'complete';
+    expect(look()).toEqual([]);
+    expect(look(false).map((n) => n.conversationId)).toEqual([during.id]);
+  });
+
+  it('stays quiet once its reader moved it to History, unlike a start of the app', () => {
+    const moved = started();
+    moved.c.messages[0].status = 'complete';
+    expect(moved.look()).toEqual([]);
+    moved.c.archived = true;
+    moved.c.updatedAt = new Date(time + 1000).toISOString();
+    moved.monitors.clear();
+    expect(moved.look()).toEqual([]);
+    moved.c.archived = false;
+    expect(moved.look()).toEqual([]);
+    const swept = started();
+    swept.c.messages[0].status = 'complete';
+    expect(swept.look()).toEqual([]);
+    swept.c.archived = true;
+    expect(swept.look()).toEqual([]);
+    swept.monitors.clear();
+    expect(swept.look().map((n) => n.kind)).toEqual(['complete']);
+  });
 });

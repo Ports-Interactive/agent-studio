@@ -275,6 +275,8 @@
     startWorkflowCommand,
     stopScreenJob,
     workflowCommandOutcome,
+    noteMonitoredChats,
+    setMonitoredChats,
     setQuietChats,
     setShownTogether,
     setUnlistedChats,
@@ -328,11 +330,13 @@
   import { awaitingAnswer } from '$lib/questions';
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
+    heardBackgroundWork,
     latestReply,
     messageBackgroundWork,
     type BackgroundWorkEvent,
     type HostBackgroundWork,
   } from '$lib/background-work';
+  import { MonitorWatch } from '$lib/monitor-watch.svelte';
   import WindowTitlebar from '$lib/components/WindowTitlebar.svelte';
   import BrowserStatus from '$lib/components/BrowserStatus.svelte';
   import WorkspaceLogin from '$lib/components/WorkspaceLogin.svelte';
@@ -397,6 +401,7 @@
     leadChat,
     listedChats,
     listedPendingCount,
+    monitoredRows,
     quietRun,
     waitingRuns,
     withComparison,
@@ -2759,10 +2764,44 @@
   const chatShown = (c: Conversation) =>
     view === 'chat' &&
     (activeId === c.id || (!!activeComparison && leadChat(activeComparison) === c.id));
-  // The app's icon counts the same (`setUnlistedChats`), also as the workflows that leave chats
-  // out load or change between saves.
+  // The chats Monitors keep at work, which have not finished though their replies completed
+  // (src/lib/monitored-chats.ts), and as their rows name them.
+  const monitored = new MonitorWatch(() => hostBackground);
+  const monitoredList = $derived(
+    monitoredRows(workspace.conversations, workspace.comparisons, monitored.chats),
+  );
+  // A chat they no longer keep at work finishes now, and one they begin to keep does not yet.
+  $effect(() => {
+    monitored.names;
+    if (loaded)
+      untrack(() => {
+        noteFinishedChats();
+        noteMonitoredChats();
+      });
+  });
+  /** Whether a sync brings a reply another computer completed, in a chat as this device holds it. */
+  function bringsCompletion(held: Conversation | undefined, incoming: Conversation) {
+    const before = held?.messages.at(-1),
+      after = incoming.messages.at(-1);
+    return (
+      after?.role === 'assistant' &&
+      after.status === 'complete' &&
+      (before?.id !== after.id || before.status !== after.status) &&
+      // A chat this device has not met finishes here only when it is recent.
+      (!!held || Date.now() - Date.parse(after.createdAt) < 86_400_000) &&
+      !runsHere(after.settings?.connectionId ?? incoming.settings.connectionId)
+    );
+  }
+  // The app's icon counts the same (`setUnlistedChats`, `setMonitoredChats`), also as the workflows
+  // that leave chats out load or change between saves, and as Monitors begin and end.
   const pendingChats = $derived(
-    listedPendingCount(workspace.conversations, workspace.comparisons, workflows.chats),
+    listedPendingCount(
+      workspace.conversations,
+      workspace.comparisons,
+      workflows.chats,
+      undefined,
+      monitored.chats,
+    ),
   );
   $effect(() => {
     if (loaded) showPendingCount(pendingChats);
@@ -2776,6 +2815,7 @@
       workspace.conversations,
       finishedChats,
       view === 'chat' ? (activeId ?? undefined) : undefined,
+      monitored.keeps,
     );
   }
   // The conversation on screen is read, including one whose reply ended while Connections,
@@ -2881,12 +2921,10 @@
   const backgroundReads = new Map<string, Promise<void>>();
   function applyBackgroundWork(event: BackgroundWorkEvent) {
     if (event.kind === 'snapshot') {
-      if (event.runs.length)
-        hostBackground[event.conversationId] = { runs: event.runs, at: Date.now() };
-      else {
-        delete hostBackground[event.conversationId];
-        settleWork();
-      }
+      const heard = heardBackgroundWork(event);
+      if (heard) hostBackground[event.conversationId] = heard;
+      else delete hostBackground[event.conversationId];
+      if (!event.runs.length) settleWork();
       return;
     }
     // An outcome belongs in the record of a reply that ended, which a chat held light left to
@@ -2933,21 +2971,34 @@
     }
   }
   // A chat whose reply ended stays active while its monitors run, until each reports its
-  // outcome or its process is released.
-  const runningMonitors = (conversationId: string) =>
-    hostBackground[conversationId]?.runs.filter((run) => run.kind === 'monitor').length ?? 0;
+  // outcome or its process is released, and while its agent acts on what one reported. A
+  // comparison's row tells of every run's. Another computer says only that some keep a chat going.
+  function rowMonitors(c: Conversation): { running: number; acting: boolean } {
+    const compared = comparisonsByChat.get(c.id);
+    let running = 0,
+      acting = false;
+    for (const id of compared ? compared.runs.map((run) => run.conversationId) : [c.id]) {
+      const work = hostBackground[id];
+      if (!work) running += Number(monitored.elsewhere.has(id));
+      else running += work.runs.filter((run) => run.kind === 'monitor').length;
+      acting ||= !!work?.monitored;
+    }
+    return { running, acting: acting && !running };
+  }
   // What a sidebar row adds to its chat's title, on hover and for assistive technology.
   function rowNotes(
     finished: boolean,
-    monitors: number,
+    monitors?: { running: number; acting: boolean },
     plan?: { count: number; complete: number; total: number },
     snoozed = false,
   ): string[] {
+    const running = monitors?.running ?? 0;
     return [
       ...(plan ? [planCountText(plan, 'plan step')] : []),
       ...(finished ? ['New reply'] : []),
-      ...(monitors === 1 ? ['Monitor still running'] : []),
-      ...(monitors > 1 ? [`${monitors} monitors still running`] : []),
+      ...(running === 1 ? ['Monitor still running'] : []),
+      ...(running > 1 ? [`${running} monitors still running`] : []),
+      ...(monitors?.acting ? ['Acting on its monitor'] : []),
       ...(snoozed ? ['Snoozed'] : []),
     ];
   }
@@ -4212,7 +4263,7 @@
         const quiet = new Set(workflows.chats);
         for (const comparison of list)
           for (const run of comparison.runs)
-            if (quietRun(run.conversationId, workspace.conversations, list))
+            if (quietRun(run.conversationId, workspace.conversations, list, monitored.chats))
               quiet.add(run.conversationId);
         return quiet;
       },
@@ -4220,6 +4271,8 @@
     );
     // The app's icon leaves a workflow's chats out of its count, as the chat lists do.
     setUnlistedChats(() => workflows.chats);
+    // A chat its monitors keep at work has not finished: no alert yet, and no place in that count.
+    setMonitoredChats(monitored);
     // A comparison on screen shows every run: none needs an alert of its own.
     setShownTogether((id) => {
       const comparison = comparisonsByChat.get(id);
@@ -4523,6 +4576,7 @@
             revision: () => localChanges,
             statuses: () => $state.snapshot(connectionStatuses),
             localRuns: () => Object.values(runs),
+            monitoring: monitored.here,
             replaceBrowserWorkspace: async (
               value,
               reason,
@@ -4542,6 +4596,7 @@
               workReading++;
               // Another workspace's replies are history here, not news.
               finishedChats = {};
+              monitored.forget();
               observeFinishedChats = createFinishedChatTracker();
               noteFinishedChats();
               connectionStatuses = {};
@@ -4733,6 +4788,7 @@
               const light: string[] = [];
               for (const incoming of upsert) {
                 const existing = workspace.conversations.find((c) => c.id === incoming.id);
+                if (bringsCompletion(existing, incoming)) monitored.completes(incoming.id);
                 const keeps =
                   !!shown &&
                   (shown.has(incoming.id) ||
@@ -4897,6 +4953,7 @@
         void showWork();
         presence = peers;
         presenceHeard = true;
+        monitored.hear(peers, installation?.id);
         // An account signed in on another computer reads connected once that computer says so.
         if (pendingSignIns.size) noteSignIn();
         syncError = '';
@@ -4915,6 +4972,7 @@
       if (version !== relaySelectionVersion) return;
       syncError = String(e);
       presence = presence.map((p) => ({ ...p, online: false }));
+      monitored.unheard();
     }
   }
   async function pair(url: string, key: string) {
@@ -4949,6 +5007,7 @@
     relayRestorePending = false;
     presence = [];
     presenceHeard = false;
+    monitored.forget();
     syncError = '';
     syncNotice = '';
     syncStatus = '';
@@ -8956,6 +9015,8 @@
           delete stopping[conversation.id];
         }
         saveSoon(conversation.id);
+        if (paired && !publishes && message().status === 'complete')
+          monitored.completes(conversation.id);
         noteFinishedChats();
         // Publish the end of the reply at once rather than on the next poll: a window
         // behind others or minimized has its timers throttled to about once a minute,
@@ -9539,9 +9600,8 @@
 <!-- A chat's row in the sidebar. A pinned chat's row, atop its tab, shows its folder's icon. -->
 {#snippet conversationRow(c: Conversation, pinned?: PinnedChat)}{@const runningReply =
     c.messages.find((m) => m.status === 'running')}{@const finished =
-    !runningReply && !!finishedChats[c.id]}{@const monitors = runningReply
-    ? 0
-    : runningMonitors(c.id)}{@const plan =
+    !runningReply && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const monitors =
+    runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
     snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const pc = pcChatState(
     pcNow,
@@ -9637,7 +9697,7 @@
           runningReply.createdAt,
         )}{#if Number.isFinite(started)}<span class="conversation-running" aria-hidden="true"
             >{toolElapsed(Math.max(0, clock.now - started))}</span
-          >{:else}<Spinner size={14} class="conversation-running" />{/if}{:else if monitors}<MonitorMark
+          >{:else}<Spinner size={14} class="conversation-running" />{/if}{:else if monitors?.running || monitors?.acting}<MonitorMark
           class="conversation-monitoring"
         />{:else if snoozed}<AlarmClock
           size={14}

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createFinishedChatTracker, type FinishedChats } from './finished-chats';
 import { interruptedReplyError, type Conversation, type Message } from './domain';
 
@@ -115,4 +115,110 @@ it('keeps marks bounded to the chats it is given', () => {
   const marks: FinishedChats = { [crypto.randomUUID()]: crypto.randomUUID() };
   expect(observe([], marks)).toEqual({});
   expect(marks).not.toEqual({});
+});
+
+describe('a chat its monitors keep at work', () => {
+  const monitors = new Set<string>();
+  const monitored = (id: string) => monitors.has(id);
+  const watched = () => {
+    const conversation = chat();
+    monitors.clear();
+    monitors.add(conversation.id);
+    const observe = createFinishedChatTracker(() => time);
+    observe([conversation], {}, undefined, monitored);
+    return {
+      conversation,
+      marks: (open?: string, marked: FinishedChats = {}) =>
+        observe([conversation], marked, open, monitored),
+    };
+  };
+
+  it('is marked once they no longer do, whether or not its reply was read meanwhile', () => {
+    const { conversation, marks } = watched();
+    reply(conversation).status = 'complete';
+    expect(marks()).toEqual({});
+    // Reading the reply is not reading the chat's end, which comes later.
+    expect(marks(conversation.id)).toEqual({});
+    expect(marks()).toEqual({});
+    monitors.clear();
+    const mark = { [conversation.id]: reply(conversation).runId };
+    expect(marks()).toEqual(mark);
+    // Once marked, a Monitor its agent arms later takes nothing back.
+    monitors.add(conversation.id);
+    expect(marks(undefined, mark as FinishedChats)).toEqual(mark);
+    expect(marks()).toEqual({});
+    monitors.clear();
+    expect(marks()).toEqual({});
+  });
+
+  it('is never marked on screen, or once its reader moved it to History, which ends them', () => {
+    const shown = watched();
+    reply(shown.conversation).status = 'complete';
+    shown.marks();
+    monitors.clear();
+    expect(shown.marks(shown.conversation.id)).toEqual({});
+    expect(shown.marks()).toEqual({});
+    // Both at once, or the move first.
+    for (const together of [true, false]) {
+      const { conversation, marks } = watched();
+      reply(conversation).status = 'complete';
+      marks();
+      conversation.archived = true;
+      conversation.updatedAt = new Date(time + 1000).toISOString();
+      if (!together) expect(marks()).toEqual({});
+      monitors.clear();
+      expect(marks()).toEqual({});
+      conversation.archived = false;
+      expect(marks()).toEqual({});
+    }
+  });
+
+  it('is marked though a start of the app moved it to History while another computer went on', () => {
+    const { conversation, marks } = watched();
+    reply(conversation).status = 'complete';
+    marks();
+    conversation.archived = true;
+    expect(marks()).toEqual({});
+    monitors.clear();
+    expect(marks()).toEqual({ [conversation.id]: reply(conversation).runId });
+  });
+
+  it('is marked at once when its reply was stopped or failed', () => {
+    for (const status of ['cancelled', 'error'] as const) {
+      const { conversation, marks } = watched();
+      reply(conversation).status = status;
+      expect(marks()).toEqual({ [conversation.id]: reply(conversation).runId });
+    }
+  });
+
+  it('is judged once another computer has said whether they do', () => {
+    // A sync brings a reply before the word of the computer that ran it.
+    const [before, during] = [chat('complete', time - 600_000), chat()];
+    const observe = createFinishedChatTracker(() => time);
+    const look = (said?: boolean) => observe([before, during], {}, undefined, () => said);
+    observe([during], {}, undefined, () => false);
+    reply(during).status = 'complete';
+    expect(look()).toEqual({});
+    expect(look(false)).toEqual({ [during.id]: reply(during).runId });
+    // A mark stays meanwhile.
+    const mark = { [during.id]: reply(during).runId! };
+    expect(observe([before, during], mark, undefined, () => undefined)).toBe(mark);
+  });
+
+  it('is marked by a window that started meanwhile, which may hear of them only later', () => {
+    for (const later of [false, true]) {
+      const conversation = chat('complete', time - 600_000);
+      monitors.clear();
+      if (!later) monitors.add(conversation.id);
+      const observe = createFinishedChatTracker(() => time);
+      const look = () => observe([conversation], {}, undefined, monitored);
+      expect(look()).toEqual({});
+      expect(look()).toEqual({});
+      monitors.add(conversation.id);
+      expect(look()).toEqual({});
+      monitors.clear();
+      expect(look()).toEqual({ [conversation.id]: reply(conversation).runId });
+      expect(look()).toEqual({});
+    }
+  });
 });

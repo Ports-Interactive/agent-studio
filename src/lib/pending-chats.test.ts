@@ -48,6 +48,50 @@ it('counts a running reply that waits for an answer to a question or an MCP form
   asking.messages[0].questions = [question];
   expect(pendingChatCount([asking], new Map([['run', 'running']]))).toBe(0);
 });
+it('leaves out an idle chat its monitors keep at work, but never one that failed or asks', () => {
+  // Requested 2026-12-08: "not consider a chat as finished while it has a monitor running".
+  const listed = (id: string, status?: Message['status']) => ({ id, ...chat(status) });
+  const chats = [
+    listed('watching', 'complete'),
+    listed('stopped', 'cancelled'),
+    listed('failed', 'error'),
+    listed('idle', 'complete'),
+    listed('asking', 'running'),
+  ];
+  chats[4].messages[0].questions = [
+    { status: 'pending' } as NonNullable<Message['questions']>[number],
+  ];
+  const count = (monitored: string[], runs?: Map<string, string>) =>
+    listedPendingCount(chats, [], new Set(), runs, new Set(monitored));
+  expect(count([])).toBe(5);
+  expect(count(['watching'])).toBe(4);
+  expect(count(['watching', 'stopped', 'failed', 'asking', 'gone'])).toBe(3);
+  // A compaction run while the chat is idle changes nothing.
+  chats[0].messages.push({ role: 'assistant', status: 'running', idleCompact: true } as Message);
+  expect(count(['watching'])).toBe(4);
+  // A relay job can be newer than the checkpoint: completed, failed, or waiting for an answer.
+  const remote = [listed('remote', 'running')];
+  const relay = (status: string) =>
+    listedPendingCount(remote, [], new Set(), new Map([['run', status]]), new Set(['remote']));
+  expect(['complete', 'running', 'error', 'waiting'].map(relay)).toEqual([0, 0, 1, 1]);
+});
+it('counts a comparison once none of its runs is kept at work by a monitor', () => {
+  const listed = (id: string, status?: Message['status']) => ({ id, ...chat(status) });
+  const comparison = {
+    id: '66666666-6666-4666-8666-666666666666',
+    createdAt: '2026-12-08T12:00:00.000Z',
+    isolation: 'standalone' as const,
+    runs: [{ conversationId: 'first' }, { conversationId: 'second' }],
+    at: '2026-12-08T12:00:00.000Z',
+  };
+  const chats = [listed('first', 'error'), listed('second', 'complete')];
+  const count = (...monitored: string[]) =>
+    listedPendingCount(chats, [comparison], new Set(), undefined, new Set(monitored));
+  expect(count()).toBe(1);
+  // The second run goes on, whichever run its row stands for; the first failed, which ends it.
+  expect(count('second')).toBe(0);
+  expect(count('first')).toBe(1);
+});
 it('uses a matching relay run result before its final checkpoint, never an unrelated job', () => {
   const chats = [chat('running'), chat('complete', true)];
   expect(pendingChatCount(chats, new Map([['other-run', 'complete']]))).toBe(0);

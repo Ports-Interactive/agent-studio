@@ -824,6 +824,13 @@ export type Presence = {
    * (src/lib/chat-worktrees.ts). Older apps and relays leave it out.
    */
   repositories?: true;
+  /**
+   * The chats this computer's Monitors keep at work, which have not finished though their replies
+   * ended (src/lib/monitored-chats.ts). Left out when there are none, and by older apps and relays.
+   */
+  monitoring?: string[];
+  /** The start of the app that speaks for this computer, which a window reload keeps. */
+  start?: string;
   environmentId: string;
   seenAt: number;
   online: boolean;

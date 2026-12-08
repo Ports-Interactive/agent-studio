@@ -1,13 +1,10 @@
-import { endedWithoutRun, interruptedReplyError, type Conversation, type Message } from './domain';
+import { followReply, startedSince, type ReplyStanding } from './chat-finishes';
+import type { Conversation, Message } from './domain';
 
 type Reply = Pick<Message, 'role' | 'status' | 'runId' | 'createdAt' | 'error' | 'idleCompact'>;
-type Chat = Pick<Conversation, 'id'> & { messages: readonly Reply[] };
+type Chat = Pick<Conversation, 'id' | 'archived' | 'updatedAt'> & { messages: readonly Reply[] };
 /** The finished run each chat has not been read since, by conversation. */
 export type FinishedChats = Record<string, string>;
-
-// A reply this window first meets finished is news when it started during this session,
-// however long it ran; the allowance covers a clock behind the other computer's.
-const skew = 60_000;
 
 /**
  * Sidebar marks for chats whose reply finished while the reader was looking elsewhere.
@@ -16,39 +13,43 @@ const skew = 60_000;
  * ended before this session are never marked, and each mark names the run that finished, so
  * another reply, a rewritten history or a deleted chat drops it. The marks given are left
  * untouched, and returned unchanged when nothing moved.
+ * A completed reply whose chat Monitors keep at work (`monitored`, src/lib/monitored-chats.ts) has
+ * not finished it yet: it counts as finished once they no longer do, whether or not it was read
+ * meanwhile, unless the user moved the chat to History, which ends its Monitors. While that is not
+ * known yet, the chat waits for the next look.
  */
 export function createFinishedChatTracker(now = Date.now) {
   let ready = false;
   const started = now();
-  // Whether each run was already seen finished. Bounded like lifecycle alerts.
-  const runs = new Map<string, boolean>();
-  return (chats: readonly Chat[], marked: FinishedChats, open?: string): FinishedChats => {
+  // Where each run stood at the last look. Bounded like lifecycle alerts.
+  const runs = new Map<string, ReplyStanding>();
+  return (
+    chats: readonly Chat[],
+    marked: FinishedChats,
+    open?: string,
+    monitored: (chatId: string) => boolean | undefined = () => false,
+  ): FinishedChats => {
     let next = marked;
     const change = () => (next === marked ? (next = { ...marked }) : next);
     const present = new Set<string>();
     for (const chat of chats) {
       present.add(chat.id);
+      const held = monitored(chat.id);
+      if (held === undefined) continue;
       // A compaction Agent Studio ran while the chat was idle leaves the mark of the reply before.
       const reply = chat.messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
       const runId = reply?.runId;
       // Only a mark for the reply a reader would meet now survives.
       let unread = runId && marked[chat.id] === runId ? runId : undefined;
       if (reply && runId) {
-        // A reply restored as interrupted may still be running on another computer, whose
-        // copy replaces it on the next sync, so it has not finished until a reply says so. One
-        // that ended without its run, in a conflict copy or found abandoned, is no news either.
-        const finished =
-          reply.status !== 'running' &&
-          reply.error !== interruptedReplyError &&
-          !endedWithoutRun(reply);
-        const seen = runs.get(runId);
-        const created = Date.parse(reply.createdAt);
-        const fresh = created >= started - skew && created <= now();
-        if (finished && ready && !seen && (seen !== undefined || fresh) && chat.id !== open)
-          unread = runId;
+        const { standing, finishes } = followReply(runs.get(runId), chat, reply, {
+          monitored: held,
+          fresh: ready && startedSince(reply, started, now()),
+        });
+        if (finishes && chat.id !== open) unread = runId;
         // Most recently seen last, so the runs of chats still present are the last to go.
         runs.delete(runId);
-        runs.set(runId, finished || !!seen);
+        runs.set(runId, standing);
       }
       if (unread === marked[chat.id]) continue;
       if (unread) change()[chat.id] = unread;

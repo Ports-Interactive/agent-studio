@@ -6,13 +6,16 @@
 //! A reply that hands its process to the conversation's next reply while its sub-agents or
 //! native workflows still run leaves their records here: the replies after it route the lines
 //! about that work here, and its saved reply receives their calls, messages and outcomes.
+//! A parked CLI also begins turns by itself, for a Monitor's event or expiry or a background
+//! command's end, which no reply follows: the Monitors and background commands such a turn
+//! starts are listed from the CLI's own lines, under the last reply, until they end.
 use crate::pool::OutputObserver;
 use crate::protocol::activity::{status, ToolActivity, ToolDecoder};
 use crate::protocol::workflow::{Snapshot as Workflows, WorkflowDecoder};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
@@ -92,6 +95,9 @@ struct Tracked {
     started: Instant,
     /// The reply ended, so this watch reports the outcome instead of its decoder.
     detached: bool,
+    /// A turn the CLI began by itself started it, which no reply records: its end only takes
+    /// it off the list.
+    unseen: bool,
 }
 
 impl Tracked {
@@ -130,6 +136,38 @@ struct State {
     /// CLI task identities and the tool call that launched each one.
     tasks: HashMap<String, String>,
     handed: Vec<Handed>,
+    /// The reply that reads the process's output now, if one does.
+    following: Option<String>,
+    /// The last reply that read it, under which a turn the CLI began by itself lists its work.
+    last: Option<String>,
+    /// The calls of such a turn that may go on in the background, by call: whether each is a
+    /// Monitor, and its description.
+    launches: HashMap<String, (bool, Option<String>)>,
+    /// Outcomes the CLI reported for calls of the reply that follows, by record: one that
+    /// ended after the last line its reply read is settled when the reply ends.
+    ended: HashMap<String, &'static str>,
+}
+
+impl State {
+    /// The calls of a turn no reply follows that may go on in the background: a Monitor, or a
+    /// shell run in the background. Its task's start says whether it did.
+    fn note_launches(&mut self, value: &Value) {
+        if value["type"] != "assistant" || !value["parent_tool_use_id"].is_null() {
+            return;
+        }
+        for block in value["message"]["content"].as_array().into_iter().flatten() {
+            let (Some(call), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
+                continue;
+            };
+            let monitor = name == "Monitor";
+            let shell = matches!(name, "Bash" | "PowerShell")
+                && block["input"]["run_in_background"] == true;
+            if block["type"] == "tool_use" && (monitor || shell) {
+                let description = block["input"]["description"].as_str().map(str::to_owned);
+                self.launches.insert(call.into(), (monitor, description));
+            }
+        }
+    }
 }
 
 pub type Emit = Box<dyn Fn(Event) + Send + Sync>;
@@ -205,6 +243,7 @@ impl Watch {
                         tool: tool.clone(),
                         started: Tracked::start(tool),
                         detached: false,
+                        unseen: false,
                     });
                     events.push(self.list(&state));
                 }
@@ -213,56 +252,183 @@ impl Watch {
         }
         self.send(events);
     }
-    /// The reply ended. Later outcomes of the work it left running come from this watch.
-    pub fn detach(&self, run_id: &str) {
+    /// A reply reads the process's output from now on: its decoder reports the calls it makes.
+    pub fn follow(&self, run_id: &str) {
         if let Ok(mut state) = self.state.lock() {
-            for tracked in state.tracked.iter_mut().filter(|t| t.run_id == run_id) {
-                tracked.detached = true;
+            state.following = Some(run_id.into());
+            state.launches.clear();
+            state.ended.clear();
+        }
+    }
+    /// The reply ended. Later outcomes of the work it left running come from this watch, as
+    /// does the outcome of work that ended after the last line the reply read, which no one
+    /// reported: its notice is read as the CLI writes it, while the reply reads its lines in turn.
+    pub fn detach(&self, run_id: &str) {
+        let mut events = vec![];
+        if let Ok(mut state) = self.state.lock() {
+            if state.following.as_deref() == Some(run_id) {
+                state.following = None;
+            }
+            state.last = Some(run_id.into());
+            let ended = std::mem::take(&mut state.ended);
+            let mut settled = false;
+            let mut index = 0;
+            while index < state.tracked.len() {
+                let tracked = &mut state.tracked[index];
+                if tracked.run_id != run_id || tracked.detached {
+                    index += 1;
+                    continue;
+                }
+                match ended.get(&tracked.tool.id) {
+                    Some(&outcome) => {
+                        let tracked = state.tracked.remove(index);
+                        events.push(self.outcome(tracked, outcome));
+                        settled = true;
+                    }
+                    None => {
+                        tracked.detached = true;
+                        index += 1;
+                    }
+                }
+            }
+            if settled {
+                events.push(self.list(&state));
             }
         }
+        self.send(events);
     }
     /// Each stdout line of the CLI, including while its process is parked between replies.
     pub fn observe(&self, line: &str) {
-        if !line.contains("\"task_") {
+        let task = line.contains("\"task_") || line.contains("\"background_tasks_changed\"");
+        // A Monitor, or a shell run in the background, that a turn no reply follows calls.
+        let launch = !task
+            && line.contains("\"tool_use\"")
+            && (line.contains("\"Monitor\"") || line.contains("\"run_in_background\""));
+        if !task && !launch {
+            return;
+        }
+        // A reply's decoder reads its own calls.
+        if launch && self.state.lock().map_or(true, |s| s.following.is_some()) {
             return;
         }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return;
         };
-        if value["type"] != "system" {
-            return;
-        }
-        let task = value["task_id"].as_str().filter(|id| !id.is_empty());
-        let call = value["tool_use_id"].as_str().filter(|id| !id.is_empty());
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
-            match value["subtype"].as_str() {
-                Some("task_started") => {
-                    if let (Some(task), Some(call)) = (task, call) {
-                        state.tasks.insert(task.into(), call.into());
-                    }
-                }
-                Some("task_notification") => {
-                    let call = call
-                        .map(str::to_owned)
-                        .or_else(|| task.and_then(|task| state.tasks.get(task).cloned()));
-                    let outcome = status(value["status"].as_str().unwrap_or_default());
-                    let id = call.map(|call| format!("claude:{call}"));
-                    // A running reply's decoder reports the outcome of its own calls.
-                    let index = state
-                        .tracked
-                        .iter()
-                        .position(|t| t.detached && Some(&t.tool.id) == id.as_ref());
-                    if let Some(index) = index.filter(|_| outcome != "running") {
-                        let tracked = state.tracked.remove(index);
-                        events.push(self.outcome(tracked, outcome));
-                        events.push(self.list(&state));
-                    }
-                }
-                _ => {}
+            if launch {
+                state.note_launches(&value);
+            } else if value["type"] == "system" {
+                self.task_line(&mut state, &value, &mut events);
             }
         }
         self.send(events);
+    }
+    fn task_line(&self, state: &mut State, value: &Value, events: &mut Vec<Event>) {
+        let task = value["task_id"].as_str().filter(|id| !id.is_empty());
+        let call = value["tool_use_id"].as_str().filter(|id| !id.is_empty());
+        match value["subtype"].as_str() {
+            Some("task_started") => {
+                let (Some(task), Some(call)) = (task, call) else {
+                    return;
+                };
+                state.tasks.insert(task.into(), call.into());
+                // A Monitor or background command a turn no reply follows started.
+                if state.following.is_some() || value["is_backgrounded"] != true {
+                    return;
+                }
+                let (Some((monitor, description)), Some(run_id)) =
+                    (state.launches.remove(call), state.last.clone())
+                else {
+                    return;
+                };
+                let id = format!("claude:{call}");
+                if state.tracked.iter().any(|t| t.tool.id == id) {
+                    return;
+                }
+                let description = value["description"].as_str().or(description.as_deref());
+                state.tracked.push(Tracked {
+                    run_id,
+                    tool: ToolActivity::background_launch(call, monitor, description),
+                    started: Instant::now(),
+                    detached: true,
+                    unseen: true,
+                });
+                events.push(self.list(state));
+            }
+            Some("task_notification") => {
+                let call = call
+                    .map(str::to_owned)
+                    .or_else(|| task.and_then(|task| state.tasks.get(task).cloned()));
+                let outcome = status(value["status"].as_str().unwrap_or_default());
+                let Some(id) = call
+                    .map(|call| format!("claude:{call}"))
+                    .filter(|_| outcome != "running")
+                else {
+                    return;
+                };
+                match state.tracked.iter().position(|t| t.tool.id == id) {
+                    Some(index) if state.tracked[index].detached => {
+                        let tracked = state.tracked.remove(index);
+                        // No reply records a call of a turn the CLI began by itself.
+                        if !tracked.unseen {
+                            events.push(self.outcome(tracked, outcome));
+                        }
+                        events.push(self.list(state));
+                    }
+                    // A running reply's decoder reports the outcome of its own calls, unless
+                    // it ends after the last line the reply reads (`detach`).
+                    _ if state.following.is_some() => {
+                        state.ended.insert(id, outcome);
+                    }
+                    _ => {}
+                }
+            }
+            // Every live background task, as the CLI keeps them (it replaces the previous list):
+            // work it no longer lists ended, even if no notice said how.
+            Some("background_tasks_changed") => {
+                let Some(live) = value["tasks"].as_array() else {
+                    return;
+                };
+                let live: HashSet<&str> =
+                    live.iter().filter_map(|t| t["task_id"].as_str()).collect();
+                let calls = |alive: bool| -> HashSet<String> {
+                    state
+                        .tasks
+                        .iter()
+                        .filter(|(task, _)| !alive || live.contains(task.as_str()))
+                        .map(|(_, call)| format!("claude:{call}"))
+                        .collect()
+                };
+                let (known, alive) = (calls(false), calls(true));
+                let gone: Vec<String> = state
+                    .tracked
+                    .iter()
+                    .map(|t| &t.tool.id)
+                    .filter(|id| known.contains(*id) && !alive.contains(*id))
+                    .cloned()
+                    .collect();
+                let mut changed = false;
+                for id in gone {
+                    let Some(index) = state.tracked.iter().position(|t| t.tool.id == id) else {
+                        continue;
+                    };
+                    if state.tracked[index].detached {
+                        let tracked = state.tracked.remove(index);
+                        if !tracked.unseen {
+                            events.push(self.outcome(tracked, "unknown"));
+                        }
+                        changed = true;
+                    } else {
+                        state.ended.entry(id).or_insert("unknown");
+                    }
+                }
+                if changed {
+                    events.push(self.list(state));
+                }
+            }
+            _ => {}
+        }
     }
     /// The process tree was terminated, taking its background work with it. Calls of a
     /// running reply keep that reply's own stopped or unconfirmed outcome.
@@ -271,7 +437,7 @@ impl Watch {
         if let Ok(mut state) = self.state.lock() {
             let tracked = std::mem::take(&mut state.tracked);
             if !tracked.is_empty() {
-                for item in tracked.into_iter().filter(|t| t.detached) {
+                for item in tracked.into_iter().filter(|t| t.detached && !t.unseen) {
                     events.push(self.outcome(item, "cancelled"));
                 }
                 events.push(self.list(&state));
@@ -636,6 +802,254 @@ mod tests {
         assert!(runs(&ended[1]).is_empty());
         watch.ended();
         assert!(taken(&events).is_empty());
+    }
+
+    fn outcome_of(event: &Event) -> (&str, &str, &str) {
+        match event {
+            Event::Tool(outcome) => (
+                outcome.run_id.as_str(),
+                outcome.tool.id.as_str(),
+                outcome.tool.status.as_str(),
+            ),
+            _ => panic!("expected an outcome"),
+        }
+    }
+    fn started(task: &str, call: &str, description: &str) -> String {
+        line(
+            json!({"type":"system","subtype":"task_started","task_id":task,"tool_use_id":call,"description":description,"is_backgrounded":true,"task_type":"local_bash"}),
+        )
+    }
+
+    #[test]
+    fn work_a_turn_of_the_clis_own_starts_is_listed_until_it_ends() {
+        // Claude Code 2.1.339, probed 2026-12-08: a Monitor that expires while its chat is
+        // parked begins a turn of the CLI's own, whose agent arms it again, and no reply reads
+        // that turn. Such a Monitor ran unlisted, so its chat showed no monitor.
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        let first = launch(
+            &mut decoder,
+            "watch-1",
+            "Monitor",
+            json!({"description":"PR 5612 activity","command":"./monitor.sh"}),
+            json!({"taskId":"b1","timeoutMs":1800000,"persistent":false}),
+        );
+        watch.observe(&started("b1", "watch-1", "PR 5612 activity"));
+        watch.tool("run-1", &first);
+        watch.detach("run-1");
+        taken(&events);
+        // It expires: its reply records how it ended.
+        for value in [
+            json!({"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"killed"}}),
+            json!({"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"watch-1","status":"stopped","summary":"PR 5612 activity"}),
+            json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}),
+        ] {
+            watch.observe(&line(value));
+        }
+        let expired = taken(&events);
+        assert_eq!(expired.len(), 2);
+        assert_eq!(
+            outcome_of(&expired[0]),
+            ("run-1", "claude:watch-1", "cancelled")
+        );
+        assert!(runs(&expired[1]).is_empty());
+        // The turn the CLI begins for the expiry arms it again, and starts a watcher command.
+        for value in [
+            json!({"type":"system","subtype":"init","session_id":"session"}),
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"Re-arming it."},{"type":"tool_use","id":"watch-2","name":"Monitor","input":{"description":"PR 5612 activity","command":"./monitor.sh","timeout_ms":1800000}}]}}),
+            json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2","task_type":"local_bash","description":"PR 5612 activity"}]}),
+        ] {
+            watch.observe(&line(value));
+        }
+        watch.observe(&started("b2", "watch-2", "PR 5612 activity"));
+        for value in [
+            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"watch-2","content":"Monitor started (task b2)"}]},"tool_use_result":{"taskId":"b2","timeoutMs":1800000,"persistent":false}}),
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"poll","name":"Bash","input":{"command":"./watch-develop.sh","description":"Watch develop","run_in_background":true}},{"type":"tool_use","id":"look","name":"Bash","input":{"command":"gh pr view","description":"Read the PR"}}]}}),
+        ] {
+            watch.observe(&line(value));
+        }
+        watch.observe(&started("b3", "poll", "Watch develop"));
+        watch.observe(&line(
+            json!({"type":"system","subtype":"task_started","task_id":"b4","tool_use_id":"look","is_backgrounded":false,"task_type":"local_bash"}),
+        ));
+        let rearmed = taken(&events);
+        assert_eq!(rearmed.len(), 2);
+        assert_eq!(
+            runs(&rearmed[1]),
+            [
+                ("claude:watch-2", "monitor", "PR 5612 activity"),
+                ("claude:poll", "command", "Watch develop")
+            ]
+        );
+        // Listed under the last reply.
+        assert!(watch
+            .snapshot()
+            .runs
+            .iter()
+            .all(|run| run.run_id == "run-1"));
+        // Its end takes it off the list. No reply records its call.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"task_notification","task_id":"b2","tool_use_id":"watch-2","status":"completed"}),
+        ));
+        let ended = taken(&events);
+        assert_eq!(ended.len(), 1);
+        assert_eq!(
+            runs(&ended[0]),
+            [("claude:poll", "command", "Watch develop")]
+        );
+        // A reply's own calls are its decoder's, which reports those it leaves running.
+        watch.follow("run-2");
+        watch.observe(&line(
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"watch-3","name":"Monitor","input":{"description":"Own"}}]}}),
+        ));
+        watch.observe(&started("b5", "watch-3", "Own"));
+        assert!(taken(&events).is_empty());
+        // Its process ends: only the list changes for work no reply records.
+        watch.ended();
+        let stopped = taken(&events);
+        assert_eq!(stopped.len(), 1);
+        assert!(runs(&stopped[0]).is_empty());
+    }
+
+    #[test]
+    fn work_that_ends_after_the_last_line_its_reply_read_is_settled_as_the_reply_ends() {
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        let tests = launch(
+            &mut decoder,
+            "tests",
+            "Bash",
+            json!({"description":"Run the tests","run_in_background":true}),
+            json!({"backgroundTaskId":"b1"}),
+        );
+        watch.observe(&started("b1", "tests", "Run the tests"));
+        watch.tool("run-1", &tests);
+        taken(&events);
+        // Its notice comes after the reply's last result, which ends the reply: the CLI's lines
+        // are read as they come, while the reply reads them in turn and stops at its result.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"tests","status":"completed"}),
+        ));
+        assert!(taken(&events).is_empty());
+        assert_eq!(watch.snapshot().runs.len(), 1);
+        // A notice read before the reply's decoder listed its call counts too.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"task_notification","task_id":"b2","tool_use_id":"server","status":"failed"}),
+        ));
+        let server = launch(
+            &mut decoder,
+            "server",
+            "Bash",
+            json!({"description":"Serve","run_in_background":true}),
+            json!({"backgroundTaskId":"b2"}),
+        );
+        watch.tool("run-1", &server);
+        // One its decoder reported needs nothing more.
+        let build = launch(
+            &mut decoder,
+            "build",
+            "Bash",
+            json!({"description":"Build","run_in_background":true}),
+            json!({"backgroundTaskId":"b3"}),
+        );
+        watch.tool("run-1", &build);
+        let line_done = json!({"type":"system","subtype":"task_notification","task_id":"b3","tool_use_id":"build","status":"completed"});
+        watch.observe(&line(line_done.clone()));
+        watch.tool("run-1", &decoder.decode("claude", &line_done).remove(0));
+        taken(&events);
+        watch.detach("run-1");
+        let settled = taken(&events);
+        assert_eq!(settled.len(), 3);
+        assert_eq!(
+            outcome_of(&settled[0]),
+            ("run-1", "claude:tests", "complete")
+        );
+        assert_eq!(outcome_of(&settled[1]), ("run-1", "claude:server", "error"));
+        assert!(runs(&settled[2]).is_empty());
+        // Nothing waits to be settled for the next reply.
+        watch.follow("run-2");
+        watch.detach("run-2");
+        assert!(taken(&events).is_empty());
+    }
+
+    #[test]
+    fn work_the_cli_no_longer_lists_ends_without_a_notice() {
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        let server = launch(
+            &mut decoder,
+            "server",
+            "Bash",
+            json!({"description":"Serve","run_in_background":true}),
+            json!({"backgroundTaskId":"b1"}),
+        );
+        let tail = launch(
+            &mut decoder,
+            "tail",
+            "Monitor",
+            json!({"description":"Build failures"}),
+            json!({"taskId":"b2"}),
+        );
+        // A call whose task the watch never heard of stays listed.
+        let quiet = launch(
+            &mut decoder,
+            "quiet",
+            "Bash",
+            json!({"description":"Quiet","run_in_background":true}),
+            json!({"backgroundTaskId":"b3"}),
+        );
+        watch.observe(&started("b1", "server", "Serve"));
+        watch.observe(&started("b2", "tail", "Build failures"));
+        for tool in [&server, &tail, &quiet] {
+            watch.tool("run-1", tool);
+        }
+        watch.detach("run-1");
+        taken(&events);
+        // The CLI's list of live tasks replaces the last one: the server left it.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2","task_type":"local_bash","description":"Build failures"}]}),
+        ));
+        let changed = taken(&events);
+        assert_eq!(changed.len(), 2);
+        assert_eq!(
+            outcome_of(&changed[0]),
+            ("run-1", "claude:server", "unknown")
+        );
+        assert_eq!(
+            runs(&changed[1]),
+            [
+                ("claude:tail", "monitor", "Build failures"),
+                ("claude:quiet", "command", "Quiet")
+            ]
+        );
+        // A list naming what runs changes nothing.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2"}]}),
+        ));
+        assert!(taken(&events).is_empty());
+        // Work of the reply that follows ends with that reply, as the CLI's own notice would.
+        watch.follow("run-2");
+        let mut next = ToolDecoder::default();
+        let own = launch(
+            &mut next,
+            "own",
+            "Bash",
+            json!({"description":"Own","run_in_background":true}),
+            json!({"backgroundTaskId":"b4"}),
+        );
+        watch.observe(&started("b4", "own", "Own"));
+        watch.tool("run-2", &own);
+        taken(&events);
+        watch.observe(&line(
+            json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b2"}]}),
+        ));
+        assert!(taken(&events).is_empty());
+        watch.detach("run-2");
+        let detached = taken(&events);
+        assert_eq!(outcome_of(&detached[0]), ("run-2", "claude:own", "unknown"));
     }
 
     /// A reply's sub-agent launched in the background, as its reply decoded it.

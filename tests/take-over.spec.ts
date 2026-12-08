@@ -254,7 +254,8 @@ test('the reply that took over lists the background commands it waits for', asyn
   await expect(toggle(3)).toHaveText(/Background work\s*1/);
   await expect(card.locator('li')).toHaveText([/Serve the preview\s*Command\s*1m 15s/]);
   await expect(call('Run the whole suite')).toContainText('Completed');
-  // Once the reply that took over ends, the server it did not wait for is its own reply's again.
+  // Once the reply that took over ends, the server it did not wait for runs on, listed where the
+  // chat ends, by its latest reply.
   await page.evaluate(() => {
     const w = window as any;
     w.emitCapability({ kind: 'backgroundwait', wait: null });
@@ -262,8 +263,8 @@ test('the reply that took over lists the background commands it waits for', asyn
     w.finishCapabilities('complete');
   });
   await expect(messages.nth(3)).toHaveAttribute('data-status', 'complete');
-  await expect(toggle(3)).toHaveCount(0);
-  await expect(toggle(1)).toHaveText(/Background work\s*1/);
+  await expect(toggle(3)).toHaveText(/Background work\s*1/);
+  await expect(toggle(1)).toHaveCount(0);
   await expect(call('Serve the preview')).toContainText('Left running');
 });
 

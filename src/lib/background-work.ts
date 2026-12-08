@@ -80,12 +80,23 @@ export type HostBackgroundWork = { runs: z.infer<typeof hostRunSchema>[]; at: nu
 
 const none: BackgroundRun[] = [];
 
-/** Where a reply stands in a take-over (`carriedSubagents` in src/lib/subagents.ts). */
+/**
+ * Where a reply stands among its chat's replies: in a take-over (`carriedSubagents` in
+ * src/lib/subagents.ts), and whether it is the latest.
+ */
 export type BackgroundTakeOver = {
   /** The replies this running reply took over, nearest first. */
   earlier?: readonly Message[];
   /** A later running reply took this one over. */
   carried?: boolean;
+  /**
+   * Whether it is its chat's latest reply (`latestReply`), which lists everything the host
+   * still runs for the chat after its own work: what earlier replies left running, and what
+   * turns the CLI began by itself started, which no reply records. Its earlier replies list
+   * none of it, so the work shows where the chat ends. Left out, a reply lists what the host
+   * runs for it alone.
+   */
+  latest?: boolean;
 };
 
 /**
@@ -93,7 +104,7 @@ export type BackgroundTakeOver = {
  * runs for it, including after the reply ended. A running reply that took over a reply waiting
  * for background work goes on waiting for what that reply and the replies it took over still
  * run, listed after its own, and those replies list none of it meanwhile, so the work shows
- * with the reply that waits for it.
+ * with the reply that waits for it. In a chat, the latest reply lists all the host still runs.
  */
 export function messageBackgroundWork(
   message: Message,
@@ -104,7 +115,11 @@ export function messageBackgroundWork(
   if (message.role !== 'assistant' || takeOver.carried) return none;
   const own = replyBackgroundWork(message);
   const listed = new Set(own.map((run) => run.id));
-  const later = hostRuns(host, message.runId, listed);
+  const later =
+    takeOver.latest === false
+      ? []
+      : hostRuns(host, (runId) => !!message.runId && runId === message.runId, listed);
+  if (takeOver.latest) later.push(...hostRuns(host, () => true, listed));
   const carried = (takeOver.earlier ?? []).flatMap((earlier) =>
     carriedRuns(earlier, host, listed, now),
   );
@@ -112,16 +127,24 @@ export function messageBackgroundWork(
   return [...own, ...later, ...carried];
 }
 
-// What the host still runs for a reply, with the time it measured, apart from what is listed.
+/** The id of a chat's latest reply, which lists the background work the chat still runs. */
+export function latestReply(messages: readonly Message[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index--)
+    if (messages[index].role === 'assistant') return messages[index].id;
+  return undefined;
+}
+
+// What the host still runs for the replies `belongs` names, with the time it measured, apart
+// from what is listed.
 function hostRuns(
   host: HostBackgroundWork | undefined,
-  runId: string | undefined,
+  belongs: (runId: string) => boolean,
   listed: Set<string>,
 ): BackgroundRun[] {
   const runs: BackgroundRun[] = [];
-  if (!host || !runId) return runs;
+  if (!host) return runs;
   for (const run of host.runs) {
-    if (run.runId !== runId || listed.has(run.id)) continue;
+    if (!belongs(run.runId) || listed.has(run.id)) continue;
     listed.add(run.id);
     runs.push({
       id: run.id,
@@ -142,7 +165,7 @@ function carriedRuns(
   listed: Set<string>,
   now: number,
 ): BackgroundRun[] {
-  const runs = hostRuns(host, earlier.runId, listed);
+  const runs = hostRuns(host, (runId) => !!earlier.runId && runId === earlier.runId, listed);
   const began = Date.parse(earlier.createdAt);
   for (const tool of replyCalls(earlier)) {
     if (!stillRuns(tool) || listed.has(tool.id)) continue;

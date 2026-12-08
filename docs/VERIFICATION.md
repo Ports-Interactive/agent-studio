@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## An account on the last day of its week comes first — 2026-12-08
+
+Requested by the user after the change below: "I think one additional thing is also prioritizing chats that are near to it's reset, so if I chat is on it's last day it should be the max priority (if there is space for more chats there (and less than 95% of weekly) and if there is space on the 5h limit)".
+
+- `src/lib/account-balance.ts`: accounts whose weekly limit resets within 24 hours form a group before the others while they have used less than 95% of it (`lastDayUsed`) and the new chat would have 30 points of their 5-hour limit (`lastDayShare`: what is left, divided between the replies running there and the chat), or they report no 5-hour limit. Within the group, and among the others once it is empty, the rule below decides. The 30 points are this change's own figure; the user named only the 95%.
+- Unit tests (27 in `account-balance.test.ts`): 10% and 6% left on the last day take the chat from an untouched week with six days to go, 5% left and a week two days from its reset do not; without a 5-hour limit five replies running there change nothing, and a chat that had the other account moves; with one, an unused limit takes the chat with two replies running and not with three, one at 70% takes it and at 71% does not, one at 40% with a reply running takes it and at 41% does not; two accounts on their last day compare by their room; a limit used up is never first; a Fable chat goes by the weekly limit it has less room on. The other tests now use weeks with seven days ahead, since the fixtures' weeks reset within the hour.
+- Browser (`tests/account-balance.spec.ts`, 11 scenarios): a Codex account at 90% of a week that resets in 20 hours takes the new chat from one at 10% with four and a half days to go, leaves it at 80% of its 5-hour limit and takes it again at 60%. The mock's weeks all reset within the hour, so the other scenarios compare accounts on their last day among themselves.
+- `npm run verify` on the final change: zero diagnostics, 1,435 unit tests, production build and all 690 browser scenarios. `cargo fmt --check` passed; Clippy and the Rust tests were not run, since no Rust file changed. Only the mock was driven: no real account's readings were read, and the choice was not watched in the installed app.
+
 ## Balancing compares weeks, weighed by the 5-hour limit — 2026-12-08
 
 Requested by the user: "I noticed the agent studio is prioritizing the account with less 5h limit rather than weekly, can you reprioritize to use the one with less weekly limit? (but it should still consider to weight it's 5h limit, so depending on the context the 5h limit or the weekly limit is prioritized, because specially with the 5h limit we can't just start 5 chats on the same account just because its way behind due to the 5h limit, but we can do it when an account that there is no 5h limit and we should consider that as well)".

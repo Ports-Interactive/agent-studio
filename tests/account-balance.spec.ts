@@ -5,7 +5,10 @@ import { chooseTestFolder } from './folder-helper';
 type Usage = {
   '5-hour'?: number | null;
   Weekly?: number | null;
-  /** Hours until a limit resets, where a test gives them; an hour otherwise, as the mock has it. */
+  /**
+   * Hours until a limit resets, where a test gives them; an hour otherwise, as the mock has it,
+   * so every week is on its last day and the accounts compare among themselves.
+   */
   resets?: { '5-hour'?: number; Weekly?: number };
 };
 
@@ -364,7 +367,7 @@ test('accounts without a 5-hour limit are balanced by their weekly one', async (
   await expect(agent(page)).toHaveText(/Codex · Codex CLI login/);
 });
 
-test('a weekly limit that resets soon takes new chats while it has more for each day', async ({
+test('a weekly limit that resets soon takes new chats, and comes first on its last day', async ({
   page,
 }) => {
   await prepare(page);
@@ -389,6 +392,19 @@ test('a weekly limit that resets soon takes new chats while it has more for each
   await setUsage(page, login, { '5-hour': null, Weekly: 98, resets: { Weekly: 3 } });
   await newChat(page);
   await expect(agent(page)).toHaveText(/Codex · Second Codex/);
+  // On its last day it comes first while less than 95% of it is used, whatever the other has
+  // for each of its days: here 10% against 90% with days to go.
+  await setUsage(page, login, { '5-hour': null, Weekly: 90, resets: { Weekly: 20 } });
+  await setUsage(page, second, { '5-hour': null, Weekly: 10, resets: { Weekly: 108 } });
+  await newChat(page);
+  await expect(agent(page)).toHaveText(/Codex · Codex CLI login/);
+  // Not without room on its 5-hour limit for the chat.
+  await setUsage(page, login, { '5-hour': 80, Weekly: 90, resets: { Weekly: 20 } });
+  await newChat(page);
+  await expect(agent(page)).toHaveText(/Codex · Second Codex/);
+  await setUsage(page, login, { '5-hour': 60, Weekly: 90, resets: { Weekly: 20 } });
+  await newChat(page);
+  await expect(agent(page)).toHaveText(/Codex · Codex CLI login/);
 });
 
 test('an account left out in Settings takes new chats only when chosen', async ({ page }) => {

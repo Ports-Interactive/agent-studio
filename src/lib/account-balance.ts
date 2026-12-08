@@ -29,7 +29,11 @@ import {
 // divided between the replies running there and the new chat, since replies running together go
 // on using up the same 5-hour limit. So the account furthest behind in its week takes the chat
 // while its 5-hour limit has room for it, takes fewer the more of that limit is used or shared,
-// and an account without a 5-hour limit takes as many as its week is behind by.
+// and an account without a 5-hour limit takes as many as its week is behind by. An account on
+// the last day of its week comes before all others while it has room (requested 2026-12-08: "if
+// a chat is on it's last day it should be the max priority (if there is space for more chats
+// there (and less than 95% of weekly) and if there is space on the 5h limit)"), since what it
+// has left is lost at the reset.
 
 /**
  * Accounts whose room differs by no more than this many percentage points of share left count
@@ -38,6 +42,19 @@ import {
  * show any of it.
  */
 export const levelPoints = 5;
+
+/**
+ * An account on the last day of its week comes first while it has used less than this much of
+ * it, the user's own figure: past it, what is left is not worth a chat that may not finish there.
+ */
+export const lastDayUsed = 95;
+
+/**
+ * What an account on the last day of its week must have left of its 5-hour limit for the new
+ * chat, in points, to come first: its room on that limit. An unused 5-hour limit so takes three
+ * chats side by side before the fourth goes by the accounts' room again, and one at 70% takes one.
+ */
+export const lastDayShare = 30;
 
 export type BalanceCandidate = {
   connectionId: string;
@@ -51,8 +68,11 @@ export type BalanceCandidate = {
 
 type Standing = BalanceCandidate & {
   order: number;
-  /** 0 has room, 1 reports no usage to compare, 2 has used a limit up. */
-  group: 0 | 1 | 2;
+  /**
+   * 0 is on the last day of its week with room, 1 has room, 2 reports no usage to compare, 3 has
+   * used a limit up.
+   */
+  group: 0 | 1 | 2 | 3;
   /**
    * The room accounts compare by: what is left of the weekly limit, counted for the days until it
    * resets, times the share of the 5-hour limit the new chat would have. An account without one
@@ -85,12 +105,15 @@ function limitRoom(window: LimitWindow, now: number) {
   // A window that ended since its reading began again empty.
   const used = window.usedPercent == null ? null : ended ? 0 : window.usedPercent;
   const days = Math.max(1, Math.ceil((window.windowMinutes ?? 0) / 1440));
-  const weight = reset == null || ended ? 1 : days / Math.min(days, daysUntil(reset, now));
+  const left = reset == null || ended ? null : Math.min(days, daysUntil(reset, now));
+  const weight = left == null ? 1 : days / left;
   return {
     minutes: window.windowMinutes,
     used,
     reset,
     weight,
+    /** A limit of several days is on the last of them. */
+    lastDay: days > 1 && left === 1,
     room: used == null ? null : Math.max(0, 100 - used) * weight,
   };
 }
@@ -132,10 +155,17 @@ function standing(
   // this limit counts them, and an account without it takes chats side by side.
   const fiveHourLeft = fiveHour ? fiveHour.room! / (candidate.running + 1) : null;
   const share = fiveHourLeft == null ? 1 : fiveHourLeft / 100;
+  // What is left of a week on its last day is lost at the reset, so that account comes first
+  // while enough of it is left to be worth a chat and its 5-hour limit has room for one more.
+  const lastDay =
+    !!weekly?.lastDay &&
+    weekly.used! < lastDayUsed &&
+    (fiveHourLeft == null || fiveHourLeft >= lastDayShare);
   return {
     ...candidate,
     order,
-    group: spent.length || refusedUntil != null ? 2 : !fiveHour && !weekly ? 1 : 0,
+    group:
+      spent.length || refusedUntil != null ? 3 : !fiveHour && !weekly ? 2 : lastDay ? 0 : 1,
     room: !fiveHour && !weekly ? -Infinity : (weekly?.room ?? 100) * share,
     // Five points of the weekly limit as the room counts them, or of the 5-hour limit for an
     // account that reports no weekly one.
@@ -159,8 +189,10 @@ function first(standings: Standing[], ...keys: ((standing: Standing) => number)[
 
 /**
  * The account a new chat starts on, of those its agent has on its computer (`candidates`, in the
- * order the Agent picker lists them). Accounts with room come first, then those without a
- * reading, then those with a limit used up. Among accounts with room, those within `levelPoints`
+ * order the Agent picker lists them). Accounts on the last day of their week come first while they
+ * have used less than `lastDayUsed` of it and have `lastDayShare` of their 5-hour limit for the
+ * chat, then the other accounts with room, then those without a reading, then those with a limit
+ * used up. Among the first, or else the other accounts with room, those within `levelPoints`
  * of weekly share left of the most room for the new chat are level, and the chat goes to the one
  * with the fewest replies running, then the most of its 5-hour limit left for it, then the one
  * used longest ago.
@@ -179,10 +211,10 @@ export function balancedAccount(
   const group = Math.min(...standings.map((s) => s.group));
   const best = standings.filter((s) => s.group === group);
   const most = Math.max(...best.map((s) => s.room));
-  const level = group === 0 ? best.filter((s) => s.room >= most - s.tolerance) : best;
+  const level = group <= 1 ? best.filter((s) => s.room >= most - s.tolerance) : best;
   if (current !== undefined && level.some((s) => s.connectionId === current)) return current;
   return (
-    group === 2
+    group === 3
       ? first(level, (s) => s.resumes)
       : first(
           level,

@@ -1,5 +1,34 @@
 # Verification — 2026-09-08
 
+## A save writes only the chats that changed — 2026-12-07
+
+Asked by the user, after the lag of 1.5.0 was fixed and every save still wrote the whole chat file: whether to save only the chat that changed. "Yes".
+
+- Before: the workspace was one file and the sync checkpoint another, each replaced whole. Measured that day on the user's computer, with six replies running: a save wrote 914 MB for the 7.2 MB of the six chats that had changed, 340 to 390 GB an hour in all.
+- Change: each conversation has a file of its own (`src-tauri/src/chat_files.rs`). `workspace.json` and `sync-state.json` list them and hold everything else; the folders `chats` and `sync-chats` hold their texts. What the window reads and sends stayed as it was. The workspace's code moved out of `lib.rs` to `workspace_file.rs`. The app no longer holds every chat's text in memory, and commands that need one chat read its file.
+- Pace: what replies stream is saved again only after 50 times as long as the last save took, as before, and now once that comes to half a megabyte a second, for all of them together. A save that takes 30 ms instead of 400 would otherwise have come seven times as often for each reply.
+- A save cut short: the new files are written and flushed first, then the list takes the place of the one before in one step. A unit test cuts a save short before each of its eight steps, in the way a crash would and in the way an error would: what is saved is always all of one save or all of the other. An isolated debug build, killed 20 times while its page saved as fast as it could, had on its disk each time exactly one of the 295 saves, the last it had confirmed or a later one, with every one of 40 chats as that save left it. Nine of the kills came in the middle of a save; the next start removed what those left.
+- The first save: a workspace from before becomes files with the first save after the update, and is kept for 30 days as `workspace-v3-backup.json`. A copy of the user's own files (915 MB, 1,149 chats) was converted and read back by a throwaway test: every chat of the workspace and of the checkpoint was the same, byte for byte, and again after 60 saves of six chats.
+- Going back: 1.5.0 on files this version had saved says **Could not load your workspace** and changed none of them, and this version opened them again.
+- Lost files, such as a virus scanner may take: in the same build, synced with a relay in the check's own process, a chat whose file was deleted came back from the checkpoint's copy. With that deleted too, the window said **One saved chat could not be read.** and the chat came back from the relay, which kept all 41 chats throughout. Unit tests cover the rest: a file that is put back brings its chat back, a list restored from before finds what was saved since, a lost chat the checkpoint may hold is never let go, and chats without their list refuse to open.
+- Found on the way: Windows denies a file for a moment while it is being removed or replaced, which a test with a saving and three reading threads met. Reads and the replacement of the list now try again for up to 200 ms, which also outlasts a virus scanner.
+
+| On a copy of the user's files, optimized | 1.5.0 | Now |
+| --- | --- | --- |
+| Written by a save of the six chats replying | 914 MB | 7.2 MB, and a list of 0.2 MB |
+| Time of a save of six chats | about 400 ms | 30 ms |
+| Opening the workspace and reading every chat, in the app | 1.3 s and 0.2 s | 4 ms and 0.5 s |
+| Chat text the app keeps in memory | 915 MB | none |
+| The first save, once: workspace and checkpoint | | 1.7 s and 2.3 s |
+
+- Native: isolated debug builds passed `scripts/storage-parts-native-smoke.mjs`, which now reads the files whole through `scripts/saved-files.mjs`, can run on a hidden desktop, and checks that everything sent back writes nothing again and that one chat saved alone writes one file. With a made-up 151 MB workspace, a message sent wrote the file four times over in 1.5.0 and almost nothing now, and the app's own process settled at 62 MB instead of 206.
+- The real app on the user's chats: an isolated optimized build started twice on a copy of the 915 MB. The first start gave each of the 1,149 chats its file, and no later save of either start wrote one again; all 1,149 were listed in History both times. The app's own process reached 1.9 GB in the first start and 0.16 GB in the second, and settled at 32 to 47 MB. A start took 18 to 24 seconds both times, nearly all of it the window's own loading of the chats, as before.
+- Linux: the tests of `chat_files.rs`, compiled for Linux on their own, passed on ext4 in WSL, three times.
+- Pipeline, on 461192e: `npm run check` found no problems in 5,606 files; 1,389 unit tests in 146 files passed; the production build, `cargo fmt --check` and clippy were clean; 908 Rust tests passed; all 681 browser tests passed in one run. In an earlier run of the whole suite, while other chats built, two failed on time (`performance.spec.ts:542` and `viewer-sync-conflicts.spec.ts:78`) and passed by themselves, 4 and 24 times.
+- Found, not changed: the relay still writes every chat for each upload it takes (`save` in `relay/server.ts`), and answers nothing meanwhile. That evening the VPS, asked every half second from the user's computer, gave no answer for 7.7 to 10.5 seconds six times in 90 seconds.
+- Not exercised: a power cut; a real virus scanner; macOS; the app itself on Linux, so the VPS's host too; the user's own app. `scripts/drafts-native-smoke.mjs` was changed and only its syntax checked.
+- Choices of mine, not confirmed: `workspace.json` keeps its name, so that earlier releases find it and refuse it; the backup goes after 30 days; temporary files of saves cut short, such as a 0.9 GB one the user's data folder holds since December 6, go a day later.
+
 ## The window no longer stutters while replies run, and messages start sooner — 2026-12-07
 
 Asked by the user: "I have a feeling that since the last update (1.5.0) the app is lagging more than usual, but I'm unsure if it's just because my PC is being exausted or it's trully a real performance regression, can you investigate that?", and then to fix, of what was found, "The estimate, the spinner and sidebar icons, and the account checks".

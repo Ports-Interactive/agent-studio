@@ -164,6 +164,17 @@ impl ToolActivity {
         }
         tool
     }
+    /// Work a turn the CLI began by itself started in the background while no reply followed
+    /// it (`background_work`): a Monitor, or a shell command, named by its description.
+    pub fn background_launch(call: &str, monitor: bool, description: Option<&str>) -> Self {
+        let name = if monitor { "Monitor" } else { "Run command" };
+        let mut tool = fresh(format!("claude:{call}"), "tool", name);
+        tool.operation = Some(if monitor { "monitor" } else { "command" }.into());
+        tool.command_run = !monitor;
+        tool.background = true;
+        tool.detail = description.map(clean).filter(|d| !d.is_empty());
+        tool
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ActivityFact {
@@ -1501,11 +1512,13 @@ impl ToolDecoder {
                             let failed = block["is_error"] == true
                                 || block["content"]["type"] == "web_search_tool_result_error";
                             // A launch that returns while its task keeps running moved that
-                            // task to the background: a shell, or a Monitor watching one.
+                            // task to the background: a shell, or a Monitor watching one. A
+                            // sub-agent's result does not say so, but its task did as it started.
                             let background = !failed
-                                && ((tool.command_run
-                                    && (result["isAsync"] == true
-                                        || result["backgroundTaskId"].is_string()))
+                                && (tool.background
+                                    || (tool.command_run
+                                        && (result["isAsync"] == true
+                                            || result["backgroundTaskId"].is_string()))
                                     || (tool.operation.as_deref() == Some("monitor")
                                         && result["taskId"].is_string()));
                             if background {
@@ -1513,6 +1526,7 @@ impl ToolDecoder {
                                 // reported before this result arrived.
                                 tool.background = true;
                             } else {
+                                tool.background = false;
                                 tool.status = if failed { "error" } else { "complete" }.into();
                             }
                             if tool.category == "search" {
@@ -1672,6 +1686,18 @@ impl ToolDecoder {
                         && !task.is_empty()
                     {
                         self.claude_resume(task, &tool, v);
+                        return;
+                    }
+                    // A shell or a Monitor whose task starts in the background, which only its
+                    // task says for a sub-agent's call, whose lines carry no `tool_use_result`.
+                    if v["subtype"] == "task_started"
+                        && v["is_backgrounded"] == true
+                        && !tool.background
+                        && tool.status == "running"
+                        && (tool.command_run || tool.operation.as_deref() == Some("monitor"))
+                    {
+                        tool.background = true;
+                        self.publish(tool, out);
                         return;
                     }
                     if v["subtype"] == "task_notification" {
@@ -2244,6 +2270,49 @@ mod tests {
         assert_eq!(group.agents[0].status, "complete");
         assert_eq!(group.agents[1].status, "error");
         assert!(group.agents.iter().all(|agent| !agent.background));
+    }
+    #[test]
+    fn a_sub_agents_background_launch_follows_its_task() {
+        // Claude Code 2.1.339: a sub-agent's lines carry no `tool_use_result`, so only its task's
+        // start says that its Monitor went on in the background. Such calls read as finished
+        // foreground calls of 30 ms before.
+        let mut d = ToolDecoder::default();
+        d.decode("claude", &json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"agent","name":"Agent","input":{"description":"child probe","subagent_type":"general-purpose","prompt":"Watch"}}]}}));
+        d.decode("claude", &json!({"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"agent","description":"child probe","is_backgrounded":false,"task_type":"local_agent"}));
+        d.decode("claude", &json!({"type":"assistant","parent_tool_use_id":"agent","message":{"content":[{"type":"tool_use","id":"watch","name":"Monitor","input":{"command":"sleep 3; echo ok","description":"child watch","timeout_ms":20000}}]}}));
+        assert!(d.decode("claude", &json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"child watch","parent_task_id":"a1"}]})).is_empty());
+        let started = d.decode("claude", &json!({"type":"system","subtype":"task_started","task_id":"b1","owned_by_subagent":true,"tool_use_id":"watch","description":"child watch","is_backgrounded":true,"parent_task_id":"a1","task_type":"local_bash"}));
+        assert_eq!(started[0].id, "claude:watch");
+        assert_eq!(
+            (started[0].status.as_str(), started[0].background),
+            ("running", true)
+        );
+        let launched = d.decode("claude", &json!({"type":"user","parent_tool_use_id":"agent","message":{"content":[{"type":"tool_result","tool_use_id":"watch","content":"Monitor started (task b1, expires in 20s unless the source ends first)"}]}}));
+        assert_eq!(
+            (launched[0].status.as_str(), launched[0].background),
+            ("running", true)
+        );
+        let stopped = d.decode("claude", &json!({"type":"system","subtype":"task_notification","task_id":"b1","owned_by_subagent":true,"tool_use_id":"watch","status":"stopped","summary":"child watch"}));
+        assert_eq!(
+            (stopped[0].status.as_str(), stopped[0].background),
+            ("cancelled", true)
+        );
+        // A call whose task started in the foreground stays there.
+        d.decode("claude", &json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"build","name":"Bash","input":{"command":"make","description":"Build"}}]}}));
+        assert!(d.decode("claude", &json!({"type":"system","subtype":"task_started","task_id":"b2","tool_use_id":"build","is_backgrounded":false,"task_type":"local_bash"})).is_empty());
+        let built = d.decode("claude", &json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"build","content":"ok"}]},"tool_use_result":{"stdout":"ok"}}));
+        assert_eq!(
+            (built[0].status.as_str(), built[0].background),
+            ("complete", false)
+        );
+        // A launch whose task started but whose call failed is not background work.
+        d.decode("claude", &json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"refused","name":"Bash","input":{"command":"serve","run_in_background":true}}]}}));
+        d.decode("claude", &json!({"type":"system","subtype":"task_started","task_id":"b3","tool_use_id":"refused","is_backgrounded":true,"task_type":"local_bash"}));
+        let refused = d.decode("claude", &json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"refused","is_error":true,"content":"Refused"}]}}));
+        assert_eq!(
+            (refused[0].status.as_str(), refused[0].background),
+            ("error", false)
+        );
     }
     #[test]
     fn claude_agent_result_uses_content_without_harness_usage_or_continuation_instructions() {

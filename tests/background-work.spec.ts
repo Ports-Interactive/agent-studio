@@ -353,6 +353,65 @@ test('work left running stays listed after its reply and reports its outcome to 
   await expect(card.locator('li')).toHaveText([/Build failures\s*Monitor\s*\d+s/]);
 });
 
+test('the latest reply lists what the chat still runs, where the chat ends', async ({ page }) => {
+  // A Monitor that a long reply started just before it ended ran on through two more replies,
+  // whose footers showed nothing while the sidebar marked the chat (reported 2026-12-08).
+  await mockDesktop(page, 'capabilities');
+  await mockHostBackground(page);
+  await page.goto('/');
+  const input = page.getByLabel('Message', { exact: true });
+  const reply = async (text: string, answer: string, finish = true) => {
+    const count = await page.evaluate(
+      () => Object.keys((window as any).capabilityRuns ?? {}).length,
+    );
+    await input.fill(text);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.waitForFunction(
+      (n) => Object.keys((window as any).capabilityRuns ?? {}).length === n,
+      count + 1,
+    );
+    await page.evaluate(
+      ({ answer, finish }) => {
+        (window as any).emitCapability({ kind: 'text', text: answer });
+        if (finish) (window as any).finishCapabilities('complete');
+      },
+      { answer, finish },
+    );
+  };
+  await reply('Watch PR 5612 for me', 'The monitor watches PR 5612.');
+  const ids = () =>
+    page.evaluate(() => {
+      const chat = JSON.parse(localStorage.getItem('test-workspace') ?? '{}').conversations?.[0];
+      return { conversationId: chat?.id, runId: chat?.messages.at(-1).runId };
+    });
+  await expect.poll(async () => (await ids()).runId).toBeTruthy();
+  const { conversationId, runId } = await ids();
+  await page.evaluate((payload) => (window as any).hostBackground(payload), {
+    kind: 'snapshot',
+    conversationId,
+    runs: [
+      { id: 'claude:watch', runId, kind: 'monitor', label: 'PR 5612 activity', elapsedMs: 60_000 },
+    ],
+  });
+  const messages = page.getByTestId('message');
+  const toggle = (index: number) =>
+    messages.nth(index).locator('.reply-footer .progress-toggle', { hasText: 'Background work' });
+  await expect(toggle(1)).toHaveText(/Background work\s*1/);
+  // The next reply lists it while it runs and once it ended; the reply that started it no longer.
+  await reply('Can you do the fix on a new PR then?', 'PR 5625 is ready for you to merge.', false);
+  await expect(toggle(3)).toHaveText(/Background work\s*1/);
+  await expect(toggle(1)).toHaveCount(0);
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(messages.nth(3)).toHaveAttribute('data-status', 'complete');
+  await expect(toggle(3)).toHaveText(/Background work\s*1/);
+  await expect(toggle(1)).toHaveCount(0);
+  await toggle(3).click();
+  await expect(messages.nth(3).locator('.background-work li')).toHaveText([
+    /PR 5612 activity\s*Monitor\s*1m/,
+  ]);
+  await page.screenshot({ path: 'artifacts/background-work/latest-reply.png' });
+});
+
 test('a chat whose reply ended stays marked in the sidebar while its monitors run', async ({
   page,
 }) => {

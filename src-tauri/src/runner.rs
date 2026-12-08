@@ -1067,6 +1067,10 @@ async fn take_turn(
     turn: Turn,
 ) -> Result<(String, String), String> {
     use crate::pool::Line;
+    // This reply reads the process's output from now on, and reports the calls it makes.
+    if let Some(watch) = &process.background {
+        watch.follow(&request.run_id);
+    }
     if cancel.is_cancelled() {
         process.healthy = false;
         return Ok(("cancelled".into(), String::new()));

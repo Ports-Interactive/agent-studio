@@ -327,6 +327,7 @@
   import { awaitingAnswer } from '$lib/questions';
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
+    latestReply,
     messageBackgroundWork,
     type BackgroundWorkEvent,
     type HostBackgroundWork,
@@ -1802,6 +1803,9 @@
   // The sub-agents and background work of replies a running reply took over, which it waits
   // for while they run.
   const carriedWork = $derived(active ? carriedSubagents(active.messages) : undefined);
+  // The open chat's latest reply, which lists the background work the chat still runs, so a
+  // monitor its sidebar row shows is found where the chat ends.
+  const activeLatestReply = $derived(active ? latestReply(active.messages) : undefined);
   // The shells a console on this computer runs for the open chat, which is where its code
   // blocks offer Run in console. A chat another computer runs, and the Viewer, only copy them.
   const consoles = $derived(
@@ -9603,7 +9607,9 @@
     message={m}
     questionDrafts={m.runId ? questionDrafts[m.runId] : undefined}
     idle={waitsForWork(m)}
-    background={messageBackgroundWork(m, hostBackground[chat.id])}
+    background={messageBackgroundWork(m, hostBackground[chat.id], {
+      latest: m.id === latestReply(chat.messages),
+    })}
     folder={chat.location?.path}
     agent={chat.settings}
     retry={() => {}}
@@ -10680,6 +10686,7 @@
                     background={messageBackgroundWork(m, hostBackground[active.id], {
                       earlier: carriedWork?.earlier.get(m.id),
                       carried: carriedWork?.carried.has(m.id),
+                      latest: m.id === activeLatestReply,
                     })}
                     {chatChanges}
                     folder={active.location?.path}

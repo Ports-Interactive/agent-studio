@@ -3,6 +3,7 @@ import type { ToolActivity } from './activity';
 import type { Message } from './domain';
 import {
   backgroundWorkEventSchema,
+  latestReply,
   messageBackgroundWork,
   replyBackgroundWork,
   runningBackgroundWork,
@@ -149,6 +150,82 @@ describe('background work', () => {
     // A reply that was taken over lists none of it meanwhile, and all of it again after.
     expect(messageBackgroundWork(first, host, { carried: true })).toEqual([]);
     expect(messageBackgroundWork(first, host).map((run) => run.id)).toEqual(['suite', 'extra']);
+    // As the chat's latest reply, the running third also lists what the host runs for others.
+    expect(
+      messageBackgroundWork(third, host, { earlier: [first], latest: true }, now).map(
+        (run) => run.id,
+      ),
+    ).toEqual(['lint', 'suite', 'extra', 'older', 'watch']);
+  });
+
+  it('lists what the chat still runs with its latest reply, where the chat ends', () => {
+    // A Monitor that a long reply started just before it ended ran on through two more replies,
+    // whose footers showed nothing while the sidebar marked the chat as monitoring
+    // (reported 2026-12-08).
+    const reply = (id: string, runId: string, status = 'complete', blocks: unknown[] = []) =>
+      ({
+        id,
+        role: 'assistant',
+        runId,
+        status,
+        createdAt: '2026-12-08T00:00:00.000Z',
+        blocks,
+      }) as unknown as Message;
+    const user = (id: string) => ({ id, role: 'user', text: 'Go on' }) as unknown as Message;
+    const host = {
+      at: 1000,
+      runs: [
+        {
+          id: 'watch',
+          runId: 'run-1',
+          kind: 'monitor' as const,
+          label: 'PR 5612',
+          elapsedMs: 9000,
+        },
+        { id: 'server', runId: 'run-2', kind: 'command' as const, label: 'Serve', elapsedMs: 50 },
+        {
+          id: 'again',
+          runId: 'run-3',
+          kind: 'monitor' as const,
+          label: 'PR 5612 again',
+          elapsedMs: 5,
+        },
+      ],
+    };
+    const first = reply('a1', 'run-1');
+    const latest = reply('a3', 'run-3');
+    const messages = [user('u1'), first, user('u2'), reply('a2', 'run-2'), user('u3'), latest];
+    expect(latestReply(messages)).toBe('a3');
+    expect(latestReply([...messages, user('u4')])).toBe('a3');
+    expect(latestReply([user('u1')])).toBeUndefined();
+    // Its own work first, then the rest in the order it began.
+    expect(messageBackgroundWork(latest, host, { latest: true })).toEqual([
+      { id: 'again', kind: 'monitor', label: 'PR 5612 again', elapsedMs: 5, since: 1000 },
+      { id: 'watch', kind: 'monitor', label: 'PR 5612', elapsedMs: 9000, since: 1000 },
+      { id: 'server', kind: 'command', label: 'Serve', elapsedMs: 50, since: 1000 },
+    ]);
+    // The replies before it list none of it.
+    expect(messageBackgroundWork(first, host, { latest: false })).toEqual([]);
+    // A latest reply that runs lists its own calls first, once.
+    const running = reply('a3', 'run-3', 'running', [
+      {
+        type: 'activity',
+        text: 'Monitor',
+        tool: tool('again', {
+          name: 'Monitor',
+          operation: 'monitor',
+          background: true,
+          detail: 'Own',
+        }),
+      },
+    ]);
+    expect(messageBackgroundWork(running, host, { latest: true }).map((run) => run.id)).toEqual([
+      'again',
+      'watch',
+      'server',
+    ]);
+    // Without the host's list, as on another device, a reply lists only its own calls.
+    expect(messageBackgroundWork(latest, undefined, { latest: true })).toEqual([]);
   });
 
   it('accepts well-formed host lists of any length and outcomes', () => {

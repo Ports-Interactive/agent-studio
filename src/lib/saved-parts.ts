@@ -34,6 +34,8 @@ export type OpenedParts = {
   read: number;
   /** How many conversations were lost from the disk. */
   lost?: number;
+  /** Whether the app reads conversations light on request (src-tauri/src/light.rs). */
+  light?: boolean;
 };
 
 /** The app's answer to a read of a file that was written since it was opened. */

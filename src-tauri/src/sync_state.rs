@@ -51,6 +51,19 @@ impl Held {
         }
     }
 
+    /// Some of the conversations of the checkpoint opened as `read`, each without the work of its
+    /// replies (light.rs), as the bytes of their JSON list.
+    pub fn read_light(&self, root: &Path, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
+        match &self.opened {
+            Some((number, reading)) if *number == read => {
+                reading.list(&CHECKPOINT, root, ids, |text| {
+                    crate::light::light(text).text
+                })
+            }
+            _ => Err(parts::MOVED.into()),
+        }
+    }
+
     /// The window that opened the checkpoint as `read` is done with it.
     pub fn close(&mut self, read: u64) {
         if self
@@ -140,6 +153,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
         chats,
         read: held.opens,
         lost: 0,
+        light: true,
     }))
 }
 
@@ -230,6 +244,42 @@ pub fn copies(root: &Path, ids: &HashSet<&str>) -> Result<Chats, String> {
         }
     }
     Ok(copies)
+}
+
+/// Gives a checkpoint that holds its conversations itself, as releases up to 1.5.0 wrote it, a
+/// file for each, as its next write would. One that a window must read whole stays as it is.
+pub fn settle(root: &Path) -> Result<(), String> {
+    if !CHECKPOINT.is_whole(root) {
+        return Ok(());
+    }
+    let Some(File { mut rest, base }) = whole(root)? else {
+        return Ok(());
+    };
+    if base
+        .conversations
+        .iter()
+        .any(|conversation| crate::chat_images::holds_inline(conversation.get()))
+    {
+        return Ok(());
+    }
+    let Some((chats, texts)) = parts::named(base.conversations) else {
+        return Ok(());
+    };
+    rest.insert("base".into(), Value::Object(base.rest));
+    let chats: Vec<_> = chats.iter().map(|(id, _)| (id.as_str(), None)).collect();
+    store(root, &Held::default(), &rest, &chats, &texts)
+}
+
+/// The checkpoint's copies of these conversations, whole, as the bytes of a JSON list that holds
+/// each, or `null` for one it does not have. A window that holds its baseline light reads the
+/// conversations a sync looks at so.
+pub fn read_copies(root: &Path, ids: &[String]) -> Result<Vec<u8>, String> {
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let found = copies(root, &wanted)?;
+    let texts = ids
+        .iter()
+        .map(|id| found.get(id).map_or("null", |text| text.get()));
+    Ok(parts::joined(texts))
 }
 
 /// Writes the checkpoint a window sent: whole, or the conversations that changed with the order

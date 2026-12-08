@@ -33,6 +33,8 @@ pub enum Opened {
         read: u64,
         #[serde(skip_serializing_if = "none")]
         lost: usize,
+        /// Whether the window may read the conversations light (light.rs).
+        light: bool,
     },
 }
 
@@ -106,6 +108,7 @@ pub fn named(conversations: Vec<Box<RawValue>>) -> Option<(Vec<(String, usize)>,
 }
 
 /// `[a,b]`: the texts of the conversations named, in that order.
+#[cfg(test)]
 pub fn list(chats: &Chats, ids: &[String]) -> Result<Vec<u8>, String> {
     let mut found = Vec::with_capacity(ids.len());
     for id in ids {

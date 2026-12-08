@@ -16,6 +16,7 @@ mod folders;
 mod imports;
 mod leases;
 mod lending;
+mod light;
 mod linking;
 mod live_usage;
 mod mcp;
@@ -950,9 +951,28 @@ async fn read_sync_state_chats(
     app: tauri::AppHandle,
     read: u64,
     ids: Vec<String>,
+    // Each without the work of its replies (light.rs).
+    light: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |root, held| held.read(root, read, &ids))
+        with_sync_state(&app, |root, held| match light {
+            Some(true) => held.read_light(root, read, &ids),
+            _ => held.read(root, read, &ids),
+        })
+    })
+    .await
+    .map_err(|_| "Cannot read sync checkpoint")?
+    .map(tauri::ipc::Response::new)
+}
+/// The checkpoint's copies of these conversations, whole, as the bytes of a JSON list holding each
+/// or `null`: what a sync of a window that holds its baseline light merges against.
+#[tauri::command]
+async fn read_checkpoint_chats(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_sync_state(&app, |root, _| sync_state::read_copies(root, &ids))
     })
     .await
     .map_err(|_| "Cannot read sync checkpoint")?
@@ -1070,15 +1090,50 @@ async fn read_workspace_chats(
     app: tauri::AppHandle,
     read: u64,
     ids: Vec<String>,
+    // Each without the work of its replies, with the ids of the messages that held some
+    // (light.rs).
+    light: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(&app, |root, held| {
-            workspace_file::read_chats(root, held, read, &ids)
+        with_workspace(&app, |root, held| match light {
+            Some(true) => workspace_file::read_light(root, held, read, &ids),
+            _ => workspace_file::read_chats(root, held, read, &ids),
         })
     })
     .await
     .map_err(|_| CANNOT_READ_WORKSPACE)?
     .map(tauri::ipc::Response::new)
+}
+/// These conversations whole, as they are saved now, as the bytes of a JSON list holding each or
+/// `null`. A window that holds its conversations light reads one so to show it.
+#[tauri::command]
+async fn read_saved_chats(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_workspace(&app, |root, held| {
+            workspace_file::read_saved(root, held, &ids)
+        })
+    })
+    .await
+    .map_err(|_| CANNOT_READ_WORKSPACE)?
+    .map(tauri::ipc::Response::new)
+}
+
+/// The conversations saved otherwise than the sync checkpoint holds them, or `null` when the files
+/// cannot tell.
+#[tauri::command]
+async fn unsynced_chats(app: tauri::AppHandle) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Compared outside the storage lock, so no save waits while the files are read.
+        let listed = with_workspace(&app, |root, held| {
+            Ok(workspace_file::listed(root, held)?.map(|lists| (root.to_owned(), lists)))
+        })?;
+        Ok(listed.map(|(root, (here, there))| workspace_file::unsynced(&root, &here, &there)))
+    })
+    .await
+    .map_err(|_| CANNOT_READ_WORKSPACE)?
 }
 /// Conversations of a save, sent ahead of the `save_workspace_patch` that names them.
 #[tauri::command]
@@ -1120,7 +1175,7 @@ async fn save_workspace(app: tauri::AppHandle, workspace: serde_json::Value) -> 
 async fn save_workspace_patch(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     #[derive(serde::Deserialize)]
     struct Patch {
         index: serde_json::Value,
@@ -1128,6 +1183,9 @@ async fn save_workspace_patch(
         order: Vec<String>,
         #[serde(default)]
         staged: Option<String>,
+        // The messages sent light, by conversation, whose work the files keep (light.rs).
+        #[serde(default)]
+        restore: std::collections::HashMap<String, Vec<String>>,
     }
     let sent = sent::Sent::of(request.body());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1136,12 +1194,21 @@ async fn save_workspace_patch(
             upsert,
             order,
             staged,
+            restore,
         } = sent.read().map_err(|_| "Invalid workspace")?;
         for conversation in &upsert {
             workspace_file::readable(conversation)?;
         }
         with_workspace(&app, |root, held| {
-            workspace_file::save_patch(root, held, index, upsert, &order, staged.as_deref())
+            workspace_file::save_restoring(
+                root,
+                held,
+                index,
+                upsert,
+                &order,
+                staged.as_deref(),
+                &restore,
+            )
         })
     })
     .await
@@ -1747,8 +1814,21 @@ async fn export_workspace(
     app: tauri::AppHandle,
     call: calls::Call,
     mut workspace: serde_json::Value,
+    // The window holds its conversations light (light.rs): each is exported as it is saved.
+    saved: Option<bool>,
 ) -> Result<Export, String> {
     call.once(async move {
+        if saved == Some(true) {
+            let stored = app.clone();
+            workspace = tauri::async_runtime::spawn_blocking(move || {
+                with_workspace(&stored, |root, held| {
+                    workspace_file::with_saved(root, held, &mut workspace)
+                })
+                .map(|()| workspace)
+            })
+            .await
+            .map_err(|_| "Cannot write workspace export")??;
+        }
         // An export stands on its own: its images carry their bytes. Those this computer does
         // not hold are read from the relay first.
         if let Some(conversations) = workspace.get_mut("conversations") {
@@ -2194,6 +2274,7 @@ pub fn run() {
             load_sync_state,
             open_sync_state,
             read_sync_state_chats,
+            read_checkpoint_chats,
             close_sync_state,
             stage_sync_state_chats,
             save_sync_state,
@@ -2227,6 +2308,8 @@ pub fn run() {
             load_workspace,
             open_workspace,
             read_workspace_chats,
+            read_saved_chats,
+            unsynced_chats,
             stage_workspace_chats,
             save_workspace,
             save_workspace_patch,

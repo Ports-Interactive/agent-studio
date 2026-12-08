@@ -92,6 +92,10 @@ export function createChangeMarks(
     unsaved(): boolean {
       return index || !unsaved || unsaved.size > 0;
     },
+    /** Whether the next save has this conversation to write. */
+    unsavedChat(id: string): boolean {
+      return !unsaved || unsaved.has(id);
+    },
     /** Takes the conversations the next save must send; `undefined` asks for all of them. */
     takeUnsaved(): Set<string> | undefined {
       const pending = unsaved;

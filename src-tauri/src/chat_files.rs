@@ -579,24 +579,28 @@ impl Reading {
         store: &Store,
         root: &Path,
         ids: &[String],
-        with: impl Fn(String) -> String,
+        with: impl Fn(String) -> String + Sync,
     ) -> Result<Vec<u8>, String> {
-        let files = match self {
-            Self::Texts(chats) => return parts::list(chats, ids),
-            Self::Files(files) => files,
-        };
-        let mut texts = Vec::with_capacity(ids.len());
-        for id in ids {
-            let chat = files.get(id).ok_or(parts::MOVED)?;
-            texts.push(with(store.text(root, chat).map_err(
-                |error| match error.kind() {
-                    // A save gave it another file meanwhile.
-                    ErrorKind::NotFound => parts::MOVED,
-                    _ => "Cannot read a saved chat.",
-                },
-            )?));
-        }
+        // Several at once: a window that reads its conversations light has each of them read
+        // whole and its work taken out (light.rs), which for a large workspace is seconds of work.
+        let texts = crate::light::each(ids, |id| self.text(store, root, id).map(&with));
+        let texts = texts.into_iter().collect::<Result<Vec<_>, _>>()?;
         Ok(parts::joined(texts.iter().map(String::as_str)))
+    }
+
+    /// The text of one of the conversations.
+    pub fn text(&self, store: &Store, root: &Path, id: &str) -> Result<String, String> {
+        match self {
+            Self::Texts(chats) => Ok(chats.get(id).ok_or(parts::MOVED)?.get().to_owned()),
+            Self::Files(files) => {
+                let chat = files.get(id).ok_or(parts::MOVED)?;
+                store.text(root, chat).map_err(|error| match error.kind() {
+                    // A save gave it another file meanwhile.
+                    ErrorKind::NotFound => parts::MOVED.into(),
+                    _ => "Cannot read a saved chat.".into(),
+                })
+            }
+        }
     }
 
     /// The names of the files it reads.

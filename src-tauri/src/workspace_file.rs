@@ -2,15 +2,15 @@
 //! for each of them (chat_files.rs). A window opens it, reads its conversations a few megabytes at a
 //! time (parts.rs), and saves what changed.
 use crate::{
-    chat_files::{Found, Listed, Reading, Unsaved, WORKSPACE},
-    chat_images,
+    chat_files::{Entry, Found, Listed, Reading, Unsaved, WORKSPACE},
+    chat_images, light,
     parts::{self, Chats, Opened, Split, Staged},
     saved, sync_state,
 };
 use serde::Deserialize;
 use serde_json::{value::RawValue, Map, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     path::Path,
     time::{Duration, SystemTime},
@@ -73,6 +73,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
         chats,
         read: held.saves,
         lost,
+        light: true,
     }))
 }
 
@@ -101,6 +102,7 @@ fn open_whole(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
         chats,
         read: held.saves,
         lost: 0,
+        light: true,
     }))
 }
 
@@ -176,6 +178,148 @@ pub fn read_chats(root: &Path, held: &Held, read: u64, ids: &[String]) -> Result
     }
 }
 
+/// Some of the conversations of the workspace a window opened, light (light.rs): the bytes of a
+/// JSON list that holds, for each, `{"chat": …, "kept": […]}`, the conversation without the work of
+/// its replies and the ids of the messages whose work was left out.
+pub fn read_light(root: &Path, held: &Held, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
+    match &held.opened {
+        Some(opened) if held.saves == read => opened.list(&WORKSPACE, root, ids, |text| {
+            let light = light::light(with_stored_images(root, text));
+            let kept = serde_json::to_string(&light.kept).unwrap_or_else(|_| "[]".into());
+            format!(r#"{{"chat":{},"kept":{kept}}}"#, light.text)
+        }),
+        _ => Err(parts::MOVED.into()),
+    }
+}
+
+/// A saved conversation's text, whole.
+fn saved_text(root: &Path, held: &Held, id: &str) -> Result<Option<String>, String> {
+    if let Some(Reading::Texts(texts)) = &held.opened {
+        return Ok(texts.get(id).map(|text| text.get().to_owned()));
+    }
+    WORKSPACE.find(root, id).map_err(unreadable)
+}
+
+/// These conversations whole, as they are saved now: the bytes of a JSON list that holds each, or
+/// `null` for one that is not saved. A window that holds its conversations light reads one so to
+/// show it, and to sync, fork or export it.
+pub fn read_saved(root: &Path, held: &Held, ids: &[String]) -> Result<Vec<u8>, String> {
+    let texts = light::each(ids, |id| {
+        saved_text(root, held, id)
+            .map(|text| text.map_or_else(|| "null".into(), |text| with_stored_images(root, text)))
+    });
+    let texts = texts.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(parts::joined(texts.iter().map(String::as_str)))
+}
+
+/// The saved conversations whole, in place of those `workspace` holds: an export of a window that
+/// holds its conversations light. One that is not saved stays as the window sent it.
+pub fn with_saved(root: &Path, held: &Held, workspace: &mut Value) -> Result<(), String> {
+    let Some(Value::Array(conversations)) = workspace.get_mut("conversations") else {
+        return Ok(());
+    };
+    for conversation in conversations {
+        let Some(id) = conversation["id"].as_str() else {
+            continue;
+        };
+        if let Some(text) = saved_text(root, held, id)? {
+            *conversation = serde_json::from_str(&text).map_err(|_| UNREADABLE)?;
+        }
+    }
+    Ok(())
+}
+
+/// The conversations saved otherwise than the sync checkpoint holds them, and those only one of
+/// the two holds: what this computer changed since it last agreed with the relay, as far as its
+/// files tell. A window that holds its conversations light asks this where it would compare every
+/// one of them. In two steps, so that saves need not wait while the files are read: `listed`,
+/// under the storage lock, gives what the two files list, or `None` when one of them still holds
+/// its conversations itself, and `unsynced` compares the conversations they name.
+pub fn listed(root: &Path, held: &mut Held) -> Result<Option<Lists>, String> {
+    use crate::chat_files::CHECKPOINT;
+    // Files of releases up to 1.5.0 become lists first, which tell their conversations apart.
+    settle(root, held)?;
+    sync_state::settle(root)?;
+    let (Found::Listed(here), found) = (
+        WORKSPACE.read(root).map_err(unreadable)?,
+        CHECKPOINT.read(root).map_err(unreadable)?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(match found {
+        Found::Listed(listed) => Some((here.chats, listed.chats)),
+        Found::Nothing => Some((here.chats, Vec::new())),
+        Found::Whole => None,
+    })
+}
+
+/// The conversations the workspace lists, and those the sync checkpoint does.
+pub type Lists = (Vec<Entry>, Vec<Entry>);
+
+/// The second step of `listed`: the ids of the conversations the workspace holds otherwise than
+/// the checkpoint, or that only one of them holds. One saved again meanwhile counts as changed.
+pub fn unsynced(root: &Path, here: &[Entry], there: &[Entry]) -> Vec<String> {
+    use crate::chat_files::CHECKPOINT;
+    let there: HashMap<&str, _> = there.iter().map(|chat| (chat.id.as_str(), chat)).collect();
+    let differs = light::each(here, |chat| {
+        let Some(other) = there.get(chat.id.as_str()) else {
+            return true;
+        };
+        // The same conversation is as long however its fields are ordered.
+        if chat.bytes != other.bytes {
+            return true;
+        }
+        match (WORKSPACE.text(root, chat), CHECKPOINT.text(root, other)) {
+            (Ok(a), Ok(b)) => !light::same(&a, &b),
+            // One that cannot be read is looked at.
+            _ => true,
+        }
+    });
+    let held: HashSet<&str> = here.iter().map(|chat| chat.id.as_str()).collect();
+    let mut changed: Vec<String> = here
+        .iter()
+        .zip(differs)
+        .filter(|(_, differs)| *differs)
+        .map(|(chat, _)| chat.id.clone())
+        .collect();
+    changed.extend(
+        there
+            .keys()
+            .filter(|id| !held.contains(*id))
+            .map(|id| id.to_string()),
+    );
+    changed
+}
+
+/// Gives a workspace that holds its conversations itself, as releases up to 1.5.0 saved it, a file
+/// for each, as its first save would. One that a window must read whole stays as it is.
+fn settle(root: &Path, held: &mut Held) -> Result<(), String> {
+    if !WORKSPACE.is_whole(root) {
+        return Ok(());
+    }
+    let bytes = std::fs::read(root.join("workspace.json")).map_err(|_| CANNOT_READ)?;
+    let Ok(file) = serde_json::from_slice::<Split>(&bytes) else {
+        return Ok(());
+    };
+    drop(bytes);
+    if file
+        .conversations
+        .iter()
+        .any(|conversation| chat_images::holds_inline(conversation.get()))
+    {
+        return Ok(());
+    }
+    let (Some((chats, texts)), Ok(index)) = (
+        parts::named(file.conversations),
+        index_of(Value::Object(file.rest)),
+    ) else {
+        return Ok(());
+    };
+    held.opened = Some(Reading::Texts(texts));
+    let chats: Vec<_> = chats.iter().map(|(id, _)| (id.as_str(), None)).collect();
+    save(root, held, &index, &chats)
+}
+
 /// A conversation's text, with the images it holds inline moved into the image store: an earlier
 /// release on another device can have sent it so.
 fn with_stored_images(root: &Path, text: String) -> String {
@@ -234,6 +378,7 @@ pub fn read_whole(root: &Path, held: &mut Held) -> Result<Option<Value>, String>
 /// Saves the conversations that changed. `order` names every conversation the workspace holds, so
 /// additions, removals and reordering all arrive; one that is neither sent, with this call or ahead
 /// of it under the name `staged` gives, nor saved fails with `NEEDS_WHOLE` rather than be dropped.
+#[cfg(test)]
 pub fn save_patch(
     root: &Path,
     held: &mut Held,
@@ -242,6 +387,22 @@ pub fn save_patch(
     order: &[String],
     staged: Option<&str>,
 ) -> Result<(), String> {
+    save_restoring(root, held, index, upsert, order, staged, &HashMap::new()).map(drop)
+}
+
+/// Saves as `save_patch` does. `restore` names, by conversation, the messages the window sent
+/// light, whose work the file keeps (light.rs): each gets it back before it is saved. Fails with
+/// `light::NEEDS_WORK` and their ids for conversations the file does not hold that work of as
+/// they were sent, saving nothing. Returns how many bytes of conversations the save holds.
+pub fn save_restoring(
+    root: &Path,
+    held: &mut Held,
+    index: Value,
+    upsert: Vec<Box<RawValue>>,
+    order: &[String],
+    staged: Option<&str>,
+    restore: &HashMap<String, Vec<String>>,
+) -> Result<u64, String> {
     // Sent ahead by this save, or by one that never finished and is forgotten here.
     let mut sent = held.staged.take(staged).ok_or(NEEDS_WHOLE)?;
     let index = index_of(index)?;
@@ -249,6 +410,33 @@ pub fn save_patch(
         let id = parts::id(&conversation).ok_or(INVALID)?;
         sent.insert(id, conversation);
     }
+    let named: Vec<(&String, &Vec<String>)> = restore
+        .iter()
+        .filter(|(id, messages)| !messages.is_empty() && sent.contains_key(*id))
+        .collect();
+    // Each with its work again, or nothing for one that is saved so already: a window that names
+    // no conversation sends them all, and almost all of them are as they were.
+    let whole = light::each(&named, |(id, messages)| {
+        let saved = saved_text(root, held, id).ok().flatten()?;
+        let ids: HashSet<&str> = messages.iter().map(String::as_str).collect();
+        let text = light::restore(sent.get(*id)?.get(), &saved, &ids)?;
+        if text.len() == saved.len() && light::same(&text, &saved) {
+            return Some(None);
+        }
+        RawValue::from_string(text).ok().map(Some)
+    });
+    let mut refused = Vec::new();
+    for ((id, _), whole) in named.iter().zip(whole) {
+        match whole {
+            Some(Some(whole)) => drop(sent.insert((*id).clone(), whole)),
+            Some(None) => drop(sent.remove(*id)),
+            None => refused.push(id.as_str()),
+        }
+    }
+    if !refused.is_empty() {
+        return Err(format!("{} {}", light::NEEDS_WORK, refused.join(" ")));
+    }
+    let bytes = sent.values().map(|text| text.get().len() as u64).sum();
     // One named twice would be saved twice, and one sent but not named would be silently discarded.
     let named: HashSet<&str> = order.iter().map(String::as_str).collect();
     if named.len() != order.len() || sent.keys().any(|id| !named.contains(id.as_str())) {
@@ -258,7 +446,8 @@ pub fn save_patch(
         .iter()
         .map(|id| (id.as_str(), sent.get(id).map(|text| &**text)))
         .collect();
-    save(root, held, &index, &chats)
+    save(root, held, &index, &chats)?;
+    Ok(bytes)
 }
 
 /// Saves a whole workspace.
@@ -514,6 +703,7 @@ mod tests {
                 chats,
                 read,
                 lost,
+                ..
             }) => (rest, chats, read, lost),
             _ => panic!("read whole"),
         }
@@ -528,6 +718,258 @@ mod tests {
             panic!("not a list");
         };
         listed.chats.into_iter().map(|chat| chat.file).collect()
+    }
+    /// A conversation whose reply recorded work.
+    fn worked(id: &str, title: &str) -> Value {
+        json!({
+            "id": id,
+            "title": title,
+            "messages": [
+                {"id": format!("{id}-u"), "blocks": [{"type": "markdown", "text": "Do it"}]},
+                {
+                    "id": format!("{id}-a"),
+                    "blocks": [
+                        {"type": "activity", "tool": {"id": "t", "revision": 1}},
+                        {"type": "markdown", "text": "Done"}
+                    ],
+                    "fileChanges": {"revision": 1}
+                }
+            ]
+        })
+    }
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+    fn parsed(bytes: Vec<u8>) -> Value {
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn a_window_reads_conversations_light_and_one_whole_to_show_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        let chats = [worked(A, "one"), chat(B, "two")];
+        save_whole(root, &mut held, whole(&chats)).unwrap();
+        let (_, _, read, _) = parts_of(root, &mut held);
+        let light = parsed(read_light(root, &held, read, &ids(&[A, B])).unwrap());
+        assert_eq!(light[0]["kept"], json!([format!("{A}-a")]));
+        assert_eq!(light[0]["chat"]["title"], "one");
+        assert_eq!(
+            light[0]["chat"]["messages"][1],
+            json!({"id": format!("{A}-a"), "blocks": [{"type": "markdown", "text": "Done"}]})
+        );
+        assert_eq!(light[1], json!({"chat": chats[1], "kept": []}));
+        // Whole, as it is saved, whatever was opened; one that is not saved is told.
+        assert_eq!(
+            parsed(read_saved(root, &held, &ids(&[B, "none", A])).unwrap()),
+            json!([chats[1], null, chats[0]])
+        );
+        // A save since then moves what was opened, not what is saved.
+        patch(root, &mut held, vec![text(&chat(B, "renamed"))], &[A, B]).unwrap();
+        assert_eq!(
+            read_light(root, &held, read, &ids(&[A])).unwrap_err(),
+            MOVED
+        );
+        assert_eq!(
+            parsed(read_saved(root, &held, &ids(&[B])).unwrap()),
+            json!([chat(B, "renamed")])
+        );
+    }
+
+    #[test]
+    fn a_save_of_a_light_conversation_keeps_the_work_its_file_holds() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        save_whole(
+            root,
+            &mut held,
+            whole(&[worked(A, "one"), worked(B, "two")]),
+        )
+        .unwrap();
+        let (_, _, read, _) = parts_of(root, &mut held);
+        let light = parsed(read_light(root, &held, read, &ids(&[A])).unwrap());
+        let mut sent = light[0]["chat"].clone();
+        sent["title"] = "renamed".into();
+        let restore = HashMap::from([(A.to_string(), ids(&[&format!("{A}-a")]))]);
+        let order = ids(&[A, B]);
+        let bytes = save_restoring(
+            root,
+            &mut held,
+            index(),
+            vec![text(&sent)],
+            &order,
+            None,
+            &restore,
+        )
+        .unwrap();
+        let mut expected = worked(A, "renamed");
+        assert_eq!(bytes, text(&expected).get().len() as u64);
+        assert_eq!(
+            saved(root)["conversations"],
+            json!([expected, worked(B, "two")])
+        );
+        // Sent again as it is saved, as by a save that names no conversation, it keeps its file.
+        let files =
+            |root: &Path| serde_json::from_str::<Value>(&list(root)).unwrap()["chats"].clone();
+        let before = files(root);
+        let again = vec![text(&sent)];
+        assert_eq!(
+            save_restoring(root, &mut held, index(), again, &order, None, &restore).unwrap(),
+            0
+        );
+        assert_eq!(files(root), before);
+        assert_eq!(
+            saved(root)["conversations"],
+            json!([expected, worked(B, "two")])
+        );
+        // Sent light without being named, a message is saved as it was sent: only the window knows
+        // whether its work was left out or is gone.
+        save_restoring(
+            root,
+            &mut held,
+            index(),
+            vec![text(&sent)],
+            &order,
+            None,
+            &HashMap::new(),
+        )
+        .unwrap();
+        expected["messages"][1] = sent["messages"][1].clone();
+        assert_eq!(saved(root)["conversations"][0], expected);
+    }
+
+    #[test]
+    fn a_save_that_names_work_the_file_does_not_hold_saves_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        save_whole(root, &mut held, whole(&[worked(A, "one"), chat(B, "two")])).unwrap();
+        let before = list(root);
+        let mut sent = worked(A, "one");
+        sent["messages"][1]["blocks"] = json!([{"type": "markdown", "text": "Moved on"}]);
+        sent["messages"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("fileChanges");
+        let restore = HashMap::from([
+            (A.to_string(), ids(&[&format!("{A}-a")])),
+            // A conversation that is not sent is none of this save's.
+            (B.to_string(), ids(&["x"])),
+        ]);
+        let order = ids(&[A, B]);
+        let refused = save_restoring(
+            root,
+            &mut held,
+            index(),
+            vec![text(&sent), text(&chat(C, "new"))],
+            &ids(&[A, B, C]),
+            None,
+            &restore,
+        )
+        .unwrap_err();
+        assert_eq!(refused, format!("{} {A}", light::NEEDS_WORK));
+        assert_eq!(list(root), before);
+        // Whole, it is saved.
+        save_restoring(
+            root,
+            &mut held,
+            index(),
+            vec![text(&sent)],
+            &order,
+            None,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(saved(root)["conversations"][0], sent);
+    }
+
+    #[test]
+    fn an_export_holds_the_saved_conversations_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        save_whole(root, &mut held, whole(&[worked(A, "one"), chat(B, "two")])).unwrap();
+        // As a window that holds them light sends them, with one it has not saved yet.
+        let mut sent = whole(&[chat(A, "one"), chat(B, "two"), chat(C, "new")]);
+        sent["workflowStore"] = json!({"x": 1});
+        with_saved(root, &held, &mut sent).unwrap();
+        assert_eq!(
+            sent["conversations"],
+            json!([worked(A, "one"), chat(B, "two"), chat(C, "new")])
+        );
+        assert_eq!(sent["workflowStore"], json!({"x": 1}));
+    }
+
+    #[test]
+    fn the_files_tell_what_changed_since_the_checkpoint() {
+        use crate::sync_state;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        save_whole(
+            root,
+            &mut held,
+            whole(&[
+                worked(A, "same"),
+                chat(B, "changed here"),
+                chat(C, "only here"),
+            ]),
+        )
+        .unwrap();
+        let unsynced = |root: &Path| {
+            listed(root, &mut Held::default())
+                .unwrap()
+                .map(|(here, there)| super::unsynced(root, &here, &there))
+        };
+        // Nothing to compare with: everything is this computer's own.
+        let mut all = unsynced(root).unwrap();
+        all.sort();
+        assert_eq!(all, ids(&[A, B, C]));
+        // The same conversation with its fields in another order, one that differs, one more.
+        let same = r#"{"title":"same","id":"ID","messages":MESSAGES}"#
+            .replace("ID", A)
+            .replace("MESSAGES", &worked(A, "same")["messages"].to_string());
+        let checkpoint = format!(
+            r#"{{"value":{{"url":"u","instanceId":"i","base":{{"fleet":{{}}}}}},"order":["{A}","{B}","gone"],"upsert":[{same},{},{}]}}"#,
+            chat(B, "as it was"),
+            chat("gone", "deleted here"),
+        );
+        sync_state::save(
+            root,
+            Sent::Bytes(checkpoint.into_bytes()),
+            &mut Default::default(),
+        )
+        .unwrap();
+        let mut changed = unsynced(root).unwrap();
+        changed.sort();
+        assert_eq!(changed, ids(&[B, C, "gone"]));
+        // Files of releases up to 1.5.0, which hold their conversations themselves, become lists.
+        let other = tempfile::tempdir().unwrap();
+        let root = other.path();
+        before(
+            root,
+            &whole(&[worked(A, "same"), chat(B, "changed here")]).to_string(),
+        );
+        let checkpoint = json!({
+            "url": "u",
+            "instanceId": "i",
+            "base": {"fleet": {}, "conversations": [worked(A, "same"), chat(B, "as it was")]},
+        });
+        std::fs::write(root.join("sync-state.json"), checkpoint.to_string()).unwrap();
+        assert_eq!(unsynced(root).unwrap(), ids(&[B]));
+        assert!(!WORKSPACE.is_whole(root) && !crate::chat_files::CHECKPOINT.is_whole(root));
+        assert_eq!(
+            read_whole(root, &mut Held::default()).unwrap().unwrap()["conversations"],
+            json!([worked(A, "same"), chat(B, "changed here")])
+        );
+        assert_eq!(
+            sync_state::read_whole(root, &Default::default())
+                .unwrap()
+                .unwrap()["base"],
+            checkpoint["base"]
+        );
     }
 
     #[test]

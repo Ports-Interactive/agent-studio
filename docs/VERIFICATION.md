@@ -1,5 +1,28 @@
 # Verification — 2026-09-08
 
+## The desktop window holds its chats light — 2026-12-07
+
+Asked by the user, after dropping a rewrite of the interface in Rust: "what can be moved to the rust side, so the web part keeps mostly the UI? (for it to become more slim and use less memory)", and of the three steps proposed, "Do the step 1 now".
+
+- Before: the window held every chat whole. Of the 878 MB of chats the user's window held, 851 were the work replies recorded, in 1,147 chats of 1,154 that were in History, and its page had reached 3.95 GB after nine hours.
+- Change: the app reads each conversation to the window without that work (`src-tauri/src/light.rs`) and keeps it in the conversation's file. The window holds whole the chats on screen, the few opened last and those at work, saves a chat as it holds it while naming the messages whose work its file keeps, which the app puts back, and syncs the conversations a poll looks at from whole copies read from the files (`src/lib/kept-work.ts`, CLAUDE.md, docs/PERFORMANCE.md). What the relay, the Viewer and other computers send and receive stayed as it was.
+- Real data, real build (`scripts/light-chats-native-smoke.mjs`, an isolated `com.vinicius.agentstudio.light-qa` build with the release's optimization, on a desktop that never shows, with a home folder of its own, no CLI and no pairing): copies of the user's `workspace.json` and `sync-state.json` as 1.5.0 left them, 880 MB each, 1,156 chats with 1,063,055 recorded calls, notes and file edits. The start's save gave every chat its file and moved the Active ones to History: every reply's recorded work was the same after it, by a hash of each message's, and every chat the same otherwise but for the three that held a reply running when the copy was made, which a start reads as interrupted. The same after opening the largest chat (15 MB), which showed its Work history, and after a reload.
+- The same driver on a build of `development` before this change (97f2d32), same copies, gives the numbers on the left.
+
+| A copy of the user's chats, unpaired | Before | Now |
+| --- | --- | --- |
+| Page heap after the start | 1,104 MB | 106 MB |
+| The page's process | 1,447 MB | 236 MB |
+| The app's own process | 10 MB | 18 MB |
+| With the largest chat open | 1,196 MB of heap, 1,639 MB | 214 MB of heap, 528 MB |
+| After a reload | 1,104 MB of heap, 1,507 MB | 106 MB of heap, 261 MB |
+| Until the workspace shows, from the page's start | 11.2 s | 3.2 s the first time, then 2.2 to 2.5 s |
+
+- A paired window holds its sync baseline too, which is light now as well; that part was not measured, since the QA build is not paired.
+- Browser, a real relay (`tests/light-desktop.spec.ts`, a desktop whose app keeps chats light as the real one does): after the first sync the files, the checkpoint and the relay each held every call, note and edit of the fixture's 64 replies; a chat renamed on another computer arrived and kept its work in all three; a message sent in a chat held light recorded its reply beside everything recorded before, in a save that sent that chat alone; a chat left behind let go of its work and read it back when shown again, its Work history open as the reader had left it. A minute later the checkpoint, written again, still held every chat whole: a first version wrote such a catch-up from the window's light baseline, which this check now fails on. A window that loads again asked the files what changed, read no chat whole and sent nothing. Every copy the window synced or saved from was checked against a full parse.
+- Unit tests: `src/lib/kept-work.test.ts` (what a chat gets back and lets go of, a running reply's work never taken, work recorded in a kept message merged with what its file has), `src/lib/light-store.test.ts` (reading light, saving with the kept messages named as each copy is made, a chat the file cannot complete sent whole, export from the files), and in Rust `light::`, `workspace_file::` and `sync_state::` (light reads, restoring saves that write nothing for a chat saved so already, a save naming work the file lacks saving nothing, files of 1.5.0 becoming lists before the files tell what changed).
+- Not covered by a real build: syncing, since the QA identity is unpaired; the browser spec covers it against a real relay with the app's commands played by the page.
+
 ## A new computer takes in however many chats there are — 2026-12-08
 
 Asked by the user, told that a newly connected computer could no longer sync their chats: "Do you want me to fix that next?" "Yes".

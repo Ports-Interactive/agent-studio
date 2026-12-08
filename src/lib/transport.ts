@@ -205,6 +205,7 @@ import {
   restoreChat,
   workIds,
 } from './light-chats';
+import { withSavedWork } from './kept-work';
 import {
   initialWorkspace,
   providerIds,
@@ -710,6 +711,13 @@ type RuntimeContext = {
   ) => Promise<void>;
   /** The conversation shown, which a light connection reads whole. */
   openChat?: () => string | undefined;
+  /**
+   * Whether this window left a message's recorded work to this computer's files, which keep it
+   * (`storeKeepsWork`). A copy of a conversation holds such a message light.
+   */
+  kept?: (messageId: string) => boolean;
+  /** Whether this window holds the conversation whole now, as one it shows or one at work. */
+  wholeHere?: (chatId: string) => boolean;
   /** A copy of the computer and account registry alone, for routing and ownership checks. */
   fleet: () => Fleet;
   /**
@@ -801,6 +809,117 @@ function unpublishedHere(): Unpublished | undefined {
 export const holdsLightChats = () => lightSession;
 /** Whether the relay holds this message, so this device may leave its recorded work out. */
 export const relayHolds = (messageId: string) => relayHeld.has(messageId);
+// Whether this window holds its conversations light, as the Viewer does, with this computer's app
+// keeping the work of every reply in the conversation's file (src-tauri/src/light.rs). Almost all
+// of a workspace is that work, 851 of 878 MB on 2026-12-07, in chats nobody has open, and the
+// window held all of it several times over (docs/PERFORMANCE.md). Decided as the workspace is
+// read: an app that reads conversations light, and a workspace it can take apart. The window
+// then holds whole only the conversations it shows and those replying; a sync reads the ones it
+// looks at whole from the files, and a save names the messages whose work the files keep.
+let storeLight = false;
+/** Whether this computer's files keep the recorded work this window leaves out of its chats. */
+export const storeKeepsWork = () => storeLight;
+// Whether the baseline in memory is what the saved checkpoint holds, with `checkpointWholes`
+// over it, so this computer's files can tell what changed here since (`unsynced_chats`).
+let baselineSaved = false;
+// Where the baseline in memory is light: the whole copies of its conversations that changed
+// since the checkpoint was last written, which the next write sends.
+const checkpointWholes = new Map<string, Conversation>();
+const savedWorkGone = 'The saved work of a chat could not be read, so its sync waits.';
+const checkpointLost = 'The sync checkpoint is being rebuilt.';
+const decoder = new TextDecoder();
+/** The JSON list this computer's app answers a read of saved conversations by id with. */
+async function storedList(command: string, ids: string[]): Promise<unknown[]> {
+  const list: unknown = JSON.parse(decoder.decode(answerBytes(await invoke(command, { ids }))));
+  if (!Array.isArray(list) || list.length !== ids.length)
+    throw new Error('The app answered without the conversations asked for.');
+  return list;
+}
+/**
+ * These conversations whole, as this computer's app saved them or as its sync checkpoint holds
+ * them, each handed to `each` as it is read, a few at a time. One that is not there is left out.
+ * `checked` validates each, which a sync compares with what the relay sent.
+ */
+async function readStored(
+  command: 'read_saved_chats' | 'read_checkpoint_chats',
+  ids: string[],
+  each: (conversation: Conversation) => void,
+  checked = true,
+) {
+  for (let at = 0; at < ids.length; at += 8)
+    for (const chat of await storedList(command, ids.slice(at, at + 8)))
+      if (chat) each(checked ? sharedChatSchema.parse(chat) : (chat as Conversation));
+}
+/** The ids of the messages of a copy whose work this window left to the files. */
+function keptIn(conversation: Conversation): string[] {
+  const kept = runtime?.kept;
+  if (!storeLight || !kept) return [];
+  const ids: string[] = [];
+  for (const message of conversation.messages) if (kept(message.id)) ids.push(message.id);
+  for (const message of conversation.rewind?.removed ?? [])
+    if (kept(message.id)) ids.push(message.id);
+  return ids;
+}
+/**
+ * The conversations this window holds, whole, as a sync reads them: `read` has each as the window
+ * holds it, and `whole` each with the work the files keep for it. A conversation whose saved work
+ * is gone is refused, since a sync must never publish it without.
+ */
+async function wholeLocal(ids: Iterable<string>) {
+  const whole = new Map<string, Conversation>();
+  const read = new Map<string, Conversation>();
+  const partial = new Map<string, string[]>();
+  for (const id of ids) {
+    const copy = runtime!.chat(id);
+    if (!copy) continue;
+    read.set(id, copy);
+    // Told now, with the copy: the window can read the conversation whole meanwhile.
+    const kept = keptIn(copy);
+    if (kept.length) partial.set(id, kept);
+    else whole.set(id, copy);
+  }
+  const saved = new Map<string, Conversation>();
+  await readStored('read_saved_chats', [...partial.keys()], (c) => saved.set(c.id, c));
+  for (const [id, kept] of partial) {
+    const found = saved.get(id);
+    const held = found ? messagesById([found]) : undefined;
+    if (kept.some((message) => !held?.has(message))) throw new Error(savedWorkGone);
+    whole.set(id, withSavedWork(read.get(id)!, kept, found));
+  }
+  return { whole, read };
+}
+/**
+ * The baseline's copies of these conversations, whole, of those it holds. A baseline the
+ * checkpoint's files no longer complete is given up: merged without it, a conversation both
+ * sides hold would pass for one each of them added.
+ */
+async function wholeBase(ids: Iterable<string>): Promise<Map<string, Conversation>> {
+  const held = new Set(baseline.conversations.map((c) => c.id));
+  const found = new Map<string, Conversation>();
+  const wanted: string[] = [];
+  for (const id of ids) {
+    if (!held.has(id)) continue;
+    const pending = checkpointWholes.get(id);
+    if (pending) found.set(id, pending);
+    else wanted.push(id);
+  }
+  const generation = relayGeneration;
+  await readStored('read_checkpoint_chats', wanted, (c) => found.set(c.id, c));
+  if (generation === relayGeneration && wanted.some((id) => !found.has(id))) throw loseCheckpoint();
+  return found;
+}
+/**
+ * The checkpoint's files no longer complete what this window holds of the baseline, so the next
+ * sync starts from none: it reads every conversation from the relay and compares them all.
+ */
+function loseCheckpoint(): Error {
+  resetBaseline(emptyShared());
+  runtime?.restoreUnsynced({ chats: undefined, meta: true });
+  return new Error(checkpointLost);
+}
+/** A baseline as a window that holds its conversations light keeps it. */
+const lightBaseline = (conversations: Conversation[]) =>
+  conversations.map((conversation) => lightChat(conversation));
 const checkpointRevisionsSchema = z.object({
   revision: z.number().int().nonnegative(),
   chats: z.record(z.string(), z.number().int().nonnegative()),
@@ -921,6 +1040,8 @@ function resetBaseline(
 ) {
   baseline = next;
   noteBaseline();
+  baselineSaved = saved;
+  checkpointWholes.clear();
   baselineRevision = revisions?.revision;
   settledRevision = undefined;
   checkpointRevision = revisions?.revision;
@@ -1764,9 +1885,15 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
       shareBaseline(conversations, (id) => runtime?.chat(id), current);
     if (resumed && parts) {
       const conversations: Conversation[] = [];
+      // Read light where this window holds its conversations light: the file keeps each whole.
+      const light = storeLight && !!parts.light;
       const read = await readChats(
         parts.chats,
-        (ids) => invoke('read_sync_state_chats', { read: parts.read, ids }),
+        (ids) =>
+          invoke(
+            'read_sync_state_chats',
+            light ? { read: parts.read, ids, light: true } : { read: parts.read, ids },
+          ),
         async (list) => {
           // Each list is checked and shared as it arrives, so the page never holds a second
           // copy of every conversation, as it did while it read the checkpoint whole.
@@ -1779,6 +1906,7 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
       nextBaseline = sharedOf(sharedMetaSchema.parse(checkpoint!.base), conversations);
     } else if (resumed) {
       nextBaseline = sharedSchema.parse(checkpoint!.base);
+      if (storeLight) nextBaseline.conversations = lightBaseline(nextBaseline.conversations);
       if (!current() || !(await share(nextBaseline.conversations))) return false;
     }
   } catch (error) {
@@ -1850,6 +1978,11 @@ export async function disconnectRelay() {
  */
 const askedAtOnce = () => (lightSession ? 1000 : 100);
 /**
+ * How many conversations the relay did not move a poll looks at, where this window holds them
+ * light and reads each whole from its file to compare it.
+ */
+const wholeAtOnce = 64;
+/**
  * Publishes and takes in only the conversations that moved. Returns `false` when this relay has
  * no incremental routes, so the whole-state path below runs instead; `null` when the connection
  * changed while it worked.
@@ -1911,8 +2044,24 @@ async function syncIncremental(
   // its turn, and one in which only a call's elapsed time moved on goes out now and then; a
   // conversation the relay changed too is merged at once. What waits goes straight back.
   const taken: ChangeSet = runtime.takeUnsynced();
+  // The first look of a connection that has no baseline compares everything it holds.
+  const first = firstLook;
   if (firstLook) taken.chats = undefined;
   firstLook = false;
+  // Where nothing says which conversations changed here, as after a start of the app, a sync
+  // compares every one of them. A window that holds them light asks this computer's files
+  // instead, which hold each as it is saved and as the relay last had it: what was changed here
+  // before now is saved first, and what changes from now on is marked as it happens.
+  if (storeLight && !first && taken.chats === undefined && baselineSaved)
+    try {
+      await runtime.flush?.();
+      const changed = await invoke<string[] | null>('unsynced_chats');
+      // With those whose baseline the checkpoint's file does not hold yet.
+      if (changed)
+        taken.chats = new Set([...changed, ...(checkpointStale ?? checkpointWholes.keys())]);
+    } catch {
+      // Every conversation is compared, as before.
+    }
   // Handed back when this poll publishes nothing.
   const unpublished: ChangeSet = { chats: taken.chats, meta: taken.meta, quiet: new Set() };
   const changes: ChangeSet = { chats: taken.chats, meta: taken.meta };
@@ -1990,7 +2139,11 @@ async function syncIncremental(
     // grows with its size, and the merge and the plan compare the same copy. A light connection
     // reads it as it syncs it, without the work the relay holds.
     const read = new Map<string, Conversation | undefined>();
+    // Where this window holds its conversations light: those this poll looks at, whole, with the
+    // work this computer's files keep, and the baseline's copies of them, read below.
+    let localWhole: Map<string, Conversation> | undefined;
     const localChat = (id: string) => {
+      if (localWhole) return localWhole.get(id);
       if (!read.has(id)) {
         const conversation = runtime!.chat(id);
         read.set(id, conversation && syncedChat(conversation));
@@ -2049,7 +2202,7 @@ async function syncIncremental(
       for (const id of rest) left.add(id);
     }
     if (generation !== relayGeneration) return null;
-    const baseChats = new Map(baseline.conversations.map((c) => [c.id, c]));
+    let baseChats = new Map(baseline.conversations.map((c) => [c.id, c]));
     // A conversation the relay still holds at the baseline revision is the baseline's own copy.
     const remoteChat = (id: string) =>
       fetched.get(id) ?? (id in relayed.chats ? baseChats.get(id) : undefined);
@@ -2057,21 +2210,34 @@ async function syncIncremental(
     const movedThere = new Set(fetch);
     const part: string[] = [];
     let sending = 0;
+    // A window that holds its conversations light reads each one it looks at whole from its
+    // file, so it looks at so many a poll, whatever they hold here.
+    let reading = 0;
     for (const id of involved) {
       if (left.has(id)) continue;
       if (movedThere.has(id)) {
         // One the relay names and did not send has nothing to be merged with. Taken for one this
         // device deleted, it would go everywhere.
         if (!fetched.has(id) && !baseChats.has(id)) continue;
-      } else if (sending > uploadBudget) {
+      } else if (sending > uploadBudget || reading >= wholeAtOnce) {
         left.add(id);
         continue;
-      } else {
+      } else if (storeLight) reading++;
+      else {
         const own = localChat(id);
         if (own && !heldChats.has(id) && !jsonEqual(own, remoteChat(id))) sending += chatSize(own);
       }
       part.push(id);
     }
+    if (storeLight) {
+      const local = await wholeLocal(part);
+      for (const [id, copy] of local.read) read.set(id, copy);
+      baseChats = await wholeBase(part);
+      localWhole = local.whole;
+      if (generation !== relayGeneration) return null;
+    }
+    // Each conversation as this poll merged it: whole, where `read` has it as the window holds it.
+    const merging = (id: string) => (localWhole ? localWhole.get(id) : read.get(id));
     const localMeta = runtime.meta();
     // The Viewer marks each change of its own as it makes it and saves those it has not published
     // with its copy, so the rest of its copy, and its settings when it changed none, hold only what
@@ -2182,13 +2348,28 @@ async function syncIncremental(
     // merge read as its base, instead of being replaced by the older merge; the result goes out
     // with the next poll.
     const since = new Set<string>();
+    // Read whole again first, where this window holds its conversations light.
+    const sinceWhole = new Map<string, Conversation>();
+    if (storeLight) {
+      const edited = [...plan.apply.map((c) => c.id), ...plan.forget].filter((id) => {
+        const live = runtime!.chat(id);
+        return !!live && !jsonEqual(read.get(id), live);
+      });
+      if (edited.length) {
+        // One the window only read whole, or let go light, since then holds what it held.
+        for (const [id, now] of (await wholeLocal(edited)).whole)
+          if (!jsonEqual(localWhole?.get(id), now)) sinceWhole.set(id, now);
+        if (generation !== relayGeneration) return null;
+      }
+    }
     const changedSince = (id: string) => {
+      if (storeLight) return sinceWhole.get(id);
       const live = runtime!.chat(id);
       const now = live && syncedChat(live);
       return now && !jsonEqual(read.get(id), now) ? now : undefined;
     };
     const again = (id: string, now: Conversation, remote: Conversation | undefined) => {
-      const before = read.get(id);
+      const before = merging(id);
       return mergeInvolved({
         involved: [id],
         baseline: new Map(before ? [[id, before]] : []),
@@ -2232,7 +2413,7 @@ async function syncIncremental(
     // may close at any moment, does the same for such a change of its own.
     const structural =
       !!plan.applyMeta ||
-      apply.some((c) => !onlyRepliesMoved(read.get(c.id), c)) ||
+      apply.some((c) => !onlyRepliesMoved(merging(c.id), c)) ||
       (!desktop() && (!!plan.sendMeta || send.some((c) => !onlyRepliesMoved(remoteChat(c.id), c))));
     if (since.size) runtime.restoreUnsynced({ chats: since, meta: false });
     // The relay still holds its own copy of what it did not take.
@@ -2245,15 +2426,19 @@ async function syncIncremental(
     // The relay now holds the work of every message here, so a light baseline leaves it out.
     if (lightSession)
       for (const [id, conversation] of result) result.set(id, lightChat(conversation));
+    // A window that holds its conversations light keeps its baseline so, and hands the whole
+    // copies of what changed in it to the checkpoint.
+    const lightResult = storeLight
+      ? new Map([...result].map(([id, conversation]) => [id, lightChat(conversation)]))
+      : result;
     const next: SharedWorkspace = {
       ...(metaUnsent ? remoteMeta : plan.mergedMeta),
-      conversations: nextBaselineChats(baseline.conversations, part, result),
+      conversations: nextBaselineChats(baseline.conversations, part, lightResult),
     };
     // Of the conversations this poll looked at, those the baseline now holds otherwise. The
     // first poll after a start looks at every one, and the checkpoint is written for those.
-    const before = new Map(baseline.conversations.map((c) => [c.id, c]));
     const moved = part.filter((id) => {
-      const was = before.get(id);
+      const was = baseChats.get(id);
       const now = result.get(id);
       return !was || !now || (was !== now && !jsonEqual(was, now));
     });
@@ -2269,6 +2454,7 @@ async function syncIncremental(
       { chats, metaRevision: current.metaRevision },
       structural,
       moved,
+      storeLight ? result : undefined,
     );
     if (generation !== relayGeneration) return null;
     baseline = next;
@@ -2286,6 +2472,42 @@ async function syncIncremental(
     runtime.settleUnsynced?.();
   }
 }
+/** Every conversation this window holds, whole, for a sync that compares them all. */
+async function wholeLocalShared(): Promise<SharedWorkspace> {
+  const ids = runtime!.chatIds();
+  const local = (await wholeLocal(ids)).whole;
+  return sharedOf(
+    runtime!.meta(),
+    ids.flatMap((id) => local.get(id) ?? []),
+  );
+}
+/** The baseline with every conversation whole, for a sync that compares them all. */
+async function wholeBaselineShared(): Promise<SharedWorkspace> {
+  const ids = baseline.conversations.map((c) => c.id);
+  const base = await wholeBase(ids);
+  if (base.size !== ids.length) throw new Error(checkpointLost);
+  return sharedOf(
+    metaOf(baseline),
+    ids.flatMap((id) => base.get(id) ?? []),
+  );
+}
+/**
+ * Writes the workspace to a file in Downloads through this computer's app, with the bytes of its
+ * images. A window that holds its conversations light saves what is unsaved first, and the app
+ * writes each conversation as its file holds it.
+ */
+export async function exportSaved(
+  workspace: Record<string, unknown>,
+): Promise<{ path: string; missingImages: number }> {
+  if (storeLight) await runtime?.flush?.();
+  const exported = await invoke<{ path: string; missingImages: number } | string>(
+    'export_workspace',
+    storeLight ? { workspace, saved: true } : { workspace },
+  );
+  return exported && typeof exported === 'object'
+    ? exported
+    : { path: exported ?? '', missingImages: 0 };
+}
 /**
  * The relay's whole copies of these conversations, for a light connection to show, fork or export
  * one: all of them, or each answer handed to `each` in turn, so an export never holds every chat
@@ -2295,6 +2517,13 @@ export async function readWholeChats(
   ids: string[],
   each?: (chats: Conversation[]) => void | Promise<void>,
 ): Promise<Conversation[]> {
+  // This computer's files keep them whole, as they were saved.
+  if (storeLight) {
+    const found: Conversation[] = [];
+    await readStored('read_saved_chats', ids, (conversation) => found.push(conversation), false);
+    await each?.(found);
+    return each ? [] : found;
+  }
   if (!relayConnected) throw new Error('Connect to your workspace to read this chat.');
   const generation = relayGeneration;
   const found: Conversation[] = [];
@@ -2377,11 +2606,26 @@ async function saveCheckpoint(
   manifest?: { chats: Record<string, number>; metaRevision: number },
   now = false,
   changed?: Iterable<string>,
+  // Where `base` is light: the conversations that changed, whole, for the write to send.
+  wholes?: Map<string, Conversation>,
 ): Promise<void> {
   // Noted whether or not this call writes, so the write that comes carries them.
   if (changed === undefined) checkpointStale = undefined;
   else if (checkpointStale) for (const id of changed) checkpointStale.add(id);
+  if (wholes && changed === undefined) {
+    // Any may differ, so the write sends every one of them.
+    checkpointWholes.clear();
+    for (const [id, whole] of wholes) checkpointWholes.set(id, whole);
+  } else if (wholes)
+    for (const id of changed ?? []) {
+      const whole = wholes.get(id);
+      if (whole) checkpointWholes.set(id, whole);
+      else checkpointWholes.delete(id);
+    }
   if (!runtime || (revision && revision === checkpointRevision)) return;
+  // Whole copies waiting for the write are in memory until it comes: a sync that reads hundreds
+  // of conversations, a part with each poll, writes as it goes.
+  if (wholes && (checkpointStale?.size ?? checkpointWholes.size) > wholeAtOnce) now = true;
   if (!now && checkpointSavedAt && Date.now() - checkpointSavedAt < CHECKPOINT_INTERVAL) return;
   // Everything the checkpoint holds must already be in the saved workspace: after a crash, an
   // older saved copy would otherwise win the next merge against the relay's newer one.
@@ -2393,7 +2637,9 @@ async function saveCheckpoint(
     base,
     ...(manifest ? { revisions: { revision, ...manifest } } : {}),
   };
-  if (desktop()) await writeCheckpoint(checkpoint);
+  // A window that holds its conversations light writes them from the whole copies kept for
+  // that, whoever asks for the write: its baseline's own would take their work out of the file.
+  if (desktop()) await writeCheckpoint(checkpoint, storeLight);
   else if (browserScope) {
     const key = `${browserScopeKey(browserScope)}:sync`;
     const store = await workspaceStore();
@@ -2404,18 +2650,41 @@ async function saveCheckpoint(
   checkpointSavedAt = Date.now();
 }
 /** Writes the checkpoint through this computer's app: what changed, or everything. */
-async function writeCheckpoint(checkpoint: {
-  url: string;
-  instanceId: string;
-  base: SharedWorkspace;
-  revisions?: CheckpointRevisions;
-}): Promise<void> {
+async function writeCheckpoint(
+  checkpoint: {
+    url: string;
+    instanceId: string;
+    base: SharedWorkspace;
+    revisions?: CheckpointRevisions;
+  },
+  // Whether `base` holds its conversations light, with those to write in `checkpointWholes`.
+  light = false,
+): Promise<void> {
   const stale = checkpointStale;
   // Changes that arrive while this write runs belong to the next one.
   checkpointStale = new Set();
   try {
     const { conversations, ...meta } = checkpoint.base;
     const head = { value: { ...checkpoint, base: meta }, order: conversations.map((c) => c.id) };
+    if (light) {
+      // Every conversation of a baseline the file knows nothing of yet, or those that changed.
+      const ids = stale ? conversations.filter((c) => stale.has(c.id)) : conversations;
+      const chats = ids.map((c) => checkpointWholes.get(c.id));
+      if (chats.some((chat) => !chat)) throw loseCheckpoint();
+      try {
+        await sendCheckpoint(head, chats as Conversation[], true);
+      } catch (error) {
+        throw String(error).includes(needsWholeCheckpoint) ? loseCheckpoint() : error;
+      }
+      // The file now holds them. Those of conversations the window holds whole stay, so that a
+      // reply at work in a long chat does not have its baseline read from the file again with
+      // each poll; they share what did not change with the copies the window syncs from.
+      const waiting = checkpointStale;
+      for (const id of [...checkpointWholes.keys()])
+        if (!waiting?.has(id) && !runtime?.wholeHere?.(id)) checkpointWholes.delete(id);
+      baselineSaved = true;
+      return;
+    }
     if (stale && !callsUsePostMessage()) {
       try {
         await sendCheckpoint(
@@ -2432,8 +2701,13 @@ async function writeCheckpoint(checkpoint: {
     if (!(await sendCheckpoint(head, conversations, false)))
       await invoke('save_sync_state', { value: checkpoint });
   } catch (error) {
-    // Nothing is known about the file after a write that failed.
-    checkpointStale = undefined;
+    if (light && String(error).includes(checkpointLost)) {
+      // The baseline was given up, and the next sync starts from none.
+    } else if (light && stale) {
+      // The same conversations go with the next write: the file completes the rest either way.
+      for (const id of checkpointStale ?? []) stale.add(id);
+      checkpointStale = stale;
+    } else checkpointStale = undefined; // Nothing is known about the file after a failed write.
     throw error;
   }
 }
@@ -2551,10 +2825,20 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
       unchanged =
         settled && fetched.revision === baselineRevision && runtime.revision?.() === revision;
     }
+    // A window that holds its conversations light reads every one of them whole for this path,
+    // and the baseline's copies with them, once a poll has something to compare: a relay without
+    // a manifest compares everything.
+    const light = storeLight && !unchanged;
+    const wholeBaseline = light ? await wholeBaselineShared() : baseline;
+    const shared = async () => (light ? wholeLocalShared() : runtime!.shared());
     // The revision probe proved the relay holds the baseline, so this poll merges against the
     // copy already in memory rather than downloading and validating the same data again.
     if (held && !unchanged && baselineRevision !== undefined)
-      fetched = { instanceId: relayInstance, revision: baselineRevision, workspace: baseline };
+      fetched = {
+        instanceId: relayInstance,
+        revision: baselineRevision,
+        workspace: wholeBaseline,
+      };
     // Verify the workspace first, then publish the viewed chat before a
     // completion checkpoint can enqueue push.
     await publishNotificationView();
@@ -2563,7 +2847,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
       let remote = fetched;
       // The relay's own copy of the baseline was validated when this device accepted it.
       let remoteShared: SharedWorkspace | undefined =
-        remote.workspace === baseline ? baseline : undefined;
+        remote.workspace === wholeBaseline ? wholeBaseline : undefined;
       // Read the revision and this device's data together, so a change that lands between them
       // cannot leave the poll reporting that both sides are equal without having sent it. The
       // same read covers every change marked so far: those marked while this sync runs are not
@@ -2574,13 +2858,16 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
       try {
         // A conversation naming images the relay cannot take yet goes out as the relay last had
         // it and waits here, as on the incremental path, while everything else syncs.
-        const { outgoing: start, held: waiting } = await holdImageChats(runtime.shared());
+        const { outgoing: start, held: waiting } = await holdImageChats(
+          await shared(),
+          wholeBaseline,
+        );
         let accepted: SharedWorkspace | undefined;
         let acceptedRevision: number | undefined;
         let acceptedManifest: Record<string, unknown> | undefined;
         for (let attempt = 0; attempt < 4; attempt++) {
           remoteShared ??= sharedSchema.parse(remote.workspace);
-          const merged = mergeShared(baseline, start, remoteShared, options);
+          const merged = mergeShared(wholeBaseline, start, remoteShared, options);
           // An older relay or app drops auto-compaction defaults, app sessions, folder icons,
           // account colors, snoozes, pins, the sidebar's order, comparisons and queued messages.
           // This device keeps its own and sends them with its next other change, instead of
@@ -2647,7 +2934,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
         // Nothing arrives when the relay holds exactly what this poll sent.
         const sent = sameShared(accepted, start);
         if (!sent) {
-          const current = runtime.shared();
+          const current = await shared();
           await runtime.apply(mergeShared(start, current, accepted, options));
           if (generation !== relayGeneration) return null;
         }
@@ -2675,10 +2962,20 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
           reported.success
             ? { chats: reported.data.chatRevisions, metaRevision: reported.data.metaRevision }
             : undefined,
-          structural,
+          // A light baseline is completed from the file, which must hold all of this one.
+          structural || storeLight,
+          undefined,
+          storeLight ? new Map(accepted.conversations.map((c) => [c.id, c])) : undefined,
         );
         if (generation !== relayGeneration) return null;
-        baseline = accepted;
+        baseline = storeLight
+          ? { ...accepted, conversations: lightBaseline(accepted.conversations) }
+          : accepted;
+        if (storeLight) {
+          checkpointWholes.clear();
+          checkpointStale = new Set();
+          baselineSaved = true;
+        }
         noteBaseline();
         baselineRevision = acceptedRevision;
         if (reported.success) {
@@ -2763,8 +3060,7 @@ export async function resolveRelaySettings(): Promise<string> {
   relayBusy = true;
   try {
     let backup: string;
-    if (desktop())
-      backup = await invoke<string>('export_workspace', { workspace: runtime.workspace() });
+    if (desktop()) backup = (await exportSaved(runtime.workspace())).path;
     else {
       if (!browserScope) throw new Error('Pair this device with your private workspace first.');
       const key = `${browserScopeKey(browserScope)}:backup`;
@@ -3519,11 +3815,11 @@ async function publishable(send: Conversation[]) {
  * yet as the baseline has it, or left out when the baseline lacks it. The sync then neither
  * sends the conversation nor reads the relay's older copy, or its absence, as a change to it.
  */
-async function holdImageChats(start: SharedWorkspace) {
+async function holdImageChats(start: SharedWorkspace, base: SharedWorkspace = baseline) {
   const { held } = await publishable(start.conversations);
   if (!held.length) return { outgoing: start, held };
   const ids = new Set(held.map((c) => c.id));
-  const synced = new Map(baseline.conversations.map((c) => [c.id, c]));
+  const synced = new Map(base.conversations.map((c) => [c.id, c]));
   const conversations = start.conversations.flatMap((c) => {
     if (!ids.has(c.id)) return [c];
     const before = synced.get(c.id);
@@ -3851,8 +4147,9 @@ export async function loadWorkspace(
   // Receives `unsaved`, the conversations restoring changed over what is saved, when this
   // computer's app completes the first save from that. The save then sends those, with whatever
   // else the start changes, instead of every conversation. `lost` counts the conversations that
-  // could not be read from the disk.
-  loaded?: { unsaved?: Set<string>; lost?: number },
+  // could not be read from the disk, and `kept` holds the messages whose recorded work this
+  // computer's files keep, where the conversations were read light (`storeKeepsWork`).
+  loaded?: { unsaved?: Set<string>; lost?: number; kept?: Set<string> },
 ): Promise<Workspace> {
   const saved = desktop() ? await readSavedWorkspace() : undefined;
   if (!saved?.value) return initialWorkspace();
@@ -3872,6 +4169,7 @@ export async function loadWorkspace(
   });
   if (loaded && saved.held) loaded.unsaved = changed;
   if (loaded) loaded.lost = saved.lost;
+  if (loaded) loaded.kept = saved.kept;
   return workspace;
 }
 /**
@@ -3881,22 +4179,39 @@ export async function loadWorkspace(
  * cannot take apart comes whole. `held` says the app has the conversations it handed over, each
  * by its id, for the saves that follow to complete from, and `lost` how many it could not read.
  */
-async function readSavedWorkspace(): Promise<{ value: unknown; held: boolean; lost?: number }> {
+async function readSavedWorkspace(): Promise<{
+  value: unknown;
+  held: boolean;
+  lost?: number;
+  kept?: Set<string>;
+}> {
+  storeLight = false;
   for (let attempt = 0; ; attempt++) {
     const opened = await invoke<Opened | null>('open_workspace');
     if (!opened) return { value: await invoke<unknown>('load_workspace'), held: false };
     if ('whole' in opened) return { value: opened.whole, held: false };
-    const { rest, chats, read, lost } = opened.parts;
+    const { rest, chats, read, lost, light } = opened.parts;
     const conversations: unknown[] = [];
+    // The messages whose recorded work the app left out of what it read, which its files keep.
+    const kept = new Set<string>();
     try {
       await readChats(
         chats,
-        (ids) => invoke('read_workspace_chats', { read, ids }),
+        (ids) => invoke('read_workspace_chats', light ? { read, ids, light: true } : { read, ids }),
         (list) => {
-          for (const conversation of list) conversations.push(conversation);
+          for (const item of list) {
+            if (!light) {
+              conversations.push(item);
+              continue;
+            }
+            const { chat, kept: ids } = item as { chat: unknown; kept: string[] };
+            conversations.push(chat);
+            for (const id of ids) kept.add(id);
+          }
         },
       );
-      return { value: { ...rest, conversations }, held: true, lost };
+      storeLight = !!light;
+      return { value: { ...rest, conversations }, held: true, lost, ...(light ? { kept } : {}) };
     } catch (error) {
       // A save an earlier page left under way changed what is saved between two reads.
       if (attempt >= 4 || !String(error).includes(fileMoved)) throw error;
@@ -3921,18 +4236,29 @@ export async function appSession(): Promise<
 /** The desktop host asks for the whole workspace when it cannot complete a patch. */
 const needsWholeWorkspace = 'The whole workspace is needed to save this change.';
 /**
+ * The desktop host's answer to a save that names work its files do not hold as the save expects
+ * (src-tauri/src/light.rs), followed by the ids of those conversations.
+ */
+const needsSavedWork = 'These chats must be saved whole:';
+/**
  * Sends a save to this computer's app: the workspace without its conversations, the order of
  * them all, and `chats`, detached copies of those to write anew. More than one call can carry
  * goes ahead a few megabytes at a time, under a name the save then gives
  * (src/lib/saved-parts.ts); one call carries a small save as it always did, a `whole` one as the
- * workspace itself. `keep` writes the conversations from the bytes their parts keep. Returns how
- * many bytes of conversations went.
+ * workspace itself. `keep` writes the conversations from the bytes their parts keep. `restore`
+ * has, for each conversation sent, the messages it holds light whose work the app's files keep
+ * (`storeKeepsWork`), which the app puts back as it saves. Returns how many bytes of
+ * conversations the save wrote, as the app tells, or else how many went.
  */
 async function sendWorkspace(
   index: Record<string, unknown>,
   order: string[],
   chats: Iterable<Conversation>,
-  { keep = false, whole = false }: { keep?: boolean; whole?: boolean },
+  {
+    keep = false,
+    whole = false,
+    restore,
+  }: { keep?: boolean; whole?: boolean; restore?: Map<string, string[]> },
 ): Promise<number> {
   const save = crypto.randomUUID();
   let bytes = 0;
@@ -3945,25 +4271,34 @@ async function sendWorkspace(
   const sent = await sendAhead(chunks, (chunk) =>
     invoke('stage_workspace_chats', aheadArguments(save, chunk, callsUsePostMessage())),
   );
+  // Read once every conversation went, so a save that makes its copies as it goes names them all.
+  const named = restore?.size ? { restore: Object.fromEntries(restore) } : {};
+  let wrote: unknown;
   if (sent.ahead)
-    await invoke(
+    wrote = await invoke(
       'save_workspace_patch',
       callsUsePostMessage()
-        ? { index, upsert: [], order, staged: save }
-        : joinBytes(jsonWith({ index, order, staged: save }, [['upsert', ['[]']]])),
+        ? { index, upsert: [], order, staged: save, ...named }
+        : joinBytes(jsonWith({ index, order, staged: save, ...named }, [['upsert', ['[]']]])),
     );
-  else if (whole)
+  // A workspace saved whole knows of no work to keep, so a save that names some is a patch.
+  else if (whole && !restore)
     await invoke('save_workspace', {
       workspace: { ...index, conversations: sent.only?.chats ?? [] },
     });
   else if (callsUsePostMessage())
-    await invoke('save_workspace_patch', { index, upsert: sent.only?.chats ?? [], order });
+    wrote = await invoke('save_workspace_patch', {
+      index,
+      upsert: sent.only?.chats ?? [],
+      order,
+      ...named,
+    });
   else
-    await invoke(
+    wrote = await invoke(
       'save_workspace_patch',
-      joinBytes(jsonWith({ index, order }, [['upsert', sent.only?.list ?? ['[]']]])),
+      joinBytes(jsonWith({ index, order, ...named }, [['upsert', sent.only?.list ?? ['[]']]])),
     );
-  return bytes;
+  return typeof wrote === 'number' ? wrote : bytes;
 }
 /** Saves the workspace on this device, and returns how many bytes of conversations that wrote. */
 export async function saveWorkspace(
@@ -3986,20 +4321,64 @@ export async function saveWorkspace(
   if (desktop()) {
     const { conversations, ...index } = workspace;
     const order = conversations.map((c) => c.id);
-    let whole = !changed;
-    if (changed)
-      try {
-        bytes = await sendWorkspace(index, order, copies ?? changed.map(copy), { keep: !!copies });
-      } catch (e) {
-        if (!String(e).includes(needsWholeWorkspace)) throw e;
-        whole = true;
+    // Where this window holds its conversations light, each copy sent names the messages whose
+    // work the app's files keep, told as the copy is made: the window can read the conversation
+    // whole a moment later. `whole` has the copies the app asked to have whole instead.
+    const restore = storeLight ? new Map<string, string[]>() : undefined;
+    const wholes = new Map<string, Conversation>();
+    const sent = new Map<string, Conversation>();
+    // Told once for each copy, as it is made: a copy sent again names what it named.
+    const keptOf = new Map<Conversation, string[]>();
+    const keptBy = (made: Conversation) => {
+      let kept = keptOf.get(made);
+      if (!kept) keptOf.set(made, (kept = keptIn(made)));
+      return kept;
+    };
+    if (restore) for (const made of copies ?? []) keptBy(made);
+    const named = (made: Conversation) => {
+      const whole = wholes.get(made.id);
+      if (whole) return whole;
+      const kept = keptBy(made);
+      if (kept.length) restore?.set(made.id, kept);
+      sent.set(made.id, made);
+      return made;
+    };
+    const send = async () => {
+      restore?.clear();
+      sent.clear();
+      let whole = !changed;
+      if (changed)
+        try {
+          const made = (copies ?? changed.map(copy)).map(named);
+          bytes = await sendWorkspace(index, order, made, { keep: !!copies, restore });
+        } catch (e) {
+          if (!String(e).includes(needsWholeWorkspace)) throw e;
+          whole = true;
+          restore?.clear();
+          sent.clear();
+        }
+      if (whole) {
+        // Each copy is made as its turn to be sent comes.
+        const all = (function* () {
+          for (const conversation of conversations) yield named(copy(conversation));
+        })();
+        bytes = await sendWorkspace(index, order, all, { whole: true, restore });
       }
-    if (whole) {
-      // Each copy is made as its turn to be sent comes.
-      const all = (function* () {
-        for (const conversation of conversations) yield copy(conversation);
-      })();
-      bytes = await sendWorkspace(index, order, all, { whole: true });
+    };
+    try {
+      await send();
+    } catch (e) {
+      // The files do not hold the work of some conversations as this save expects: their text
+      // moved on, or their work is gone. Those go whole, with what the files have of them.
+      const refused = String(e).split(needsSavedWork)[1]?.trim().split(' ').filter(Boolean);
+      if (!restore || !refused?.length) throw e;
+      const saved = new Map<string, Conversation>();
+      await readStored('read_saved_chats', refused, (c) => saved.set(c.id, c), false);
+      for (const id of refused) {
+        const made = sent.get(id);
+        if (made) wholes.set(id, withSavedWork(made, restore.get(id) ?? [], saved.get(id)));
+      }
+      await send();
     }
     notifyDesktop(workspace);
   } else {

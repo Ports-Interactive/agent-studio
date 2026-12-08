@@ -222,9 +222,11 @@
     BrowserWorkspaceStorageError,
     OfflineHostError,
     browserExport,
+    exportSaved,
     holdsLightChats,
     readWholeChats,
     relayHolds,
+    storeKeepsWork,
     readChatImage,
     storeChatImages,
     listScreens,
@@ -232,11 +234,13 @@
   } from '$lib/transport';
   import {
     isLightMessage,
+    messageIds,
     messagesById,
     restoreChat,
     sameMarkdown,
     workSignature,
   } from '$lib/light-chats';
+  import { createKeptWork, withSavedWork } from '$lib/kept-work';
   import ScreenView from '$lib/components/ScreenView.svelte';
   import DriverPicker from '$lib/components/DriverPicker.svelte';
   import { WorkflowClient } from '$lib/workflow-client.svelte';
@@ -818,9 +822,12 @@
     });
   });
   // A light Viewer shows the open chat's recorded work, read whole from the relay, whenever another
-  // chat opens, and lets the one left go back to light.
+  // chat opens, and lets the one left go back to light. The desktop window does the same with
+  // this computer's files, for the chats on screen.
   $effect(() => {
     void activeId;
+    void comparisonGrid;
+    void activeComparison?.id;
     if (loaded) untrack(() => void showWork());
   });
   // The open scratch chat keeps the computer, folder, start and settings chosen for it.
@@ -855,8 +862,113 @@
   const workShown = new Set<string>();
   const shownWork = new Map<string, string>();
   let workReading = 0;
+  // The desktop window holds its chats light too, the work of their replies kept in this
+  // computer's files (src/lib/kept-work.ts): whole only the chats on screen and those at work.
+  // `chatsWithWork` then names the chats that may hold work here.
+  const keptWork = createKeptWork();
+  // Saves queued or under way, whose conversations their files do not hold yet.
+  let savesUnderWay = 0;
+  // Chats whose work is being read back from their files.
+  const workReads = new Map<string, Promise<void>>();
+  // When each chat last changed or arrived here. One keeps its work a while longer: what a reply
+  // just did is still read, by the alert about its end and by the poll that follows a reply
+  // another computer runs.
+  const workTouched = new Map<string, number>();
+  const workGrace = 30_000;
+  let settleLater: ReturnType<typeof setTimeout> | undefined;
+  // The chats opened last, the open one first, which keep their work here too, so that going
+  // back and forth between a few chats shows each at once.
+  let recentChats: string[] = [];
+  /**
+   * The chats that hold their work here for the reader: the open one, a comparison's runs, and
+   * the few opened before it.
+   */
+  function shownChats(): Set<string> {
+    if (activeId && recentChats[0] !== activeId)
+      recentChats = [activeId, ...recentChats.filter((id) => id !== activeId)].slice(0, 5);
+    const shown = new Set<string>(recentChats);
+    if (activeId) shown.add(activeId);
+    if (comparisonGrid && activeComparison)
+      for (const run of activeComparison.runs) shown.add(run.conversationId);
+    return shown;
+  }
+  /** Gives a chat back the work of its replies that the window left to its file. */
+  function wholeChat(id: string): Promise<void> {
+    if (!storeKeepsWork()) return Promise.resolve();
+    const conversation = workspace.conversations.find((c) => c.id === id);
+    if (!conversation || !untrack(() => keptWork.keeps(conversation))) return Promise.resolve();
+    let reading = workReads.get(id);
+    if (!reading) {
+      const session = workspaceSession;
+      reading = (async () => {
+        try {
+          const [saved] = await readWholeChats([id]);
+          const live = workspace.conversations.find((c) => c.id === id);
+          if (!saved || !live || session !== workspaceSession) return;
+          chatsWithWork.add(id);
+          if (untrack(() => keptWork.attach(live, saved))) snapshots.touch(id);
+        } catch {
+          // The chat shows without that work until it is read again.
+        } finally {
+          workReads.delete(id);
+        }
+      })();
+      workReads.set(id, reading);
+    }
+    return reading;
+  }
+  /** Whether a chat is at work, or waits to go on, and so keeps its replies' work here. */
+  const workBusy = (conversation: Conversation) =>
+    !!runs[conversation.id] ||
+    !!hostBackground[conversation.id]?.runs.length ||
+    workReads.has(conversation.id) ||
+    backgroundReads.has(conversation.id) ||
+    !!limitedReply(conversation) ||
+    keptWork.running(conversation);
+  /**
+   * Lets the chats nobody looks at leave their replies' work to their files, once they are at
+   * rest and saved as they are here, and reads the work of the chats on screen that lack it.
+   */
+  function settleWork() {
+    if (!loaded || !storeKeepsWork()) return;
+    const shown = shownChats();
+    for (const id of shown) void wholeChat(id);
+    let unsaved = false;
+    let recent = false;
+    const now = Date.now();
+    const found =
+      chatsWithWork.size > 8 ? new Map(workspace.conversations.map((c) => [c.id, c])) : undefined;
+    untrack(() => {
+      for (const id of [...chatsWithWork]) {
+        if (shown.has(id)) continue;
+        const conversation = found
+          ? found.get(id)
+          : workspace.conversations.find((c) => c.id === id);
+        if (!conversation) {
+          chatsWithWork.delete(id);
+          workTouched.delete(id);
+        } else if (workBusy(conversation)) continue;
+        else if (now - (workTouched.get(id) ?? 0) < workGrace) recent = true;
+        else if (savesUnderWay) continue;
+        else if (marks.unsavedChat(id)) unsaved = true;
+        else {
+          if (keptWork.release(conversation)) snapshots.drop(id);
+          chatsWithWork.delete(id);
+          workTouched.delete(id);
+        }
+      }
+    });
+    // Saved first, then let go by the pass that follows that save.
+    if (unsaved) void flushWorkspace().catch(() => {});
+    if (recent)
+      settleLater ??= setTimeout(() => {
+        settleLater = undefined;
+        settleWork();
+      }, workGrace);
+  }
   /** Gives the open chat the work its replies recorded, and lets the others go back to light. */
   async function showWork() {
+    if (storeKeepsWork()) return settleWork();
     if (!holdsLightChats()) return;
     const id = activeId;
     for (const other of [...chatsWithWork]) if (other !== id) lightenChat(other);
@@ -2702,13 +2814,37 @@
       .filter(Boolean)
       .join(' · ') || 'Reservations',
   );
+  // Chats whose background work reported while the window read their replies' work back from
+  // their files: what it reports is recorded in order, once that work is here.
+  const backgroundReads = new Map<string, Promise<void>>();
   function applyBackgroundWork(event: BackgroundWorkEvent) {
     if (event.kind === 'snapshot') {
       if (event.runs.length)
         hostBackground[event.conversationId] = { runs: event.runs, at: Date.now() };
-      else delete hostBackground[event.conversationId];
+      else {
+        delete hostBackground[event.conversationId];
+        settleWork();
+      }
       return;
     }
+    // An outcome belongs in the record of a reply that ended, which a chat held light left to
+    // its file: recorded in a message without it, the call it updates would pass for a new one.
+    const id = event.conversationId;
+    const waiting = backgroundReads.get(id);
+    const held = waiting ? undefined : workspace.conversations.find((c) => c.id === id);
+    if (waiting || (storeKeepsWork() && held && untrack(() => keptWork.keeps(held)))) {
+      const next = (waiting ?? Promise.resolve())
+        .then(() => wholeChat(id))
+        .then(() => recordBackgroundWork(event))
+        .finally(() => {
+          if (backgroundReads.get(id) === next) backgroundReads.delete(id);
+        });
+      backgroundReads.set(id, next);
+      return;
+    }
+    recordBackgroundWork(event);
+  }
+  function recordBackgroundWork(event: Exclude<BackgroundWorkEvent, { kind: 'snapshot' }>) {
     // A task that finished after its reply ended records its outcome in that reply, as do the
     // sub-agents and workflows of a reply that handed its process to the next message.
     const reply = workspace.conversations
@@ -3588,7 +3724,11 @@
     const deleted = workspace.conversations.filter((c) => gone.has(c.id));
     workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
     if (activeId && gone.has(activeId)) newChat();
-    await persist();
+    // Where the window holds its chats light, a save that names none would have the app read
+    // every chat's file. The order a save names tells which chats went, and a sync takes those
+    // its baseline holds and this window does not for deleted here.
+    if (storeKeepsWork()) await persistSettings();
+    else await persist();
     // A worktree one of them worked in goes too, unless it holds work nobody was asked about.
     for (const conversation of deleted) void dropWorktree(conversation, false).catch(() => {});
   }
@@ -4220,8 +4360,11 @@
         const live = await liveRuns().catch((): LiveRun[] => []);
         // What this start changes over what is saved, where the app completes the first save from
         // that: the save then sends those conversations instead of every one.
-        const start: { unsaved?: Set<string>; lost?: number } = {};
+        const start: { unsaved?: Set<string>; lost?: number; kept?: Set<string> } = {};
         workspace = await loadWorkspace(local, live, start);
+        // The messages whose work the app left in this computer's files as it read them.
+        keptWork.clear();
+        keptWork.add(start.kept ?? []);
         installation = local;
         if (installation && desktop()) registerInstallation(workspace.fleet, installation);
         // History lists the chats used from this start of the app until the next one under it.
@@ -4283,6 +4426,10 @@
         usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
         await loadSavedDrafts();
         loaded = true;
+        // A chat that waits to go on after a usage limit is judged by what its replies did.
+        if (storeKeepsWork())
+          for (const conversation of workspace.conversations)
+            if (limitedReply(conversation)) void wholeChat(conversation.id);
         if (start.lost)
           notice =
             start.lost === 1
@@ -4459,6 +4606,10 @@
                 const existing = workspace.conversations.find((c) => c.id === incoming.id);
                 return existing ? replaceFields(existing, keepWork(incoming, existing)) : incoming;
               });
+              // A sync that compares everything merges whole conversations, which arrive so.
+              if (storeKeepsWork())
+                for (const conversation of workspace.conversations)
+                  untrack(() => keptWork.received(conversation));
               if (activeId && kept.has(activeId)) followReceived();
               releaseDeleted(deleted.map((c) => c.id));
               dropDeleted(deleted);
@@ -4491,6 +4642,8 @@
             },
             pendingChanges: () => marks.pending(),
             flush: flushPending,
+            kept: (messageId) => keptWork.has(messageId),
+            wholeHere: (chatId) => chatsWithWork.has(chatId),
             // Only the conversations a sync merged, so an unrelated chat is never rewritten.
             openChat: () => activeId ?? undefined,
             applyChats: async (upsert, remove, meta, wholes) => {
@@ -4507,6 +4660,9 @@
                 // Preserve active object identities while network responses arrive.
                 if (existing) replaceFields(existing, keepWork(incoming, existing));
                 else workspace.conversations.push(incoming);
+                // A sync merges a conversation whole, with the work its file kept, so it arrives
+                // whole; it leaves that work to its file again once it is saved.
+                if (storeKeepsWork()) untrack(() => keptWork.received(existing ?? incoming));
               }
               dropDeleted(deleted);
               // The open chat's work as the relay recorded it, read with this sync.
@@ -4595,6 +4751,7 @@
       clearInterval(abandonPoll);
       clearInterval(continuePoll);
       clearTimeout(jobResumeTimer);
+      clearTimeout(settleLater);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
@@ -4730,6 +4887,15 @@
       snapshots.touch(chatId, messageId);
       limitChats?.add(chatId);
     }
+    // A chat that changed or arrived may hold work here, which it leaves to its file once saved.
+    if (storeKeepsWork()) {
+      if (chatId === undefined)
+        for (const conversation of workspace.conversations) chatsWithWork.add(conversation.id);
+      else {
+        chatsWithWork.add(chatId);
+        workTouched.set(chatId, Date.now());
+      }
+    }
     // Tests read a copy after every change, so an edit the copies would miss shows at the next.
     if (verifyingCopies && chatId !== undefined)
       queueMicrotask(() => {
@@ -4821,6 +4987,7 @@
       }
     });
     saveQueue = next;
+    savesUnderWay++;
     // A save the app leaves unanswered says so, while replies and the page carry on.
     const unanswered = setTimeout(() => {
       if (!storageError) storageError = 'Changes are not being saved.';
@@ -4835,7 +5002,10 @@
       throw e;
     } finally {
       clearTimeout(unanswered);
+      savesUnderWay--;
     }
+    // The files now hold every chat as it is here, but for what changed meanwhile.
+    if (!savesUnderWay) settleWork();
   }
   const saveWarning = 30_000;
   // A reply waits this long for its message to be saved, then starts anyway: a save the app never
@@ -7173,11 +7343,14 @@
     try {
       notice = '';
       let copy: Conversation = detached(source);
-      // A light Viewer holds the source without its recorded work, which the fork copies.
-      if (holdsLightChats()) {
+      // A light Viewer holds the source without its recorded work, which the fork copies, and so
+      // does a desktop window, for the messages whose work it left to the chat's file.
+      const kept = [...messageIds([copy])].filter((message) => keptWork.has(message));
+      if (holdsLightChats() || kept.length) {
         const [whole] = await readWholeChats([id]);
         if (session !== workspaceSession) return;
-        if (whole) {
+        if (whole && kept.length) copy = withSavedWork(copy, kept, whole);
+        else if (whole) {
           const found = messagesById([whole]);
           copy = restoreChat(copy, (m) => found.get(m));
         }
@@ -9144,14 +9317,12 @@
       // Workflows go with the export, from their own store (docs/WORKFLOWS.md).
       const workflowStore = await workflows.exportAll().catch(() => undefined);
       if (desktop()) {
-        const { invoke } = await import('@tauri-apps/api/core');
-        // Queued messages wait for replies on this workspace's computers, so they stay out.
-        const exported = await invoke<{ path: string; missingImages: number }>('export_workspace', {
-          workspace: {
-            ...detached(workspace),
-            queuedMessages: undefined,
-            ...(workflowStore ? { workflowStore } : {}),
-          },
+        // Queued messages wait for replies on this workspace's computers, so they stay out. The
+        // app writes each chat as its file holds it, with the work the window leaves there.
+        const exported = await exportSaved({
+          ...detached(workspace),
+          queuedMessages: undefined,
+          ...(workflowStore ? { workflowStore } : {}),
         });
         notice = `Workspace exported to ${exported.path}.${unexported(exported.missingImages)}`;
       } else {

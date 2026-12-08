@@ -135,6 +135,10 @@ export function createChatSnapshots(options: { verify?: boolean } = {}) {
       if (messageId === undefined) chat.touched = undefined;
       else chat.touched?.add(messageId);
     },
+    /** Lets go of a conversation's copies, as it leaves the work they hold to its file. */
+    drop(conversationId: string) {
+      chats.delete(conversationId);
+    },
     /** Any message of any conversation may have changed. */
     touchAll() {
       for (const chat of chats.values()) chat.touched = undefined;

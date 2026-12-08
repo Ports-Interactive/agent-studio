@@ -295,8 +295,10 @@ mark in the script and `BrandMark.svelte` together.
   only and if possible fit everything into one line (can make the reasoning and model icon only or
   smaller in some way)"). What loses its word still tells what it holds: Build/Plan is its icon, in
   the accent while Plan is on, as a toggle; Model is its mark with the version (`ModelMark`'s
-  `badge`); Reasoning is its icon over one 3px mark for each level, lit up to the one chosen, and none
-  for Default (`ReasoningLevel.svelte`), which hang below it so that the icons stay in line. The tools
+  `badge`), as high as Steer and with its corners (requested that day: "For consistency, can you make
+  the model picker be the same height as the steer one?"); Reasoning is its icon over one 3px mark for
+  each level, lit up to the one chosen, and none for Default (`ReasoningLevel.svelte`), which hang
+  below it so that the icons stay in line. The tools
   share what the send button's side leaves, all 44px high and equally wide, 44px at most. Their
   `flex-basis` is the 27px they can give way to, which is what makes the row wrap, so a very small
   phone gets a second line instead of smaller targets. Check it with a new chat's six tools and with a

@@ -208,8 +208,17 @@ test('a phone holds the tools, the model, the reasoning and the send button in o
   await message(page).fill('Go');
   await send(page).click();
   await message(page).fill('And this');
-  await expect(form(page).getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
+  const steer = form(page).getByRole('button', { name: 'Steer', exact: true });
+  await expect(steer).toBeVisible();
   expect(await row()).toMatchObject({ lines: 1, inside: true, apart: true });
+  // The model's mark beside it is as high, with the same corners (requested 2026-12-08: "make the
+  // model picker be the same height as the steer one").
+  const shape = (each: Locator) =>
+    each.evaluate((element) => {
+      const { y, height } = element.getBoundingClientRect();
+      return { y, height, corners: getComputedStyle(element).borderRadius };
+    });
+  expect(await shape(picker(page, 'Model').locator('.model-mark'))).toEqual(await shape(steer));
   await page.evaluate(() => (window as any).finishCapabilities('complete'));
   await expect(form(page).getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   expect(await row()).toMatchObject({ lines: 1, inside: true, apart: true });

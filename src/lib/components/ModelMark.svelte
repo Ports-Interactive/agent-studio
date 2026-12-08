@@ -90,14 +90,15 @@
   .pill .glyph {
     font-size: 15px;
   }
+  /* As high as Steer beside it, with its corners. */
   .badge {
-    --mark-size: 22px;
+    --mark-size: var(--control-md);
     height: var(--mark-size);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-xs);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
   }
   .badge .version {
-    padding: 0 5px 0 4px;
+    padding: 0 6px 0 5px;
   }
   /* Without a version a pill keeps the same width. A print stays at its start, in line with the
      other prints, and a provider glyph moves to the middle. */

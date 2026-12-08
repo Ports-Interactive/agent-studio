@@ -364,6 +364,9 @@ test('phone pairs to the hosted PWA, controls a remote host, resumes and stays s
       .toBe(false);
 
     // A real provider error is actionable, but a host going offline is normal state.
+    // The phone's composer rests in an open chat, its pickers hidden; its field opens it.
+    const openComposer = () => page.getByRole('textbox', { name: 'Message', exact: true }).click();
+    await openComposer();
     const savedModel = await page.getByRole('combobox', { name: 'Model', exact: true }).innerText();
     const savedAgent = await page.getByRole('combobox', { name: 'Agent', exact: true }).innerText();
     modelFailure = true;
@@ -412,6 +415,7 @@ test('phone pairs to the hosted PWA, controls a remote host, resumes and stays s
     ).toContainText('Offline');
     await page.getByRole('button', { name: 'Phone control QA', exact: true }).click();
     await expect(page.locator('.computer-setting')).toContainText('Offline');
+    await openComposer();
     await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText(savedModel);
     await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveText(savedAgent);
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Offline draft');
@@ -453,6 +457,7 @@ test('phone pairs to the hosted PWA, controls a remote host, resumes and stays s
           ),
       )
       .toBe(true);
+    await openComposer();
     await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText(savedModel);
     await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveText(savedAgent);
     await expect(page.getByText(/Could not refresh models/)).toHaveCount(0);
@@ -465,6 +470,7 @@ test('phone pairs to the hosted PWA, controls a remote host, resumes and stays s
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
       'Keep this draft',
     );
+    await openComposer();
     for (const width of [320, 390, 650, 768]) {
       await page.setViewportSize({ width, height: 740 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

@@ -102,9 +102,10 @@ test('the phone and the desktop share a chat’s queue, and the desktop sends it
     const phone = await phoneContext.newPage();
     await phone.goto(url);
     await signInPwa(phone, token);
+    // Its row says more than its title once the phone heard that its reply ended elsewhere.
     const openChat = async () => {
       await phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
-      await phone.getByRole('button', { name: 'Build the importer', exact: true }).click();
+      await phone.getByRole('button', { name: /^Build the importer(,|$)/ }).click();
     };
     await openChat();
     await expect(phone.getByRole('button', { name: 'Stop response' })).toBeVisible({

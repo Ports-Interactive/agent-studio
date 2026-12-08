@@ -77,6 +77,7 @@ describe('lulls, turns, build slots and what ran beside a measurement', () => {
     // A host older than turns and slots sends neither, nor the chats waiting, the grants, the
     // merge trains and the messages chats sent each other.
     expect(pcSnapshotSchema.parse({ reservations: [] })).toEqual({
+      revision: 0,
       reservations: [],
       turns: [],
       slots: [],

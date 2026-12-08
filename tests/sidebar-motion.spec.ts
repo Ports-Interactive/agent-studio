@@ -209,6 +209,35 @@ test('a message between chats travels as a wire from its sender to its reader, w
   await expect(travelling).toHaveCount(0);
 });
 
+// Reported 2026-12-08: "one time the message icon stayed there forever, even after a long time". The
+// app tells the window each state as it comes to be, and one made earlier could reach it last.
+test('an envelope goes once its message is read, whatever older state reaches the window after', async ({
+  page,
+}) => {
+  const { bench, ui } = await twoChats(page);
+  const reader = row(page, 'Fix inventory UI');
+  const envelope = reader.locator('.conversation-mail');
+  const unread = [
+    { id: 7, from: bench.conversationId, to: ui.conversationId, sentAt: Date.now() - 60_000 },
+  ];
+  const state = (revision: number, messages: object[]) =>
+    page.evaluate(
+      (state) => (window as any).emitTauriEvent('studio-pc', { reservations: [], ...state }),
+      { revision, messages },
+    );
+  await state(4, unread);
+  await expect(envelope).toBeVisible();
+  await state(6, []);
+  await expect(envelope).toHaveCount(0);
+  await state(5, unread);
+  await page.waitForTimeout(200);
+  await expect(envelope).toHaveCount(0);
+  await expect(reader).not.toHaveAttribute('title', /Message from/);
+  // The next message shows as ever.
+  await state(7, unread);
+  await expect(envelope).toBeVisible();
+});
+
 test('at a larger text size the wire still joins mark and bar, and the marks grow with the icons beside them @webkit', async ({
   page,
 }) => {

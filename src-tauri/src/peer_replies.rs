@@ -153,7 +153,7 @@ fn begin(
     }) {
         return false;
     }
-    let run_id = message.uuid;
+    let run_id = message.uuid.clone();
     let runs = app.state::<crate::runner::Runs>();
     let cancel = CancellationToken::new();
     if !runs.adopt(&run_id, conversation, cancel.clone()) {
@@ -172,8 +172,8 @@ fn begin(
         .and_then(|(broker, socket)| broker.chat_of_socket(socket));
     let peer = PeerTurn {
         chat_id: sender,
+        text: message.text(),
         name: message.name.unwrap_or_default(),
-        text: message.text,
         at: now_ms(),
     };
     let feed = runs

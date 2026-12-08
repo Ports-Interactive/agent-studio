@@ -3262,7 +3262,7 @@ fn received(id: &str, from: Option<&str>, name: Option<&str>, text: &str) -> pee
         id: id.into(),
         from: from.map(|chat| format!(r"\\.\pipe\LOCAL\cc-msg-{chat}")),
         name: name.map(Into::into),
-        text: text.into(),
+        texts: vec![text.into()],
     }
 }
 
@@ -3361,6 +3361,105 @@ async fn a_message_read_before_its_sending_was_seen_still_travels_from_its_sende
     assert!(broker.snapshot().messages.is_empty());
 }
 
+/// Two messages a chat's session read together stayed in its row but for the first, the only one
+/// Claude Code names, and only the first showed in the reply (seen 2026-12-08).
+#[tokio::test]
+async fn messages_read_together_all_show_and_all_leave() {
+    let broker = broker_with(vec![], None);
+    peered(&broker);
+    broker.run_started("run-ui", "ui");
+    let records = shown(&broker, "run-ui", "ui");
+    for id in ["m1", "m2", "m3"] {
+        broker.native_sent("bench", id, &[pipe("ui")]);
+    }
+    // Each but the last comes on a line of its own, then the line of the turn they begin.
+    for (id, text) in [("m1", "One."), ("m2", "Two.")] {
+        broker.native_read("ui", &received(id, Some("bench"), None, text));
+    }
+    let mut together = received("m1", Some("bench"), None, "One.");
+    together.uuid = "uuid-m3".into();
+    together.texts.extend(["Two.".into(), "Three.".into()]);
+    broker.native_read("ui", &together);
+    let said = |records: &Mutex<Vec<ToolActivity>>| -> Vec<Value> {
+        let records = records.lock().unwrap();
+        let facts = |r| serde_json::to_value(r).unwrap()["facts"][0]["value"].clone();
+        records.iter().map(facts).collect()
+    };
+    assert_eq!(said(&records), ["One.", "Two.", "Three."]);
+    let ids: HashSet<String> = records
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    tokio::time::sleep(READ_SHOWN * 3).await;
+    assert!(broker.snapshot().messages.is_empty());
+    // Read together without lines of their own, as a CLI of another version may, they show too.
+    let mut unseen = received("m4", Some("bench"), None, "Four.");
+    unseen.texts.push("Five.".into());
+    broker.native_read("ui", &unseen);
+    assert_eq!(said(&records)[3..], ["Four.", "Five."]);
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    tokio::time::sleep(READ_SHOWN * 3).await;
+    assert!(broker.snapshot().messages.is_empty());
+}
+
+/// A CLI takes a session's messages in the order they came: one it passed over, as it passes over
+/// one that repeats the last, does not wait any more. Another chat's still does.
+#[tokio::test]
+async fn a_message_passed_over_leaves_with_the_next_one_read() {
+    let broker = broker_with(vec![], None);
+    peered(&broker);
+    broker.peer(
+        "art",
+        peers::Peer {
+            session: "s-art".into(),
+            socket: Some(r"\\.\pipe\LOCAL\cc-msg-art".into()),
+        },
+    );
+    broker.run_started("run-ui", "ui");
+    broker.native_sent("bench", "m1", &[pipe("ui")]);
+    broker.native_sent("art", "m2", &[pipe("ui")]);
+    broker.native_sent("bench", "m3", &[pipe("ui")]);
+    broker.native_sent("bench", "m4", &[pipe("ui")]);
+    broker.native_read("ui", &received("m3", Some("bench"), None, "Three."));
+    tokio::time::sleep(READ_SHOWN * 3).await;
+    let senders: Vec<String> = broker
+        .snapshot()
+        .messages
+        .into_iter()
+        .map(|m| m.from)
+        .collect();
+    assert_eq!(senders, ["art", "bench"]);
+}
+
+/// Whatever becomes of a message, it does not wait in the row of a chat with no reply to read it.
+#[tokio::test]
+async fn a_message_nobody_is_left_to_read_leaves_the_window() {
+    let broker = broker_with(vec![], None);
+    peered(&broker);
+    // An idle chat's CLI takes a message at once, unless it turned it away.
+    broker.native_sent("bench", "m1", &[pipe("ui")]);
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    tokio::time::sleep(UNREAD_KEPT * 2).await;
+    assert!(broker.snapshot().messages.is_empty());
+    // A reply reads it whenever its agent comes to it, however long that takes.
+    broker.run_started("run-ui", "ui");
+    broker.native_sent("bench", "m2", &[pipe("ui")]);
+    tokio::time::sleep(UNREAD_KEPT * 2).await;
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    // Its end leaves the CLI a moment to begin a turn with it, as the chat's next reply may.
+    broker.run_ended("run-ui");
+    broker.run_started("run-ui-2", "ui");
+    tokio::time::sleep(UNREAD_KEPT * 2).await;
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    broker.run_ended("run-ui-2");
+    assert_eq!(broker.snapshot().messages.len(), 1);
+    tokio::time::sleep(UNREAD_KEPT * 2).await;
+    assert!(broker.snapshot().messages.is_empty());
+}
+
 #[tokio::test]
 async fn a_message_to_a_cli_that_went_no_longer_waits_for_it() {
     let broker = broker_with(vec![], None);
@@ -3399,6 +3498,76 @@ async fn a_message_to_a_cli_that_went_no_longer_waits_for_it() {
     broker.chat_closed("ui");
     assert!(broker.snapshot().messages.is_empty());
     assert_eq!(broker.chat_of_socket(r"\\.\pipe\LOCAL\cc-msg-ui-2"), None);
+}
+
+/// How many messages each state the window was told shows unread, in the order it was told them,
+/// where the window takes `slow` over a state that shows one.
+fn telling(slow: Duration) -> (Arc<Broker>, Arc<Mutex<Vec<usize>>>) {
+    let told = Arc::new(Mutex::new(vec![]));
+    let record = told.clone();
+    let broker = Broker::new(
+        Box::new(move |snapshot: &Snapshot| {
+            if !snapshot.messages.is_empty() {
+                std::thread::sleep(slow);
+            }
+            record.lock().unwrap().push(snapshot.messages.len());
+        }),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started("run-bench", "bench");
+    broker.run_started("run-ui", "ui");
+    (broker, told)
+}
+
+/// A chat waiting in pc_wait reads a message the moment it is sent. The window then heard that it
+/// was read before it heard that it was sent, and its envelope stayed until something else changed
+/// (reported 2026-12-08: "one time the message icon stayed there forever").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_window_hears_that_a_message_was_sent_before_it_hears_that_it_was_read() {
+    let (broker, told) = telling(Duration::from_millis(100));
+    // The UI chat waits for the landing turn the benchmark holds.
+    for (run, chat) in [("run-bench", "bench"), ("run-ui", "ui")] {
+        broker.take_turn(run, chat, "land", "the landing turn", true, "Landing");
+    }
+    let waiting = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("ui", &CancellationToken::new(), &quiet).await })
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    told.lock().unwrap().clear();
+    let sender = broker.clone();
+    tokio::task::spawn_blocking(move || sender.message("bench", "ui", "Main moved.", false))
+        .await
+        .unwrap()
+        .unwrap();
+    let heard = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(heard.contains("Main moved."), "{heard}");
+    assert_eq!(*told.lock().unwrap(), [1, 0]);
+}
+
+/// A state is made while nothing else changes it, and the window told afterwards, some after
+/// writing to disk: one overtaken meanwhile must not replace the newer one.
+#[test]
+fn the_window_is_never_told_a_state_older_than_the_one_it_has() {
+    let (broker, told) = telling(Duration::ZERO);
+    broker.message("bench", "ui", "Main moved.", false).unwrap();
+    let overtaken = broker.view(&broker.lock());
+    assert_eq!(overtaken.messages.len(), 1);
+    assert!(broker.deliver("ui").unwrap().contains("Main moved."));
+    broker.publish(overtaken);
+    assert_eq!(*told.lock().unwrap(), [1, 0]);
+    // A page that starts meanwhile reads the state by itself, and tells by its number which of
+    // the two that reach it is newer.
+    let read = broker.snapshot();
+    broker.message("bench", "ui", "And again.", false).unwrap();
+    assert!(read.revision < broker.snapshot().revision);
+    assert_eq!(*told.lock().unwrap(), [1, 0, 1]);
 }
 
 /// pc_status names the chats chat_message reaches, since one that does not reply reads none.

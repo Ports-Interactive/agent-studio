@@ -53,6 +53,9 @@ pub const GUIDANCE: &str = "To automate a sequence of steps across chats, agents
 /// What a call waiting for a run's end answers when a message reaches the reply meanwhile.
 pub const WAIT_INTERRUPTED: &str = "The user wrote to you, so this wait ended early; the run goes on. Read their message, then call workflow_status with wait: true again if you still need the run's result.";
 
+/// What such a wait answers when another chat wrote to the agent, ahead of that message.
+pub const WAIT_ENDED_BY_MESSAGE: &str = "A message for you ended this wait early; the run goes on. Read it below, then call workflow_status with wait: true again if you still need the run's result.";
+
 const STEPS: &str = "Steps (type: settings in config; outputs):
 - start (a trigger; a workflow may have several, each starting its own runs): trigger manual|schedule|chat|workflow|webhook|computer|usage|watch. manual: inputs [{name, label, default, multiline}] (Run and workflow_run). schedule: schedules [{id, every: minutes|hours|days|weeks, interval, at: HH:MM, days: [0-6], timezone}]. chat: chat {events: [completed|failed|stopped|question], environmentId, path (folder prefix), provider, title (contains), workflowChats} for a reply ending or asking in a matching chat (empty filters match any). workflow: workflow {workflowId ('' for any other workflow, static or dynamic), statuses: [completed|failed|stopped]}. webhook: webhook {secret (leave it empty; the editor makes one), signing (an optional secret the request's body must be signed with as X-Hub-Signature-256)}, started by a POST to its URL; a delivery sent again (X-GitHub-Delivery) starts no second run. computer: computer {environmentId ('' for any), event: online|offline}. usage: usage {connectionId or provider ('' for any)} when an account's 5-hour or weekly limit reset after it was reached. watch: watch {location {computerId, environmentId, path} (omit for the computer that runs the workflow, empty path for its home folder), shell bash|powershell, script, timeout (seconds, 0 for none), every, unit minutes|hours, id (the path of each item's id, default id), version (the path of what changes, '' for the whole item), initial (also start runs for the items listed when watching begins)}: runs the script every so often, reads the JSON list (or one JSON object a line) it prints and starts a run for each item that is new or changed since the last look. Every trigger but manual may set overlap parallel|skip|queue: while a run it started (for watch, one for the same item) still goes on, start another, start none (a watched item is looked at again), or start it once that run ended. Every trigger but manual may also set hours {days: [0-6] (0 for Sunday), from, to (HH:MM), timezone (an IANA time zone, this computer's when omitted)} to start runs by itself only on those days from from until to (a to before from reaches past midnight); without hours it starts them at any time. Its output is what fired it (a chat's reply, a run's output, the webhook's body, the watched item); out.
 - agent: prompt, location {computerId, environmentId, path} (omit for the driving computer, empty path for a Standalone folder), provider claude|codex|gemini, connectionId (an account's connection id; empty for the least used account; workflow for the account of the workflow's own chat: the orchestrator of a dynamic workflow that started the run, else its assistant), model (empty for the CLI default), reasoning, json (ask for a JSON reply), schema (a JSON Schema as text), chat continue|new (a repeated run for the same loop item continues its chat or starts a new one), chatKey (a template such as {{trigger.id}}: the step continues the chat it had for the same value in any run of the workflow), title, instructions; out, error. Its chat belongs to the run, as every chat a workflow starts does: the user reads it from the workflow, never among their own chats, and never writes in it.
@@ -124,7 +127,7 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
             "trigger":{"type":"string"},
             "computer":{"type":"string"}
         }), &["id"]),
-        tool("workflow_status", "Read a run, static or dynamic: its status, what it waits for, each step or agent with its status and output, open questions and recent history. With wait: true it answers only once the run has ended (completed, failed or stopped), however long that takes, or earlier when the user writes to you; call it instead of ending your turn to wait for a run, since your reply ends with your turn.", json!({
+        tool("workflow_status", "Read a run, static or dynamic: its status, what it waits for, each step or agent with its status and output, open questions and recent history. With wait: true it answers only once the run has ended (completed, failed or stopped), however long that takes, or earlier when the user or another chat writes to you; call it instead of ending your turn to wait for a run, since your reply ends with your turn.", json!({
             "id":{"type":"string"},
             "wait":{"type":"boolean","description":"Answer once the run has ended."}
         }), &["id"]),
@@ -509,6 +512,17 @@ impl Session {
         }
         Some(self.forward(name, &p["arguments"], wire))
     }
+    /// Whether a call of this reply waits for a run's end, which `end_waits` ends.
+    pub fn waits(&self) -> bool {
+        self.hub.0.lock().is_ok_and(|runs| {
+            runs.get(&self.run_id).is_some_and(|run| {
+                run.active
+                    && run.calls.values().any(|pending| {
+                        !pending.sending && waits_for_end(&pending.call.tool, &pending.call.input)
+                    })
+            })
+        })
+    }
     /// A message reached the reply: calls waiting for a run's end answer at once with `text`, so
     /// the agent reads it now, and waits again when it still needs the run. The window's answer
     /// to them later is refused.
@@ -743,7 +757,9 @@ mod tests {
         let wait = calls.lock().unwrap()[0].clone();
         assert!(waits_for_end(&wait.tool, &wait.input));
         assert!(!waits_for_end("workflow_status", &json!({"id":"r"})));
+        assert!(session.waits());
         session.end_waits(WAIT_INTERRUPTED);
+        assert!(!session.waits());
         let delivery = session.rx.recv().await.unwrap();
         assert!(session.can_deliver(&delivery));
         assert_eq!(delivery.payload["response"]["request_id"], "wait-request");

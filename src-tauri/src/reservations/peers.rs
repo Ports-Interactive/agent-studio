@@ -8,6 +8,14 @@
 //! when its reader took it: the CLI replays a message it takes as a user line of its own,
 //! `origin.kind: "peer"`, as its model is about to read it. Of that folder, Agent Studio reads the
 //! sessions' JSON files alone.
+//!
+//! Not every message is taken, nor replayed under its own id (seen with Claude Code 2.1.339 on
+//! 2026-12-08, while looking for an envelope that never left the sidebar). Several of one session's
+//! that begin a turn are read together, under the id of the first. One sent between sessions in
+//! different permission modes, as from a chat that builds to one that plans, is held for an
+//! approval nobody can give here and expires after five minutes; a session can refuse them all; and
+//! one that repeats the message before it is dropped. The reader's CLI says nothing of the last
+//! two, but the sender's hears of each and prints it (`turned_away`).
 
 use super::Broker;
 use crate::pool::OutputObserver;
@@ -19,6 +27,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// What follows a message's body when its sender handled content other people wrote, which the
 /// CLI that takes it adds for its model alone.
 const OTHERS_CONTENT: &str = "<artifact-content-authored-by-others/>";
+/// How the line begins in which a sender's CLI tells what became of a message (`turned_away`).
+const TOLD: &str = "Cross-session message ";
 
 /// A chat's Claude session, as its CLI's `init` line names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,18 +38,27 @@ pub struct Peer {
     pub socket: Option<String>,
 }
 
-/// A message from another session, as the CLI that takes it replays it.
+/// A message from another session, as the CLI that takes it replays it, or several of that
+/// session's that begin a turn together: the CLI replays each of those but the last on a line of
+/// its own first, then them all on the line that begins the turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Received {
     /// The id of the user line the CLI replays it as, which its transcript keeps too.
     pub uuid: String,
-    /// Claude Code's id of the message, which its sender's call reported.
+    /// Claude Code's id of the message, the first of several, which its sender's call reported.
     pub id: String,
     /// The pipe of the session that sent it.
     pub from: Option<String>,
     /// That session's name.
     pub name: Option<String>,
-    pub text: String,
+    /// Its words, or those of each of several, in the order they were sent.
+    pub texts: Vec<String>,
+}
+impl Received {
+    /// All it says.
+    pub fn text(&self) -> String {
+        self.texts.join("\n\n")
+    }
 }
 
 /// A session a SendMessage call wrote to.
@@ -71,7 +90,7 @@ pub fn session(value: &Value) -> Option<Peer> {
     })
 }
 
-/// A message another session sent, from the user line the CLI replays it as.
+/// What another session sent, from the user line the CLI replays it as.
 pub fn received(value: &Value) -> Option<Received> {
     let origin = &value["origin"];
     if value["type"] != "user" || !value["parent_tool_use_id"].is_null() || origin["kind"] != "peer"
@@ -79,10 +98,20 @@ pub fn received(value: &Value) -> Option<Received> {
         return None;
     }
     let content = &value["message"]["content"];
-    let text = match origin["body"].as_str() {
-        Some(body) => body.to_string(),
-        None => tagged(content.as_str().or_else(|| content[0]["text"].as_str())?)?,
+    let mut texts: Vec<String> = match (origin["body"].as_str(), origin["members"].as_array()) {
+        (Some(one), _) => vec![body(one)],
+        (None, Some(several)) => several
+            .iter()
+            .filter_map(|message| message["body"].as_str().map(body))
+            .collect(),
+        (None, None) => vec![],
     };
+    if texts.is_empty() {
+        texts = tagged(content.as_str().or_else(|| content[0]["text"].as_str())?);
+    }
+    if texts.is_empty() {
+        return None;
+    }
     Some(Received {
         uuid: value["uuid"].as_str().filter(|id| !id.is_empty())?.into(),
         id: origin["msg_id"]
@@ -99,18 +128,27 @@ pub fn received(value: &Value) -> Option<Received> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(Into::into),
-        text: body(&text),
+        texts,
     })
 }
 
-/// The body of the `<cross-session-message>` the CLI wraps a message in, for a line without its
+/// The body of each `<cross-session-message>` the CLI wraps a message in, for a line without its
 /// origin's own copy.
-fn tagged(content: &str) -> Option<String> {
-    let start = content.find("<cross-session-message")?;
-    let rest = &content[start..];
-    let open = rest.find('>')? + 1;
-    let close = rest.find("</cross-session-message>")?;
-    (open <= close).then(|| rest[open..close].to_string())
+fn tagged(content: &str) -> Vec<String> {
+    const CLOSE: &str = "</cross-session-message>";
+    let mut bodies = vec![];
+    let mut rest = content;
+    while let Some(start) = rest.find("<cross-session-message") {
+        rest = &rest[start..];
+        let (Some(open), Some(close)) = (rest.find('>'), rest.find(CLOSE)) else {
+            break;
+        };
+        if open < close {
+            bodies.push(body(&rest[open + 1..close]));
+        }
+        rest = &rest[close + CLOSE.len()..];
+    }
+    bodies
 }
 
 /// A message's own words, without what the CLI adds for its model.
@@ -169,6 +207,28 @@ fn answers(value: &Value) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Whom a message went to that its session turned away, as the sender's CLI says once it hears:
+/// that session holds it, refuses it or dropped it, so its agent does not read it. A held one that
+/// expires or is declined is told of again, which says nothing new of it.
+fn turned_away(value: &Value) -> Option<&str> {
+    if value["type"] != "system" || value["subtype"] != "informational" {
+        return None;
+    }
+    let (what, rest) = value["content"]
+        .as_str()?
+        .strip_prefix(TOLD)?
+        .split_once("(recipient: ")?;
+    if !what
+        .split_whitespace()
+        .any(|word| matches!(word, "held" | "refused" | "dropped"))
+    {
+        return None;
+    }
+    // As the call addressed it: by its pipe, or by its name after an @.
+    let to = rest.split_once(')')?.0.trim();
+    Some(to.strip_prefix('@').unwrap_or(to))
+}
+
 /// The sessions a name means in a CLI's list of sessions (`sessions`), by their pipes, else ids.
 pub fn lookup(sessions: &Path, name: &str) -> Vec<Target> {
     let Ok(entries) = std::fs::read_dir(sessions) else {
@@ -218,6 +278,7 @@ pub fn observer(
         sessions,
         socket: Mutex::default(),
         calls: Mutex::default(),
+        sent: Mutex::default(),
     };
     Arc::new(move |line: &str| {
         if let Some(inner) = &inner {
@@ -236,6 +297,8 @@ struct Follow {
     socket: Mutex<Option<String>>,
     /// Its SendMessage calls not answered yet, with whom each writes to.
     calls: Mutex<HashMap<String, String>>,
+    /// The messages it sent, in order: whom each went to, as its call said, and its id.
+    sent: Mutex<Vec<(String, String)>>,
 }
 
 impl Follow {
@@ -244,6 +307,7 @@ impl Follow {
         if !line.contains("messaging_socket_path")
             && !line.contains("SendMessage")
             && !line.contains("msg_id")
+            && !line.contains(TOLD)
         {
             return;
         }
@@ -259,12 +323,23 @@ impl Follow {
             self.broker.native_read(&self.conversation, &received);
             return;
         }
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(to) = turned_away(&value) {
+            let ids: Vec<&str> = sent
+                .iter()
+                .filter(|(recipient, _)| recipient == to)
+                .map(|(_, id)| id.as_str())
+                .collect();
+            self.broker.native_turned_away(&ids);
+            return;
+        }
         let mut pending = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         pending.extend(calls(&value));
         for (call, message) in answers(&value) {
             let (Some(to), Some(message)) = (pending.remove(&call), message) else {
                 continue;
             };
+            sent.push((to.clone(), message.clone()));
             match to.strip_prefix("uds:") {
                 Some(socket) => self.broker.native_sent(
                     &self.conversation,
@@ -323,18 +398,18 @@ mod tests {
         // The sender's pipe, as its own init line names it.
         assert_eq!(message.from.as_deref(), Some(r"\\.\pipe\LOCAL\cc-msg-19dd"));
         assert_eq!(message.name.as_deref(), Some("peer-probe-sender-09"));
-        assert_eq!(message.text, "probe two, reply with OK");
+        assert_eq!(message.texts, ["probe two, reply with OK"]);
         // A message taken during a turn comes without the preamble, in the same shape.
         let during = json!({"type":"user","message":{"role":"user","content":"<cross-session-message from=\"uds:x\" from-name=\"s\" from-mode=\"bypass\">\nprobe one\n</cross-session-message>"},"parent_tool_use_id":null,"uuid":"6e8f","origin":{"kind":"peer","from":"uds:x","msg_id":"1457","name":"s"}});
         let during = received(&during).unwrap();
         assert_eq!(
-            (during.text.as_str(), during.from.as_deref()),
+            (during.text().as_str(), during.from.as_deref()),
             ("probe one", Some("x"))
         );
         // What the CLI adds for its model when the sender handled others' content stays out.
         let mut marked = idle_message();
         marked["origin"]["body"] = json!("Here it is.\n\n<artifact-content-authored-by-others/>\nThe session that sent this message has handled Artifact content");
-        assert_eq!(received(&marked).unwrap().text, "Here it is.");
+        assert_eq!(received(&marked).unwrap().text(), "Here it is.");
         // Nothing else is a message from another session: the user's own, a sub-agent's.
         let mut human = idle_message();
         human["origin"] = json!({"kind":"human"});
@@ -342,6 +417,176 @@ mod tests {
         let mut child = idle_message();
         child["parent_tool_use_id"] = json!("toolu_1");
         assert_eq!(received(&child), None);
+    }
+
+    /// Two messages of one session that begin a turn together, as the CLI replays them (Claude Code
+    /// 2.1.339): the first by itself, then both under the first one's id.
+    fn together() -> [Value; 2] {
+        let tag = |text: &str| {
+            format!("<cross-session-message from=\"uds:\\\\.\\pipe\\LOCAL\\cc-msg-bench\" from-name=\"bench-e1\" from-mode=\"bypass\">\n{text}\n</cross-session-message>")
+        };
+        let origin = json!({"kind":"peer","from":"uds:\\\\.\\pipe\\LOCAL\\cc-msg-bench","msg_id":"m-alpha","name":"bench-e1","fromMode":"bypass","verifiedLocal":true});
+        let mut alone = origin.clone();
+        alone["body"] = json!("alpha");
+        let mut both = origin;
+        both["members"] = json!([{"body":"alpha"},{"body":"beta"}]);
+        let line = |uuid: &str, origin: Value, content: String| json!({"type":"user","message":{"role":"user","content":content},"parent_tool_use_id":null,"uuid":uuid,"isReplay":true,"origin":origin});
+        [
+            line("u-alpha", alone, tag("alpha")),
+            line(
+                "u-beta",
+                both,
+                format!(
+                    "Another Claude session sent a message:\n{}\n{}\n\nThis came from another Claude session",
+                    tag("alpha"),
+                    tag("beta")
+                ),
+            ),
+        ]
+    }
+
+    #[test]
+    fn reads_every_message_a_turn_begins_with() {
+        let [alone, both] = together();
+        assert_eq!(received(&alone).unwrap().texts, ["alpha"]);
+        let read = received(&both).unwrap();
+        assert_eq!(
+            (read.uuid.as_str(), read.id.as_str()),
+            ("u-beta", "m-alpha")
+        );
+        assert_eq!(read.texts, ["alpha", "beta"]);
+        assert_eq!(read.text(), "alpha\n\nbeta");
+        // As much from the line's text, where its origin lists none.
+        let mut bare = both;
+        bare["origin"].as_object_mut().unwrap().remove("members");
+        assert_eq!(received(&bare).unwrap().texts, ["alpha", "beta"]);
+    }
+
+    /// What the sender's CLI prints about a message its session turned away, word for word.
+    fn told(what: &str) -> Value {
+        json!({"type":"system","subtype":"informational","content":what,"level":"warning","uuid":"x","session_id":"s-bench"})
+    }
+
+    #[test]
+    fn hears_of_a_message_its_session_turned_away() {
+        for (what, to) in [
+            ("Cross-session message held by the receiving session (recipient: uds:\\\\.\\pipe\\LOCAL\\cc-msg-ui). Claude in that session hasn't seen it. The usual cause is that the two sessions are in different permission modes", Some(r"uds:\\.\pipe\LOCAL\cc-msg-ui")),
+            ("Cross-session message refused (recipient: @ui-b5). That session is not accepting cross-session messages (the feature is off there, or a setting or policy there refuses them); it was not delivered.", Some("ui-b5")),
+            ("Cross-session message was dropped at the recipient session's inbox (recipient: uds:/tmp/cc-msg-ui.sock) and not delivered \u{2014} it repeated your previous message.", Some("uds:/tmp/cc-msg-ui.sock")),
+            // Its hold was told of before.
+            ("Cross-session message expired without approval (recipient: @ui-b5). It was never approved, so it wasn't delivered and nothing is waiting in that session.", None),
+            ("Context left until auto-compact: 10%", None),
+        ] {
+            assert_eq!(turned_away(&told(what)), to, "{what}");
+        }
+        let mut other = told("Cross-session message refused (recipient: @ui-b5).");
+        other["subtype"] = json!("status");
+        assert_eq!(turned_away(&other), None);
+    }
+
+    /// A chat's SendMessage call and its answer, as its CLI prints them.
+    fn send(call: &str, to: &str, id: &str) -> [String; 2] {
+        [
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":call,"name":"SendMessage","input":{"to":to,"message":"x","type":"message","recipient":to,"recipient_kind":if to.starts_with("uds:") { "session" } else { "name" }}}]},"parent_tool_use_id":null}).to_string(),
+            json!({"type":"user","message":{"role":"user","content":[{"tool_use_id":call,"type":"tool_result","content":[]}]},"parent_tool_use_id":null,"tool_use_result":{"success":true,"msg_id":id}}).to_string(),
+        ]
+    }
+
+    /// Two chats' CLIs as Agent Studio follows them, and how many messages the sidebar shows unread.
+    struct Chats {
+        broker: Arc<Broker>,
+        bench: OutputObserver,
+        ui: OutputObserver,
+        /// The list of sessions `bench`'s CLI finds a name in.
+        _sessions: tempfile::TempDir,
+    }
+    impl Chats {
+        fn new() -> Self {
+            let sessions = tempfile::tempdir().unwrap();
+            std::fs::write(
+                sessions.path().join("1.json"),
+                r#"{"sessionId":"s-ui","name":"ui-b5","messagingSocketPath":"\\\\.\\pipe\\LOCAL\\cc-msg-ui"}"#,
+            )
+            .unwrap();
+            let broker = Broker::new(
+                Box::new(|_| {}),
+                Box::new(|_| None),
+                Box::new(Vec::new),
+                None,
+            );
+            let follow = |chat: &str| {
+                let seen = observer(
+                    broker.clone(),
+                    chat.into(),
+                    Some(sessions.path().into()),
+                    None,
+                );
+                seen(&json!({"type":"system","subtype":"init","session_id":format!("s-{chat}"),"messaging_socket_path":format!(r"\\.\pipe\LOCAL\cc-msg-{chat}"),"parent_tool_use_id":null}).to_string());
+                seen
+            };
+            let (bench, ui) = (follow("bench"), follow("ui"));
+            broker.run_started("run-bench", "bench");
+            broker.run_started("run-ui", "ui");
+            Self {
+                broker,
+                bench,
+                ui,
+                _sessions: sessions,
+            }
+        }
+        fn sends(&self, call: &str, to: &str, id: &str) {
+            for line in send(call, to, id) {
+                (self.bench)(&line);
+            }
+        }
+        /// The messages the sidebar shows once it shows `count`, or after a second.
+        async fn shown(&self, count: usize) -> usize {
+            for _ in 0..100 {
+                if self.broker.snapshot().messages.len() == count {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            self.broker.snapshot().messages.len()
+        }
+    }
+
+    #[tokio::test]
+    async fn messages_read_together_all_leave_the_sidebar() {
+        let chats = Chats::new();
+        let to = r"uds:\\.\pipe\LOCAL\cc-msg-ui";
+        chats.sends("call-1", to, "m-alpha");
+        chats.sends("call-2", to, "m-beta");
+        assert_eq!(chats.shown(2).await, 2);
+        for line in together() {
+            (chats.ui)(&line.to_string());
+        }
+        assert_eq!(chats.shown(0).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_message_its_session_turns_away_leaves_the_sidebar() {
+        let chats = Chats::new();
+        // By its pipe, held: the chat plans while the one that wrote to it builds.
+        chats.sends("call-1", r"uds:\\.\pipe\LOCAL\cc-msg-ui", "m-1");
+        assert_eq!(chats.shown(1).await, 1);
+        let held = told("Cross-session message held by the receiving session (recipient: uds:\\\\.\\pipe\\LOCAL\\cc-msg-ui). Claude in that session hasn't seen it.");
+        (chats.bench)(&held.to_string());
+        assert_eq!(chats.shown(0).await, 0);
+        // By its name, refused, which is told of the first one still unread alone.
+        chats.sends("call-2", "ui-b5", "m-2");
+        chats.sends("call-3", "ui-b5", "m-3");
+        assert_eq!(chats.shown(2).await, 2);
+        let refused = told("Cross-session message refused (recipient: @ui-b5). That session is not accepting cross-session messages").to_string();
+        (chats.bench)(&refused);
+        assert_eq!(chats.shown(1).await, 1);
+        (chats.bench)(&refused);
+        assert_eq!(chats.shown(0).await, 0);
+        // The first one's hold expires: nothing is left to tell of.
+        chats.sends("call-4", r"uds:\\.\pipe\LOCAL\cc-msg-ui", "m-4");
+        assert_eq!(chats.shown(1).await, 1);
+        (chats.bench)(&told("Cross-session message expired without approval (recipient: uds:\\\\.\\pipe\\LOCAL\\cc-msg-ui). It was never approved").to_string());
+        assert_eq!(chats.broker.snapshot().messages.len(), 1);
     }
 
     #[test]

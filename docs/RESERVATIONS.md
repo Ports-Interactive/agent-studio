@@ -474,7 +474,16 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   Codex chat, the gate before its
   next command does (`codex_gate`, `additionalContext` beside a command it lets run, which
   Codex 0.172 hands the model); and in either, the answer of any of these tools, a message
-  ending a `pc_wait` early. Only the chat's own agent reads it, never a sub-agent: Claude names a
+  ending a `pc_wait` early. A reply that only waits makes no call to read it with, so it reads it at
+  once (`Mail` in `reservations/tools.rs`; found 2026-12-08, when a message lay unread for 8 minutes
+  while its reader waited for a pipeline). A Claude reply whose turn ended while it waits for
+  background work has an idle CLI: the reply's loop writes it the message, without a human's origin
+  and with what to do next (`WHILE_WAITING`), the CLI begins a turn, and the reply waits on after it.
+  The reply does not end before the CLI replayed the message, so one sent just as that work reports
+  is read too. A wait for a workflow run's end (`workflow_status` with `wait: true`) answers with the
+  message. What Agent Studio itself tells a chat goes the same way, such as that the work it runs
+  under a turn may have stalled, which a chat waiting on that work used to hear only once it ended.
+  Only the chat's own agent reads it, never a sub-agent: Claude names a
   sub-agent's calls with `agent_id`, and a Codex sub-agent works in a thread of its own, which
   the gate compares with the chat's. The reply shows it in its Work history as a record of its
   own, Message from another chat, with the text in its details. A chat that is not replying
@@ -486,6 +495,16 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   draws each as a wire from its sender's row to its reader's and marks the reader's row with an
   envelope until it is read (requested 2026-12-06, `src/lib/sidebar-motion.ts`); the text stays
   with its reader.
+- **What the window is told.** The broker works out each state for the window while nothing else
+  changes it, and tells the window afterwards, sometimes once the history is on the disk. The window
+  shows the last one it was told until something else changes, so an older state told last stayed: a
+  chat waiting in `pc_wait` read a message the moment it was sent, the window heard that it was read
+  and then that it was sent, and the envelope stayed (reported 2026-12-08: "one time the message icon
+  stayed there forever, even after a long time"; 12 times in 4,000 with four other chats in line).
+  Each state now takes a number as it comes to be (`revision`), the window is never told one after a
+  newer one and keeps the newer of two itself, as when the state a page reads as it starts arrives
+  late (`watchPcReservations`), and it is told before the chats that wait are woken
+  (`Broker::publish`, `tell`).
 - **Claude Code's own messages.** A Claude chat can also write to another Claude session with
   Claude Code's own SendMessage, which its ListAgents finds (requested 2026-12-07, after a chat
   asked to write to another did so and the user "didn't saw the animation playing, neither saw on
@@ -499,7 +518,27 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   message joins the snapshot's `messages` as one `chat_message` sent does, so it travels to
   its reader's row and waits there in an envelope until read, and it stays 1.8 seconds after its
   reader took it (`READ_SHOWN`), since an idle reader takes it at once; one whose sending this
-  computer did not see, as from a WSL chat, travels as it is read, from a sender here. A replying
+  computer did not see, as from a WSL chat, travels as it is read, from a sender here.
+  Not every message is read, nor each under its own id (probed 2026-12-08 with Claude Code 2.1.339;
+  until then each case below left its envelope in the sidebar for as long as the reader's CLI ran):
+  - Several messages of one session that begin a turn are read together. The CLI replays each but the
+    last on a line of its own, then all of them on the line that begins the turn, under the id of the
+    first (`origin.members`). That line marks everything the session sent so far as read, and the
+    chat shows the words of each, where it showed the first one's alone. Messages taken between
+    two calls of a turn come one by one.
+  - A message between sessions in different permission modes, as from a chat in Build to one in
+    Plan, is held for an approval that only a terminal can ask for, and expires after five minutes.
+    A session can refuse every message (`crossSessionInbound`), and one that repeats the message
+    before it is dropped. Only the first of these shows in the reader's output
+    (`peer_message_hold`), but half a second later the sender's CLI prints what became of each in an
+    `informational` system line that names whom it wrote to, as the call did. That line takes the
+    first message still unread there out of the window (`turned_away`); one that is let through
+    after all travels once it is read.
+  - Whatever else becomes of one, a message read takes with it those the same session sent before,
+    since a CLI takes them in order, and one still unread leaves once its reader has had no reply
+    running for a minute (`UNREAD_KEPT`): an idle CLI takes a message at once.
+
+  A replying
   reader shows it in its Work history as Message from another chat; a reader whose reply had
   ended answers it in a turn of its parked CLI, which becomes a reply of that chat with the
   message above it ([NATIVE-SESSIONS.md](NATIVE-SESSIONS.md), Messages from other chats).

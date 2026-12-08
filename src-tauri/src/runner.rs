@@ -1196,10 +1196,19 @@ async fn take_turn(
     tokio::pin!(follow_up_deadline);
     let mut awaiting_follow_up = false;
     let mut steering: HashMap<String, crate::providers::steering::Delivery> = HashMap::new();
+    // What other chats write to this one, which it reads at once while it only waits, and the id of
+    // such a message handed to the idle CLI until the CLI replays it, having taken it.
+    let mut mail = questions
+        .as_ref()
+        .and_then(|q| q.pc.as_ref())
+        .map(|pc| pc.mail());
+    let mut handed: Option<String> = None;
     let mut diagnostics = String::new();
     // The mode the CLI last reported: an approved plan decision changes it during a reply.
     let mut planning = request.agent.plan_mode;
     loop {
+        let only_waits = handed.is_none()
+            && (waiting.is_some() || questions.as_ref().is_some_and(|q| q.workflow.waits()));
         let (answer_rx, steering_rx, elicitation_rx, take_over_rx, workflow_rx, pc_rx) =
             match questions.as_mut() {
                 Some(q) => (
@@ -1254,7 +1263,7 @@ async fn take_turn(
                 process.kill().await;
                 break Ok(("cancelled".to_string(), decoder.text));
             }
-            _ = &mut follow_up_deadline, if awaiting_follow_up && !interrupting => {
+            _ = &mut follow_up_deadline, if awaiting_follow_up && !interrupting && handed.is_none() => {
                 // No turn came to report the finished tasks, so the model already has them.
                 awaiting_follow_up = false;
                 input_lifetime.awaited.release();
@@ -1384,6 +1393,7 @@ async fn take_turn(
                                 if let Some(delivery) = value["uuid"].as_str().and_then(|id| steering.remove(id)) {
                                     questions.as_ref().unwrap().steering.delivered(delivery, Ok(()));
                                 }
+                                if handed.is_some() && value["uuid"].as_str() == handed.as_deref() { handed = None; }
                             }
                             if value["type"] == "system" && value["subtype"] == "init" && value["parent_tool_use_id"].is_null() {
                                 if let Some(session) = &request.native_session {
@@ -1478,8 +1488,9 @@ async fn take_turn(
                             }
                             let context_result = input_lifetime.is_context_result(&value);
                             // A turn the CLI began for taken-over work before this reply's
-                            // message never ends the reply.
-                            turn_ended = input_lifetime.ended(&value) && prompt_replayed;
+                            // message never ends the reply, nor one it ends with another chat's
+                            // message still to take, which begins its next.
+                            turn_ended = input_lifetime.ended(&value) && prompt_replayed && handed.is_none();
                             // A zero-turn acknowledgement of injected history is not a reply, nor
                             // is the empty turn of a notice before the CLI takes the message.
                             if context_result || (!prompt_replayed && !took_over && crate::providers::visualize::empty_result(&value)) { continue; }
@@ -1495,7 +1506,7 @@ async fn take_turn(
                                     if stopping.remove(id) && id.starts_with("studio-stop-") && value["response"]["subtype"] != "success" { process.healthy = false; }
                                     if stopping.is_empty() && !input_lifetime.awaited.turn_active() { turn_ended = true; stopped_idle = true; }
                                 }
-                            } else if result && !turn_ended && (prompt_replayed || took_over) && !input_lifetime.awaited.folded() {
+                            } else if result && !turn_ended && handed.is_none() && (prompt_replayed || took_over) && !input_lifetime.awaited.folded() {
                                 // An empty result whose report goes on in the turn the CLI starts
                                 // next waits for nothing.
                                 if let Some(channel) = channel { let _ = channel.send(RunEvent::Activity { text: "Waiting for background work to finish".into() }); }
@@ -1563,6 +1574,26 @@ async fn take_turn(
                 process.hand_off = Some(next.reply);
                 break Ok(("complete".into(), decoder.text));
             }
+            // Another chat wrote to this one while it only waits: it reads that now. After the
+            // output branch too, so a turn the CLI already began takes it with its next call.
+            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !interrupting => {
+                let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
+                if waiting.take().is_none() {
+                    let text = format!("{}\n\n{messages}", crate::providers::workflow_calls::WAIT_ENDED_BY_MESSAGE);
+                    questions.as_ref().unwrap().workflow.end_waits(&text);
+                    continue;
+                }
+                // The idle CLI begins a turn with it, after which the reply waits on.
+                if let Some(channel) = channel { let _ = channel.send(RunEvent::BackgroundWait { wait: None }); }
+                let id = uuid::Uuid::new_v4().to_string();
+                let text = format!("{messages}\n\n{}", crate::reservations::tools::WHILE_WAITING);
+                let payload = serde_json::json!({"type":"user","uuid":id,"message":{"role":"user","content":[{"type":"text","text":text}]}});
+                if process.stdin.write_all(format!("{payload}\n").as_bytes()).await.is_err() {
+                    process.healthy = false;
+                    break Err(send_failed.into());
+                }
+                handed = Some(id);
+            }
         }
         if turn_ended {
             if let Some(q) = &questions {
@@ -1570,7 +1601,7 @@ async fn take_turn(
                 q.elicitation.close();
                 q.steering.ready(false);
             }
-            if !steering.is_empty() {
+            if !steering.is_empty() || handed.is_some() {
                 // A late input can become Claude's next turn. Stop the owned process
                 // before parking to avoid an unobserved follow-up and uncertain billing.
                 process.healthy = false;

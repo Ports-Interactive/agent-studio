@@ -1168,9 +1168,13 @@ export function watchPcReservations(listener: (snapshot: PcSnapshot) => void) {
   if (!desktop()) return () => {};
   let stopped = false;
   let unlisten = () => {};
+  let newest = 0;
   const receive = (value: unknown) => {
     const parsed = pcSnapshotSchema.safeParse(value);
-    if (parsed.success && !stopped) listener(parsed.data);
+    // The state a starting page reads can arrive after a newer one it was told meanwhile.
+    if (!parsed.success || stopped || parsed.data.revision < newest) return;
+    newest = parsed.data.revision;
+    listener(parsed.data);
   };
   void (async () => {
     try {

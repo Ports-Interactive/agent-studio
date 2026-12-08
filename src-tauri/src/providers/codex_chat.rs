@@ -436,7 +436,10 @@ pub async fn run(
     );
     let mut tool_tick = tokio::time::interval(Duration::from_secs(1));
     tool_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // What other chats write to this one, which ends its wait for a workflow run's end.
+    let mut mail = questions.pc.as_ref().map(|pc| pc.mail());
     loop {
+        let only_waits = questions.workflow.waits();
         let pc_rx = questions.pc.as_mut().map(|pc| &mut pc.rx);
         tokio::select! {
             biased;
@@ -500,6 +503,11 @@ pub async fn run(
                 })).await;
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
+            },
+            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !cancelling => {
+                if let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) {
+                    questions.workflow.end_waits(&format!("{}\n\n{messages}", super::workflow_calls::WAIT_ENDED_BY_MESSAGE));
+                }
             },
             line = process.lines.recv() => {
                 let Some(line) = line else { process.healthy = false; return Err("Codex exited before confirming the reply. Check its login and CLI version.".into()); };

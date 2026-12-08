@@ -146,6 +146,8 @@ export const pcMessageSchema = z.object({
 });
 export type PcMessage = z.infer<typeof pcMessageSchema>;
 export const pcSnapshotSchema = z.object({
+  /** Counts the states in the order they came to be: of two, the window keeps the newer. */
+  revision: z.number().catch(0),
   reservations: z.array(pcReservationSchema),
   turns: z.array(pcTurnSchema).catch([]),
   slots: z.array(pcSlotSchema).catch([]),

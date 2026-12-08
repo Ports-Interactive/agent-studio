@@ -352,6 +352,112 @@ async fn installed_claude_steer_while_waiting_follows_the_answer_it_was_sent_aft
     eprintln!("Ended with {text:?}: {turns:#?}");
 }
 
+/// Another chat's message to a reply that only waits for its background work begins a turn at once,
+/// the words of no human's, and the reply waits on for that work.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_reads_another_chats_message_while_it_waits() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let text = "This is an Agent Studio integration test in a disposable folder. Run the slow test suite in the background: sleep 45 && echo LATE_RESULT . I need its output before you are done, so wait for it, and say in one sentence that it is running. In your final answer give its output, and the password another chat may tell you meanwhile.";
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"sonnet","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = crate::pool::Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-message-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+    )
+    .unwrap();
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| Some("Chunk benchmark".into())),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started(&request.run_id, &conversation);
+    broker.run_started("run-bench", "bench");
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        let _ = tx.send((std::time::Instant::now(), event));
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let task = tokio::spawn(async move {
+        let result = tokio::time::timeout(
+            Duration::from_secs(300),
+            stream_turn(
+                &mut process,
+                &request,
+                Some(&channel),
+                CancellationToken::new(),
+                Some(&mut questions),
+                false,
+            ),
+        )
+        .await;
+        let parkable = process.healthy && process.alive();
+        process.kill().await;
+        (result, parkable)
+    });
+    let mut events = vec![];
+    let mut sent = None;
+    while let Some((at, event)) = received.recv().await {
+        let idle = matches!(event, RunEvent::BackgroundWait { wait: Some(1) });
+        events.push((at, event));
+        if idle && sent.is_none() {
+            let message = "The password is PINEAPPLE. No answer to me is needed.";
+            broker
+                .message("bench", &conversation, message, false)
+                .unwrap();
+            sent = Some(std::time::Instant::now());
+        }
+    }
+    let (result, parkable) = task.await.unwrap();
+    let sent = sent.expect("The model never ended its turn while the tests ran");
+    let after = |find: &dyn Fn(&RunEvent) -> bool| {
+        let found = events.iter().find(|(at, event)| *at > sent && find(event));
+        found.map(|(at, _)| at.duration_since(sent))
+    };
+    let read = after(&|e| matches!(e, RunEvent::Progress { .. } | RunEvent::Reasoning { .. }));
+    let again = after(&|e| matches!(e, RunEvent::BackgroundWait { wait: Some(2) }));
+    let events: Vec<RunEvent> = events.into_iter().map(|(_, event)| event).collect();
+    let turns = outline(&events);
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    eprintln!(
+        "Read after {read:?}, waiting again after {again:?}, ended with {text:?}: {turns:#?}"
+    );
+    assert_eq!(status, "complete", "{turns:#?}");
+    assert!(broker.snapshot().messages.is_empty());
+    assert!(
+        read.is_some_and(|after| after < Duration::from_secs(30)),
+        "It waited for the background work: {read:?} {turns:#?}"
+    );
+    assert!(again.is_some(), "It did not wait on: {turns:#?}");
+    assert!(
+        text.contains("LATE_RESULT") && text.contains("PINEAPPLE"),
+        "{text}"
+    );
+    assert!(parkable, "the CLI stays for the next reply");
+}
+
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_reports_its_context_before_the_turn_ends() {

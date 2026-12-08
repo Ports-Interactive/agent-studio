@@ -32,12 +32,13 @@
 //! only what renders: other chats' builds and headless tests run on beside it.
 //!
 //! Chats coordinate by themselves (`chat_message`): a message reaches a replying chat with its
-//! next tool call. The chat holding the computer may ask a replying chat to hand over what it
-//! holds, such as an editor it still works with: that chat's commands then run again while it
-//! finishes, the window waits for it, and once it hands over (`pc_release`) Agent Studio closes
-//! the programs it left running (`programs`) and holds its commands like the others'. Programs a
-//! chat that no longer replies left running are stopped with `pc_stop`. A process such a program
-//! starts while the window is open waits, frozen at birth, until the reservation ends (`hold`).
+//! next tool call, or at once while its reply only waits (`tools::Mail`). The chat holding the
+//! computer may ask a replying chat to hand over what it holds, such as an editor it still works
+//! with: that chat's commands then run again while it finishes, the window waits for it, and once
+//! it hands over (`pc_release`) Agent Studio closes the programs it left running (`programs`) and
+//! holds its commands like the others'. Programs a chat that no longer replies left running are
+//! stopped with `pc_stop`. A process such a program starts while the window is open waits, frozen
+//! at birth, until the reservation ends (`hold`).
 //!
 //! What Agent Studio runs for workflows asks the same gate (`Ticket`, requested 2026-12-03: "Are
 //! workflows aware of the reservations? It should"): a workflow's command and a Screen action
@@ -61,6 +62,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
@@ -166,6 +168,9 @@ const REPLY_ENDED: &str = "reply ended";
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    /// Counts the states in the order they came to be, so that the window keeps the newest one it
+    /// was told, whichever reached it last (`Broker::tell`).
+    pub revision: u64,
     pub reservations: Vec<View>,
     /// Named reservations, each name's holder before those waiting for it.
     pub turns: Vec<TurnView>,
@@ -359,6 +364,10 @@ pub struct Report {
 pub struct Broker {
     state: Mutex<State>,
     version: watch::Sender<u64>,
+    /// The states made so far (`Snapshot::revision`).
+    revisions: AtomicU64,
+    /// The newest state the window was told, locked while it is told one (`tell`).
+    told: Mutex<u64>,
     emit: Emit,
     titles: Titles,
     background: Background,
@@ -642,6 +651,9 @@ struct Native {
     sent: Sent,
     /// When its reader's CLI took it.
     read: Option<Instant>,
+    /// Since when its reader has had no reply running here that could still read it
+    /// (`UNREAD_KEPT`).
+    idle: Option<Instant>,
 }
 /// How long a message a chat's Claude session sent another stays in the window after its reader
 /// took it, which an idle reader does at once: long enough for the sidebar to show it travel to
@@ -650,6 +662,15 @@ const READ_SHOWN: Duration = if cfg!(test) {
     Duration::from_millis(100)
 } else {
     Duration::from_millis(1800)
+};
+/// How long such a message stays unread in the window while its reader does not reply. An idle CLI
+/// takes a message at once and begins a turn with it, so one it has not taken by then was turned
+/// away without a word this app knows (`peers::turned_away`), and its agent never reads it. The CLI
+/// replays it only once its model begins to answer, which can take a while.
+const UNREAD_KEPT: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    Duration::from_secs(60)
 };
 /// How long the id of such a message read is kept, for its sender's report that may follow.
 const TAKEN_KEPT: Duration = Duration::from_secs(120);
@@ -810,6 +831,8 @@ impl Broker {
                 ..State::default()
             }),
             version: watch::channel(0).0,
+            revisions: AtomicU64::new(0),
+            told: Mutex::new(0),
             emit,
             titles,
             background,
@@ -1054,10 +1077,25 @@ impl Broker {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Tells waiters and the window that something changed.
+    /// Tells the window, then those waiting, that something changed. The window first: a chat that
+    /// waits reads a message as soon as it wakes, and the window is to hear that it was sent before
+    /// it hears that it was read.
     fn publish(&self, snapshot: Snapshot) {
+        self.tell(&snapshot);
         self.version.send_modify(|version| *version += 1);
-        (self.emit)(&snapshot);
+    }
+
+    /// Tells the window how things stand, unless it was told a newer state. States are made while
+    /// the broker's is locked and told afterwards, some once the history is written, so two can
+    /// reach this in either order. The window shows the last one it is told until something else
+    /// changes: an older one told last left a message's envelope showing long after it was read
+    /// (reported 2026-12-08: "one time the message icon stayed there forever").
+    fn tell(&self, snapshot: &Snapshot) {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        if snapshot.revision > *told {
+            *told = snapshot.revision;
+            (self.emit)(snapshot);
+        }
     }
 
     /// A reply of `conversation` began on this computer. It takes on the turns its chat's last
@@ -1081,6 +1119,10 @@ impl Broker {
                 turn.run_id = run_id.into();
                 turn.orphaned = None;
                 taken = true;
+            }
+            // It may read what other sessions sent its chat.
+            for native in state.natives.iter_mut().filter(|n| n.to == conversation) {
+                native.idle = None;
             }
             taken.then(|| self.view(&state))
         };
@@ -1295,7 +1337,7 @@ impl Broker {
 
     /// The reply `run_id` ended: its commands with it, and a reservation it held.
     pub fn run_ended(&self, run_id: &str) {
-        let (report, snapshot, kept) = {
+        let (report, snapshot, kept, unread) = {
             let mut state = self.lock();
             let now = Instant::now();
             let ended = state.runs.remove(run_id).map(|run| run.conversation);
@@ -1332,7 +1374,8 @@ impl Broker {
                 (None, None) if asks_ended || kept => Some(self.view(&state)),
                 (None, None) => None,
             };
-            (report, snapshot, kept)
+            let unread = state.natives.iter().any(|n| n.idle == Some(now));
+            (report, snapshot, kept, unread)
         };
         if let Some(report) = &report {
             self.keep(report);
@@ -1344,6 +1387,9 @@ impl Broker {
         // A kept turn ends once no reply of its chat took it on in time.
         if kept {
             self.look();
+        }
+        if unread {
+            self.sweep_after(UNREAD_KEPT);
         }
     }
 
@@ -1393,6 +1439,12 @@ impl Broker {
             .into_iter()
             .partition(|m| m.to == conversation && state.outcomes.get(&m.to) != Some(&m.text));
         state.messages = rest;
+        // What other sessions sent its own its CLI may still take, in a turn it begins by itself.
+        for native in state.natives.iter_mut() {
+            if native.to == conversation && native.read.is_none() {
+                native.idle = Some(now);
+            }
+        }
         ended |= unread.iter().any(|m| m.sent.is_some());
         for message in unread {
             let Some(from) = message.from else { continue };
@@ -1493,6 +1545,11 @@ impl Broker {
                 self.named(&to)
             )
         })
+    }
+
+    /// Whether a message waits for `conversation` to read it.
+    fn has_mail(&self, conversation: &str) -> bool {
+        self.lock().messages.iter().any(|m| m.to == conversation)
     }
 
     /// Takes the messages waiting for `conversation`, as text for its agent, and shows each in its
@@ -1636,7 +1693,7 @@ impl Broker {
     /// Code's own SendMessage. When that session is a chat's here, the window shows the message
     /// travel to it, and the reader's row holds it until its CLI takes it.
     pub fn native_sent(&self, from: &str, id: &str, targets: &[peers::Target]) {
-        let snapshot = {
+        let (idle, snapshot) = {
             let mut state = self.lock();
             if state.taken.contains_key(id) || state.natives.iter().any(|n| n.id == id) {
                 return;
@@ -1653,6 +1710,7 @@ impl Broker {
                 id: state.next,
                 at: epoch_ms(),
             };
+            let idle = (!state.runs.values().any(|r| r.conversation == to)).then(Instant::now);
             state.natives.push(Native {
                 id: id.into(),
                 from: from.into(),
@@ -1660,7 +1718,30 @@ impl Broker {
                 socket,
                 sent,
                 read: None,
+                idle,
             });
+            (idle.is_some(), self.view(&state))
+        };
+        self.publish(snapshot);
+        if idle {
+            self.sweep_after(UNREAD_KEPT);
+        }
+    }
+
+    /// One of the messages `ids`, which a chat's session sent another in that order, was turned
+    /// away: the first of them still unread leaves the window. One its session held and then lets
+    /// through after all travels once it is read (`native_read`).
+    pub fn native_turned_away(&self, ids: &[&str]) {
+        let snapshot = {
+            let mut state = self.lock();
+            let Some(index) = state
+                .natives
+                .iter()
+                .position(|n| n.read.is_none() && ids.contains(&n.id.as_str()))
+            else {
+                return;
+            };
+            state.natives.remove(index);
             self.view(&state)
         };
         self.publish(snapshot);
@@ -1669,30 +1750,42 @@ impl Broker {
     /// `reader`'s Claude session took `received` from another session. It shows in the reply
     /// running there, as a chat's message does, and leaves the window once the sidebar has shown
     /// it arrive; one whose sending this computer did not see travels then, from a sender here.
+    /// With it go those the same session sent `reader` before it: a CLI takes a session's messages
+    /// in the order they came, so one it has not taken by now was turned away. Several read
+    /// together are all that session sent so far, of which their line names the first alone.
     pub fn native_read(&self, reader: &str, received: &peers::Received) {
         let now = Instant::now();
-        let (sender, sink, snapshot) = {
+        let (sender, sink, texts, snapshot) = {
             let mut state = self.lock();
             let state = &mut *state;
             state
                 .taken
                 .retain(|_, at| now.saturating_duration_since(*at) < TAKEN_KEPT);
-            state.taken.insert(received.id.clone(), now);
+            let together = received.texts.len() > 1;
+            // Of several, each but the last came on a line of its own first.
+            let apart = state.taken.insert(received.id.clone(), now).is_some() && together;
             let sender = received
                 .from
                 .as_deref()
                 .and_then(|socket| chat_of_socket(state, socket))
                 .filter(|from| from != reader);
             let mut changed = false;
-            match state.natives.iter_mut().find(|n| n.id == received.id) {
-                Some(native) => {
-                    if native.read.is_none() {
-                        native.read = Some(now);
-                        changed = true;
+            let last = state.natives.iter().rposition(|n| {
+                n.id == received.id
+                    || (together && n.to == reader && Some(&n.from) == sender.as_ref())
+            });
+            match last {
+                Some(last) => {
+                    let from = state.natives[last].from.clone();
+                    for native in &mut state.natives[..=last] {
+                        if native.read.is_none() && native.to == reader && native.from == from {
+                            native.read = Some(now);
+                            changed = true;
+                        }
                     }
                 }
                 None => {
-                    if let Some(from) = sender.clone() {
+                    if let Some(from) = sender.clone().filter(|_| !apart) {
                         state.next += 1;
                         let sent = Sent {
                             id: state.next,
@@ -1706,6 +1799,7 @@ impl Broker {
                             socket,
                             sent,
                             read: Some(now),
+                            idle: None,
                         });
                         changed = true;
                     }
@@ -1716,7 +1810,9 @@ impl Broker {
                 .values()
                 .find(|r| r.conversation == reader)
                 .and_then(|r| r.sink.clone());
-            (sender, sink, changed.then(|| self.view(state)))
+            let texts = received.texts.iter().enumerate();
+            let texts = texts.skip(if apart { received.texts.len() - 1 } else { 0 });
+            (sender, sink, texts, changed.then(|| self.view(state)))
         };
         if let Some(sink) = sink {
             let from = match (&sender, &received.name) {
@@ -1724,32 +1820,35 @@ impl Broker {
                 (None, Some(name)) => format!("the Claude session \"{name}\""),
                 (None, None) => "another Claude session".into(),
             };
-            sink(ToolActivity::received_message(
-                &format!("peer-message:{}", received.id),
-                &from,
-                &received.text,
-                false,
-            ));
+            for (index, text) in texts {
+                let id = match index {
+                    0 => format!("peer-message:{}", received.id),
+                    _ => format!("peer-message:{}:{index}", received.uuid),
+                };
+                sink(ToolActivity::received_message(&id, &from, text, false));
+            }
         }
         if let Some(snapshot) = snapshot {
             self.publish(snapshot);
-            self.sweep_later();
+            self.sweep_after(READ_SHOWN);
         }
     }
 
-    /// Takes the messages read `READ_SHOWN` ago out of the window once that has passed.
-    fn sweep_later(&self) {
+    /// Once `wait` has passed, takes out of the window the messages read `READ_SHOWN` ago, and
+    /// those nobody is left to read (`UNREAD_KEPT`).
+    fn sweep_after(&self, wait: Duration) {
         let Some(broker) = self.me.upgrade() else {
             return;
         };
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(READ_SHOWN).await;
+            tokio::time::sleep(wait).await;
             let snapshot = {
                 let mut state = broker.lock();
                 let before = state.natives.len();
-                state
-                    .natives
-                    .retain(|n| n.read.is_none_or(|at| at.elapsed() < READ_SHOWN));
+                state.natives.retain(|n| match n.read {
+                    Some(at) => at.elapsed() < READ_SHOWN,
+                    None => n.idle.is_none_or(|since| since.elapsed() < UNREAD_KEPT),
+                });
                 (state.natives.len() != before).then(|| broker.view(&state))
             };
             if let Some(snapshot) = snapshot {
@@ -3781,7 +3880,7 @@ impl Broker {
                     // The window shows how many chats wait.
                     if fresh {
                         let snapshot = self.view(&self.lock());
-                        (self.emit)(&snapshot);
+                        self.tell(&snapshot);
                     }
                 }
             }
@@ -3922,6 +4021,8 @@ impl Broker {
         self.view(&self.lock())
     }
 
+    /// How `state`, which its caller has locked, shows in the window: the number it takes here
+    /// tells it from the states before and after it.
     fn view(&self, state: &State) -> Snapshot {
         let waiting: HashSet<&str> = state
             .waits
@@ -3935,6 +4036,7 @@ impl Broker {
         // When something that began at `at` began, on the window's clock.
         let at_ms = |at: Instant| now_ms.saturating_sub(ms(now.saturating_duration_since(at)));
         Snapshot {
+            revision: self.revisions.fetch_add(1, Ordering::Relaxed) + 1,
             messages: state
                 .messages
                 .iter()
@@ -5718,7 +5820,7 @@ impl Drop for WaitGuard<'_> {
             }
             self.broker.view(&state)
         };
-        (self.broker.emit)(&snapshot);
+        self.broker.tell(&snapshot);
     }
 }
 

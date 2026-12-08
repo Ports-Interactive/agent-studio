@@ -23,6 +23,7 @@ function Cost([decimal]$amount) {
 }
 $open = $false
 $agent = $false
+$late = $false
 # The callbacks the host registered for compactions, which the CLI calls together after each
 # summary, keeping their answers in order.
 $compactHooks = @()
@@ -97,6 +98,14 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             continue
         }
         $mode = $value.message.content[0].text
+        if ($late) {
+            # The agent reports just as a message goes out, which the CLI takes once that turn ended.
+            $late = $false
+            [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"agent-task","tool_use_id":"agent-call","status":"completed","summary":"Research done"}')
+            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"plan","content":[{"type":"text","text":"The plan is ready."}]}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"The plan is ready.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + ',"origin":{"kind":"task-notification"}}')
+        }
         if ($mode -like 'Stale*') {
             # A resumed session whose earlier CLI ended with a command still running reports it
             # stopped and ends that notice's turn before it takes the message.
@@ -217,7 +226,17 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"completed"}')
             continue
         }
-        if ($mode -eq 'Agents') {
+        if ($mode -eq 'Run wait') {
+            # The model waits for a workflow run's end.
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"wait","content":[{"type":"tool_use","id":"wait-call","name":"mcp__agent_studio__workflow_status","input":{"id":"r","wait":true}}]}}')
+            [Console]::WriteLine('{"type":"control_request","request_id":"wait-request","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"workflow_status","arguments":{"id":"r","wait":true}}}}}')
+            Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+            [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"wait-call","content":"Answered"}]}}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"read","content":[{"type":"text","text":"Read it."}]}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"Read it.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
+            continue
+        }
+        if ($mode -like 'Agents*') {
             # A background agent works on after the turn ends.
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"launch","content":[{"type":"tool_use","id":"agent-call","name":"Agent","input":{"description":"Researcher","prompt":"Research","run_in_background":true}}]}}')
             [Console]::WriteLine('{"type":"system","subtype":"task_started","task_id":"agent-task","tool_use_id":"agent-call","task_type":"local_agent","description":"Researcher"}')
@@ -225,11 +244,12 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"waiting","content":[{"type":"text","text":"I will write the plan once the agent reports back."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"I will write the plan once the agent reports back.","usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":"agent-call","message":{"id":"child","content":[{"type":"tool_use","id":"child-read","name":"Read","input":{"file_path":"notes.txt"}}]}}')
-            $agent = $true
+            if ($mode -eq 'Agents late') { $late = $true } else { $agent = $true }
             continue
         }
         if ($agent) {
             # A message while the agent works starts a turn at once; the agent reports after it.
+            if ($mode -match '\n') { $mode = 'another chat' }
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"answer","content":[{"type":"text","text":"Answering ' + $mode + '"}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Answering ' + $mode + '","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
             $agent = $false
@@ -1342,6 +1362,187 @@ async fn a_steer_while_the_reply_waits_follows_the_answer_it_was_sent_after() {
             "answer: The plan is ready.",
         ]
     );
+}
+
+/// A reply under way, which gives its process back as it ends.
+type Reply = tokio::task::JoinHandle<(crate::pool::Process, Result<(String, String), String>)>;
+
+/// A reply `request` asks for, which reads what other chats write to it through `broker`, where a
+/// chat named `bench` replies too. Its events come through the channel.
+fn read_by(
+    broker: &Arc<crate::reservations::Broker>,
+    request: RunRequest,
+    mut process: crate::pool::Process,
+    workflow: Option<crate::providers::workflow_calls::Context>,
+) -> (Reply, tokio::sync::mpsc::UnboundedReceiver<RunEvent>) {
+    let conversation = request.conversation_id.clone().unwrap();
+    let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.workflow.attach(workflow);
+    let pc =
+        crate::reservations::tools::Session::new(broker.clone(), &conversation, &request.run_id);
+    let shown = channel.clone();
+    pc.show(Arc::new(move |tool| {
+        let _ = shown.send(RunEvent::Tool {
+            tool: Box::new(tool),
+        });
+    }));
+    questions.pc = Some(pc);
+    broker.run_started(&request.run_id, &conversation);
+    broker.run_started("run-bench", "bench");
+    let task = tokio::spawn(async move {
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            stream_turn(
+                &mut process,
+                &request,
+                Some(&channel),
+                CancellationToken::new(),
+                Some(&mut questions),
+                false,
+            ),
+        )
+        .await
+        .expect("the reply must end");
+        (process, result)
+    });
+    (task, events)
+}
+
+/// An agent reads another chat's message with its next call, which one whose turn ended makes only
+/// once its background work is done: a message lay in the sidebar for 8 minutes that way (found
+/// 2026-12-08). It reads it at once instead, and waits on.
+#[tokio::test]
+async fn a_reply_that_only_waits_reads_another_chats_message_at_once() {
+    for (mode, answer, waits) in [
+        (
+            "Agents",
+            "The plan is ready.",
+            vec![Some(1), None, Some(2), None],
+        ),
+        // The agent reports as the message goes out: the reply goes on until the CLI took it.
+        ("Agents late", "Turn 2", vec![Some(1), None]),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let first = request(
+            root.path(),
+            &conversation,
+            serde_json::json!([{ "role": "user", "text": mode }]),
+        );
+        let session = first.native_session.as_ref().unwrap().id().to_string();
+        let process = fixture(root.path(), &session, false, false);
+        let broker = crate::reservations::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        let (reply, mut events) = read_by(&broker, first, process, None);
+        let mut seen = vec![];
+        while let Some(event) = events.recv().await {
+            let idle = matches!(event, RunEvent::BackgroundWait { wait: Some(1) });
+            seen.push(event);
+            if idle {
+                break;
+            }
+        }
+        broker
+            .message("bench", &conversation, "Main moved.", false)
+            .unwrap();
+        let (mut process, result) = reply.await.unwrap();
+        assert_eq!(
+            result.unwrap(),
+            ("complete".into(), answer.into()),
+            "{mode}"
+        );
+        assert!(broker.snapshot().messages.is_empty(), "{mode}");
+        assert!(process.healthy && process.alive(), "{mode}");
+        // The CLI took it as nobody's own words, with what to do after it.
+        let sent = settings_input(root.path())
+            .into_iter()
+            .rfind(|line| line["type"] == "user")
+            .unwrap();
+        let text = sent["message"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("A message from another chat (id bench)")
+                && text.contains("(not the user): Main moved.")
+                && text.ends_with(crate::reservations::tools::WHILE_WAITING),
+            "{mode}: {text}"
+        );
+        assert!(sent["origin"].is_null(), "{mode}");
+        while let Ok(event) = events.try_recv() {
+            seen.push(event);
+        }
+        // It shows in the reply's work, and the reply says when it only waits.
+        assert!(
+            serde_json::to_string(&seen)
+                .unwrap()
+                .contains(r#""operation":"receivedMessage""#),
+            "{mode}"
+        );
+        let waited: Vec<_> = seen
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::BackgroundWait { wait } => Some(*wait),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waited, waits, "{mode}");
+        process.kill().await;
+    }
+}
+
+/// A wait for a workflow run's end is a call that can take days, which a message ends as the user's
+/// own does.
+#[tokio::test]
+async fn another_chats_message_ends_a_wait_for_a_workflow_run() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let first = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Run wait"}]),
+    );
+    let session = first.native_session.as_ref().unwrap().id().to_string();
+    let process = fixture(root.path(), &session, false, false);
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    let (tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let workflow = crate::providers::workflow_calls::Context {
+        conversation_id: conversation.clone(),
+        connection_id: None,
+        mission: None,
+        emit: Arc::new(move |call| tx.send(call.tool.clone()).unwrap()),
+    };
+    let (reply, _events) = read_by(&broker, first, process, Some(workflow));
+    assert_eq!(asked.recv().await.as_deref(), Some("workflow_status"));
+    broker
+        .message("bench", &conversation, "Main moved.", false)
+        .unwrap();
+    let (mut process, result) = reply.await.unwrap();
+    assert_eq!(result.unwrap(), ("complete".into(), "Read it.".into()));
+    assert!(broker.snapshot().messages.is_empty());
+    let answer = settings_input(root.path())
+        .into_iter()
+        .find(|line| line["response"]["request_id"] == "wait-request")
+        .unwrap();
+    let text = answer["response"]["response"]["mcp_response"]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.starts_with(crate::providers::workflow_calls::WAIT_ENDED_BY_MESSAGE)
+            && text.contains("(not the user): Main moved."),
+        "{text}"
+    );
+    process.kill().await;
 }
 
 #[tokio::test]

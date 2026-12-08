@@ -49,7 +49,7 @@ const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. Whe
 const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio closes the programs this chat left running, and its commands and MCP tool calls wait until that measurement ends.";
 const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The branch is the one checked out where this chat works now, a worktree it entered included, when that is in this chat's repository, else in its folder; path names another checkout or worktree. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
 const STOP_DESCRIPTION: &str = "Stop programs a chat left running on this computer outside its CLI, such as an editor, a game or a server, by the program numbers pc_status lists for it, and with background: true the background work its CLI keeps. Only for a chat that is not replying now, or this chat's own programs: ask a replying chat to hand over instead, with chat_message and hand_over: true. A program with a window is asked to close as its close button asks, so it may still ask about unsaved work; one without a window is ended. Programs the user started are never a chat's: ask the user about those.";
-const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it with its next tool call, not the user. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then closes the programs it left running. Name the chat by its title or its id, as pc_status names it.";
+const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it, not the user, with its next tool call, or at once while it only waits. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then closes the programs it left running. Name the chat by its title or its id, as pc_status names it.";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{
@@ -208,6 +208,15 @@ impl Session {
     pub fn show(&self, sink: super::Sink) {
         self.broker
             .attach(&self.run_id, &self.conversation, Some(sink));
+    }
+
+    /// The messages this reply reads at once while it only waits (`Mail`).
+    pub fn mail(&self) -> Mail {
+        Mail {
+            changes: self.broker.version.subscribe(),
+            broker: self.broker.clone(),
+            conversation: self.conversation.clone(),
+        }
     }
 
     /// The Codex thread this reply's own agent works in, whose commands take its messages.
@@ -385,6 +394,33 @@ impl Session {
             };
             let _ = tx.send(answer(text, error));
         });
+    }
+}
+
+/// What other chats write to one whose reply only waits: for background work, its turn ended, or for
+/// a workflow run's end. An agent reads its messages with its next call, which such a reply makes
+/// only once what it waits for is done: one waited 8 minutes for a pipeline with its envelope in
+/// the sidebar (found 2026-12-08). So it reads them at once, as a message ends `pc_wait`.
+pub struct Mail {
+    broker: Arc<Broker>,
+    conversation: String,
+    changes: tokio::sync::watch::Receiver<u64>,
+}
+/// What an agent whose turn had ended hears after such a message.
+pub const WHILE_WAITING: &str = "This reached you while you only wait for background work, which goes on. If it asks something of you, do that now; then end your turn again, and you are re-invoked when that work finishes.";
+impl Mail {
+    /// Returns once a message waits for the chat.
+    pub async fn arrives(&mut self) {
+        while !self.broker.has_mail(&self.conversation) {
+            if self.changes.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    }
+
+    /// Takes the messages waiting for the chat, as text for its agent.
+    pub fn take(&self) -> Option<String> {
+        self.broker.deliver(&self.conversation)
     }
 }
 

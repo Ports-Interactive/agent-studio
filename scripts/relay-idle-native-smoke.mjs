@@ -100,7 +100,9 @@ await page.getByRole('button', { name: 'Pair & sync', exact: true }).click();
 await expect(page.getByText(/^Synced /)).toBeVisible({ timeout: 60_000 });
 await expect
   .poll(() =>
-    requests.some(({ actor, request }) => actor === installation && request === 'PUT /v1/state'),
+    requests.some(
+      ({ actor, request }) => actor === installation && request === 'POST /v1/state/patch',
+    ),
   )
   .toBe(true);
 await page.getByRole('button', { name: 'Connections', exact: true }).click();

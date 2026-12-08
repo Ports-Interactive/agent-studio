@@ -554,14 +554,26 @@ export function createRelay({
       browserActor: string | undefined,
       sessionIdentity: string | undefined,
     ) {
+      const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
       const send = (code: number, data: unknown) => {
-        res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.writeHead(code, head);
         res.end(JSON.stringify(data));
       };
-      // The whole state, a conversation at a time: it outgrows what one text can hold.
-      const sendState = (code: number, data: State) => {
-        res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        for (const part of stateParts(data)) res.write(part);
+      // The whole state, a conversation at a time, each once the device took those before it: it
+      // outgrows what one text can hold, and 720 MB of it what Node keeps for a device to take.
+      const sendState = async (code: number, data: State) => {
+        res.writeHead(code, head);
+        for (const part of stateParts(data)) {
+          if (res.destroyed) return;
+          if (res.write(part)) continue;
+          await new Promise<void>((taken) => {
+            const go = () => {
+              res.off('drain', go).off('close', go);
+              taken();
+            };
+            res.on('drain', go).on('close', go);
+          });
+        }
         res.end();
       };
       const actor = req.headers['x-environment-id'];
@@ -726,7 +738,7 @@ export function createRelay({
                   },
                 }
               : {};
-          sendState(200, { ...value, ...light, workspaceId: workspace.id });
+          await sendState(200, { ...value, ...light, workspaceId: workspace.id });
           return;
         }
         // Pollers holding the current revision skip downloading the whole workspace.
@@ -764,30 +776,33 @@ export function createRelay({
             })
             .strict()
             .parse(await body(req, authorized));
-          const wanted = new Set(value.ids);
+          const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
           const whole = new Set(value.full ?? []);
-          // One answer carries conversations up to a budget, always at least one, and names
-          // the rest, so a device asking for many large ones reads them in turns.
-          const chats: typeof state.workspace.conversations = [];
+          // One answer carries conversations up to a budget, always at least one, in the order
+          // asked for, and names the rest, so a device asking for many large ones reads them in
+          // turns. Each is written as text once, and the rest not at all: a computer that syncs
+          // for the first time asks for every one of them.
+          const texts: string[] = [];
           const rest: string[] = [];
           let size = 0;
-          for (const conversation of state.workspace.conversations) {
-            if (!wanted.has(conversation.id)) continue;
-            const copy =
-              value.light && !whole.has(conversation.id) ? lightChat(conversation) : conversation;
-            const bytes = JSON.stringify(copy).length;
-            if (chats.length && size + bytes > answer) rest.push(conversation.id);
-            else {
-              chats.push(copy);
-              size += bytes;
+          for (const id of new Set(value.ids)) {
+            const conversation = held.get(id);
+            if (!conversation) continue;
+            if (!rest.length) {
+              const copy = value.light && !whole.has(id) ? lightChat(conversation) : conversation;
+              const text = JSON.stringify(references ? copy : inlineImages([copy], images)[0]);
+              if (!texts.length || size + text.length <= answer) {
+                texts.push(text);
+                size += text.length;
+                continue;
+              }
             }
+            rest.push(id);
           }
-          send(200, {
-            ...manifest(),
-            chats: references ? chats : inlineImages(chats, images),
-            rest,
-            chatRevisions: state.chatRevisions,
-          });
+          const { chats: chatRevisions, ...known } = manifest();
+          const start = JSON.stringify({ ...known, rest, chatRevisions }).slice(0, -1);
+          res.writeHead(200, head);
+          res.end(`${start},"chats":[${texts.join(',')}]}`);
           return;
         }
         if (url.pathname === '/v1/state/patch' && req.method === 'POST') {
@@ -810,7 +825,7 @@ export function createRelay({
             .parse(await body(req, authorized));
           storeInlineImages(value.workspace.conversations, images);
           if (value.revision !== state.revision) {
-            sendState(409, { ...forApp(state), workspaceId: workspace.id });
+            await sendState(409, { ...forApp(state), workspaceId: workspace.id });
             return;
           }
           const previous = state.workspace;
@@ -823,7 +838,7 @@ export function createRelay({
             }),
           );
           push.changed(previous, state.workspace);
-          sendState(200, { ...forApp(state), workspaceId: workspace.id });
+          await sendState(200, { ...forApp(state), workspaceId: workspace.id });
           return;
         }
         // Which of these images this relay lacks, so a device uploads each one once.

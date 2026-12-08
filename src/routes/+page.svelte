@@ -212,6 +212,7 @@
     pollRelay,
     pollRelayNow,
     publishQueuedImages,
+    relaySyncLeft,
     relaySyncNotice,
     resolveRelaySettings,
     listFolders,
@@ -4639,6 +4640,7 @@
       document.removeEventListener('visibilitychange', answers.check);
     };
   }
+  let syncLeft = 0;
   /** Polls the relay. `now` publishes a change at once, after any poll already under way. */
   async function syncNow(now = false) {
     const version = relaySelectionVersion;
@@ -4655,7 +4657,14 @@
         syncError = '';
         // A conversation whose images the relay lacks is named here while every other one syncs.
         syncNotice = relaySyncNotice();
-        syncStatus = `Synced ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+        const left = relaySyncLeft();
+        syncStatus = left
+          ? `Syncing, ${left.toLocaleString()} ${left === 1 ? 'chat' : 'chats'} left`
+          : `Synced ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+        // What a poll left, as when a computer syncs for the first time, the next takes up at once
+        // while there is less of it each time.
+        if (left && (!syncLeft || left < syncLeft)) setTimeout(() => paired && void syncNow());
+        syncLeft = left;
       }
     } catch (e) {
       if (version !== relaySelectionVersion) return;

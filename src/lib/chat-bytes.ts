@@ -107,11 +107,21 @@ function messageBytes(message: Message): Uint8Array {
   return bytes;
 }
 
+let keepsAll = true;
+/**
+ * Whether every conversation written keeps its bytes, or only those a reply runs in. A first sync
+ * brings hundreds that are seldom written again: kept, they would all be in memory once more.
+ */
+export function keepChatBytes(all: boolean) {
+  keepsAll = all;
+}
+
 /** A conversation's JSON, as parts to join into a body. */
 export function chatParts(conversation: Conversation): JsonPart[] {
-  return jsonWith(conversation, [
-    ['messages', listed(conversation.messages.map((message) => [messageBytes(message)]))],
-  ]);
+  const { messages } = conversation;
+  const keeps = keepsAll || messages.some((m) => m.status === 'running' || kept.has(m));
+  const bytes = keeps ? messageBytes : (message: Message) => encode(JSON.stringify(message));
+  return jsonWith(conversation, [['messages', listed(messages.map((m) => [bytes(m)]))]]);
 }
 
 /** How many bytes a conversation's JSON takes. */

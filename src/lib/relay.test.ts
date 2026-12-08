@@ -10,7 +10,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRelay } from '../../relay/server.ts';
@@ -522,6 +522,53 @@ describe('real HTTP relay', () => {
     const second = await f.call('POST', 'state/chats', { ids: first.body.rest });
     expect(second.body.chats.map((c: { id: string }) => c.id)).toEqual([ids[1]]);
     expect(second.body.rest).toEqual([ids[2]]);
+    // In the order they were asked for, each once, and only what the relay has.
+    const small = conversation('small');
+    await f.call('POST', 'state/patch', { revision: 1, upsert: [small] });
+    const asked = [small.id, crypto.randomUUID(), ids[2], small.id, ids[0]];
+    const third = await f.call('POST', 'state/chats', { ids: asked });
+    expect(third.body.chats).toEqual([small, chats[2]]);
+    expect(third.body.rest).toEqual([ids[0]]);
+    expect(third.body).toMatchObject({
+      revision: 2,
+      chatRevisions: { [ids[0]]: 1, [small.id]: 2 },
+    });
+    expect((await f.call('POST', 'state/chats', { ids: [] })).body).toMatchObject({
+      chats: [],
+      rest: [],
+    });
+  });
+
+  it('sends the whole state no faster than a device takes it, and answers others meanwhile', async () => {
+    const f = await fixture();
+    const chats = Array.from({ length: 30 }, (_, i) => conversation(`${i}`.repeat(1_000_000)));
+    expect((await f.call('POST', 'state/patch', { revision: 0, upsert: chats })).status).toBe(200);
+    const answers: ServerResponse[] = [];
+    f.server.prependListener('request', (request, response) => {
+      if (request.url === '/v1/state') answers.push(response);
+    });
+    const read = () =>
+      new Promise<IncomingMessage>((done) => {
+        const { port } = f.server.address() as { port: number };
+        const headers = { authorization: `Bearer ${f.token}`, 'x-environment-id': f.source };
+        httpRequest({ port, host: '127.0.0.1', path: '/v1/state', headers }, done).end();
+      });
+    // One device stops reading, and another goes away.
+    const [slow, gone] = [await read(), await read()];
+    gone.on('error', () => {}).destroy();
+    await vi.waitFor(() => expect(answers[0].writableNeedDrain).toBe(true));
+    const kept = answers[0].writableLength;
+    expect(kept).toBeLessThan(5_000_000);
+    const renamed = { ...chats[0], title: 'Renamed' };
+    expect((await f.call('POST', 'state/patch', { revision: 1, upsert: [renamed] })).status).toBe(
+      200,
+    );
+    expect(answers[0].writableLength).toBeLessThanOrEqual(kept);
+    await vi.waitFor(() => expect(answers[1].destroyed).toBe(true));
+    // The slow one gets all of the state as it was when it asked.
+    let text = '';
+    for await (const chunk of slow.setEncoding('utf8')) text += chunk;
+    expect(JSON.parse(text)).toMatchObject({ revision: 1, workspace: { conversations: chats } });
   });
 
   it('answers light chats on request, whole those it is asked for, and the whole state light', async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // What `$state` compiles to: the page's conversations are these proxies.
 import { proxy } from 'svelte/internal/client';
 import { applyRunEvent } from './activity';
-import { chatList, chatParts, chatSize, joinBytes, jsonWith } from './chat-bytes';
+import { chatList, chatParts, chatSize, joinBytes, jsonWith, keepChatBytes } from './chat-bytes';
 import { createChatSnapshots } from './chat-snapshots';
 import { conversationSchema, type Conversation, type Message } from './domain';
 import { jsonEqual } from './json-equal';
@@ -352,6 +352,23 @@ describe('chat bytes', () => {
     expect(later[0]).toBe(parts[0]);
     expect(later[1]).not.toBe(parts[1]);
     expect(JSON.parse(text(joinBytes(chatParts(next))))).toEqual(JSON.parse(JSON.stringify(next)));
+  });
+
+  it('keeps only the bytes of chats a reply runs in while a first sync brings the others', () => {
+    const snapshots = createChatSnapshots();
+    const bytes = (copy: Conversation) => chatParts(copy).filter((part) => typeof part !== 'string');
+    const idle = snapshots.read(chat([message(0)]));
+    const running = snapshots.read({
+      ...chat([message(1), message(2, { status: 'running', runId: uuid(50) })]),
+      id: uuid(90),
+    });
+    keepChatBytes(false);
+    expect(bytes(idle)).toEqual(bytes(idle));
+    expect(bytes(idle)[0]).not.toBe(bytes(idle)[0]);
+    expect(bytes(running)[0]).toBe(bytes(running)[0]);
+    expect(JSON.parse(text(joinBytes(chatParts(idle))))).toEqual(JSON.parse(JSON.stringify(idle)));
+    keepChatBytes(true);
+    expect(bytes(idle)[0]).toBe(bytes(idle)[0]);
   });
 
   it('puts a body together around parts already written', () => {

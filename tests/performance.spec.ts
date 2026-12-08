@@ -373,11 +373,12 @@ test('a reply waiting on a tool call neither downloads nor rewrites the whole wo
     await page.getByRole('tab', { name: /^History/ }).click();
     await page.locator('.conversation-item', { hasText: 'Long performance chat' }).click();
     await page.getByLabel('Message', { exact: true }).fill('Run the slow suite');
+    host.requests.length = 0;
     await page.getByLabel('Message', { exact: true }).press('Enter');
     // The reply's first progress goes out, then it runs a long call, which the app reports the
     // running time of every second.
     await expect
-      .poll(() => host.requests.filter((r) => r === 'PUT v1/state').length, { timeout: 20_000 })
+      .poll(() => host.requests.filter((r) => r === 'POST v1/state/patch').length, { timeout: 20_000 })
       .toBeGreaterThan(0);
     await page.evaluate(() => {
       const w = window as any;

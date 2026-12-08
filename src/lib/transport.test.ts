@@ -1569,15 +1569,16 @@ async function settledRelay(revisionEndpoint = true, lacking?: Set<string>) {
   });
   expect(await transport.resumeRelay()).toBe(true);
   // Connecting asks only for the relay's identity; a relay without that small answer sends
-  // its whole state. The first poll syncs the whole workspace and finds both sides equal.
+  // its whole state. The first poll asks this relay for a manifest, once, and learns it has none,
+  // so it syncs the whole workspace, and finds both sides equal.
   expect(await transport.pollRelay()).toEqual([]);
   expect(requests.filter((r) => r.includes('state'))).toEqual([
     'GET v1/state/revision',
     ...(revisionEndpoint ? [] : ['GET v1/state']),
+    'GET v1/state/manifest',
     'GET v1/state',
     'save_sync_state',
   ]);
-  // One more poll asks this relay for a manifest once and learns it has none.
   expect(await transport.pollRelay()).toEqual([]);
   expect(requests.filter((r) => r === 'GET v1/state/manifest')).toHaveLength(1);
   requests.length = 0;
@@ -2239,9 +2240,14 @@ it('syncs and saves a workspace past the former 20 MB limit', async () => {
 
 // A relay with per-conversation revisions, so a poll publishes and takes in only what moved.
 // `saved` replaces the checkpoint a restart reads, `onCheckpoint` runs as one is written, and
-// `flush` stands in for the page writing its unsaved changes.
+// `flush` stands in for the page writing its unsaved changes. `there` replaces what the relay
+// holds, `answers` is how many conversations it answers with at once, and `polled: false` leaves
+// the first poll to the test.
 async function incrementalRelay(
   options: {
+    there?: SharedWorkspace;
+    answers?: number;
+    polled?: boolean;
     saved?: (base: SharedWorkspace) => unknown;
     onCheckpoint?: (live: { workspace: Workspace; mark: (chatId?: string) => void }) => void;
     flush?: () => Promise<void>;
@@ -2303,21 +2309,22 @@ async function incrementalRelay(
     ...(options.flush ? { flush: options.flush } : {}),
   });
   // The relay's own copy, with the revision that last changed each part of it.
+  const there = options.there ?? sharedWorkspace(workspace);
   const relay = {
     revision: 5,
     metaRevision: 5,
-    workspace: sharedWorkspace(workspace),
-    chats: Object.fromEntries(workspace.conversations.map((c) => [c.id, 5])),
+    workspace: there,
+    chats: Object.fromEntries(there.conversations.map((c) => [c.id, 5])),
   };
   const requests: string[] = [];
+  // The conversations each request for some named.
+  const asked: string[][] = [];
   // What each checkpoint write sent, as the host received it.
   const checkpointWrites: { value: any; order?: string[]; upsert?: Conversation[] }[] = [];
   // What the host has on disk, which a restart reads back.
-  let saved: unknown = options.saved?.(relay.workspace) ?? {
-    url: 'https://relay.example.com',
-    instanceId: 'same-relay',
-    base: relay.workspace,
-  };
+  let saved: unknown = options.saved
+    ? options.saved(relay.workspace)
+    : { url: 'https://relay.example.com', instanceId: 'same-relay', base: relay.workspace };
   const manifest = () => ({
     instanceId: 'same-relay',
     revision: relay.revision,
@@ -2351,12 +2358,16 @@ async function incrementalRelay(
       return { status: 200, body: { ...manifest(), meta } };
     }
     if (args.path === 'v1/state/chats') {
-      const wanted = new Set(args.body.ids);
+      asked.push(args.body.ids);
+      const held = new Map(relay.workspace.conversations.map((c) => [c.id, c]));
+      const ids = (args.body.ids as string[]).filter((id) => held.has(id));
+      const some = ids.slice(0, options.answers);
       return {
         status: 200,
         body: {
           ...manifest(),
-          chats: relay.workspace.conversations.filter((c) => wanted.has(c.id)),
+          chats: some.map((id) => held.get(id)),
+          rest: ids.slice(some.length),
           chatRevisions: relay.chats,
         },
       };
@@ -2404,8 +2415,8 @@ async function incrementalRelay(
   });
   options.prepare?.(workspace);
   expect(await transport.resumeRelay()).toBe(true);
-  // The first poll takes the whole-state path and learns the relay's per-conversation revisions.
-  expect(await transport.pollRelay()).toEqual([]);
+  // The first poll reads every conversation and learns the relay's revision of each.
+  if (options.polled !== false) expect(await transport.pollRelay()).toEqual([]);
   const polls = async (count: number) => {
     const reads = local.reads;
     requests.length = 0;
@@ -2418,6 +2429,7 @@ async function incrementalRelay(
     relay,
     local,
     requests,
+    asked,
     polls,
     marks,
     checkpoint: () => saved,
@@ -2474,7 +2486,7 @@ it('publishes a conversation with images once the relay holds them, asking about
   expect(requests).not.toContain('upload_chat_images');
 });
 
-it('hands a conversation the first whole sync held to the incremental polls after it', async () => {
+it('hands a conversation the first sync held to the polls after it', async () => {
   const lacking = new Set(['c'.repeat(64)]);
   const { transport, workspace, relay, polls } = await incrementalRelay({
     images: true,
@@ -2805,14 +2817,14 @@ it('keeps a conversation unpublished when another device wrote first', async () 
   expect(relay.workspace.conversations.find((c) => c.id === first.id)?.title).toBe('Renamed here');
   await transport.disconnectRelay();
 });
-it('publishes a change made here while a whole-state sync ran', async () => {
+it('publishes a change made here while the first sync ran', async () => {
   let ended = false;
-  // A reply ends here while the connection's first, whole-state sync writes its checkpoint.
+  // A reply ends here while the connection's first sync writes its checkpoint.
   const { transport, workspace, relay, polls } = await incrementalRelay({
     onCheckpoint: ({ workspace, mark }) => {
       if (ended) return;
       ended = true;
-      workspace.conversations[0].title = 'Changed during the whole sync';
+      workspace.conversations[0].title = 'Changed during the first sync';
       mark(workspace.conversations[0].id);
     },
   });
@@ -2821,7 +2833,7 @@ it('publishes a change made here while a whole-state sync ran', async () => {
   expect((await polls(1)).state).toContain('POST v1/state/patch');
   const [first] = workspace.conversations;
   expect(relay.workspace.conversations.find((c) => c.id === first.id)?.title).toBe(
-    'Changed during the whole sync',
+    'Changed during the first sync',
   );
   await transport.disconnectRelay();
 });
@@ -3073,8 +3085,10 @@ it('writes the checkpoint with only the conversations that changed, and whole wh
   const { transport, workspace, local, polls, marks, checkpoint, checkpointWrites } =
     await incrementalRelay();
   const [first, second] = workspace.conversations;
-  // The first whole sync wrote everything.
-  expect(checkpointWrites.at(-1)).toEqual({ value: expect.anything() });
+  // The first sync found every conversation as the checkpoint holds it.
+  expect(checkpointWrites).toEqual([
+    { value: expect.anything(), order: [first.id, second.id], upsert: [] },
+  ]);
   first.title = 'Renamed here';
   local.changes++;
   marks.mark(first.id);
@@ -3112,9 +3126,20 @@ it('writes the checkpoint with only the conversations that changed, and whole wh
   await transport.disconnectRelay();
 });
 
-it('reads conversations the relay leaves for another request', async () => {
-  const { transport, workspace, relay, polls } = await incrementalRelay();
-  // Another device renames both conversations, and the relay answers one per request.
+it('leaves conversations past one answer of the relay to the polls after it', async () => {
+  const f = await incrementalRelay({
+    answers: 1,
+    saved: (base) => ({
+      url: 'https://relay.example.com',
+      instanceId: 'same-relay',
+      base,
+      revisions: { revision: 5, metaRevision: 5, chats: ids(base) },
+    }),
+  });
+  const { transport, workspace, relay, local, marks, asked, polls, checkpoint } = f;
+  expect(asked).toEqual([]);
+  const [first, second] = workspace.conversations;
+  // Another device renames both conversations, the second last.
   relay.revision++;
   relay.workspace = {
     ...relay.workspace,
@@ -3123,23 +3148,331 @@ it('reads conversations the relay leaves for another request', async () => {
       title: `${c.title} elsewhere`,
     })),
   };
-  for (const c of relay.workspace.conversations) relay.chats[c.id] = relay.revision;
-  const original = native.invoke.getMockImplementation()!;
-  native.invoke.mockImplementation(async (command, args) => {
-    const answer = await original(command, args);
-    if (command !== 'relay_request' || args.path !== 'v1/state/chats') return answer;
-    const [head, ...rest] = answer.body.chats;
-    return {
-      ...answer,
-      body: { ...answer.body, chats: [head], rest: rest.map((c: Conversation) => c.id) },
-    };
+  relay.chats[first.id] = relay.revision;
+  relay.chats[second.id] = ++relay.revision;
+  // The newest comes first, and the checkpoint says the other is not as the relay has it.
+  await polls(1);
+  expect(asked).toEqual([[second.id, first.id]]);
+  expect(workspace.conversations.map((c) => c.title)).toEqual(['First', 'Second elsewhere']);
+  expect(transport.relaySyncLeft()).toBe(1);
+  expect(checkpoint()).toMatchObject({
+    revisions: { revision: 0, chats: { [first.id]: 5, [second.id]: 7 } },
   });
-  const { state } = await polls(1);
-  expect(state.filter((r) => r === 'POST v1/state/chats')).toHaveLength(2);
+  await polls(1);
+  expect(asked).toEqual([[second.id, first.id], [first.id]]);
   expect(workspace.conversations.map((c) => c.title)).toEqual([
     'First elsewhere',
     'Second elsewhere',
   ]);
+  expect(transport.relaySyncLeft()).toBe(0);
+  expect(checkpoint()).toMatchObject({
+    revisions: { revision: 7, chats: { [first.id]: 6, [second.id]: 7 } },
+  });
+  expect(await polls(1)).toEqual({ state: ['GET v1/state/revision'], reads: 0 });
+  // One that changed here too comes before the newest.
+  for (const { id } of [first, second]) relay.chats[id] = ++relay.revision;
+  local.changes++;
+  marks.mark(first.id);
+  asked.length = 0;
+  await polls(2);
+  expect(asked).toEqual([[first.id, second.id], [second.id]]);
+  await transport.disconnectRelay();
+});
+
+const ids = (shared: { conversations: { id: string }[] }, revision = 5) =>
+  Object.fromEntries(shared.conversations.map((c) => [c.id, revision]));
+const titles = (shared: { conversations: { title: string }[] }) =>
+  shared.conversations.map((c) => c.title);
+const chatNamed = (title: string): Conversation => ({
+  id: crypto.randomUUID(),
+  title,
+  createdAt: '2026-12-07',
+  updatedAt: '2026-12-07',
+  settings: { provider: 'codex', model: '', reasoning: '', instructions: '' },
+  messages: [],
+});
+/**
+ * A computer that syncs for the first time: it has chats of its own, and no checkpoint. The relay
+ * holds `count` conversations, each changed at a later revision than the one before.
+ */
+async function newComputer(
+  count: number,
+  options: Omit<NonNullable<Parameters<typeof incrementalRelay>[0]>, 'there'> = {},
+) {
+  const conversations = Array.from({ length: count }, (_, i) => chatNamed(`Chat ${i}`));
+  const there = { ...emptyShared(), conversations };
+  there.fleet.computers.push({ id: crypto.randomUUID(), name: 'The other computer' });
+  const f = await incrementalRelay({
+    saved: () => null,
+    started: true,
+    polled: false,
+    ...options,
+    there,
+  });
+  conversations.forEach((c, i) => (f.relay.chats[c.id] = i + 1));
+  f.relay.revision = f.relay.metaRevision = count + 1;
+  return { ...f, there: conversations };
+}
+
+it('takes in a workspace in parts when a computer syncs for the first time', async () => {
+  const { transport, workspace, relay, asked, polls, requests, checkpoint, there } =
+    await newComputer(250, { answers: 40 });
+  // The settings first, with this computer's own chats.
+  expect((await polls(1)).state).toEqual([
+    'GET v1/state/manifest',
+    'GET v1/state/meta',
+    'POST v1/state/patch',
+    'save_sync_state',
+  ]);
+  const computers = (shared: SharedWorkspace | Workspace) =>
+    shared.fleet.computers.map((c) => c.name).sort();
+  expect(computers(workspace)).toEqual(['QA', 'The other computer']);
+  expect(computers(relay.workspace)).toEqual(['QA', 'The other computer']);
+  expect(titles(workspace)).toEqual(['First', 'Second']);
+  expect(titles(relay.workspace).slice(-2)).toEqual(['First', 'Second']);
+  expect(transport.relaySyncLeft()).toBe(250);
+  // Then the conversations, the newest first, each part saved before the next is read.
+  const newest = there.map((c) => c.id).reverse();
+  const all: string[] = [];
+  for (let read = 0; read < 250;) {
+    const { state } = await polls(1);
+    expect(state).toEqual(['GET v1/state/manifest', 'POST v1/state/chats', 'save_sync_state']);
+    expect(asked.at(-1)).toEqual(newest.slice(read, read + 100));
+    read = Math.min(read + 40, 250);
+    expect(transport.relaySyncLeft()).toBe(250 - read);
+    expect(workspace.conversations).toHaveLength(2 + read);
+    const saved = checkpoint() as any;
+    expect(saved.base.conversations).toHaveLength(2 + read);
+    expect(saved.revisions.revision).toBe(read < 250 ? 0 : relay.revision);
+    expect(Object.keys(saved.revisions.chats)).toHaveLength(2 + read);
+    all.push(...requests);
+  }
+  expect(asked).toHaveLength(7);
+  // Every conversation once, as the relay has it, which lost none.
+  const byId = (a: Conversation, b: Conversation) => (a.id < b.id ? -1 : 1);
+  expect([...workspace.conversations].sort(byId)).toEqual(
+    [...relay.workspace.conversations].sort(byId),
+  );
+  expect(relay.workspace.conversations).toHaveLength(252);
+  // Never all of it at once.
+  expect(all.filter((r) => /v1\/state$/.test(r))).toEqual([]);
+  expect(await polls(2)).toEqual({ state: Array(2).fill('GET v1/state/revision'), reads: 0 });
+  await transport.disconnectRelay();
+});
+
+it('goes on with a first sync that was cut short where it stopped', async () => {
+  const { transport, workspace, relay, asked, polls, there } = await newComputer(5, { answers: 2 });
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(3);
+  // The app ends, and starts again with what it saved.
+  await transport.disconnectRelay();
+  expect(await transport.resumeRelay()).toBe(true);
+  expect(transport.relaySyncLeft()).toBe(0);
+  asked.length = 0;
+  await polls(1);
+  expect(asked).toEqual([[there[2].id, there[1].id, there[0].id]]);
+  expect(transport.relaySyncLeft()).toBe(1);
+  // One that a device removed meanwhile is no longer waited for.
+  relay.workspace = {
+    ...relay.workspace,
+    conversations: relay.workspace.conversations.filter((c) => c.id !== there[0].id),
+  };
+  delete relay.chats[there[0].id];
+  relay.revision++;
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(0);
+  expect(titles(workspace).sort()).toEqual([
+    'Chat 1',
+    'Chat 2',
+    'Chat 3',
+    'Chat 4',
+    'First',
+    'Second',
+  ]);
+  expect(titles(relay.workspace).sort()).toEqual(titles(workspace).sort());
+  expect(await polls(1)).toEqual({ state: ['GET v1/state/revision'], reads: 0 });
+  await transport.disconnectRelay();
+});
+
+it('reads every conversation though some move on again and again', async () => {
+  const { transport, workspace, relay, polls, there } = await newComputer(6, { answers: 2 });
+  // Replies run in the two newest on another computer.
+  const move = (n: number) => {
+    relay.workspace = {
+      ...relay.workspace,
+      conversations: relay.workspace.conversations.map((c) =>
+        there.slice(4).some(({ id }) => id === c.id) ? { ...c, title: `Moved ${n}` } : c,
+      ),
+    };
+    for (const { id } of there.slice(4)) relay.chats[id] = ++relay.revision;
+  };
+  for (let n = 1; n <= 3; n++) {
+    await polls(1);
+    move(n);
+  }
+  expect(titles(workspace).sort()).toEqual([
+    'Chat 0',
+    'Chat 1',
+    'Chat 2',
+    'Chat 3',
+    'Chat 4',
+    'Chat 5',
+    'First',
+    'Second',
+  ]);
+  await polls(1);
+  expect(titles(workspace).filter((title) => title === 'Moved 3')).toHaveLength(2);
+  expect(transport.relaySyncLeft()).toBe(0);
+  await transport.disconnectRelay();
+});
+
+it('keeps what it reads while other devices keep it from sending', async () => {
+  const { transport, workspace, relay, local, polls, marks } = await newComputer(6, {
+    answers: 2,
+  });
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    // Another device writes just before each of this one's patches.
+    if (command === 'relay_request' && args.path === 'v1/state/patch') relay.revision++;
+    return original(command, args);
+  });
+  for (const read of [2, 4]) {
+    expect((await polls(1)).state).toContain('POST v1/state/patch');
+    expect(workspace.conversations).toHaveLength(2 + read);
+    expect(transport.relaySyncLeft()).toBe(6 - read);
+  }
+  expect(workspace.fleet.computers.map((c) => c.name)).toContain('The other computer');
+  // The relay has nothing of this computer yet, and lost nothing.
+  expect(titles(relay.workspace)).toEqual([0, 1, 2, 3, 4, 5].map((i) => `Chat ${i}`));
+  // The other device renames its computer, and this one a conversation that it read.
+  relay.workspace.fleet.computers[0].name = 'Renamed there';
+  relay.metaRevision = ++relay.revision;
+  const here = workspace.conversations.find((c) => c.title === 'Chat 5')!;
+  workspace.conversations = workspace.conversations.map((c) =>
+    c === here ? { ...c, title: 'Renamed here' } : c,
+  );
+  local.changes++;
+  marks.mark(here.id);
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(0);
+  native.invoke.mockImplementation(original);
+  await polls(1);
+  expect(titles(relay.workspace).sort()).toEqual(titles(workspace).sort());
+  expect(titles(workspace).sort()).toEqual([
+    'Chat 0',
+    'Chat 1',
+    'Chat 2',
+    'Chat 3',
+    'Chat 4',
+    'First',
+    'Renamed here',
+    'Second',
+  ]);
+  for (const shared of [workspace, relay.workspace])
+    expect(shared.fleet.computers.map((c) => c.name).sort()).toEqual(['QA', 'Renamed there']);
+  expect(await polls(1)).toEqual({ state: ['GET v1/state/revision'], reads: 0 });
+  await transport.disconnectRelay();
+});
+
+it('never has the relay remove a conversation that it names and does not send', async () => {
+  const { transport, workspace, relay, polls } = await newComputer(3);
+  const lost = crypto.randomUUID();
+  relay.chats[lost] = 2;
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(0);
+  expect(workspace.conversations).toHaveLength(5);
+  expect(relay.chats[lost]).toBe(2);
+  expect(await polls(2)).toEqual({ state: Array(2).fill('GET v1/state/revision'), reads: 0 });
+  // Neither after a start.
+  await transport.disconnectRelay();
+  expect(await transport.resumeRelay()).toBe(true);
+  await polls(2);
+  expect(relay.chats[lost]).toBe(2);
+  await transport.disconnectRelay();
+});
+
+it('sends the conversations of a computer in parts to a relay that holds none', async () => {
+  // The checkpoint goes to the app in one call, whatever its size.
+  parts.budget = Number.MAX_SAFE_INTEGER;
+  const large = (title: string): Conversation => ({
+    ...chatNamed(title),
+    messages: [
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        createdAt: '2026-12-07',
+        status: 'complete',
+        blocks: [{ type: 'markdown', text: title.repeat(25_000_000) }],
+      },
+    ],
+  });
+  const { transport, workspace, relay, polls } = await newComputer(0, {
+    prepare: (workspace) =>
+      workspace.conversations.unshift(large('A'), large('B'), large('C'), large('D')),
+  });
+  // About what one upload carries, and then the rest.
+  await polls(1);
+  expect(titles(relay.workspace)).toEqual(['A', 'B']);
+  expect(transport.relaySyncLeft()).toBe(4);
+  await polls(1);
+  expect(titles(relay.workspace)).toEqual(['A', 'B', 'C', 'D']);
+  expect(transport.relaySyncLeft()).toBe(2);
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(0);
+  expect(relay.workspace.conversations).toEqual(workspace.conversations);
+  await transport.disconnectRelay();
+});
+
+it('sends other conversations while large ones wait for their images', async () => {
+  parts.budget = Number.MAX_SAFE_INTEGER;
+  const large = (title: string): Conversation => ({
+    ...chatNamed(title),
+    messages: [
+      {
+        ...imageMessage('c'.repeat(64)),
+        blocks: [{ type: 'markdown', text: title.repeat(25_000_000) }],
+      },
+    ],
+  });
+  const { transport, relay, polls } = await newComputer(0, {
+    images: true,
+    // The relay lacks every image, and this computer cannot give it one.
+    upload: (hashes) => hashes,
+    prepare: (workspace) => workspace.conversations.unshift(large('A'), large('B')),
+  });
+  await polls(2);
+  expect(titles(relay.workspace)).toEqual(['First', 'Second']);
+  expect(transport.relaySyncLeft()).toBe(0);
+  expect(transport.relaySyncNotice()).toContain('“A”, “B” name images');
+  await transport.disconnectRelay();
+});
+
+it('compares all that it holds with a relay it has no checkpoint of', async () => {
+  const { transport, workspace, relay, polls } = await incrementalRelay();
+  await transport.disconnectRelay();
+  // The relay lost what it held, and this computer what it knew of that.
+  relay.workspace = { ...relay.workspace, conversations: [] };
+  relay.chats = {};
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) =>
+    command === 'load_sync_state' ? null : original(command, args),
+  );
+  expect(await transport.resumeRelay()).toBe(true);
+  await polls(1);
+  expect(titles(relay.workspace)).toEqual(['First', 'Second']);
+  expect(titles(workspace)).toEqual(['First', 'Second']);
+  await transport.disconnectRelay();
+});
+
+it('takes the computers and accounts of the relay without its conversations', async () => {
+  const { transport, workspace, relay, requests } = await incrementalRelay();
+  const computers = [...workspace.fleet.computers, { id: crypto.randomUUID(), name: 'There' }];
+  relay.workspace = { ...relay.workspace, fleet: { ...workspace.fleet, computers } };
+  requests.length = 0;
+  await transport.resolveRelaySettings();
+  expect(requests).toEqual(['GET v1/state/meta']);
+  expect(workspace.fleet.computers).toEqual(computers);
+  expect(titles(workspace)).toEqual(['First', 'Second']);
   await transport.disconnectRelay();
 });
 
@@ -3159,9 +3492,12 @@ it('sends a conversation larger than one upload in an upload of its own, beside 
   local.changes++;
   marks.mark(first.id);
   marks.mark(second.id);
-  const { state } = await polls(1);
   // Each goes out in an upload of its own, and nothing is left out.
-  expect(state.filter((r) => r === 'POST v1/state/patch')).toHaveLength(2);
+  await polls(1);
+  expect(transport.relaySyncLeft()).toBe(1);
+  const { state } = await polls(1);
+  expect(state.filter((r) => r === 'POST v1/state/patch')).toHaveLength(1);
+  expect(transport.relaySyncLeft()).toBe(0);
   expect(relay.workspace.conversations.find((c) => c.id === second.id)?.title).toBe('Renamed here');
   const sent = relay.workspace.conversations.find((c) => c.id === first.id)!;
   expect(sent.messages.map((m) => m.blocks)).toEqual([[large]]);

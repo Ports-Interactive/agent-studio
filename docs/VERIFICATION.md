@@ -1,5 +1,27 @@
 # Verification — 2026-09-08
 
+## A phone's composer rests as one line — 2026-12-08
+
+Pull request #4 (gabaeba) rests the composer of an open chat on a phone as one line until its field is tapped. After a review in the chat the user wrote: "you can merge as is and then we do the fixes on top of it", of the usage bars it hid, "Yes, but you can show a version without the labels (smaller version)", and "I would like to keep the send button always showing even when collapsed".
+
+- What the review found in the pull request merged with `development`, in Edge and WebKit alike: `/model` and `/reasoning` typed and sent with the button showed nothing, since any press of it rested the composer that holds their pickers; a draft taken up again went on where the finger landed in the one line shown ("…the relay that checks and loses onewhat happens…"); an eight-line draft rested on its fifth line; a queued message rested the composer for 3 to 5 ms and opened it again, and a steer left it open.
+- Change, on top of the merge (docs/MOBILE.md): the send button and the bars without their labels stay at rest, a message rests the composer only once it went out, the two commands open it, the whole line opens it at the draft's end, and a longer draft shows how it starts and fades out.
+- Room for the conversation, the same in both engines, idle:
+
+| Screen | 1.5.1 | The pull request | Now |
+| --- | --- | --- | --- |
+| 430 × 932, the user's iPhone | 556 px | 760 px | 737 px |
+| 390 × 844 | 468 px | 672 px | 649 px |
+| 360 × 740 | 360 px | 568 px | 545 px |
+
+- Browser: `tests/composer-rest.spec.ts` has 7 scenarios now, 6 of them in WebKit too, and passed 65 of 65 in five repeats. Each of 13 parts of the change undone by itself in a copy failed it.
+- Probes outside the suite, before and after, in both engines: eight messages in a row sent at the end of a long chat, Jump to latest with the composer open, a phone turned ten times, the keyboard's height taken and given back four times, reading 60, 150 and 600 px above the end, and Work history opened and closed with the composer open. The chat kept its end, or the line being read, each time.
+- Looked at in both engines: a new chat, and an open one idle, running, with a draft, with a queued message, with a refused command and with the usage details, at 430 px wide, at 360 in the light theme, at 320, and at 390 with the largest interface and chat text.
+- WebKit's source, in its branches from iOS 17.4 to iOS 26: a tap on plain chat text does reach the window's click listener there, which resting depends on and no test here can show.
+- Pipeline, on b04001b: `npm run check` found no problems, 1,435 unit tests in 149 files, the production build and `cargo fmt --check` passed, and so did all 703 browser tests, at the first run. Clippy and the Rust tests were not run, since no Rust file changed.
+- Not exercised: a real phone, whose keyboard no browser test shows.
+- Choices of mine, not confirmed: the bars at rest show neither values nor arrows; their usage details open above the resting line instead of opening the composer; a phone turned sideways keeps the whole composer, as in the pull request.
+
 ## An account on the last day of its week comes first — 2026-12-08
 
 Requested by the user after the change below: "I think one additional thing is also prioritizing chats that are near to it's reset, so if I chat is on it's last day it should be the max priority (if there is space for more chats there (and less than 95% of weekly) and if there is space on the 5h limit)".

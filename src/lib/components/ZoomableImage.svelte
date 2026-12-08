@@ -246,6 +246,11 @@
     } else lastTap = { at: now, point };
   }
 
+  // With text selected across the picture, the browser would drag that text instead of letting
+  // the press pan, and WebKit never reports such a press's release, so the picture went on
+  // following the pointer.
+  const preventNativeDrag = (event: DragEvent) => event.preventDefault();
+
   // The wheel zooms where the pointer is; a sideways scroll pans a zoomed image. In the chat a
   // pane takes the wheel only while the reader works with its comparison.
   $effect(() => {
@@ -323,6 +328,7 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={up}
+    ondragstart={preventNativeDrag}
     onkeydown={keys}
   >
     {@render picture()}
@@ -341,6 +347,7 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={up}
+    ondragstart={preventNativeDrag}
   >
     {@render picture()}
   </div>
@@ -412,6 +419,7 @@
     overflow: hidden;
     touch-action: none;
     user-select: none;
+    -webkit-user-select: none;
     cursor: zoom-in;
   }
   /* In the chat, vertical swipes over a pane seen whole scroll the conversation; once it is

@@ -275,6 +275,42 @@ test('a comparison opens whole in the file viewer, which shares its mode @webkit
   expect(saved).not.toContain(large.slice(0, 40));
 });
 
+test('a compared picture takes the pointer itself, and pans while text is selected across it @webkit', async ({
+  page,
+}) => {
+  await showImages(page);
+  const reply = page.locator('.message:not(.user)');
+  const before = reply.getByRole('img', { name: 'Image 1, Before' });
+  await expect(before).toBeVisible();
+  const box = (await before.boundingBox())!;
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // A right-click there opens the image's own menu, with Copy image.
+  const found = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, middle);
+  expect(found).toBe('IMG');
+
+  // Text selected from the paragraph above the comparison to the one below it.
+  await pinch(page, middle.x, middle.y);
+  const prose = reply.locator('.prose');
+  const above = (await prose.filter({ hasText: 'side by side' }).boundingBox())!;
+  const below = (await prose.filter({ hasText: 'sharper' }).boundingBox())!;
+  await page.mouse.move(above.x + 4, above.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(below.x + 80, below.y + 10, { steps: 8 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).toContain('After');
+  // A drag still pans the picture, instead of carrying the text away, and ends with its press:
+  // WebKit never reported the release, and the picture went on following the pointer.
+  const from = await region(before);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x - 60, middle.y - 40, { steps: 6 });
+  await page.mouse.up();
+  const panned = await region(before);
+  expect(panned.x - from.x).toBeGreaterThan(0.05);
+  await page.mouse.move(middle.x + 40, middle.y + 40, { steps: 4 });
+  expectSameRegion(await region(before), panned);
+});
+
 test('an image that arrives after the other was zoomed shows what the other shows', async ({
   page,
 }) => {

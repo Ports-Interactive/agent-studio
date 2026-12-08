@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## A right-click on an opened or compared picture offers Copy image — 2026-12-07
+
+Pull request #3 (gabaeba), reviewed in the chat, then merged on request: "Merge it as is, and add a follow-up commit directly on development".
+
+- Cause: the file viewer and a comparison draw a picture with `ZoomableImage.svelte`, whose `<img>` had `pointer-events: none`. A right-click landed on the stage around it, and WebView2 opened the page's menu (Save as, Print).
+- Pull request: with a mouse (`pointer: fine`) the picture itself takes the pointer. On a phone it does not, so a long press never interrupts a pinch. Its author's captures of two debug builds show WebView2's own menu before and after, and a copied picture equal to its source in every pixel.
+- Review: it broke one case, in WebKit. With text selected in the reply across a comparison, a drag on a picture there carried the text away instead of panning, and WebKit never reported the release: the picture went on following the pointer, and the next click did not open the comparison, 10 times of 10, and never before the pull request. In Edge such a drag stopped after 6 pixels, before it as well. In the viewer WebKit did the same with everything selected, also before it.
+- Follow-up: both stages refuse the browser's own drag (`preventNativeDrag`), which cures all of these. `-webkit-user-select` now stands beside `user-select`, which Safari reads without the prefix only from 27.3.
+- Browser tests, in Edge and WebKit: `compare-files.spec.ts` "a compared picture takes the pointer itself, and pans while text is selected across it" fails on the pull request alone in both. `file-viewer.spec.ts` "the viewer covers the window…" now also pans with everything selected, which fails there in WebKit. Taking out either stage's handler fails one of the two.
+- Pipeline, on the merge with the follow-up: `npm run check` found no problems in 5,606 files; 1,407 unit tests in 147 files and the production build passed; 679 of 683 browser tests passed at the first run. Three of `appearance.spec.ts` lost their page when the dev server first met the graph's library and reloaded, and passed when run again. `model-viewer.spec.ts:504` failed in WebKit, as it does under load without this change: 11 of 48 runs on development's source, 12 of 48 on this. No Rust changed.
+- Found, not changed: a 3D model has the fault too, with or without this change. With text selected across it, a drag takes the text instead of turning the model; Edge cancels the press, and WebKit never reports its release. And `compare-files.spec.ts:219` fails now and then: the viewer draws its content for two frames before it has measured its heading, then 73 pixels lower, and the test reads the two panes' places across that move.
+- Not exercised: a real Mac, where Live Text may now find the text of a picture under the pointer; a phone; the native menu on this computer, seen only in the author's captures.
+
 ## The relay saves only the chats that changed — 2026-12-07
 
 Asked by the user, told that the VPS had the problem of the entry below too, only worse: "Do you want me to do it next?" "Yes".

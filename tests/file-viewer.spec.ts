@@ -440,4 +440,17 @@ test('the viewer covers the window, and a click around the file closes it while 
   await expect.poll(async () => (await image.boundingBox())!.y).toBeLessThan(0);
   await page.mouse.click(scrim.x, scrim.y);
   await expect(viewer).toBeVisible();
+
+  // With everything in the viewer selected, a drag still pans it and ends with its press.
+  await page.keyboard.press('ControlOrMeta+A');
+  const whole = await transform(image);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 100, middle.y + 60, { steps: 6 });
+  await page.mouse.up();
+  const panned = await transform(image);
+  expect(Math.abs(panned.x - whole.x - 100)).toBeLessThan(1.5);
+  expect(Math.abs(panned.y - whole.y - 60)).toBeLessThan(1.5);
+  await page.mouse.move(middle.x - 40, middle.y - 40, { steps: 4 });
+  expect(await transform(image)).toEqual(panned);
 });

@@ -70,6 +70,8 @@ async function besideSend(page: Page) {
 const widths = [1380, 900, 390];
 async function places(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
+  // A phone's composer rests in an open chat once a message is sent; its field opens it again.
+  if (width <= 650) await message(page).focus();
   const { model, reasoning, button } = await besideSend(page);
   return [model, reasoning, button].map(({ x, y }) => [Math.round(x), Math.round(y)]);
 }

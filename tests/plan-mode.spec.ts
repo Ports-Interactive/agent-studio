@@ -86,6 +86,8 @@ test('Claude entry and implementation require explicit decisions, retain drafts 
     (window as any).emitCapability({ kind: 'text', text: 'I will keep planning.' });
     (window as any).finishCapabilities('complete');
   });
+  // The phone's composer rested when Keep planning was tapped; its field opens it again.
+  await input.click();
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1380, height: 900 });
   await page.reload();

@@ -2930,6 +2930,40 @@ pre {
   min-width: 0;
   margin-left: auto;
 }
+/* A phone's composer at rest in an open chat (`composerAtRest`): one line, without its tools,
+   Steer, model, reasoning, send button or usage bars, which come back when it is used. Stop stays
+   beside the line while a reply runs. Queued messages, images and notices keep their places. */
+.composer-area.at-rest .usage-panel,
+.composer-area.at-rest .composer-tools > *,
+.composer-area.at-rest .composer-steer,
+.composer-area.at-rest .composer-send > :not(.stop-button),
+.composer-area.at-rest .composer-bottom:not(:has(.stop-button)) {
+  display: none;
+}
+.composer-area.at-rest .composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  padding: 10px 8px 10px 14px;
+}
+.composer-area.at-rest .composer > * {
+  flex: 1 0 100%;
+}
+/* The field and Stop end the composer, on one line, after whatever else it shows. */
+.composer-area.at-rest .composer textarea {
+  order: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: calc(1lh + 2px);
+  max-height: calc(1lh + 2px);
+  overflow: hidden;
+}
+.composer-area.at-rest .composer-bottom {
+  order: 1;
+  flex: 0 0 auto;
+  margin: -6px 0;
+}
 .composer-send > .agent-picker {
   max-width: calc(220px * var(--text-scale));
 }

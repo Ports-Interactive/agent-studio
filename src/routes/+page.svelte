@@ -1657,6 +1657,22 @@
   });
   let saveQueue = Promise.resolve();
   const active = $derived(workspace.conversations.find((c) => c.id === activeId));
+  // On a phone an open chat's composer rests as one line, without its tools, model or usage bars,
+  // while nobody writes in it, leaving the conversation the room (requested 2026-12-08: "shrink
+  // the chat when it's not active and make all buttons disappear"). Focus in its field opens it; a
+  // click elsewhere, outside dialogs and popovers, or a message sent with its button rests it.
+  let composerOpen = $state(false);
+  const composerAtRest = $derived(mobile && !!active && !composerOpen && !usageExpanded);
+  const restComposer = (event: MouseEvent) => {
+    if (!composerOpen || !composerArea || composerArea.contains(document.activeElement)) return;
+    // The path the click took, which a control that removes itself when clicked (an option
+    // closing its list, Send turning into Stop) has already left.
+    const path = event.composedPath();
+    if (path.includes(composerArea)) return;
+    if (path.some((node) => node instanceof Element && node.matches('dialog[open], [popover]')))
+      return;
+    composerOpen = false;
+  };
   // The scratch chat shown, while no conversation is: a new chat, or a workflow chat.
   const currentScratch = $derived(!active ? scratches.find((s) => s.id === scratchId) : undefined);
   // New chats whose start is being prepared (`prepareStart`), by scratch chat; one given up is no
@@ -7115,6 +7131,9 @@
     if (reveal && !hiddenChats.has(c.id)) revealConversation(c);
     locationPending = false;
     activeId = c.id;
+    // A chat opens with a phone's composer at rest, however it was opened, unless its field is
+    // being written in. Wider windows, where it never rests, keep it as it was.
+    if (mobile && document.activeElement !== composerInput) composerOpen = false;
     switchDraft(draftKey.chat(c.id));
     editorOpen = false;
     contextOpen = false;
@@ -9221,6 +9240,7 @@
 >
 <svelte:window
   bind:innerWidth={viewportWidth}
+  onclick={restComposer}
   onkeydown={(event) => {
     if (!desktop() && !paired) return;
     // Native modal dialogs own their keyboard navigation, including inside the drawer.
@@ -10599,7 +10619,16 @@
             </div>
             <div class="chat-virtual-space" aria-hidden="true" bind:this={chatSpace}></div>
           </div>
-          <div class="composer-area" bind:this={composerArea}>
+          <div
+            class="composer-area"
+            class:at-rest={composerAtRest}
+            bind:this={composerArea}
+            onfocusin={(event) => {
+              // Only the field opens it: a tap on Stop beside it must land on Stop, not on the
+              // field the opening composer moves under the finger.
+              if (event.target === composerInput) composerOpen = true;
+            }}
+          >
             {#if readOnlyChat}<div class="workflow-owned" role="note">
                 {#if workflowHome}<button
                     class="text-button back"
@@ -10681,6 +10710,12 @@
               onsubmit={(e) => {
                 e.preventDefault();
                 void send();
+                // A phone sends with the button, which took focus from the field and the keyboard.
+                const focused = document.activeElement;
+                if (mobile && focused !== composerInput && focused instanceof HTMLElement) {
+                  composerOpen = false;
+                  if (composerArea?.contains(focused)) focused.blur();
+                }
               }}
             >
               {#if activeQueue.length}<ul

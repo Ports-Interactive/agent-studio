@@ -51,16 +51,9 @@ pub async fn read(
         .path()
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?;
-    let bytes = crate::saved::bytes(&root)
-        .map_err(|_| "Save this conversation before inspecting its native instructions")?;
-    let conversations =
-        crate::saved::conversations(&bytes).ok_or("Cannot read the saved conversation")?;
-    let location = conversation_location(
-        &conversations,
-        &conversation_id,
-        &provider,
-        connection_id.as_deref(),
-    )?;
+    let conversation = crate::saved::conversation(&root, &conversation_id)
+        .ok_or("This conversation is not in the current workspace")?;
+    let location = conversation_location(&conversation, &provider, connection_id.as_deref())?;
     crate::folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
     let mut profile = crate::profiles::resolve(&app, &provider, connection_id.as_deref())?;
     profile.folder_distribution = location
@@ -95,15 +88,10 @@ pub async fn read(
 }
 
 fn conversation_location(
-    conversations: &[crate::saved::Conversation],
-    id: &str,
+    conversation: &crate::saved::Conversation,
     provider: &str,
     connection: Option<&str>,
 ) -> Result<Option<crate::folders::ChatLocation>, String> {
-    let conversation = conversations
-        .iter()
-        .find(|c| c.id == id)
-        .ok_or("This conversation is not in the current workspace")?;
     if conversation.settings["provider"] != provider
         || conversation.settings["connectionId"].as_str() != connection
     {
@@ -419,25 +407,27 @@ mod tests {
     }
     #[test]
     fn saved_conversation_pins_provider_connection_and_folder() {
+        let root = tempfile::tempdir().unwrap();
         let mut workspace = json!({"conversations":[{"id":"chat","settings":{"provider":"claude","connectionId":"account"},"location":{"computerId":"host","environmentId":"env","path":"/project"}}]});
-        let saved = crate::saved::conversations(workspace.to_string().as_bytes()).unwrap();
+        let save = |workspace: &Value| {
+            std::fs::write(root.path().join("workspace.json"), workspace.to_string()).unwrap();
+            crate::saved::conversation(root.path(), "chat").unwrap()
+        };
+        let saved = save(&workspace);
         assert_eq!(
-            conversation_location(&saved, "chat", "claude", Some("account"))
+            conversation_location(&saved, "claude", Some("account"))
                 .unwrap()
                 .unwrap()
                 .path,
             "/project"
         );
-        assert!(conversation_location(&saved, "chat", "codex", Some("account")).is_err());
-        assert!(conversation_location(&saved, "chat", "claude", Some("other")).is_err());
-        assert!(
-            conversation_location(&saved, "other-workspace-chat", "claude", Some("account"))
-                .is_err()
-        );
+        assert!(conversation_location(&saved, "codex", Some("account")).is_err());
+        assert!(conversation_location(&saved, "claude", Some("other")).is_err());
+        assert!(crate::saved::conversation(root.path(), "other-workspace-chat").is_none());
         workspace["conversations"][0]["location"]["path"] = json!("");
-        let standalone = crate::saved::conversations(workspace.to_string().as_bytes()).unwrap();
+        let standalone = save(&workspace);
         assert!(
-            conversation_location(&standalone, "chat", "claude", Some("account"))
+            conversation_location(&standalone, "claude", Some("account"))
                 .unwrap()
                 .is_none()
         );

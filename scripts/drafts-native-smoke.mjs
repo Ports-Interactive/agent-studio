@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { nativePage } from './native-page.mjs';
+import { savedWorkspace } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.drafts-qa';
 const port = Number(process.env.DRAFTS_QA_PORT ?? 19682);
@@ -176,7 +177,7 @@ try {
   assert(scratch.key.startsWith('scratch:'));
   assert.equal(typeof scratch.scratch?.computerId, 'string');
   assert(
-    !(await readFile(join(data, 'workspace.json'), 'utf8')).includes(nonce),
+    !JSON.stringify(savedWorkspace(data)).includes(nonce),
     'Drafts must stay out of the portable workspace.',
   );
 

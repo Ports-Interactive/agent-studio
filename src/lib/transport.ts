@@ -805,11 +805,11 @@ let checkpointRevision: number | undefined;
 let checkpointSavedAt = 0;
 const CHECKPOINT_INTERVAL = 60_000;
 // The conversations of the baseline that changed since the checkpoint was last written. A write
-// sends those, with the order of them all, and this computer's app completes the file from the
-// one it replaces (src-tauri/src/sync_state.rs): the checkpoint holds every conversation, and
-// sending all 86 MB of it blocked the page for half a second or more once a minute while a
-// reply ran (docs/PERFORMANCE.md). `undefined` when the file is not known to hold the others,
-// so the next write sends everything.
+// sends those, with the order of them all, and this computer's app keeps the others as they are
+// saved (src-tauri/src/sync_state.rs): the checkpoint holds every conversation, and sending all
+// 86 MB of it blocked the page for half a second or more once a minute while a reply ran
+// (docs/PERFORMANCE.md). `undefined` when the others are not known to be saved, so the next write
+// sends everything.
 let checkpointStale: Set<string> | undefined;
 const needsWholeCheckpoint = 'The whole sync checkpoint is needed to save this change.';
 // Relays before v1/state/revision answer it with 404; they get the full state each poll.
@@ -3775,10 +3775,11 @@ export async function loadWorkspace(
   installation?: Installation,
   // Replies this computer still runs, which a reloaded window follows again.
   live: LiveRun[] = [],
-  // Receives `unsaved`, the conversations restoring changed over the file, when this computer's
-  // app holds that file's conversations for the first save to complete from. That save then
-  // sends those, with whatever else the start changes, instead of every conversation.
-  loaded?: { unsaved?: Set<string> },
+  // Receives `unsaved`, the conversations restoring changed over what is saved, when this
+  // computer's app completes the first save from that. The save then sends those, with whatever
+  // else the start changes, instead of every conversation. `lost` counts the conversations that
+  // could not be read from the disk.
+  loaded?: { unsaved?: Set<string>; lost?: number },
 ): Promise<Workspace> {
   const saved = desktop() ? await readSavedWorkspace() : undefined;
   if (!saved?.value) return initialWorkspace();
@@ -3797,21 +3798,22 @@ export async function loadWorkspace(
       : {}),
   });
   if (loaded && saved.held) loaded.unsaved = changed;
+  if (loaded) loaded.lost = saved.lost;
   return workspace;
 }
 /**
  * The workspace file as this computer's app holds it. The app hands it over opened: everything
  * but its conversations, which are then read a few megabytes at a time
  * (src/lib/saved-parts.ts). An app that only knows the whole file answers nothing, and a file it
- * cannot take apart comes whole. `held` says the app keeps the conversations it handed over,
- * as it keeps those of its last write, for the saves that follow to complete from.
+ * cannot take apart comes whole. `held` says the app has the conversations it handed over, each
+ * by its id, for the saves that follow to complete from, and `lost` how many it could not read.
  */
-async function readSavedWorkspace(): Promise<{ value: unknown; held: boolean }> {
+async function readSavedWorkspace(): Promise<{ value: unknown; held: boolean; lost?: number }> {
   for (let attempt = 0; ; attempt++) {
     const opened = await invoke<Opened | null>('open_workspace');
     if (!opened) return { value: await invoke<unknown>('load_workspace'), held: false };
     if ('whole' in opened) return { value: opened.whole, held: false };
-    const { rest, chats, read } = opened.parts;
+    const { rest, chats, read, lost } = opened.parts;
     const conversations: unknown[] = [];
     try {
       await readChats(
@@ -3821,9 +3823,9 @@ async function readSavedWorkspace(): Promise<{ value: unknown; held: boolean }> 
           for (const conversation of list) conversations.push(conversation);
         },
       );
-      return { value: { ...rest, conversations }, held: true };
+      return { value: { ...rest, conversations }, held: true, lost };
     } catch (error) {
-      // A save an earlier page left under way replaced the file between two reads.
+      // A save an earlier page left under way changed what is saved between two reads.
       if (attempt >= 4 || !String(error).includes(fileMoved)) throw error;
     }
   }
@@ -3850,16 +3852,24 @@ const needsWholeWorkspace = 'The whole workspace is needed to save this change.'
  * them all, and `chats`, detached copies of those to write anew. More than one call can carry
  * goes ahead a few megabytes at a time, under a name the save then gives
  * (src/lib/saved-parts.ts); one call carries a small save as it always did, a `whole` one as the
- * workspace itself. `keep` writes the conversations from the bytes their parts keep.
+ * workspace itself. `keep` writes the conversations from the bytes their parts keep. Returns how
+ * many bytes of conversations went.
  */
 async function sendWorkspace(
   index: Record<string, unknown>,
   order: string[],
   chats: Iterable<Conversation>,
   { keep = false, whole = false }: { keep?: boolean; whole?: boolean },
-): Promise<void> {
+): Promise<number> {
   const save = crypto.randomUUID();
-  const sent = await sendAhead(chatChunks(chats, { keep }), (chunk) =>
+  let bytes = 0;
+  const chunks = (function* () {
+    for (const chunk of chatChunks(chats, { keep })) {
+      bytes += chunk.bytes;
+      yield chunk;
+    }
+  })();
+  const sent = await sendAhead(chunks, (chunk) =>
     invoke('stage_workspace_chats', aheadArguments(save, chunk, callsUsePostMessage())),
   );
   if (sent.ahead)
@@ -3880,12 +3890,14 @@ async function sendWorkspace(
       'save_workspace_patch',
       joinBytes(jsonWith({ index, order }, [['upsert', sent.only?.list ?? ['[]']]])),
     );
+  return bytes;
 }
+/** Saves the workspace on this device, and returns how many bytes of conversations that wrote. */
 export async function saveWorkspace(
   workspace: Workspace,
   scope = workspaceStorageScope(),
-  // The conversations that changed. Given them, the desktop host fills the rest in from its last
-  // write, so one streamed reply does not serialize every conversation. Omit them to send all.
+  // The conversations that changed. Given them, the desktop host keeps the rest as they are saved,
+  // so one streamed reply does not serialize every conversation. Omit them to send all.
   changed?: Conversation[],
   // Detached copies of `changed` that share what did not change with the copies before them
   // (src/lib/chat-snapshots.ts). The desktop host then takes the save as bytes, in which only
@@ -3896,14 +3908,15 @@ export async function saveWorkspace(
   // conversation, when none is named or the host asks for them all. Writing live conversations
   // as text made each of them reactive (src/lib/detached.ts).
   copy: (conversation: Conversation) => Conversation = detached,
-): Promise<void> {
+): Promise<number> {
+  let bytes = 0;
   if (desktop()) {
     const { conversations, ...index } = workspace;
     const order = conversations.map((c) => c.id);
     let whole = !changed;
     if (changed)
       try {
-        await sendWorkspace(index, order, copies ?? changed.map(copy), { keep: !!copies });
+        bytes = await sendWorkspace(index, order, copies ?? changed.map(copy), { keep: !!copies });
       } catch (e) {
         if (!String(e).includes(needsWholeWorkspace)) throw e;
         whole = true;
@@ -3913,12 +3926,12 @@ export async function saveWorkspace(
       const all = (function* () {
         for (const conversation of conversations) yield copy(conversation);
       })();
-      await sendWorkspace(index, order, all, { whole: true });
+      bytes = await sendWorkspace(index, order, all, { whole: true });
     }
     notifyDesktop(workspace);
   } else {
     // A queued save from a former session must never be written to the new user's cache.
-    if (!scope || scope !== workspaceStorageScope()) return;
+    if (!scope || scope !== workspaceStorageScope()) return 0;
     const store = await workspaceStore();
     await saveBrowserWorkspace(
       store,
@@ -3931,6 +3944,7 @@ export async function saveWorkspace(
     );
   }
   updatePendingBadge(iconCount(workspace));
+  return bytes;
 }
 // Unsent drafts stay on this device: never in the workspace, exports, or relay sync.
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {

@@ -137,7 +137,9 @@ What the app does now:
   does the sync checkpoint (`src-tauri/src/sync_state.rs`). A conversation the page sent is
   checked as a whole parse would check it (`readable`: read as raw JSON, text lets a lone
   surrogate escape through, which the next start of the app would refuse) and written as it
-  came. The file is the same, byte for byte.
+  came. The file is the same, byte for byte. Since 2026-12-07 the host keeps none of them in
+  memory: each conversation has a file of its own, and a save writes those that changed
+  (`src-tauri/src/chat_files.rs`).
 
 ## What happened on 2026-10-23
 
@@ -259,9 +261,9 @@ What the app does now:
   workspace and the sync checkpoint for the page: everything but the conversations, which the
   page reads as lists of about 16 MB, and a save or checkpoint write of more than one list sends
   them ahead in calls of that size (`src-tauri/src/parts.rs`, `src/lib/saved-parts.ts`).
-- **The first save of a start sends what the start changed.** The app keeps the conversations of
-  the file it handed over, as it keeps those of its last write, so that save is a patch: the
-  chats the start moved to History and the replies it found interrupted.
+- **The first save of a start sends what the start changed.** The app has the other conversations
+  as they are saved, so that save is a patch: the chats the start moved to History and the replies
+  it found interrupted.
 - **Conversations are sent as detached copies**, never the live ones as plain arguments.
 - **The relay reads and writes its state a conversation at a time** (`scripts/vps/state-file.ts`).
   It saved its whole `workspace.json` as one text with every change and read it back as one when
@@ -355,11 +357,9 @@ thread waits in.
   failed`; with the app's allocator the request waited 2.4 seconds, until a thread let the 400 MB
   go, and the program went on with one wait reported. `watchdog.rs` writes the `memoryWait`
   report.
-- `lib.rs` `workspace_patch_tests`: a whole workspace is written byte for byte as `serde_json`
-  wrote it, conversations stay the text they came as through later patches, a refused patch keeps
-  the last write, a failed write leaves the next patch nothing to fill in, a version 2 file is
-  backed up once, and the check of a sent conversation refuses exactly what a `Value` parse
-  refuses. On a copy of the 175 MB workspace a whole save and three saves of its largest
+- `workspace_file.rs` (in `lib.rs` until 2026-12-07): conversations stay the text they came as
+  through later saves, a refused or failed save leaves what is saved, a version 2 file is backed up
+  once, and the check of a sent conversation refuses exactly what a `Value` parse refuses. On a copy of the 175 MB workspace a whole save and three saves of its largest
   conversation (9.8 MB) wrote the file `serde_json` would; in a debug build the saves took
   0.3 seconds each, against 5.9 seconds for the copy and encoding they replace.
 - `src-tauri/src/window_recovery.rs` tests: only an ended browser process or page renderer needs

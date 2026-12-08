@@ -2725,16 +2725,14 @@
       marks.quiet(event.conversationId, reply.id);
     } else if (
       (event.kind === 'tool' && !event.tool.parentId && event.tool.status !== 'running') ||
-      Date.now() - earlierSavedAt >= streamSaveInterval()
+      streamSaveDue()
     ) {
-      earlierSavedAt = Date.now();
       saveSoon(event.conversationId, reply.id);
     } else {
       localChanges++;
       marks.chat(event.conversationId, reply.id);
     }
   }
-  let earlierSavedAt = 0;
   // A chat whose reply ended stays active while its monitors run, until each reports its
   // outcome or its process is released.
   const runningMonitors = (conversationId: string) =>
@@ -4219,9 +4217,9 @@
         // Replies this computer still runs: a reloaded window follows them again, so they are
         // no interrupted ones. Listed before the workspace is read, so none ends unseen between.
         const live = await liveRuns().catch((): LiveRun[] => []);
-        // What this start changes over the file, where the app holds the file's conversations:
-        // the first save then sends those instead of every conversation.
-        const start: { unsaved?: Set<string> } = {};
+        // What this start changes over what is saved, where the app completes the first save from
+        // that: the save then sends those conversations instead of every one.
+        const start: { unsaved?: Set<string>; lost?: number } = {};
         workspace = await loadWorkspace(local, live, start);
         installation = local;
         if (installation && desktop()) registerInstallation(workspace.fleet, installation);
@@ -4284,6 +4282,11 @@
         usageSnapshots = loadUsageReadings(workspaceStorageScope(), knownConnections());
         await loadSavedDrafts();
         loaded = true;
+        if (start.lost)
+          notice =
+            start.lost === 1
+              ? 'One saved chat could not be read.'
+              : `${start.lost} saved chats could not be read.`;
         estimateLimitUseSoon();
         // What chats deleted while this computer was away held here goes (src-tauri/src/leases.rs).
         // Chats moved to History as the app starts are not closed, and keep theirs.
@@ -4793,10 +4796,17 @@
     const pending = marks.takeUnsaved();
     const next = saveQueue.catch(() => {}).then(async () => {
       const started = performance.now();
+      lastSavedAt = Date.now();
       try {
         // Resolve the named conversations when the save runs, so it sends their newest state.
         const changed = pending && saved.conversations.filter((c) => pending.has(c.id));
-        await saveWorkspace(saved, scope, changed, changed && savedCopies(changed), savedCopy);
+        lastSaveBytes = await saveWorkspace(
+          saved,
+          scope,
+          changed,
+          changed && savedCopies(changed),
+          savedCopy,
+        );
       } finally {
         lastSaveMs = performance.now() - started;
       }
@@ -4837,7 +4847,7 @@
     } else marks.received();
     await flushWorkspace();
   }
-  /** Saves and publishes a change to one conversation, leaving the rest to the host's last write. */
+  /** Saves and publishes a change to one conversation, leaving the rest as it is saved. */
   async function persistChat(chatId: string) {
     if (!loaded) return;
     localChanges++;
@@ -4862,11 +4872,17 @@
     if (marks.unsaved()) await flushWorkspace();
     else await saveQueue.catch(() => {});
   }
-  // How long the last save took, so a streamed reply can keep saving to a small share of the
-  // time. A save writes the whole workspace, so it grows with the workspace and no frequency
-  // makes it free; the reply's own end, its plans, questions and file changes still save at once.
+  // When the last save began, how long it took, and how many bytes of conversations it wrote: all
+  // of each one that changed, 7 MB for the six chats replying on 2026-12-07. What replies stream is
+  // saved again only once that is a small share of the time and, on average, half a megabyte a
+  // second, every reply's with it; a reply's own end, its plans, questions and file changes still
+  // save at once.
+  let lastSavedAt = 0;
   let lastSaveMs = 0;
-  const streamSaveInterval = () => Math.min(15_000, Math.max(1_000, lastSaveMs * 50));
+  let lastSaveBytes = 0;
+  const streamSaveDue = () =>
+    Date.now() - lastSavedAt >=
+    Math.min(15_000, Math.max(1_000, lastSaveMs * 50, lastSaveBytes / 512));
   // A streamed reply asks to save far faster than a large workspace can be written. Each save
   // writes the newest state, so requests made while one runs only need one more save after it.
   let savingSoon = false;
@@ -8540,7 +8556,6 @@
     // How long the reply has run: one followed again has run since it was sent.
     const elapsed = () =>
       resume ? Math.max(0, Date.now() - Date.parse(resume.createdAt)) : performance.now() - started;
-    let reasoningSavedAt = 0;
     // The computer that runs a reply publishes its progress; a reply routed to another computer
     // is published by that computer, so this copy of it is only saved here.
     const publishes = runsHere(responseSettings.connectionId);
@@ -8707,12 +8722,7 @@
         event.kind === 'question' ||
         event.kind === 'elicitation' ||
         (questionTool && !hadQuestion && requestsAttention(m));
-      if (
-        savesAtOnce(event) ||
-        asks ||
-        (event.kind === 'reasoning' && Date.now() - reasoningSavedAt >= streamSaveInterval())
-      ) {
-        if (event.kind === 'reasoning') reasoningSavedAt = Date.now();
+      if (savesAtOnce(event) || asks || (event.kind === 'reasoning' && streamSaveDue())) {
         if (publishes) saveSoon(conversation.id, m.id);
         else saveLocalSoon();
       }

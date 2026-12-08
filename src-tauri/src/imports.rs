@@ -13,7 +13,7 @@ use crate::protocol::{activity::CapturedOutput, RunEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
@@ -518,13 +518,7 @@ struct Known {
 impl Known {
     fn read(root: &Path) -> Self {
         let mut known = Self::default();
-        let existing: HashSet<String> = crate::saved::bytes(root)
-            .ok()
-            .and_then(|bytes| crate::saved::conversations(&bytes))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|c| c.id.as_str().map(String::from))
-            .collect();
+        let existing = crate::saved::ids(root);
         let files = |directory: PathBuf| {
             std::fs::read_dir(directory)
                 .into_iter()
@@ -1305,13 +1299,7 @@ pub async fn import(
         uuid::Uuid::parse_str(conversation_id).map_err(|_| "Invalid conversation id")?;
     let conversation = conversation.to_string();
     let data = app_root(app)?;
-    let exists = crate::saved::bytes(&data)
-        .ok()
-        .and_then(|bytes| crate::saved::conversations(&bytes))
-        .unwrap_or_default()
-        .iter()
-        .any(|c| c.id == conversation.as_str());
-    if exists
+    if crate::saved::ids(&data).contains(&conversation)
         || data
             .join("native-sessions")
             .join(format!("{conversation}.json"))

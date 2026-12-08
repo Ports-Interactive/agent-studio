@@ -1,22 +1,27 @@
 // Opt-in: a real build of the app reads and saves its workspace and its sync checkpoint a few
-// megabytes at a time (src-tauri/src/parts.rs, src/lib/saved-parts.ts), with files of any size.
-// On 2026-11-13 a 465 MB workspace, loaded as one text and written back as one by the first save
-// of every start, filled the page's memory, and the window loaded again in a loop.
+// megabytes at a time (src-tauri/src/parts.rs, src/lib/saved-parts.ts), whatever their size, and
+// keeps each conversation in a file of its own (src-tauri/src/chat_files.rs). On 2026-11-13 a 465 MB
+// workspace, loaded as one text and written back as one by the first save of every start, filled
+// the page's memory, and the window loaded again in a loop; by 2026-12-07 each save wrote 914 MB for
+// the few that had changed.
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch> npx tauri build --debug --no-bundle --config scripts/native-storage-parts.tauri.json
 //   STORAGE_QA_EXECUTABLE=<long path of that agent-studio.exe> node scripts/storage-parts-native-smoke.mjs
 //
-// It writes a workspace of about 60 MB, or takes copies of real files (never the live ones):
+// It writes a workspace of about 60 MB as releases up to 1.5.0 saved theirs, with the
+// conversations inside, or takes copies of such files (never the live ones):
 //   STORAGE_QA_WORKSPACE=<workspace.json> STORAGE_QA_CHECKPOINT=<sync-state.json>
-// with NODE_OPTIONS=--max-old-space-size=16000 for large ones. The QA identity is not paired, so
-// the checkpoint is read and written through the app's commands alone. Delete the QA data folder
-// afterwards when it held real chats.
+// with NODE_OPTIONS=--max-old-space-size=16000 for large ones. STORAGE_QA_HIDDEN=1 runs the app on a
+// desktop that never shows. The QA identity is not paired, so the checkpoint is read and written
+// through the app's commands alone. Delete the QA data folder afterwards when it held real chats.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { chatFiles, savedCheckpoint, savedWorkspace } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.parts-qa';
 const port = 19921;
@@ -29,7 +34,9 @@ const mb = (n) => `${Math.round(n / 1048576)} MB`;
 const started = Date.now();
 const log = (text) => console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${text}`);
 
-function launch() {
+const desktop = process.env.STORAGE_QA_HIDDEN ? hiddenDesktop(process.env) : null;
+async function launch() {
+  if (desktop) return desktop.start(executable, dirname(executable));
   execFileSync(
     'powershell.exe',
     [
@@ -159,32 +166,30 @@ const settled = (conversation) => {
 const same = (actual, wanted, label) => {
   if (actual !== wanted) assert.fail(`${label} differs`);
 };
-const chatsOf = (text, path) => {
-  let value = JSON.parse(text);
-  for (const key of path) value = value[key];
-  return value;
-};
 const report = { checkedAt: new Date().toISOString(), executable };
 
 // The first launch makes the QA identity's data folder, which this driver then writes into.
 if (running()) throw new Error('The QA app is already running: close it first.');
 if (!existsSync(join(data, 'installation.json'))) {
-  launch();
+  await launch();
   const first = await connect();
   await first.quitOnClose();
   await sleep(3000);
   await close(first);
 }
+// As a release up to 1.5.0 would have left it.
+for (const name of ['chats', 'sync-chats', 'workspace-v3-backup.json'])
+  rmSync(join(data, name), { recursive: true, force: true });
 writeFileSync(join(data, 'workspace.json'), source.workspace);
 writeFileSync(join(data, 'sync-state.json'), source.checkpoint);
-const before = chatsOf(source.workspace.toString('utf8'), ['conversations']);
+const before = JSON.parse(source.workspace.toString('utf8')).conversations;
 const expected = new Map(before.map((c) => [c.id, settled(c)]));
 const active = before.filter((c) => !c.archived).length;
 log(
   `seeded ${before.length} conversations, ${active} of them Active: workspace ${mb(source.workspace.length)}, checkpoint ${mb(source.checkpoint.length)}`,
 );
 
-launch();
+await launch();
 let page = await connect();
 await page.quitOnClose();
 const heap = async () => {
@@ -194,7 +199,12 @@ const heap = async () => {
 };
 const banner = () =>
   page.evaluate(() => document.querySelector('.error-banner')?.textContent ?? null);
-const saved = () => chatsOf(readFileSync(join(data, 'workspace.json'), 'utf8'), ['conversations']);
+const saved = () => savedWorkspace(data).conversations;
+const bytes = (folder) =>
+  readdirSync(join(data, folder)).reduce(
+    (size, name) => size + statSync(join(data, folder, name)).size,
+    0,
+  );
 const check = (label, chats) => {
   assert.equal(chats.length, expected.size, `${label}: conversations`);
   for (const conversation of chats)
@@ -202,7 +212,7 @@ const check = (label, chats) => {
 };
 try {
   log('workspace loaded');
-  // The first save of the start: what the start changed, completed from the file the app read.
+  // The first save of the start: what the start changed, and a file for every conversation.
   const deadline = Date.now() + 120_000;
   let chats = [];
   for (;;) {
@@ -213,10 +223,16 @@ try {
     assert(Date.now() < deadline, 'The start was not saved.');
   }
   check('after the start', chats);
+  assert.equal(readdirSync(join(data, 'chats')).length, expected.size);
+  assert(
+    readFileSync(join(data, 'workspace-v3-backup.json')).equals(Buffer.from(source.workspace)),
+    'The workspace it was is not kept.',
+  );
   report.start = {
     conversations: chats.length,
     movedToHistory: active,
-    workspaceBytes: statSync(join(data, 'workspace.json')).size,
+    listBytes: statSync(join(data, 'workspace.json')).size,
+    chatBytes: bytes('chats'),
     heapBytes: await heap(),
   };
   log(
@@ -244,7 +260,7 @@ try {
   assert(report.reloadHeapBytes < 2 ** 31, 'The reloaded page holds more than 2 GB.');
 
   // Every conversation sent back ahead of a save, as a save of everything sends them: each read
-  // and each call a few megabytes, whatever the file's size.
+  // and each call a few megabytes, whatever their size, and nothing written that has not changed.
   const roundTrip = (kind) =>
     page.evaluate(async (kind) => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -308,22 +324,22 @@ try {
         }
       }
     }, kind);
+  const kept = chatFiles(data);
   report.workspace = await roundTrip('workspace');
   assert.equal(report.workspace.error, undefined, report.workspace.error);
   assert.equal(report.workspace.whole, undefined, 'The app handed the workspace over whole.');
   assert.equal(report.workspace.chats, expected.size);
   check('after a save of everything', saved());
+  assert.deepEqual(chatFiles(data), kept);
   log(
     `workspace sent back in ${report.workspace.calls} calls of at most ${mb(report.workspace.largest)}, ${mb(report.workspace.bytes)} in all: every conversation unchanged`,
   );
   report.checkpoint = await roundTrip('checkpoint');
   assert.equal(report.checkpoint.error, undefined, report.checkpoint.error);
   assert.equal(report.checkpoint.whole, undefined, 'The app handed the checkpoint over whole.');
-  const base = chatsOf(source.checkpoint.toString('utf8'), ['base', 'conversations']);
-  const held = chatsOf(readFileSync(join(data, 'sync-state.json'), 'utf8'), [
-    'base',
-    'conversations',
-  ]);
+  const base = JSON.parse(source.checkpoint.toString('utf8')).base.conversations;
+  const held = savedCheckpoint(data).base.conversations;
+  assert.equal(readdirSync(join(data, 'sync-chats')).length, base.length);
   assert.equal(report.checkpoint.chats, base.length);
   assert.equal(held.length, base.length);
   for (let index = 0; index < base.length; index++)
@@ -331,6 +347,30 @@ try {
   log(
     `checkpoint sent back in ${report.checkpoint.calls} calls of at most ${mb(report.checkpoint.largest)}, ${mb(report.checkpoint.bytes)} in all: every conversation unchanged`,
   );
+  // A save of one conversation writes that one, and the list.
+  const one = await page.evaluate(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const { rest, chats, read } = (await invoke('open_workspace')).parts;
+        const [id] = chats[0];
+        const list = new Uint8Array(await invoke('read_workspace_chats', { read, ids: [id] }));
+        const [chat] = JSON.parse(new TextDecoder().decode(list));
+        chat.title = 'Saved alone';
+        const order = chats.map(([id]) => id);
+        await invoke('save_workspace_patch', { index: rest, upsert: [chat], order });
+        return id;
+      } catch (error) {
+        if (attempt >= 4 || !/changed while it was read/.test(String(error))) throw error;
+      }
+    }
+  });
+  const now = chatFiles(data);
+  assert.equal(now.filter((name) => !kept.includes(name)).length, 1);
+  assert.equal(readdirSync(join(data, 'chats')).length, expected.size);
+  const alone = saved().find((chat) => chat.id === one);
+  assert.equal(alone.title, 'Saved alone');
+  log('one conversation saved alone');
   assert.equal(await banner(), null);
   // No page of this run ran out of memory.
   const diagnostics = join(data, 'diagnostics');
@@ -342,6 +382,7 @@ try {
   log('PASSED');
 } finally {
   await close(page).catch((error) => log(`close failed: ${error.message}`));
+  desktop?.close();
 }
 // The debugging socket can outlive its close request and keep Node running.
 process.exit(0);

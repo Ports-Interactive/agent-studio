@@ -1,22 +1,25 @@
-//! Typed reads of the saved workspace file, for commands that need only the account registry or a
-//! few fields of each conversation. Deserializing into these types lets serde skip everything
-//! else, chiefly conversation history, without building a `Value` tree of the whole file.
+//! Typed reads of the saved workspace (chat_files.rs), for commands that need only the account
+//! registry or a few fields of a conversation. Deserializing into these types lets serde skip
+//! everything else, chiefly conversation history, without building a `Value` tree of it.
 //!
-//! Even so a read goes through all of it, so the registry is kept in memory as the file holds it.
-//! Until 2026-12-07 every lookup of an account read the file again: 907 MB by then, for 0.8 seconds
-//! and as much memory each time. The two dozen account checks of a start did so at once, which took
-//! 23 GB, and each message sent did three or four times over before its CLI started
-//! (docs/PERFORMANCE.md).
+//! A workspace that still holds its conversations itself is read whole for any of this, so the
+//! registry is kept in memory as the file holds it. Until 2026-12-07 every lookup of an account read
+//! the file again: 907 MB by then, for 0.8 seconds and as much memory each time. The two dozen
+//! account checks of a start did so at once, which took 23 GB, and each message sent did three or
+//! four times over before its CLI started (docs/PERFORMANCE.md).
+use crate::chat_files::{Found, WORKSPACE};
+use crate::parts::Split;
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{value::RawValue, Value};
-use std::collections::BTreeMap;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The whole saved workspace file. It has no size limit: a reader that stopped short would
-/// silently drop the conversations past its bound and report the file as unreadable.
-pub fn bytes(root: &Path) -> std::io::Result<Vec<u8>> {
+/// The whole file of a workspace that holds its conversations itself. It has no size limit: a
+/// reader that stopped short would silently drop the conversations past its bound and report the
+/// file as unreadable.
+fn bytes(root: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(root.join("workspace.json"))
 }
 
@@ -69,10 +72,20 @@ pub fn fleet(root: &Path, missing: &str, unreadable: &str) -> Result<Value, Stri
         return Ok(fleet);
     }
     let read = stamp(root);
-    let bytes = bytes(root).map_err(|_| missing)?;
-    let fleet = parse::<Saved>(&bytes)
-        .map(|saved| saved.fleet)
-        .ok_or(unreadable)?;
+    let fleet = match WORKSPACE.read(root) {
+        Ok(Found::Listed(mut listed)) => listed.rest.remove("fleet").unwrap_or_default(),
+        Ok(Found::Whole) => {
+            let bytes = bytes(root).map_err(|_| missing)?;
+            parse::<Saved>(&bytes)
+                .map(|saved| saved.fleet)
+                .ok_or(unreadable)?
+        }
+        Ok(Found::Nothing) => return Err(missing.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(unreadable.into())
+        }
+        Err(_) => return Err(missing.into()),
+    };
     // A file replaced meanwhile is read again by the next lookup.
     if read.is_some() && read == stamp(root) {
         keep_fleet(root, Some(&fleet));
@@ -103,12 +116,52 @@ pub struct Message {
     #[serde(default, rename = "runId")]
     pub run_id: Value,
 }
-/// A conversation from the text it was saved as, or `None` if that is unreadable.
-pub fn conversation(text: &RawValue) -> Option<Conversation> {
-    serde_json::from_str(text.get()).ok()
+/// The saved conversation of this id, or `None` without one that can be read.
+pub fn conversation(root: &Path, id: &str) -> Option<Conversation> {
+    if WORKSPACE.is_whole(root) {
+        return conversations(&bytes(root).ok()?)?
+            .into_iter()
+            .find(|conversation| conversation.id == id);
+    }
+    serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()
+}
+/// The title of a saved conversation.
+pub fn title(root: &Path, id: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Titled {
+        title: Option<String>,
+    }
+    let titled: Titled = serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()?;
+    titled.title
+}
+/// The ids of the saved conversations.
+pub fn ids(root: &Path) -> HashSet<String> {
+    match WORKSPACE.read(root) {
+        Ok(Found::Listed(listed)) => listed.chats.into_iter().map(|chat| chat.id).collect(),
+        Ok(Found::Whole) => bytes(root)
+            .ok()
+            .and_then(|bytes| conversations(&bytes))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|conversation| conversation.id.as_str().map(String::from))
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+/// Hands the text of every saved conversation to `visit`, and returns everything else the workspace
+/// holds. `None` unless all of it could be read: what was not must never pass for gone.
+pub fn each(root: &Path, mut visit: impl FnMut(&str)) -> Option<Map<String, Value>> {
+    if WORKSPACE.is_whole(root) {
+        let file: Split = parse(&bytes(root).ok()?)?;
+        for conversation in &file.conversations {
+            visit(conversation.get());
+        }
+        return Some(file.rest);
+    }
+    WORKSPACE.each(root, visit).ok()?
 }
 /// The conversations of a workspace file's contents, or `None` if it is unreadable.
-pub fn conversations(bytes: &[u8]) -> Option<Vec<Conversation>> {
+fn conversations(bytes: &[u8]) -> Option<Vec<Conversation>> {
     #[derive(Deserialize)]
     struct Saved {
         conversations: Option<Vec<Conversation>>,
@@ -122,8 +175,8 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     serde_json::from_slice(bytes).ok()
 }
 
-/// Looks for what no saved chat names any more, such as the images of deleted ones. Each reads the
-/// whole file, and what is found goes only once it is an hour old, so once an hour is enough.
+/// Looks for what no saved chat names any more, such as the images of deleted ones. Each reads
+/// every chat, and what is found goes only once it is an hour old, so once an hour is enough.
 pub struct Sweep(Mutex<Option<Instant>>);
 impl Sweep {
     pub const fn new() -> Self {
@@ -308,15 +361,55 @@ mod tests {
         assert!(messages[0].role == "user" && messages[0].run_id.is_null());
         assert!(messages[1].status == "running" && messages[1].run_id == "run");
         assert!(standalone.messages.is_none() && standalone.location.is_null());
-        // One of them, from the text kept of it.
-        let text = serde_json::value::to_raw_value(&whole[0]).unwrap();
-        let one = conversation(&text).unwrap();
-        assert!(one.id == "chat" && one.history_revision.as_u64() == Some(3));
-        assert_eq!(one.messages.unwrap().len(), 2);
         assert!(conversations(br#"{"version":3}"#).unwrap().is_empty());
         assert!(conversations(br#"{"conversations":null}"#)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn reads_the_same_whether_conversations_have_files_of_their_own() {
+        let workspace = workspace();
+        let inside = saved(&workspace);
+        let filed = tempfile::tempdir().unwrap();
+        let mut held = Default::default();
+        crate::workspace_file::save_whole(filed.path(), &mut held, workspace.clone()).unwrap();
+        for root in [inside.path(), filed.path()] {
+            assert_eq!(
+                super::fleet(root, "missing", "unreadable"),
+                Ok(workspace["fleet"].clone())
+            );
+            assert_eq!(
+                ids(root),
+                HashSet::from(["chat".to_string(), "standalone".into()])
+            );
+            let chat = conversation(root, "chat").unwrap();
+            assert!(chat.id == "chat" && chat.history_revision.as_u64() == Some(3));
+            assert_eq!(chat.messages.unwrap().len(), 2);
+            assert!(conversation(root, "standalone").unwrap().messages.is_none());
+            assert!(conversation(root, "other").is_none());
+            let mut chats = vec![];
+            let rest = each(root, |text| {
+                chats.push(serde_json::from_str::<Value>(text).unwrap())
+            });
+            assert_eq!(Value::Array(chats), workspace["conversations"]);
+            assert_eq!(rest.unwrap()["fleet"], workspace["fleet"]);
+        }
+        assert_eq!(
+            title(filed.path(), "standalone").as_deref(),
+            Some("No messages")
+        );
+        assert_eq!(title(filed.path(), "chat"), None);
+        assert_eq!(title(filed.path(), "other"), None);
+        // With one of them gone, the others never pass for all of them.
+        let folder = filed.path().join("chats");
+        let file = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap();
+        std::fs::remove_file(file.path()).unwrap();
+        assert!(each(filed.path(), |_| {}).is_none());
+        // Nor does nothing at all.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(each(empty.path(), |_| {}).is_none());
+        assert!(ids(empty.path()).is_empty() && conversation(empty.path(), "chat").is_none());
     }
 
     #[test]

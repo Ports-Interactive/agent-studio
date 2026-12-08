@@ -3,6 +3,7 @@ mod artifacts;
 mod background_work;
 mod badges;
 mod calls;
+mod chat_files;
 mod chat_images;
 mod claude_pages;
 mod cli_queries;
@@ -59,35 +60,19 @@ mod usage;
 mod watchdog;
 mod window_recovery;
 mod workflow_files;
+mod workspace_file;
 mod worktrees;
 mod wsl;
-use std::io::Write;
 use std::sync::Mutex;
 use tauri::{ipc::Channel, Manager, State};
 use tokio_util::sync::CancellationToken;
-/// Serializes workspace and sync checkpoint writes, and holds what the last write left on disk.
+/// Lets one save of the workspace or the sync checkpoint run at a time, and holds what a window's
+/// calls share.
 #[derive(Default)]
 struct Storage(Mutex<StorageState>);
 #[derive(Default)]
 struct StorageState {
-    /// Whether `workspace.json` is known to be current, which spares later saves a check for a
-    /// pre-migration file to back up.
-    current: bool,
-    /// The conversations of the last write by id, each the JSON text it was written as. A reply
-    /// that changes one conversation sends that conversation alone and these fill in the rest,
-    /// copied into the file as they are: neither the page nor this process encodes every
-    /// conversation to save one. Held as values, the 167 MB workspace of 2026-10-20 took 820 MB,
-    /// and each save copied them all and encoded the file into one 256 MiB buffer, which is what
-    /// Windows refused when the app closed (docs/DIAGNOSTICS.md). Cleared whenever the file is
-    /// written another way, or a write fails.
-    saved: Option<parts::Chats>,
-    /// Counts the writes of `workspace.json`, so a window reading its conversations a few at a
-    /// time (parts.rs) learns that the file changed between two of its reads.
-    written: u64,
-    /// The conversations a save sent ahead of its last call.
-    staged: parts::Staged,
-    /// The sync checkpoint's conversations while a window reads them, and those a write of it
-    /// sent ahead.
+    workspace: workspace_file::Held,
     checkpoint: sync_state::Held,
 }
 
@@ -452,15 +437,7 @@ fn reservations_broker(app: &tauri::AppHandle) -> std::sync::Arc<reservations::B
             let _ = emitter.emit(reservations::EVENT, snapshot);
         }),
         Box::new(move |conversation| {
-            #[derive(serde::Deserialize)]
-            struct Titled {
-                title: Option<String>,
-            }
-            // A save in progress keeps the lock: the chat goes unnamed rather than wait.
-            let storage = titles.try_state::<Storage>()?;
-            let state = storage.0.try_lock().ok()?;
-            let chat = state.saved.as_ref()?.get(conversation)?;
-            serde_json::from_str::<Titled>(chat.get()).ok()?.title
+            saved::title(&titles.path().app_local_data_dir().ok()?, conversation)
         }),
         Box::new(move || {
             background
@@ -975,7 +952,7 @@ async fn read_sync_state_chats(
     ids: Vec<String>,
 ) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |_, held| held.read(read, &ids))
+        with_sync_state(&app, |root, held| held.read(root, read, &ids))
     })
     .await
     .map_err(|_| "Cannot read sync checkpoint")?
@@ -1012,34 +989,11 @@ async fn stage_sync_state_chats(
     .map_err(|_| "Cannot save sync checkpoint")?
 }
 fn read_sync_state(app: &tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    let path = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "Cannot locate app data")?
-        .join("sync-state.json");
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes)
-                .map_err(|_| "Sync checkpoint is unreadable".to_string())?;
-            // Its baseline holds images inline if it was written before the image store.
-            let root = chat_images::root(app)?;
-            if let Some(conversations) = value
-                .get_mut("base")
-                .and_then(|base| base.get_mut("conversations"))
-            {
-                if chat_images::store_inline(&root, conversations) {
-                    with_sync_state(app, |root, _| sync_state::write(root, &value))?;
-                }
-            }
-            Ok(Some(value))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("Cannot read sync checkpoint".into()),
-    }
+    with_sync_state(app, |root, held| sync_state::read_whole(root, held))
 }
 /// Saves the sync checkpoint: `value` whole, or `value` without its conversations beside the
 /// `upsert` of those that changed and the `order` of them all, which sync_state.rs completes
-/// from those sent ahead under the name `staged` gives and from the file.
+/// from those sent ahead under the name `staged` gives and from what is saved.
 #[tauri::command]
 async fn save_sync_state(
     app: tauri::AppHandle,
@@ -1047,9 +1001,7 @@ async fn save_sync_state(
 ) -> Result<(), String> {
     let sent = sent::Sent::of(request.body());
     tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |root, held| {
-            sync_state::save(root, sent, &mut held.staged)
-        })
+        with_sync_state(&app, |root, held| sync_state::save(root, sent, held))
     })
     .await
     .map_err(|_| "Cannot save sync checkpoint")?
@@ -1059,13 +1011,26 @@ fn with_sync_state<T>(
     app: &tauri::AppHandle,
     work: impl FnOnce(&std::path::Path, &mut sync_state::Held) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_storage(app, |root, state| work(root, &mut state.checkpoint))
+}
+/// Reads or writes the workspace under the storage lock, in this app's data folder.
+fn with_workspace<T>(
+    app: &tauri::AppHandle,
+    work: impl FnOnce(&std::path::Path, &mut workspace_file::Held) -> Result<T, String>,
+) -> Result<T, String> {
+    with_storage(app, |root, state| work(root, &mut state.workspace))
+}
+fn with_storage<T>(
+    app: &tauri::AppHandle,
+    work: impl FnOnce(&std::path::Path, &mut StorageState) -> Result<T, String>,
+) -> Result<T, String> {
     let storage = app.state::<Storage>();
     let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
     let root = app
         .path()
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?;
-    work(&root, &mut state.checkpoint)
+    work(&root, &mut state)
 }
 
 #[tauri::command]
@@ -1077,111 +1042,29 @@ async fn detect_providers() -> Vec<providers::ProviderStatus> {
     );
     vec![a, b, c]
 }
-#[tauri::command]
-async fn load_workspace(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || read_workspace(&app))
-        .await
-        .map_err(|_| "Cannot read the saved workspace. Check your app data permissions.")?
-}
-fn read_workspace(app: &tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    let path = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "Cannot locate app data")?
-        .join("workspace.json");
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
-                "Saved workspace is unreadable. Your existing file has been preserved.".to_string()
-            })?;
-            // Images saved inline before the image store move into it once; the file they came
-            // from is kept beside it.
-            let root = chat_images::root(app)?;
-            let moved = value["version"] == 3
-                && value
-                    .get_mut("conversations")
-                    .is_some_and(|conversations| chat_images::store_inline(&root, conversations));
-            if moved {
-                let backup = path.with_file_name("workspace-before-images.json");
-                if !backup.exists() {
-                    std::fs::write(&backup, &bytes)
-                        .map_err(|_| "Cannot keep the workspace before moving its images")?;
-                }
-                let workspace = WorkspaceFile::of(value.clone())?;
-                let storage = app.state::<Storage>();
-                let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-                write_workspace(app, &mut state, workspace)?;
-            }
-            Ok(Some(value))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("Cannot read the saved workspace. Check your app data permissions.".into()),
-    }
-}
 const CANNOT_READ_WORKSPACE: &str =
     "Cannot read the saved workspace. Check your app data permissions.";
-/// Opens the saved workspace for the window to read: everything but its conversations, which
-/// the window then reads a few at a time (parts.rs) and which stay here for the saves that
-/// follow to complete from, or the whole file where it cannot be taken apart.
+#[tauri::command]
+async fn load_workspace(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || with_workspace(&app, workspace_file::read_whole))
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
+}
+/// Opens the saved workspace for the window to read: everything but its conversations, which the
+/// window then reads a few at a time (parts.rs), or all of it where it cannot be taken apart.
 #[tauri::command]
 async fn open_workspace(app: tauri::AppHandle) -> Result<parts::Opened, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?;
-        let opened = {
-            let storage = app.state::<Storage>();
-            let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-            workspace_parts(&root, &mut state)?
-        };
-        match opened {
+        with_workspace(&app, |root, held| match workspace_file::open(root, held)? {
             Some(opened) => Ok(opened),
-            None => read_workspace(&app).map(parts::Opened::Whole),
-        }
+            None => workspace_file::read_whole(root, held).map(parts::Opened::Whole),
+        })
     })
     .await
     .map_err(|_| CANNOT_READ_WORKSPACE)?
 }
-/// The saved workspace without its conversations, which are kept as the last write's are.
-/// `None` for a file to read whole: one that is not a version 3 workspace, whose conversations
-/// cannot be told apart by id, or that holds images to move into the image store.
-fn workspace_parts(
-    root: &std::path::Path,
-    state: &mut StorageState,
-) -> Result<Option<parts::Opened>, String> {
-    let bytes = match std::fs::read(root.join("workspace.json")) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Some(parts::Opened::Whole(None)))
-        }
-        Err(_) => return Err(CANNOT_READ_WORKSPACE.into()),
-    };
-    let Ok(file) = serde_json::from_slice::<parts::Split>(&bytes) else {
-        return Ok(None);
-    };
-    drop(bytes);
-    if file.rest.get("version").and_then(serde_json::Value::as_i64) != Some(3)
-        || file
-            .conversations
-            .iter()
-            .any(|conversation| chat_images::holds_inline(conversation.get()))
-    {
-        return Ok(None);
-    }
-    let Some((chats, kept)) = parts::named(file.conversations) else {
-        return Ok(None);
-    };
-    saved::keep_fleet(root, file.rest.get("fleet"));
-    state.saved = Some(kept);
-    Ok(Some(parts::Opened::Parts {
-        rest: serde_json::Value::Object(file.rest),
-        chats,
-        read: state.written,
-    }))
-}
 /// Some of the conversations of the workspace a window opened, as the bytes of their JSON list.
-/// Fails with `parts::MOVED` once the file was written since, so the window opens it again.
+/// Fails with `parts::MOVED` once the workspace was saved since, so the window opens it again.
 #[tauri::command]
 async fn read_workspace_chats(
     app: tauri::AppHandle,
@@ -1189,19 +1072,13 @@ async fn read_workspace_chats(
     ids: Vec<String>,
 ) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let storage = app.state::<Storage>();
-        let state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-        workspace_chats(&state, read, &ids)
+        with_workspace(&app, |root, held| {
+            workspace_file::read_chats(root, held, read, &ids)
+        })
     })
     .await
     .map_err(|_| CANNOT_READ_WORKSPACE)?
     .map(tauri::ipc::Response::new)
-}
-fn workspace_chats(state: &StorageState, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
-    match &state.saved {
-        Some(saved) if state.written == read => parts::list(saved, ids),
-        _ => Err(parts::MOVED.into()),
-    }
 }
 /// Conversations of a save, sent ahead of the `save_workspace_patch` that names them.
 #[tauri::command]
@@ -1213,14 +1090,13 @@ async fn stage_workspace_chats(
     tauri::async_runtime::spawn_blocking(move || {
         let ahead: parts::Ahead = sent.read().map_err(|_| "Invalid workspace")?;
         for conversation in &ahead.upsert {
-            readable(conversation)?;
+            workspace_file::readable(conversation)?;
         }
-        let storage = app.state::<Storage>();
-        let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-        state
-            .staged
-            .add(ahead)
-            .map_err(|()| "Invalid workspace".into())
+        with_workspace(&app, |_, held| {
+            held.staged
+                .add(ahead)
+                .map_err(|()| "Invalid workspace".into())
+        })
     })
     .await
     .map_err(|_| "Cannot save the workspace")?
@@ -1228,21 +1104,16 @@ async fn stage_workspace_chats(
 #[tauri::command]
 async fn save_workspace(app: tauri::AppHandle, workspace: serde_json::Value) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let workspace = WorkspaceFile::of(workspace)?;
-        let storage = app.state::<Storage>();
-        let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-        write_workspace(&app, &mut state, workspace)
+        with_workspace(&app, |root, held| {
+            workspace_file::save_whole(root, held, workspace)
+        })
     })
     .await
     .map_err(|_| "Cannot save the workspace")?
 }
-/// Told when a patch cannot be completed from the last write, so the page sends everything.
-pub const NEEDS_WHOLE_WORKSPACE: &str = "The whole workspace is needed to save this change.";
-/// Saves a workspace assembled from the conversations that changed and the last write. `order`
-/// names every conversation the workspace holds, so additions, removals and reordering all
-/// arrive; a conversation that is neither sent nor already saved fails instead of being dropped.
-/// A save of many conversations sends them ahead, a few megabytes a call
-/// (`stage_workspace_chats`), and names them here with `staged`.
+/// Saves the conversations that changed, with the `index`, everything else the workspace holds, and
+/// the `order` of every conversation in it. A save of many conversations sends them ahead, a few
+/// megabytes a call (`stage_workspace_chats`), and names them here with `staged`.
 /// The window sends `index`, `upsert` and `order` as bytes (sent.rs): a streamed reply saves its
 /// conversation every few seconds, and a long one is megabytes.
 #[tauri::command]
@@ -1267,277 +1138,14 @@ async fn save_workspace_patch(
             staged,
         } = sent.read().map_err(|_| "Invalid workspace")?;
         for conversation in &upsert {
-            readable(conversation)?;
+            workspace_file::readable(conversation)?;
         }
-        let storage = app.state::<Storage>();
-        let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-        // Sent ahead by this save, or by one that never finished and is forgotten here.
-        let ahead = state
-            .staged
-            .take(staged.as_deref())
-            .ok_or(NEEDS_WHOLE_WORKSPACE)?;
-        let workspace = patched_workspace(&mut state, index, upsert, ahead, order)?;
-        write_workspace(&app, &mut state, workspace)
+        with_workspace(&app, |root, held| {
+            workspace_file::save_patch(root, held, index, upsert, &order, staged.as_deref())
+        })
     })
     .await
     .map_err(|_| "Cannot save the workspace")?
-}
-/// A workspace to write: everything but its conversations, then those in order, each the JSON
-/// text it came as, with its id when it has one.
-struct WorkspaceFile {
-    index: serde_json::Map<String, serde_json::Value>,
-    conversations: Vec<(Option<String>, Box<serde_json::value::RawValue>)>,
-}
-impl WorkspaceFile {
-    /// A whole workspace as the page sends it. Each conversation's values go as it becomes text.
-    fn of(workspace: serde_json::Value) -> Result<Self, String> {
-        let serde_json::Value::Object(mut index) = workspace else {
-            return Err("Invalid workspace".into());
-        };
-        let Some(serde_json::Value::Array(list)) = index.remove("conversations") else {
-            return Err("Invalid workspace".into());
-        };
-        let index = workspace_index(serde_json::Value::Object(index))?;
-        let conversations = list
-            .into_iter()
-            .map(|conversation| {
-                let id = conversation["id"].as_str().map(str::to_owned);
-                serde_json::value::to_raw_value(&conversation).map(|text| (id, text))
-            })
-            .collect::<Result<_, _>>()
-            .map_err(|_| "Cannot serialize workspace")?;
-        Ok(Self {
-            index,
-            conversations,
-        })
-    }
-    /// Writes the workspace as JSON, with the fields in the order the index keeps them and the
-    /// conversations where theirs falls among them, as `serde_json` wrote the whole file before.
-    fn write(&self, out: &mut impl Write) -> std::io::Result<()> {
-        fn field(out: &mut impl Write, first: &mut bool, name: &str) -> std::io::Result<()> {
-            if !std::mem::take(first) {
-                out.write_all(b",")?;
-            }
-            serde_json::to_writer(&mut *out, name)?;
-            out.write_all(b":")
-        }
-        fn list(
-            out: &mut impl Write,
-            first: &mut bool,
-            file: &WorkspaceFile,
-        ) -> std::io::Result<()> {
-            field(out, first, "conversations")?;
-            out.write_all(b"[")?;
-            for (index, (_, conversation)) in file.conversations.iter().enumerate() {
-                if index > 0 {
-                    out.write_all(b",")?;
-                }
-                out.write_all(conversation.get().as_bytes())?;
-            }
-            out.write_all(b"]")
-        }
-        out.write_all(b"{")?;
-        let mut first = true;
-        let mut listed = false;
-        for (name, value) in &self.index {
-            if !listed && name.as_str() > "conversations" {
-                list(out, &mut first, self)?;
-                listed = true;
-            }
-            field(out, &mut first, name)?;
-            serde_json::to_writer(&mut *out, value)?;
-        }
-        if !listed {
-            list(out, &mut first, self)?;
-        }
-        out.write_all(b"}")
-    }
-    /// The conversations kept for the next patch to fill in from.
-    fn kept(self) -> std::collections::HashMap<String, Box<serde_json::value::RawValue>> {
-        self.conversations
-            .into_iter()
-            .filter_map(|(id, conversation)| Some((id?, conversation)))
-            .collect()
-    }
-}
-/// Everything a workspace holds but its conversations, checked as a version 3 workspace.
-fn workspace_index(
-    index: serde_json::Value,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let serde_json::Value::Object(mut index) = index else {
-        return Err("Invalid workspace".into());
-    };
-    if index.get("version").and_then(serde_json::Value::as_i64) != Some(3)
-        || !index
-            .get("preferences")
-            .is_some_and(serde_json::Value::is_object)
-    {
-        return Err("Invalid workspace".into());
-    }
-    index.remove("conversations");
-    Ok(index)
-}
-/// Refuses JSON text a `serde_json::Value` parse would refuse, without building the value. A
-/// conversation saved as the text the page sent must be one the next start of the app reads,
-/// and reading text as raw JSON checks less: it lets a lone surrogate escape through.
-fn readable(conversation: &serde_json::value::RawValue) -> Result<(), String> {
-    struct Read;
-    impl<'de> serde::Deserialize<'de> for Read {
-        fn deserialize<D: serde::Deserializer<'de>>(json: D) -> Result<Self, D::Error> {
-            json.deserialize_any(Read)
-        }
-    }
-    impl<'de> serde::de::Visitor<'de> for Read {
-        type Value = Read;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("JSON")
-        }
-        fn visit_bool<E>(self, _: bool) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_i64<E>(self, _: i64) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_u64<E>(self, _: u64) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_f64<E>(self, _: f64) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_str<E>(self, _: &str) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_unit<E>(self) -> Result<Read, E> {
-            Ok(Read)
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut list: A) -> Result<Read, A::Error> {
-            while list.next_element::<Read>()?.is_some() {}
-            Ok(Read)
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Read, A::Error> {
-            while map.next_entry::<Read, Read>()?.is_some() {}
-            Ok(Read)
-        }
-    }
-    serde_json::from_str::<Read>(conversation.get())
-        .map(|_| ())
-        .map_err(|_| "Invalid workspace".into())
-}
-/// The workspace a patch describes: its index, and the conversations `order` names, each the
-/// one sent, with this call or `ahead` of it, or else the one the last write kept, moved rather
-/// than copied.
-fn patched_workspace(
-    state: &mut StorageState,
-    index: serde_json::Value,
-    upsert: Vec<Box<serde_json::value::RawValue>>,
-    ahead: parts::Chats,
-    order: Vec<String>,
-) -> Result<WorkspaceFile, String> {
-    let index = workspace_index(index)?;
-    let mut sent = ahead;
-    sent.reserve(upsert.len());
-    for conversation in upsert {
-        let id = parts::id(&conversation).ok_or("Invalid workspace")?;
-        sent.insert(id, conversation);
-    }
-    // Checked before the last write's conversations move, which a refusal keeps.
-    let kept = state.saved.as_ref();
-    let mut named = std::collections::HashSet::with_capacity(order.len());
-    for id in &order {
-        let known = sent.contains_key(id) || kept.is_some_and(|kept| kept.contains_key(id));
-        if !known || !named.insert(id.as_str()) {
-            return Err(NEEDS_WHOLE_WORKSPACE.into());
-        }
-    }
-    // A conversation sent but left out of the order would be silently discarded.
-    if sent.keys().any(|id| !named.contains(id.as_str())) {
-        return Err(NEEDS_WHOLE_WORKSPACE.into());
-    }
-    drop(named);
-    let mut kept = state.saved.take().unwrap_or_default();
-    let conversations = order
-        .into_iter()
-        .filter_map(|id| {
-            let conversation = sent.remove(&id).or_else(|| kept.remove(&id))?;
-            Some((Some(id), conversation))
-        })
-        .collect();
-    Ok(WorkspaceFile {
-        index,
-        conversations,
-    })
-}
-fn write_workspace(
-    app: &tauri::AppHandle,
-    state: &mut StorageState,
-    workspace: WorkspaceFile,
-) -> Result<(), String> {
-    let root = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "Cannot locate app data")?;
-    write_workspace_file(&root, state, workspace)
-}
-/// Writes the workspace file in `root` straight to disk, where encoding the whole file in
-/// memory first took a buffer of up to twice its size, and keeps its conversations for the next
-/// patch.
-fn write_workspace_file(
-    root: &std::path::Path,
-    state: &mut StorageState,
-    workspace: WorkspaceFile,
-) -> Result<(), String> {
-    // Until this write ends, the conversations kept no longer describe the file.
-    state.saved = None;
-    state.written += 1;
-    std::fs::create_dir_all(root).map_err(|_| "Cannot create app data directory")?;
-    let mut file =
-        tempfile::NamedTempFile::new_in(root).map_err(|_| "Cannot prepare workspace save")?;
-    let mut out = std::io::BufWriter::with_capacity(1 << 20, file.as_file_mut());
-    workspace
-        .write(&mut out)
-        .and_then(|()| out.flush())
-        .map_err(|_| "Cannot write workspace")?;
-    drop(out);
-    file.as_file()
-        .sync_all()
-        .map_err(|_| "Cannot flush workspace")?;
-    let path = root.join("workspace.json");
-    // Keep the original pre-migration workspace once, without rewriting its data. Only the
-    // file found at launch can be older, since this app writes the current version.
-    if !state.current && path.is_file() {
-        if let Ok(old) = std::fs::read(&path) {
-            #[derive(serde::Deserialize)]
-            struct Versioned {
-                version: Option<u64>,
-            }
-            if let Ok(Versioned {
-                version: Some(version @ (1 | 2)),
-            }) = serde_json::from_slice(&old)
-            {
-                let backup = root.join(format!("workspace-v{version}-backup.json"));
-                if !backup.exists() {
-                    std::fs::write(&backup, old)
-                        .map_err(|_| "Cannot back up the previous workspace")?;
-                }
-            }
-        }
-    }
-    replace_workspace(file, &path)
-        .map_err(|_| "Cannot finish workspace save. The previous file was preserved.")?;
-    saved::keep_fleet(root, workspace.index.get("fleet"));
-    state.current = true;
-    state.saved = Some(workspace.kept());
-    Ok(())
-}
-/// Replaces the saved workspace with a written and flushed file from the same folder. Commands
-/// read the workspace without the storage lock, and a plain Windows replace fails while one has
-/// it open; `std::fs::rename` then renames with POSIX semantics, and that reader keeps the
-/// previous file.
-fn replace_workspace(file: tempfile::NamedTempFile, path: &std::path::Path) -> std::io::Result<()> {
-    let saved = file.into_temp_path().keep().map_err(|error| error.error)?;
-    std::fs::rename(&saved, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&saved);
-    })
 }
 #[tauri::command]
 async fn run_agent(
@@ -1565,22 +1173,13 @@ async fn run_agent(
     drop(channel);
     answer
 }
-/// A conversation as it was last saved: the text kept of the last write, or the file's where none
-/// is kept. A save under way ends first.
+/// A conversation as it was last saved.
 async fn saved_conversation(app: &tauri::AppHandle, id: &str) -> Option<saved::Conversation> {
-    let (app, id) = (app.clone(), id.to_string());
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(chats) = &app.state::<Storage>().0.lock().ok()?.saved {
-            return saved::conversation(chats.get(&id)?);
-        }
-        let root = app.path().app_local_data_dir().ok()?;
-        saved::conversations(&saved::bytes(&root).ok()?)?
-            .into_iter()
-            .find(|conversation| conversation.id == *id)
-    })
-    .await
-    .ok()
-    .flatten()
+    let root = app.path().app_local_data_dir().ok()?;
+    let id = id.to_string();
+    tauri::async_runtime::spawn_blocking(move || saved::conversation(&root, &id))
+        .await
+        .ok()?
 }
 /// How a reply's events reach the window following it through `channel`.
 fn follower(channel: Channel<protocol::RunEvent>) -> reply_feed::Window {
@@ -1859,14 +1458,9 @@ async fn undo(
             .path()
             .app_local_data_dir()
             .map_err(|_| "Cannot locate app data")?;
-        let conversation = saved::conversations(
-            &std::fs::read(root.join("workspace.json"))
-                .map_err(|_| "Save the conversation before Undo")?,
-        )
-        .ok_or("Cannot read the saved conversation")?
-        .into_iter()
-        .find(|c| c.id == conversation_id)
-        .ok_or("Conversation is unavailable")?;
+        let conversation = saved_conversation(&app, &conversation_id)
+            .await
+            .ok_or("Conversation is unavailable")?;
         if conversation.settings["connectionId"].as_str() != connection_id.as_deref() {
             return Err("The selected account changed. Reopen Undo.".into());
         }
@@ -1932,45 +1526,25 @@ async fn undo(
             let _ = providers::sessions::note_files_undone(&root, &conversation_id);
             // Save the receipt on the executing host even if the requesting Viewer
             // disconnects before receiving its result. Retrying is idempotent.
-            let mut saved = storage.0.lock().map_err(|_| "Storage lock failed")?;
-            // This writes the file directly, so a later patch cannot build on the last write.
-            saved.saved = None;
-            saved.written += 1;
-            let mut workspace: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(root.join("workspace.json")).map_err(
-                    |_| "Files were undone, but their status could not be saved. Retry Undo.",
-                )?)
-                .map_err(|_| "Cannot read workspace")?;
-            if let Some(conversation) = workspace["conversations"]
-                .as_array_mut()
-                .and_then(|list| list.iter_mut().find(|c| c["id"] == conversation_id))
-            {
-                if let Some(message) = conversation["messages"]
-                    .as_array_mut()
-                    .and_then(|list| list.iter_mut().find(|m| m["runId"] == run_id))
-                {
-                    if message["filesUndone"] != true {
-                        message["filesUndone"] = true.into();
-                        conversation["historyRevision"] =
-                            (conversation["historyRevision"].as_u64().unwrap_or(0) + 1).into();
+            let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
+            workspace_file::change(
+                &root,
+                &mut state.workspace,
+                &conversation_id,
+                |conversation| {
+                    if let Some(message) = conversation["messages"]
+                        .as_array_mut()
+                        .and_then(|list| list.iter_mut().find(|m| m["runId"] == run_id))
+                    {
+                        if message["filesUndone"] != true {
+                            message["filesUndone"] = true.into();
+                            conversation["historyRevision"] =
+                                (conversation["historyRevision"].as_u64().unwrap_or(0) + 1).into();
+                        }
                     }
-                }
-            }
-            let mut file = tempfile::NamedTempFile::new_in(&root).map_err(|_| {
-                "Files were undone, but their status could not be saved. Retry Undo."
-            })?;
-            let mut out = std::io::BufWriter::with_capacity(1 << 20, file.as_file_mut());
-            serde_json::to_writer(&mut out, &workspace)
-                .map_err(std::io::Error::from)
-                .and_then(|()| out.flush())
-                .map_err(|_| "Cannot save Undo status")?;
-            drop(out);
-            file.as_file()
-                .sync_all()
-                .map_err(|_| "Cannot flush Undo status")?;
-            replace_workspace(file, &root.join("workspace.json"))
-                .map_err(|_| "Cannot save Undo status")?;
-            saved::keep_fleet(&root, workspace.get("fleet"));
+                },
+            )
+            .map_err(|_| "Files were undone, but their status could not be saved. Retry Undo.")?;
         }
         Ok(preview)
     }
@@ -2729,486 +2303,6 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = event;
     });
-}
-
-#[cfg(test)]
-mod workspace_patch_tests {
-    use super::{
-        patched_workspace, readable, write_workspace_file, StorageState, WorkspaceFile,
-        NEEDS_WHOLE_WORKSPACE,
-    };
-    use serde_json::{json, value::RawValue, Value};
-
-    fn chat(id: &str, title: &str) -> Value {
-        json!({"id": id, "title": title, "messages": []})
-    }
-    fn text(conversation: Value) -> Box<RawValue> {
-        serde_json::value::to_raw_value(&conversation).unwrap()
-    }
-    fn index() -> Value {
-        json!({"version": 3, "preferences": {}})
-    }
-    fn whole(chats: Vec<Value>) -> WorkspaceFile {
-        WorkspaceFile::of(json!({"version": 3, "preferences": {}, "conversations": chats})).unwrap()
-    }
-    fn state(chats: Vec<Value>) -> StorageState {
-        StorageState {
-            current: true,
-            saved: Some(whole(chats).kept()),
-            ..Default::default()
-        }
-    }
-    /// What a workspace writes.
-    fn bytes(workspace: &WorkspaceFile) -> Vec<u8> {
-        let mut out = Vec::new();
-        workspace.write(&mut out).unwrap();
-        out
-    }
-    fn patch(
-        state: &mut StorageState,
-        index: Value,
-        upsert: Vec<Value>,
-        order: &[&str],
-    ) -> Result<Value, String> {
-        patched_workspace(
-            state,
-            index,
-            upsert.into_iter().map(text).collect(),
-            Default::default(),
-            order.iter().map(|id| id.to_string()).collect(),
-        )
-        .map(|workspace| serde_json::from_slice(&bytes(&workspace)).unwrap())
-    }
-
-    #[test]
-    fn fills_unsent_conversations_from_the_last_write() {
-        let mut saved = state(vec![chat("a", "First"), chat("b", "Second")]);
-        let patched = patch(&mut saved, index(), vec![chat("b", "Renamed")], &["a", "b"]).unwrap();
-        let chats = patched["conversations"].as_array().unwrap();
-        assert_eq!(chats.len(), 2);
-        assert_eq!(chats[0]["title"], "First");
-        assert_eq!(chats[1]["title"], "Renamed");
-        assert_eq!(patched["preferences"], json!({}));
-    }
-
-    #[test]
-    fn order_adds_removes_and_reorders_without_sending_every_conversation() {
-        let mut saved = state(vec![chat("a", "First"), chat("b", "Second")]);
-        let patched = patch(&mut saved, index(), vec![chat("c", "New")], &["c", "b"]).unwrap();
-        let titles: Vec<&str> = patched["conversations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["title"].as_str().unwrap())
-            .collect();
-        assert_eq!(titles, vec!["New", "Second"]);
-    }
-
-    #[test]
-    fn asks_for_the_whole_workspace_rather_than_dropping_a_conversation() {
-        // Nothing was written yet, so the conversations left out cannot be filled in.
-        let mut empty = StorageState::default();
-        assert_eq!(
-            patch(&mut empty, index(), vec![chat("a", "First")], &["a", "b"]).unwrap_err(),
-            NEEDS_WHOLE_WORKSPACE
-        );
-        // A conversation sent but missing from the order would be discarded.
-        let mut saved = state(vec![chat("a", "First")]);
-        assert_eq!(
-            patch(&mut saved, index(), vec![chat("b", "Second")], &["a"]).unwrap_err(),
-            NEEDS_WHOLE_WORKSPACE
-        );
-        // One named twice would be written twice.
-        assert_eq!(
-            patch(&mut saved, index(), vec![], &["a", "a"]).unwrap_err(),
-            NEEDS_WHOLE_WORKSPACE
-        );
-        // A refusal leaves the last write's conversations to the next patch.
-        let patched = patch(&mut saved, index(), vec![], &["a"]).unwrap();
-        assert_eq!(patched["conversations"], json!([chat("a", "First")]));
-    }
-
-    #[test]
-    fn rejects_an_index_that_is_not_a_workspace() {
-        let mut saved = state(vec![chat("a", "First")]);
-        for index in [
-            json!([]),
-            json!({"preferences": {}}),
-            json!({"version": 2, "preferences": {}}),
-            json!({"version": 3}),
-        ] {
-            assert_eq!(
-                patch(&mut saved, index, vec![], &["a"]).unwrap_err(),
-                "Invalid workspace"
-            );
-        }
-        assert_eq!(
-            patch(&mut saved, index(), vec![json!({"title": "No id"})], &["a"]).unwrap_err(),
-            "Invalid workspace"
-        );
-        assert!(WorkspaceFile::of(json!({"version": 3, "preferences": {}})).is_err());
-        // Each refusal kept the last write.
-        assert!(patch(&mut saved, index(), vec![], &["a"]).is_ok());
-    }
-
-    #[test]
-    fn writes_a_whole_workspace_as_serde_json_wrote_it() {
-        // Fields on either side of the conversations, which their name sorts between.
-        for workspace in [
-            json!({
-                "accountColors": [{"accountId": "x", "color": "lime"}],
-                "appSessions": [],
-                "conversations": [chat("a", "First \u{e9}\" \u{1F600}"), {"title": "No id"}],
-                "fleet": {"computers": [{"id": "c"}]},
-                "preferences": {"theme": "dark"},
-                "version": 3
-            }),
-            json!({"appSessions": [], "conversations": [], "preferences": {}, "version": 3}),
-            json!({"conversations": [chat("a", "A")], "preferences": {}, "version": 3}),
-        ] {
-            let file = WorkspaceFile::of(workspace.clone()).unwrap();
-            assert_eq!(bytes(&file), serde_json::to_vec(&workspace).unwrap());
-            // Only conversations with an id can be filled in later.
-            assert_eq!(
-                file.kept().len(),
-                workspace["conversations"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|c| c["id"].is_string())
-                    .count()
-            );
-        }
-    }
-
-    #[test]
-    fn keeps_each_conversation_as_the_text_it_came_as() {
-        // Text a parser and a writer could change: key order, escapes, a long number.
-        let odd = r#"{"title":"\u00e9\/","id":"a","n":1.0000000000000000000001,"messages":[]}"#;
-        let mut saved = StorageState::default();
-        let workspace = patched_workspace(
-            &mut saved,
-            index(),
-            vec![RawValue::from_string(odd.into()).unwrap()],
-            Default::default(),
-            vec!["a".into()],
-        )
-        .unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        write_workspace_file(folder.path(), &mut saved, workspace).unwrap();
-        // A later save that sends another conversation copies this one as it was.
-        let workspace = patched_workspace(
-            &mut saved,
-            index(),
-            vec![text(chat("b", "Second"))],
-            Default::default(),
-            vec!["b".into(), "a".into()],
-        )
-        .unwrap();
-        write_workspace_file(folder.path(), &mut saved, workspace).unwrap();
-        let file = std::fs::read_to_string(folder.path().join("workspace.json")).unwrap();
-        assert_eq!(
-            file,
-            format!(
-                r#"{{"conversations":[{},{odd}],"preferences":{{}},"version":3}}"#,
-                serde_json::to_string(&chat("b", "Second")).unwrap()
-            )
-        );
-        assert!(saved.current && saved.saved.as_ref().unwrap().len() == 2);
-    }
-
-    #[test]
-    fn accounts_are_found_without_reading_the_file_once_it_was_written_or_opened() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("workspace.json");
-        let find = || {
-            crate::saved::fleet(folder.path(), "missing", "unreadable")
-                .map(|fleet| fleet["computers"][0]["name"].clone())
-        };
-        let write = |name: &str| {
-            let index = json!({
-                "version": 3, "preferences": {}, "fleet": {"computers": [{"name": name}]}
-            });
-            let mut saved = state(vec![chat("a", "First")]);
-            let workspace = patched_workspace(
-                &mut saved,
-                index,
-                vec![],
-                Default::default(),
-                vec!["a".into()],
-            )
-            .unwrap();
-            write_workspace_file(folder.path(), &mut saved, workspace).unwrap();
-        };
-        // Takes the file's contents away, and leaves nothing else that tells.
-        let empty = || {
-            let contents = std::fs::read(&file).unwrap();
-            let written = std::fs::metadata(&file).unwrap().modified().unwrap();
-            std::fs::write(&file, vec![b' '; contents.len()]).unwrap();
-            let emptied = std::fs::File::options().write(true).open(&file).unwrap();
-            emptied.set_modified(written).unwrap();
-            contents
-        };
-        write("First");
-        empty();
-        assert_eq!(find(), Ok("First".into()));
-        // Each save brings the accounts up to date.
-        write("Later");
-        let contents = empty();
-        assert_eq!(find(), Ok("Later".into()));
-        // So does a window that opens the file, as after a start.
-        std::fs::write(&file, &contents).unwrap();
-        let opened = super::workspace_parts(folder.path(), &mut StorageState::default());
-        assert!(matches!(opened, Ok(Some(_))));
-        empty();
-        assert_eq!(find(), Ok("Later".into()));
-    }
-
-    #[test]
-    fn a_failed_write_leaves_the_next_patch_nothing_to_fill_in() {
-        let folder = tempfile::tempdir().unwrap();
-        // A file where the app data folder should be.
-        let root = folder.path().join("data");
-        std::fs::write(&root, b"").unwrap();
-        let mut saved = state(vec![chat("a", "First")]);
-        let workspace = patched_workspace(
-            &mut saved,
-            index(),
-            vec![],
-            Default::default(),
-            vec!["a".into()],
-        )
-        .unwrap();
-        assert!(write_workspace_file(&root, &mut saved, workspace).is_err());
-        assert!(saved.saved.is_none());
-        assert_eq!(
-            patch(&mut saved, index(), vec![], &["a"]).unwrap_err(),
-            NEEDS_WHOLE_WORKSPACE
-        );
-    }
-
-    #[test]
-    fn backs_up_a_workspace_of_an_earlier_version_once() {
-        let folder = tempfile::tempdir().unwrap();
-        let old = br#"{"version":2,"conversations":[{"id":"a"}]}"#;
-        std::fs::write(folder.path().join("workspace.json"), old).unwrap();
-        let mut saved = StorageState::default();
-        write_workspace_file(folder.path(), &mut saved, whole(vec![chat("a", "A")])).unwrap();
-        let backup = folder.path().join("workspace-v2-backup.json");
-        assert_eq!(std::fs::read(&backup).unwrap(), old);
-        // A current file is never backed up.
-        std::fs::remove_file(&backup).unwrap();
-        write_workspace_file(folder.path(), &mut StorageState::default(), whole(vec![])).unwrap();
-        assert!(!backup.exists());
-    }
-
-    #[test]
-    fn refuses_text_a_value_parse_refuses() {
-        for (conversation, accepted) in [
-            (r#"{"id":"a","text":"\ud83d\ude00 \u00e9"}"#, true),
-            (r#"{"id":"a","text":"\ud83d"}"#, false),
-            (r#"{"id":"a","text":"\ude00"}"#, false),
-            (r#"{"id":"a","\ud800":1}"#, false),
-            (r#"{"id":"a","n":1e400}"#, false),
-            (r#"{"id":"a","n":[1,-2,3.5,true,null,{}]}"#, true),
-        ] {
-            let raw = RawValue::from_string(conversation.into()).unwrap();
-            assert_eq!(
-                serde_json::from_str::<Value>(conversation).is_ok(),
-                accepted,
-                "{conversation}"
-            );
-            assert_eq!(readable(&raw).is_ok(), accepted, "{conversation}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod workspace_parts_tests {
-    use super::{
-        patched_workspace, workspace_chats, workspace_parts, write_workspace_file, StorageState,
-        NEEDS_WHOLE_WORKSPACE,
-    };
-    use crate::parts::{Ahead, Opened, MOVED};
-    use serde_json::{json, value::RawValue, Value};
-
-    fn raw(text: &str) -> Box<RawValue> {
-        RawValue::from_string(text.into()).unwrap()
-    }
-    fn index() -> Value {
-        json!({"version": 3, "preferences": {}})
-    }
-    fn file(root: &std::path::Path, text: &str) {
-        std::fs::write(root.join("workspace.json"), text).unwrap();
-    }
-    fn saved(root: &std::path::Path) -> String {
-        std::fs::read_to_string(root.join("workspace.json")).unwrap()
-    }
-    /// What a window reads of the conversations named, as text.
-    fn read(state: &StorageState, read: u64, ids: &[&str]) -> Result<String, String> {
-        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-        workspace_chats(state, read, &ids).map(|bytes| String::from_utf8(bytes).unwrap())
-    }
-
-    #[test]
-    fn opens_a_workspace_for_reading_a_few_conversations_at_a_time() {
-        let folder = tempfile::tempdir().unwrap();
-        // Text a parser and a writer could change between them.
-        let odd = r#"{"title":"\u00e9\/","id":"a","n":1.0000000000000000000001,"messages":[]}"#;
-        let other = r#"{"id":"b","messages":[]}"#;
-        file(
-            folder.path(),
-            &format!(r#"{{"version":3,"conversations":[{odd},{other}],"preferences":{{"x":1}}}}"#),
-        );
-        let mut state = StorageState::default();
-        let Some(Opened::Parts {
-            rest,
-            chats,
-            read: number,
-        }) = workspace_parts(folder.path(), &mut state).unwrap()
-        else {
-            panic!("read whole");
-        };
-        assert_eq!(rest, json!({"version": 3, "preferences": {"x": 1}}));
-        assert_eq!(
-            chats,
-            vec![("a".to_string(), odd.len()), ("b".to_string(), other.len())]
-        );
-        assert_eq!(read(&state, number, &["b"]).unwrap(), format!("[{other}]"));
-        assert_eq!(
-            read(&state, number, &["a", "b"]).unwrap(),
-            format!("[{odd},{other}]")
-        );
-        // The first save after a start completes from the file it read, sending one conversation.
-        let workspace = patched_workspace(
-            &mut state,
-            index(),
-            vec![raw(r#"{"id":"b","title":"Renamed"}"#)],
-            Default::default(),
-            vec!["b".into(), "a".into()],
-        )
-        .unwrap();
-        write_workspace_file(folder.path(), &mut state, workspace).unwrap();
-        assert_eq!(
-            saved(folder.path()),
-            format!(
-                r#"{{"conversations":[{{"id":"b","title":"Renamed"}},{odd}],"preferences":{{}},"version":3}}"#
-            )
-        );
-        // A window that opened the file before that write starts again.
-        assert_eq!(read(&state, number, &["a"]).unwrap_err(), MOVED);
-        let Some(Opened::Parts { read: number, .. }) =
-            workspace_parts(folder.path(), &mut state).unwrap()
-        else {
-            panic!("read whole");
-        };
-        assert_eq!(read(&state, number, &["a"]).unwrap(), format!("[{odd}]"));
-        // So does one that names a conversation the file does not hold.
-        assert_eq!(read(&state, number, &["c"]).unwrap_err(), MOVED);
-    }
-
-    #[test]
-    fn reads_whole_what_it_cannot_take_apart() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut state = StorageState::default();
-        // No file: nothing to read, and nothing for a patch to complete from.
-        assert!(matches!(
-            workspace_parts(folder.path(), &mut state).unwrap(),
-            Some(Opened::Whole(None))
-        ));
-        assert!(state.saved.is_none());
-        for text in [
-            // Earlier versions, which the window migrates.
-            r#"{"version":2,"conversations":[],"preferences":{}}"#,
-            r#"{"version":1,"agents":[],"conversations":[]}"#,
-            // Conversations that cannot be told apart.
-            r#"{"version":3,"conversations":[{"title":"x"}],"preferences":{}}"#,
-            r#"{"version":3,"conversations":[{"id":"a"},{"id":"a"}],"preferences":{}}"#,
-            // An image saved inline, which reading the file whole moves into the store.
-            r#"{"version":3,"conversations":[{"id":"a","messages":[{"images":[{"data":"AAAA"}]}]}],"preferences":{}}"#,
-            // Not a workspace at all: the whole read says so.
-            r#"{"version":3"#,
-            r#"[]"#,
-        ] {
-            file(folder.path(), text);
-            assert!(
-                workspace_parts(folder.path(), &mut state)
-                    .unwrap()
-                    .is_none(),
-                "{text}"
-            );
-            assert!(state.saved.is_none(), "{text}");
-        }
-        // The word alone, in what a conversation says, is no image.
-        file(
-            folder.path(),
-            r#"{"version":3,"conversations":[{"id":"a","messages":[{"content":"\"data\":","data":"x","images":[{"hash":"h"}]}]}],"preferences":{}}"#,
-        );
-        assert!(workspace_parts(folder.path(), &mut state)
-            .unwrap()
-            .is_some());
-    }
-
-    #[test]
-    fn a_save_of_many_conversations_sends_them_ahead() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut state = StorageState::default();
-        let ahead = |save: &str, chats: &[&str]| Ahead {
-            save: save.into(),
-            upsert: chats.iter().map(|text| raw(text)).collect(),
-        };
-        state
-            .staged
-            .add(ahead("one", &[r#"{"id":"a"}"#, r#"{"id":"b"}"#]))
-            .unwrap();
-        state.staged.add(ahead("one", &[r#"{"id":"c"}"#])).unwrap();
-        let sent = state.staged.take(Some("one")).unwrap();
-        // Nothing was written before: everything the order names was sent, ahead or with the call.
-        let workspace = patched_workspace(
-            &mut state,
-            index(),
-            vec![raw(r#"{"id":"d"}"#)],
-            sent,
-            vec!["d".into(), "c".into(), "b".into(), "a".into()],
-        )
-        .unwrap();
-        write_workspace_file(folder.path(), &mut state, workspace).unwrap();
-        assert_eq!(
-            saved(folder.path()),
-            r#"{"conversations":[{"id":"d"},{"id":"c"},{"id":"b"},{"id":"a"}],"preferences":{},"version":3}"#
-        );
-        // One sent ahead and left out of the order would be silently dropped.
-        state.staged.add(ahead("two", &[r#"{"id":"e"}"#])).unwrap();
-        let sent = state.staged.take(Some("two")).unwrap();
-        assert_eq!(
-            patched_workspace(&mut state, index(), vec![], sent, vec!["a".into()])
-                .err()
-                .unwrap(),
-            NEEDS_WHOLE_WORKSPACE
-        );
-        // The refusal kept the last write's conversations.
-        assert_eq!(state.saved.as_ref().unwrap().len(), 4);
-    }
-}
-
-#[cfg(test)]
-mod workspace_file_tests {
-    use std::io::Write;
-
-    #[test]
-    fn replaces_the_workspace_while_a_command_reads_it() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("workspace.json");
-        std::fs::write(&path, b"previous").unwrap();
-        let reader = std::fs::File::open(&path).unwrap();
-        let mut file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
-        file.write_all(b"saved").unwrap();
-        super::replace_workspace(file, &path).unwrap();
-        drop(reader);
-        assert_eq!(std::fs::read(&path).unwrap(), b"saved");
-        // The written file became the workspace; no temporary file is left behind.
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
-    }
 }
 
 #[cfg(test)]

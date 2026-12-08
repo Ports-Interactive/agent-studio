@@ -1,14 +1,13 @@
 /**
  * A saved file's conversations, read and sent a few megabytes at a time.
  *
- * The desktop app keeps the workspace and the sync checkpoint as one file each, with every
- * conversation. The page used to take each as one JSON text when it loaded, and to hand
- * everything back as one whenever a save could name nothing less, which the first save after
- * every start did. A page's JavaScript holds a text of at most 536,870,888 characters and 4 GB in
- * all, and writing the live workspace as text made every part of it reactive besides
- * (src/lib/detached.ts): on 2026-11-13 a 465 MB workspace filled that memory during its first
- * save, the window loaded again, and the next page did the same, in a loop
- * (docs/DIAGNOSTICS.md).
+ * The page used to take the workspace and the sync checkpoint, with every conversation, from the
+ * desktop app as one JSON text each when it loaded, and to hand everything back as one whenever a
+ * save could name nothing less, which the first save after every start did. A page's JavaScript
+ * holds a text of at most 536,870,888 characters and 4 GB in all, and writing the live workspace as
+ * text made every part of it reactive besides (src/lib/detached.ts): on 2026-11-13 a 465 MB
+ * workspace filled that memory during its first save, the window loaded again, and the next page did
+ * the same, in a loop (docs/DIAGNOSTICS.md).
  *
  * So the app hands a file over opened (src-tauri/src/parts.rs): everything but its
  * conversations, with the id and size of each, which the page then reads in lists of about
@@ -33,6 +32,8 @@ export type OpenedParts = {
   rest: Record<string, unknown>;
   chats: [id: string, bytes: number][];
   read: number;
+  /** How many conversations were lost from the disk. */
+  lost?: number;
 };
 
 /** The app's answer to a read of a file that was written since it was opened. */
@@ -78,8 +79,11 @@ export async function readChats(
   return true;
 }
 
-/** Some conversations to send in one call: the conversations and the parts of their JSON list. */
-export type ChatChunk = { chats: Conversation[]; list: JsonPart[] };
+/**
+ * Some conversations to send in one call: the conversations, the parts of their JSON list, and how
+ * many bytes of JSON they take.
+ */
+export type ChatChunk = { chats: Conversation[]; list: JsonPart[]; bytes: number };
 
 const encoder = new TextEncoder();
 
@@ -108,8 +112,7 @@ export function* chatChunks(
   chats: Iterable<Conversation>,
   { keep = false, budget = partBudget }: { keep?: boolean; budget?: number } = {},
 ): Generator<ChatChunk> {
-  let chunk: ChatChunk = { chats: [], list: ['['] };
-  let size = 0;
+  let chunk: ChatChunk = { chats: [], list: ['['], bytes: 0 };
   for (const conversation of chats) {
     const parts = keep
       ? chatParts(conversation).map((part) =>
@@ -118,16 +121,15 @@ export function* chatChunks(
       : writtenOnce(conversation);
     let bytes = 0;
     for (const part of parts) bytes += part.length;
-    if (chunk.chats.length && size + bytes > budget) {
+    if (chunk.chats.length && chunk.bytes + bytes > budget) {
       chunk.list.push(']');
       yield chunk;
-      chunk = { chats: [], list: ['['] };
-      size = 0;
+      chunk = { chats: [], list: ['['], bytes: 0 };
     }
     if (chunk.chats.length) chunk.list.push(',');
     chunk.chats.push(conversation);
     for (const part of parts) chunk.list.push(part);
-    size += bytes;
+    chunk.bytes += bytes;
   }
   if (chunk.chats.length) {
     chunk.list.push(']');

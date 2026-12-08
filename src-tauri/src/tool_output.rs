@@ -1432,7 +1432,7 @@ pub async fn store_model_views(
 }
 
 /// Runs the saved workspace still references, or `None` when it cannot be read.
-fn referenced_runs(workspace: &Path) -> Option<HashSet<String>> {
+fn referenced_runs(data: &Path) -> Option<HashSet<String>> {
     #[derive(Deserialize)]
     struct Message {
         #[serde(default, rename = "runId")]
@@ -1450,24 +1450,21 @@ fn referenced_runs(workspace: &Path) -> Option<HashSet<String>> {
         #[serde(default)]
         rewind: Option<Rewind>,
     }
-    #[derive(Deserialize)]
-    struct Saved {
-        conversations: Vec<Conversation>,
-    }
-    let bytes = std::fs::read(workspace).ok()?;
-    let saved: Saved = serde_json::from_slice(&bytes).ok()?;
-    Some(
-        saved
-            .conversations
-            .into_iter()
-            .flat_map(|c| {
-                c.messages
+    let mut runs = HashSet::new();
+    let mut read = true;
+    crate::saved::each(data, |text| {
+        match serde_json::from_str::<Conversation>(text) {
+            Ok(conversation) => runs.extend(
+                conversation
+                    .messages
                     .into_iter()
-                    .chain(c.rewind.into_iter().flat_map(|r| r.removed))
-            })
-            .filter_map(|m| m.run_id)
-            .collect(),
-    )
+                    .chain(conversation.rewind.into_iter().flat_map(|r| r.removed))
+                    .filter_map(|message| message.run_id),
+            ),
+            Err(_) => read = false,
+        }
+    })?;
+    read.then_some(runs)
 }
 /// Prunes once the app has settled after its start, and then after a run once an hour.
 pub fn sweep(root: &Path, pending: &Pending) {
@@ -1484,9 +1481,7 @@ fn prune(root: &Path, pending: &Pending) {
     if PRUNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let referenced = root
-        .parent()
-        .and_then(|data| referenced_runs(&data.join("workspace.json")));
+    let referenced = root.parent().and_then(referenced_runs);
     let active = pending.active.lock().map(|a| a.clone()).unwrap_or_default();
     let now = now_ms();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {

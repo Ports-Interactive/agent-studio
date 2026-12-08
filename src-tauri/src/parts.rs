@@ -1,14 +1,13 @@
 //! The conversations of a saved file, read and written a few at a time.
 //!
-//! `workspace.json` and the sync checkpoint each hold every conversation. The window used to
-//! take each as one JSON text when it loaded, and to send everything back as one whenever a
-//! save could name nothing less, as the first save after every start did. The page's JavaScript
-//! holds a text of at most 536,870,888 characters and 4 GB in all: on 2026-11-13 a 465 MB
-//! workspace filled that memory while one save was written as text, the window loaded again,
-//! and the next page did the same, in a loop (docs/DIAGNOSTICS.md). So the app keeps the
-//! conversations as the texts the file holds, tells the window their ids and sizes, and hands
-//! them over a few megabytes at a time; a save that carries many conversations sends them ahead
-//! in calls of that size, under a name its last call gives.
+//! The window used to take the workspace and the sync checkpoint, with every conversation, as one
+//! JSON text each when it loaded, and to send everything back as one whenever a save could name
+//! nothing less, as the first save after every start did. The page's JavaScript holds a text of at
+//! most 536,870,888 characters and 4 GB in all: on 2026-11-13 a 465 MB workspace filled that memory
+//! while one save was written as text, the window loaded again, and the next page did the same, in
+//! a loop (docs/DIAGNOSTICS.md). So the app tells the window the ids and sizes of the conversations
+//! and hands their texts over a few megabytes at a time; a save that carries many conversations
+//! sends them ahead in calls of that size, under a name its last call gives.
 use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{value::RawValue, Map, Value};
 use std::collections::HashMap;
@@ -27,12 +26,18 @@ pub enum Opened {
     /// be told apart by id, or one an earlier version of the app wrote.
     Whole(Option<Value>),
     /// The file without its conversations, the id and size in bytes of each in the file's order,
-    /// and the number its reads name.
+    /// the number its reads name, and how many conversations were lost from the disk.
     Parts {
         rest: Value,
         chats: Vec<(String, usize)>,
         read: u64,
+        #[serde(skip_serializing_if = "none")]
+        lost: usize,
     },
+}
+
+fn none(count: &usize) -> bool {
+    *count == 0
 }
 
 /// A JSON object with its `conversations` taken out, each as the text the file holds.
@@ -106,17 +111,22 @@ pub fn list(chats: &Chats, ids: &[String]) -> Result<Vec<u8>, String> {
     for id in ids {
         found.push(chats.get(id).ok_or(MOVED)?.get());
     }
-    let size = found.iter().map(|text| text.len() + 1).sum::<usize>() + 2;
+    Ok(joined(found.into_iter()))
+}
+
+/// `[a,b]` of these texts.
+pub fn joined<'a>(texts: impl Iterator<Item = &'a str> + Clone) -> Vec<u8> {
+    let size = texts.clone().map(|text| text.len() + 1).sum::<usize>() + 2;
     let mut out = Vec::with_capacity(size);
     out.push(b'[');
-    for (index, text) in found.iter().enumerate() {
+    for (index, text) in texts.enumerate() {
         if index > 0 {
             out.push(b',');
         }
         out.extend_from_slice(text.as_bytes());
     }
     out.push(b']');
-    Ok(out)
+    out
 }
 
 /// Conversations a window sends ahead of the save that will name them: `save` is that name.

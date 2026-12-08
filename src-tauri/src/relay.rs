@@ -1,3 +1,4 @@
+use crate::chat_files::{Found, CHECKPOINT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path, sync::Mutex, time::Duration};
@@ -26,13 +27,15 @@ fn bind_workspace(root: &Path, url: &reqwest::Url, remote: &Value) -> Result<(),
     let file = root.join("relay-workspace.json");
     let stored = match std::fs::read(&file) {
         Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::read(root.join("sync-state.json")) {
-                Ok(bytes) => Some(bytes),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(_) => return Err("Cannot read the saved workspace binding".into()),
-            }
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match CHECKPOINT.read(root) {
+            Ok(Found::Nothing) => None,
+            Ok(Found::Listed(listed)) => serde_json::to_vec(&listed.rest).ok(),
+            Ok(Found::Whole) => Some(
+                std::fs::read(root.join("sync-state.json"))
+                    .map_err(|_| "Cannot read the saved workspace binding")?,
+            ),
+            Err(_) => return Err("Cannot read the saved workspace binding".into()),
+        },
         Err(_) => return Err("Cannot read the saved workspace binding".into()),
     };
     if let Some(bytes) = stored {
@@ -476,27 +479,33 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let origin = endpoint("https://relay.example.com").unwrap();
         let id = uuid::Uuid::new_v4().to_string();
-        std::fs::write(
-            root.path().join("sync-state.json"),
-            serde_json::to_vec(&json!({
-                "url": "https://relay.example.com", "instanceId": id, "base": {}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(bind_workspace(
-            root.path(),
-            &origin,
-            &json!({"instanceId": uuid::Uuid::new_v4().to_string(), "workspaceId": "owner"})
-        )
-        .is_err());
-        assert!(!root.path().join("relay-workspace.json").exists());
-        bind_workspace(
-            root.path(),
-            &origin,
-            &json!({"instanceId": id, "workspaceId": "owner"}),
-        )
-        .unwrap();
+        let checkpoint = json!({
+            "url": "https://relay.example.com", "instanceId": id, "base": {"conversations": []}
+        });
+        // As releases up to 1.5.0 saved it, and as this one does.
+        for before in [true, false] {
+            if before {
+                let file = root.path().join("sync-state.json");
+                std::fs::write(file, checkpoint.to_string()).unwrap();
+            } else {
+                std::fs::remove_file(root.path().join("relay-workspace.json")).unwrap();
+                let sent = crate::sent::Sent::Plain(json!({"value": checkpoint}));
+                crate::sync_state::save(root.path(), sent, &mut Default::default()).unwrap();
+            }
+            assert!(bind_workspace(
+                root.path(),
+                &origin,
+                &json!({"instanceId": uuid::Uuid::new_v4().to_string(), "workspaceId": "owner"})
+            )
+            .is_err());
+            assert!(!root.path().join("relay-workspace.json").exists());
+            bind_workspace(
+                root.path(),
+                &origin,
+                &json!({"instanceId": id, "workspaceId": "owner"}),
+            )
+            .unwrap();
+        }
         std::fs::write(root.path().join("relay-workspace.json"), "broken").unwrap();
         assert!(bind_workspace(
             root.path(),

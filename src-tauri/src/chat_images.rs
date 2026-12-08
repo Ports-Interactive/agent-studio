@@ -309,8 +309,8 @@ pub fn hashes(conversations: &mut Value) -> Vec<String> {
     hashes
 }
 
-/// The images the saved workspace names, or `None` when it cannot be read.
-fn referenced(workspace: &Path) -> Option<HashSet<String>> {
+/// The images the workspace saved in `data` names, or `None` when it cannot be read.
+fn referenced(data: &Path) -> Option<HashSet<String>> {
     #[derive(Deserialize)]
     struct Image {
         #[serde(default)]
@@ -333,37 +333,31 @@ fn referenced(workspace: &Path) -> Option<HashSet<String>> {
         #[serde(default)]
         rewind: Option<Rewind>,
     }
-    #[derive(Deserialize)]
-    struct Saved {
-        conversations: Vec<Conversation>,
-        // Messages queued behind a reply, until the computer that runs it sends them.
-        #[serde(default, rename = "queuedMessages")]
-        queued: Vec<Message>,
+    let mut named = HashSet::new();
+    let mut add = |messages: Vec<Message>| {
+        let images = messages.into_iter().flat_map(|message| message.images);
+        named.extend(images.filter_map(|image| image.hash));
+    };
+    let mut read = true;
+    let mut rest = crate::saved::each(data, |text| {
+        match serde_json::from_str::<Conversation>(text) {
+            Ok(conversation) => {
+                add(conversation.messages);
+                add(conversation.rewind.map(|r| r.removed).unwrap_or_default());
+            }
+            Err(_) => read = false,
+        }
+    })?;
+    // Messages queued behind a reply, until the computer that runs it sends them.
+    if let Some(queued) = rest.remove("queuedMessages") {
+        add(serde_json::from_value(queued).ok()?);
     }
-    let bytes = std::fs::read(workspace).ok()?;
-    let saved: Saved = serde_json::from_slice(&bytes).ok()?;
-    Some(
-        saved
-            .conversations
-            .into_iter()
-            .flat_map(|c| {
-                c.messages
-                    .into_iter()
-                    .chain(c.rewind.into_iter().flat_map(|r| r.removed))
-            })
-            .chain(saved.queued)
-            .flat_map(|m| m.images)
-            .filter_map(|image| image.hash)
-            .collect(),
-    )
+    read.then_some(named)
 }
 /// Removes images the saved workspace no longer names, such as those of deleted chats, once
 /// they are an hour old.
 pub fn prune(root: &Path) {
-    let Some(referenced) = root
-        .parent()
-        .and_then(|data| referenced(&data.join("workspace.json")))
-    else {
+    let Some(referenced) = root.parent().and_then(referenced) else {
         return;
     };
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {

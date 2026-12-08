@@ -194,6 +194,22 @@ it('reads the workspace a few conversations at a time', async () => {
   expect([...loaded.unsaved!]).toEqual([chats[1].id]);
 });
 
+it('tells how many conversations the app could not read', async () => {
+  app(workspaceOf([chat(1)]));
+  const transport = await import('./transport');
+  const loaded: { lost?: number } = {};
+  await transport.loadWorkspace(undefined, [], loaded);
+  expect(loaded.lost).toBeUndefined();
+  const answers = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command: string, sent?: unknown) => {
+    const answer = (await answers(command, sent)) as any;
+    return command === 'open_workspace' ? { parts: { ...answer.parts, lost: 2 } } : answer;
+  });
+  const workspace = await transport.loadWorkspace(undefined, [], loaded);
+  expect(loaded.lost).toBe(2);
+  expect(workspace.conversations).toHaveLength(1);
+});
+
 it('reads the workspace again when a save replaced the file between two reads', async () => {
   const chats = [chat(1), chat(2), chat(3)];
   const host = app(workspaceOf(chats));
@@ -296,7 +312,12 @@ it('sends only the conversations that changed, and all of them when the app asks
   const transport = await import('./transport');
   const renamed = { ...chats[1], title: 'Renamed' };
   const workspace = workspaceOf([chats[0], renamed, chats[2]]);
-  await transport.saveWorkspace(workspace, undefined, [renamed], [renamed]);
+  // It tells how much that wrote, which paces the saves of a streamed reply.
+  const size = (...written: Conversation[]) =>
+    written.reduce((bytes, c) => bytes + new TextEncoder().encode(JSON.stringify(c)).length, 0);
+  expect(await transport.saveWorkspace(workspace, undefined, [renamed], [renamed])).toBe(
+    size(renamed),
+  );
   expect(host.names()).toBe('save_workspace_patch');
   const [patch] = host.calls('save_workspace_patch');
   expect(patch.bytes).toBe(true);
@@ -309,11 +330,14 @@ it('sends only the conversations that changed, and all of them when the app asks
   await transport.saveWorkspace(workspace, undefined, [renamed], [renamed]);
   expect(host.names()).toBe('save_workspace_patch save_workspace');
   expect(host.held().map((c) => c.title)).toEqual([chats[0].title, 'Renamed', chats[2].title]);
+  expect(await transport.saveWorkspace(workspace, undefined, [], [])).toBe(0);
   // And in parts once they no longer fit one call.
   host.state.saved = undefined;
   host.state.calls.length = 0;
   budget.bytes = 1;
-  await transport.saveWorkspace(workspace, undefined, [], []);
+  expect(await transport.saveWorkspace(workspace, undefined, [], [])).toBe(
+    size(...workspace.conversations),
+  );
   expect(host.names()).toBe(
     'save_workspace_patch stage_workspace_chats stage_workspace_chats stage_workspace_chats save_workspace_patch',
   );

@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## The relay saves only the chats that changed — 2026-12-07
+
+Asked by the user, told that the VPS had the problem of the entry below too, only worse: "Do you want me to do it next?" "Yes".
+
+- Before: the relay kept a workspace in one file and wrote all of it for each change a device sent, on the thread that answers everybody. The VPS, asked every half second, gave no answer six times in 90 seconds, for 7.7 to 10.5 seconds each, and again five times in a minute.
+- Change: each conversation has a file of its own (`relay/saved-state.ts`), and `workspace.json` names them and holds everything else. A change writes the conversations it is about and that list. What devices send and are answered stayed as it was, and so did the VPS updater.
+- The first start makes the files of the `workspace.json` there is. On a copy of what the user's relay held (920 MB, 1,154 chats), each chat was the same, byte for byte, and so were their order, their revisions and everything else.
+- Going back: the relay before this refused what it left, and changed nothing.
+- A change cut short: a relay killed 100 times on Linux while devices changed, added and removed chats as fast as it took them, 52 times in the middle of a save, had every chat whole each time, as the device last knew it or as it had just sent it, none lost and none back. 100 kills on Windows found the same.
+- The VPS updater tries each release on a copy that it makes while the relay saves. Copies made the same way during 6,474 changes, in either order of the files, all started, 100 of 100, on Linux. The updater's own count of running replies was the same before and after, 6.
+- Unit tests (`src/lib/relay-saved-state.test.ts`): 22 deliberate faults in the new code were each noticed.
+
+| On the user's computer, a copy of their chats | Before | Now |
+| --- | --- | --- |
+| Taking a change to a chat of 0.2 MB | 5.7 s | 18 to 22 ms |
+| Of 1.2 MB | 5.0 s | 33 to 41 ms |
+| Of 10 MB | 5.1 s | 0.21 to 0.24 s |
+| Longest without an answer to anybody | 13.6 s | 0.8 s |
+| Start | 20.5 s | 18.8 s the first time, then 11.4 s |
+| Memory after the start | 2.4 GB | 1.7 to 1.9 GB |
+
+- Pipeline, on 445c34d: `npm run check` found no problems in 5,607 files; 1,407 unit tests in 147 files passed; the production build, `cargo fmt --check` and clippy were clean; 908 Rust tests and all 681 browser tests passed, at the first run.
+- Found, not changed: `GET /v1/state`, all of a workspace in one answer, which a computer that pairs anew asks for. With these 920 MB the relay closes the connection without an answer, before this change and after it, on Windows and on Linux. The app could not take it either, since a text in its page holds at most 536,870,888 characters.
+- Not exercised: the VPS itself, and its updater from end to end (`scripts/vps/smoke.mjs` needs the VPS, and the updater did not change); a power cut.
+- Choices of mine, not confirmed: the relay keeps no copy of the file it was, which the updater's backup has; a removed chat's file stays for ten minutes; a chat whose file was lost keeps the relay from starting.
+
 ## A save writes only the chats that changed — 2026-12-07
 
 Asked by the user, after the lag of 1.5.0 was fixed and every save still wrote the whole chat file: whether to save only the chat that changed. "Yes".
@@ -25,7 +51,7 @@ Asked by the user, after the lag of 1.5.0 was fixed and every save still wrote t
 - The real app on the user's chats: an isolated optimized build started twice on a copy of the 915 MB. The first start gave each of the 1,149 chats its file, and no later save of either start wrote one again; all 1,149 were listed in History both times. The app's own process reached 1.9 GB in the first start and 0.16 GB in the second, and settled at 32 to 47 MB. A start took 18 to 24 seconds both times, nearly all of it the window's own loading of the chats, as before.
 - Linux: the tests of `chat_files.rs`, compiled for Linux on their own, passed on ext4 in WSL, three times.
 - Pipeline, on 461192e: `npm run check` found no problems in 5,606 files; 1,389 unit tests in 146 files passed; the production build, `cargo fmt --check` and clippy were clean; 908 Rust tests passed; all 681 browser tests passed in one run. In an earlier run of the whole suite, while other chats built, two failed on time (`performance.spec.ts:542` and `viewer-sync-conflicts.spec.ts:78`) and passed by themselves, 4 and 24 times.
-- Found, not changed: the relay still writes every chat for each upload it takes (`save` in `relay/server.ts`), and answers nothing meanwhile. That evening the VPS, asked every half second from the user's computer, gave no answer for 7.7 to 10.5 seconds six times in 90 seconds.
+- Found, and changed since (above): the relay still wrote every chat for each upload it took, and answered nothing meanwhile.
 - Not exercised: a power cut; a real virus scanner; macOS; the app itself on Linux, so the VPS's host too; the user's own app. `scripts/drafts-native-smoke.mjs` was changed and only its syntax checked.
 - Choices of mine, not confirmed: `workspace.json` keeps its name, so that earlier releases find it and refuse it; the backup goes after 30 days; temporary files of saves cut short, such as a 0.9 GB one the user's data folder holds since December 6, go a day later.
 

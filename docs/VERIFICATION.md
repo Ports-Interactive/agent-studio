@@ -18,10 +18,19 @@ Asked by the user, after dropping a rewrite of the interface in Rust: "what can 
 | After a reload | 1,104 MB of heap, 1,507 MB | 106 MB of heap, 261 MB |
 | Until the workspace shows, from the page's start | 11.2 s | 3.2 s the first time, then 2.2 to 2.5 s |
 
-- A paired window holds its sync baseline too, which is light now as well; that part was not measured, since the QA build is not paired.
+- Paired, as a new computer (the first-sync driver of the entry below, `artifacts/chat-files-2026-12-07/first-sync/first-sync-real.mjs`, on a relay made of the copy of the checkpoint, 1,156 chats, 924 MB brought): every chat was the same on the new computer and in its checkpoint as on the relay. The first version of this change did no better than before on the way (the page's process reached 3.8 to 4.2 GB and its heap still held 1.4 GB after a collection), for two reasons the driver showed: a computer without a saved workspace was not told to hold chats light, and Svelte keeps what an object of the page's state was made with, so chats that arrived whole could not let their work go. Both fixed (`fresh`, `entering`), the same run gave the numbers below, and the start that follows it held 127 MB of heap in a page of 368 MB, baseline included.
+
+| The app as a new computer, taking in a copy of the user's 1,156 chats | Before (entry below) | Now |
+| --- | --- | --- |
+| Every chat there | 64 to 69 s | 55.5 s |
+| The page's process at most, and afterwards | 3.7 GB and 1.8 GB | 988 MB and 282 MB |
+| The page's heap at most, and after a collection | 1.5 GB and 1.4 GB | 219 MB and 130 MB |
+| The page busy for more than 50 ms | 21 to 27 s in all, 0.85 s at most | 14 s in all, 0.34 s at most |
+
+- That driver's last check failed in each run on one chat that held a running reply and images the copy's relay lacks (its status, its error and `archived` differ after the second start): its own note expects that chat, and its pattern for it, `messages[]` in a regular expression, matches nothing.
 - Browser, a real relay (`tests/light-desktop.spec.ts`, a desktop whose app keeps chats light as the real one does): after the first sync the files, the checkpoint and the relay each held every call, note and edit of the fixture's 64 replies; a chat renamed on another computer arrived and kept its work in all three; a message sent in a chat held light recorded its reply beside everything recorded before, in a save that sent that chat alone; a chat left behind let go of its work and read it back when shown again, its Work history open as the reader had left it. A minute later the checkpoint, written again, still held every chat whole: a first version wrote such a catch-up from the window's light baseline, which this check now fails on. A window that loads again asked the files what changed, read no chat whole and sent nothing. Every copy the window synced or saved from was checked against a full parse.
 - Unit tests: `src/lib/kept-work.test.ts` (what a chat gets back and lets go of, a running reply's work never taken, work recorded in a kept message merged with what its file has), `src/lib/light-store.test.ts` (reading light, saving with the kept messages named as each copy is made, a chat the file cannot complete sent whole, export from the files), and in Rust `light::`, `workspace_file::` and `sync_state::` (light reads, restoring saves that write nothing for a chat saved so already, a save naming work the file lacks saving nothing, files of 1.5.0 becoming lists before the files tell what changed).
-- Not covered by a real build: syncing, since the QA identity is unpaired; the browser spec covers it against a real relay with the app's commands played by the page.
+- Not covered by a real build: a paired computer publishing its own changes and taking in others' day to day; the browser spec covers both against a real relay with the app's commands played by the page, and the real build was run as a new computer only.
 
 ## A new computer takes in however many chats there are — 2026-12-08
 

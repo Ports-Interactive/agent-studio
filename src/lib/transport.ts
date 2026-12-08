@@ -825,6 +825,9 @@ let baselineSaved = false;
 // Where the baseline in memory is light: the whole copies of its conversations that changed
 // since the checkpoint was last written, which the next write sends.
 const checkpointWholes = new Map<string, Conversation>();
+// The conversations a sync merged and handed to the window, whole, until a save wrote them: the
+// window takes each in light, and the save that follows gives it the work from here.
+const arrived = new Map<string, Conversation>();
 const savedWorkGone = 'The saved work of a chat could not be read, so its sync waits.';
 const checkpointLost = 'The sync checkpoint is being rebuilt.';
 const decoder = new TextDecoder();
@@ -879,7 +882,17 @@ async function wholeLocal(ids: Iterable<string>) {
     else whole.set(id, copy);
   }
   const saved = new Map<string, Conversation>();
-  await readStored('read_saved_chats', [...partial.keys()], (c) => saved.set(c.id, c));
+  // What a sync brought and no save wrote yet holds every message's work, before the file does.
+  for (const [id, kept] of partial) {
+    const came = arrived.get(id);
+    const held = came && messagesById([came]);
+    if (came && kept.every((message) => held!.has(message))) saved.set(id, came);
+  }
+  await readStored(
+    'read_saved_chats',
+    [...partial.keys()].filter((id) => !saved.has(id)),
+    (c) => saved.set(c.id, c),
+  );
   for (const [id, kept] of partial) {
     const found = saved.get(id);
     const held = found ? messagesById([found]) : undefined;
@@ -2000,6 +2013,10 @@ async function syncIncremental(
   urgent = false,
 ): Promise<boolean | null> {
   if (!runtime || !manifestEndpoint) return false;
+  // The baseline's whole copies kept for chats the window held whole go once it lets those go.
+  if (storeLight && checkpointStale)
+    for (const id of [...checkpointWholes.keys()])
+      if (!checkpointStale.has(id) && !runtime.wholeHere?.(id)) checkpointWholes.delete(id);
   // Most polls find the relay still where this device's baseline came from. Its small revision
   // says so, and the manifest would only repeat the revisions this device already holds.
   let manifest: Manifest | undefined;
@@ -2404,6 +2421,10 @@ async function syncIncremental(
         }
     }
     if (apply.length || plan.forget.length || plan.applyMeta || wholes.size) {
+      if (storeLight) {
+        for (const conversation of apply) arrived.set(conversation.id, conversation);
+        for (const id of plan.forget) arrived.delete(id);
+      }
       await runtime.applyChats(apply, plan.forget, plan.applyMeta, wholes);
       if (generation !== relayGeneration) return null;
     }
@@ -2517,10 +2538,15 @@ export async function readWholeChats(
   ids: string[],
   each?: (chats: Conversation[]) => void | Promise<void>,
 ): Promise<Conversation[]> {
-  // This computer's files keep them whole, as they were saved.
+  // This computer's files keep them whole, as they were saved, but for what a sync just brought.
   if (storeLight) {
-    const found: Conversation[] = [];
-    await readStored('read_saved_chats', ids, (conversation) => found.push(conversation), false);
+    const found = ids.flatMap((id) => arrived.get(id) ?? []);
+    await readStored(
+      'read_saved_chats',
+      ids.filter((id) => !arrived.has(id)),
+      (conversation) => found.push(conversation),
+      false,
+    );
     await each?.(found);
     return each ? [] : found;
   }
@@ -2935,7 +2961,13 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
         const sent = sameShared(accepted, start);
         if (!sent) {
           const current = await shared();
-          await runtime.apply(mergeShared(start, current, accepted, options));
+          const merged = mergeShared(start, current, accepted, options);
+          if (storeLight) {
+            arrived.clear();
+            for (const conversation of merged.conversations)
+              arrived.set(conversation.id, conversation);
+          }
+          await runtime.apply(merged);
           if (generation !== relayGeneration) return null;
         }
         // As on the incremental path, a change that arrived other than replies moving on goes
@@ -4190,6 +4222,11 @@ async function readSavedWorkspace(): Promise<{
     const opened = await invoke<Opened | null>('open_workspace');
     if (!opened) return { value: await invoke<unknown>('load_workspace'), held: false };
     if ('whole' in opened) return { value: opened.whole, held: false };
+    // A computer that starts the app for the first time holds light what it then takes in.
+    if ('fresh' in opened) {
+      storeLight = !!opened.fresh.light;
+      return { value: null, held: false };
+    }
     const { rest, chats, read, lost, light } = opened.parts;
     const conversations: unknown[] = [];
     // The messages whose recorded work the app left out of what it read, which its files keep.
@@ -4335,10 +4372,20 @@ export async function saveWorkspace(
       return kept;
     };
     if (restore) for (const made of copies ?? []) keptBy(made);
+    // The conversations sent with the work a sync brought, which the files then hold.
+    const took = new Map<string, Conversation>();
     const named = (made: Conversation) => {
       const whole = wholes.get(made.id);
       if (whole) return whole;
-      const kept = keptBy(made);
+      let kept = keptBy(made);
+      const came = restore && arrived.get(made.id);
+      if (came) {
+        took.set(made.id, came);
+        // A message the sync's copy lacks keeps what its file has of it.
+        const held = messagesById([came]);
+        made = withSavedWork(made, kept, came);
+        kept = kept.filter((message) => !held.has(message));
+      }
       if (kept.length) restore?.set(made.id, kept);
       sent.set(made.id, made);
       return made;
@@ -4380,6 +4427,7 @@ export async function saveWorkspace(
       }
       await send();
     }
+    for (const [id, came] of took) if (arrived.get(id) === came) arrived.delete(id);
     notifyDesktop(workspace);
   } else {
     // A queued save from a former session must never be written to the new user's cache.

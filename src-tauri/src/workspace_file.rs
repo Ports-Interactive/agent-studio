@@ -47,7 +47,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
     let (found, missing) = WORKSPACE.open(root).map_err(unreadable)?;
     let (listed, lost) = match found {
         Found::Nothing if WORKSPACE.holds_files(root) => return Err(LIST_GONE.into()),
-        Found::Nothing => return Ok(Some(Opened::Whole(None))),
+        Found::Nothing => return Ok(Some(Opened::Fresh { light: true })),
         Found::Whole => return open_whole(root, held),
         Found::Listed(listed) if missing.is_empty() => (listed, 0),
         Found::Listed(listed) => recover(root, listed, &missing)?,
@@ -1009,7 +1009,7 @@ mod tests {
         );
         assert!(matches!(
             open(root, &mut held).unwrap(),
-            Some(Opened::Whole(None))
+            Some(Opened::Fresh { light: true })
         ));
         save_whole(root, &mut held, whole(&[chat(A, "First")])).unwrap();
         // A conversation sent but missing from the order would be discarded.
@@ -1139,7 +1139,7 @@ mod tests {
         // No file: nothing to read.
         assert!(matches!(
             open(root, &mut held).unwrap(),
-            Some(Opened::Whole(None))
+            Some(Opened::Fresh { light: true })
         ));
         assert!(read_whole(root, &mut held).unwrap().is_none());
         for text in [

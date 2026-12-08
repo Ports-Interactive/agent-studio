@@ -26,6 +26,8 @@ export const partBudget = 16_000_000;
 export type Opened =
   /** The file as one value, or `null` when there is none. */
   | { whole: unknown }
+  /** No file yet, and whether the app reads the conversations that come light on request. */
+  | { fresh: { light?: boolean } }
   /** The file without its conversations, the id and size of each, and the number reads name. */
   | { parts: OpenedParts };
 export type OpenedParts = {

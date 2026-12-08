@@ -139,14 +139,25 @@ it('never takes the work of a reply still running', () => {
   expect(kept.has(saved.messages[1].id)).toBe(false);
 });
 
-it('holds whole what a sync brought whole, and keeps the rest as it was', () => {
+it('takes a whole conversation in light, and gives its work to a chat that shows it', () => {
   const saved = whole();
-  const { live, kept } = held(saved);
-  // The window's own copy came back as it was: the file still keeps the work.
-  kept.received(live);
+  const kept = createKeptWork();
+  const light = kept.arriving(saved);
+  expect(light).toEqual(lightChat(saved));
   expect(kept.has(saved.messages[1].id)).toBe(true);
-  // A merged copy arrived with its work.
-  live.messages[1].blocks = structuredClone(saved.messages[1].blocks);
-  kept.received(live);
-  expect(kept.has(saved.messages[1].id)).toBe(false);
+  expect(kept.has(saved.messages[0].id)).toBe(false);
+  // The window's state is made of the light copy, so none of the work is in what Svelte keeps of
+  // an object for as long as it lives.
+  const live = proxy(structuredClone(light)) as Conversation;
+  expect(kept.attach(live, saved)).toBe(true);
+  expect(detached(live)).toEqual(saved);
+  expect(kept.release(live)).toBe(true);
+  expect(detached(live)).toEqual(lightChat(saved));
+  const made = Object.getOwnPropertyDescriptor(live.messages[1], 'blocks');
+  expect(made!.value).toHaveLength(1);
+  // A copy the window itself held light comes back as it was: its file still keeps the work.
+  const own = createKeptWork();
+  own.add([saved.messages[1].id]);
+  expect(own.arriving(lightChat(saved))).toEqual(lightChat(saved));
+  expect(own.has(saved.messages[1].id)).toBe(true);
 });

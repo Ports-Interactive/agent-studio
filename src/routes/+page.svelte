@@ -876,6 +876,18 @@
   const workTouched = new Map<string, number>();
   const workGrace = 30_000;
   let settleLater: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * A conversation that comes whole, as a sync merged it, a fork copied it or an import read it,
+   * as the window's state takes it: light (`keptWork.arriving`). `holding` then gives its work to
+   * a chat that shows it or is at work, which lets it go again once it is saved.
+   */
+  const entering = (incoming: Conversation) =>
+    storeKeepsWork() ? keptWork.arriving(incoming) : incoming;
+  function holding(live: Conversation, incoming: Conversation) {
+    if (!storeKeepsWork()) return;
+    chatsWithWork.add(live.id);
+    if (untrack(() => keptWork.attach(live, incoming))) snapshots.touch(live.id);
+  }
   // The chats opened last, the open one first, which keep their work here too, so that going
   // back and forth between a few chats shows each at once.
   let recentChats: string[] = [];
@@ -934,7 +946,8 @@
     const shown = shownChats();
     for (const id of shown) void wholeChat(id);
     let unsaved = false;
-    let recent = false;
+    // How long until the first chat that changed a moment ago may let go.
+    let recent = Infinity;
     const now = Date.now();
     const found =
       chatsWithWork.size > 8 ? new Map(workspace.conversations.map((c) => [c.id, c])) : undefined;
@@ -948,7 +961,8 @@
           chatsWithWork.delete(id);
           workTouched.delete(id);
         } else if (workBusy(conversation)) continue;
-        else if (now - (workTouched.get(id) ?? 0) < workGrace) recent = true;
+        else if (now - (workTouched.get(id) ?? 0) < workGrace)
+          recent = Math.min(recent, workGrace - (now - workTouched.get(id)!));
         else if (savesUnderWay) continue;
         else if (marks.unsavedChat(id)) unsaved = true;
         else {
@@ -960,11 +974,13 @@
     });
     // Saved first, then let go by the pass that follows that save.
     if (unsaved) void flushWorkspace().catch(() => {});
-    if (recent)
-      settleLater ??= setTimeout(() => {
+    clearTimeout(settleLater);
+    settleLater = undefined;
+    if (recent < Infinity)
+      settleLater = setTimeout(() => {
         settleLater = undefined;
         settleWork();
-      }, workGrace);
+      }, recent + 50);
   }
   /** Gives the open chat the work its replies recorded, and lets the others go back to light. */
   async function showWork() {
@@ -4602,14 +4618,22 @@
               const kept = new Set(value.conversations.map((c) => c.id));
               const deleted = workspace.conversations.filter((c) => !kept.has(c.id));
               // Preserve active object identities while network responses arrive.
+              // Where the window holds its chats light, each comes in light, and those that show
+              // their work or hold it now are given it back.
+              const shown = storeKeepsWork() ? shownChats() : undefined;
+              const keeps = value.conversations.map(
+                (c) => !!shown && (shown.has(c.id) || chatsWithWork.has(c.id)),
+              );
               workspace.conversations = value.conversations.map((incoming) => {
                 const existing = workspace.conversations.find((c) => c.id === incoming.id);
-                return existing ? replaceFields(existing, keepWork(incoming, existing)) : incoming;
+                const light = entering(incoming);
+                return existing ? replaceFields(existing, keepWork(light, existing)) : light;
               });
-              // A sync that compares everything merges whole conversations, which arrive so.
-              if (storeKeepsWork())
-                for (const conversation of workspace.conversations)
-                  untrack(() => keptWork.received(conversation));
+              if (shown)
+                workspace.conversations.forEach((live, index) => {
+                  if (keeps[index] || untrack(() => workBusy(live)))
+                    holding(live, value.conversations[index]);
+                });
               if (activeId && kept.has(activeId)) followReceived();
               releaseDeleted(deleted.map((c) => c.id));
               dropDeleted(deleted);
@@ -4655,14 +4679,27 @@
               if (gone.size)
                 workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
               releaseDeleted(gone);
+              // Where the window holds its chats light, a conversation a sync merged comes in
+              // light, and the save that follows takes its work from the sync. One on screen,
+              // one that holds its work now, one at work and one whose reply just ended, which
+              // its alert reads, are given it.
+              const shown = storeKeepsWork() ? shownChats() : undefined;
+              const light: string[] = [];
               for (const incoming of upsert) {
                 const existing = workspace.conversations.find((c) => c.id === incoming.id);
+                const keeps =
+                  !!shown &&
+                  (shown.has(incoming.id) ||
+                    (!!existing &&
+                      (chatsWithWork.has(incoming.id) ||
+                        existing.messages.at(-1)?.status !== incoming.messages.at(-1)?.status)));
+                const entered = entering(incoming);
                 // Preserve active object identities while network responses arrive.
-                if (existing) replaceFields(existing, keepWork(incoming, existing));
-                else workspace.conversations.push(incoming);
-                // A sync merges a conversation whole, with the work its file kept, so it arrives
-                // whole; it leaves that work to its file again once it is saved.
-                if (storeKeepsWork()) untrack(() => keptWork.received(existing ?? incoming));
+                if (existing) replaceFields(existing, keepWork(entered, existing));
+                else workspace.conversations.push(entered);
+                const live = existing ?? workspace.conversations.at(-1)!;
+                if (keeps || (shown && untrack(() => workBusy(live)))) holding(live, incoming);
+                else if (shown) light.push(incoming.id);
               }
               dropDeleted(deleted);
               // The open chat's work as the relay recorded it, read with this sync.
@@ -4679,6 +4716,11 @@
               noteFinishedChats();
               if (!loaded || (!upsert.length && !gone.size && !meta)) return;
               for (const conversation of upsert) marks.received(conversation.id);
+              // Those that came in light hold no work to let go of.
+              for (const id of light) {
+                chatsWithWork.delete(id);
+                workTouched.delete(id);
+              }
               if (gone.size || meta) marks.local();
               await flushWorkspace();
               refreshNewConnections();
@@ -7247,7 +7289,8 @@
     if (!loaded) throw new Error('The workspace is still loading.');
     // An imported chat continues here as a new one does, with its agent's auto-compaction size.
     conversation.settings = withStartingSize(conversation.settings, workspace.autoCompactDefaults);
-    workspace.conversations.push(conversation);
+    workspace.conversations.push(entering(conversation));
+    holding(workspace.conversations.at(-1)!, conversation);
     try {
       await persistChat(conversation.id);
     } catch (error) {
@@ -7356,7 +7399,8 @@
         }
       }
       fork = forkConversation(copy, messageId);
-      workspace.conversations.unshift(fork);
+      workspace.conversations.unshift(entering(fork));
+      holding(workspace.conversations[0], fork);
       // Its work goes out whole once, then it lets that work go like any other chat.
       holdWork(fork.id);
       await persistChat(fork.id);

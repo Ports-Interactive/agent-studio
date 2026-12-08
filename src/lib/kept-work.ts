@@ -17,7 +17,7 @@
 import { mergeActivityBlocks } from './activity';
 import { detached, liveField } from './detached';
 import { messageSchema, type ContentBlock, type Conversation, type Message } from './domain';
-import { isLightMessage, messagesById, sameMarkdown } from './light-chats';
+import { isLightMessage, lightChat, messagesById, sameMarkdown } from './light-chats';
 
 const messageFields = Object.keys(messageSchema.shape);
 
@@ -125,13 +125,17 @@ export function createKeptWork() {
       return false;
     },
     /**
-     * The conversation arrived, as a sync merged it or as the window itself held it: a message
-     * that came with its work is held whole from here on, and one that came without stays as
-     * it was, its work in the file if it was kept.
+     * A conversation that comes whole, as a sync merged it, a fork copied it or an import read
+     * it, as the window's state is to take it: light, with its work kept. Svelte keeps the value
+     * an object was made with for as long as the object lives, whatever is assigned to it later,
+     * so work that came inside a conversation could never be let go again; `attach` gives the
+     * work to a chat that shows it or is at work, where `release` can take it back. A message
+     * that comes without work stays as it was: kept, if its file has work of it.
      */
-    received(conversation: Conversation) {
-      for (const message of messages(conversation))
-        if (kept.has(message.id) && holdsWork(message.raw)) kept.delete(message.id);
+    arriving(conversation: Conversation): Conversation {
+      for (const message of [...conversation.messages, ...(conversation.rewind?.removed ?? [])])
+        if (!isLightMessage(message)) kept.add(message.id);
+      return lightChat(conversation);
     },
     /**
      * Gives the conversation the work `saved`, its file's copy, holds for its kept messages.

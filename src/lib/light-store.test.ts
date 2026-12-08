@@ -73,7 +73,7 @@ const texts = (message: Message) =>
   message.blocks.flatMap((block) => (block.type === 'markdown' ? [block.text] : []));
 
 /** This computer's app, as far as it keeps the workspace's chats whole and reads them light. */
-function app(file: Workspace, { light = true } = {}) {
+function app(file: Workspace, { light = true, fresh = false } = {}) {
   const { conversations, ...index } = file;
   const state = {
     index: index as Record<string, unknown>,
@@ -106,6 +106,7 @@ function app(file: Workspace, { light = true } = {}) {
     state.calls.push({ command, args });
     switch (command) {
       case 'open_workspace':
+        if (fresh && !state.written) return { fresh: { light: true } };
         return {
           parts: {
             rest: state.index,
@@ -285,4 +286,19 @@ it('exports the chats as their files hold them, after saving what is unsaved', a
   expect(flushed).toHaveBeenCalledOnce();
   expect(host.calls('export_workspace')[0].args.saved).toBe(true);
   expect(host.state.exported!.conversations).toEqual(chats);
+});
+
+it('holds light what a computer takes in from its first start on', async () => {
+  // Nothing is saved yet: the app says so, and that it reads chats light.
+  const host = app(workspaceOf([]), { fresh: true });
+  const { transport, workspace } = await window(() => false);
+  expect(transport.storeKeepsWork()).toBe(true);
+  expect(workspace.conversations).toEqual([]);
+  // Its first save names no conversation, and still goes as a patch: a whole save would know of
+  // no work to keep.
+  const first = chat(1);
+  await transport.saveWorkspace({ ...workspace, conversations: [first] });
+  expect(host.calls('save_workspace')).toEqual([]);
+  expect(host.calls('save_workspace_patch')).toHaveLength(1);
+  expect(host.held()).toEqual([first]);
 });

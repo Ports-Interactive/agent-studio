@@ -25,6 +25,9 @@ pub enum Opened {
     /// The file as one value, or nothing when there is none: a file whose conversations cannot
     /// be told apart by id, or one an earlier version of the app wrote.
     Whole(Option<Value>),
+    /// No workspace yet, as on a computer that starts the app for the first time, and whether its
+    /// window may hold the conversations that come light (light.rs).
+    Fresh { light: bool },
     /// The file without its conversations, the id and size in bytes of each in the file's order,
     /// the number its reads name, and how many conversations were lost from the disk.
     Parts {

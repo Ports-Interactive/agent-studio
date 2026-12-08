@@ -36,12 +36,13 @@ async function expectRest(page: Page) {
 }
 async function expectOpen(page: Page) {
   await expect(area(page)).not.toHaveClass(/\bat-rest\b/);
-  await expect.poll(() => lines(page)).toBeCloseTo(3, 1);
+  await expect.poll(() => lines(page)).toBeCloseTo(1, 1);
   await expect(button(page, 'Attach images')).toBeVisible();
   for (const label of await area(page).locator('.usage-bar-heading').all())
     await expect(label).toBeVisible();
 }
-// Where the bars and the start of the field's text are, which opening the composer leaves there.
+// Where the bars are, and across the composer the start of the field's text and the send button,
+// which opening it leaves there.
 const places = (page: Page) =>
   area(page).evaluate((area) => {
     const input = area.querySelector('textarea')!;
@@ -51,7 +52,8 @@ const places = (page: Page) =>
       const { x, y, width } = bar.getBoundingClientRect();
       return [x, y, width].map(Math.round);
     });
-    return { start: Math.round(start), bars };
+    const button = Math.round(area.querySelector('.send-button')!.getBoundingClientRect().x);
+    return { start: Math.round(start), button, bars };
   });
 
 async function open(page: Page) {
@@ -106,7 +108,7 @@ test('a phone rests an open chat’s composer until it is used @webkit', async (
   await page.screenshot({ path: 'artifacts/composer-rest-idle.png' });
 
   // Its field opens it, with the keyboard, and a tap on the conversation rests it again. The bars
-  // and the text stay where they are.
+  // stay where they are, and nothing moves sideways.
   const resting = await places(page);
   await field(page).tap();
   await expectOpen(page);
@@ -137,7 +139,7 @@ test('a phone rests an open chat’s composer until it is used @webkit', async (
   // Choosing in one of its lists keeps it open, though the option closed its list as it was chosen.
   await picker(page, 'Model').tap();
   await page.getByRole('option', { name: 'GPT-5.6 Sol', exact: true }).click();
-  await expect(picker(page, 'Model')).toHaveText('GPT-5.6 Sol');
+  await expect(picker(page, 'Model')).toHaveAttribute('title', 'Model · GPT-5.6 Sol');
   await expectOpen(page);
 
   // Stop, tapped beside the resting line, stops the reply: the composer stays where it is.

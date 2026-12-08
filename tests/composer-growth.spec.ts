@@ -31,11 +31,13 @@ for (const mobile of [false, true])
     await open(page);
     const input = page.getByLabel('Message', { exact: true });
     await expect(input).toBeVisible();
-    // Three lines at rest, with or without a short draft.
+    // Three lines at first, and one on a phone, with or without a short draft.
     const rest = await measure(page);
-    expect(rest.lines).toBeCloseTo(3, 1);
+    expect(rest.lines).toBeCloseTo(mobile ? 1 : 3, 1);
     await input.fill('A short draft');
     expect((await measure(page)).input).toBe(rest.input);
+    await input.fill(lines(2));
+    await expect.poll(async () => (await measure(page)).lines).toBeCloseTo(mobile ? 2 : 3, 1);
 
     await input.fill(lines(4));
     await expect.poll(async () => (await measure(page)).lines).toBeCloseTo(4, 1);

@@ -19,25 +19,40 @@ async function pick(page: Page, label: string, name: string) {
   await page.getByRole('combobox', { name: label, exact: true }).click();
   await page.getByRole('option', { name, exact: true }).click();
 }
-async function open(page: Page, longest = 'Fable 5.2') {
+// With `every` tool, the folder is a git repository and the models offer Fast.
+async function open(page: Page, longest = 'Fable 5.2', every = false) {
   await mockDesktop(page, 'capabilities');
-  await page.addInitScript((longest) => {
-    const model = (id: string, name: string) => ({
-      id,
-      name,
-      reasoningLevels: id ? ['low', 'medium', 'high', 'xhigh', 'max'] : [],
-      defaultReasoning: '',
-    });
-    localStorage.setItem(
-      'test-claude-models',
-      JSON.stringify([
-        model('', 'CLI default'),
-        model('fable', longest),
-        model('opus', 'Opus 5.5'),
-        model('sonnet', 'Sonnet 5.5'),
-      ]),
-    );
-  }, longest);
+  await page.addInitScript(
+    ({ longest, every }) => {
+      if (every)
+        localStorage.setItem(
+          'test-repository',
+          JSON.stringify({
+            repository: true,
+            current: 'main',
+            commit: 'a1b2c3d',
+            branches: [{ name: 'main' }],
+          }),
+        );
+      const model = (id: string, name: string) => ({
+        id,
+        name,
+        reasoningLevels: id ? ['low', 'medium', 'high', 'xhigh', 'max'] : [],
+        defaultReasoning: '',
+        ...(every ? { fastMode: true } : {}),
+      });
+      localStorage.setItem(
+        'test-claude-models',
+        JSON.stringify([
+          model('', 'CLI default'),
+          model('fable', longest),
+          model('opus', 'Opus 5.5'),
+          model('sonnet', 'Sonnet 5.5'),
+        ]),
+      );
+    },
+    { longest, every },
+  );
   await page.goto('/');
   await chooseTestFolder(page);
   await pick(page, 'Agent', 'Claude');
@@ -155,20 +170,101 @@ test('a comparison adds runs of the model and reasoning chosen there', async ({ 
   await besideSend(page);
 });
 
-test('a phone keeps them whole below the tools, and a long name gives way to the others @webkit', async ({
+// A phone's composer row has one line for everything (requested 2026-12-08: "make the "build" a
+// icon only and if possible fit everything into one line").
+test('a phone holds the tools, the model, the reasoning and the send button in one line @webkit', async ({
+  page,
+}) => {
+  await open(page, undefined, true);
+  // Every control of the row, each reachable by itself: a new chat's six tools are the most.
+  const row = () =>
+    form(page)
+      .locator('.composer-bottom')
+      .evaluate((row) => {
+        const edge = row.closest('form')!.getBoundingClientRect();
+        const boxes = [...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        return {
+          lines: new Set(boxes.map((b) => Math.round(b.top + b.height / 2))).size,
+          inside: boxes.every((b) => b.left > edge.left && b.right < edge.right),
+          apart: boxes.every((b, i) => !i || b.left >= boxes[i - 1].right),
+          narrowest: Math.min(...boxes.map((b) => b.width)),
+        };
+      });
+  await expect(form(page).locator('.composer-tools button')).toHaveCount(6);
+  for (const width of [430, 390, 375, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    const { button } = await besideSend(page);
+    expect(button).toMatchObject({ width: 44, height: 44 });
+    const held = await row();
+    expect(held, `at ${width}px`).toMatchObject({ lines: 1, inside: true, apart: true });
+    expect(held.narrowest, `at ${width}px`).toBeGreaterThan(27);
+  }
+  // Only a phone too small for that wraps, the three together.
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await row()).toMatchObject({ lines: 2, inside: true });
+  await besideSend(page);
+  // A running reply's Steer fits too.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await message(page).fill('Go');
+  await send(page).click();
+  await message(page).fill('And this');
+  await expect(form(page).getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
+  expect(await row()).toMatchObject({ lines: 1, inside: true, apart: true });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(form(page).getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+  expect(await row()).toMatchObject({ lines: 1, inside: true, apart: true });
+  await page.screenshot({ path: 'artifacts/composer-one-line.png' });
+});
+
+test('a phone tells the mode, the model and the reasoning by their icons @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The model by its print and version, as the Model list marks it.
+  const mark = picker(page, 'Model').locator('.model-mark');
+  await expect(mark).toHaveAttribute('data-line', 'opus');
+  await expect(mark).toHaveText('5.5');
+  await expect(picker(page, 'Model')).toHaveAttribute('title', 'Model · Opus 5.5');
+  // The reasoning by a mark for each level, lit up to the one chosen, and by none for Default. The
+  // brain stays where it is.
+  const marks = picker(page, 'Reasoning').locator('.marks i');
+  const brain = () => picker(page, 'Reasoning').locator('svg').boundingBox();
+  await expect(marks).toHaveCount(5);
+  await expect(marks.and(page.locator('.lit'))).toHaveCount(4);
+  await expect(picker(page, 'Reasoning')).toHaveAttribute('title', 'Reasoning · Extra high');
+  const place = await brain();
+  await chooseReasoning(page, 'Low');
+  await expect(marks.and(page.locator('.lit'))).toHaveCount(1);
+  await chooseReasoning(page, 'Default');
+  await expect(marks).toHaveCount(0);
+  expect(await brain()).toEqual(place);
+  // Plan lights its icon, as Fast does; Build is the icon alone.
+  const mode = picker(page, 'Mode');
+  await expect(mode).toHaveAttribute('title', 'Mode · Build');
+  await expect(mode).not.toHaveClass(/\baccent\b/);
+  await pick(page, 'Mode', 'Plan');
+  await expect(mode).toHaveAttribute('title', 'Mode · Plan');
+  await expect(mode).toHaveClass(/\baccent\b/);
+  await page.screenshot({ path: 'artifacts/composer-phone-icons.png' });
+  // A wider window names them again.
+  await page.setViewportSize({ width: 900, height: 844 });
+  await expect(mode).not.toHaveClass(/\baccent\b/);
+  for (const [name, value] of [
+    ['Mode', 'Plan'],
+    ['Model', 'Opus 5.5'],
+    ['Reasoning', 'Default'],
+  ]) {
+    await expect(picker(page, name)).toHaveText(value);
+    expect(await whole(page, name)).toBe(true);
+  }
+});
+
+test('the composer’s lists open inside the screen, and a long name gives way to the others @webkit', async ({
   page,
 }) => {
   await open(page, 'Fable 5.2 with a preview name longer than any phone');
-  for (const width of [390, 360]) {
-    await page.setViewportSize({ width, height: 844 });
-    const { model, button } = await besideSend(page);
-    expect(button).toMatchObject({ width: 44, height: 44 });
-    const tools = (await form(page)
-      .getByRole('button', { name: 'Templates', exact: true })
-      .boundingBox())!;
-    expect(tools.y + tools.height).toBeLessThanOrEqual(model.y);
-    expect([await whole(page, 'Model'), await whole(page, 'Reasoning')]).toEqual([true, true]);
-  }
+  await page.setViewportSize({ width: 360, height: 844 });
   // The popovers open above, inside the screen.
   const panel = page.locator('.picker-popover:popover-open');
   for (const name of ['Model', 'Reasoning']) {
@@ -181,7 +277,7 @@ test('a phone keeps them whole below the tools, and a long name gives way to the
     await expect(panel).toHaveCount(0);
   }
   await pick(page, 'Model', 'Fable 5.2 with a preview name longer than any phone');
-  for (const width of [360, 1380]) {
+  for (const width of [700, 1380]) {
     await page.setViewportSize({ width, height: 844 });
     await besideSend(page);
     expect([await whole(page, 'Model'), await whole(page, 'Reasoning')]).toEqual([false, true]);

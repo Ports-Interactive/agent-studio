@@ -1,6 +1,6 @@
 # Plan mode
 
-Choose **Plan** or **Build** from **Mode** beside the composer. Claude and Codex support this choice; Gemini does not. The choice is saved per conversation, captured with each reply, and applies when the next message is sent. It cannot change during a reply. Build keeps the existing full-access execution behavior. Changing the mode preserves the draft, attachments, selected computer, folder, and account.
+Choose **Plan** or **Build** from **Mode** beside the composer, on a phone a book icon that lights up while Plan is on. Claude and Codex support this choice; Gemini does not. The choice is saved per conversation, captured with each reply, and applies when the next message is sent. It cannot change during a reply. Build keeps the existing full-access execution behavior. Changing the mode preserves the draft, attachments, selected computer, folder, and account.
 
 ## Claude
 

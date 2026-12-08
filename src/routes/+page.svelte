@@ -321,6 +321,7 @@
   import { costChoices, type CostSource } from '$lib/cost-report';
   import ReservationsDialog from '$lib/components/ReservationsDialog.svelte';
   import ModelMark from '$lib/components/ModelMark.svelte';
+  import ReasoningLevel from '$lib/components/ReasoningLevel.svelte';
   import { applyRunEvent, savesAtOnce, toolElapsed } from '$lib/activity';
   import { planCountText, runningPlanProgress } from '$lib/plans';
   import { clock } from '$lib/clock';
@@ -9673,9 +9674,13 @@
   />{/snippet}
 
 <!-- The next message's model and reasoning, chosen beside the send button. -->
-{#snippet modelChoice()}<ChoicePicker
+<!-- `small` in a phone's composer, whose tools share one line: the model's mark in place of its
+     name, and the reasoning's icon with its level. -->
+{#snippet modelChoice(small = false)}<ChoicePicker
     bind:this={modelPicker}
     label="Model"
+    iconOnly={small}
+    title={small ? `Model · ${currentModel.name}` : undefined}
     value={selectedSettings.model}
     options={availableModels}
     disabled={!loaded ||
@@ -9685,7 +9690,7 @@
   >
     {#snippet icon()}{#if selectedModelMark.line}<ModelMark
           mark={selectedModelMark}
-          variant="chip"
+          variant={small ? 'badge' : 'chip'}
         />{:else}<Cpu size={16} />{/if}{/snippet}
     {#snippet optionMark(option)}{@const mark = modelMarks.get(option.id)}{#if mark}<ModelMark
           {mark}
@@ -9695,9 +9700,11 @@
 
 <!-- Its slider keeps to the send button's side, so that it stays under the pointer while the
      level's name beside that button grows and shrinks. -->
-{#snippet reasoningChoice()}<ChoicePicker
+{#snippet reasoningChoice(small = false)}<ChoicePicker
     bind:this={reasoningPicker}
     label="Reasoning"
+    iconOnly={small}
+    title={small ? `Reasoning · ${reasoningName(selectedSettings.reasoning)}` : undefined}
     slider
     alignEnd
     value={selectedSettings.reasoning}
@@ -9708,7 +9715,10 @@
       (desktop() && (locationPending || (!selectedLocation && !active)))}
     onchange={(value) => changeSettings({ ...selectedSettings, reasoning: value as Reasoning })}
   >
-    {#snippet icon()}<Brain size={16} />{/snippet}
+    {#snippet icon()}{#if small}<ReasoningLevel
+          level={reasoningOptions.findIndex((option) => option.id === selectedSettings.reasoning)}
+          levels={reasoningOptions.length - 1}
+        />{:else}<Brain size={16} />{/if}{/snippet}
   </ChoicePicker>{/snippet}
 
 {#if !desktop() && !paired}
@@ -11137,7 +11147,7 @@
                         }}
                         onchange={(next) => (missionDriver = next)}
                       />{/if}
-                  {:else}<PlanModePicker settings={selectedSettings} disabled={!loaded || activeRunning} change={changeSettings} />{/if}
+                  {:else}<PlanModePicker settings={selectedSettings} disabled={!loaded || activeRunning} iconOnly={mobile} change={changeSettings} />{/if}
                   {#if fastOffered}<button
                       type="button"
                       class="fast-toggle"
@@ -11219,7 +11229,7 @@
                 <!-- The model and reasoning the message goes to stay beside the button that sends
                      it, and wrap with it on narrow composers. -->
                 <div class="composer-send">
-                  {@render modelChoice()}{@render reasoningChoice()}{#if sendStops}<button
+                  {@render modelChoice(mobile)}{@render reasoningChoice(mobile)}{#if sendStops}<button
                       class="send-button stop-button"
                       type="button"
                       onclick={stop}

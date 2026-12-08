@@ -518,10 +518,18 @@ test("the composer's tools are icons alone but for what Build/Plan, Model and Re
     ),
   );
   expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
-  // A phone's are full touch targets, as its send button is.
+  // A phone's share one line, as high as its send button is and as wide as one another, and what
+  // Build/Plan, Model and Reasoning hold is told by their icons there (composer-pickers.spec.ts).
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(sizes).toEqual(tools.map(() => [44, 44]));
+  await expect.poll(async () => (await sizes()).map(([, height]) => height)).toEqual(tools.map(() => 44));
+  const wide = (await sizes()).map(([width]) => width);
+  expect(Math.max(...wide) - Math.min(...wide)).toBeLessThan(1);
+  expect(wide[0]).toBeGreaterThan(30);
   expect(await send(page).boundingBox()).toMatchObject({ width: 44, height: 44 });
+  for (const name of ['Mode', 'Model', 'Reasoning'])
+    await expect(
+      composerRow(page).getByRole('combobox', { name, exact: true }).locator('.selected-name'),
+    ).toHaveCSS('clip-path', 'inset(50%)');
 });
 
 test("the keys go through the branch's popover into Worktree and on", async ({ page }) => {

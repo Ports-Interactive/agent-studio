@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { ModelMark } from '$lib/model-marks';
   import ModelIcon from './ModelIcon.svelte';
-  // A model's print beside its version: a pill in the Model picker's list, and a tile on a reply's
-  // avatar with the version beneath the print. The version always stays readable. A chip draws the
-  // print alone, since the model's name beside it already shows the version. A model of no known
-  // line shows its provider's glyph in place of a print.
-  let { mark, variant }: { mark: ModelMark; variant: 'chip' | 'pill' | 'tile' } = $props();
+  // A model's print beside its version: a pill in the Model picker's list, a smaller badge in a
+  // phone's composer, which has no room for the name, and a tile on a reply's avatar with the
+  // version beneath the print. The version always stays readable. A chip draws the print alone,
+  // since the model's name beside it already shows the version. A model of no known line shows its
+  // provider's glyph in place of a print.
+  let { mark, variant }: { mark: ModelMark; variant: 'chip' | 'pill' | 'badge' | 'tile' } =
+    $props();
   const version = $derived(variant === 'chip' ? undefined : mark.version);
 </script>
 
@@ -87,6 +89,15 @@
   }
   .pill .glyph {
     font-size: 15px;
+  }
+  .badge {
+    --mark-size: 22px;
+    height: var(--mark-size);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+  }
+  .badge .version {
+    padding: 0 5px 0 4px;
   }
   /* Without a version a pill keeps the same width. A print stays at its start, in line with the
      other prints, and a provider glyph moves to the middle. */

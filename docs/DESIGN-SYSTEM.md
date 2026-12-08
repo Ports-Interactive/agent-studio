@@ -284,14 +284,23 @@ mark in the script and `BrandMark.svelte` together.
   chat, Branch), then the next message's Model and Reasoning beside the send button (requested
   2026-12-07: "move the model and reasoning to sit next to the send button"). Every tool but
   Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the Build/Plan be
-  icon only (remove label from fast and templates) for consistency"): a `--control-md` square, 44px
-  on phones like the attach and send buttons, named on hover. Toggles share Fast's look: quiet
+  icon only (remove label from fast and templates) for consistency"): a `--control-md` square,
+  named on hover. Toggles share Fast's look: quiet
   while off, the accent while on, as Branch is while Worktree is on or another branch than the
   folder's is chosen. The tools are items of the row itself (`display: contents`), so the row wraps
   them like words and what follows them keeps to the end of the last line while it has room. Model,
-  Reasoning and the send button never part (`.composer-send`): the longer name gives way first, and
-  a small phone, or one with larger text, gives their arrows up for their names (`.larger-text`, as
-  in the toolbar). Where the chat runs and who answers stay in the toolbar above.
+  Reasoning and the send button never part (`.composer-send`): the longer name gives way first. Where
+  the chat runs and who answers stay in the toolbar above.
+- **Composer row on phones:** one line for everything (requested 2026-12-08: "make the "build" a icon
+  only and if possible fit everything into one line (can make the reasoning and model icon only or
+  smaller in some way)"). What loses its word still tells what it holds: Build/Plan is its icon, in
+  the accent while Plan is on, as a toggle; Model is its mark with the version (`ModelMark`'s
+  `badge`); Reasoning is its icon over one 3px mark for each level, lit up to the one chosen, and none
+  for Default (`ReasoningLevel.svelte`), which hang below it so that the icons stay in line. The tools
+  share what the send button's side leaves, all 44px high and equally wide, 44px at most. Their
+  `flex-basis` is the 27px they can give way to, which is what makes the row wrap, so a very small
+  phone gets a second line instead of smaller targets. Check it with a new chat's six tools and with a
+  running reply's Steer, at 360px and at the largest text.
 - **Stop and Steer:** the send button also stops a running reply (requested 2026-12-07: "Move the
   stop button to the send button itself, and rename the steer now to just steer with an icon, you
   can show the icon only when there is no space"). It is Stop response, in `--surface-2` with an

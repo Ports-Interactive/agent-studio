@@ -364,9 +364,9 @@ test('a phone holds the composer’s tools and a running command at the largest 
             .filter((box) => box.width);
           return {
             tools: tools.length,
-            cut: [...composer.querySelectorAll('.composer-send .selected-name')]
-              .filter((name) => name.scrollWidth > name.clientWidth)
-              .map((name) => name.textContent),
+            cut: [...composer.querySelectorAll('.composer-send .picker-trigger')]
+              .filter((trigger) => trigger.scrollWidth > trigger.clientWidth)
+              .map((trigger) => trigger.textContent),
             outside: tools.filter(
               (box) => box.left < edge.left || box.right > edge.right || box.bottom > edge.bottom,
             ).length,

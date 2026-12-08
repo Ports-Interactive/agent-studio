@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## The phone's model picker is as high as Steer — 2026-12-08
+
+Asked by the user after the entry below: "For consistency, can you make the model picker be the same height as the steer one?"
+
+- Change: the model's mark in a phone's composer is 32px high, by the token Steer uses, with Steer's corners; it was 22px. It is 9px wider for that, which Reasoning's button, now 32 to 36px wide by the phone's width, and the gap before the send button give back.
+- Still one line at 430, 390, 375 and 360 px in both engines, idle, with Steer and in a new chat with all six tools, whose targets are now 38, 32, 30 and 27 px wide. With the largest interface text a new chat takes a second line from 375 px down.
+- Found on the way: at the largest text the taller mark made the row 6px higher than its buttons, since the buttons stood on a line of text. They no longer do.
+- Browser: the one-line scenario of `composer-pickers.spec.ts` compares the mark's place, height and corners with Steer's, in WebKit too. The composer, marks and phone layout specs passed 92 of 92 in two repeats.
+- Pipeline, on 582f602: `npm run check` found no problems, 1,435 unit tests, the production build and `cargo fmt --check` passed, and 705 of 707 browser tests. The other two measure time, on the desktop layout: `performance.spec.ts:543` took 27 ms an update against its 25, and in `sidebar-motion.spec.ts:241` two parts of a message's wire started a frame apart. Other chats' builds held the computer at 96% CPU right afterwards; repeated by themselves meanwhile, the two passed 24 of 24.
+- Not exercised: a real phone.
+
 ## A phone's open composer is two lines — 2026-12-08
 
 Asked by the user on seeing the open composer of the entry below: "Why there is so much space on the message part, is there a reason for that?" The field's three lines date from the first version, as a fixed height, and no request for them is on record. Then: "Yes (mobile only), can you also make the "build" a icon only and if possible fit everything into one line (can make the reasoning and model icon only or smaller in some way)".

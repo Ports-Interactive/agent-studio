@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## Balancing compares weeks, weighed by the 5-hour limit — 2026-12-08
+
+Requested by the user: "I noticed the agent studio is prioritizing the account with less 5h limit rather than weekly, can you reprioritize to use the one with less weekly limit? (but it should still consider to weight it's 5h limit, so depending on the context the 5h limit or the weekly limit is prioritized, because specially with the 5h limit we can't just start 5 chats on the same account just because its way behind due to the 5h limit, but we can do it when an account that there is no 5h limit and we should consider that as well)".
+
+- `src/lib/account-balance.ts`: an account's room is its weekly room, counted for the days until its reset as before, times the share of its 5-hour limit the new chat would have (what is left of it, divided between the replies running there and the new chat). Replies running there count only against the 5-hour limit, an account without one has its weekly room as it is, and one without a weekly limit compares by its 5-hour share alone. Level accounts take turns by the fewest replies running, then the most of the 5-hour limit left for the chat, then the one used longest ago. The plain product is this change's own choice of weighting; the user gave the principle.
+- Unit tests (`account-balance.test.ts`, 26): the account at 4% of its week takes the chat from one at 79% with 68% and with 30% of its 5-hour limit left, and leaves it with 15% left; five chats started together all go to the account without a 5-hour limit whose week is furthest behind; with 5-hour limits the same weeks take six chats four and two; the readings of 2026-10-26 still leave each of the three chats to the other account; level accounts, the tolerance, used-up and refused limits, ended windows and Fable's own limit as before.
+- Browser (`tests/account-balance.spec.ts`, 11 scenarios in the desktop mock): a new chat follows the week weighed by the 5-hour limit, level accounts take turns and the 5-hour limit decides between them, a reply running on the account further behind leaves the next chat to the other, and Codex accounts that report a 5-hour limit leave a chat to the other at 5% of it left and take it again at 50%.
+- `npm run verify`: zero diagnostics, 1,434 unit tests, production build, 687 of 690 browser scenarios; the three others, WebKit runs of `appearance.spec.ts`, timed out after the dev server failed to serve a module ("Importing a module script failed") and passed when run again by themselves. `cargo fmt --check` passed; Clippy and the Rust tests were not run, since no Rust file changed.
+- Only the mock was driven: no real account's readings were read for this, and the choice was not watched in the installed app.
+
 ## A message's envelope always leaves the sidebar — 2026-12-08
 
 Reported by the user: "I noticed that one time the message icon stayed there forever, even after a long time, can you investigate and fix that?"

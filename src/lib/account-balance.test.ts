@@ -61,22 +61,27 @@ const sonnet = { provider: 'claude' as const, model: 'sonnet' };
 const gpt = { provider: 'codex' as const, model: '' };
 
 describe('balancing new chats between accounts', () => {
-  it('starts on the account that used the least of its 5-hour limit', () => {
-    const accounts = [
-      account('a', claude(62, 4)),
+  it('starts on the account with the most of its week left while its 5-hour limit has room', () => {
+    // The report of 2026-12-08: the 5-hour limit came first, so the account at 79% of its week
+    // took the chat for having used the least of its 5-hour limit.
+    const accounts = (fiveHour: number) => [
+      account('a', claude(fiveHour, 4)),
       account('b', claude(15, 79)),
-      account('c', claude(32, 90)),
+      account('c', claude(20, 90)),
     ];
-    // The weekly limit does not decide while the 5-hour ones differ.
-    expect(balancedAccount(accounts, sonnet, now)).toBe('b');
+    expect(balancedAccount(accounts(32), sonnet, now)).toBe('a');
+    expect(balancedAccount(accounts(70), sonnet, now)).toBe('a');
+    // The 5-hour limit weighs the week: with little of it left there, the chat goes where it has
+    // room, though that week is further along.
+    expect(balancedAccount(accounts(85), sonnet, now)).toBe('b');
     expect(balancedAccount([], sonnet, now)).toBeUndefined();
     expect(balancedAccount([account('only')], sonnet, now)).toBe('only');
   });
 
-  it('compares by the weekly limit when no 5-hour limit is reported', () => {
+  it('compares by the weekly limit alone when no 5-hour limit is reported', () => {
     const accounts = [account('a', codex(70)), account('b', codex(26)), account('c', codex(41))];
     expect(balancedAccount(accounts, gpt, now)).toBe('b');
-    // A Claude 5-hour limit without a reported share is no limit to compare by either.
+    // A Claude 5-hour limit without a reported share is no limit to weigh by either.
     expect(
       balancedAccount(
         [account('a', claude(null, 50)), account('b', claude(null, 20))],
@@ -84,10 +89,53 @@ describe('balancing new chats between accounts', () => {
         now,
       ),
     ).toBe('b');
-    // An account that reports one compares by it, another by its weekly limit.
+    // An account that reports one weighs its week by it, another has its week as it is.
     expect(
       balancedAccount([account('a', claude(40, 5)), account('b', claude(null, 20))], sonnet, now),
     ).toBe('b');
+    expect(
+      balancedAccount([account('a', claude(10, 5)), account('b', claude(null, 20))], sonnet, now),
+    ).toBe('a');
+  });
+
+  it('compares by the 5-hour limit alone when no weekly limit is reported', () => {
+    expect(
+      balancedAccount(
+        [account('a', claude(40, null)), account('b', claude(10, null))],
+        sonnet,
+        now,
+      ),
+    ).toBe('b');
+    // The replies running there share it with the new chat.
+    expect(
+      balancedAccount(
+        [account('a', claude(40, null)), account('b', claude(10, null), { running: 1 })],
+        sonnet,
+        now,
+      ),
+    ).toBe('a');
+    // Within 5 points of it the accounts are level.
+    expect(
+      balancedAccount(
+        [account('a', claude(5, null)), account('b', claude(0, null))],
+        sonnet,
+        now,
+        'a',
+      ),
+    ).toBe('a');
+    expect(
+      balancedAccount(
+        [account('a', claude(6, null)), account('b', claude(0, null))],
+        sonnet,
+        now,
+        'a',
+      ),
+    ).toBe('b');
+    // An account without a weekly limit has all of a week, which one nearly through its own
+    // has not.
+    expect(
+      balancedAccount([account('a', claude(0, null)), account('b', claude(2, 99))], sonnet, now),
+    ).toBe('a');
   });
 
   it('counts a weekly limit’s share left for the days until it resets', () => {
@@ -101,22 +149,6 @@ describe('balancing new chats between accounts', () => {
     // left, the first has 25% for today and the second 12%.
     const report = [account('soon', week(75, 0.8)), account('later', week(40, 4.5))];
     expect(balancedAccount(report, gpt, now)).toBe('soon');
-    // Chats started one after another before any reading shows them go there more often, the
-    // other taking its turns as the replies running there share what is left with each new chat.
-    const running = { soon: 0, later: 0 };
-    const chosen = Array.from({ length: 6 }, () => {
-      const choice = balancedAccount(
-        [
-          account('soon', week(75, 0.8), { running: running.soon }),
-          account('later', week(40, 4.5), { running: running.later }),
-        ],
-        gpt,
-        now,
-      ) as 'soon' | 'later';
-      running[choice]++;
-      return choice;
-    });
-    expect(chosen).toEqual(['soon', 'later', 'soon', 'soon', 'later', 'soon']);
     // Resetting together, they compare by their share left, as before.
     expect(
       balancedAccount([account('a', week(75, 3)), account('b', week(40, 3))], gpt, now),
@@ -134,21 +166,67 @@ describe('balancing new chats between accounts', () => {
     expect(balancedAccount([ahead, account('again', week(10, -0.01))], gpt, now)).toBe('again');
   });
 
-  it('lets level accounts go to the weekly limit that resets soonest for its share left', () => {
-    const both = (fiveHour: number, weekly: number, days: number) =>
-      reading([limit(300, fiveHour), limit(10080, weekly, seconds(now + days * 24 * hour))]);
-    // Level on the 5-hour limit, the one that would lose more at its weekly reset.
-    expect(
-      balancedAccount(
-        [account('later', both(12, 40, 4.5)), account('soon', both(10, 75, 0.8))],
+  it('starts chats side by side on an account without a 5-hour limit that is far behind', () => {
+    const week = (used: number, days: number) =>
+      reading([limit(10080, used, seconds(now + days * 24 * hour))], 'codex');
+    // Replies running together use up a week no faster than one after another, so they hold no
+    // new chat back: five started together all go where the week is furthest behind.
+    const running = { behind: 0, ahead: 0 };
+    const chosen = Array.from({ length: 5 }, () => {
+      const choice = balancedAccount(
+        [
+          account('behind', week(20, 3), { running: running.behind }),
+          account('ahead', week(60, 3), { running: running.ahead }),
+        ],
+        gpt,
+        now,
+      ) as 'behind' | 'ahead';
+      running[choice]++;
+      return choice;
+    });
+    expect(chosen).toEqual(['behind', 'behind', 'behind', 'behind', 'behind']);
+    // With a 5-hour limit the same weeks take them in turns, more of them where the week is
+    // further behind.
+    const both = (weekly: number) =>
+      reading([limit(300, 0), limit(10080, weekly, seconds(now + 3 * 24 * hour))]);
+    const replies = { behind: 0, ahead: 0 };
+    const taken = Array.from({ length: 6 }, () => {
+      const choice = balancedAccount(
+        [
+          account('behind', both(20), { running: replies.behind }),
+          account('ahead', both(60), { running: replies.ahead }),
+        ],
         sonnet,
         now,
-      ),
-    ).toBe('soon');
-    // The 5-hour limit still comes first.
+      ) as 'behind' | 'ahead';
+      replies[choice]++;
+      return choice;
+    });
+    expect(taken).toEqual(['behind', 'ahead', 'behind', 'behind', 'ahead', 'behind']);
+    // Level accounts without a 5-hour limit still take turns, the fewest replies first.
     expect(
       balancedAccount(
-        [account('later', both(0, 40, 4.5)), account('soon', both(10, 75, 0.8))],
+        [account('a', week(20, 3), { running: 1 }), account('b', week(22, 3))],
+        gpt,
+        now,
+      ),
+    ).toBe('b');
+  });
+
+  it('weighs the room of a week that resets soon by the 5-hour limit', () => {
+    const both = (fiveHour: number, weekly: number, days: number) =>
+      reading([limit(300, fiveHour), limit(10080, weekly, seconds(now + days * 24 * hour))]);
+    // The account that would lose more at its weekly reset, whichever used less of its 5-hour
+    // limit.
+    const later = account('later', both(0, 40, 4.5));
+    expect(balancedAccount([later, account('soon', both(10, 75, 0.8))], sonnet, now)).toBe('soon');
+    // Not once the new chat would have too little of its 5-hour limit.
+    expect(balancedAccount([later, account('soon', both(60, 75, 0.8))], sonnet, now)).toBe(
+      'later',
+    );
+    expect(
+      balancedAccount(
+        [later, account('soon', both(10, 75, 0.8), { running: 2 })],
         sonnet,
         now,
       ),
@@ -171,11 +249,11 @@ describe('balancing new chats between accounts', () => {
     expect(balancedAccount([fresh, other(6)], gpt, now, 'other')).toBe('fresh');
   });
 
-  it('shares what is left of an account between the replies running there and the new chat', () => {
-    // A reply running on the least used account leaves the new chat half of what is left there.
+  it('shares what is left of a 5-hour limit between the replies running there and the new chat', () => {
+    // A reply running on the account leaves the new chat half of what is left there.
     expect(
       balancedAccount(
-        [account('a', claude(0, 50), { running: 1 }), account('b', claude(45, 50))],
+        [account('a', claude(0, 50), { running: 1 }), account('b', claude(40, 50))],
         sonnet,
         now,
       ),
@@ -194,7 +272,7 @@ describe('balancing new chats between accounts', () => {
       const choice = balancedAccount(
         [
           account('a', claude(0, 50), { running: running.a }),
-          account('b', claude(30, 10), { running: running.b }),
+          account('b', claude(30, 50), { running: running.b }),
         ],
         sonnet,
         now,
@@ -205,7 +283,8 @@ describe('balancing new chats between accounts', () => {
     expect(chosen).toEqual(['a', 'b', 'a', 'b', 'a', 'b']);
     // The readings of 2026-10-26: an account whose week had just begun took three chats at 31%,
     // 60% and 68% of its 5-hour limit, beside the replies already running there, and used it up
-    // within the hour; the next chat found the other account at 2% of its own.
+    // within the hour; the next chat found the other account at 2% of its own. However far
+    // behind that week was, the replies running there leave those chats to the other account.
     const other = account('other', claude(2, 48));
     for (const [fiveHour, weekly, replies] of [
       [31, 4, 1],
@@ -224,13 +303,13 @@ describe('balancing new chats between accounts', () => {
   it('counts accounts within the tolerance as level and gives them turns', () => {
     expect(levelPoints).toBe(5);
     const level = (rest: Record<string, Partial<BalanceCandidate>> = {}) => [
-      account('a', claude(4, 50), rest.a),
+      account('a', claude(0, 54), rest.a),
       account('b', claude(0, 50), rest.b),
-      account('c', claude(5, 50), rest.c),
+      account('c', claude(0, 55), rest.c),
     ];
     // Nothing else tells them apart: the picker's order.
     expect(balancedAccount(level(), sonnet, now)).toBe('a');
-    // Replies running on an account are usage its reading does not show yet.
+    // A reply running on an account leaves it half its 5-hour limit, so it is no longer level.
     expect(balancedAccount(level({ a: { running: 1 } }), sonnet, now)).toBe('b');
     expect(
       balancedAccount(
@@ -258,20 +337,21 @@ describe('balancing new chats between accounts', () => {
         now,
       ),
     ).toBe('b');
-    // One point past the tolerance is not level, however much less of its week the other used.
-    const apart = [account('a', claude(6, 0)), account('b', claude(0, 99))];
+    // One point past the tolerance is not level.
+    const apart = [account('a', claude(0, 56)), account('b', claude(0, 50))];
     expect(balancedAccount(apart, sonnet, now)).toBe('b');
+    expect(balancedAccount(apart, sonnet, now, 'a')).toBe('b');
   });
 
-  it('lets the weekly limit decide between accounts level on the 5-hour one', () => {
+  it('lets the 5-hour limit decide between accounts level on their week', () => {
     const accounts = [
-      account('a', claude(0, 92)),
-      account('b', claude(3, 13)),
-      account('c', claude(5, 40)),
+      account('a', claude(40, 50)),
+      account('b', claude(3, 52), { lastUsed: now - 1000 }),
+      account('c', claude(10, 51)),
     ];
+    // Before whose turn it is.
     expect(balancedAccount(accounts, sonnet, now)).toBe('b');
-    // A reply running there leaves an account half its room for the new chat, before the weekly
-    // limit decides.
+    // A reply running there leaves an account half of it for the new chat.
     expect(
       balancedAccount(
         accounts.map((a) => (a.connectionId === 'b' ? { ...a, running: 1 } : a)),
@@ -279,10 +359,6 @@ describe('balancing new chats between accounts', () => {
         now,
       ),
     ).toBe('c');
-    // An unreported weekly limit comes after any reported one.
-    expect(
-      balancedAccount([account('a', claude(0, null)), account('b', claude(2, 99))], sonnet, now),
-    ).toBe('b');
   });
 
   it('leaves an account whose limit is used up for last', () => {
@@ -319,23 +395,25 @@ describe('balancing new chats between accounts', () => {
   });
 
   it('counts a limit whose window ended since its reading as unused', () => {
-    const ended = reading([
-      limit(300, 100, seconds(now - 60_000)),
-      limit(10080, 30, '2026-10-14T12:00:00.001061+00:00'),
-    ]);
-    expect(balancedAccount([account('a', claude(20, 30)), account('b', ended)], sonnet, now)).toBe(
-      'b',
-    );
+    const weekly = limit(10080, 30, '2026-10-14T12:00:00.001061+00:00');
+    const used = account('a', reading([limit(300, 20), weekly]));
+    const ended = reading([limit(300, 100, seconds(now - 60_000)), weekly]);
+    expect(balancedAccount([used, account('b', ended)], sonnet, now)).toBe('b');
     // Claude reports a 5-hour limit nobody is using as 0% without a reset time.
-    const idle = reading([limit(300, 0, null), limit(10080, 30)]);
-    expect(balancedAccount([account('a', claude(20, 30)), account('b', idle)], sonnet, now)).toBe(
-      'b',
-    );
-    // A week that began again leaves the 5-hour limit as it was.
+    const idle = reading([limit(300, 0, null), weekly]);
+    expect(balancedAccount([used, account('b', idle)], sonnet, now)).toBe('b');
+    // A week that began again is whole again, and leaves the 5-hour limit as it was.
     const week = reading([limit(300, 50), limit(10080, 100, seconds(now - 1000))]);
-    expect(balancedAccount([account('a', week), account('b', claude(70, 10))], sonnet, now)).toBe(
+    expect(balancedAccount([account('a', week), account('b', claude(50, 99))], sonnet, now)).toBe(
       'a',
     );
+    expect(
+      balancedAccount(
+        [account('a', week), account('b', reading([limit(300, 40), limit(10080, 0, null)]))],
+        sonnet,
+        now,
+      ),
+    ).toBe('b');
   });
 
   it('counts a model’s own limit only for a chat with that model', () => {
@@ -344,8 +422,7 @@ describe('balancing new chats between accounts', () => {
     const accounts = [account('a', fable(100)), account('b', claude(40, 60))];
     expect(balancedAccount(accounts, sonnet, now)).toBe('a');
     expect(balancedAccount(accounts, { provider: 'claude', model: 'fable' }, now)).toBe('b');
-    // Between accounts level on the 5-hour limit, a Fable chat goes by the more used of the
-    // account's weekly limit and Fable's own.
+    // A Fable chat goes by the less left of the account's weekly limit and Fable's own.
     const level = [account('a', fable(70)), account('b', claude(3, 60))];
     expect(balancedAccount(level, sonnet, now)).toBe('a');
     expect(balancedAccount(level, { provider: 'claude', model: 'fable' }, now)).toBe('b');
@@ -383,14 +460,14 @@ describe('balancing new chats between accounts', () => {
   });
 
   it('keeps the account a chat has while no other is better by more than the tolerance', () => {
-    const accounts = [account('a', claude(0, 10)), account('b', claude(5, 90))];
+    const accounts = [account('a', claude(0, 10)), account('b', claude(0, 14))];
     expect(balancedAccount(accounts, sonnet, now)).toBe('a');
     expect(balancedAccount(accounts, sonnet, now, 'b')).toBe('b');
     // It moves once the difference is more than that, a reply that started there meanwhile
     // leaves it less room, its limit is used up, or it is gone.
-    const apart = [account('a', claude(0, 10)), account('b', claude(6, 10))];
+    const apart = [account('a', claude(0, 10)), account('b', claude(0, 16))];
     expect(balancedAccount(apart, sonnet, now, 'b')).toBe('a');
-    const busy = [account('a', claude(0, 10)), account('b', claude(5, 90), { running: 1 })];
+    const busy = [account('a', claude(0, 10)), account('b', claude(0, 14), { running: 1 })];
     expect(balancedAccount(busy, sonnet, now, 'b')).toBe('a');
     const spent = [account('a', claude(99, 10)), account('b', claude(100, 10))];
     expect(balancedAccount(spent, sonnet, now, 'b')).toBe('a');

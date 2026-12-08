@@ -19,13 +19,17 @@ import {
 
 // Balancing new chats between accounts (Settings → New chats, off unless turned on): a new chat
 // starts on the account of its agent, on its computer, that has the most room for it, so several
-// accounts are used evenly instead of one until its limit. Accounts compare by what they have
-// for each day until their limit resets: the share left of their 5-hour limit, which resets
-// within the day, or, when they report no 5-hour one, the share left of their weekly limit
-// counted for the days until it resets (requested 2026-11-28, after an account at 75% of its
-// week with a day to go took no new chats from one at 40% with five days left). Either is
+// accounts are used evenly instead of one until its limit. Accounts compare by their weekly
+// limit, weighed by their 5-hour one (requested 2026-12-08: "reprioritize to use the one with
+// less weekly limit ... but it should still consider to weight it's 5h limit"; until then the
+// 5-hour limit came first and the weekly one only told level accounts apart): the share left of
+// the weekly limit, counted for the days until it resets (requested 2026-11-28, after an account
+// at 75% of its week with a day to go took no new chats from one at 40% with five days left),
+// times the share of the 5-hour limit the new chat would have there, which is what is left of it
 // divided between the replies running there and the new chat, since replies running together go
-// on using up the same limit.
+// on using up the same 5-hour limit. So the account furthest behind in its week takes the chat
+// while its 5-hour limit has room for it, takes fewer the more of that limit is used or shared,
+// and an account without a 5-hour limit takes as many as its week is behind by.
 
 /**
  * Accounts whose room differs by no more than this many percentage points of share left count
@@ -50,15 +54,18 @@ type Standing = BalanceCandidate & {
   /** 0 has room, 1 reports no usage to compare, 2 has used a limit up. */
   group: 0 | 1 | 2;
   /**
-   * The room accounts compare by: what is left of the 5-hour limit, or of the weekly one without
-   * it, counted for the days until it resets, for each of the replies running there and the new
-   * chat.
+   * The room accounts compare by: what is left of the weekly limit, counted for the days until it
+   * resets, times the share of the 5-hour limit the new chat would have. An account without one
+   * of the two has all of it.
    */
   room: number;
   /** How far below the most room an account is still level: `levelPoints`, counted as its room. */
   tolerance: number;
-  /** The room of the weekly limit, which decides between level accounts. */
-  weekly: number;
+  /**
+   * What is left of the 5-hour limit for the new chat, in points, which decides between level
+   * accounts; unlimited without one.
+   */
+  fiveHour: number;
   /** When a limit that is used up begins again. */
   resumes: number;
 };
@@ -119,17 +126,21 @@ function standing(
     refused.resetsAt * 1000 > now
       ? refused.resetsAt * 1000
       : null;
-  const compared = fiveHour ?? weekly;
+  // What is left of the 5-hour limit is shared by the replies already running there and the new
+  // chat: with two running on an account that used 30% of it, the new chat has a third of the 70%
+  // left there. Replies running together use up a week no faster than one after another, so only
+  // this limit counts them, and an account without it takes chats side by side.
+  const fiveHourLeft = fiveHour ? fiveHour.room! / (candidate.running + 1) : null;
+  const share = fiveHourLeft == null ? 1 : fiveHourLeft / 100;
   return {
     ...candidate,
     order,
-    group: spent.length || refusedUntil != null ? 2 : compared == null ? 1 : 0,
-    // What is left is shared by the replies already running there and the new chat: with two
-    // running on an account that used 30% of its 5-hour limit, the new chat has a third of the
-    // 70% left there.
-    room: compared == null ? -Infinity : compared.room! / (candidate.running + 1),
-    tolerance: levelPoints * (compared?.weight ?? 1),
-    weekly: weekly?.room ?? -Infinity,
+    group: spent.length || refusedUntil != null ? 2 : !fiveHour && !weekly ? 1 : 0,
+    room: !fiveHour && !weekly ? -Infinity : (weekly?.room ?? 100) * share,
+    // Five points of the weekly limit as the room counts them, or of the 5-hour limit for an
+    // account that reports no weekly one.
+    tolerance: levelPoints * (weekly ? weekly.weight * share : 1 / (candidate.running + 1)),
+    fiveHour: fiveHourLeft ?? Infinity,
     resumes: Math.max(refusedUntil ?? 0, ...spent.map((limit) => limit.reset ?? Infinity)),
   };
 }
@@ -150,8 +161,9 @@ function first(standings: Standing[], ...keys: ((standing: Standing) => number)[
  * The account a new chat starts on, of those its agent has on its computer (`candidates`, in the
  * order the Agent picker lists them). Accounts with room come first, then those without a
  * reading, then those with a limit used up. Among accounts with room, those within `levelPoints`
- * of share left of the most room for the new chat are level, and the chat goes to the one with
- * the fewest replies running, then the most weekly room, then the one used longest ago.
+ * of weekly share left of the most room for the new chat are level, and the chat goes to the one
+ * with the fewest replies running, then the most of its 5-hour limit left for it, then the one
+ * used longest ago.
  *
  * Given the account the chat already has (`current`), it keeps that one while no other account
  * is better by more than the tolerance, so a chosen account does not move with every reading.
@@ -175,7 +187,7 @@ export function balancedAccount(
       : first(
           level,
           (s) => s.running,
-          (s) => -s.weekly,
+          (s) => -s.fiveHour,
           (s) => s.lastUsed,
         )
   ).connectionId;

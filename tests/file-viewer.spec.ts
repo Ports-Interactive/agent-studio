@@ -98,6 +98,11 @@ const transform = (image: ReturnType<Page['locator']>) =>
   });
 const percent = async (level: ReturnType<Page['locator']>) =>
   Number((await level.textContent())?.replace('%', ''));
+/** Whether the pointer at an element's middle finds the element itself. */
+const underPointer = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === element;
+};
 
 test('consecutive images form one gallery, and the viewer steps through every file of the chat', async ({
   page,
@@ -230,6 +235,8 @@ test('an opened image zooms where the wheel turns, pans when dragged, and fits a
   const fit = await percent(level);
   expect(fit).toBeLessThan(100);
   const stage = (await viewer.locator('.zoom-stage').boundingBox())!;
+  // A right-click there opens the image's own menu, with Copy image, so the pointer finds it.
+  expect(await image.evaluate(underPointer)).toBe(true);
 
   // The image point under the pointer stays under it as the wheel zooms in.
   const at = { x: stage.x + stage.width * 0.3, y: stage.y + stage.height * 0.4 };

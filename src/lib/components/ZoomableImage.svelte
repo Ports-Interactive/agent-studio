@@ -445,6 +445,13 @@
     pointer-events: none;
     background: repeating-conic-gradient(var(--hover) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px;
   }
+  /* With a mouse, a right-click on the picture opens the image's own menu (Copy image, Save image
+     as); presses still reach the stage. Touch keeps every press for zooming and panning. */
+  @media (pointer: fine) {
+    img {
+      pointer-events: auto;
+    }
+  }
   img.pixelated {
     image-rendering: pixelated;
   }

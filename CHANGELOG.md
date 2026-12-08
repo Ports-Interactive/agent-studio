@@ -5,6 +5,35 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.1 - 2026-12-08
+
+### Changed
+
+- Agent Studio takes far less memory and opens sooner when you have many chats: the window holds
+  the tool calls and file edits of the chats you use, and reads those of the others from their
+  files as you open them
+- Each chat is saved to a file of its own, so a save writes only the chats that changed, where it
+  wrote them all. Your chats move to these files as 1.5.1 starts, and earlier versions cannot open
+  them afterwards
+- The window stays smooth while replies run: spinners, the sidebar's moving icons and the estimate
+  of how much of a limit each chat used no longer keep it busy
+- Messages start sooner, and starting the app takes less memory
+- The relay saves only the chats that changed, so phones and other computers no longer wait for
+  seconds whenever a device sends it one
+
+### Fixed
+
+- A computer connected for the first time takes in every chat, however many there are. It failed
+  with more than 512 MB of them
+- The sidebar keeps marking a chat whose agent starts its Monitor again between replies, and the
+  chat's latest reply lists all the background work the chat still runs
+- The envelope of a message between chats always leaves the sidebar, and a chat that only waits for
+  background work reads its messages at once
+- Compare and worktree chats say at once when their worktrees do not fit on the disk, and Settings →
+  Worktrees can keep worktrees on another disk
+- A right-click on an image in the file viewer or a comparison offers Copy image
+- Pictures and 3D models move with a drag also while text is selected across them
+
 ## 1.5.0 - 2026-12-07
 
 Agent Studio 1.5 lets you make its interface your own, starts chats on a branch or in a worktree,

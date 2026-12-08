@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## A phone's open composer is two lines — 2026-12-08
+
+Asked by the user on seeing the open composer of the entry below: "Why there is so much space on the message part, is there a reason for that?" The field's three lines date from the first version, as a fixed height, and no request for them is on record. Then: "Yes (mobile only), can you also make the "build" a icon only and if possible fit everything into one line (can make the reasoning and model icon only or smaller in some way)".
+
+- Change, on phones alone: the field starts at one line and grows to the same four; Build/Plan is its icon, in the accent while Plan is on; Model is its print and version; Reasoning is its icon over a mark for each level, lit up to the one chosen; and the tools share one line with them and the send button (docs/MOBILE.md, docs/DESIGN-SYSTEM.md).
+- The composer's box went from 196 to 96 px at 430 px wide. With 540 px of the page left above the keyboard, a guess at what the user's iPhone leaves, the conversation shows 278 px instead of 178.
+- One line at 430, 390, 375 and 360 px, in Edge and WebKit, idle, with a running reply's Steer, and in a new chat with all six tools, whose targets are then 40, 33, 31 and 28 px wide and 44 high. At 320 px an idle chat still fits; a running one or a new one takes a second line.
+- Browser: `composer-pickers.spec.ts` has two new scenarios, in WebKit too, for the one line and for what the icons tell, and the growth, rest, Steer, icon tools and largest text scenarios describe the new layout. The Steer scenario caught that the first version left it a target of 34 px; it has room of its own now. The composer and phone specs passed 192 of 192 in three repeats, and each of nine parts of the change undone by itself in a copy failed them.
+- Looked at in both engines: the states above in the dark and the light theme and with the largest interface and chat text, the lists the three small buttons open, at 430 and 360 px, and a new dynamic workflow chat, whose Runs on picker fits the line too.
+- Pipeline, on bf0eda2: `npm run check` found no problems, 1,435 unit tests in 149 files, the production build and `cargo fmt --check` passed, and so did all 707 browser tests, at the first run. Clippy and the Rust tests were not run, since no Rust file changed.
+- Not exercised: a real phone. Engines without `field-sizing` (Safari before 26.2) keep the field at three fixed lines, as before.
+- Choices of mine, not confirmed: the marks under the brain and the version beside the print, where icons alone were allowed; Plan told by the accent on the same book icon.
+
 ## A phone's composer rests as one line — 2026-12-08
 
 Pull request #4 (gabaeba) rests the composer of an open chat on a phone as one line until its field is tapped. After a review in the chat the user wrote: "you can merge as is and then we do the fixes on top of it", of the usage bars it hid, "Yes, but you can show a version without the labels (smaller version)", and "I would like to keep the send button always showing even when collapsed".

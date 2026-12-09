@@ -5275,15 +5275,25 @@ export type PageRequest = {
 export const claudePagesInApp = (): boolean =>
   desktop() && runtime?.installation.platform === 'windows' && !serverHost();
 let pageRequests = 0;
+// The app carries out the pane requests one after another, in the order the page made them:
+// sent at once, a later one could get there first, and an earlier one it dropped could leave a
+// pane as it was.
+let pageTurn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const done = pageTurn.then(work, work);
+  pageTurn = done.catch(() => {});
+  return done;
+}
 export async function showClaudePage(request: PageRequest): Promise<void> {
   watchPageFocus();
-  await invoke('claude_page', {
-    request: { ...request, bounds: request.bounds ?? null, seq: ++pageRequests },
-  });
+  const seq = ++pageRequests;
+  await inTurn(() =>
+    invoke('claude_page', { request: { ...request, bounds: request.bounds ?? null, seq } }),
+  );
 }
 /** Closes the claude.ai sessions of every account but `keep`, whose artifacts chats still show. */
 export async function closeClaudePages(keep: string[]): Promise<void> {
-  if (claudePagesInApp()) await invoke('close_claude_pages', { keep });
+  if (claudePagesInApp()) await inTurn(() => invoke('close_claude_pages', { keep }));
 }
 // Whether a claude.ai pane has keyboard focus, which this window then still has, and when one
 // last gave it back.
@@ -5312,6 +5322,21 @@ export function onClaudePageEnded(listener: (account: string) => void): () => vo
   }
   pageEnds.add(listener);
   return () => void pageEnds.delete(listener);
+}
+const pageFailures = new Set<(account: string, error: string) => void>();
+let pageFailuresWatched = false;
+/** Hears of the claude.ai panes that could not start, and why: Reload tries again. */
+export function onClaudePageFailed(listener: (account: string, error: string) => void): () => void {
+  if (!pageFailuresWatched && desktop()) {
+    pageFailuresWatched = true;
+    void listen<unknown>('studio-claude-page-failed', ({ payload }) => {
+      const failure = payload as { account?: unknown; error?: unknown } | null;
+      if (typeof failure?.account === 'string' && typeof failure.error === 'string')
+        for (const heard of pageFailures) heard(failure.account, failure.error);
+    });
+  }
+  pageFailures.add(listener);
+  return () => void pageFailures.delete(listener);
 }
 /** Whether keyboard focus is in this window: in its page, or in a claude.ai pane over it. */
 export const windowFocused = () =>

@@ -388,6 +388,60 @@ try {
     await inPlace();
     checked.push(`It leaves a ${name} window as it is, and is there once the window returns`);
   }
+
+  // A pane whose WebView2 cannot start (2026-12-08: making one held the window thread for 65
+  // seconds, then left its empty window over the page for good): the window answers meanwhile,
+  // nothing lies over the panel, the panel says why, and once it can start its page shows.
+  const write = async (text) => {
+    await desktop.activate(main);
+    await enter('Message', text);
+    await page.button('Steer');
+    await until('the steer', async () => (await draft()) === '');
+  };
+  const profile = join(local, identifier, 'claude-ai', accountId.toLowerCase(), 'EBWebView');
+  await page.button('Close artifact');
+  // Its browser lets the folder go once the pane closed.
+  await until(
+    'the profile let go',
+    () =>
+      rename(profile, `${profile}.kept`).then(
+        () => true,
+        () => false,
+      ),
+    60000,
+  );
+  await writeFile(profile, 'not a folder');
+  await write('Publish it once more');
+  await publish(report);
+  await shows('Quarterly report');
+  const answers = () =>
+    page.evaluate(async () => {
+      const asked = performance.now();
+      await window.__TAURI_INTERNALS__.invoke('plugin:window|is_maximized', { label: 'main' });
+      return performance.now() - asked;
+    });
+  assert((await answers()) < 1000, 'The window waited for WebView2');
+  const reason = () =>
+    page.evaluate(() => document.querySelector('#claude-page-viewer .page-slot').innerText);
+  await until(
+    'the reason',
+    async () => (await reason()).startsWith('claude.ai did not start'),
+    120000,
+  );
+  assert.equal((await views()).pane, undefined);
+  await page.button('Close artifact');
+  await sleep(500);
+  assert.equal((await views()).pane, undefined);
+  await rm(profile, { force: true });
+  await rename(`${profile}.kept`, profile);
+  await write('Try again');
+  await publish(report);
+  await shows('Quarterly report');
+  await loaded(report);
+  await inPlace();
+  checked.push(
+    'One whose WebView2 cannot start leaves the window free, says why, and shows once it can',
+  );
   await step('report', { end: 'Both are published.' });
   await ended();
 

@@ -47,6 +47,14 @@ export function hiddenDesktop(env) {
     /** `ShowWindow`: 0 hides it, 4 shows it and 7 minimizes it, none activating it. */
     show: (window, command) => ask('show', { window, command }),
     picture: (window, path) => ask('picture', { window, path }),
+    /** The windows inside one, the one in front first. */
+    stack: (window) => ask('stack', { window }),
+    /** The window a click at a point of the screen reaches, then the windows that hold it. */
+    hit: (x, y) => ask('hit', { x, y }),
+    /** Clicks at a point of the screen: whatever window lies over it takes the click. */
+    click: (x, y) => ask('click', { x, y }),
+    /** Moves and sizes a window without activating it. */
+    place: (window, x, y, width, height) => ask('place', { window, x, y, width, height }),
     close: () => helper.stdin.end(),
   };
 }

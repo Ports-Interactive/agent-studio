@@ -187,7 +187,7 @@ import {
 } from './incremental-sync';
 import type { ChangeSet } from './change-marks';
 import { chatList, chatSize, joinBytes, jsonWith, keepChatBytes } from './chat-bytes';
-import { detached } from './detached';
+import { detached, liveField } from './detached';
 import {
   aheadArguments,
   chatChunks,
@@ -766,13 +766,16 @@ type RuntimeContext = {
   apply: (value: SharedWorkspace) => Promise<void>;
   /**
    * Replaces the Viewer's workspace. `unpublished` names what it changed and had not published,
-   * saved with its copy; without it, every conversation counts as changed.
+   * saved with its copy; without it, every conversation counts as changed. `unsaved` names the
+   * conversations its saved copy does not hold as they are now, when that copy was read; without
+   * it, every conversation is saved again.
    */
   replaceBrowserWorkspace?: (
     value: Workspace,
     reason?: string,
     preserveInitialNotification?: boolean,
     unpublished?: Unpublished,
+    unsaved?: string[],
   ) => Promise<void>;
   checkpointRun: (
     request: RunRequest,
@@ -824,6 +827,11 @@ function leaveForNextPoll(count: number) {
 // that stops keeping that work, which would store its light chats as they are.
 let relayLight = false;
 let lightSession = false;
+// Whether the relay also keeps the source of the pages replies showed out of light chats and puts
+// it back into uploads, and whether this connection holds chats without it
+// (src/lib/light-chats.ts).
+let relayPages = false;
+let lightPages = false;
 const lightRelayGone = 'The relay no longer keeps chats light. Reload this page to continue.';
 // The messages the relay holds, those of the baseline. A light connection leaves their recorded
 // work out of what it syncs and stores, as the relay keeps it; a message only this device holds,
@@ -834,7 +842,9 @@ const noteBaseline = () => {
 };
 /** A conversation as this device syncs and stores it. */
 function syncedChat(conversation: Conversation): Conversation {
-  return lightSession ? lightChat(conversation, (m) => !relayHeld.has(m.id)) : conversation;
+  return lightSession
+    ? lightChat(conversation, (m) => !relayHeld.has(m.id), lightPages)
+    : conversation;
 }
 /** What this device changed and has not published, as the Viewer saves it, while that is known. */
 function unpublishedHere(): Unpublished | undefined {
@@ -843,6 +853,8 @@ function unpublishedHere(): Unpublished | undefined {
 }
 /** Whether this Viewer holds chats light, and reads a chat whole to show it. */
 export const holdsLightChats = () => lightSession;
+/** Whether this Viewer also holds chats without the source of their pages, as it reads them. */
+export const holdsLightPages = () => lightPages;
 /** Whether the relay holds this message, so this device may leave its recorded work out. */
 export const relayHolds = (messageId: string) => relayHeld.has(messageId);
 // Whether this window holds its conversations light, as the Viewer does, with this computer's app
@@ -1376,6 +1388,7 @@ async function endBrowserSession(reason: string) {
   browserScope = undefined;
   notifyRelayConnection(false);
   lightSession = false;
+  lightPages = false;
   resetBaseline(emptyShared());
   contextCache = makeContextCache();
   updatePendingBadge(0);
@@ -1798,7 +1811,9 @@ function noteImageStore(probe: { status: number; body: any }) {
   noteWorkflows(probe.body?.workflows);
   relayStoresImages = probe.body?.images === 1;
   relayLight = probe.body?.light === 1;
-  if (lightSession && !relayLight) throw new Error(lightRelayGone);
+  relayPages = relayLight && probe.body?.pages === 1;
+  // Uploads leave out what the relay keeps, so a relay that no longer keeps it stops the syncing.
+  if ((lightSession && !relayLight) || (lightPages && !relayPages)) throw new Error(lightRelayGone);
 }
 async function relayIdentity(): Promise<{ instanceId: string; state?: WholeState }> {
   const probe = await relayRaw('GET', 'v1/state/revision');
@@ -1831,9 +1846,10 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     const current = () => generation === relayGeneration;
     // Decided once per connection: the chats this device holds stay light or whole until the next.
     const light = relayLight;
+    const pages = light && relayPages;
     const store = await workspaceStore();
     if (!current()) return false;
-    const saved = await readBrowserWorkspace(store, scope, light);
+    const saved = await readBrowserWorkspace(store, scope, light, pages);
     if (!current()) return false;
     await discardOtherBrowserWorkspaces(store, localStorage, scope);
     // A copy saved before the image store holds its images inline. Once the relay holds their
@@ -1873,7 +1889,10 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
       // came with, so the first poll is already incremental instead of downloading it again.
       const state =
         identity.state ??
-        (await relayApi<WholeState>('GET', light ? 'v1/state?light=1' : 'v1/state'));
+        (await relayApi<WholeState>(
+          'GET',
+          pages ? 'v1/state?light=1&pages=1' : light ? 'v1/state?light=1' : 'v1/state',
+        ));
       if (!current()) return false;
       if (state.instanceId !== instanceId) throw new Error(relayReplaced);
       if (state.workspaceId !== browserWorkspaceId)
@@ -1899,18 +1918,21 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     if (!current()) return false;
     browserScope = scope;
     lightSession = light;
+    lightPages = pages;
     if (saved) resetBaseline(saved.base, checkpointRevisions(saved.revisions));
     else resetBaseline(remote!, revisions);
     relayInstance = instanceId;
     relayUrl = url;
     relayConnected = true;
     const restored = saved?.workspace ?? browserWorkspaceFromServer(remote!);
-    // A copy downloaded now holds nothing of this device's own; a saved one names its changes.
+    // A copy downloaded now holds nothing of this device's own; a saved one names its changes,
+    // and what the read changed from what it saved.
     await runtime?.replaceBrowserWorkspace?.(
       restored,
       undefined,
       preserveInitialNotification,
       saved ? saved.unpublished : { chats: [], meta: false },
+      saved?.changed,
     );
     if (generation === relayGeneration) notifyRelayConnection(true);
     return generation === relayGeneration;
@@ -2214,7 +2236,7 @@ async function syncIncremental(
       lightSession
         ? fetch.filter((id) => {
             const own = localChat(id);
-            return id === open || (!!own && holdsWork(own));
+            return id === open || (!!own && holdsWork(own, lightPages));
           })
         : [],
     );
@@ -2234,7 +2256,14 @@ async function syncIncremental(
         await relayApi<unknown>(
           'POST',
           'v1/state/chats',
-          lightSession ? { ids, light: true, full: ids.filter((id) => whole.has(id)) } : { ids },
+          lightSession
+            ? {
+                ids,
+                light: true,
+                ...(lightPages ? { pages: true } : {}),
+                full: ids.filter((id) => whole.has(id)),
+              }
+            : { ids },
         ),
       );
       if (answer.instanceId !== relayInstance) throw new Error(relayReplaced);
@@ -2246,10 +2275,10 @@ async function syncIncremental(
         if (whole.has(conversation.id)) wholes.set(conversation.id, conversation);
         // The merge reads the relay's copy light, but whole where this device recorded work.
         const own = localChat(conversation.id);
-        const recorded = own ? workIds(own) : new Set<string>();
+        const recorded = own ? workIds(own, lightPages) : new Set<string>();
         fetched.set(
           conversation.id,
-          lightChat(conversation, (m) => recorded.has(m.id)),
+          lightChat(conversation, (m) => recorded.has(m.id), lightPages),
         );
       }
       const asked = new Set(ids);
@@ -2486,7 +2515,8 @@ async function syncIncremental(
     }
     // The relay now holds the work of every message here, so a light baseline leaves it out.
     if (lightSession)
-      for (const [id, conversation] of result) result.set(id, lightChat(conversation));
+      for (const [id, conversation] of result)
+        result.set(id, lightChat(conversation, undefined, lightPages));
     // A window that holds its conversations light keeps its baseline so, and hands the whole
     // copies of what changed in it to the checkpoint.
     const lightResult = storeLight
@@ -4488,13 +4518,24 @@ export async function saveWorkspace(
     // A queued save from a former session must never be written to the new user's cache.
     if (!scope || scope !== workspaceStorageScope()) return 0;
     const store = await workspaceStore();
+    // Written from plain copies, each conversation's made as its turn comes and let go once it
+    // is text: writing the live state as text made every conversation of it reactive, and the
+    // save each start makes of every one kept twice the workspace in Svelte's proxies, which with
+    // the rest made iOS close the Viewer as it started (2026-12-09, src/lib/detached.ts).
+    const index: Record<string, unknown> = {};
+    for (const key of Object.keys(workspace))
+      if (key !== 'conversations') index[key] = detached(liveField(workspace, key));
+    const live = liveField(workspace, 'conversations') as Conversation[];
+    const conversations: Conversation[] = [];
+    for (let at = 0; at < (liveField(live, 'length') as number); at++)
+      conversations.push(liveField(live, at) as Conversation);
     await saveBrowserWorkspace(
       store,
       scope,
-      workspace,
+      { ...(index as Omit<Workspace, 'conversations'>), conversations },
       changed,
       () => scope === workspaceStorageScope(),
-      syncedChat,
+      (conversation) => syncedChat(detached(conversation)),
       unpublishedHere(),
     );
   }

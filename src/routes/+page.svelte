@@ -224,6 +224,7 @@
     browserExport,
     exportSaved,
     holdsLightChats,
+    holdsLightPages,
     readWholeChats,
     relayHolds,
     storeKeepsWork,
@@ -1014,6 +1015,7 @@
     if (!conversation) return;
     const found = messagesById([whole]);
     const live = runs[conversation.id];
+    const pages = holdsLightPages();
     for (const message of [...conversation.messages, ...(conversation.rewind?.removed ?? [])]) {
       const source = found.get(message.id);
       // A message the relay lacks, such as a new fork's, and a reply this window follows as it
@@ -1022,10 +1024,12 @@
       if (!source || (live && message.runId === live)) continue;
       if (!sameMarkdown(message, source)) continue;
       const signature = workSignature(source);
-      if (shownWork.get(message.id) === signature && !isLightMessage(message)) continue;
+      if (shownWork.get(message.id) === signature && !isLightMessage(message, pages)) continue;
       message.blocks = source.blocks;
       if (source.fileChanges) message.fileChanges = source.fileChanges;
       else delete message.fileChanges;
+      // The source of the pages its reply showed, which a light Viewer holds only for this chat.
+      if (pages && source.artifacts) message.artifacts = source.artifacts;
       shownWork.set(message.id, signature);
     }
     chatsWithWork.add(conversation.id);
@@ -1034,12 +1038,13 @@
   /** A chat no longer shown lets go of the work the relay keeps for it. */
   function lightenChat(id: string) {
     const conversation = workspace.conversations.find((c) => c.id === id);
+    const pages = holdsLightPages();
     let kept = false;
     for (const message of [
       ...(conversation?.messages ?? []),
       ...(conversation?.rewind?.removed ?? []),
     ]) {
-      if (isLightMessage(message)) continue;
+      if (isLightMessage(message, pages)) continue;
       // Work only this device holds goes out first, and a reply still running keeps its own.
       if (!relayHolds(message.id) || message.status === 'running') {
         kept = true;
@@ -1047,6 +1052,7 @@
       }
       message.blocks = message.blocks.filter((block) => block.type === 'markdown');
       delete message.fileChanges;
+      if (pages) delete message.artifacts;
       shownWork.delete(message.id);
     }
     workShown.delete(id);
@@ -4582,6 +4588,7 @@
               reason,
               preserveInitialNotification = false,
               unpublished,
+              unsaved,
             ) => {
               workspaceSession++;
               takingBack = {};
@@ -4664,7 +4671,14 @@
               // has to publish: the rest is what it received, which follows the relay.
               if (unpublished) {
                 marks.resume(unpublished);
-                await persist(false);
+                // Its saved copy holds every conversation but those the read changed, which alone
+                // are written again: writing all of them at each start took as much memory on a
+                // phone again as the workspace itself (2026-12-09).
+                if (unsaved && loaded) {
+                  marks.received();
+                  marks.saved(unsaved);
+                  await flushWorkspace();
+                } else await persist(false);
               } else await persist();
             },
             checkpointRun: async (request, event, status, error) => {

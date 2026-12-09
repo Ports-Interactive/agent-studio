@@ -1,4 +1,4 @@
-import type { ContentBlock, Conversation, Message } from './domain';
+import { messageSchema, type ContentBlock, type Conversation, type Message } from './domain.ts';
 import { mergeActivityBlocks } from './activity.ts';
 
 /**
@@ -8,6 +8,12 @@ import { mergeActivityBlocks } from './activity.ts';
  * so a phone can list, search and sync every chat while holding only the one it shows in full.
  * A recorded reply never loses that work once it has it, which is what lets the relay put it
  * back into a light upload (`restoreChat`) instead of storing the upload as it came.
+ *
+ * `pages` also leaves out the source of the pages a reply showed (`artifacts`), which the Viewer
+ * reads with the chat it shows, as it reads the rest of the work: on 2026-12-09 two such pages,
+ * their pictures inline, were 20 of the 49 MB the Viewer held, which made iOS close it as it
+ * started. The desktop window holds its chats light without it, since its app restores only the
+ * calls and diffs from its files (src-tauri/src/light.rs).
  */
 const heavy = (block: ContentBlock) => block.type !== 'markdown';
 const text = (blocks: ContentBlock[]) =>
@@ -34,17 +40,27 @@ export function workSignature(message: Message): string {
         : block.type === 'reasoning'
           ? block.revision + 1
           : (block.tool?.revision ?? 0) + (block.progress?.revision ?? 0) + 1;
-  return `${message.blocks.length}:${revisions}:${message.fileChanges?.revision ?? 0}`;
+  let pages = 0;
+  for (const artifact of message.artifacts ?? []) pages += artifact.revision + 1;
+  return `${message.blocks.length}:${revisions}:${message.fileChanges?.revision ?? 0}:${pages}`;
 }
 
-/** Whether a message holds none of a reply's recorded work. */
-export const isLightMessage = (message: Message) =>
-  !message.fileChanges && !message.blocks.some(heavy);
+/**
+ * Whether a message holds none of a reply's recorded work, nor its pages' source with `pages`.
+ * Only `true` counts, so these never take an array's index for it when handed to `every` or `map`.
+ */
+export const isLightMessage = (message: Message, pages = false) =>
+  !message.fileChanges && !(pages === true && message.artifacts) && !message.blocks.some(heavy);
 
-export function lightMessage(message: Message): Message {
-  if (isLightMessage(message)) return message;
+export function lightMessage(message: Message, pages = false): Message {
+  if (isLightMessage(message, pages)) return message;
+  const blocks = message.blocks.filter((block) => !heavy(block));
+  if (pages === true) {
+    const { fileChanges, artifacts, ...rest } = message;
+    return { ...rest, blocks };
+  }
   const { fileChanges, ...rest } = message;
-  return { ...rest, blocks: message.blocks.filter((block) => !heavy(block)) };
+  return { ...rest, blocks };
 }
 
 /**
@@ -55,8 +71,9 @@ export function lightMessage(message: Message): Message {
 export function lightChat(
   conversation: Conversation,
   keep?: (message: Message) => boolean,
+  pages = false,
 ): Conversation {
-  const light = (message: Message) => (keep?.(message) ? message : lightMessage(message));
+  const light = (message: Message) => (keep?.(message) ? message : lightMessage(message, pages));
   const messages = conversation.messages.map(light);
   const removed = conversation.rewind?.removed.map(light);
   const changed =
@@ -73,10 +90,10 @@ export function lightChat(
 /**
  * The message with the recorded work another copy of it holds, where it has none of its own: the
  * same blocks when its text is that copy's, and otherwise its own text with that copy's calls and
- * reasoning added, as two copies of a reply merge (`mergeActivityBlocks`). File changes come back
- * whenever the message has none, and so do the groups of tables, documents, videos and audio it
- * showed (`extraSentFiles`, `laterSentFiles`), which an earlier release leaves out of its uploads.
- * Returns the message itself when there is nothing to add.
+ * reasoning added, as two copies of a reply merge (`mergeActivityBlocks`). File changes and the
+ * source of its pages come back whenever the message has none, and so do the groups of tables,
+ * documents, videos and audio it showed (`extraSentFiles`, `laterSentFiles`), which an earlier
+ * release leaves out of its uploads. Returns the message itself when there is nothing to add.
  */
 export function restoreMessage(message: Message, source: Message | undefined): Message {
   if (!source || source.id !== message.id || source === message) return message;
@@ -87,6 +104,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
         ? source.blocks
         : mergeActivityBlocks(message.blocks, source.blocks);
   const fileChanges = message.fileChanges ?? source.fileChanges;
+  const artifacts = message.artifacts ?? source.artifacts;
   // A release before tables, documents and videos drops the field holding the groups that show
   // them, and a release before audio the one holding those, which no later release leaves out
   // once a reply has it.
@@ -95,17 +113,35 @@ export function restoreMessage(message: Message, source: Message | undefined): M
   if (
     blocks === message.blocks &&
     fileChanges === message.fileChanges &&
+    artifacts === message.artifacts &&
     extraSentFiles === message.extraSentFiles &&
     laterSentFiles === message.laterSentFiles
   )
     return message;
-  return {
+  return inSavedOrder({
     ...message,
     blocks,
     ...(fileChanges ? { fileChanges } : {}),
+    ...(artifacts ? { artifacts } : {}),
     ...(extraSentFiles ? { extraSentFiles } : {}),
     ...(laterSentFiles ? { laterSentFiles } : {}),
-  };
+  });
+}
+
+const messageFields = Object.keys(messageSchema.shape);
+/**
+ * The message with its fields in the order a saved message holds them, the schema's: one whose
+ * fields came back, as a light upload's do, then reads as the message it was, and moves nothing
+ * where it is compared as text. Fields put back at the end made the relay take each such upload
+ * of a reply that showed a page for a change.
+ */
+function inSavedOrder(message: Message): Message {
+  const fields = message as Record<string, unknown>;
+  const ordered: Record<string, unknown> = {};
+  for (const key of messageFields) if (fields[key] !== undefined) ordered[key] = fields[key];
+  for (const key of Object.keys(fields))
+    if (!(key in ordered) && fields[key] !== undefined) ordered[key] = fields[key];
+  return ordered as Message;
 }
 
 /**
@@ -131,15 +167,19 @@ export function restoreChat(
   };
 }
 
-/** The ids of the messages holding recorded work, those a rewind removed included. */
-export function workIds(conversation: Conversation): Set<string> {
+/**
+ * The ids of the messages holding recorded work, those a rewind removed included, and with `pages`
+ * those holding the source of their pages.
+ */
+export function workIds(conversation: Conversation, pages = false): Set<string> {
   const ids = new Set<string>();
   for (const message of [...conversation.messages, ...(conversation.rewind?.removed ?? [])])
-    if (!isLightMessage(message)) ids.add(message.id);
+    if (!isLightMessage(message, pages)) ids.add(message.id);
   return ids;
 }
-/** Whether any message of the conversation holds recorded work. */
-export const holdsWork = (conversation: Conversation) => workIds(conversation).size > 0;
+/** Whether any message of the conversation holds recorded work, or with `pages` a page's source. */
+export const holdsWork = (conversation: Conversation, pages = false) =>
+  workIds(conversation, pages).size > 0;
 
 /** The ids of every message of these conversations, those a rewind removed included. */
 export function messageIds(conversations: Iterable<Conversation>): Set<string> {

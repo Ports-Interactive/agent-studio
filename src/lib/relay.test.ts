@@ -485,6 +485,7 @@ describe('real HTTP relay', () => {
         revision: 0,
         images: 1,
         light: 1,
+        pages: 1,
         workflows: 0,
       },
     });
@@ -623,6 +624,43 @@ describe('real HTTP relay', () => {
     ]);
     expect(merged.blocks.filter((b: { type: string }) => b.type !== 'markdown')).toHaveLength(2);
     expect(merged.fileChanges).toEqual((chat.messages[1] as { fileChanges?: unknown }).fileChanges);
+  });
+
+  it('leaves the source of pages out of light chats when asked, and keeps it from uploads', async () => {
+    const f = await fixture();
+    const chat = recordedChat('Draw the inventory');
+    const page = {
+      id: 'inventory',
+      revision: 1,
+      title: 'Inventory',
+      language: 'html' as const,
+      source: '<!doctype html><title>Inventory</title>',
+    };
+    const drawn = {
+      ...chat,
+      messages: [chat.messages[0], { ...chat.messages[1], artifacts: [page] }],
+    };
+    await f.call('POST', 'state/patch', { revision: 0, upsert: [drawn] });
+    const ids = [drawn.id];
+    // A Viewer of an earlier release asks for light chats alone, which keep their pages.
+    expect((await f.call('POST', 'state/chats', { ids, light: true })).body.chats).toEqual([
+      lightChat(drawn),
+    ]);
+    const light = lightChat(drawn, undefined, true);
+    expect(light.messages[1]).not.toHaveProperty('artifacts');
+    expect(
+      (await f.call('POST', 'state/chats', { ids, light: true, pages: true })).body.chats,
+    ).toEqual([light]);
+    expect((await f.call('GET', 'state?light=1&pages=1')).body.workspace.conversations).toEqual([
+      light,
+    ]);
+    // An upload without them is the stored chat, and one with edits keeps them.
+    const same = await f.call('POST', 'state/patch', { revision: 1, upsert: [light] });
+    expect(same.body).toMatchObject({ revision: 2, chats: { [drawn.id]: 1 } });
+    await f.call('POST', 'state/patch', { revision: 2, upsert: [{ ...light, title: 'Renamed' }] });
+    expect((await f.call('POST', 'state/chats', { ids })).body.chats).toEqual([
+      { ...drawn, title: 'Renamed' },
+    ]);
   });
 
   it('routes Undo identities without accepting caller-supplied file content or paths', async () => {
@@ -1535,6 +1573,7 @@ describe('real HTTP relay', () => {
       revision: 0,
       images: 1,
       light: 1,
+      pages: 1,
       workflows: 0,
     });
     const workspace = emptyShared();
@@ -1546,6 +1585,7 @@ describe('real HTTP relay', () => {
       revision: 1,
       images: 1,
       light: 1,
+      pages: 1,
       workflows: 0,
     });
   });

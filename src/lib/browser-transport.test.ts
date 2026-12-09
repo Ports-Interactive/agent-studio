@@ -241,11 +241,11 @@ it('preserves an initial notification target only while restoring an authenticat
   const { transport, session, replace } = await fixture();
   session('alice');
   expect(await transport.resumeBrowserRelay()).toBe(true);
-  // A copy downloaded now holds nothing this device changed.
+  // A copy downloaded now holds nothing this device changed, and none of it is saved yet.
   const fresh = { chats: [], meta: false };
-  expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, true, fresh);
+  expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, true, fresh, undefined);
   await transport.connectRelay(window.location.origin, 'bob');
-  expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, false, fresh);
+  expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, false, fresh, undefined);
 });
 
 it('turns images a Viewer copy saved inline into the references the relay keeps', async () => {

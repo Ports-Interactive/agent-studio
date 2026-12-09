@@ -2,12 +2,15 @@ import { expect, it } from 'vitest';
 import type { Conversation, Message } from './domain';
 import { sharedChatSchema } from './sync';
 import {
+  holdsWork,
   isLightMessage,
   lightChat,
   lightMessage,
   messagesById,
   restoreChat,
   restoreMessage,
+  workIds,
+  workSignature,
 } from './light-chats';
 
 const user = (id: string, text: string): Message => ({
@@ -95,8 +98,8 @@ it('makes every message of a chat light, those a rewind removed included, unless
     [reply(ids.later, 'Then this.')],
   );
   const light = lightChat(conversation);
-  expect(light.messages.every(isLightMessage)).toBe(true);
-  expect(light.rewind!.removed.every(isLightMessage)).toBe(true);
+  expect(light.messages.every((m) => isLightMessage(m))).toBe(true);
+  expect(light.rewind!.removed.every((m) => isLightMessage(m))).toBe(true);
   // The light chat is still a valid saved conversation.
   expect(sharedChatSchema.parse(light)).toEqual(light);
   // A message named to keep, such as a fork's, keeps its work.
@@ -157,4 +160,39 @@ it('restores a whole chat from the copies it names, rewound messages included', 
   // Nothing to restore: the same object.
   expect(restoreChat(conversation, (id) => found.get(id))).toBe(conversation);
   expect(restoreChat(light, () => undefined)).toBe(light);
+});
+
+const page = (revision: number) => ({
+  id: 'inventory-studies',
+  revision,
+  title: 'Inventory studies',
+  language: 'html' as const,
+  source: '<!doctype html><title>Inventory</title><img src="data:image/png;base64,iVBORw0KGgo=">',
+});
+
+it('leaves out the source of a reply’s pages only where asked, and puts it back', () => {
+  const full: Message = { ...reply(ids.reply, 'Here are the studies.'), artifacts: [page(2)] };
+  const conversation = chat([user(ids.user, 'Draw the inventory'), full]);
+  // The desktop window's light copy keeps them, since its app restores only calls and diffs.
+  expect(lightMessage(full).artifacts).toBe(full.artifacts);
+  expect(isLightMessage(lightMessage(full))).toBe(true);
+  expect(workIds(lightChat(conversation))).toEqual(new Set());
+  // The Viewer's leaves them out, and counts them as work until then.
+  const light = lightMessage(full, true);
+  expect(light).not.toHaveProperty('artifacts');
+  expect(light.blocks).toEqual([{ type: 'markdown', text: 'Here are the studies.' }]);
+  expect(isLightMessage(lightMessage(full), true)).toBe(false);
+  expect(isLightMessage(light, true)).toBe(true);
+  expect(workIds(lightChat(conversation), true)).toEqual(new Set([ids.reply]));
+  const lightened = lightChat(conversation, undefined, true);
+  expect(holdsWork(lightened, true)).toBe(false);
+  expect(sharedChatSchema.parse(lightened)).toEqual(lightened);
+  // An upload without them keeps the copy that has them, as it keeps the calls.
+  const restored = restoreMessage(light, full);
+  expect(restored.artifacts).toBe(full.artifacts);
+  expect(restored.blocks).toBe(full.blocks);
+  const found = messagesById([conversation]);
+  expect(restoreChat(lightened, (id) => found.get(id))).toEqual(conversation);
+  // A page shown again is newer work for a chat on screen.
+  expect(workSignature({ ...full, artifacts: [page(3)] })).not.toBe(workSignature(full));
 });

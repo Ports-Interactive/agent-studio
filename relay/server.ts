@@ -752,13 +752,17 @@ export function createRelay({
         }
         if (url.pathname === '/v1/state' && req.method === 'GET') {
           const value = forApp(state);
-          // The Viewer starts from light chats and reads a chat whole when it shows it.
+          // The Viewer starts from light chats and reads a chat whole when it shows it, and asks
+          // for them without their pages' source once this relay says it keeps that too.
+          const pages = url.searchParams.get('pages') === '1';
           const light =
             url.searchParams.get('light') === '1'
               ? {
                   workspace: {
                     ...value.workspace,
-                    conversations: value.workspace.conversations.map((c) => lightChat(c)),
+                    conversations: value.workspace.conversations.map((c) =>
+                      lightChat(c, undefined, pages),
+                    ),
                   },
                 }
               : {};
@@ -775,6 +779,8 @@ export function createRelay({
             images: 1,
             // Chats can be read light, and uploads keep the recorded work they leave out.
             light: 1,
+            // Light chats can leave out the source of their pages too, which uploads also keep.
+            pages: 1,
             // The workflow store's revision: it moves with every change of a workflow.
             workflows: workflows.revision(),
           });
@@ -794,8 +800,10 @@ export function createRelay({
           const value = z
             .object({
               ids: z.array(uuid),
-              // Light chats, except those named in `full`, such as the one the Viewer shows.
+              // Light chats, except those named in `full`, such as the one the Viewer shows, and
+              // with `pages` without the source of their pages either.
               light: z.boolean().optional(),
+              pages: z.boolean().optional(),
               full: z.array(uuid).optional(),
             })
             .strict()
@@ -813,7 +821,10 @@ export function createRelay({
             const conversation = held.get(id);
             if (!conversation) continue;
             if (!rest.length) {
-              const copy = value.light && !whole.has(id) ? lightChat(conversation) : conversation;
+              const copy =
+                value.light && !whole.has(id)
+                  ? lightChat(conversation, undefined, value.pages)
+                  : conversation;
               const text = JSON.stringify(references ? copy : inlineImages([copy], images)[0]);
               if (!texts.length || size + text.length <= answer) {
                 texts.push(text);

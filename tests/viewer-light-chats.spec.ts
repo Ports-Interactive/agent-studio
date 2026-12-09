@@ -7,10 +7,12 @@ import { createRelay } from '../relay/server';
 import { emptyShared } from '../src/lib/sync';
 import type { Conversation, Message } from '../src/lib/domain';
 
-// The Viewer holds chats without the work their replies recorded, which the relay keeps, and
-// reads a chat whole to show it (src/lib/light-chats.ts, docs/MOBILE.md).
+// The Viewer holds chats without the work their replies recorded, nor the source of the pages
+// they showed, which the relay keeps, and reads a chat whole to show it (src/lib/light-chats.ts,
+// docs/MOBILE.md).
 const command = 'npm run build -- --mode viewer-check';
 const changed = 'src/viewer-check.ts';
+const pageText = 'The whole report, kept on the relay.';
 
 function workspace() {
   const shared = emptyShared();
@@ -96,6 +98,15 @@ function workspace() {
         },
         { type: 'markdown', text: 'The build passes again.' },
       ],
+      artifacts: [
+        {
+          id: 'build-report',
+          revision: 1,
+          title: 'Build report',
+          language: 'html',
+          source: `<!doctype html><title>Build report</title><p>${pageText}</p>`,
+        },
+      ],
       fileChanges: {
         revision: 1,
         limited: false,
@@ -167,16 +178,22 @@ test('the Viewer keeps chats light, shows the open chat whole and never erases r
     expect(cache).not.toContain(command);
     expect(cache).not.toContain(changed);
     expect(cache).not.toContain('Checking the build output first.');
+    expect(cache).not.toContain(pageText);
 
-    // Opening the chat reads it whole: its Work history and Files edited are there.
+    // Opening the chat reads it whole: its Work history, Files edited and page are there.
     await page.getByRole('tab', { name: /^Active/ }).click();
     await page.getByRole('button', { name: 'Fix the build', exact: true }).click();
     await expect(page.getByText('The build passes again.', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Build report Open HTML', exact: true }),
+    ).toBeVisible();
     await page.locator('summary[aria-label="Work history"]').click();
     await expect(page.getByText('Ran 1 command', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: /^Files edited/ }).click();
     await expect(page.getByText(changed).first()).toBeVisible();
-    expect(JSON.stringify(await viewerCache(page))).not.toContain(command);
+    const shown = JSON.stringify(await viewerCache(page));
+    expect(shown).not.toContain(command);
+    expect(shown).not.toContain(pageText);
 
     // A fork copies the recorded work, which reaches the relay with it.
     await page.getByRole('button', { name: 'Fork conversation', exact: true }).click();
@@ -187,6 +204,7 @@ test('the Viewer keeps chats light, shows the open chat whole and never erases r
     const fork = (await state()).conversations.find((c) => c.title.endsWith('(fork)'))!;
     expect(JSON.stringify(fork)).toContain(command);
     expect(JSON.stringify(fork)).toContain(changed);
+    expect(JSON.stringify(fork)).toContain(pageText);
 
     // An edit here goes out light, and the relay keeps the work it left out.
     await page.getByRole('tab', { name: /^Active/ }).click();

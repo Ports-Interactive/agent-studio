@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { initialWorkspace } from './domain';
+import { initialWorkspace, type Conversation } from './domain';
 import { sharedWorkspace } from './sync';
 import {
   BrowserWorkspaceStorageError,
@@ -267,6 +267,8 @@ it('opens a conversation whose entry another tab removed as the checkpoint holds
   expect(read?.workspace.conversations.map((c) => c.title)).toEqual([
     'Synced before, as the relay had it',
   ]);
+  // The next save writes it, which its entry no longer holds.
+  expect(read?.changed).toEqual([synced.id]);
 });
 
 const recorded = (title: string, status: 'complete' | 'running' = 'complete') => ({
@@ -318,8 +320,55 @@ it('reads a copy saved whole light, keeping whole only the work the relay lacks'
   expect(light.messages[0].blocks).toHaveLength(1);
   // A message only this device holds stays whole until it reaches the relay.
   expect(whole.messages[0]).toEqual(fork.messages[0]);
+  expect(read.changed).toEqual([synced.id]);
   // A copy already light reads back unchanged.
   await saveBrowserWorkspace(store, key, read.workspace, undefined, () => true);
   data.set(`${key}:sync`, JSON.stringify({ ...scope, base: read.base }));
-  expect((await readBrowserWorkspace(store, scope, true))!.lightened).toBe(false);
+  const again = (await readBrowserWorkspace(store, scope, true))!;
+  expect(again.lightened).toBe(false);
+  expect(again.changed).toEqual([]);
+});
+
+it('reads a copy saved with its pages without their source, naming what the read changed', async () => {
+  const { store, data } = memoryStore();
+  const page = {
+    id: 'studies',
+    revision: 1,
+    title: 'Studies',
+    language: 'html' as const,
+    source: '<!doctype html><title>Studies</title>',
+  };
+  const shown = (title: string): Conversation => {
+    const conversation = recorded(title);
+    return { ...conversation, messages: [{ ...conversation.messages[0], artifacts: [page] }] };
+  };
+  const synced = shown('Synced');
+  const fork = shown('Forked here');
+  const titled: Conversation = { ...chat('Titled later'), titleStatus: 'pending' };
+  const base = initialWorkspace();
+  base.conversations.push(synced, titled);
+  data.set(`${key}:sync`, checkpoint(base));
+  const workspace = initialWorkspace();
+  workspace.conversations.push(synced, fork, titled);
+  await saveBrowserWorkspace(store, key, workspace, undefined, () => true);
+  // Read light alone, as for a relay that keeps no pages, they stay.
+  const light = (await readBrowserWorkspace(store, scope, true))!;
+  expect(light.workspace.conversations[0].messages[0].artifacts).toEqual([page]);
+  // With pages the relay's messages leave them out, and the read names what it changed: those,
+  // and a title it no longer waits for.
+  const read = (await readBrowserWorkspace(store, scope, true, true))!;
+  expect(read.lightened).toBe(true);
+  expect(read.base.conversations[0].messages[0]).not.toHaveProperty('artifacts');
+  const [left, whole, renamed] = read.workspace.conversations;
+  expect(left.messages[0]).not.toHaveProperty('artifacts');
+  expect(whole.messages[0].artifacts).toEqual([page]);
+  expect(renamed.titleStatus).toBe('fallback');
+  expect(read.changed).toEqual([synced.id, titled.id]);
+  // What the checkpoint holds as it is saved is one copy, and the rest are the page's own.
+  expect(left).toBe(read.base.conversations[0]);
+  expect(renamed).not.toBe(read.base.conversations[1]);
+  // Saved as it was read, the next read changes nothing.
+  await saveBrowserWorkspace(store, key, read.workspace, undefined, () => true);
+  data.set(`${key}:sync`, JSON.stringify({ ...scope, base: read.base }));
+  expect((await readBrowserWorkspace(store, scope, true, true))!.changed).toEqual([]);
 });

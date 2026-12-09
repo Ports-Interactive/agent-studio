@@ -8,6 +8,7 @@ import {
 import { z } from 'zod';
 import { sharedSchema, type SharedWorkspace } from './sync';
 import { lightChat, messageIds } from './light-chats';
+import { jsonEqual } from './json-equal';
 
 export type BrowserWorkspaceScope = {
   url: string;
@@ -219,6 +220,9 @@ export async function readBrowserWorkspace(
   // Whether this connection holds chats light (src/lib/light-chats.ts). A copy an earlier release
   // saved whole is read light, one conversation at a time.
   light = false,
+  // Whether it holds them without the source of their pages too, which a copy saved before that
+  // still has.
+  pages = false,
 ) {
   const key = browserScopeKey(scope);
   // The index and its conversations are read together: another tab writing between two reads
@@ -248,7 +252,7 @@ export async function readBrowserWorkspace(
     // saved, so the caller writes the checkpoint back light instead of reading it whole again.
     let lightened = false;
     const lighter = (conversation: Conversation, keep?: (message: Message) => boolean) => {
-      const light = lightChat(conversation, keep);
+      const light = lightChat(conversation, keep, pages);
       if (light !== conversation) lightened = true;
       return light;
     };
@@ -281,24 +285,38 @@ export async function readBrowserWorkspace(
     const stored = new Map(entries.map(([entry, value]) => [entry, value]));
     entries.length = 0;
     const checkpointed = new Map(base.conversations.map((c) => [c.id, c]));
+    // The conversations this read changed from their saved entries, which alone the first save
+    // writes again: the rest are saved as they are.
+    const changed = new Set<string>();
     const conversations = order.flatMap((id) => {
       const value = stored.get(chatKey(key, id));
       stored.delete(chatKey(key, id));
-      if (typeof value === 'string') return [kept(JSON.parse(value))];
+      if (typeof value === 'string') {
+        const saved = JSON.parse(value);
+        const conversation = kept(saved);
+        if (conversation !== saved) changed.add(id);
+        return [conversation];
+      }
       // Another tab of this workspace removes the entry of a conversation it never received,
       // after this index listed it. The conversation opens as the checkpoint holds it, and the
       // relay's copy merges over it, rather than locking this browser out of its workspace. One
       // the checkpoint lacks returns from the relay on the next sync if it ever reached it.
       const synced = checkpointed.get(id);
+      if (synced) changed.add(id);
       return synced ? [synced] : [];
     });
-    return {
-      workspace: restoreWorkspace({ ...parsed, chats: undefined, conversations }, viewer),
-      base,
-      revisions,
-      lightened,
-      unpublished,
-    };
+    const workspace = restoreWorkspace(
+      { ...parsed, chats: undefined, conversations },
+      { ...viewer, changed },
+    );
+    // A conversation saved as the checkpoint holds it is the checkpoint's own, so the page keeps
+    // one copy of it, as after signing in: reading both, a start held twice what signing in did,
+    // 900 MB on a phone on 2026-12-09. The page's state never writes into what it was given.
+    workspace.conversations = workspace.conversations.map((conversation) => {
+      const synced = checkpointed.get(conversation.id);
+      return synced && jsonEqual(synced, conversation) ? synced : conversation;
+    });
+    return { workspace, base, revisions, lightened, unpublished, changed: [...changed] };
   } catch {
     throw new BrowserWorkspaceStorageError();
   }

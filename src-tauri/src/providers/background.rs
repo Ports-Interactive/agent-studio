@@ -11,11 +11,21 @@
 //! with an empty result. So a declared task counts as reported only by the result naming its
 //! run, or by its notification replayed inside a turn (requested 2026-11-25, after replies
 //! ended at a monitor's event and at such an empty result while their work went on unseen).
+//!
+//! An agent or a workflow in the background holds the reply the same way until its report was
+//! read, not only while it runs (reported 2026-12-08, after a workflow's step ended completed with
+//! "Holding it until the type-design agent reports back."). One that finishes while the model
+//! writes the last message of its turn leaves its report in the CLI's queue, and the CLI begins
+//! the turn that reads it milliseconds after that turn's result. Claude Code says when nothing is
+//! queued for it any more (`rests`), so a report the model read in a way no line tells of, as a
+//! sub-agent reads those of its own agents, holds the reply no longer than that.
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub const TOOL: &str = "await_background_tasks";
 const CLAUDE_NAME: &str = "mcp__agent_studio__await_background_tasks";
+/// Has Claude Code say when its session rests (`rests`), which it does only for hosts that ask.
+pub const STATE_EVENTS: (&str, &str) = ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
 pub const DESCRIPTION: &str = "Keep your reply open while you wait for background tasks you started. Agent Studio tells the user that a reply is finished when your turn ends, so call this right before ending a turn in which you wait for finite background work whose results you still need: tests, builds, type checks, installs, migrations or CI polling started with run_in_background or Monitor. Pass their IDs in task_ids, then end your turn: you are re-invoked when each task finishes, and the reply completes after your final turn. Never pass servers, watchers or an app you launched for the user to try; they keep running after the reply ends. Background agents and Workflow tool runs are awaited automatically. An Agent Studio workflow run (workflow_run, dynamic_start) is not: wait for one with workflow_status and wait: true before you end your turn.";
 /// Said of an ID that is an Agent Studio workflow run's rather than a background task's.
 const WORKFLOW_RUN: &str = "An Agent Studio workflow run is waited for with workflow_status and wait: true, which answers once the run has ended.";
@@ -36,16 +46,22 @@ struct Task {
     call: String,
     /// The parent's launching call returned while the task kept running.
     background: bool,
+    /// The CLI started it in the background, whoever launched it: the parent, one of its
+    /// sub-agents, or the CLI itself, waking a sub-agent for what that one had left running.
+    detached: bool,
+    /// An agent or a workflow, whose report the reply waits for without its being declared.
+    delegated: bool,
     running: bool,
     /// The CLI's run of the task, which the turn reporting it names (`origin.runId`).
     run: Option<String>,
 }
 
-/// Declared background tasks of one reply, and whether a model turn is in progress.
+/// The background tasks whose outcome one reply waits for, and whether a model turn is in progress.
 #[derive(Default)]
 pub struct AwaitedTasks {
     tasks: HashMap<String, Task>,
-    /// Declared tasks; true once finished but not yet delivered to the model.
+    /// Declared tasks, and the agents and workflows that finished in the background; true once
+    /// finished but not yet delivered to the model.
     awaited: HashMap<String, bool>,
     /// Parent calls of this tool, matched to their MCP request by input.
     requests: HashMap<String, Value>,
@@ -100,6 +116,14 @@ impl AwaitedTasks {
             }
             "system" => match value["subtype"].as_str().unwrap_or_default() {
                 "init" if parent => self.turn_started(),
+                // A turn begins with the user's own hooks for its prompt, however long they take.
+                "hook_started" if parent && value["hook_event"] == "UserPromptSubmit" => {
+                    self.turn_started()
+                }
+                "session_state_changed" if rests(value) => {
+                    self.idle = true;
+                    self.release();
+                }
                 "task_started" => self.started(value),
                 "task_notification" => self.finished(value, value["status"].as_str()),
                 "task_updated" => self.finished(
@@ -131,9 +155,7 @@ impl AwaitedTasks {
         }
         // Reports queued together share the turn of the last: the CLI ends each one before it
         // with an empty result, and the turn they share follows at once.
-        self.folded = value["origin"]["kind"] == "task-notification"
-            && value["num_turns"] == 0
-            && value["is_error"] != true;
+        self.folded = unanswered(value) && value["result"] == "";
     }
     /// The turn naming this run reported its task to the model.
     fn reported(&mut self, run: &str) {
@@ -149,6 +171,8 @@ impl AwaitedTasks {
         let task = Task {
             call,
             background: false,
+            detached: value["is_backgrounded"] == true,
+            delegated: delegated(value),
             running: true,
             run: filled(&value["run_id"]),
         };
@@ -158,17 +182,24 @@ impl AwaitedTasks {
         let (Some(id), Some(status)) = (value["task_id"].as_str(), status) else {
             return;
         };
+        // The CLI re-invokes the model with the outcome; a stopped task wakes nobody.
+        let reports = matches!(status, "completed" | "failed");
+        let mut undeclared = false;
         if let Some(task) = self.tasks.get_mut(id) {
-            task.running = false;
+            // Several lines tell of one end, which is reported once.
+            let ended = std::mem::replace(&mut task.running, false);
+            undeclared = ended && task.delegated && (task.background || task.detached);
             if let Some(run) = filled(&value["run_id"]) {
                 task.run = Some(run);
             }
         }
         match self.awaited.get_mut(id) {
-            // The CLI re-invokes the model with the outcome; a stopped task wakes nobody.
-            Some(finished) if matches!(status, "completed" | "failed") => *finished = true,
+            Some(finished) if reports => *finished = true,
             Some(_) => {
                 self.awaited.remove(id);
+            }
+            None if reports && undeclared => {
+                self.awaited.insert(id.into(), true);
             }
             None => {}
         }
@@ -184,8 +215,8 @@ impl AwaitedTasks {
             }
         }
     }
-    /// Declared tasks hold the reply until the model has received their outcome, and so does
-    /// a report the CLI carries into the turn it starts next.
+    /// Declared tasks hold the reply until the model has received their outcome, and so do
+    /// finished agents and workflows and a report the CLI carries into the turn it starts next.
     pub fn holds_reply(&self) -> bool {
         !self.awaited.is_empty() || self.folded
     }
@@ -196,16 +227,21 @@ impl AwaitedTasks {
     pub fn folded(&self) -> bool {
         self.folded
     }
-    /// Only finished declared tasks remain, or a report the CLI carries on, and no turn has
-    /// started to deliver them.
+    /// A finished task's report has yet to reach the model. The CLI begins a turn for it as soon
+    /// as the turn under way ends, interrupted or not.
+    pub fn unread(&self) -> bool {
+        self.folded || self.awaited.values().any(|finished| *finished)
+    }
+    /// Only finished tasks remain, or a report the CLI carries on, and no turn has started to
+    /// deliver them.
     pub fn expects_follow_up(&self) -> bool {
         self.idle
             && (self.folded || !self.awaited.is_empty())
             && self.awaited.values().all(|finished| *finished)
     }
-    /// The CLI started no turn for the finished tasks, so the model already has them.
+    /// The CLI starts no turn for the tasks that finished, so the model already has them.
     pub fn release(&mut self) {
-        self.awaited.clear();
+        self.awaited.retain(|_, finished| !*finished);
         self.folded = false;
     }
     pub fn running(&self) -> impl Iterator<Item = &str> {
@@ -294,6 +330,31 @@ impl AwaitedTasks {
     }
 }
 
+/// Claude Code's own word that its session rests (`STATE_EVENTS`): right after a turn's result
+/// when nothing is queued for the model and none of its agents or workflows runs, whatever shells
+/// and servers do. A result it follows with another turn has none.
+pub fn rests(value: &Value) -> bool {
+    value["type"] == "system"
+        && value["subtype"] == "session_state_changed"
+        && value["state"] == "idle"
+}
+
+/// Whether a task is one of the agents or workflows a reply waits for undeclared.
+pub fn delegated(started: &Value) -> bool {
+    matches!(
+        started["task_type"].as_str(),
+        Some("local_agent" | "local_workflow")
+    )
+}
+
+/// A turn the CLI began for a finished task's report and ended without asking the model: the
+/// report goes on in the next turn, or a hook of the user's refused it. It answers nothing.
+pub fn unanswered(result: &Value) -> bool {
+    result["origin"]["kind"] == "task-notification"
+        && result["num_turns"] == 0
+        && result["is_error"] != true
+}
+
 fn filled(value: &Value) -> Option<String> {
     value.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
@@ -372,6 +433,111 @@ mod tests {
             origin["runId"] = run.into();
         }
         json!({"type":"result","subtype":"success","parent_tool_use_id":null,"is_error":false,"num_turns":turns,"result":"","origin":origin})
+    }
+
+    /// An agent as Claude Code 2.1.337 starts it in the background, for the parent or for one of
+    /// its sub-agents.
+    fn agent(state: &mut AwaitedTasks, task: &str, parent: Option<&str>) {
+        state.observe(&json!({"type":"system","subtype":"task_started","task_id":task,"run_id":format!("run-{task}"),"tool_use_id":format!("{task}-call"),"task_type":"local_agent","is_backgrounded":true,"parent_task_id":parent}));
+    }
+    fn agent_ended(state: &mut AwaitedTasks, task: &str, status: &str) {
+        let updated = if status == "stopped" {
+            "killed"
+        } else {
+            status
+        };
+        state.observe(&json!({"type":"system","subtype":"task_updated","task_id":task,"run_id":format!("run-{task}"),"patch":{"status":updated}}));
+        state.observe(&json!({"type":"system","subtype":"task_notification","task_id":task,"run_id":format!("run-{task}"),"status":status}));
+    }
+    fn state_changed(state: &str) -> Value {
+        json!({"type":"system","subtype":"session_state_changed","state":state})
+    }
+
+    #[test]
+    fn an_agent_that_finished_holds_the_reply_until_its_report_was_read() {
+        for status in ["completed", "failed"] {
+            // It finishes while the model writes the last message of its turn.
+            let mut state = AwaitedTasks::default();
+            agent(&mut state, "reviewer", None);
+            assert!(!state.holds_reply(), "its running is counted elsewhere");
+            agent_ended(&mut state, "reviewer", status);
+            assert!(state.unread() && !state.expects_follow_up());
+            state.observe(&result());
+            assert!(state.holds_reply() && state.expects_follow_up(), "{status}");
+            assert_eq!(state.running().count(), 0, "Stop has nothing to stop");
+            state.observe(&init());
+            assert!(state.holds_reply() && !state.expects_follow_up());
+            state.observe(&reported(Some("run-reviewer"), 2));
+            assert!(!state.holds_reply() && !state.unread(), "{status}");
+            // A late line about the same end brings no second report.
+            agent_ended(&mut state, "reviewer", status);
+            assert!(!state.holds_reply());
+            // Woken again, it reports again.
+            agent(&mut state, "reviewer", None);
+            agent_ended(&mut state, "reviewer", status);
+            assert!(state.unread());
+        }
+        // One the model or the user stopped reports nothing.
+        let mut state = AwaitedTasks::default();
+        agent(&mut state, "reviewer", None);
+        agent_ended(&mut state, "reviewer", "stopped");
+        state.observe(&result());
+        assert!(!state.holds_reply());
+        // One the parent waited for returned its report as its call's result.
+        state.observe(&json!({"type":"system","subtype":"task_started","task_id":"reader","run_id":"run-reader","tool_use_id":"reader-call","task_type":"local_agent","is_backgrounded":false}));
+        agent_ended(&mut state, "reader", "completed");
+        state.observe(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"reader-call","content":"Read"}]}}));
+        state.observe(&result());
+        assert!(!state.holds_reply());
+        // So does a workflow, which no line calls one in the background: its call returned.
+        state.observe(&json!({"type":"system","subtype":"task_started","task_id":"flow","run_id":"run-flow","tool_use_id":"flow-call","task_type":"local_workflow"}));
+        state.observe(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"flow-call","content":"Started"}]}}));
+        agent_ended(&mut state, "flow", "completed");
+        state.observe(&result());
+        assert!(state.holds_reply());
+        // A server or any other shell nobody declared never holds it, finished or not.
+        let mut state = AwaitedTasks::default();
+        launch_run(&mut state, "server", "run-server");
+        state.observe(&finished_run("server", "run-server"));
+        state.observe(&result());
+        assert!(!state.holds_reply() && !state.unread());
+    }
+
+    #[test]
+    fn a_cli_that_rests_has_given_the_model_every_report_there_was() {
+        // A sub-agent reads the report of its own agent, of which the parent hears nothing.
+        let mut state = AwaitedTasks::default();
+        agent(&mut state, "helper", Some("reviewer"));
+        agent_ended(&mut state, "helper", "completed");
+        state.observe(&result());
+        assert!(state.expects_follow_up());
+        for other in ["running", "requires_action"] {
+            state.observe(&state_changed(other));
+            assert!(state.holds_reply(), "{other}");
+        }
+        state.observe(&state_changed("idle"));
+        assert!(!state.holds_reply() && !state.turn_active());
+        // What still runs holds the reply on: shells never keep the CLI from resting.
+        launch_run(&mut state, "tests", "run-tests");
+        declare(&mut state, "await", json!({"task_ids":["tests"]}));
+        state.observe(&result());
+        state.observe(&state_changed("idle"));
+        assert!(state.holds_reply() && !state.expects_follow_up());
+        state.observe(&finished_run("tests", "run-tests"));
+        assert!(state.expects_follow_up());
+        // The turn that reads it begins with the user's hooks for its prompt.
+        state.observe(&json!({"type":"system","subtype":"hook_started","hook_event":"Stop"}));
+        assert!(state.expects_follow_up());
+        state.observe(
+            &json!({"type":"system","subtype":"hook_started","hook_event":"UserPromptSubmit"}),
+        );
+        assert!(state.holds_reply() && !state.expects_follow_up());
+        // One of them may refuse the report, which then goes on in no turn.
+        let mut refused = reported(Some("run-tests"), 0);
+        refused["result"] = "UserPromptSubmit operation blocked by hook".into();
+        assert!(unanswered(&refused));
+        state.observe(&refused);
+        assert!(!state.holds_reply() && !state.folded());
     }
 
     #[test]

@@ -16,6 +16,17 @@ const FOCUS_EVENT: &str = "studio-claude-page-focus";
 /// The event that tells the page an account's pane ended with its browser process.
 #[cfg_attr(not(windows), allow(dead_code))]
 const ENDED_EVENT: &str = "studio-claude-page-ended";
+/// The event that tells the page an account's pane could not start, and why.
+#[cfg_attr(not(windows), allow(dead_code))]
+const FAILED_EVENT: &str = "studio-claude-page-failed";
+
+/// What the page hears of a pane that could not start.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Failure {
+    account: String,
+    error: String,
+}
 #[cfg(not(windows))]
 const UNSUPPORTED: &str = "claude.ai artifacts open in the browser on this computer.";
 
@@ -201,19 +212,43 @@ pub fn window_moved() {
 #[cfg(windows)]
 mod native {
     use super::{
-        answers_its_opener, destination, Bounds, Destination, Request, ENDED_EVENT, FOCUS_EVENT,
+        answers_its_opener, destination, Bounds, Destination, Failure, Request, ENDED_EVENT,
+        FAILED_EVENT, FOCUS_EVENT,
     };
     use crate::appearance::Appearance;
     use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
     use tauri::{AppHandle, Manager};
+    use webview2_com::{
+        CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+        CreateCoreWebView2EnvironmentCompletedHandler,
+        Microsoft::Web::WebView2::Win32::{
+            CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller,
+            ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+        },
+    };
+    use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::{
         Foundation::HWND,
-        UI::WindowsAndMessaging::{DestroyWindow, GetParent},
+        Globalization::{
+            GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
+        },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetClassNameW, GetParent, GetWindow, ShowWindow,
+            GW_CHILD, GW_HWNDNEXT, SW_HIDE, WINDOW_EX_STYLE, WS_CHILD,
+        },
     };
     use wry::{
         dpi::{LogicalPosition, LogicalSize},
-        MemoryUsageLevel, Rect, Theme, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+        MemoryUsageLevel, Rect, Theme, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+        WebViewExtWindows,
     };
+
+    /// How long a pane's WebView2 may take to start before a new request starts it again: its
+    /// loader gives up after about a minute (65 seconds for a profile that could not start, seen
+    /// 2026-12-08), so one that never answers has stopped.
+    const START_PATIENCE: Duration = Duration::from_secs(120);
 
     struct Pane {
         account: String,
@@ -225,20 +260,48 @@ mod native {
         url: String,
         load: String,
         dark: bool,
-        _context: WebContext,
     }
 
     #[derive(Default)]
     struct Panes {
         list: Vec<Pane>,
-        /// The view whose request showed a pane last, and that pane's account.
-        shown: Option<(String, String)>,
+        /// The latest request that showed a pane: a hide must come from its view, and a pane
+        /// still starting shows as it asks once it can.
+        shown: Option<Request>,
         /// The latest request carried out.
         seq: u64,
+        /// The accounts whose WebView2 is starting, since when.
+        starting: HashMap<String, Instant>,
+    }
+
+    /// An account's WebView2 that started, and made a controller of its own in a hidden window:
+    /// it answers, so wry makes the pane at once.
+    struct Started {
+        environment: ICoreWebView2Environment,
+        _probe: Probe,
+    }
+
+    /// The controller that showed WebView2 answers, and the hidden window that holds it, which
+    /// go once the pane is made or not wanted.
+    struct Probe {
+        controller: ICoreWebView2Controller,
+        holder: isize,
+    }
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            // SAFETY: a controller and a window made on this thread, which only this holds.
+            unsafe {
+                let _ = self.controller.Close();
+                let _ = DestroyWindow(HWND(self.holder as _));
+            }
+        }
     }
 
     thread_local! {
         static PANES: RefCell<Panes> = RefCell::new(Panes::default());
+        /// Each account's WebView2 as it answers, until the window thread builds its pane.
+        static STARTED: RefCell<HashMap<String, Result<Started, String>>> =
+            RefCell::new(HashMap::new());
     }
 
     /// Runs `work` on the window thread, where WebView2 lives, and waits for its answer.
@@ -294,7 +357,7 @@ mod native {
                     && panes
                         .shown
                         .as_ref()
-                        .is_some_and(|(view, _)| *view == request.view)
+                        .is_some_and(|shown| shown.view == request.view)
                 {
                     panes.shown = None;
                     for pane in &panes.list {
@@ -304,9 +367,9 @@ mod native {
             });
             return Ok(());
         };
-        let shown = PANES.with_borrow_mut(|panes| {
+        PANES.with_borrow_mut(|panes| {
             if !newer(panes, request.seq) {
-                return Some(Ok(()));
+                return Ok(());
             }
             // Panes of a window that is gone went with it.
             let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut panes.list)
@@ -314,37 +377,253 @@ mod native {
                 .partition(|pane| pane.window == hwnd);
             panes.list = kept;
             gone.into_iter().for_each(close);
-            panes.shown = Some((request.view.clone(), request.account.clone()));
+            panes.shown = Some(request.clone());
             for pane in panes.list.iter().filter(|p| p.account != request.account) {
                 hide(pane);
             }
-            let pane = panes
+            if let Some(pane) = panes
                 .list
                 .iter_mut()
-                .find(|pane| pane.account == request.account)?;
-            Some(show(app, pane, &request, bounds))
-        });
-        if let Some(result) = shown {
-            return result;
+                .find(|pane| pane.account == request.account)
+            {
+                return show(app, pane, &request, bounds);
+            }
+            // Its WebView2 starts without holding up the window thread, where every other pane,
+            // the page's next requests and the window's own controls wait while wry makes one:
+            // a profile that could not start held them for 65 seconds, and its pane stayed over
+            // the page, empty, for good (2026-12-08). The pane shows once it can, as the page asks
+            // then (`begun`).
+            let now = Instant::now();
+            let starting = panes
+                .starting
+                .get(&request.account)
+                .is_some_and(|since| now.duration_since(*since) < START_PATIENCE);
+            if !starting {
+                start(app, &request.account, hwnd)?;
+                panes.starting.insert(request.account.clone(), now);
+            }
+            Ok(())
+        })
+    }
+
+    /// Starts an account's WebView2, in its own profile folder, as wry starts one: without Edge's
+    /// mini menu and SmartScreen, in the user's language. A controller of its own, in a hidden
+    /// window, then shows it answers: making one is the step that held the window thread for 65
+    /// seconds when wry made it, and its answer comes back to the window thread, which then has
+    /// wry make the pane at once (`begun`).
+    fn start(app: &AppHandle, account: &str, main: isize) -> Result<(), String> {
+        let folder = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "Cannot locate app data")?
+            .join("claude-ai")
+            .join(account);
+        std::fs::create_dir_all(&folder).map_err(|e| format!("Cannot keep claude.ai here: {e}"))?;
+        let options = CoreWebView2EnvironmentOptions::default();
+        // SAFETY: setters of options this function owns.
+        unsafe {
+            options.set_additional_browser_arguments(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".into(),
+            );
+            options.set_are_browser_extensions_enabled(false);
+            options.set_language(language());
         }
-        // WebView2 starts while the window thread keeps taking messages, so nothing is borrowed
-        // meanwhile, and a request carried out meanwhile still decides what shows.
-        let pane = build(app, &window, hwnd, &request, bounds)?;
-        PANES.with_borrow_mut(|panes| {
-            if panes.list.iter().any(|p| p.account == request.account) {
-                close(pane);
-                return;
+        // SAFETY: a hidden child of the main window, on its thread.
+        let holder = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_CHILD,
+                0,
+                0,
+                0,
+                0,
+                Some(HWND(main as _)),
+                None,
+                None,
+                None,
+            )
+        }
+        .map_err(|e| format!("claude.ai did not start: {}", described(&e)))?
+        .0 as isize;
+        let (handle, named) = (app.clone(), account.to_owned());
+        let answered = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+            move |error, environment| {
+                let environment = match error
+                    .map_err(|e| described(&e))
+                    .and_then(|()| environment.ok_or_else(String::new))
+                {
+                    Ok(environment) => environment,
+                    Err(error) => {
+                        settle(&handle, &named, Err(error), holder);
+                        return Ok(());
+                    }
+                };
+                let (app, account, answering) =
+                    (handle.clone(), named.clone(), environment.clone());
+                let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+                    move |error, controller| {
+                        let started = error
+                            .map_err(|e| described(&e))
+                            .and_then(|()| controller.ok_or_else(String::new))
+                            .map(|controller| Started {
+                                environment: answering.clone(),
+                                _probe: Probe { controller, holder },
+                            });
+                        settle(&app, &account, started, holder);
+                        Ok(())
+                    },
+                ));
+                // SAFETY: a live environment and the hidden window made for it, on the window
+                // thread, with a handler WebView2 keeps until it answers.
+                if let Err(error) =
+                    unsafe { environment.CreateCoreWebView2Controller(HWND(holder as _), &made) }
+                {
+                    settle(&handle, &named, Err(described(&error)), holder);
+                }
+                Ok(())
+            },
+        ));
+        // SAFETY: WebView2's own entry point, with a folder and options that outlive the call
+        // and a handler it keeps until it answers.
+        unsafe {
+            CreateCoreWebView2EnvironmentWithOptions(
+                PCWSTR::null(),
+                &HSTRING::from(folder.as_os_str()),
+                &ICoreWebView2EnvironmentOptions::from(options),
+                &answered,
+            )
+        }
+        .map_err(|e| {
+            // SAFETY: the hidden window made above, which nothing else holds.
+            let _ = unsafe { DestroyWindow(HWND(holder as _)) };
+            format!("claude.ai did not start: {}", described(&e))
+        })
+    }
+
+    /// Keeps how an account's WebView2 answered for the window thread, which builds its pane
+    /// after what it is doing now. One that failed leaves no window.
+    fn settle(app: &AppHandle, account: &str, started: Result<Started, String>, holder: isize) {
+        let started = started.map_err(|error| {
+            // SAFETY: the hidden window made for it, which nothing else holds.
+            let _ = unsafe { DestroyWindow(HWND(holder as _)) };
+            if error.is_empty() {
+                "claude.ai did not start.".to_string()
+            } else {
+                format!("claude.ai did not start: {error}")
             }
-            let wanted = panes
-                .shown
-                .as_ref()
-                .is_some_and(|(_, account)| *account == pane.account);
-            if !wanted {
-                hide(&pane);
-            }
-            panes.list.push(pane);
         });
-        Ok(())
+        // One it replaces closes its probe after the borrow, which nothing then holds.
+        let replaced = STARTED.with_borrow_mut(|all| all.insert(account.to_owned(), started));
+        drop(replaced);
+        let account = account.to_owned();
+        later(app, move |app| begun(app, &account));
+    }
+
+    /// The user's display language, as wry tells WebView2 it.
+    fn language() -> String {
+        let mut name = [0u16; MAX_LOCALE_NAME as usize];
+        // SAFETY: a buffer as long as the longest locale name.
+        unsafe {
+            LCIDToLocaleName(
+                GetUserDefaultUILanguage() as u32,
+                Some(&mut name),
+                LOCALE_ALLOW_NEUTRAL_NAMES,
+            );
+        }
+        String::from_utf16_lossy(&name)
+    }
+
+    /// A Windows error as a line for the panel.
+    fn described(error: &windows::core::Error) -> String {
+        let message = error.message();
+        let message = message.trim().trim_end_matches('.');
+        if message.is_empty() {
+            format!("{:#010X}", error.code().0)
+        } else {
+            message.to_string()
+        }
+    }
+
+    /// Runs `work` on the window thread after what it is doing now: WebView2's callbacks run on
+    /// that thread, where Tauri would run the work at once, inside the callback.
+    fn later(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'static) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || work(&handle));
+        });
+    }
+
+    /// An account's WebView2 answered: its pane is built for what the page asks of that account
+    /// now, hidden until it can show it, or the page hears why it could not start.
+    fn begun(app: &AppHandle, account: &str) {
+        let Some(started) = STARTED.with_borrow_mut(|all| all.remove(account)) else {
+            return;
+        };
+        PANES.with_borrow_mut(|panes| panes.starting.remove(account));
+        // Its probe goes when this ends, once wry made the pane with WebView2 answering.
+        let Started {
+            environment,
+            _probe: _answers,
+        } = match started {
+            Ok(started) => started,
+            Err(error) => return failed(app, account, error),
+        };
+        // Another chat, Settings or a closed panel may have come meanwhile; the environment
+        // goes then, and its browser with it.
+        let Some((request, bounds)) = PANES.with_borrow(|panes| wanted(panes, account)) else {
+            return;
+        };
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let Ok(hwnd) = window.hwnd().map(|hwnd| hwnd.0 as isize) else {
+            return;
+        };
+        let pane = match build(app, &window, hwnd, &request, bounds, environment) {
+            Ok(pane) => pane,
+            Err(error) => return failed(app, account, error),
+        };
+        let shown = PANES.with_borrow_mut(|panes| {
+            if panes.list.iter().any(|p| p.account == account) {
+                close(pane);
+                return Ok(());
+            }
+            let mut pane = pane;
+            // Requests carried out while WebView2 made it may have moved or hidden it.
+            let shown = match wanted(panes, account) {
+                Some((now, bounds)) => show(app, &mut pane, &now, bounds),
+                None => {
+                    hide(&pane);
+                    Ok(())
+                }
+            };
+            panes.list.push(pane);
+            shown
+        });
+        if let Err(error) = shown {
+            failed(app, account, error);
+        }
+    }
+
+    /// The request the page last made of an account's pane, and where, while it wants it shown.
+    fn wanted(panes: &Panes, account: &str) -> Option<(Request, Bounds)> {
+        let shown = panes
+            .shown
+            .as_ref()
+            .filter(|shown| shown.account == account)?;
+        Some((shown.clone(), shown.bounds?))
+    }
+
+    /// Tells the page why an account's pane cannot show.
+    fn failed(app: &AppHandle, account: &str, error: String) {
+        let failure = Failure {
+            account: account.to_owned(),
+            error,
+        };
+        let _ = tauri::Emitter::emit_to(app, "main", FAILED_EVENT, failure);
     }
 
     /// Whether a request is later than every one carried out, which it then becomes.
@@ -395,25 +674,23 @@ mod native {
         }
     }
 
+    /// Makes the pane of a request's account in the WebView2 it started, hidden until the page
+    /// wants it shown.
     fn build(
         app: &AppHandle,
         window: &tauri::WebviewWindow,
         hwnd: isize,
         request: &Request,
         bounds: Bounds,
+        environment: ICoreWebView2Environment,
     ) -> Result<Pane, String> {
-        let folder = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?
-            .join("claude-ai")
-            .join(&request.account);
-        std::fs::create_dir_all(&folder).map_err(|e| format!("Cannot keep claude.ai here: {e}"))?;
-        let mut context = WebContext::new(Some(folder));
+        let before = containers(hwnd);
         let opener = app.clone();
-        let webview = WebViewBuilder::new_with_web_context(&mut context)
+        let built = WebViewBuilder::new()
+            .with_environment(environment)
             .with_url(&request.url)
             .with_bounds(rect(bounds, zoom(app)))
+            .with_visible(false)
             .with_focused(false)
             .with_background_color(background(app))
             .with_devtools(cfg!(debug_assertions))
@@ -427,8 +704,25 @@ mod native {
                 }
                 Destination::Nowhere => false,
             })
-            .build_as_child(window)
-            .map_err(|e| format!("Cannot show claude.ai here: {e}"))?;
+            .build_as_child(window);
+        let webview = match built {
+            Ok(webview) => webview,
+            Err(error) => {
+                // wry makes the window that holds a pane before WebView2 makes its own, and
+                // leaves it behind when WebView2 then fails: it would lie over the page, empty,
+                // until the app quits.
+                let panes: Vec<isize> =
+                    PANES.with_borrow(|panes| panes.list.iter().map(|p| p.container).collect());
+                for left in containers(hwnd) {
+                    if !before.contains(&left) && !panes.contains(&left) {
+                        // SAFETY: a window wry made inside the main window on this thread, which
+                        // nothing holds.
+                        let _ = unsafe { DestroyWindow(HWND(left as _)) };
+                    }
+                }
+                return Err(format!("Cannot show claude.ai here: {error}"));
+            }
+        };
         let _ = webview.set_theme(theme(request.dark));
         let _ = webview.zoom(zoom(app));
         let controller = webview.controller();
@@ -445,8 +739,26 @@ mod native {
             url: request.url.clone(),
             load: request.load.clone(),
             dark: request.dark,
-            _context: context,
         })
+    }
+
+    /// The windows wry made to hold webviews inside the main window: its own page's and the
+    /// panes'.
+    fn containers(main: isize) -> Vec<isize> {
+        let mut found = vec![];
+        // SAFETY: walks the main window's children on its own thread.
+        let mut next = unsafe { GetWindow(HWND(main as _), GW_CHILD) }.ok();
+        while let Some(window) = next {
+            let mut class = [0u16; 32];
+            // SAFETY: a buffer of the length passed.
+            let length = unsafe { GetClassNameW(window, &mut class) };
+            let length = usize::try_from(length).unwrap_or(0).min(class.len());
+            if String::from_utf16_lossy(&class[..length]) == "WRY_WEBVIEW" {
+                found.push(window.0 as isize);
+            }
+            next = unsafe { GetWindow(window, GW_HWNDNEXT) }.ok();
+        }
+        found
     }
 
     /// Tells the page when the pane takes or leaves keyboard focus, opens the windows its pages
@@ -494,14 +806,17 @@ mod native {
             Ok(())
         }));
         let (handle, account) = (app.clone(), account.to_owned());
-        let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let exited = ProcessFailedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             // SAFETY: WebView2 calls this on the window thread with live event arguments.
             unsafe { args.ProcessFailedKind(&mut kind)? };
             if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
-                let (app, account) = (handle.clone(), account.clone());
-                let _ = handle.run_on_main_thread(move || ended(&app, &account, container));
+                // What it showed went with it: nothing empty stays over the page meanwhile.
+                // SAFETY: the pane's holder, on the window thread that made it.
+                let _ = unsafe { ShowWindow(HWND(container as _), SW_HIDE) };
+                let account = account.clone();
+                later(&handle, move |app| ended(app, &account, container));
             }
             Ok(())
         }));
@@ -513,7 +828,7 @@ mod native {
             let _ = controller.add_LostFocus(&focus(false), &mut token);
             if let Ok(webview) = controller.CoreWebView2() {
                 let _ = webview.add_NewWindowRequested(&windows, &mut token);
-                let _ = webview.add_ProcessFailed(&failed, &mut token);
+                let _ = webview.add_ProcessFailed(&exited, &mut token);
             }
         }
     }
@@ -581,6 +896,7 @@ mod native {
             std::mem::take(&mut panes.list).into_iter().for_each(close);
             panes.shown = None;
             panes.seq = 0;
+            panes.starting.clear();
         });
     }
 

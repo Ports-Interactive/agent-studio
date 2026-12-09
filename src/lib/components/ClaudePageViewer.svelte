@@ -4,7 +4,7 @@
   import { docks, panelRoom, showPanel, type PageView } from '$lib/side-panels';
   import { samePlace, slotCovered, type Place } from '$lib/claude-pages';
   import { appearance } from '$lib/appearance.svelte';
-  import { onClaudePageEnded, openLink, showClaudePage } from '$lib/transport';
+  import { onClaudePageEnded, onClaudePageFailed, openLink, showClaudePage } from '$lib/transport';
   import PanelResize from './PanelResize.svelte';
   // A claude.ai artifact inside the window (requested 2026-10-29): the modal or the side panel,
   // whose slot a WebView2 of its own covers (`src-tauri/src/claude_pages.rs`), signed in to the
@@ -144,8 +144,13 @@
     const stopEnded = onClaudePageEnded((account) => {
       if (account === view.account.toLowerCase()) error = 'claude.ai stopped.';
     });
+    // One that could not start says why, where its page would be.
+    const stopFailed = onClaudePageFailed((account, reason) => {
+      if (account === view.account.toLowerCase()) error = reason;
+    });
     return () => {
       stopEnded();
+      stopFailed();
       observer.disconnect();
       opened.disconnect();
       clearInterval(timer);

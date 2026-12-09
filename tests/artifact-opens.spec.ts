@@ -443,6 +443,87 @@ test('a reloaded window opens only what its reply does from then on', async ({ p
   await expect(claudeViewer(page)).toHaveClass(/docked/);
 });
 
+// A claude.ai pane whose WebView2 could not start held the window thread for 65 seconds, then
+// left its empty window over the page for good, so the panel could no longer be closed
+// (2026-12-08). The app now starts it aside and says why when it cannot (claude_pages.rs).
+test('a claude.ai artifact that cannot start says why where its page would be, and Reload tries again', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  await emit(page, run, publish(report, 1));
+  const panel = claudeViewer(page);
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  const shown = await lastPageRequest(page);
+  const fail = (account: string, error: string) =>
+    page.evaluate(
+      ({ account, error }) =>
+        (window as any).emitTauriEvent('studio-claude-page-failed', { account, error }),
+      { account, error },
+    );
+  // Another account's session is not this one's.
+  await fail('00000000-0000-4000-8000-0000000000ff', 'claude.ai did not start.');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  const reason = 'claude.ai did not start: Server execution failed';
+  await fail(shown.account.toLowerCase(), reason);
+  await expect(panel.getByRole('alert')).toHaveText(reason);
+  await panel.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(shown.load);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  // Closing it still closes it, and its pane hides.
+  await close(panel);
+  await expect(panels(page)).toHaveCount(0);
+  await expect.poll(async () => (await lastPageRequest(page)).bounds).toBeNull();
+  await finish(page, run, 'Published.');
+});
+
+test('the page asks the claude.ai panes one thing at a time, in order', async ({ page }) => {
+  await open(page);
+  // An app that takes its time: each request starts only once the one before was answered.
+  await page.evaluate(() => {
+    const w = window as any,
+      answer = w.__TAURI_INTERNALS__.invoke;
+    w.paneCalls = [];
+    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any, options: any) => {
+      if (command !== 'claude_page' && command !== 'close_claude_pages')
+        return answer(command, args, options);
+      const call = { command, seq: args.request?.seq ?? null, began: performance.now(), ended: 0 };
+      w.paneCalls.push(call);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      call.ended = performance.now();
+      return answer(command, args, options);
+    };
+  });
+  const run = await ask(page, 'Publish the quarterly report');
+  await emit(page, run, publish(report, 1));
+  const panel = claudeViewer(page);
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  // Another chat and back, then closed: requests come quickly after one another.
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  await settings.click();
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await close(panel);
+  await expect(panels(page)).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).paneCalls.every((c: any) => c.ended)))
+    .toBe(true);
+  const calls: { command: string; seq: number | null; began: number; ended: number }[] =
+    await page.evaluate(() => (window as any).paneCalls);
+  expect(calls.length).toBeGreaterThan(3);
+  for (const [index, call] of calls.entries()) {
+    if (!index) continue;
+    expect(
+      call.began,
+      `${call.command} began before the one before it ended`,
+    ).toBeGreaterThanOrEqual(calls[index - 1].ended);
+  }
+  const numbered = calls.flatMap((call) => (call.seq === null ? [] : [call.seq]));
+  expect(numbered).toEqual([...numbered].sort((a, b) => a - b));
+  await finish(page, run, 'Published.');
+});
+
 test('the chat stays at the line being read as an artifact opens and closes beside it @webkit', async ({
   page,
 }) => {

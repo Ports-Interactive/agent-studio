@@ -54,6 +54,12 @@ public static class HiddenDesktop {
   [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
+  [StructLayout(LayoutKind.Sequential)]
+  struct Spot { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot point);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window, ref Spot point);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -163,6 +169,42 @@ public static class HiddenDesktop {
   public static bool Show(IntPtr window, int command) {
     return There(() => ShowWindowAsync(window, command));
   }
+  // The windows inside one, the one in front first.
+  public static Hashtable[] Stack(IntPtr parent) {
+    return There(() => {
+      var found = new List<Hashtable>();
+      for (var at = GetWindow(parent, 5); at != IntPtr.Zero; at = GetWindow(at, 2)) found.Add(Describe(at)); // GW_CHILD, GW_HWNDNEXT
+      return found.ToArray();
+    });
+  }
+  // The window a click at a point of the screen reaches, then the windows that hold it.
+  public static Hashtable[] Hit(int x, int y) {
+    return There(() => {
+      var chain = new List<Hashtable>();
+      var root = GetDesktopWindow();
+      for (var at = WindowFromPoint(new Spot { X = x, Y = y }); at != IntPtr.Zero && at != root; at = GetAncestor(at, 1)) chain.Add(Describe(at));
+      return chain.ToArray();
+    });
+  }
+  // A click of the left button at a point of the screen, sent to the window there as Windows
+  // sends a click: what lies over the point takes it.
+  public static Hashtable Click(int x, int y) {
+    return There(() => {
+      var at = WindowFromPoint(new Spot { X = x, Y = y });
+      var spot = new Spot { X = x, Y = y };
+      ScreenToClient(at, ref spot);
+      var place = new IntPtr((spot.Y << 16) | (spot.X & 0xFFFF));
+      PostMessage(at, 0x0200, IntPtr.Zero, place); // WM_MOUSEMOVE
+      PostMessage(at, 0x0201, new IntPtr(1), place); // WM_LBUTTONDOWN, MK_LBUTTON
+      Thread.Sleep(60);
+      PostMessage(at, 0x0202, IntPtr.Zero, place); // WM_LBUTTONUP
+      return Describe(at);
+    });
+  }
+  // Moves and sizes a window without activating it.
+  public static bool Place(IntPtr window, int x, int y, int width, int height) {
+    return There(() => SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x0014)); // SWP_NOZORDER | SWP_NOACTIVATE
+  }
   public static bool Picture(IntPtr window, string path) {
     return There(() => {
       Box box;
@@ -193,6 +235,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'type' { [HiddenDesktop]::Type($window, $request.text, $request.every) }
       'show' { [HiddenDesktop]::Show($window, $request.command) }
       'picture' { [HiddenDesktop]::Picture($window, $request.path) }
+      'stack' { , @([HiddenDesktop]::Stack($window)) }
+      'hit' { , @([HiddenDesktop]::Hit($request.x, $request.y)) }
+      'click' { [HiddenDesktop]::Click($request.x, $request.y) }
+      'place' { [HiddenDesktop]::Place($window, $request.x, $request.y, $request.width, $request.height) }
       default { throw "Unknown request $($request.action)" }
     }
     $answer = @{ result = $result }

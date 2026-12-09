@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## The Viewer starts again on a phone — 2026-12-09
+
+The user reported that the installed Viewer on their iPhone showed iOS's "Um problema ocorreu repetidamente" (A problem repeatedly occurred), and thought the server was broken. It was not: the relay had run 1.5.3 since 03:18 UTC without a restart and answered as usual. iOS was closing the page as it started, as it did on 2026-10-09. What changed is in [MOBILE.md](MOBILE.md), Workspace sign-in, storage, and reconnecting, and in CLAUDE.md.
+
+- Cause, found on a copy of the relay's data taken at 11:52 UTC (1,196 chats, 989 MB whole and 48.7 MB light) served with the Viewer build the VPS served, in Playwright's WebKit with iPhone emulation:
+  - every save of the phone's copy wrote each chat through the page's reactive state, which then kept proxies for all of it, and every start saved every chat: 98 MB of the 273 MB of live heap Chromium measured after signing in;
+  - a chat a desktop finished at 18:43 UTC on 2026-12-08 held two show_artifact pages with 56 pictures inline, 20.4 of the 48.7 MB light chats hold, since they kept `artifacts`;
+  - a start read the copy and the checkpoint as two copies of every chat.
+- Each start below is a new WebKit process over the same saved storage, as a phone has after iOS closed the page. 1.5.3 against this change, same data:
+
+| | 1.5.3 | Now |
+| --- | --- | --- |
+| Signing in, peak (WebKit process) | 1,406 MB | 870 MB |
+| A start, peak (three starts) | 1,829 to 1,836 MB | 936 to 968 MB |
+| A start, settled | 1,731 to 1,738 MB | 910 to 953 MB |
+| Opening the 21 MB chat, then the 17.8 MB one, peak | 2,218 and 2,496 MB | 1,256 and 1,609 MB |
+| Live heap after a start, Chromium, after collecting | 342 MB (peak 677) | 107 MB (peak 277) |
+| Live heap after signing in, Chromium | 272 MB (peak 525) | 108 MB (peak 239) |
+
+- The settled WebKit figure after a start is mostly garbage the engine had not collected: the live heap is the same as after signing in, and every one of the 1,196 chats was read as one object shared with the checkpoint, with none to write again (a build that logged it).
+- Tests: `light-chats.test.ts` (a page's source left out only where asked, put back, and a newer revision counted as other work), `relay.test.ts` (`pages: 1` in the revision answer, light answers with and without `pages`, and a light upload without a page's source moving nothing), `browser-workspace.test.ts` (a copy with pages read without their source, what the read changed, and the copies it shares), and `viewer-light-chats.spec.ts` (the page's source absent from the phone's storage, its card shown when the chat opens, kept by the relay through a light upload, a fork and an export).
+- Pipeline on 5cdf8c4: `npm run check` found no problems, 1,466 unit tests in 150 files, the production build, all 711 browser tests on a warmed dev server, `cargo fmt --check`, Clippy with warnings denied and 947 Rust tests passed, and the build and unit tests passed on Linux with the VPS's Node 24.20.0, as its updater runs them.
+- Not exercised: a real iPhone, which gets this only with a release, since the VPS serves the Viewer. Opening the largest chats still costs what reading them whole costs, half a gigabyte for the 17.8 MB one, and WebKit gives that memory back slowly after the chat is left.
+- Choices of mine, not confirmed: the relay leaves a page's source out only for a Viewer that asks with `pages`, so a phone still running 1.5.3's page keeps its cards; and it puts a page's source back into any upload that lacks it, as it does file changes, since no app takes one away from a message that keeps its id (a retry makes a new one).
+
 ## A reply reads the agent that finished during its last message — 2026-12-08
 
 A friend of the user's reported it with ids, times and steps to reproduce, from a scheduled workflow on 1.5.2 and Claude Code 2.1.337: its agent step ended completed with "Holding it until the type-design agent reports back.", 1.8 s into the turn that would have read that agent's report and posted a pull request's review, and nothing in the run marked it as cut short. The report's reading of the cause was right, though made without the source: a background agent stopped counting as it finished, whether or not its report had been read. What changed is in [NATIVE-SESSIONS.md](NATIVE-SESSIONS.md), Waiting for background work.

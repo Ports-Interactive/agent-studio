@@ -1478,8 +1478,12 @@ pub async fn chat_command(
                     },
                     "permissions": {"ask": ["EnterPlanMode", "ExitPlanMode"]}
                 });
-                // Claude Code's own Artifact tools, which publish to claude.ai.
-                for (name, value) in published_artifacts::ENV {
+                // Claude Code's own Artifact tools, which publish to claude.ai, and its word that
+                // its session rests (`background::rests`).
+                for (name, value) in published_artifacts::ENV
+                    .into_iter()
+                    .chain([background::STATE_EVENTS])
+                {
                     settings["env"][name] = value.into();
                 }
                 if let Some(fast) = request.agent.fast_mode {
@@ -2348,7 +2352,7 @@ mod tests {
                     // Claude Code's own Artifact tools, without automatic comment replies.
                     assert_eq!(
                         settings,
-                        serde_json::json!({"cleanupPeriodDays":3650,"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_ARTIFACT":"1","CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT":"0"},"permissions":{"ask":["EnterPlanMode","ExitPlanMode"]}})
+                        serde_json::json!({"cleanupPeriodDays":3650,"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_ARTIFACT":"1","CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT":"0","CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS":"1"},"permissions":{"ask":["EnterPlanMode","ExitPlanMode"]}})
                     );
                     assert!(args.iter().any(|a| a == "--dangerously-skip-permissions"));
                     assert!(!args.iter().any(|a| matches!(

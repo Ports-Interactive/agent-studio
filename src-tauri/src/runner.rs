@@ -1038,13 +1038,19 @@ fn waits_for_next_reply(result: &Result<(String, String), String>, limited: bool
         Err(_) => limited,
     }
 }
-/// How long a Claude reply waits for the turn that reports finished background tasks the
-/// model declared. The CLI starts that turn right after its previous result.
+/// How long a Claude reply waits for the turn that reports finished background tasks to the
+/// model. The CLI starts that turn right after its previous result, or says that it rests, which
+/// ends the wait at once (`background::rests`).
 const FOLLOW_UP_GRACE: Duration = if cfg!(test) {
     Duration::from_secs(2)
 } else {
     Duration::from_secs(15)
 };
+/// Asks the CLI to end its turn in-band, so that it stays usable for the next reply.
+async fn interrupt(process: &mut crate::pool::Process, id: &str) -> std::io::Result<()> {
+    let line = format!("{{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{{\"subtype\":\"interrupt\"}}}}\n");
+    process.stdin.write_all(line.as_bytes()).await
+}
 /// One reply over a stream-json process: Claude chats (persistent), Claude background
 /// queries, and Antigravity (one prompt, then input closes).
 async fn stream_turn(
@@ -1191,7 +1197,10 @@ async fn take_turn(
     let mut interrupting = false;
     // An idle CLI answers Stop with acknowledgements only, never a result.
     let mut stopping = HashSet::new();
-    let mut stopped_idle = false;
+    // Stop reached the CLI: the turn it interrupted ended, or an idle CLI acknowledged it.
+    let mut stopped = false;
+    // It cut the reply short, rather than come as its last turn was ending.
+    let mut cut = false;
     let follow_up_deadline = tokio::time::sleep(FOLLOW_UP_GRACE);
     tokio::pin!(follow_up_deadline);
     let mut awaiting_follow_up = false;
@@ -1237,10 +1246,8 @@ async fn take_turn(
                 if let Some(q) = &questions { q.workflow.close(); }
                 if let Some(q) = &questions { q.steering.ready(false); }
                 if persistent && prompt_sent && stdin_open {
-                    // Ask the CLI to end this turn in-band so it stays usable for the next reply.
                     let id = format!("studio-interrupt-{}", process.turns + 1);
-                    let interrupt = format!("{{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{{\"subtype\":\"interrupt\"}}}}\n");
-                    if process.stdin.write_all(interrupt.as_bytes()).await.is_ok() {
+                    if interrupt(process, &id).await.is_ok() {
                         interrupting = true;
                         stopping.insert(id);
                         // Background work this reply waits for would otherwise start an unobserved
@@ -1259,9 +1266,13 @@ async fn take_turn(
                 break Ok(("cancelled".to_string(), decoder.text));
             }
             _ = &mut interrupt_deadline, if interrupting => {
-                process.healthy = false;
-                process.kill().await;
-                break Ok(("cancelled".to_string(), decoder.text));
+                if !stopped || input_lifetime.awaited.turn_active() {
+                    process.healthy = false;
+                    process.kill().await;
+                    break Ok(("cancelled".to_string(), decoder.text));
+                }
+                // No turn came for a report left unread, so the CLI is idle.
+                turn_ended = true;
             }
             _ = &mut follow_up_deadline, if awaiting_follow_up && !interrupting && handed.is_none() => {
                 // No turn came to report the finished tasks, so the model already has them.
@@ -1401,6 +1412,15 @@ async fn take_turn(
                                     let result = value["session_id"].as_str().ok_or("Claude did not report a native session identity".to_string()).and_then(|id| session.bind(id, session_received).map(|()| id.to_string()));
                                     match result { Ok(id) => process.session_id = id, Err(error) => { process.healthy = false; break Err(error); } }
                                 }
+                                // A turn that begins after Stop, for a report still queued, ends as
+                                // it begins: the model has the report, and acts on it once asked.
+                                if interrupting {
+                                    let id = format!("studio-interrupt-{}-{}", process.turns + 1, uuid::Uuid::new_v4());
+                                    if interrupt(process, &id).await.is_ok() {
+                                        stopping.insert(id);
+                                        interrupt_deadline.as_mut().reset(tokio::time::Instant::now() + crate::pool::INTERRUPT_GRACE);
+                                    }
+                                }
                             }
                             if !session_received && (value["type"] == "assistant" || (request.compact && value["type"] == "system" && value["subtype"] == "compact_boundary")) && value["parent_tool_use_id"].is_null() {
                                 if let Some(session) = &request.native_session {
@@ -1501,14 +1521,20 @@ async fn take_turn(
                             if interrupting {
                                 // Stop ends the reply at the interrupted turn's result, even with
                                 // background work left. An idle CLI only acknowledges the requests.
-                                turn_ended |= result;
+                                let idle = !input_lifetime.awaited.turn_active();
+                                let mut over = result;
                                 if let Some(id) = value["response"]["request_id"].as_str().filter(|_| value["type"] == "control_response") {
                                     if stopping.remove(id) && id.starts_with("studio-stop-") && value["response"]["subtype"] != "success" { process.healthy = false; }
-                                    if stopping.is_empty() && !input_lifetime.awaited.turn_active() { turn_ended = true; stopped_idle = true; }
+                                    over |= stopping.is_empty() && idle;
                                 }
-                            } else if result && !turn_ended && handed.is_none() && (prompt_replayed || took_over) && !input_lifetime.awaited.folded() {
-                                // An empty result whose report goes on in the turn the CLI starts
-                                // next waits for nothing.
+                                stopped |= over;
+                                cut |= over && (!result || value["is_error"] == true);
+                                // A finished task's report still queued begins another turn at once,
+                                // which Stop ends as well, unless the CLI says that it rests.
+                                turn_ended = stopped && idle && !input_lifetime.awaited.unread();
+                            } else if result && !turn_ended && handed.is_none() && (prompt_replayed || took_over) && !input_lifetime.awaited.folded() && !input_lifetime.expects_follow_up() {
+                                // A report already there, which the CLI starts its next turn with,
+                                // is nothing to wait for.
                                 if let Some(channel) = channel { let _ = channel.send(RunEvent::Activity { text: "Waiting for background work to finish".into() }); }
                                 // The CLI is idle until the work reports: the next message may
                                 // take over this reply from here.
@@ -1611,7 +1637,7 @@ async fn take_turn(
                 if interrupting {
                     // An interrupted turn reports an execution error; the CLI stays usable.
                     break Ok((
-                        if decoder.failure.is_some() || stopped_idle {
+                        if decoder.failure.is_some() || cut {
                             "cancelled"
                         } else {
                             "complete"

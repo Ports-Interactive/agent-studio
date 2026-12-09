@@ -246,11 +246,14 @@ pub struct Carried {
     awaited: super::background::AwaitedTasks,
 }
 
-// Mirror the SDK's stdin lifetime: a result with background tasks still running
-// is an intermediate result. Wait for their follow-up result before closing.
+// Mirror the SDK's stdin lifetime: a result with background tasks still running, or with
+// the report of one that finished still to be read, is an intermediate result. Wait for
+// their follow-up result before closing.
 pub struct ClaudeInputLifetime {
     tasks: HashSet<String>,
     context_pending: bool,
+    /// A turn of the reply ended, so that a CLI at rest has nothing more for it.
+    turn_over: bool,
     pub awaited: super::background::AwaitedTasks,
 }
 impl Default for ClaudeInputLifetime {
@@ -258,6 +261,7 @@ impl Default for ClaudeInputLifetime {
         Self {
             tasks: HashSet::new(),
             context_pending: true,
+            turn_over: false,
             awaited: Default::default(),
         }
     }
@@ -283,8 +287,10 @@ impl ClaudeInputLifetime {
             self.context_pending = false;
         }
         self.track(value);
-        value["type"] == "result"
-            && value["parent_tool_use_id"].is_null()
+        let result = value["type"] == "result" && value["parent_tool_use_id"].is_null();
+        self.turn_over |= result;
+        // A result that left only reports to read ends the reply once the CLI says none comes.
+        (result || (self.turn_over && super::background::rests(value)))
             && self.tasks.is_empty()
             && !self.awaited.holds_reply()
     }
@@ -294,12 +300,7 @@ impl ClaudeInputLifetime {
         if value["type"] == "system" {
             if let Some(id) = value["task_id"].as_str() {
                 match value["subtype"].as_str().unwrap_or_default() {
-                    "task_started"
-                        if matches!(
-                            value["task_type"].as_str(),
-                            Some("local_agent" | "local_workflow")
-                        ) =>
-                    {
+                    "task_started" if super::background::delegated(value) => {
                         self.tasks.insert(id.into());
                     }
                     "task_notification" => {
@@ -484,6 +485,36 @@ mod tests {
         life.ended(&json!({"type":"system","subtype":"task_updated","task_id":"workflow","patch":{"status":"completed"}}));
         life.ended(&json!({"type":"system","subtype":"task_started","task_type":"local_bash","task_id":"dev-server"}));
         assert!(life.ended(&json!({"type":"result"})));
+    }
+    #[test]
+    fn a_result_before_an_agents_report_was_read_does_not_end_the_reply() {
+        let result = json!({"type":"result","parent_tool_use_id":null,"origin":{"kind":"human"}});
+        let idle = json!({"type":"system","subtype":"session_state_changed","state":"idle"});
+        let mut life = ClaudeInputLifetime::with_context(false);
+        // The CLI rested before the reply's first turn, too.
+        assert!(!life.ended(&idle));
+        for line in [
+            json!({"type":"system","subtype":"task_started","task_type":"local_agent","task_id":"agent","run_id":"run","tool_use_id":"call","is_backgrounded":true}),
+            json!({"type":"system","subtype":"task_updated","task_id":"agent","run_id":"run","patch":{"status":"completed"}}),
+            json!({"type":"system","subtype":"task_notification","task_id":"agent","run_id":"run","status":"completed"}),
+        ] {
+            assert!(!life.ended(&line));
+        }
+        assert!(!life.ended(&result) && life.expects_follow_up());
+        // Claude Code 2.1.337 begins the turn that reads it 14 ms later, and rests after that one.
+        assert!(!life.ended(&json!({"type":"system","subtype":"init"})));
+        let mut reported = result.clone();
+        reported["origin"] = json!({"kind":"task-notification","runId":"run"});
+        assert!(life.ended(&reported));
+        // Without such a turn the reply ends as the CLI rests.
+        for line in [
+            json!({"type":"system","subtype":"task_started","task_type":"local_agent","task_id":"again","run_id":"next","tool_use_id":"call","is_backgrounded":true}),
+            json!({"type":"system","subtype":"task_notification","task_id":"again","run_id":"next","status":"completed"}),
+            result,
+        ] {
+            assert!(!life.ended(&line));
+        }
+        assert!(life.ended(&idle));
     }
     #[test]
     fn claude_waits_for_declared_shell_tasks_until_the_model_receives_them() {

@@ -5,6 +5,15 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.3 - 2026-12-08
+
+### Fixed
+
+- A reply no longer ends before its agent has read the report of a background sub-agent that
+  finished while the last message was being written. A workflow's agent step could end as completed
+  there, with the text it was waiting with as its output and the rest of its work undone
+- Stop also ends the turn Claude starts for such a report, in which the agent went on working unseen
+
 ## 1.5.2 - 2026-12-08
 
 ### Changed

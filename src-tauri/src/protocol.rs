@@ -258,6 +258,9 @@ pub struct Decoder {
     /// A Claude turn of this reply ended with the answer the reply now shows, and no turn has
     /// begun since.
     answered: bool,
+    /// The last answer a Claude turn of this reply gave, which stands when the turn that reads a
+    /// report of background work has nothing to add.
+    answer: String,
     /// The usage limit that stopped this reply, in the provider's words.
     pub usage_limit: Option<usage_limit::UsageLimit>,
 }
@@ -718,11 +721,18 @@ impl Decoder {
                     }
                 }
                 "result" => {
+                    let result = string(v, "/result");
                     // A turn refused at a usage limit ends with Claude Code's line as its result,
                     // which is never the reply's answer.
                     let limited = self.usage_limit.as_ref().is_some_and(|limit| {
-                        usage_limit::line(&string(v, "/result")).as_ref() == Some(&limit.text)
+                        usage_limit::line(&result).as_ref() == Some(&limit.text)
                     });
+                    // Nor are Claude Code's words for a report of background work that never
+                    // reached the model, and the model may have none for one that did.
+                    let unanswered = crate::providers::background::unanswered(v);
+                    let wordless = result.is_empty()
+                        && v["origin"]["kind"] == "task-notification"
+                        && !self.expect_structured_output;
                     if v["is_error"].as_bool().unwrap_or(false) || limited {
                         self.failure = Some(
                             v["errors"]
@@ -739,10 +749,26 @@ impl Decoder {
                                     format!("{} {}", string(v, "/subtype"), string(v, "/result"))
                                 }),
                         );
+                    } else if unanswered || wordless {
+                        if !unanswered {
+                            self.failure = None;
+                        }
+                        // The reply's answer stands, unless the report goes on in the turn the CLI
+                        // starts next.
+                        let goes_on = unanswered && result.is_empty();
+                        if !goes_on && !self.answer.is_empty() {
+                            self.text = self.answer.clone();
+                            self.answered = true;
+                            events.push(RunEvent::Text {
+                                text: self.text.clone(),
+                            });
+                        }
                     } else if self.expect_structured_output {
+                        self.failure = None;
                         match crate::structured_output::result(&v["structured_output"]) {
                             Ok(text) => {
                                 self.text = text;
+                                self.answer = self.text.clone();
                                 self.answered = true;
                                 events.push(RunEvent::Text {
                                     text: self.text.clone(),
@@ -754,9 +780,12 @@ impl Decoder {
                             }
                         }
                     } else {
-                        let result = string(v, "/result");
+                        // A turn that follows a failed one, as when background work reports,
+                        // decides how the reply ended.
+                        self.failure = None;
                         if !result.is_empty() {
                             self.text = result;
+                            self.answer = self.text.clone();
                             self.answered = true;
                             events.push(RunEvent::Text {
                                 text: self.text.clone(),
@@ -972,6 +1001,24 @@ mod tests {
         );
         assert!(answers(&failed).is_empty());
         assert!(d.turn_started().is_none());
+        // Unless a later turn answers, as the one that reads a report does.
+        assert!(d.failure.is_some());
+        turn(&mut d, "recovered", "Back.");
+        assert!(d.failure.is_none());
+        // A report that goes on in the next turn answers nothing yet. One a hook of the user's
+        // refused, or to which the model had nothing to add, leaves the reply the answer it had.
+        let report = |turns: u64, text: &str| serde_json::json!({"type":"result","is_error":false,"num_turns":turns,"result":text,"origin":{"kind":"task-notification"}});
+        for (turns, text) in [(0, "UserPromptSubmit operation blocked by hook"), (1, "")] {
+            assert!(matches!(d.turn_started(), Some(RunEvent::Text { text }) if text.is_empty()));
+            assert!(answers(&decode(&mut d, report(0, ""))).is_empty());
+            // The request a silent turn made began a message of its own.
+            decode(
+                &mut d,
+                serde_json::json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"silent"}}}),
+            );
+            assert_eq!(answers(&decode(&mut d, report(turns, text))), ["Back."]);
+            assert_eq!(d.text, "Back.");
+        }
         // The runner asks first, so the answer is emptied ahead of the steer's receipt.
         turn(&mut d, "third", "Done.");
         assert!(matches!(d.turn_started(), Some(RunEvent::Text { text }) if text.is_empty()));

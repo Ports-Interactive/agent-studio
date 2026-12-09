@@ -24,6 +24,12 @@ function Cost([decimal]$amount) {
 $open = $false
 $agent = $false
 $late = $false
+# Whether a finished agent's report waits in the CLI's queue, and the run the open turn reports.
+$queued = $false
+$origin = ''
+# Claude Code says when it is idle: once nothing is queued for it.
+$idle = '{"type":"system","subtype":"session_state_changed","state":"idle"}'
+$reported = ',"origin":{"kind":"task-notification","producer":"session-task","runId":"run-reviewer"}'
 # The callbacks the host registered for compactions, which the CLI calls together after each
 # summary, keeping their answers in order.
 $compactHooks = @()
@@ -70,11 +76,22 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         continue
     }
     if ($value.type -eq 'control_request' -and $value.request.subtype -eq 'interrupt') {
+        # A turn that a second interrupt never ends.
+        if ($origin -and $mode -eq 'Unread stop stuck') { continue }
         [Console]::WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $value.request_id + '"}}')
         if ($open -and $env:STUDIO_TEST_SILENT_INTERRUPT -ne 'true') {
-            [Console]::WriteLine('{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":""}')
+            [Console]::WriteLine('{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":""' + $origin + '}')
         }
         $open = $false
+        if ($origin) { [Console]::WriteLine($idle) }
+        $origin = ''
+        if ($queued) {
+            # The report still queued begins a turn at once, which only another interrupt ends.
+            $queued = $false
+            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            $origin = $reported
+            $open = $true
+        }
         continue
     }
     if ($value.type -eq 'user') {
@@ -258,6 +275,72 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"plan","content":[{"type":"text","text":"The plan is ready."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"The plan is ready.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + ',"origin":{"kind":"task-notification"}}')
+            continue
+        }
+        if ($mode -like 'Unread*') {
+            # As in Claude Code 2.1.337, an agent in the background finishes while the model writes
+            # the last message of its turn: its report waits in the CLI's queue for that turn's end.
+            $named = $mode -ne 'Unread unnamed'
+            $run = if ($named) { '"run_id":"run-reviewer",' } else { '' }
+            $start = '"task_type":"local_agent","description":"Type design"'
+            if ($named) { $start += ',"spawn_depth":1,"is_backgrounded":' + $(if ($mode -eq 'Unread foreground') { 'false' } else { 'true' }) }
+            $ended = @(
+                ('{"type":"system","subtype":"task_updated","task_id":"reviewer",' + $run + '"patch":{"status":"completed"}}'),
+                ('{"type":"system","subtype":"task_notification","task_id":"reviewer",' + $run + '"tool_use_id":"reviewer-call","status":"completed","summary":"Two findings"}')
+            )
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"launch","content":[{"type":"tool_use","id":"reviewer-call","name":"Agent","input":{"description":"Type design","prompt":"Review the types","run_in_background":true}}]}}')
+            [Console]::WriteLine('{"type":"system","subtype":"task_started","task_id":"reviewer",' + $run + '"tool_use_id":"reviewer-call",' + $start + '}')
+            if ($mode -eq 'Unread foreground') { $ended | ForEach-Object { [Console]::WriteLine($_) } }
+            [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"reviewer-call","content":"Launched"}]}}')
+            if ($mode -eq 'Unread nested') {
+                # The agent starts one of its own, whose report it reads itself.
+                [Console]::WriteLine('{"type":"system","subtype":"task_started","task_id":"helper","run_id":"run-helper","tool_use_id":"helper-call","task_type":"local_agent","is_backgrounded":true,"parent_task_id":"reviewer","spawn_depth":2}')
+                [Console]::WriteLine('{"type":"user","parent_tool_use_id":"reviewer-call","message":{"content":[{"type":"tool_result","tool_use_id":"helper-call","content":"Launched"}]}}')
+                [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"helper","run_id":"run-helper","status":"completed"}')
+            }
+            if ($mode -in @('Unread replayed', 'Unread nested')) {
+                # It finishes while a call runs, so the model reads its report in the same turn.
+                $ended | ForEach-Object { [Console]::WriteLine($_) }
+                [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"isReplay":true' + $reported + ',"message":{"role":"user","content":"<task-notification>\n<task-id>reviewer</task-id>\n<status>completed</status>\n</task-notification>"}}')
+            }
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"holding","model":"fixture-model","content":[{"type":"text","text":"Holding it until the agent reports back."}],"usage":{"input_tokens":10,"output_tokens":2}}}')
+            if ($mode -notin @('Unread replayed', 'Unread nested', 'Unread foreground')) { $ended | ForEach-Object { [Console]::WriteLine($_) } }
+            if ($mode -like 'Unread stop*') {
+                # The turn goes on until the user stops it.
+                $queued = $mode -ne 'Unread stop lost'
+                $open = $true
+                continue
+            }
+            if ($mode -eq 'Unread overloaded') {
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":true,"num_turns":2,"result":"API Error: 529 Overloaded","origin":{"kind":"human"},"usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
+            } else {
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"Holding it until the agent reports back.","origin":{"kind":"human"},"usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
+            }
+            if ($mode -in @('Unread taken', 'Unread nested')) { [Console]::WriteLine($idle) }
+            if ($mode -in @('Unread taken', 'Unread nested', 'Unread lost', 'Unread replayed', 'Unread foreground')) { continue }
+            if ($mode -in @('Unread behind a hook', 'Unread refused')) {
+                # The turn begins with the user's own hooks for its prompt, however long they take.
+                [Console]::WriteLine('{"type":"system","subtype":"hook_started","hook_id":"hook-1","hook_name":"UserPromptSubmit","hook_event":"UserPromptSubmit"}')
+                if ($mode -eq 'Unread behind a hook') { Start-Sleep -Milliseconds 3000 }
+                [Console]::WriteLine('{"type":"system","subtype":"hook_response","hook_id":"hook-1","hook_name":"UserPromptSubmit","hook_event":"UserPromptSubmit","outcome":"success"}')
+            }
+            # The CLI begins the turn that gives the model the report.
+            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            if ($mode -eq 'Unread refused') {
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"UserPromptSubmit operation blocked by hook:\nNo reports here."' + $reported + ',"total_cost_usd":' + (Cost 0d) + '}')
+                [Console]::WriteLine($idle)
+                continue
+            }
+            if ($mode -eq 'Unread wordless') {
+                [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"silent","model":"fixture-model"}}}')
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":""' + $reported + ',"usage":{"input_tokens":20,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
+                [Console]::WriteLine($idle)
+                continue
+            }
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"posted","model":"fixture-model","content":[{"type":"text","text":"Posted the review."}],"usage":{"input_tokens":20,"output_tokens":3}}}')
+            $ending = if ($named) { $reported } else { ',"origin":{"kind":"task-notification"}' }
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Posted the review."' + $ending + ',"usage":{"input_tokens":20,"output_tokens":3},"total_cost_usd":' + (Cost 0.002d) + '}')
+            if ($named) { [Console]::WriteLine($idle) }
             continue
         }
         if ($mode -in @('Batched', 'Behind monitor')) {
@@ -1044,7 +1127,9 @@ async fn declared_background_tests_hold_the_reply_until_the_model_reports_them()
         let waiting = events.iter().any(|e| {
             matches!(e, RunEvent::Activity { text } if text == "Waiting for background work to finish")
         });
-        assert_eq!(waiting, mode != "Await replay", "{mode}");
+        // Tests that finished before the turn did leave nothing to wait for: the turn that
+        // reports them begins at once.
+        assert_eq!(waiting, mode == "Await", "{mode}");
         // The turn that reports the tests starts the answer again, so what it writes follows
         // the text the reply waited with instead of standing above it.
         let answers: Vec<_> = events
@@ -1175,7 +1260,7 @@ async fn a_reply_waits_for_reports_behind_a_monitor_event_or_sharing_a_turn() {
                 "",
                 "Both runs passed",
             ],
-            2,
+            1,
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -1211,7 +1296,8 @@ async fn a_reply_waits_for_reports_behind_a_monitor_event_or_sharing_a_turn() {
             })
             .collect();
         assert_eq!(answers, expected, "{mode}");
-        // The empty result before the shared turn announces no wait of its own.
+        // Neither the empty result before the shared turn nor the event's turn, which ends with
+        // both reports there, announces a wait of its own.
         let waiting = events
             .iter()
             .filter(|e| {
@@ -1219,6 +1305,226 @@ async fn a_reply_waits_for_reports_behind_a_monitor_event_or_sharing_a_turn() {
             })
             .count();
         assert_eq!(waiting, waits, "{mode}");
+    }
+}
+
+/// A reply of the scripted CLI, with the time from its last answer to its end.
+async fn reply_to(
+    mode: &str,
+) -> (
+    Result<(String, String), String>,
+    Vec<RunEvent>,
+    Duration,
+    bool,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let request = request(
+        root.path(),
+        &uuid::Uuid::new_v4().to_string(),
+        serde_json::json!([{"role":"user","text":mode}]),
+    );
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    let events = Arc::new(Mutex::new(vec![]));
+    let answered = Arc::new(Mutex::new(std::time::Instant::now()));
+    let (all, last) = (events.clone(), answered.clone());
+    let channel = EventSink::new(move |event| {
+        if matches!(event, RunEvent::Text { .. }) {
+            *last.lock().unwrap() = std::time::Instant::now();
+        }
+        all.lock().unwrap().push(event);
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await
+    .expect("the reply must end");
+    let settled = answered.lock().unwrap().elapsed();
+    let parkable = process.alive() && process.healthy;
+    process.kill().await;
+    drop((questions, channel));
+    let events = std::mem::take(&mut *events.lock().unwrap());
+    (result, events, settled, parkable)
+}
+
+/// Whether the event tells that one of the reply's sub-agents finished.
+fn agent_finished(event: &RunEvent) -> bool {
+    let RunEvent::Tool { tool } = event else {
+        return false;
+    };
+    let tool = serde_json::to_value(tool).unwrap();
+    tool["agents"]
+        .as_array()
+        .is_some_and(|agents| agents.iter().any(|agent| agent["status"] == "complete"))
+}
+
+fn answers(events: &[RunEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reply_goes_on_with_the_report_of_an_agent_that_finished_during_its_last_message() {
+    // A friend's workflow of 2026-12-08: the step ended completed with "Holding it until the
+    // type-design agent reports back." while the CLI began the turn that would have posted the
+    // review, which ended with the step.
+    const HOLDING: &str = "Holding it until the agent reports back.";
+    const POSTED: &str = "Posted the review.";
+    for mode in [
+        "Unread",
+        // A CLI that names neither its tasks' runs nor when it is idle.
+        "Unread unnamed",
+        // The user's own hook for the turn's prompt takes longer than the grace for its start.
+        "Unread behind a hook",
+    ] {
+        let (result, events, _, parkable) = reply_to(mode).await;
+        assert_eq!(
+            result.unwrap(),
+            ("complete".into(), POSTED.into()),
+            "{mode}"
+        );
+        assert!(parkable, "{mode}");
+        // What the reply said while it held the result stands among its work.
+        assert_eq!(answers(&events), [HOLDING, "", POSTED], "{mode}");
+        // The report was there already, so no message could take the reply over meanwhile.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RunEvent::BackgroundWait { wait: Some(_) })),
+            "{mode}"
+        );
+        assert!(
+            events.iter().any(
+                |e| matches!(e, RunEvent::Usage { usage } if usage.input == Some(30) && usage.output == Some(5))
+            ),
+            "{mode}"
+        );
+    }
+    // The request the report interrupted may fail: the turn that reads it decides the reply.
+    let (result, events, _, parkable) = reply_to("Unread overloaded").await;
+    assert_eq!(result.unwrap(), ("complete".into(), POSTED.into()));
+    assert!(parkable);
+    assert_eq!(answers(&events), [POSTED]);
+    // A hook that refuses the report leaves the reply its answer, and so does a model that has
+    // nothing to add to it.
+    for mode in ["Unread refused", "Unread wordless"] {
+        let (result, events, settled, parkable) = reply_to(mode).await;
+        assert_eq!(
+            result.unwrap(),
+            ("complete".into(), HOLDING.into()),
+            "{mode}"
+        );
+        assert!(parkable, "{mode}");
+        assert!(settled < FOLLOW_UP_GRACE / 2, "{mode} took {settled:?}");
+        assert_eq!(answers(&events), [HOLDING, "", HOLDING], "{mode}");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_whose_agents_reports_were_read_ends_at_once() {
+    for mode in [
+        // In the turn itself, between two calls.
+        "Unread replayed",
+        // As the call's own result.
+        "Unread foreground",
+        // In a way no line told of: the CLI says it is idle.
+        "Unread taken",
+        // By the agent that started it.
+        "Unread nested",
+    ] {
+        let (result, events, settled, parkable) = reply_to(mode).await;
+        assert_eq!(result.unwrap().0, "complete", "{mode}");
+        assert!(parkable, "{mode}");
+        assert!(settled < FOLLOW_UP_GRACE / 2, "{mode} took {settled:?}");
+        assert_eq!(answers(&events).len(), 1, "{mode}");
+    }
+    // A CLI that says nothing more ends it after the grace.
+    let (result, _, settled, parkable) = reply_to("Unread lost").await;
+    assert_eq!(result.unwrap().0, "complete");
+    assert!(parkable && settled >= FOLLOW_UP_GRACE, "{settled:?}");
+}
+
+#[tokio::test]
+async fn stop_also_ends_the_turn_a_report_still_queued_begins() {
+    // Until 2026-12-08 the reply ended at the interrupted turn, and the agent went on unseen in
+    // the turn the CLI then began for the report.
+    for (mode, interrupts) in [
+        ("Unread stop", 2),
+        // No turn comes for the report, of a CLI that does not say that it rests.
+        ("Unread stop lost", 1),
+        // That turn confirms no interrupt.
+        ("Unread stop stuck", 2),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let request = request(
+            root.path(),
+            &uuid::Uuid::new_v4().to_string(),
+            serde_json::json!([{"role":"user","text":mode}]),
+        );
+        let session = request.native_session.as_ref().unwrap().id().to_string();
+        let mut process = fixture(root.path(), &session, false, false);
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let ended = Arc::new(Mutex::new(std::time::Instant::now()));
+        let last = ended.clone();
+        let channel = EventSink::new(move |event| {
+            // The agent finished while the model writes on.
+            if agent_finished(&event) {
+                *last.lock().unwrap() = std::time::Instant::now();
+                stop.cancel();
+            }
+            Ok(())
+        });
+        let mut questions = Questions::default()
+            .open(&request.run_id, None, channel.clone())
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            stream_turn(
+                &mut process,
+                &request,
+                Some(&channel),
+                cancel,
+                Some(&mut questions),
+                false,
+            ),
+        )
+        .await
+        .expect("the reply must end");
+        let took = ended.lock().unwrap().elapsed();
+        assert_eq!(result.unwrap().0, "cancelled", "{mode}");
+        // An unconfirmed Stop ends the process, and any other leaves it for the next reply.
+        let stays = mode != "Unread stop stuck";
+        assert_eq!(process.alive(), stays, "{mode}");
+        assert_eq!(process.healthy, stays, "{mode}");
+        let sent = settings_input(root.path())
+            .into_iter()
+            .filter(|v| v["request"]["subtype"] == "interrupt")
+            .count();
+        assert_eq!(sent, interrupts, "{mode}");
+        if mode == "Unread stop" {
+            assert!(took < crate::pool::INTERRUPT_GRACE / 2, "{took:?}");
+        }
+        if stays {
+            process.kill().await;
+        }
     }
 }
 

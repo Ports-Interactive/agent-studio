@@ -818,6 +818,197 @@ async fn installed_claude_a_reply_waits_for_declared_runs_that_finish_together()
     );
 }
 
+/// What came of a reply whose background agent finished while the model wrote the last message
+/// of its turn (`agent_finishing_during_the_last_message`).
+struct Reported {
+    status: String,
+    answer: String,
+    /// The agent finished before the reply had an answer, so its report waited for the turn's end.
+    waited: bool,
+    /// The process stays for the conversation's next reply.
+    parkable: bool,
+    /// The turns the CLI began by itself in the three seconds after the reply.
+    begun: usize,
+    /// What the model wrote to the file it was asked to write once the agent reported.
+    written: Option<String>,
+    /// What the next reply on that process knows of the agent.
+    known: String,
+}
+
+/// Drives the installed CLI through a reply whose background agent finishes while the model
+/// still writes the last message of its turn, stopped at that moment when `stop` is set.
+async fn agent_finishing_during_the_last_message(stop: bool) -> Reported {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    let folder = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let marker = folder.path().join("reported.txt");
+    let path = marker.to_string_lossy().replace('\\', "/");
+    let text = format!("This is an Agent Studio integration test in a disposable folder. Follow the steps exactly and do nothing else. Step 1: start one sub-agent with the Agent tool, run_in_background set to true, subagent_type general-purpose, whose whole prompt is: \"Run this one command with Bash in the foreground: sleep 3. Then answer only the word PEBBLE.\" Step 2: right after the launch returns, write a plain story of at least 1300 words about a lighthouse keeper, in one message with no tool calls, then end your turn. Never read the sub-agent's output yourself. Step 3: when its report arrives, write the word it answered to the file {path} with the Write tool, and then say exactly: REPORT HANDLED");
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let profile = crate::context::native_profile_root("claude").await.unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let (computer, environment) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let request = |messages: serde_json::Value| -> RunRequest {
+        let mut request: RunRequest = serde_json::from_value(
+            json!({"runId":uuid::Uuid::new_v4(),"conversationId":conversation,
+            "location":{"computerId":computer,"environmentId":environment,"path":folder.path()},
+            "agent":{"provider":"claude","model":"haiku","instructions":""},"messages":messages}),
+        )
+        .unwrap();
+        request.native_session =
+            crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+        request
+    };
+    let first = request(json!([{"role":"user","text":text}]));
+    let session = first.native_session.as_ref().unwrap().id().to_string();
+    let mut command = crate::providers::chat_command(&first, &runtime, &exe)
+        .await
+        .unwrap();
+    let ended = Arc::new(AtomicBool::new(false));
+    let begun = Arc::new(AtomicUsize::new(0));
+    let observer: crate::pool::OutputObserver = {
+        let (ended, begun) = (ended.clone(), begun.clone());
+        Arc::new(move |line: &str| {
+            if ended.load(Ordering::Relaxed) && line.contains("\"subtype\":\"init\"") {
+                begun.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+    };
+    let mut process = crate::pool::Process::new_observed(
+        exe,
+        command.spawn().unwrap(),
+        "real-queued-report-test".into(),
+        session.clone(),
+        Some(observer),
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let stopping = cancel.clone();
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        if stop && agent_finished(&event) {
+            stopping.cancel();
+        }
+        let _ = tx.send(event);
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&first.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        stream_turn(
+            &mut process,
+            &first,
+            Some(&channel),
+            cancel,
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    ended.store(true, Ordering::Relaxed);
+    let parkable = process.healthy && process.alive();
+    drop((questions, channel, first));
+    let mut events = vec![];
+    while let Ok(event) = received.try_recv() {
+        events.push(event);
+    }
+    let (status, answer) = result.expect("Installed CLI failed");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let begun = begun.load(Ordering::Relaxed);
+    let written = std::fs::read_to_string(&marker).ok();
+    process.turns += 1;
+    process.park();
+    process.claim().await;
+    let next = request(json!([
+        {"role":"user","text":text},
+        {"role":"assistant","text":answer},
+        {"role":"user","text":"Without calling any tool, answer in one sentence: is the sub-agent still running, and which word did it answer?"}
+    ]));
+    let (_, known) = reply_on(&mut process, &next, true).await;
+    process.kill().await;
+    drop(next);
+    // The project folder named after the throwaway folder holds only this test's files.
+    if let Ok(Some(transcript)) =
+        crate::native_instructions::find_record(&profile, "claude", &session)
+    {
+        let _ = std::fs::remove_dir_all(transcript.parent().unwrap());
+    }
+    let finished = events.iter().position(agent_finished);
+    let answered = events
+        .iter()
+        .position(|e| matches!(e, RunEvent::Text { text } if !text.is_empty()));
+    Reported {
+        status,
+        answer,
+        waited: finished.is_some_and(|at| answered.is_none_or(|answer| at < answer)),
+        parkable,
+        begun,
+        written,
+        known,
+    }
+}
+
+/// Whether the event tells that one of the reply's sub-agents finished.
+fn agent_finished(event: &RunEvent) -> bool {
+    let RunEvent::Tool { tool } = event else {
+        return false;
+    };
+    let tool = serde_json::to_value(tool).unwrap();
+    tool["agents"]
+        .as_array()
+        .is_some_and(|agents| agents.iter().any(|agent| agent["status"] == "complete"))
+}
+
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_reads_an_agent_that_finished_during_its_last_message() {
+    // A friend's workflow step of 2026-12-08 ended while the CLI began the turn that would have
+    // read the agent's report and posted a review: until then the reply ended here with the story.
+    let reply = agent_finishing_during_the_last_message(false).await;
+    eprintln!(
+        "{} with {:?}…; {} turn(s) began by themselves after it; the file holds {:?}; then: {}",
+        reply.status,
+        reply.answer.chars().take(60).collect::<String>(),
+        reply.begun,
+        reply.written,
+        reply.known
+    );
+    assert!(
+        reply.waited,
+        "Inconclusive: the agent did not finish while the model wrote"
+    );
+    assert_eq!(reply.status, "complete");
+    assert!(reply.answer.contains("REPORT HANDLED"), "{}", reply.answer);
+    assert_eq!(reply.written.as_deref().map(str::trim), Some("PEBBLE"));
+    assert!(reply.parkable);
+    assert_eq!(reply.begun, 0, "A turn went on after the reply");
+}
+
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_stop_leaves_no_turn_for_a_report_still_queued() {
+    // Claude Code begins a turn for the report as soon as the interrupted one ended.
+    let reply = agent_finishing_during_the_last_message(true).await;
+    eprintln!(
+        "{}; {} turn(s) began by themselves after it; the file holds {:?}; then: {}",
+        reply.status, reply.begun, reply.written, reply.known
+    );
+    assert_eq!(reply.status, "cancelled");
+    assert!(reply.parkable);
+    assert_eq!(reply.begun, 0, "A turn went on after Stop");
+    assert_eq!(reply.written, None, "The model acted after Stop");
+    assert!(
+        reply.known.contains("PEBBLE"),
+        "The report never reached the model: {}",
+        reply.known
+    );
+}
+
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_runs_the_commands_of_a_turn_it_starts_between_replies() {

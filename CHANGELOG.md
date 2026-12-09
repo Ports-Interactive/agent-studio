@@ -5,6 +5,18 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.4 - 2026-12-09
+
+### Fixed
+
+- The Viewer on a phone no longer closes with "A problem repeatedly occurred" as it starts. It held
+  every chat more than once, with the source of the pages replies showed, which a chat with pictures
+  inside its pages made too much for iOS. It now takes about half the memory, reads a page's source
+  only with the chat that shows it, and its first start after this update reads the server's chats
+  once, keeping the phone's own settings
+- A claude.ai artifact whose pane is slow or fails to start no longer leaves an empty window over the
+  page that its panel cannot close, nor holds the window and its other panes meanwhile
+
 ## 1.5.3 - 2026-12-08
 
 ### Fixed

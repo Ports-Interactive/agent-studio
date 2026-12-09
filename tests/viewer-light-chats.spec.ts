@@ -268,6 +268,101 @@ test('the Viewer keeps chats light, shows the open chat whole and never erases r
   }
 });
 
+test('a copy saved while chats kept their pages is read from the relay once, keeping this device’s settings', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-light-pages-'));
+  const token = 'synthetic-viewer-light-pages-owner-key';
+  const server = createRelay({ token, directory, webDirectory: resolve('build') });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    const seeded = workspace();
+    const seed = await fetch(`${url}/v1/state`, {
+      method: 'PUT',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-environment-id': crypto.randomUUID(),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ revision: 0, workspace: seeded }),
+    });
+    expect(seed.status).toBe(200);
+    const [build] = seeded.conversations;
+    await page.goto(url);
+    await signInPwa(page, token);
+    const index = async () => {
+      const cache = await viewerCache(page);
+      const key = Object.keys(cache).find((name) => name.endsWith(':index'))!;
+      return { key, value: JSON.parse(cache[key]), cache };
+    };
+    await expect.poll(async () => (await index()).value.pages).toBe(true);
+    const { key } = await index();
+    const chatKey = key.replace(/:index$/, `:chat:${build.id}`);
+    // Made what 1.5.3 saved: no mark in the index, and the page's source in the chat.
+    await page.evaluate(
+      ({ key, chatKey, reply }) =>
+        new Promise<void>((done, fail) => {
+          const opened = indexedDB.open('agent-studio');
+          opened.onerror = () => fail(opened.error);
+          opened.onsuccess = () => {
+            const database = opened.result;
+            const transaction = database.transaction('private-workspaces', 'readwrite');
+            const store = transaction.objectStore('private-workspaces');
+            const index = store.get(key);
+            index.onsuccess = () => {
+              const value = JSON.parse(index.result);
+              delete value.pages;
+              value.preferences = { ...value.preferences, balanceAccounts: true };
+              store.put(JSON.stringify(value), key);
+            };
+            const chat = store.get(chatKey);
+            chat.onsuccess = () => {
+              const value = JSON.parse(chat.result);
+              value.messages[1] = reply;
+              store.put(JSON.stringify(value), chatKey);
+            };
+            transaction.oncomplete = () => {
+              database.close();
+              done();
+            };
+            transaction.onerror = () => fail(transaction.error);
+          };
+        }),
+      { key, chatKey, reply: build.messages[1] },
+    );
+    expect(JSON.stringify((await index()).cache)).toContain(pageText);
+    const reads: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/v1/state')) reads.push(request.url().replace(url, ''));
+    });
+    await page.reload();
+    await expect(page.locator('.app-shell')).toBeVisible();
+    // It started from the relay's light chats, and saved them so, with its own settings kept.
+    await expect.poll(async () => (await index()).value.pages).toBe(true);
+    expect(reads).toContain('/v1/state?light=1&pages=1');
+    const after = await index();
+    expect(after.value.preferences.balanceAccounts).toBe(true);
+    expect(JSON.stringify(after.cache)).not.toContain(pageText);
+    expect(JSON.stringify(after.cache)).toContain('The build passes again.');
+    // The next start reads the copy again.
+    reads.length = 0;
+    await page.reload();
+    await expect(page.locator('.app-shell')).toBeVisible();
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    await expect(page.getByRole('button', { name: 'Fix the build', exact: true })).toBeVisible();
+    expect(reads).not.toContain('/v1/state?light=1&pages=1');
+    expect(errors).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('the Viewer opens a chat again where the reader left it, once it has read it whole @webkit', async ({
   page,
 }) => {

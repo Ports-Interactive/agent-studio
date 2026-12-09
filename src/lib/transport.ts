@@ -142,6 +142,7 @@ import {
   browserWorkspaceFromServer,
   clearBrowserWorkspace,
   discardOtherBrowserWorkspaces,
+  readBrowserIndex,
   readBrowserWorkspace,
   saveBrowserWorkspace,
   type BrowserWorkspaceScope,
@@ -998,6 +999,8 @@ const checkpointRevisions = (value: unknown): CheckpointRevisions | undefined =>
 let checkpointRevision: number | undefined;
 let checkpointSavedAt = 0;
 const CHECKPOINT_INTERVAL = 60_000;
+// How long after a start the Viewer writes back a checkpoint it read lighter than it is saved.
+const LIGHTEN_CHECKPOINT_AFTER = 15_000;
 // The conversations of the baseline that changed since the checkpoint was last written. A write
 // sends those, with the order of them all, and this computer's app keeps the others as they are
 // saved (src-tauri/src/sync_state.rs): the checkpoint holds every conversation, and sending all
@@ -1849,20 +1852,31 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     const pages = light && relayPages;
     const store = await workspaceStore();
     if (!current()) return false;
-    const saved = await readBrowserWorkspace(store, scope, light, pages);
+    // A copy saved while chats kept the source of their pages holds each page whole, and reading
+    // it, then writing it back light, took a phone 1.5 GB as it started over the copy 1.5.3 saved
+    // (2026-12-09). Such a copy holding nothing this device has not published is let go once: the
+    // start reads the relay's light chats as signing in does, keeping this device's own settings.
+    let own: Workspace | undefined;
+    if (pages) {
+      const index = await readBrowserIndex(store, scope).catch(() => undefined);
+      if (index && !index.pages && index.unpublished && !index.unpublished.meta)
+        if (!index.unpublished.chats.length) own = index.workspace;
+    }
+    const saved = own ? undefined : await readBrowserWorkspace(store, scope, light, pages);
     if (!current()) return false;
     await discardOtherBrowserWorkspaces(store, localStorage, scope);
     // A copy saved before the image store holds its images inline. Once the relay holds their
     // bytes they become the references the relay keeps, in this copy and in the checkpoint it
     // merges against, so neither is sent or kept inline again. A checkpoint an earlier release
-    // saved whole is written back light at once, so no later start reads it whole again; the
-    // conversations follow with the first save.
-    if (saved && (relayStoresImages || saved.lightened)) {
+    // saved whole, or with the source of its pages, goes back light with a poll soon after the
+    // start (below), so no later start reads it whole again; the conversations follow with the
+    // first save.
+    let lighten = !!saved?.lightened;
+    if (saved && relayStoresImages) {
       try {
-        const images =
-          relayStoresImages &&
-          (await referenceLegacyImages([saved.base, saved.workspace], current));
-        if (images || saved.lightened)
+        const images = await referenceLegacyImages([saved.base, saved.workspace], current);
+        if (images) {
+          lighten = false;
           await store.put(
             [
               [
@@ -1877,6 +1891,7 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
             ],
             current,
           );
+        }
       } catch {
         // They stay inline, which the relay still accepts.
       }
@@ -1921,10 +1936,17 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     lightPages = pages;
     if (saved) resetBaseline(saved.base, checkpointRevisions(saved.revisions));
     else resetBaseline(remote!, revisions);
+    // The checkpoint read lighter than it is saved goes back as it is now, with a poll once the
+    // start let go of what it read: written as the start went on, the text of the whole baseline
+    // came on top of that, 230 MB more on a phone over the copy 1.5.3 saved (2026-12-09).
+    if (lighten) {
+      checkpointRevision = undefined;
+      checkpointSavedAt = Date.now() - CHECKPOINT_INTERVAL + LIGHTEN_CHECKPOINT_AFTER;
+    }
     relayInstance = instanceId;
     relayUrl = url;
     relayConnected = true;
-    const restored = saved?.workspace ?? browserWorkspaceFromServer(remote!);
+    const restored = saved?.workspace ?? browserWorkspaceFromServer(remote!, own);
     // A copy downloaded now holds nothing of this device's own; a saved one names its changes,
     // and what the read changed from what it saved.
     await runtime?.replaceBrowserWorkspace?.(
@@ -4537,6 +4559,7 @@ export async function saveWorkspace(
       () => scope === workspaceStorageScope(),
       (conversation) => syncedChat(detached(conversation)),
       unpublishedHere(),
+      lightPages,
     );
   }
   updatePendingBadge(iconCount(workspace));

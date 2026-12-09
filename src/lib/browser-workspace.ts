@@ -178,6 +178,8 @@ const unpublishedSchema = z.object({ chats: z.array(z.string()), meta: z.boolean
  * Writes the index and the conversations given, or all of them when none are named, each as
  * `stored` gives it: a light connection leaves out the work the relay keeps. `unpublished` is
  * left out while it is not known, and the next start then counts every conversation as changed.
+ * `pages` says the conversations are stored without the source of their pages too, which the
+ * index then records.
  */
 export async function saveBrowserWorkspace(
   store: BrowserWorkspaceStore,
@@ -187,13 +189,19 @@ export async function saveBrowserWorkspace(
   current: () => boolean,
   stored: (conversation: Conversation) => Conversation = (conversation) => conversation,
   unpublished?: Unpublished,
+  pages = false,
 ) {
   const { conversations, ...rest } = workspace;
   const order = conversations.map((c) => c.id);
   const entries: [string, string][] = [
     [
       indexKey(key),
-      JSON.stringify({ ...rest, chats: order, ...(unpublished ? { unpublished } : {}) }),
+      JSON.stringify({
+        ...rest,
+        chats: order,
+        ...(unpublished ? { unpublished } : {}),
+        ...(pages ? { pages: true } : {}),
+      }),
     ],
   ];
   for (const conversation of changed ?? conversations)
@@ -281,6 +289,7 @@ export async function readBrowserWorkspace(
       parsed.unpublished,
     ).data;
     delete parsed.unpublished;
+    delete parsed.pages;
     const order = browserChatOrder(parsed);
     const stored = new Map(entries.map(([entry, value]) => [entry, value]));
     entries.length = 0;
@@ -322,6 +331,37 @@ export async function readBrowserWorkspace(
   }
 }
 
-export function browserWorkspaceFromServer(shared: SharedWorkspace): Workspace {
-  return { ...initialWorkspace(), ...shared };
+/**
+ * The saved copy's index alone, without reading a conversation: this device's own settings, what
+ * it has not published, and whether its conversations are stored without the source of their
+ * pages. `undefined` when there is no index, or one that cannot be read.
+ */
+export async function readBrowserIndex(
+  store: BrowserWorkspaceStore,
+  scope: BrowserWorkspaceScope,
+): Promise<{ workspace: Workspace; unpublished?: Unpublished; pages: boolean } | undefined> {
+  const [saved] = await store.get([indexKey(browserScopeKey(scope))]);
+  if (typeof saved !== 'string') return undefined;
+  try {
+    const { unpublished, pages, chats, ...rest } = JSON.parse(saved);
+    return {
+      workspace: restoreWorkspace({ ...rest, conversations: [] }, viewer),
+      unpublished: unpublishedSchema.safeParse(unpublished).data,
+      pages: pages === true,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+const sharedFields = new Set(Object.keys(sharedSchema.shape));
+/**
+ * The workspace as the relay holds it, with this device's own settings from `own`, a copy saved
+ * here, where there is one.
+ */
+export function browserWorkspaceFromServer(shared: SharedWorkspace, own?: Workspace): Workspace {
+  const kept = own
+    ? Object.fromEntries(Object.entries(own).filter(([key]) => !sharedFields.has(key)))
+    : {};
+  return { ...initialWorkspace(), ...kept, ...shared };
 }

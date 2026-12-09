@@ -5,8 +5,10 @@ import {
   BrowserWorkspaceStorageError,
   adoptBrowserStorage,
   browserScopeKey,
+  browserWorkspaceFromServer,
   clearBrowserWorkspace,
   discardOtherBrowserWorkspaces,
+  readBrowserIndex,
   readBrowserWorkspace,
   saveBrowserWorkspace,
   type BrowserWorkspaceStore,
@@ -371,4 +373,45 @@ it('reads a copy saved with its pages without their source, naming what the read
   await saveBrowserWorkspace(store, key, read.workspace, undefined, () => true);
   data.set(`${key}:sync`, JSON.stringify({ ...scope, base: read.base }));
   expect((await readBrowserWorkspace(store, scope, true, true))!.changed).toEqual([]);
+});
+
+it('reads the index alone, and starts from the relay keeping only this device’s own settings', async () => {
+  const { store, data } = memoryStore();
+  expect(await readBrowserIndex(store, scope)).toBeUndefined();
+  data.set(`${key}:sync`, checkpoint());
+  const workspace = initialWorkspace();
+  workspace.conversations.push(chat('Kept on the relay'));
+  workspace.fleet.computers.push({ id: crypto.randomUUID(), name: 'Saved here' });
+  workspace.preferences.balanceAccounts = true;
+  const nothing = { chats: [], meta: false };
+  // A copy saved while chats kept the source of their pages says nothing of them.
+  await saveBrowserWorkspace(store, key, workspace, undefined, () => true, undefined, nothing);
+  const before = (await readBrowserIndex(store, scope))!;
+  expect(before).toMatchObject({ pages: false, unpublished: nothing });
+  expect(before.workspace.conversations).toEqual([]);
+  expect(before.workspace.preferences.balanceAccounts).toBe(true);
+  await saveBrowserWorkspace(
+    store,
+    key,
+    workspace,
+    undefined,
+    () => true,
+    undefined,
+    nothing,
+    true,
+  );
+  expect((await readBrowserIndex(store, scope))!.pages).toBe(true);
+  expect((await readBrowserWorkspace(store, scope, true, true))!.workspace).not.toHaveProperty(
+    'pages',
+  );
+  // The relay's chats and settings, with this device's own.
+  const relay = initialWorkspace();
+  relay.fleet.computers.push({ id: crypto.randomUUID(), name: 'On the relay' });
+  const started = browserWorkspaceFromServer(sharedWorkspace(relay), before.workspace);
+  expect(started.fleet.computers.map((c) => c.name)).toEqual(['On the relay']);
+  expect(started.conversations).toEqual([]);
+  expect(started.preferences.balanceAccounts).toBe(true);
+  expect(browserWorkspaceFromServer(sharedWorkspace(relay)).preferences.balanceAccounts).not.toBe(
+    true,
+  );
 });

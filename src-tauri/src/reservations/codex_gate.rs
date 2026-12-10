@@ -77,7 +77,7 @@ fn wsl_hook_command(program: &str) -> String {
 }
 
 /// Where a WSL distribution reaches a program of this computer's drives: `/mnt/<drive>/…`.
-fn linux_program(program: &Path) -> Option<String> {
+pub(crate) fn linux_program(program: &Path) -> Option<String> {
     let text = program.to_string_lossy();
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
     let mut chars = text.chars();

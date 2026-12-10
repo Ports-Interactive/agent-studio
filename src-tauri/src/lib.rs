@@ -1999,6 +1999,15 @@ pub fn run() {
     {
         std::process::exit(reservations::codex_gate::gate_main());
     }
+    // A WSL distribution's Antigravity runs this program as the stdio MCP server that relays a
+    // Gemini chat's calls of Agent Studio's tools to the reply on this computer
+    // (providers/gemini_mcp.rs): it relays until its input closes.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == providers::gemini_mcp::RELAY_ARG)
+    {
+        std::process::exit(providers::gemini_mcp::relay_main());
+    }
     // A server's settings leave the environment before any thread or process starts.
     server::init();
     // The VPS updater asks a release whether it runs as a server before deploying it.

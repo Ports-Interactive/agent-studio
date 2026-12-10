@@ -17,7 +17,7 @@ pub mod defaults;
 pub mod elicitation;
 mod elicitation_schema;
 pub mod gemini_acp;
-mod gemini_mcp;
+pub(crate) mod gemini_mcp;
 #[cfg(windows)]
 mod login_console;
 pub mod parked;

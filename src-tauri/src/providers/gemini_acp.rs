@@ -210,12 +210,9 @@ pub async fn run(
     if let Some(began) = channel.and_then(EventSink::began) {
         decoder.time_from(began);
     }
-    // Agent Studio's own tools reach a native Antigravity through loopback, which WSL lacks.
-    let mut server = if process.exe.wsl.is_none() {
-        super::gemini_mcp::Server::start().await.ok()
-    } else {
-        None
-    };
+    // Agent Studio's own tools reach a native Antigravity through loopback, and one in WSL, whose
+    // loopback is not this computer's, through this program relaying them (`relayed_definition`).
+    let mut server = super::gemini_mcp::Server::start().await.ok();
     let mut sender = FileSender::default();
     let mut visualizer = Visualizer::default();
     let staging = Staging::new(&request.run_id, None, channel, cancel.clone());
@@ -228,13 +225,22 @@ pub async fn run(
     let mut calls = 0u64;
     // What `session/new` and `session/resume` carry. A resumed session keeps the guidance it began
     // with: Antigravity ignores a resume's `systemPrompt` (probed with agy 1.5.28).
-    let studio_tools = server.is_some();
+    let servers: Vec<Value> = server
+        .iter()
+        .filter_map(|s| match &process.exe.wsl {
+            None => Some(s.definition()),
+            Some(_) => std::env::current_exe()
+                .ok()
+                .and_then(|program| crate::reservations::codex_gate::linux_program(&program))
+                .map(|program| s.relayed_definition(&program)),
+        })
+        .collect();
+    let studio_tools = !servers.is_empty();
     let mut antigravity =
         json!({"systemPrompt":{"append":request.gemini_system_prompt(studio_tools)}});
     if studio_tools {
         antigravity["eagerMcpServers"] = json!([super::gemini_mcp::NAME]);
     }
-    let servers: Vec<Value> = server.iter().map(|s| s.definition()).collect();
     let opening = json!({"cwd":cwd,"mcpServers":servers,"_meta":{"antigravity":antigravity}});
     // Steers sent as prompts of their own while the turn runs, in order, until it takes each.
     let mut steers = std::collections::VecDeque::new();

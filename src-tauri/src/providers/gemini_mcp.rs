@@ -63,6 +63,99 @@ impl Server {
         json!({"type":"http","name":NAME,"url":format!("http://127.0.0.1:{}/mcp", self.port),
             "headers":[{"name":"Authorization","value":format!("Bearer {}", self.token)}]})
     }
+    /// The server as a WSL distribution's Antigravity reaches it: its loopback is not this
+    /// computer's, so the session lists a stdio server, this program run through WSL's interop at
+    /// `program` (its `/mnt/<drive>/…` path), which relays each message to the server here
+    /// (`relay_main`), the address and token crossing into the distribution and back out through
+    /// `WSLENV`, as the reservation gate's do.
+    pub fn relayed_definition(&self, program: &str) -> Value {
+        json!({"name":NAME,"command":program,"args":[RELAY_ARG],"env":[
+            {"name":URL_ENV,"value":format!("http://127.0.0.1:{}/mcp", self.port)},
+            {"name":TOKEN_ENV,"value":self.token},
+            {"name":"WSLENV","value":format!("{URL_ENV}:{TOKEN_ENV}")}
+        ]})
+    }
+}
+
+/// The argument that runs this program as the relay a WSL distribution's Antigravity starts.
+pub const RELAY_ARG: &str = "--mcp-relay";
+const URL_ENV: &str = "AGENT_STUDIO_MCP_URL";
+const TOKEN_ENV: &str = "AGENT_STUDIO_MCP_TOKEN";
+
+/// This program as the stdio MCP server a WSL distribution's Antigravity starts through interop:
+/// each JSON-RPC line it reads goes to the reply's server on this computer's loopback, and each
+/// answer comes back as a line. Requests are relayed side by side, since a call can wait as long
+/// as its tool takes; it ends once its input closes.
+pub fn relay_main() -> i32 {
+    let (Ok(url), Ok(token)) = (std::env::var(URL_ENV), std::env::var(TOKEN_ENV)) else {
+        return 1;
+    };
+    let Some(address) = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .map(String::from)
+    else {
+        return 1;
+    };
+    relay(std::io::stdin().lock(), std::io::stdout(), &address, &token);
+    0
+}
+
+/// Relays each line of `input` to the server at `address` and writes its answers to `output`.
+fn relay(
+    input: impl std::io::BufRead,
+    output: impl std::io::Write + Send + 'static,
+    address: &str,
+    token: &str,
+) {
+    let output = std::sync::Arc::new(std::sync::Mutex::new(output));
+    let mut running = vec![];
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (output, address, token) = (output.clone(), address.to_string(), token.to_string());
+        running.push(std::thread::spawn(move || {
+            let answer = post(&address, &token, &line).unwrap_or_else(|| {
+                // A request still gets an answer, so Antigravity never waits on a lost call.
+                serde_json::from_str::<Value>(&line)
+                    .ok()
+                    .and_then(|message| message.get("id").cloned())
+                    .map(|id| json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"Agent Studio's tools are no longer reachable."}}).to_string())
+            });
+            if let Some(answer) = answer {
+                let mut output = output.lock().unwrap();
+                let _ = writeln!(output, "{answer}");
+                let _ = output.flush();
+            }
+        }));
+    }
+    for thread in running {
+        let _ = thread.join();
+    }
+}
+
+/// One message to the server, as Antigravity's own client sends it: the answer's body for a
+/// request, `Some(None)` for a notification, which has none, and `None` when it went unanswered.
+fn post(address: &str, token: &str, body: &str) -> Option<Option<String>> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).ok()?;
+    write!(
+        stream,
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let (head, body) = response.split_once("\r\n\r\n")?;
+    let status = head.split_whitespace().nth(1)?;
+    match status {
+        "200" => Some(Some(body.trim().to_string()).filter(|b| !b.is_empty())),
+        "202" => Some(None),
+        _ => None,
+    }
 }
 
 /// The tools, each loaded with the session rather than found through Antigravity's tool search.
@@ -213,6 +306,85 @@ mod tests {
     }
     fn json_body(response: &str) -> Value {
         serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    /// What the relay wrote, shared with the test that reads it once the relay ended.
+    #[derive(Clone, Default)]
+    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wsl_session_reaches_the_server_through_this_program_relaying_each_message() {
+        let mut server = Server::start().await.unwrap();
+        let definition =
+            server.relayed_definition("/mnt/c/Program Files/Agent Studio/agent-studio.exe");
+        assert_eq!(
+            definition["command"],
+            "/mnt/c/Program Files/Agent Studio/agent-studio.exe"
+        );
+        assert_eq!(definition["args"], json!([RELAY_ARG]));
+        let env = definition["env"].as_array().unwrap();
+        let value = |name: &str| env.iter().find(|e| e["name"] == name).unwrap()["value"].clone();
+        assert_eq!(value("WSLENV"), format!("{URL_ENV}:{TOKEN_ENV}"));
+        assert_eq!(value(TOKEN_ENV), server.token.as_str());
+        let address = value(URL_ENV)
+            .as_str()
+            .unwrap()
+            .trim_start_matches("http://")
+            .trim_end_matches("/mcp")
+            .to_string();
+        // A request, a notification, which has no answer, and a call the reply answers.
+        let input = [
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"s1"},"name":"visualize","arguments":{"id":"v","title":"T","html":"<p>x</p>"}}}),
+        ]
+        .map(|message| message.to_string())
+        .join("\n");
+        let written = Written::default();
+        let (output, token) = (written.clone(), server.token.clone());
+        let relaying = tokio::task::spawn_blocking(move || {
+            relay(std::io::Cursor::new(input), output, &address, &token)
+        });
+        let call = server.calls.recv().await.unwrap();
+        assert_eq!(call.conversation.as_deref(), Some("s1"));
+        call.answer.send(("Shown.".into(), false)).unwrap();
+        relaying.await.unwrap();
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        let answers: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(answers.len(), 2, "{text}");
+        let by_id = |id: u64| answers.iter().find(|a| a["id"] == id).unwrap();
+        assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(by_id(2)["result"]["content"][0]["text"], "Shown.");
+        // A server that is gone still answers each request, with an error.
+        drop(server);
+        let written = Written::default();
+        let output = written.clone();
+        tokio::task::spawn_blocking(move || {
+            relay(
+                std::io::Cursor::new(json!({"jsonrpc":"2.0","id":3,"method":"ping"}).to_string()),
+                output,
+                "127.0.0.1:9",
+                "token",
+            )
+        })
+        .await
+        .unwrap();
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        let answer: Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(answer["id"], 3);
+        assert_eq!(answer["error"]["code"], -32603);
     }
 
     #[tokio::test]

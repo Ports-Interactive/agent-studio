@@ -103,6 +103,8 @@ describe('reply identities and model switches', () => {
       ['claude-sonnet-4-5@20250929', 'Sonnet 4.5'],
       ['claude-3-5-sonnet-20241022', 'Claude-3-5-Sonnet-20241022'],
       ['gpt-6-astra', 'GPT-6-Astra'],
+      ['gemini-4-neon', 'Gemini 4 Neon'],
+      ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
     ])
       expect(formatModelName(id)).toBe(name);
   });

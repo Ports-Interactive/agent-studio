@@ -137,8 +137,11 @@ mod tests {
     fn rejects_unsupported_roles_providers_background_requests_and_malformed_images() {
         let r = request("codex");
         assert!(r.validate().is_ok());
+        // Every chat with tools takes images, Gemini's included; background work never does.
         let mut bad = request("gemini");
-        assert!(bad.validate().unwrap_err().contains("Codex and Claude"));
+        assert!(bad.validate().is_ok());
+        bad.conversation_only = true;
+        assert!(bad.validate().is_err());
         bad = r.clone();
         bad.conversation_only = true;
         assert!(bad.validate().is_err());

@@ -1,0 +1,437 @@
+use super::*;
+
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=";
+
+fn request() -> RunRequest {
+    let image = |name: &str| json!({"id":uuid::Uuid::new_v4(),"name":name,"mediaType":"image/png","data":PNG});
+    serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"gemini","model":"gemini-4-neon","reasoning":"low","instructions":""},"messages":[
+        {"role":"user","text":"Earlier","images":[image("earlier.png")]},
+        {"role":"assistant","text":"Seen"},
+        {"role":"user","text":"What color?","images":[image("now.png")]}
+    ]}))
+    .unwrap()
+}
+
+#[test]
+fn the_prompt_is_the_conversation_then_its_images_as_image_blocks() {
+    let request = request();
+    request.validate().unwrap();
+    let blocks = prompt(&request);
+    let kinds: Vec<_> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["text", "text", "image", "image"]);
+    assert_eq!(blocks[0]["text"], request.prompt());
+    assert!(!blocks[0]["text"].as_str().unwrap().contains(PNG));
+    assert!(blocks[1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("conversation message 1"));
+    assert_eq!(
+        blocks[2],
+        json!({"type":"image","mimeType":"image/png","data":PNG})
+    );
+    // Restricted background work never takes images.
+    let mut background = request.clone();
+    background.conversation_only = true;
+    assert!(background.validate().is_err());
+}
+
+#[test]
+fn the_model_is_selected_as_antigravity_names_its_variants() {
+    let mut request = request();
+    assert_eq!(
+        model_id(&request, Some("gemini-4-neon-high")).as_deref(),
+        Some("gemini-4-neon-low")
+    );
+    request.agent.model = "gemini-4-carbon-medium".into();
+    assert_eq!(
+        model_id(&request, None).as_deref(),
+        Some("gemini-4-carbon-medium")
+    );
+    // Default model: the session's own, at the chosen level, or left alone.
+    request.agent.model.clear();
+    assert_eq!(
+        model_id(&request, Some("gemini-4-hydrogen-high")).as_deref(),
+        Some("gemini-4-hydrogen-low")
+    );
+    request.agent.reasoning.clear();
+    assert_eq!(model_id(&request, Some("gemini-4-hydrogen-high")), None);
+    assert_eq!(base_model("gemini-4-neon-xhigh"), "gemini-4-neon");
+    assert_eq!(base_model("gemini-4-neon"), "gemini-4-neon");
+}
+
+#[test]
+fn every_agent_request_is_answered_and_failures_name_a_login_that_needs_attention() {
+    let permission = agent_request(
+        &json!({"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"options":[{"optionId":"no","kind":"reject_once"},{"optionId":"yes","kind":"allow_once"}]}}),
+    );
+    assert_eq!(
+        permission["result"]["outcome"],
+        json!({"outcome":"selected","optionId":"yes"})
+    );
+    let none = agent_request(
+        &json!({"id":"a","method":"session/request_permission","params":{"options":[{"optionId":"no","kind":"reject_once"}]}}),
+    );
+    assert_eq!(none["result"]["outcome"]["outcome"], "cancelled");
+    let unknown = agent_request(&json!({"id":10,"method":"fs/read_text_file","params":{}}));
+    assert_eq!(unknown["id"], 10);
+    assert_eq!(unknown["error"]["code"], -32601);
+    assert_eq!(
+        failure(&json!({"code":-32000,"message":"Authentication required"})),
+        LOGIN
+    );
+    assert_eq!(
+        failure(&json!({"code":-32602,"message":"Unknown model\u{7}"})),
+        "Antigravity could not complete the reply: Unknown model"
+    );
+}
+
+/// A fake Antigravity that speaks ACP as `agy acp` did when probed, by `STUDIO_TEST_MODE`.
+#[cfg(windows)]
+mod fixture {
+    use super::*;
+    use std::process::Stdio;
+
+    const AGENT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$dir = Split-Path $PSCommandPath
+$mode = $env:STUDIO_TEST_MODE
+function Say($text) { [Console]::Out.WriteLine($text); [Console]::Out.Flush() }
+function Update($update) { Say ('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":' + $update + '}}') }
+function Finish { Say ('{"jsonrpc":"2.0","id":' + $promptId + ',"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":20,"cachedReadTokens":50,"cachedWriteTokens":0,"thoughtTokens":5,"totalTokens":170}}}') }
+$seen = @{}
+$promptId = 0
+while ($null -ne ($line = [Console]::ReadLine())) {
+    $m = $line | ConvertFrom-Json
+    if ($null -eq $m.method) {
+        Add-Content -LiteralPath (Join-Path $dir 'responses') -Value $line
+        $seen[[string]$m.id] = $true
+        if ($seen['90'] -and $seen['91']) {
+            Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."},"messageId":"step-4"}'
+            Finish
+        }
+        continue
+    }
+    $id = $m.id
+    switch ($m.method) {
+        'initialize' { Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"protocolVersion":1}}') }
+        'session/new' {
+            Set-Content -LiteralPath (Join-Path $dir 'session.json') -Value $line
+            if ($mode -eq 'auth') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32000,"message":"Authentication required"}}'); continue }
+            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"sessionId":"s1","models":{"currentModelId":"gemini-4-neon-high"}}}')
+            Update '{"sessionUpdate":"usage_update","used":0,"size":1048576}'
+        }
+        'session/set_mode' {
+            Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('mode ' + $m.params.modeId)
+            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{}}')
+        }
+        'session/set_model' {
+            Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('model ' + $m.params.modelId)
+            if ($mode -eq 'error') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32602,"message":"Unknown model gemini-9"}}'); continue }
+            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{}}')
+        }
+        'session/prompt' {
+            $promptId = $id
+            Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('prompt ' + (($m.params.prompt | ForEach-Object { $_.type }) -join ','))
+            if ($mode -eq 'exit') { exit 0 }
+            Update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Think."},"messageId":"step-1"}'
+            Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Looking."},"messageId":"step-2"}'
+            Update '{"sessionUpdate":"tool_call","toolCallId":"c1","name":"run_command","args":{"CommandLine":"dir","toolSummary":"List"},"status":"in_progress","kind":"execute"}'
+            Update '{"sessionUpdate":"tool_call_update","toolCallId":"c1","name":"run_command","args":{"CommandLine":"dir"},"status":"completed","kind":"execute","rawOutput":{"output":"listing","exit_code":0}}'
+            Update '{"sessionUpdate":"usage_update","used":1200,"size":1048576}'
+            if ($mode -eq 'cancel') { continue }
+            if ($mode -eq 'silent') { Finish; continue }
+            if ($mode -eq 'mcp') {
+                $server = (Get-Content -LiteralPath (Join-Path $dir 'session.json') -Raw | ConvertFrom-Json).params.mcpServers[0]
+                foreach ($conversation in @('s1', 'sub-agent')) {
+                    $body = '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"' + $conversation + '"},"name":"visualize","arguments":{"id":"chart","title":"Chart","html":"<p>x</p>","toolSummary":"Draw"}}}'
+                    $response = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $server.url -Headers @{ Authorization = $server.headers[0].value } -ContentType 'application/json' -Body $body
+                    Add-Content -LiteralPath (Join-Path $dir 'mcp') -Value $response.Content
+                }
+                Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"<!-- visualize:chart -->"},"messageId":"step-5"}'
+                Finish
+                continue
+            }
+            Say '{"jsonrpc":"2.0","id":90,"method":"session/request_permission","params":{"sessionId":"s1","options":[{"optionId":"allow-once","kind":"allow_once"}]}}'
+            Say '{"jsonrpc":"2.0","id":91,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"x"}}'
+        }
+        'session/cancel' { Say ('{"jsonrpc":"2.0","id":' + $promptId + ',"result":{"stopReason":"cancelled"}}') }
+    }
+}
+"#;
+
+    struct Run {
+        folder: tempfile::TempDir,
+        result: Result<(String, String), String>,
+        events: Vec<RunEvent>,
+        healthy: bool,
+    }
+    impl Run {
+        fn file(&self, name: &str) -> String {
+            std::fs::read_to_string(self.folder.path().join(name)).unwrap_or_default()
+        }
+    }
+
+    /// Runs a reply against the fake, stopping it once `stop_after` progress text arrived.
+    async fn reply(mode: &str, stop_after: Option<&str>) -> Run {
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("agent.ps1");
+        std::fs::write(&script, AGENT).unwrap();
+        let exe = crate::providers::Executable {
+            provider: "gemini".into(),
+            program: "powershell.exe".into(),
+            prefix: vec![],
+            wsl: None,
+        };
+        let mut command = exe.command();
+        command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&script)
+            .env("STUDIO_TEST_MODE", mode)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut process =
+            Process::new(exe, command.spawn().unwrap(), String::new(), String::new()).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| tx.send(event).map_err(|e| e.to_string()));
+        let request = request();
+        let cancel = CancellationToken::new();
+        let cwd = folder.path().to_string_lossy().into_owned();
+        let stop = cancel.clone();
+        let mut events = vec![];
+        let result = {
+            let run = run(&mut process, &request, Some(&channel), cancel, &cwd);
+            tokio::pin!(run);
+            tokio::time::timeout(Duration::from_secs(60), async {
+                loop {
+                    tokio::select! {
+                        result = &mut run => break result,
+                        Some(event) = rx.recv() => {
+                            if let (Some(text), RunEvent::Progress { text: progress, .. }) = (stop_after, &event) {
+                                if progress == text { stop.cancel(); }
+                            }
+                            events.push(event);
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("the fake Antigravity timed out")
+        };
+        drop(channel);
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        let healthy = process.healthy;
+        process.kill().await;
+        Run {
+            folder,
+            result,
+            events,
+            healthy,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_opens_its_session_selects_its_model_and_answers_after_its_last_call() {
+        let run = reply("answer", None).await;
+        assert_eq!(
+            run.result.as_ref().unwrap(),
+            &("complete".to_string(), "Done.".to_string())
+        );
+        assert!(run.healthy);
+        let session: Value = serde_json::from_str(&run.file("session.json")).unwrap();
+        assert_eq!(
+            session["params"]["cwd"],
+            run.folder.path().to_string_lossy().as_ref()
+        );
+        // Agent Studio's tools, loaded with the session, and their guidance as system text.
+        assert_eq!(session["params"]["mcpServers"][0]["type"], "http");
+        assert_eq!(
+            session["params"]["_meta"]["antigravity"]["eagerMcpServers"],
+            json!(["agent_studio"])
+        );
+        let system = session["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+            .as_str()
+            .unwrap();
+        assert!(system.contains(crate::providers::sent_files::GUIDANCE));
+        assert!(system.contains(crate::console::GUIDANCE));
+        assert_eq!(
+            run.file("calls").lines().collect::<Vec<_>>(),
+            [
+                "mode accept-edits",
+                "model gemini-4-neon-low",
+                "prompt text,text,image,image"
+            ]
+        );
+        // The permission request took its allowing option; anything else was refused.
+        let responses: Vec<Value> = run
+            .file("responses")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            responses[0]["result"]["outcome"],
+            json!({"outcome":"selected","optionId":"allow-once"})
+        );
+        assert_eq!(responses[1]["error"]["code"], -32601);
+        // Thoughts, the comment before the call, the call, the context and the answer.
+        assert!(run
+            .events
+            .iter()
+            .any(|e| matches!(e, RunEvent::Reasoning { text, .. } if text == "Think.")));
+        assert!(run
+            .events
+            .iter()
+            .any(|e| matches!(e, RunEvent::Progress { text, .. } if text == "Looking.")));
+        assert!(run.events.iter().any(
+            |e| matches!(e, RunEvent::Tool { tool } if tool.status == "complete" && tool.command() == Some("dir"))
+        ));
+        assert!(run.events.iter().any(|e| matches!(e, RunEvent::Usage { usage } if usage.context_input == Some(1200) && usage.context_window == Some(1048576) && usage.model.as_deref() == Some("gemini-4-neon"))));
+        assert!(run.events.iter().any(|e| matches!(e, RunEvent::Usage { usage } if usage.input == Some(100) && usage.cached_input == Some(50) && usage.output == Some(20) && usage.context_input == Some(1200))));
+        assert!(matches!(run.events.last(), Some(RunEvent::Text { text }) if text == "Done."));
+    }
+
+    #[tokio::test]
+    async fn the_parent_session_alone_shows_a_visual_through_agent_studios_server() {
+        let run = reply("mcp", None).await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        let answers: Vec<Value> = run
+            .file("mcp")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(answers[0]["result"]["isError"], false);
+        assert!(answers[0]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("<!-- visualize:chart -->"));
+        assert_eq!(answers[1]["result"]["isError"], true);
+        assert!(answers[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("parent conversation"));
+        let visuals: Vec<_> = run
+            .events
+            .iter()
+            .filter(|e| matches!(e, RunEvent::Visualization { .. }))
+            .collect();
+        assert_eq!(visuals.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_ends_on_a_call_answers_with_its_last_text() {
+        let run = reply("silent", None).await;
+        assert_eq!(
+            run.result.unwrap(),
+            ("complete".to_string(), "Looking.".to_string())
+        );
+        assert!(matches!(run.events.last(), Some(RunEvent::Text { text }) if text == "Looking."));
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_the_session_in_band_and_keeps_the_process_well() {
+        let run = reply("cancel", Some("Looking.")).await;
+        assert_eq!(run.result.unwrap().0, "cancelled");
+        assert!(run.healthy);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_ends_or_refuses_fails_the_reply() {
+        let ended = reply("exit", None).await;
+        assert_eq!(ended.result.unwrap_err(), ENDED);
+        assert!(!ended.healthy);
+        let refused = reply("error", None).await;
+        assert!(refused
+            .result
+            .unwrap_err()
+            .contains("Unknown model gemini-9"));
+        let login = reply("auth", None).await;
+        assert_eq!(login.result.unwrap_err(), LOGIN);
+    }
+}
+
+/// The installed Antigravity and the production loop: it sees an attached image, reports its
+/// context, and shows a file it made through Agent Studio's server without being told to.
+#[tokio::test]
+#[ignore = "Opt-in real Antigravity replies using the existing login; uses subscription capacity."]
+async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_unprompted() {
+    const BLUE: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeElEQVR4nO3PQQkAMAzAwAqbf1uriD2OQSACLjPn/p0XNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWvDWAhVesR5F9DxlAAAAAElFTkSuQmCC";
+    let reply = |text: &str, image: bool| {
+        let mut message = json!({"role":"user","text":text});
+        if image {
+            message["images"] = json!([{"id":uuid::Uuid::new_v4(),"name":"square.png","mediaType":"image/png","data":BLUE}]);
+        }
+        let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"gemini","model":"gemini-4-hydrogen","reasoning":"low","instructions":""},"messages":[message]})).unwrap();
+        request.validate().unwrap();
+        request
+    };
+    async fn answer(request: RunRequest) -> (Result<(String, String), String>, Vec<RunEvent>) {
+        let root = tempfile::tempdir().unwrap();
+        let exe = crate::providers::resolve("gemini").await.unwrap();
+        let mut command = crate::providers::chat_command(&request, root.path(), &exe)
+            .await
+            .unwrap();
+        let cwd = command
+            .as_std()
+            .get_current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut process =
+            Process::new(exe, command.spawn().unwrap(), String::new(), String::new()).unwrap();
+        let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| {
+            let _ = tx.send(event);
+            Ok(())
+        })
+        .with_outputs(crate::tool_output::Recorder::detached(&request.run_id));
+        let result = tokio::time::timeout(
+            Duration::from_secs(300),
+            run(
+                &mut process,
+                &request,
+                Some(&channel),
+                CancellationToken::new(),
+                &cwd,
+            ),
+        )
+        .await
+        .expect("Installed Antigravity test timed out");
+        process.kill().await;
+        drop(channel);
+        let mut events = vec![];
+        while let Ok(event) = received.try_recv() {
+            events.push(event);
+        }
+        (result, events)
+    }
+    let (result, events) = answer(reply(
+        "This is an Agent Studio integration test. Run no tool. In one word, what color is the attached image?",
+        true,
+    ))
+    .await;
+    let (status, text) = result.expect("Antigravity failed");
+    assert_eq!(status, "complete");
+    assert!(text.to_lowercase().contains("blue"), "{text}");
+    assert!(events.iter().any(|e| matches!(e, RunEvent::Usage { usage } if usage.context_input.is_some() && usage.context_window.is_some())));
+    let (result, events) = answer(reply(
+        "Make a small PNG of a red circle in the current folder with PowerShell and show it to me.",
+        false,
+    ))
+    .await;
+    assert_eq!(result.expect("Antigravity failed").0, "complete");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, RunEvent::SentFiles { .. })),
+        "The reply showed no file"
+    );
+}

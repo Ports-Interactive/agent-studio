@@ -8124,7 +8124,7 @@
     if (!files.length || startingHere) return;
     attachmentError = '';
     if (!imagesSupported) {
-      attachmentError = 'Images need Codex or Claude.';
+      attachmentError = 'Images are unavailable for this agent.';
       return;
     }
     const generation = attachmentGeneration;
@@ -10526,7 +10526,7 @@
                 <Paperclip size={28} aria-hidden="true" />
                 <strong
                   >{!imagesSupported
-                    ? 'Images need Codex or Claude'
+                    ? 'Images are unavailable for this agent'
                     : imagesLoading
                       ? 'Reading images…'
                       : 'Drop images to attach'}</strong
@@ -11230,7 +11230,7 @@
                   class="attachment-notice"
                   role="alert"
                 >
-                  Images need Codex or Claude.
+                  Images are unavailable for this agent.
                 </p>{/if}
               <div class="composer-bottom" class:larger-text={appearance.textScale > 1.1}>
                 <div class="composer-tools">
@@ -11271,7 +11271,7 @@
                     type="button"
                     class="attach-button"
                     aria-label="Attach images"
-                    title={imagesSupported ? 'Attach images' : 'Images need Codex or Claude'}
+                    title={imagesSupported ? 'Attach images' : 'Images are unavailable for this agent'}
                     disabled={!imagesSupported || !!startingHere}
                     onclick={() => imageInput?.click()}><Paperclip size={17} /></button
                   >

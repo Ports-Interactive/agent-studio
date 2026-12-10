@@ -9,6 +9,7 @@ import {
   imageSchema,
   imageByteLength,
   referenceInline,
+  supportsImages,
 } from './images';
 import {
   historyFor,
@@ -147,5 +148,12 @@ describe('image store references', () => {
     };
     expect(imageHashes(conversation)).toEqual([stored.hash, 'b'.repeat(64)]);
     expect(JSON.stringify(conversation.messages[0])).not.toContain(image.data.slice(0, 20));
+  });
+});
+
+describe('image attachments', () => {
+  it('reach every chat agent, Gemini included', () => {
+    expect(['codex', 'claude', 'gemini'].every(supportsImages)).toBe(true);
+    expect(supportsImages('other')).toBe(false);
   });
 });

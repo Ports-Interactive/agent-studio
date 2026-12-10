@@ -1,5 +1,6 @@
 use serde::Serialize;
 use serde_json::Value;
+mod acp;
 pub(crate) mod activity;
 pub mod compact_window;
 pub mod compaction;
@@ -263,6 +264,8 @@ pub struct Decoder {
     answer: String,
     /// The usage limit that stopped this reply, in the provider's words.
     pub usage_limit: Option<usage_limit::UsageLimit>,
+    /// A Gemini chat's session over the Agent Client Protocol (`acp`).
+    acp: acp::Acp,
 }
 fn string(value: &Value, pointer: &str) -> String {
     value

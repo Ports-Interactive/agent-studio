@@ -6,7 +6,8 @@
  * account, by model and by time.
  *
  * Both are estimates. A cost is what a Claude reply cost by itself at API prices
- * (src/lib/claude-costs.ts), or a Codex reply's credits at US$0.04 each. Points of a limit are the
+ * (src/lib/claude-costs.ts), a Codex reply's credits at US$0.04 each, or a Gemini reply's tokens at
+ * the Gemini API's list prices (`replyWeight`). Points of a limit are the
  * limit estimate's (src/lib/limit-use.ts): the account's own climbs, split between the replies
  * running while each built up. A reply's cost is spread over the hours it worked, since the replies
  * longer than an hour held 73% of the user's cost that day, and a climb over the hours its reply
@@ -90,7 +91,7 @@ export type UncountedReply = {
   running: boolean;
 };
 
-/** A reply's model as the report names it: `Opus 5.5`, `GPT-6.2-Astra`. */
+/** A reply's model as the report names it: `Opus 5.5`, `GPT-6.2-Astra`, `Gemini 4 Neon`. */
 export function costModelName(provider: string, model: string): string {
   const id = model.trim().replace(/ \(latest\)$/, '');
   if (!id || id === 'cli default') return 'CLI default';

@@ -23,6 +23,7 @@ import {
 import {
   codexRates,
   createReplyReader,
+  geminiRates,
   inSlices,
   replyWaits,
   replyWeight,
@@ -671,7 +672,59 @@ describe('limit use estimate', () => {
     };
     expect(replyWeight('codex', sol, before)).toBeCloseTo(5 + 1 + 12.5);
     expect(replyWeight('codex', { input: 1000, scope: 'reply' })).toBeNull();
+    // A Gemini model nobody prices tells nothing.
     expect(replyWeight('gemini', { input: 1, output: 1, scope: 'reply' })).toBeNull();
+  });
+
+  it("prices a Gemini reply's own tokens at the Gemini API's list prices, whatever its scope", () => {
+    // Gemini 4 Neon: $3, $0.15 and $15 a million of fresh input, cached input and output, the
+    // input counted without its cached part.
+    const counts = { input: 1_000_000, cachedInput: 2_000_000, output: 100_000 };
+    const neon = { ...counts, model: 'gemini-4-neon' };
+    expect(replyWeight('gemini', { ...neon, scope: 'reply' })).toBeCloseTo(3 + 0.3 + 1.5);
+    // Saved by print mode, without a scope, and its model only in the reply's settings.
+    expect(replyWeight('gemini', counts, undefined, false, 'gemini-4-neon-high')).toBeCloseTo(4.8);
+    expect(replyWeight('gemini', { output: 1, model: 'gemini-4-neon' })).toBeNull();
+    expect(replyWeight('gemini', undefined, undefined, false, 'gemini-4-neon')).toBeNull();
+  });
+
+  it('reads a Gemini reply print mode saved, without a scope or a model, at its price', () => {
+    const records = replyReader()([
+      {
+        id: 'chat-g',
+        settings: { provider: 'gemini', connectionId: 'g1', model: 'gemini-4-neon' },
+        messages: [
+          { id: 'u1', role: 'user', status: 'complete', createdAt: '2026-12-06T10:00:00.000Z' },
+          {
+            id: 'g-reply',
+            runId: 'run-g',
+            role: 'assistant',
+            status: 'complete',
+            createdAt: '2026-12-06T10:00:00.000Z',
+            durationMs: 30_000,
+            modelName: 'Gemini 4 Neon',
+            usage: { input: 1_000_000, cachedInput: 2_000_000, output: 100_000 },
+            settings: { provider: 'gemini', connectionId: 'g1', model: 'gemini-4-neon' },
+          },
+        ],
+      },
+    ]);
+    expect(records).toHaveLength(1);
+    expect(records[0].provider).toBe('gemini');
+    expect(records[0].weight).toBeCloseTo(4.8);
+  });
+
+  it("prices Gemini models by Google's list, a newer one at its line's nearest version", () => {
+    expect(geminiRates('gemini-4-carbon')).toEqual([4, 0.2, 20]);
+    expect(geminiRates('gemini-4-hydrogen-low')).toEqual([1.5, 0.075, 7.5]);
+    expect(geminiRates('Gemini 4 Neon')).toEqual([3, 0.15, 15]);
+    expect(geminiRates('gemini-3.5-flash-lite-medium')).toEqual([0.3, 0.03, 2.5]);
+    expect(geminiRates('gemini-3.7-flash')).toEqual([0.75, 0.075, 3.75]);
+    expect(geminiRates('gemini-5-neon')).toEqual([3, 0.15, 15]);
+    // No line to borrow a price from.
+    expect(geminiRates('gemini-4-xenon')).toBeNull();
+    expect(geminiRates('claude-opus-5-5')).toBeNull();
+    expect(geminiRates(undefined)).toBeNull();
   });
 
   it("prices Codex models by the rate card, a newer one at its line's nearest version", () => {

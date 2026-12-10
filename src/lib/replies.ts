@@ -48,6 +48,12 @@ export function formatModelName(id: string): string {
   if (!id) return 'CLI default';
   const claude = claudeModelName(id);
   if (claude) return claude;
+  // gemini-4-neon reads as Gemini 4 Neon, as Antigravity's catalog names it.
+  if (/^gemini-/i.test(id))
+    return id
+      .split('-')
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
   return id.replace(
     /(^|[- ])([a-z]+)/g,
     (_, separator: string, word: string) =>

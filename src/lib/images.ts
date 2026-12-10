@@ -75,7 +75,8 @@ export function matchesType(head: Uint8Array, mediaType: string): boolean {
   return text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP';
 }
 export const imageUrl = (image: InlineImage) => `data:${image.mediaType};base64,${image.data}`;
-export const supportsImages = (provider: string) => provider === 'codex' || provider === 'claude';
+export const supportsImages = (provider: string) =>
+  provider === 'codex' || provider === 'claude' || provider === 'gemini';
 /** A message's image as its chat data keeps it: the reference alone, without the draft's bytes. */
 export const storedImage = ({ id, name, mediaType, hash, bytes }: StoredImage): StoredImage => ({
   id,

@@ -257,11 +257,9 @@ test('invalid images stay out of the draft, any number attach, and Gemini attach
     .getByRole('option', { name: /^Gemini/ })
     .first()
     .click();
-  await expect(page.getByRole('button', { name: 'Attach images' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Attach images' })).toHaveAttribute(
-    'title',
-    'Images need Codex or Claude',
-  );
+  // Gemini chats take images too (gemini_acp.rs).
+  await expect(page.getByRole('button', { name: 'Attach images' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^Remove .*.png$/ })).toHaveCount(20);
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Keep this draft');
 });
 
@@ -309,16 +307,13 @@ test('the whole chat accepts file drops with a hint and ignores drops outside ch
     .getByRole('option', { name: /^Gemini/ })
     .first()
     .click();
+  // A Gemini chat takes a dropped image as the others do.
   await welcome.dispatchEvent('dragenter', { dataTransfer: transfer });
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Images need Codex or Claude' }),
-  ).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Drop images to attach' })).toBeVisible();
   await welcome.dispatchEvent('drop', { dataTransfer: transfer });
   await expect(page.locator('.image-drop-overlay')).toHaveCount(0);
-  await expect(
-    page.getByRole('alert').filter({ hasText: 'Images need Codex or Claude' }),
-  ).toBeVisible();
-  await expect(page.locator('.composer .image-thumbnail')).toHaveCount(0);
+  await expect(page.locator('.composer .image-thumbnail')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove chat-drop.png' }).click();
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   expect(
     await page.evaluate((data) => {
@@ -1117,6 +1112,18 @@ test('Claude context counts against the window Claude Code compacts in', async (
   );
   await chip.click();
   await expect(card).toContainText('0 tokens until compaction');
+});
+
+test('a Gemini reply reports its context in the composer', async ({ page }) => {
+  await mockDesktop(page, 'usage-success');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Gemini');
+  await page.getByLabel('Message', { exact: true }).fill('Gemini context check');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.locator('[data-testid="message"][data-status="complete"]')).toHaveCount(2);
+  // Antigravity's usage_update, read by gemini_acp.rs, fills the meter as Claude's and Codex's do.
+  await expect(page.locator('.context-chip strong')).toHaveText('2K / 20K');
 });
 
 test('reported context stays exact while typing and survives reload', async ({ page }) => {

@@ -1,7 +1,9 @@
-//! Gemini chats over Antigravity's Agent Client Protocol (`agy acp`, requested 2026-12-10): one
-//! process and session per reply, which takes the conversation as text with its images as image
-//! blocks, reports its context, thoughts and tool calls as it goes, and calls Agent Studio's own
-//! tools through a loopback MCP server (`gemini_mcp`). Restricted background work keeps print mode.
+//! Gemini chats over Antigravity's Agent Client Protocol (`agy acp`, pull request #6): one process
+//! per reply, which opens the chat's session (`session/new`) or, once the chat has one, resumes it
+//! (`session/resume`, bound host-locally by `sessions`), sends what the session lacks with images
+//! as image blocks, reports its context, thoughts, plan and tool calls as it goes, and calls Agent
+//! Studio's own tools through a loopback MCP server (`gemini_mcp`). Restricted background work
+//! keeps print mode.
 use super::sent_files::{FileSender, Staging};
 use super::visualize::Visualizer;
 use super::RunRequest;
@@ -16,11 +18,15 @@ use tokio_util::sync::CancellationToken;
 const LOGIN: &str = "Your CLI login needs attention. Open Connections and connect to Gemini before sending a message.";
 const ENDED: &str = "Antigravity ended before confirming the response. Try again.";
 const SEND_FAILED: &str = "Could not send input to Antigravity.";
+/// What the reply says when Antigravity no longer resumes the chat's session.
+const SESSION_MISSING: &str = "Antigravity no longer has this chat's earlier session on this computer, so this reply continues from the saved messages. Earlier tool details are not carried over.";
 
 /// The request a reply waits for, one at a time, in this order.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
     Initialize,
+    /// `session/resume` of the chat's bound session, which a refusal turns into `Session`.
+    Resume,
     Session,
     Mode,
     Model,
@@ -57,12 +63,26 @@ fn emit(channel: Option<&EventSink>, cancel: &CancellationToken, event: RunEvent
     }
 }
 
-/// The conversation as text, as print mode took it, then each image as an image block: those of
-/// earlier messages each after a line naming its message, then the current message's.
+/// What the session takes: in a chat bound to a native session, what that session lacks (the
+/// earlier messages when the session is new, else only what changed since its last reply) and the
+/// current message, as Claude's and Codex's sessions take it; otherwise the conversation as text,
+/// as print mode took it. The images of every message the session has not seen follow as image
+/// blocks, those of earlier messages each after a line naming its message.
 fn prompt(request: &RunRequest) -> Vec<Value> {
-    let mut blocks = vec![json!({"type":"text","text":request.prompt()})];
+    let mut blocks = vec![];
+    if request.native_session.is_some() {
+        if let Some(context) = request.native_context() {
+            blocks.push(json!({"type":"text","text":context}));
+        }
+        blocks.push(json!({"type":"text","text":request.native_user_text()}));
+    } else {
+        blocks.push(json!({"type":"text","text":request.prompt()}));
+    }
     let current = request.messages.len().saturating_sub(1);
     for (index, message) in request.messages.iter().enumerate() {
+        if !request.native_image_message(index) {
+            continue;
+        }
         for (image_index, image) in message.images.iter().enumerate() {
             if index != current {
                 blocks.push(json!({"type":"text","text":image.label(index, image_index)}));
@@ -142,11 +162,20 @@ fn failure(error: &Value) -> String {
     }
 }
 
-/// One reply over `agy acp`: initialize, open a session in `cwd`, select accept-edits mode and
-/// the model, send the prompt and follow the session until its response.
+/// Records the chat's session in its host-local binding (`sessions`), once opened and again once it
+/// took this reply's message, as Claude's and Codex's are recorded.
+fn bind(request: &RunRequest, session: &str, received: bool) -> Result<(), String> {
+    match &request.native_session {
+        Some(native) => native.bind(session, received),
+        None => Ok(()),
+    }
+}
+
+/// One reply over `agy acp`: initialize, open a session in `cwd` or resume the chat's own, select
+/// accept-edits mode and the model, send the prompt and follow the session until its response.
 pub async fn run(
     process: &mut Process,
-    request: &RunRequest,
+    request: &mut RunRequest,
     channel: Option<&EventSink>,
     cancel: CancellationToken,
     cwd: &str,
@@ -168,7 +197,19 @@ pub async fn run(
     let mut current: Option<String> = None;
     // The variant `session/set_model` asked for, which a refusal names.
     let mut selected = String::new();
+    // Whether the session took this reply's message, which its binding then records.
+    let mut received = false;
     let mut calls = 0u64;
+    // What `session/new` and `session/resume` carry. A resumed session keeps the guidance it began
+    // with: Antigravity ignores a resume's `systemPrompt` (probed with agy 1.5.28).
+    let studio_tools = server.is_some();
+    let mut antigravity =
+        json!({"systemPrompt":{"append":request.gemini_system_prompt(studio_tools)}});
+    if studio_tools {
+        antigravity["eagerMcpServers"] = json!([super::gemini_mcp::NAME]);
+    }
+    let servers: Vec<Value> = server.iter().map(|s| s.definition()).collect();
+    let opening = json!({"cwd":cwd,"mcpServers":servers,"_meta":{"antigravity":antigravity}});
     let mut pending = Some(
         send(
             process,
@@ -251,6 +292,16 @@ pub async fn run(
                         if cancelling && step == Step::Prompt {
                             return Ok(("cancelled".into(), decoder.text));
                         }
+                        // A session Antigravity no longer resumes gives way to a new one, which
+                        // takes the saved messages.
+                        if step == Step::Resume {
+                            if let Some(native) = request.native_session.as_mut() {
+                                native.resume_refused();
+                            }
+                            emit(channel, &cancel, RunEvent::Progress { id: "studio-session-missing".into(), revision: 1, text: SESSION_MISSING.into() });
+                            pending = Some(send(process, Step::Session, "session/new", opening.clone()).await?);
+                            continue;
+                        }
                         process.healthy = false;
                         if step == Step::Model {
                             if let Some(refused) = refused_model(error, &selected) {
@@ -261,18 +312,26 @@ pub async fn run(
                     }
                     let result = &value["result"];
                     pending = match step {
-                        Step::Initialize => {
-                            let studio_tools = server.is_some();
-                            let mut antigravity = json!({"systemPrompt":{"append":request.gemini_system_prompt(studio_tools)}});
-                            if studio_tools {
-                                antigravity["eagerMcpServers"] = json!([super::gemini_mcp::NAME]);
+                        Step::Initialize => match request.native_session.as_ref().filter(|s| s.resumed) {
+                            Some(native) => {
+                                let mut resume = opening.clone();
+                                resume["sessionId"] = json!(native.id());
+                                Some(send(process, Step::Resume, "session/resume", resume).await?)
                             }
-                            let servers: Vec<Value> = server.iter().map(|s| s.definition()).collect();
-                            Some(send(process, Step::Session, "session/new", json!({"cwd":cwd,"mcpServers":servers,"_meta":{"antigravity":antigravity}})).await?)
-                        }
-                        Step::Session => {
-                            session = result["sessionId"].as_str().ok_or("Antigravity did not open a session.")?.into();
+                            None => Some(send(process, Step::Session, "session/new", opening.clone()).await?),
+                        },
+                        Step::Resume | Step::Session => {
+                            session = match result["sessionId"].as_str() {
+                                Some(id) => id.into(),
+                                // A resume may answer without naming the session it resumed.
+                                None if step == Step::Resume => request.native_session.as_ref().map(|s| s.id().to_string()).unwrap_or_default(),
+                                None => return Err("Antigravity did not open a session.".into()),
+                            };
                             current = result["models"]["currentModelId"].as_str().map(String::from);
+                            if let Err(error) = bind(request, &session, false) {
+                                process.healthy = false;
+                                return Err(error);
+                            }
                             Some(send(process, Step::Mode, "session/set_mode", json!({"sessionId":session,"modeId":"accept-edits"})).await?)
                         }
                         Step::Mode => {
@@ -288,6 +347,9 @@ pub async fn run(
                         }
                         Step::Model => Some(send(process, Step::Prompt, "session/prompt", json!({"sessionId":session,"prompt":prompt(request)})).await?),
                         Step::Prompt => {
+                            if !received {
+                                bind(request, &session, true)?;
+                            }
                             let event = decoder.acp_result(result);
                             emit(channel, &cancel, event);
                             let reason = result["stopReason"].as_str().unwrap_or_default();
@@ -307,6 +369,11 @@ pub async fn run(
                     continue;
                 }
                 if !session.is_empty() && value["method"] == "session/update" && value["params"]["sessionId"] == session.as_str() {
+                    // What the session reports once the prompt went out shows it took the message.
+                    if !received && matches!(pending, Some((_, Step::Prompt))) {
+                        received = true;
+                        bind(request, &session, true)?;
+                    }
                     for event in decoder.decode_acp(&value["params"]["update"]) { emit(channel, &cancel, event); }
                     let outputs = decoder.take_tool_outputs();
                     if let Some(channel) = channel { channel.outputs(outputs); }

@@ -686,8 +686,9 @@ pub(crate) async fn execute(
     let prepared = async {
         request.native_session =
             crate::providers::sessions::Session::prepare(root.parent().unwrap(), &request)?;
-        // Only conversation-bound Claude/Codex chats keep their process between replies.
-        let parkable = request.native_session.is_some();
+        // Only conversation-bound Claude/Codex chats keep their process between replies. A Gemini
+        // chat's process serves one reply, and the next resumes its session in a process of its own.
+        let parkable = request.native_session.is_some() && !request.uses_gemini_acp();
         let fingerprint = if parkable {
             crate::pool::fingerprint(&request, &exe)?
         } else {
@@ -970,7 +971,7 @@ pub(crate) async fn execute(
     } else if request.uses_gemini_acp() {
         crate::providers::gemini_acp::run(
             &mut process,
-            &request,
+            &mut request,
             channel.as_ref(),
             cancel,
             // Set with its launch: a Gemini chat's process serves one reply.

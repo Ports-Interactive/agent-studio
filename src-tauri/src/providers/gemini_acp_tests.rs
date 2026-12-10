@@ -112,8 +112,9 @@ mod fixture {
 $ErrorActionPreference = 'Stop'
 $dir = Split-Path $PSCommandPath
 $mode = $env:STUDIO_TEST_MODE
+$sid = if ($env:STUDIO_TEST_SESSION) { $env:STUDIO_TEST_SESSION } else { 's1' }
 function Say($text) { [Console]::Out.WriteLine($text); [Console]::Out.Flush() }
-function Update($update) { Say ('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":' + $update + '}}') }
+function Update($update) { Say ('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"' + $sid + '","update":' + $update + '}}') }
 function Finish { Say ('{"jsonrpc":"2.0","id":' + $promptId + ',"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":20,"cachedReadTokens":50,"cachedWriteTokens":0,"thoughtTokens":5,"totalTokens":170}}}') }
 $seen = @{}
 $promptId = 0
@@ -133,9 +134,16 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         'initialize' { Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"protocolVersion":1}}') }
         'session/new' {
             Set-Content -LiteralPath (Join-Path $dir 'session.json') -Value $line
+            Add-Content -LiteralPath (Join-Path $dir 'calls') -Value 'new'
             if ($mode -eq 'auth') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32000,"message":"Authentication required"}}'); continue }
-            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"sessionId":"s1","models":{"currentModelId":"gemini-4-neon-high"}}}')
+            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"sessionId":"' + $sid + '","models":{"currentModelId":"gemini-4-neon-high"}}}')
             Update '{"sessionUpdate":"usage_update","used":0,"size":1048576}'
+        }
+        'session/resume' {
+            Set-Content -LiteralPath (Join-Path $dir 'session.json') -Value $line
+            Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('resume ' + $m.params.sessionId)
+            if ($mode -eq 'missing') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32002,"message":"Session not found"}}'); continue }
+            Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{"sessionId":"' + $m.params.sessionId + '","models":{"currentModelId":"gemini-4-neon-high"}}}')
         }
         'session/set_mode' {
             Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('mode ' + $m.params.modeId)
@@ -149,6 +157,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         'session/prompt' {
             $promptId = $id
             Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('prompt ' + (($m.params.prompt | ForEach-Object { $_.type }) -join ','))
+            Set-Content -LiteralPath (Join-Path $dir 'prompt.json') -Value (ConvertTo-Json -InputObject @($m.params.prompt) -Depth 6 -Compress)
             if ($mode -eq 'exit') { exit 0 }
             Update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Think."},"messageId":"step-1"}'
             Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Looking."},"messageId":"step-2"}'
@@ -159,7 +168,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($mode -eq 'silent') { Finish; continue }
             if ($mode -eq 'mcp') {
                 $server = (Get-Content -LiteralPath (Join-Path $dir 'session.json') -Raw | ConvertFrom-Json).params.mcpServers[0]
-                foreach ($conversation in @('s1', 'sub-agent')) {
+                foreach ($conversation in @($sid, 'sub-agent')) {
                     $body = '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"' + $conversation + '"},"name":"visualize","arguments":{"id":"chart","title":"Chart","html":"<p>x</p>","toolSummary":"Draw"}}}'
                     $response = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $server.url -Headers @{ Authorization = $server.headers[0].value } -ContentType 'application/json' -Body $body
                     Add-Content -LiteralPath (Join-Path $dir 'mcp') -Value $response.Content
@@ -190,6 +199,17 @@ while ($null -ne ($line = [Console]::ReadLine())) {
 
     /// Runs a reply against the fake, stopping it once `stop_after` progress text arrived.
     async fn reply(mode: &str, stop_after: Option<&str>) -> Run {
+        reply_to(mode, stop_after, request(), "s1").await.0
+    }
+
+    /// `reply` for `request`, whose session the fake names `session`; the request comes back with
+    /// its native session, whose lock it holds until dropped.
+    async fn reply_to(
+        mode: &str,
+        stop_after: Option<&str>,
+        mut request: RunRequest,
+        session: &str,
+    ) -> (Run, RunRequest) {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join("agent.ps1");
         std::fs::write(&script, AGENT).unwrap();
@@ -210,6 +230,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             ])
             .arg(&script)
             .env("STUDIO_TEST_MODE", mode)
+            .env("STUDIO_TEST_SESSION", session)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -217,13 +238,12 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             Process::new(exe, command.spawn().unwrap(), String::new(), String::new()).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let channel = EventSink::new(move |event| tx.send(event).map_err(|e| e.to_string()));
-        let request = request();
         let cancel = CancellationToken::new();
         let cwd = folder.path().to_string_lossy().into_owned();
         let stop = cancel.clone();
         let mut events = vec![];
         let result = {
-            let run = run(&mut process, &request, Some(&channel), cancel, &cwd);
+            let run = run(&mut process, &mut request, Some(&channel), cancel, &cwd);
             tokio::pin!(run);
             tokio::time::timeout(Duration::from_secs(60), async {
                 loop {
@@ -247,12 +267,124 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         let healthy = process.healthy;
         process.kill().await;
-        Run {
-            folder,
-            result,
-            events,
-            healthy,
-        }
+        (
+            Run {
+                folder,
+                result,
+                events,
+                healthy,
+            },
+            request,
+        )
+    }
+
+    /// A chat bound to a native session in `root`: one message, or the earlier ones and a new one.
+    fn chat(root: &std::path::Path, conversation: &str, messages: &[(&str, &str)]) -> RunRequest {
+        let messages: Vec<_> = messages
+            .iter()
+            .map(|(role, text)| json!({"role":role,"text":text}))
+            .collect();
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":conversation,"agent":{"provider":"gemini","model":"gemini-4-neon","reasoning":"low","instructions":""},"messages":messages})).unwrap();
+        request.native_session =
+            crate::providers::sessions::Session::prepare(root, &request).unwrap();
+        request
+    }
+    fn sent(run: &Run) -> String {
+        run.file("prompt.json")
+    }
+
+    #[tokio::test]
+    async fn a_chat_resumes_its_session_and_sends_only_what_the_session_lacks() {
+        let root = tempfile::tempdir().unwrap();
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let session = "5b8d2f61-3c4a-4e1b-9f7d-2a6c8e0b1d34";
+        let first = chat(root.path(), &conversation, &[("user", "Name a colour")]);
+        assert!(!first.native_session.as_ref().unwrap().resumed);
+        let (run, first) = reply_to("silent", None, first, session).await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        assert!(run.file("calls").starts_with("new"));
+        assert!(sent(&run).contains("Name a colour"));
+        drop(first);
+        // The next reply resumes that session and sends it the new message alone.
+        let second = chat(
+            root.path(),
+            &conversation,
+            &[
+                ("user", "Name a colour"),
+                ("assistant", "Looking."),
+                ("user", "Another one"),
+            ],
+        );
+        let native = second.native_session.as_ref().unwrap();
+        assert!(native.resumed);
+        assert_eq!(native.id(), session);
+        let (run, _) = reply_to("silent", None, second, session).await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        assert!(run.file("calls").starts_with(&format!("resume {session}")));
+        assert!(!run.file("calls").contains("new"));
+        let prompt = sent(&run);
+        assert!(prompt.contains("Another one"));
+        assert!(!prompt.contains("Name a colour"), "{prompt}");
+        assert!(!run
+            .events
+            .iter()
+            .any(|e| matches!(e, RunEvent::Progress { id, .. } if id == "studio-session-missing")));
+    }
+
+    #[tokio::test]
+    async fn a_session_antigravity_no_longer_resumes_gives_way_to_one_with_the_saved_messages() {
+        let root = tempfile::tempdir().unwrap();
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let session = "0e7a4c1d-9b2f-4d8a-a6e3-5f1c2b9d7e40";
+        let first = chat(root.path(), &conversation, &[("user", "Name a colour")]);
+        let (_, first) = reply_to("silent", None, first, session).await;
+        drop(first);
+        let second = chat(
+            root.path(),
+            &conversation,
+            &[
+                ("user", "Name a colour"),
+                ("assistant", "Looking."),
+                ("user", "Another one"),
+            ],
+        );
+        let (run, second) = reply_to(
+            "missing",
+            None,
+            second,
+            "6a1f0b3e-2d4c-4e9b-8f7a-1c3d5e7f9a20",
+        )
+        .await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        let calls = run.file("calls");
+        assert!(calls.starts_with(&format!("resume {session}")), "{calls}");
+        assert!(calls.contains("new"), "{calls}");
+        assert!(run
+            .events
+            .iter()
+            .any(|e| matches!(e, RunEvent::Progress { id, text, .. } if id == "studio-session-missing" && text == SESSION_MISSING)));
+        // The new session takes the saved messages, and the binding follows it.
+        let prompt = sent(&run);
+        assert!(
+            prompt.contains("Name a colour") && prompt.contains("Another one"),
+            "{prompt}"
+        );
+        drop(second);
+        let third = chat(
+            root.path(),
+            &conversation,
+            &[
+                ("user", "Name a colour"),
+                ("assistant", "Looking."),
+                ("user", "Another one"),
+                ("assistant", "Looking."),
+                ("user", "A third"),
+            ],
+        );
+        assert_eq!(
+            third.native_session.as_ref().unwrap().id(),
+            "6a1f0b3e-2d4c-4e9b-8f7a-1c3d5e7f9a20"
+        );
     }
 
     #[tokio::test]
@@ -282,6 +414,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         assert_eq!(
             run.file("calls").lines().collect::<Vec<_>>(),
             [
+                "new",
                 "mode accept-edits",
                 "model gemini-4-neon-low",
                 "prompt text,text,image,image"
@@ -390,7 +523,7 @@ async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_un
         request.validate().unwrap();
         request
     };
-    async fn answer(request: RunRequest) -> (Result<(String, String), String>, Vec<RunEvent>) {
+    async fn answer(mut request: RunRequest) -> (Result<(String, String), String>, Vec<RunEvent>) {
         let root = tempfile::tempdir().unwrap();
         let exe = crate::providers::resolve("gemini").await.unwrap();
         let mut command = crate::providers::chat_command(&request, root.path(), &exe)
@@ -414,7 +547,7 @@ async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_un
             Duration::from_secs(300),
             run(
                 &mut process,
-                &request,
+                &mut request,
                 Some(&channel),
                 CancellationToken::new(),
                 &cwd,

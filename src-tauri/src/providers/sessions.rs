@@ -476,8 +476,12 @@ impl Session {
         let Some(conversation) = &request.conversation_id else {
             return Ok(None);
         };
+        // A Gemini chat's session is Antigravity's over the Agent Client Protocol (`gemini_acp`).
         if !request.tools_enabled()
-            || !matches!(request.agent.provider.as_str(), "claude" | "codex")
+            || !matches!(
+                request.agent.provider.as_str(),
+                "claude" | "codex" | "gemini"
+            )
         {
             return Ok(None);
         }
@@ -772,6 +776,13 @@ impl Session {
         let Some(previous) = self.transfer_from.clone().filter(|_| !self.forked()) else {
             return Ok(());
         };
+        // Antigravity has one login on a computer and keeps its sessions in its own store, so no
+        // account switch carries one over: the reply starts a new session from the saved messages.
+        if request.agent.provider == "gemini" {
+            self.transfer_from = None;
+            self.switched_account = false;
+            return Ok(());
+        }
         if let Some(import) = self.import.clone() {
             return self.prepare_import(app, request, import).await;
         }
@@ -840,6 +851,11 @@ impl Session {
     /// saved messages: nothing here fails the reply.
     async fn continue_from_cut(&mut self, app: &tauri::AppHandle, request: &RunRequest, cut: &Cut) {
         let provider = &request.agent.provider;
+        // A rewound or forked Gemini chat starts a new session from the saved messages: its
+        // replies record no point to fork Antigravity's session at yet.
+        if provider == "gemini" {
+            return;
+        }
         let Ok(target) = crate::context::native_profile_root(provider).await else {
             return;
         };
@@ -968,6 +984,12 @@ impl Session {
         self.reservations_rule_changed = false;
         self.shared_context_changed = false;
         self.record.id = uuid::Uuid::new_v4().to_string();
+    }
+
+    /// Antigravity refused to resume the bound session, as when it no longer holds it: the reply
+    /// starts a new session from the saved messages, as after a refused Codex fork.
+    pub fn resume_refused(&mut self) {
+        self.fork_refused();
     }
 
     /// Whether this reply is the first of a chat imported from a CLI session.

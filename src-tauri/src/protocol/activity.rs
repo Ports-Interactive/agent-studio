@@ -4,6 +4,7 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+mod acp;
 mod hooks;
 mod output;
 mod progress;

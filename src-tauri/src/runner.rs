@@ -560,6 +560,44 @@ pub async fn background_text(
         Err("Background request cancelled".into())
     }
 }
+/// The folder a chat's CLI works in, as that CLI names it: the launch's own folder here, and in a
+/// WSL distribution the selected Linux folder or the chat's Standalone folder there.
+async fn cli_folder(
+    request: &RunRequest,
+    exe: &crate::providers::Executable,
+    root: &std::path::Path,
+    command: &tokio::process::Command,
+) -> Result<String, String> {
+    let Some(wsl) = &exe.wsl else {
+        return Ok(command
+            .as_std()
+            .get_current_dir()
+            .unwrap_or(root)
+            .to_string_lossy()
+            .into_owned());
+    };
+    if let Some(location) = &request.location {
+        return Ok(location.path.clone());
+    }
+    let (_, _, _, fallback) = crate::context::wsl_paths(
+        &wsl.distribution,
+        &crate::profiles::current(),
+        &request.agent.provider,
+    )
+    .await?;
+    Ok(
+        match crate::standalone::prepare(root.parent().unwrap(), request)? {
+            Some(id) => std::path::Path::new(&fallback)
+                .parent()
+                .ok_or("Cannot locate Standalone folder")?
+                .join("standalone")
+                .join(id.to_string())
+                .to_string_lossy()
+                .replace('\\', "/"),
+            None => fallback,
+        },
+    )
+}
 pub(crate) async fn execute(
     app: tauri::AppHandle,
     mut request: RunRequest,
@@ -617,35 +655,7 @@ pub(crate) async fn execute(
             || crate::profiles::current().shared_error.is_some())
     {
         let command = chat_command(&request, &root, &exe).await?;
-        let folder = if let Some(wsl) = &exe.wsl {
-            if let Some(location) = &request.location {
-                location.path.clone()
-            } else {
-                let (_, _, _, fallback) = crate::context::wsl_paths(
-                    &wsl.distribution,
-                    &crate::profiles::current(),
-                    &request.agent.provider,
-                )
-                .await?;
-                match crate::standalone::prepare(root.parent().unwrap(), &request)? {
-                    Some(id) => std::path::Path::new(&fallback)
-                        .parent()
-                        .ok_or("Cannot locate Standalone folder")?
-                        .join("standalone")
-                        .join(id.to_string())
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    None => fallback,
-                }
-            }
-        } else {
-            command
-                .as_std()
-                .get_current_dir()
-                .unwrap_or(&root)
-                .to_string_lossy()
-                .into_owned()
-        };
+        let folder = cli_folder(&request, &exe, &root, &command).await?;
         request.shared_context =
             crate::shared_context::load(&request.agent.provider, &folder).await?;
     }
@@ -823,7 +833,10 @@ pub(crate) async fn execute(
                     }
                 }
             }
-            config_cwd = if exe.wsl.is_some() {
+            // A Gemini chat opens its session in the folder its CLI works in.
+            config_cwd = if request.uses_gemini_acp() {
+                Some(cli_folder(&request, &exe, &root, &command).await?)
+            } else if exe.wsl.is_some() {
                 request
                     .location
                     .as_ref()
@@ -952,6 +965,16 @@ pub(crate) async fn execute(
                 .ok_or("Question channel is unavailable")?,
             config_cwd.as_deref(),
             reused,
+        )
+        .await
+    } else if request.uses_gemini_acp() {
+        crate::providers::gemini_acp::run(
+            &mut process,
+            &request,
+            channel.as_ref(),
+            cancel,
+            // Set with its launch: a Gemini chat's process serves one reply.
+            config_cwd.as_deref().unwrap_or_default(),
         )
         .await
     } else {

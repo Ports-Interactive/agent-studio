@@ -527,6 +527,26 @@ impl FileSender {
         self.published |= event.is_some();
         Some((response, event))
     }
+    /// A call of Agent Studio's MCP server in a Gemini chat, which the reply already matched to
+    /// its own session (`gemini_mcp`): the outcome to answer and, once shown, the group. `call`
+    /// names the call among the run's kept results.
+    pub async fn mcp(
+        &mut self,
+        name: &str,
+        args: &Value,
+        call: &str,
+        staging: &Staging,
+    ) -> Option<(Result<String, String>, Option<RunEvent>)> {
+        let tool = Tool::named(name)?;
+        let result = self.submit(args, tool, call, staging).await;
+        let event = result
+            .is_ok()
+            .then(|| self.latest(args["id"].as_str().unwrap_or_default()))
+            .flatten()
+            .map(|sent_files| RunEvent::SentFiles { sent_files });
+        self.published |= event.is_some();
+        Some((result, event))
+    }
     /// Claude reports its parent tool calls before the SDK asks this server to run them,
     /// and their results when they finish. A file group is published only with its result.
     pub fn observe_claude(&mut self, value: &Value) -> Vec<RunEvent> {

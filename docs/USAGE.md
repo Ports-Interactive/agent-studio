@@ -101,7 +101,7 @@ The chart button in the sidebar's footer, beside Connections, and `/costs` open 
 
 All of it is estimated:
 
-- A cost is what a Claude reply cost by itself at API prices (above), or a Codex reply's credits at US$0.04 each. It is not what a subscription charges.
+- A cost is what a Claude reply cost by itself at API prices (above), a Codex reply's credits at US$0.04 each, or a Gemini reply's tokens at the Gemini API's list prices (below). It is not what a subscription charges.
 - Limits are the limit estimate's points ([How much of a limit a chat used](#how-much-of-a-limit-a-chat-used)), so several windows, and several accounts, add up past 100%.
 - A reply's cost falls on the hours it worked, not the hour it ended: on 2026-12-06 the replies longer than an hour held 73% of the cost. Hours are those of the reader's clock.
 - Sub-agents count with the reply that started them, under its model.
@@ -112,6 +112,22 @@ All of it is estimated:
 An account has its own colour and a model its line's (`--chart-*` in `theme.css`), versions of one line as shades of it, whatever the period or choice shows. Two accounts of one colour are told apart by shade too. Columns and cells give their values under the pointer, under a finger and with the arrow keys, and to assistive technology.
 
 Everything is derived in the window while the report shows (`src/lib/cost-report.ts`, `CostReport.svelte`), from the records the limit estimate keeps: 25 to 95 ms for the 3,980 replies saved on 2026-12-06. Nothing of it is saved, synced or exported, and what the reader chose stays in the window's memory.
+
+
+### What a Gemini reply cost
+
+Antigravity reports a reply's tokens, not its cost: input without the cached part, cached input, and output with its thinking, in print mode as over the Agent Client Protocol. The report prices them at the Gemini API's paid Standard tier ([pricing](https://aistudio.google.com/docs/pricing), read 2026-12-10), per million tokens of fresh input, cached input and output (`geminiRates` in `src/lib/limit-replies.ts`):
+
+| Model | Input | Cached input | Output |
+| --- | --- | --- | --- |
+| Gemini 4 Carbon | $4.00 | $0.20 | $20.00 |
+| Gemini 4 Neon | $3.00 | $0.15 | $15.00 |
+| Gemini 4 Hydrogen | $1.50 | $0.075 | $7.50 |
+| Gemini 4 Argon (deprecated, routes to Carbon from 2026-12-15) | $4.00 | $0.20 | $20.00 |
+| Gemini 3.8 Flash, 3.6 Flash (to 2026-12-31; $1.50, $0.15 and $7.50 from 2027-01-01) | $0.75 | $0.075 | $3.75 |
+| Gemini 3.5 Flash-Lite | $0.30 | $0.03 | $2.50 |
+
+A model the list lacks takes its line's nearest version (Gemini 3.7 Flash a Flash's), and a line it lacks has no cost. Every Gemini reply ran in a process of its own, so its counts are its own, those print mode saved without a scope included. The estimate lives in the report and the limit estimate alone; a reply's saved `costUsd` stays what the provider reported, which for Gemini is nothing.
 
 ### Hours compared with normal
 
@@ -298,7 +314,7 @@ Typing a draft does not change the reported meter. A running reply reports each 
 
 Since Claude Code 2.1.334 a Claude chat compacts long before its model's window ends: the CLI counts the context against an automatic compaction window of its own (400K of Opus 5.5's 1M, compacting at 367K), which its status line and `/context` show since 2.1.336, and the meter counts the same way (requested 2026-12-05). Neither its stream nor a result says so (`modelUsage.contextWindow` stays the model's), and only a `get_context_usage` control request answers it: `rawMaxTokens`, `autoCompactThreshold`, `isAutoCompactEnabled`, `autocompactSource` and the model, from the CLI's own state in a few milliseconds, without an API request. The runner asks as a request of the reply's own begins (a parent `message_start`; `src-tauri/src/protocol/compact_window.rs`), one question at a time: at the reply's first request, at each of its first three while the answer is still the model's own window (`autocompactSource: model-default`), since a session takes the lower window at a request once its feature flags arrived, which for a new process can be its second, at the first request after a compaction, which can raise the window again, and at a request another model answers. An answer runs to some 35 KB, so it never asks at every request. A reading then carries `compactWindow` and `compactAt` beside the model's `contextWindow`, for its own model alone, and a CLI that refuses the question is not asked again in that reply. The meter counts against `compactWindow` (250K / 400K), the status and the room left run to `compactAt` (above), the hover names it (**compacts at 367,000**), and the next request's capacity takes the chat's last reported compaction window before the model catalog's, since a CLI asked before any request answers with its model's. A chat whose Compaction setting passes `--autocompact` reports that window instead, and one that never compacts by itself (`isAutoCompactEnabled: false`) carries none, so its meter counts against the model's window, as do replies saved earlier and copies passed through releases that drop the fields.
 
-**Current adapter coverage:** Claude reports request-level context. Codex app-server reports the latest request's `last.inputTokens` and its model context window. Antigravity result totals are retained as token totals and are not relabelled as exact context.
+**Current adapter coverage:** Claude reports request-level context. Codex app-server reports the latest request's `last.inputTokens` and its model context window. A Gemini chat reports Antigravity's `usage_update` (`used` of `size`) as its context; restricted Gemini background work keeps its totals as token totals only.
 
 Agent Studio starts a fresh CLI process for each reply, resuming the exact host-local native session for Claude and Codex. Legacy history is bootstrapped once. The UI displays only measured context; local prompt estimates remain internal metadata and are never substituted for a provider reading.
 

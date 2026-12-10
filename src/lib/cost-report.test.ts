@@ -160,6 +160,17 @@ describe('cost facts', () => {
     expect(costModelName('claude', '')).toBe('CLI default');
   });
 
+  it("counts a Gemini reply's priced tokens as dollars, and names its model as Gemini does", () => {
+    const facts = read(
+      reply({ start: seconds(30, 9), provider: 'gemini', model: 'gemini-4-neon', weight: 0.5 }),
+    );
+    expect(facts.facts).toMatchObject([{ model: 'Gemini 4 Neon', usd: 0.5 }]);
+    expect(costModelName('gemini', 'gemini 3.8 flash')).toBe('Gemini 3.8 Flash');
+    // A reply that reported its model's id and one that saved its catalog name share a row.
+    expect(costModelName('gemini', 'gemini-4-neon')).toBe('Gemini 4 Neon');
+    expect(costModelName('gemini', 'Gemini 4 Neon')).toBe('Gemini 4 Neon');
+  });
+
   it('puts a climb in the hours its reply worked while it built up', () => {
     const facts = read(
       reply({

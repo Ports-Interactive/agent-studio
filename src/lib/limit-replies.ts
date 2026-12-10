@@ -93,17 +93,72 @@ export function codexRates(model: string | null | undefined): readonly [number, 
 }
 
 /**
+ * Gemini's USD per million tokens of fresh input, cached input and output (its thinking included),
+ * by model, from the Gemini API's paid Standard tier (https://aistudio.google.com/docs/pricing, read
+ * 2026-12-10). Gemini 4 Argon is deprecated and routes to Carbon from 2026-12-15. The two Flash
+ * models cost these through 2026-12-31 and $1.50, $0.15 and $7.50 from 2027-01-01.
+ */
+const GEMINI_RATES: Record<string, readonly [number, number, number]> = {
+  '4-carbon': [4, 0.2, 20],
+  '4-neon': [3, 0.15, 15],
+  '4-hydrogen': [1.5, 0.075, 7.5],
+  '4-argon': [4, 0.2, 20],
+  '3.8-flash': [0.75, 0.075, 3.75],
+  '3.6-flash': [0.75, 0.075, 3.75],
+  '3.5-flash-lite': [0.3, 0.03, 2.5],
+};
+const geminiVersion = /^(\d+(?:\.\d+)?)-(.+)$/;
+
+/**
+ * A Gemini model's rates, named as its replies save it (`gemini-4-neon`, `gemini-4-neon-high`,
+ * `Gemini 4 Neon`): those of its listed model, else those of its line's nearest version, else none,
+ * since a line the list lacks has no price to borrow.
+ */
+export function geminiRates(
+  model: string | null | undefined,
+): readonly [number, number, number] | null {
+  const name = (model ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/^gemini-/, '')
+    .replace(/-(low|medium|high|xhigh|max)$/, '');
+  const names = Object.keys(GEMINI_RATES);
+  const listed = names
+    .filter((key) => name === key || name.startsWith(`${key}-`))
+    .sort((a, b) => b.length - a.length)[0];
+  if (listed) return GEMINI_RATES[listed];
+  const [, version, line] = geminiVersion.exec(name) ?? [];
+  const nearest = names
+    .map((key) => ({ key, parts: geminiVersion.exec(key)! }))
+    .filter(({ parts }) => line && parts[2] === line)
+    .map(({ key }) => ({ key, off: Math.abs(parseFloat(key) - parseFloat(version)) }))
+    .sort((a, b) => a.off - b.off || parseFloat(b.key) - parseFloat(a.key))[0];
+  return nearest ? GEMINI_RATES[nearest.key] : null;
+}
+
+/**
  * What a reply cost: the USD a Claude reply saved, which holds more than its own where its chat
- * says so (src/lib/claude-costs.ts), or the credits a Codex reply used, as Codex estimated them
- * where it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from
- * `previous`, the usage of the chat's latest earlier reply that reported tokens).
+ * says so (src/lib/claude-costs.ts), the credits a Codex reply used, as Codex estimated them where
+ * it reports them, otherwise its own tokens at its model's rates (`replyTokens`, from `previous`,
+ * the usage of the chat's latest earlier reply that reported tokens), or a Gemini reply's tokens at
+ * the Gemini API's prices in USD. Every Gemini reply ran in a process of its own, so its counts are
+ * its own whatever its scope says; `model` names its model where its usage does not.
  */
 export function replyWeight(
   provider: string,
   usage: TokenUsage | undefined,
   previous?: TokenUsage,
   fast = false,
+  model = usage?.model,
 ): number | null {
+  if (provider === 'gemini') {
+    const rates = geminiRates(usage?.model ?? model);
+    if (!usage || usage.input == null || usage.output == null || !rates) return null;
+    // Antigravity counts input without its cached part, and output with its thinking.
+    const [fresh, cached, output] = rates;
+    return (usage.input * fresh + (usage.cachedInput ?? 0) * cached + usage.output * output) / 1e6;
+  }
   if (!usage || usage.scope !== 'reply') return null;
   if (provider === 'claude') return usage.costUsd ?? null;
   if (provider !== 'codex') return null;
@@ -331,11 +386,18 @@ function readReply(
   const status = liveField(message, 'status');
   const usage = detached(liveField(message, 'usage')) as TokenUsage | undefined;
   const provider = String((settings && liveField(settings, 'provider')) ?? '');
+  // Claude Code's own messages name no model that ran.
+  const model =
+    (usage?.model === syntheticModel ? undefined : usage?.model) ??
+    (liveField(message, 'modelName') as string | undefined) ??
+    ((settings && liveField(settings, 'model')) as string | undefined) ??
+    '';
   const weight = replyWeight(
     provider,
     usage,
     detached(earlier) as TokenUsage | undefined,
     Boolean(settings && liveField(settings, 'fastMode')),
+    model,
   );
   // A reply whose account could not be read still cost what it says. One without either, such as
   // an imported chat's, tells nothing.
@@ -353,12 +415,6 @@ function readReply(
     ((settings && liveField(settings, 'connectionId')) as string | undefined) ??
     ((chatSettings && liveField(chatSettings, 'connectionId')) as string | undefined) ??
     null;
-  // Claude Code's own messages name no model that ran.
-  const model =
-    (usage?.model === syntheticModel ? undefined : usage?.model) ??
-    (liveField(message, 'modelName') as string | undefined) ??
-    ((settings && liveField(settings, 'model')) as string | undefined) ??
-    '';
   // Saved as the account and its computer: `Work · Desktop / Windows`.
   const label = liveField(message, 'executionLabel') as string | undefined;
   const timeSpent = liveField(message, 'timeSpent') as object | undefined;

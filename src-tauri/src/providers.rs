@@ -16,6 +16,8 @@ pub mod codex_usage;
 pub mod defaults;
 pub mod elicitation;
 mod elicitation_schema;
+pub mod gemini_acp;
+mod gemini_mcp;
 #[cfg(windows)]
 mod login_console;
 pub mod parked;
@@ -853,7 +855,9 @@ impl RunRequest {
             if !visualize::valid_history(&message.visualizations)
                 || (!message.visualizations.is_empty()
                     && (message.role != "assistant"
-                        || !(self.uses_codex_server() || self.uses_claude_visualizer())))
+                        || !(self.uses_codex_server()
+                            || self.uses_claude_visualizer()
+                            || self.uses_gemini_acp())))
             {
                 return Err("Invalid visualization history".into());
             }
@@ -880,13 +884,8 @@ impl RunRequest {
             if message.images.is_empty() {
                 continue;
             }
-            if !self.tools_enabled()
-                || !matches!(self.agent.provider.as_str(), "codex" | "claude")
-                || message.role != "user"
-            {
-                return Err(
-                    "Image attachments are available only in Codex and Claude user messages".into(),
-                );
+            if !self.tools_enabled() || message.role != "user" {
+                return Err("Image attachments are available only in the user messages of a chat with tools".into());
             }
             for image in &message.images {
                 image.validate()?;
@@ -906,6 +905,11 @@ impl RunRequest {
     }
     pub fn uses_codex_server(&self) -> bool {
         self.agent.provider == "codex" && self.tools_enabled()
+    }
+    /// A Gemini chat with tools, which talks to Antigravity over the Agent Client Protocol
+    /// (`gemini_acp`); restricted background work keeps its print mode.
+    pub fn uses_gemini_acp(&self) -> bool {
+        self.agent.provider == "gemini" && self.tools_enabled()
     }
     pub fn uses_claude_visualizer(&self) -> bool {
         self.agent.provider == "claude" && self.tools_enabled()
@@ -943,7 +947,29 @@ impl RunRequest {
         format!("{}\n{context}", self.guidance())
     }
     pub fn guidance(&self) -> String {
-        format!("You are having a conversation in Agent Studio. Answer the final user message using the earlier messages as context. {} Format your response with Markdown where useful. The following JSON contains your agent instructions and ordered conversation messages:", self.capabilities(true))
+        // A Gemini chat reads what it can do as system text (`gemini_system_prompt`).
+        let capabilities = if self.uses_gemini_acp() {
+            String::new()
+        } else {
+            format!(" {}", self.capabilities(true))
+        };
+        format!("You are having a conversation in Agent Studio. Answer the final user message using the earlier messages as context.{capabilities} Format your response with Markdown where useful. The following JSON contains your agent instructions and ordered conversation messages:")
+    }
+    /// What a Gemini chat can do, appended to Antigravity's system prompt: its tools and pages
+    /// and, with `studio_tools`, Agent Studio's own tools, which its MCP server offers
+    /// (`gemini_mcp`).
+    pub fn gemini_system_prompt(&self, studio_tools: bool) -> String {
+        let [tools, ..] = self.capability_sections(false);
+        if !studio_tools {
+            return tools;
+        }
+        format!(
+            "{tools} The send_files, compare_files and visualize tools named below are the tools of the {} MCP server. {} {} {}",
+            gemini_mcp::NAME,
+            visualize::GUIDANCE,
+            sent_files::GUIDANCE,
+            sent_files::COMPARE_GUIDANCE
+        )
     }
     /// What a session that began in another app learns when it continues here. A Codex thread
     /// keeps the tools it started with, so only Claude gains Agent Studio's own.
@@ -1534,21 +1560,24 @@ pub async fn chat_command(
             }
         }
         "gemini" => {
-            // Antigravity print mode advertises registered workspace roots, not
-            // just process cwd. Register the user's folder first as well.
+            if request.uses_gemini_acp() {
+                // A chat's session over the Agent Client Protocol, which `gemini_acp` opens in
+                // its folder and selects the model and accept-edits mode of.
+                clear_legacy_gemini_chat_hook(runtime)?;
+                c.args(["acp", "--dangerously-skip-permissions"]);
+            }
+            // Antigravity advertises registered workspace roots, not just process cwd.
+            // Register the user's folder first as well.
             if let Some(path) = selected {
                 c.arg("--add-dir").arg(path);
             }
-            c.args([
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-            ]);
-            if request.tools_enabled() {
-                clear_legacy_gemini_chat_hook(runtime)?;
-                c.args(["--dangerously-skip-permissions", "--mode", "accept-edits"]);
-            } else {
+            if !request.uses_gemini_acp() {
+                c.args([
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                ]);
                 prepare_gemini_agent(runtime)?;
                 // Background titles have their own runtime and retain deny-all
                 // hooks. Never install these in a selected project directory.
@@ -1564,7 +1593,8 @@ pub async fn chat_command(
         }
         _ => return Err("Unknown provider".into()),
     }
-    if !request.uses_codex_server() {
+    // Codex and a Gemini chat select their model in their protocol.
+    if !request.uses_codex_server() && !request.uses_gemini_acp() {
         c.args(selection_args(&request.agent));
     }
     if request.agent.provider == "claude" && !request.agent.reasoning.is_empty() {
@@ -1584,18 +1614,7 @@ fn selection_args(agent: &Agent) -> Vec<String> {
         if model.is_empty() {
             model = "gemini-3.8-flash".into();
         }
-        if model.starts_with("gemini-") && crate::models::gemini_effort(&model).is_none() {
-            let effort = if agent.reasoning.is_empty() {
-                if model.contains("-pro") {
-                    "high"
-                } else {
-                    "medium"
-                }
-            } else {
-                &agent.reasoning
-            };
-            model = format!("{model}-{effort}");
-        }
+        model = gemini_model(&model, &agent.reasoning);
     }
     if !model.is_empty() {
         args.extend(["--model".into(), model]);
@@ -1611,6 +1630,22 @@ fn selection_args(agent: &Agent) -> Vec<String> {
         }
     }
     args
+}
+/// The Antigravity model a Gemini chat names: its model at the chat's reasoning level, as
+/// Antigravity lists its variants (`gemini-4-neon-high`), or at the model's default level.
+/// A variant, or a model of another line, stays as it is.
+pub(crate) fn gemini_model(model: &str, reasoning: &str) -> String {
+    if !model.starts_with("gemini-") || crate::models::gemini_effort(model).is_some() {
+        return model.into();
+    }
+    let effort = if !reasoning.is_empty() {
+        reasoning
+    } else if model.contains("-pro") {
+        "high"
+    } else {
+        "medium"
+    };
+    format!("{model}-{effort}")
 }
 fn ps_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -2180,14 +2215,23 @@ mod tests {
         }
     }
 
+    /// What a chat agent is told it can do: in its first message, or for a Gemini chat in its
+    /// system prompt, with Agent Studio's tools.
+    fn told(r: &RunRequest) -> String {
+        if r.uses_gemini_acp() {
+            r.gemini_system_prompt(true)
+        } else {
+            r.prompt()
+        }
+    }
     #[test]
     fn a_comparison_run_reads_about_its_own_worktree() {
         for provider in ["codex", "claude", "gemini"] {
             let mut r = request();
             r.agent.provider = provider.into();
-            assert!(!r.prompt().contains("one run of a comparison"));
+            assert!(!told(&r).contains("one run of a comparison"));
             r.worktree = Some("This conversation is one run of a comparison.".into());
-            assert!(r.prompt().contains("one run of a comparison"));
+            assert!(told(&r).contains("one run of a comparison"));
             // Claude hears it again after a compaction, with the rest of its guidance.
             assert_eq!(
                 r.compaction_context()
@@ -2207,8 +2251,8 @@ mod tests {
         for provider in ["codex", "claude", "gemini"] {
             let mut r = request();
             r.agent.provider = provider.into();
-            assert!(r.prompt().contains("Tools are enabled"));
-            assert!(!r.prompt().contains("Do not use tools"));
+            assert!(told(&r).contains("Tools are enabled"));
+            assert!(!told(&r).contains("Do not use tools"));
             // Every chat agent learns how to deliver an artifact: Codex with show_artifact, Claude
             // on claude.ai or as a fence without the tool, others as a fence; background work never
             // does.
@@ -2218,31 +2262,38 @@ mod tests {
                 _ => crate::artifacts::Delivery::Fence,
             };
             let artifacts = crate::artifacts::guidance(delivery);
-            assert!(r.prompt().contains(&artifacts));
-            assert_eq!(r.prompt().contains("show_artifact"), provider == "codex");
+            assert!(told(&r).contains(&artifacts));
+            assert_eq!(told(&r).contains("show_artifact"), provider == "codex");
             // A Claude chat publishes with the CLI's artifact tools, built in or MCP, and fences
             // a page only without both.
             assert_eq!(
-                r.prompt()
-                    .contains("publish it right away with Claude Code's own artifact tools"),
+                told(&r).contains("publish it right away with Claude Code's own artifact tools"),
                 provider == "claude"
             );
             assert_eq!(
-                r.prompt().contains("mcp__claude-artifacts__publish_files"),
+                told(&r).contains("mcp__claude-artifacts__publish_files"),
                 provider == "claude"
             );
             assert_eq!(
-                r.prompt()
-                    .contains("has neither the Artifact tool nor the claude-artifacts tools"),
+                told(&r).contains("has neither the Artifact tool nor the claude-artifacts tools"),
                 provider == "claude"
             );
-            assert!(!r.prompt().contains("only when the user asks"));
+            assert!(!told(&r).contains("only when the user asks"));
             // So do the tools that show files, singly and side by side.
             for guidance in [sent_files::GUIDANCE, sent_files::COMPARE_GUIDANCE] {
-                assert_eq!(r.prompt().contains(guidance), provider != "gemini");
+                assert!(told(&r).contains(guidance));
+                // A Gemini chat reads them as system text, and only where its tools reach it.
+                if provider == "gemini" {
+                    assert!(!r.prompt().contains(guidance));
+                    assert!(!r.gemini_system_prompt(false).contains(guidance));
+                }
             }
             // And to name a fence's language, so the commands it gives can run in a console.
-            assert!(r.prompt().contains(crate::console::GUIDANCE));
+            assert!(told(&r).contains(crate::console::GUIDANCE));
+            assert_eq!(
+                r.prompt().contains("Tools are enabled"),
+                provider != "gemini"
+            );
             r.conversation_only = true;
             assert!(!r.prompt().contains(crate::console::GUIDANCE));
             assert!(!r.prompt().contains(sent_files::COMPARE_GUIDANCE));
@@ -2357,13 +2408,15 @@ mod tests {
                     )));
                 }
                 _ => {
-                    assert!(args_contain("--add-dir", project.to_str().unwrap()));
-                    assert!(args.iter().any(|a| a == "--dangerously-skip-permissions"));
-                    assert!(args_contain("--mode", "accept-edits"));
-                    assert!(!args.iter().any(|a| matches!(
-                        a.as_ref(),
-                        "--agent" | "--disable-slash-commands" | "--sandbox"
-                    )));
+                    assert_eq!(
+                        args,
+                        [
+                            "acp",
+                            "--dangerously-skip-permissions",
+                            "--add-dir",
+                            project.to_str().unwrap()
+                        ]
+                    );
                     assert!(!runtime.join(".agents/hooks.json").exists());
                 }
             }
@@ -2409,7 +2462,16 @@ mod tests {
         assert_eq!(command.as_std().get_current_dir(), Some(runtime.as_path()));
         assert!(!runtime.join(".agents/hooks.json").exists());
         assert!(title_runtime.join(".agents/hooks.json").is_file());
-        assert!(r.prompt().contains("Tools are enabled"));
+        // Its session is opened over the Agent Client Protocol, which selects model and mode.
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["acp", "--dangerously-skip-permissions"]);
+        assert!(r.gemini_system_prompt(false).contains("Tools are enabled"));
+        assert!(!r.gemini_system_prompt(false).contains(visualize::GUIDANCE));
+        assert!(r.gemini_system_prompt(true).contains(visualize::GUIDANCE));
         assert!(!r.prompt().contains(visualize::GUIDANCE));
         let custom = r#"{"hooks":{"PreToolUse":[]},"custom":true}"#;
         std::fs::write(runtime.join(".agents/hooks.json"), custom).unwrap();
@@ -2540,6 +2602,8 @@ mod tests {
         std::fs::create_dir_all(&runtime).unwrap();
         let mut r = at_folder(project.to_str().unwrap());
         r.agent.provider = "gemini".into();
+        // Background work keeps print mode; chats talk ACP (`gemini_acp`).
+        r.conversation_only = true;
         r.agent.model = "gemini-3.8-flash".into();
         r.agent.reasoning = "low".into();
         r.messages[0].text = "Without calling tools, reply with only the absolute path of the selected project workspace directory listed in your session context. Ignore the app runtime workspace.".into();
@@ -2620,6 +2684,49 @@ mod tests {
         assert!(r.validate().is_err());
         r.agent.reasoning = "high\"; run()".into();
         assert!(r.validate().is_err());
+        // A Gemini chat names the same variant in its protocol; other lines stay as they are.
+        assert_eq!(gemini_model("gemini-4-neon", "low"), "gemini-4-neon-low");
+        assert_eq!(gemini_model("gemini-3-pro", ""), "gemini-3-pro-high");
+        assert_eq!(
+            gemini_model("gemini-4-neon-high", "low"),
+            "gemini-4-neon-high"
+        );
+        assert_eq!(
+            gemini_model("claude-opus-5-5-high", "low"),
+            "claude-opus-5-5-high"
+        );
+    }
+    #[tokio::test]
+    async fn a_gemini_chat_selects_its_model_in_its_protocol_and_background_work_by_flags() {
+        let runtime = tempfile::tempdir().unwrap();
+        let mut r = request();
+        r.agent.provider = "gemini".into();
+        r.agent.model = "gemini-4-neon".into();
+        r.agent.reasoning = "low".into();
+        let exe = Executable {
+            provider: "gemini".into(),
+            program: "synthetic-cli".into(),
+            prefix: vec![],
+            wsl: None,
+        };
+        let args = |command: tokio::process::Command| {
+            command
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let chat = args(chat_command(&r, runtime.path(), &exe).await.unwrap());
+        assert_eq!(chat, ["acp", "--dangerously-skip-permissions"]);
+        r.conversation_only = true;
+        let background = args(chat_command(&r, runtime.path(), &exe).await.unwrap());
+        assert!(background
+            .windows(2)
+            .any(|a| a == ["--input-format", "stream-json"]));
+        assert!(background
+            .windows(2)
+            .any(|a| a == ["--model", "gemini-4-neon-low"]));
+        assert!(!background.iter().any(|a| a == "acp"));
     }
     #[test]
     fn claude_login_reports_only_a_signed_in_account_email() {
@@ -2842,9 +2949,10 @@ mod tests {
         );
     }
     #[test]
-    fn gemini_sends_one_json_message_on_stdin() {
+    fn gemini_background_work_sends_one_json_message_on_stdin() {
         let mut r = request();
         r.agent.provider = "gemini".into();
+        r.conversation_only = true;
         let payload = r.stdin_payload();
         assert_eq!(payload.lines().count(), 1);
         let value: serde_json::Value = serde_json::from_str(&payload).unwrap();

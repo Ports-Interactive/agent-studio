@@ -211,13 +211,15 @@ test('the cost report says what each account and model spent, and when @webkit',
   await expect(choice(page, 'Period', '7 days')).toHaveAttribute('aria-pressed', 'true');
   await expect(tile(page, 'Estimated cost')).toHaveText(/\$200\s*\+100%/);
   await expect(tile(page, 'Weekly limit')).toContainText('33%');
-  // An account connected here that spent nothing is listed too, and one whose name another
-  // agent's account shares says whose it is.
+  // An account connected here that spent nothing is listed too, Gemini's included since its
+  // replies are priced from their tokens, and one whose name another agent's account shares says
+  // whose it is.
   expect(await rows(page, 'By account')).toEqual([
     'Home: $100, share 50%, change +400%',
     'Work (Claude): $90.00, share 45%, change +13%',
     'Work (Codex): $10.00, share 5%',
     'Spare: $0, share 0%',
+    'Gemini CLI login: $0, share 0%',
   ]);
   expect(await rows(page, 'By model')).toEqual([
     'Fable 5.2: $100, share 50%, change +400%',
@@ -271,7 +273,7 @@ test('the cost report says what each account and model spent, and when @webkit',
   await expect
     .poll(() => rows(page, 'By model'))
     .toEqual(['Fable 5.2: $100, share 100%, change +400%']);
-  expect((await rows(page, 'By account')).length).toBe(4);
+  expect((await rows(page, 'By account')).length).toBe(5);
   await expect(choice(page, 'Parts', 'Models')).toHaveCount(0);
   await page.getByRole('button', { name: 'Show every account, not only Home' }).click();
   await expect(tile(page, 'Estimated cost')).toContainText('$200');

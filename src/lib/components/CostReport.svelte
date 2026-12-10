@@ -151,8 +151,8 @@
     new Map(
       fleet.connections.flatMap((connection): [string, { name: string; provider: string }][] => {
         const owner = fleet.accounts.find((a) => a.id === connection.accountId);
-        // The agents whose replies report a cost.
-        if (owner?.provider !== 'claude' && owner?.provider !== 'codex') return [];
+        // The agents whose replies have a cost: reported, or priced from tokens (`replyWeight`).
+        if (!owner || !['claude', 'codex', 'gemini'].includes(owner.provider)) return [];
         const { key, name } = source.keys(connection.id, owner.provider);
         return [[key, { name, provider: owner.provider }]];
       }),

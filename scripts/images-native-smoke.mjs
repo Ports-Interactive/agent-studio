@@ -33,10 +33,13 @@ try {
     'Use only a disposable images workspace.',
   );
   await mkdir('artifacts/images-native', { recursive: true });
+  // Name providers on the command line to check only those: `node … gemini`.
+  const only = process.argv.slice(2);
   for (const [provider, model] of [
     ['claude', 'sonnet'],
     ['codex', 'gpt-5.6-sol'],
-  ]) {
+    ['gemini', 'gemini-4-hydrogen'],
+  ].filter(([provider]) => !only.length || only.includes(provider))) {
     const workspace = await page.invoke('load_workspace');
     let account = workspace.fleet.accounts.find((a) => a.provider === provider);
     if (!account) {
@@ -236,6 +239,56 @@ try {
     console.log(
       `${provider}: image code, shape, color, stored image, and reopened preview verified.`,
     );
+    if (provider === 'gemini') {
+      // Antigravity reports its context over ACP, which the composer's meter shows.
+      const context = await page.evaluate(
+        () => document.querySelector('.context-chip strong')?.textContent?.trim() ?? '',
+      );
+      assert.match(context, /^[\d.]+[KM]? \/ [\d.]+[KM]$/, `Gemini context reads "${context}"`);
+      // Unprompted, it shows a file it made through Agent Studio's own MCP server.
+      await page.evaluate(() => {
+        const el = document.querySelector('[aria-label="Message"]');
+        el.value =
+          'Make a small PNG of a red circle in this folder with a quick script and show it to me.';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await page.waitFor(() => !document.querySelector('[aria-label="Send message"]').disabled);
+      await page.button('Send message');
+      const shownBy = Date.now() + 300000;
+      while (
+        await page.evaluate(
+          () =>
+            document.querySelectorAll('.message:not(.user)').length < 2 ||
+            !!document.querySelector('.message[data-status="running"]'),
+        )
+      ) {
+        assert(Date.now() < shownBy, 'Gemini file reply timed out');
+        await new Promise((r) => setTimeout(r, 750));
+      }
+      const shown = await page.evaluate(() => {
+        const last = [...document.querySelectorAll('.message:not(.user)')].at(-1);
+        return {
+          status: last.dataset.status,
+          error: last.querySelector('.message-error')?.textContent,
+          images: last.querySelectorAll('.sent-files img').length,
+        };
+      });
+      assert.equal(shown.status, 'complete', shown.error);
+      assert(shown.images > 0, 'Gemini showed no file');
+      await page.waitFor(
+        () =>
+          [...document.querySelectorAll('.message:not(.user)')]
+            .at(-1)
+            .querySelector('.sent-files img')?.naturalWidth > 0,
+      );
+      const file = await page.cdp('Page.captureScreenshot', { format: 'png' });
+      await writeFile(
+        'artifacts/images-native/gemini-shown-file.png',
+        Buffer.from(file.data, 'base64'),
+      );
+      report.providers.gemini = { ...report.providers.gemini, context, shownFiles: shown.images };
+      console.log(`gemini: context ${context} and a file shown unprompted verified.`);
+    }
   }
   assert.deepEqual(page.errors, []);
   report.rendererErrors = page.errors;

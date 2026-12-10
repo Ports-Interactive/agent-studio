@@ -105,6 +105,21 @@ impl Visualizer {
         }
         Ok(visual)
     }
+    /// A visualize call of Agent Studio's MCP server in a Gemini chat, which the reply already
+    /// matched to its own session (`gemini_mcp`).
+    pub fn mcp(&mut self, args: &Value) -> (Result<String, String>, Option<RunEvent>) {
+        let result = self.submit(args);
+        self.published |= result.is_ok();
+        (
+            result
+                .as_ref()
+                .map(|v| placement(&v.id))
+                .map_err(Clone::clone),
+            result
+                .ok()
+                .map(|visualization| RunEvent::Visualization { visualization }),
+        )
+    }
     pub fn codex_response(
         &mut self,
         value: &Value,

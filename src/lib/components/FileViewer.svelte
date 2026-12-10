@@ -4,7 +4,7 @@
   import { closeOnScrim } from '$lib/dialog-backdrop';
   import type { FileViewer, ViewedFile } from '$lib/file-viewer.svelte';
   import type { Inset } from '$lib/image-zoom';
-  import { readKeptImage } from '$lib/tool-output-images.svelte';
+  import { loadKeptImage } from '$lib/tool-output-images.svelte';
   import ViewedImage from './ViewedImage.svelte';
 
   let { viewer }: { viewer: FileViewer } = $props();
@@ -62,7 +62,7 @@
     for (const element of [order[index - 1], order[index + 1]]) {
       const near = viewer.file(element);
       if (near?.kind === 'image')
-        readKeptImage({
+        loadKeptImage({
           runId: near.runId,
           toolId: near.toolId,
           index: near.info.index,

@@ -87,6 +87,74 @@ test('a reply shows the files it sent where its marker stands, reading them from
   ).toHaveAttribute('src', `data:image/png;base64,${png}`);
 });
 
+test('this computer loads the images a reply sent from their files, each as it nears the view', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.addInitScript((data) => {
+    const image = { mediaType: 'image/png', data, bytes: 68, width: 1, height: 1 };
+    (window as any).toolOutputs = {
+      toolu_far: { images: [image] },
+      toolu_near: { images: [image] },
+    };
+  }, png);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await page.getByLabel('Message', { exact: true }).fill('Render the charts');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  const paragraphs = Array.from(
+    { length: 90 },
+    (_, i) => `Paragraph ${i + 1} explains one more detail of the charts.`,
+  ).join('\n\n');
+  await page.evaluate((paragraphs) => {
+    const w = window as any;
+    const runId = Object.keys(w.capabilityRuns)[0];
+    const group = (id: string) => ({
+      kind: 'sentfiles',
+      sentFiles: {
+        id,
+        revision: 1,
+        runId,
+        toolId: `toolu_${id}`,
+        files: [
+          { index: 0, name: `${id}.png`, mediaType: 'image/png', bytes: 68, width: 1, height: 1 },
+        ],
+      },
+    });
+    w.emitCapability({
+      kind: 'text',
+      text: `<!-- files:far -->\n\n${paragraphs}\n\n<!-- files:near -->`,
+    });
+    w.emitCapability(group('far'));
+    w.emitCapability(group('near'));
+    w.finishCapabilities('complete');
+  }, paragraphs);
+
+  const reply = page.locator('.message:not(.user)');
+  await expect(reply.getByAltText('Image 1 returned by near.png')).toBeVisible();
+  await expect(reply.getByText('Paragraph 90 explains')).toBeVisible();
+  await page.waitForTimeout(600);
+  const loads = () =>
+    page.evaluate(() => ((window as any).imageFiles ?? []).map((file: any) => file.toolId));
+  const reads = () =>
+    page.evaluate(
+      () =>
+        ((window as any).toolOutputCalls ?? []).filter(
+          (call: any) => call.command === 'read_tool_output_image',
+        ).length,
+    );
+  // Only the image near the end loads, from its file: no read passes its bytes to the page.
+  expect(await loads()).toEqual(['toolu_near']);
+  expect(await reads()).toBe(0);
+  await expect(reply.getByAltText('Image 1 returned by far.png')).toHaveCount(0);
+  // The one far above loads once the reader scrolls to it.
+  await reply.locator('.result-image').first().scrollIntoViewIfNeeded();
+  await expect(reply.getByAltText('Image 1 returned by far.png')).toBeVisible();
+  expect(await loads()).toEqual(['toolu_near', 'toolu_far']);
+  expect(await reads()).toBe(0);
+});
+
 test('a sent 3D model opens in a viewer with its animation, and expands to full size', async ({
   page,
 }) => {

@@ -125,6 +125,21 @@ export async function mockDesktop(page: Page, mode = 'success') {
       };
       (window as any).__TAURI_INTERNALS__ = {
         convertFileSrc: (path: string, protocol?: string) => {
+          // A kept image, loaded by its URL from the result store: the fixture's bytes. One the
+          // test holds or fails does not load, so the window reads it, as the app's does when the
+          // file is missing, and that read waits or fails.
+          if (protocol === 'studio-file' && path.startsWith('image/')) {
+            const [, , index, ...tool] = path.split('/');
+            const state = window as any;
+            const toolId = tool.join('/');
+            (state.imageFiles ??= []).push({ toolId, index: Number(index) });
+            const image = state.toolOutputs?.[toolId]?.images?.[Number(index)];
+            const held =
+              state.holdToolOutput ||
+              state.failToolOutput ||
+              state.holdToolOutputWhen?.('read_tool_output_image', { toolId, index: Number(index) });
+            return image && !held ? `data:${image.mediaType};base64,${image.data}` : 'data:,';
+          }
           // A kept video, streamed from the result store: the fixture's bytes.
           if (protocol === 'studio-file') {
             const [, index, ...tool] = path.split('/');

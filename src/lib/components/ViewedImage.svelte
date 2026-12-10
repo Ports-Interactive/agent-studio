@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ImageOff, RotateCcw } from '@lucide/svelte';
-  import { toolOutputImageUrl } from '$lib/tool-output';
   import { KeptImage } from '$lib/tool-output-images.svelte';
   import type { ViewedImage } from '$lib/file-viewer.svelte';
   import type { Inset } from '$lib/image-zoom';
@@ -30,9 +29,9 @@
   }));
 </script>
 
-{#if kept.image}
+{#if kept.src}
   <ZoomableImage
-    src={toolOutputImageUrl(kept.image)}
+    src={kept.src}
     alt={image.alt}
     width={image.info.width}
     height={image.info.height}
@@ -48,7 +47,7 @@
     >
   </div>
 {:else}
-  <p class="viewed-note" role="status" data-scrim>Loading image…</p>
+  <p class="viewed-note" role="status" data-scrim {@attach kept.watch}>Loading image…</p>
 {/if}
 
 <style>

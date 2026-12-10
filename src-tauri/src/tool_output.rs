@@ -1017,14 +1017,7 @@ pub async fn read_image(
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
     tauri::async_runtime::spawn_blocking(move || {
-        let meta = read_meta(&directory, &tool_id)?;
-        let image = meta.images.get(index).ok_or(NOT_KEPT)?;
-        // Stored names only; a name never reaches outside the call's folder.
-        if image.file.contains(['/', '\\']) || !image.file.starts_with("image-") {
-            return Err(NOT_KEPT.to_string());
-        }
-        let bytes = std::fs::read(directory.join(&image.file)).map_err(|_| NOT_KEPT)?;
-        let (media_type, _) = sniff(&bytes).ok_or(NOT_KEPT)?;
+        let (bytes, media_type, image) = kept_image(&directory, &tool_id, index)?;
         Ok(ImageData {
             media_type: media_type.into(),
             data: base64::engine::general_purpose::STANDARD.encode(&bytes),
@@ -1035,6 +1028,23 @@ pub async fn read_image(
     })
     .await
     .map_err(|_| "Cannot read the tool output".to_string())?
+}
+
+/// A kept image of a call: its bytes, the type they are, and what the call recorded of it.
+fn kept_image(
+    directory: &Path,
+    tool_id: &str,
+    index: usize,
+) -> Result<(Vec<u8>, &'static str, ImageMeta), String> {
+    let meta = read_meta(directory, tool_id)?;
+    let image = meta.images.into_iter().nth(index).ok_or(NOT_KEPT)?;
+    // Stored names only; a name never reaches outside the call's folder.
+    if image.file.contains(['/', '\\']) || !image.file.starts_with("image-") {
+        return Err(NOT_KEPT.to_string());
+    }
+    let bytes = std::fs::read(directory.join(&image.file)).map_err(|_| NOT_KEPT)?;
+    let (media_type, _) = sniff(&bytes).ok_or(NOT_KEPT)?;
+    Ok((bytes, media_type, image))
 }
 
 /// A kept model of a call and the path of its file.
@@ -1255,6 +1265,9 @@ async fn stream_other(
     let Some(request) = decoded_path(path) else {
         return refused(400, "Invalid file request");
     };
+    if let Some(image) = request.strip_prefix("image/") {
+        return stream_image(root, pending, image).await;
+    }
     let mut parts = request.splitn(3, '/');
     let (Some(run_id), Some(index), Some(tool_id)) = (parts.next(), parts.next(), parts.next())
     else {
@@ -1306,6 +1319,43 @@ async fn stream_other(
     .await;
     match answer {
         Ok(Ok(response)) => response,
+        Ok(Err(message)) => refused(404, &message),
+        Err(_) => refused(500, "Cannot read the tool output"),
+    }
+}
+
+/// An image a call kept, whole, for this computer's window to show by its URL: its img loads it
+/// as the browser loads any picture, and never passes its bytes through the page's script.
+async fn stream_image(
+    root: PathBuf,
+    pending: Option<Arc<Pending>>,
+    request: &str,
+) -> tauri::http::Response<Vec<u8>> {
+    let mut parts = request.splitn(3, '/');
+    let (Some(run_id), Some(index), Some(tool_id)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return refused(400, "Invalid file request");
+    };
+    let (Ok(index), Ok(())) = (index.parse::<usize>(), valid_request(run_id, tool_id)) else {
+        return refused(400, "Invalid file request");
+    };
+    if let Some(pending) = pending {
+        written(&pending, run_id, tool_id).await;
+    }
+    let directory = root.join(run_id).join(key(tool_id));
+    let tool_id = tool_id.to_string();
+    let answer =
+        tauri::async_runtime::spawn_blocking(move || kept_image(&directory, &tool_id, index)).await;
+    match answer {
+        // A call's kept image never changes, so the window keeps what it loaded.
+        Ok(Ok((bytes, media_type, _))) => tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", media_type)
+            .header("Content-Length", bytes.len().to_string())
+            .header("Cache-Control", "private, max-age=31536000, immutable")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(bytes)
+            .expect("static response"),
         Ok(Err(message)) => refused(404, &message),
         Err(_) => refused(500, "Cannot read the tool output"),
     }
@@ -2129,9 +2179,40 @@ mod tests {
         .unwrap();
         assert_eq!(image.media_type, "image/png");
         assert_eq!(
-            read_image(root, pending, RUN.into(), "claude:sent".into(), 0).await,
+            read_image(root.clone(), pending, RUN.into(), "claude:sent".into(), 0).await,
             Err(NOT_KEPT.into())
         );
+        // This computer's window loads it by its URL, whole and as the bytes it is, by a path
+        // naming the run, the image's number and the call, encoded as one segment.
+        let shown = stream_other(
+            root.clone(),
+            None,
+            &format!("/image%2F{RUN}%2F1%2Fclaude%3Asent"),
+            None,
+        )
+        .await;
+        assert_eq!(shown.status(), 200);
+        assert_eq!(shown.body().as_slice(), PNG);
+        assert_eq!(shown.headers()["content-type"], "image/png");
+        assert_eq!(shown.headers()["x-content-type-options"], "nosniff");
+        assert!(shown.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable"));
+        for refused in [
+            format!("/image%2F{RUN}%2F0%2Fclaude%3Asent"),
+            format!("/image%2F{RUN}%2F7%2Fclaude%3Asent"),
+            format!("/image%2F{RUN}%2Fx%2Fclaude%3Asent"),
+            "/image%2Fnot-a-run%2F1%2Fclaude%3Asent".to_string(),
+            "/image%2F..%2F1%2Fclaude%3Asent".to_string(),
+        ] {
+            let answer = stream_other(root.clone(), None, &refused, None).await;
+            assert!(
+                answer.status() == 400 || answer.status() == 404,
+                "{refused}"
+            );
+            assert_eq!(answer.headers()["cache-control"], "no-store", "{refused}");
+        }
     }
 
     #[tokio::test]

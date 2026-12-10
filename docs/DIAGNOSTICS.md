@@ -461,3 +461,19 @@ thread waits in.
   for 25 seconds, produced a `windowThread` report after 10 seconds, a 1.1 MB dump whose thread 0
   stack walked to `KERNELBASE.dll!WaitForSingleObjectEx` under that command, and
   `recoveredAfterMs` once the thread returned.
+- `src-tauri/src/window_health.rs` tests: a window in front and in use that draws nothing for a
+  minute is built again once, until a page draws; hidden, minimized or silent windows start the
+  count again, and nobody at the computer leaves the window alone; the record keeps ten minutes and
+  names its reason. `watchdog.rs` tests keep records apart from reports and the chat a page opens
+  again, `page_guard.rs` takes Ctrl+R alone, and `window_recovery.rs` finds a desktop of its own is
+  not the keyboard's. `src/lib/window-health.test.ts` and `tests/window-health.spec.ts` cover the
+  page's side: frames, input, busy time, the save before a reload and the chat opened again.
+- `scripts/window-health-native-smoke.mjs` drives an isolated build of
+  `scripts/native-window-health.tauri.json` on a desktop of its own (`hidden-desktop.mjs`), with
+  Claude Code played by `artifact-opens-cli-fixture.mjs`. On 2026-12-09 it saw the page report
+  frames, none while its WebView2 GPU process was held still (`NtSuspendProcess`) and the page ran
+  on, and frames again after; a window whose browser process was ended came back with its chat
+  open; and the record written at the quit. With `--on-screen` it then starts the app on the user's
+  desktop and, once nobody has used the computer for 15 seconds, brings it to the front for some
+  seconds: Ctrl+R and Reload window built the window again with its chat open, Ctrl+R was the app's
+  only while its window was in front, and Quit in the tray menu wrote its record.

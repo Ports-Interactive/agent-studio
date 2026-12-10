@@ -701,12 +701,18 @@ describe('cost series and colors', () => {
     expect(chosen.get('CLI default')).toBe('var(--chart-rest)');
   });
 
-  it('gives a line without a chart color of its own the color of Other', () => {
-    // Gemini 4 Neon has a model mark of its own, and no --chart-neon to point at.
+  it("gives Gemini's models one color, paler for the ones used less", () => {
+    // No color per Gemini line stays apart from the palette's others, as GPT's lines of no name.
     const chosen = costModelColors(
-      read(reply({ start: seconds(30, 9), provider: 'gemini', model: 'gemini-4-neon' })),
+      read(
+        reply({ start: seconds(30, 9), provider: 'gemini', model: 'gemini-4-neon', weight: 1 }),
+        reply({ start: seconds(30, 9), provider: 'gemini', model: 'gemini-4-hydrogen', weight: 9 }),
+      ),
     );
-    expect([...chosen.values()]).toEqual(['var(--chart-rest)']);
+    expect(chosen.get('Gemini 4 Hydrogen')).toBe('var(--chart-gemini)');
+    expect(chosen.get('Gemini 4 Neon')).toBe(
+      'color-mix(in oklab, var(--chart-gemini) 62%, var(--surface-1))',
+    );
   });
 });
 

@@ -687,13 +687,22 @@ const chartLines = new Set<string>([
   'gpt',
 ]);
 
-/** Each model's color in the report: its line's, paler for the line's less used versions. */
+/**
+ * Each model's color in the report: its line's, paler for the line's less used versions. Gemini's
+ * models share one color as GPT's of no named line do, since no color per Gemini line stays apart
+ * from the others on the palette's checks.
+ */
 export function costModelColors(facts: CostFacts): Map<string, string> {
   const taken = new Map<string, number>();
   const chosen = new Map<string, string>();
   for (const model of [...facts.models.values()].sort(bySpend)) {
     const line = modelMark(model.provider as ProviderId, model.name).line;
-    const token = line && chartLines.has(line) ? `var(--chart-${line})` : 'var(--chart-rest)';
+    const token =
+      model.provider === 'gemini'
+        ? 'var(--chart-gemini)'
+        : line && chartLines.has(line)
+          ? `var(--chart-${line})`
+          : 'var(--chart-rest)';
     const shade = taken.get(token) ?? 0;
     taken.set(token, shade + 1);
     chosen.set(model.key, shaded(token, shade));

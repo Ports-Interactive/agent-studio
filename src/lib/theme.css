@@ -151,6 +151,8 @@
   --chart-luna: #c5d0f3;
   --chart-terra: #8ba67a;
   --chart-gpt: #138184;
+  /* Every Gemini model, the less used paler (no four line colours clear the palette's checks) */
+  --chart-gemini: #0150fb;
   --chart-rest: #55555e;
   --chart-one: #3987e5;
   /* Less and more than normal, and normal itself between them */
@@ -421,6 +423,7 @@
   --chart-luna: #939dbe;
   --chart-terra: #3d552d;
   --chart-gpt: #068486;
+  --chart-gemini: #088cfd;
   --chart-rest: #bebec7;
   --chart-one: #2a78d6;
   --chart-less: #2a78d6;

@@ -138,6 +138,14 @@ fn refused_model(error: &Value, model: &str) -> Option<String> {
         format!("Antigravity does not offer {model} to this account. Choose another model.")
     })
 }
+/// Antigravity's line when a refused prompt stopped at the account's quota, from the error's
+/// message or its data.
+fn quota(error: &Value) -> Option<String> {
+    [&error["message"], &error["data"], &error["data"]["message"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find_map(crate::protocol::usage_limit::gemini)
+}
 /// What a refused request means for the reply.
 fn failure(error: &Value) -> String {
     let message: String = error["message"]
@@ -308,6 +316,14 @@ pub async fn run(
                                 return Err(refused);
                             }
                         }
+                        // A turn stopped at the account's quota fails with Antigravity's line,
+                        // which the reply's limit card shows.
+                        if step == Step::Prompt {
+                            if let Some(text) = quota(error) {
+                                if let Some(event) = decoder.acp_limit(text.clone()) { emit(channel, &cancel, event); }
+                                return Err(text);
+                            }
+                        }
                         return Err(failure(error));
                     }
                     let result = &value["result"];
@@ -357,6 +373,10 @@ pub async fn run(
                                 return Ok(("cancelled".into(), decoder.text));
                             }
                             if reason != "end_turn" {
+                                if let Some(text) = crate::protocol::usage_limit::gemini(&decoder.text) {
+                                    if let Some(event) = decoder.acp_limit(text.clone()) { emit(channel, &cancel, event); }
+                                    return Err(text);
+                                }
                                 return Err(format!("Antigravity ended the response early ({reason})."));
                             }
                             if decoder.text.trim().is_empty() && !visualizer.has_visuals() && !sender.has_files() {

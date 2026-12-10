@@ -159,6 +159,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('prompt ' + (($m.params.prompt | ForEach-Object { $_.type }) -join ','))
             Set-Content -LiteralPath (Join-Path $dir 'prompt.json') -Value (ConvertTo-Json -InputObject @($m.params.prompt) -Depth 6 -Compress)
             if ($mode -eq 'exit') { exit 0 }
+            if ($mode -eq 'quota') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32603,"message":"You have exhausted your quota on this model."}}'); continue }
             Update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Think."},"messageId":"step-1"}'
             Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Looking."},"messageId":"step-2"}'
             Update '{"sessionUpdate":"tool_call","toolCallId":"c1","name":"run_command","args":{"CommandLine":"dir","toolSummary":"List"},"status":"in_progress","kind":"execute"}'
@@ -490,6 +491,16 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         let run = reply("cancel", Some("Looking.")).await;
         assert_eq!(run.result.unwrap().0, "cancelled");
         assert!(run.healthy);
+    }
+
+    #[tokio::test]
+    async fn a_turn_stopped_at_the_quota_shows_antigravitys_line_as_its_limit() {
+        let run = reply("quota", None).await;
+        let line = "You have exhausted your quota on this model.";
+        assert_eq!(run.result.unwrap_err(), line);
+        assert!(run.events.iter().any(
+            |e| matches!(e, RunEvent::UsageLimit { usage_limit } if usage_limit.text == line)
+        ));
     }
 
     #[tokio::test]

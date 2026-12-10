@@ -77,6 +77,29 @@ pub fn claude(v: &Value) -> Option<String> {
     claude_line(text.trim()).then(|| line(&text)).flatten()
 }
 
+/// The words Antigravity starts its lines about a reached quota with (agy 1.5.28's own): "You've
+/// reached your quota limit. Resets …" and "You have exhausted your quota on this model."
+const GEMINI_LINES: [&str; 2] = [
+    "You've reached your quota limit",
+    "You have exhausted your quota",
+];
+
+/// Antigravity's line when a Gemini chat's request stopped at the account's quota, from the error
+/// a turn fails with over the Agent Client Protocol: from the words that begin it, whatever came
+/// before them, or, from its code alone, a line of Agent Studio's.
+pub fn gemini(message: &str) -> Option<String> {
+    let text = message.replace('\u{2019}', "'");
+    if let Some(start) = GEMINI_LINES
+        .iter()
+        .filter_map(|words| text.find(words))
+        .min()
+    {
+        return line(&text[start..]);
+    }
+    text.contains("NON_RETRYABLE_QUOTA_EXCEEDED")
+        .then(|| "Antigravity reported that this account reached its quota limit.".into())
+}
+
 /// Codex's message when a turn failed at the account's usage limit.
 pub fn codex(error: &Value) -> Option<String> {
     (error["codexErrorInfo"] == "usageLimitExceeded").then(|| {
@@ -151,6 +174,33 @@ mod tests {
             Value::Null,
         ] {
             assert_eq!(codex(&error), None);
+        }
+    }
+
+    #[test]
+    fn gemini_limit_lines_start_at_antigravitys_own_words() {
+        assert_eq!(
+            gemini("You've reached your quota limit. Resets in 6d 23h 59m.").as_deref(),
+            Some("You've reached your quota limit. Resets in 6d 23h 59m.")
+        );
+        // Whatever an error put before the line is left out, and the apostrophe is kept plain.
+        assert_eq!(
+            gemini("model request failed: You\u{2019}ve reached your quota limit.").as_deref(),
+            Some("You've reached your quota limit.")
+        );
+        assert_eq!(
+            gemini("You have exhausted your quota on this model.").as_deref(),
+            Some("You have exhausted your quota on this model.")
+        );
+        assert!(gemini("rpc error: NON_RETRYABLE_QUOTA_EXCEEDED")
+            .unwrap()
+            .contains("quota limit"));
+        for message in [
+            "Unknown model ID: gemini-3.8-flash-medium",
+            "Internal error",
+            "",
+        ] {
+            assert_eq!(gemini(message), None, "{message}");
         }
     }
 }

@@ -78,6 +78,11 @@ impl Decoder {
         }
         events
     }
+    /// A Gemini chat's request stopped at the account's quota: the reply shows Antigravity's line
+    /// (`usage_limit::gemini`) as the limit that stopped it, as Claude's and Codex's do.
+    pub fn acp_limit(&mut self, text: String) -> Option<RunEvent> {
+        self.limit_reached(text)
+    }
     /// The reply's usage as its `session/prompt` response reports it. Antigravity counts input
     /// without the cached part and output with its thinking, as its print mode did.
     pub fn acp_result(&mut self, result: &Value) -> RunEvent {

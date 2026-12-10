@@ -1,5 +1,61 @@
 //! Read-only WSL inventory. Listing distributions never starts a Linux environment.
 use serde::Serialize;
+use std::future::Future;
+use std::sync::Arc;
+#[cfg(any(windows, test))]
+use std::time::Duration;
+
+/// How long a distribution may take to start a command before it counts as not answering. A
+/// running distribution starts one within a second, and one WSL boots first within seconds. On
+/// 2026-12-10 the instance WSL booted for Ubuntu started nothing for 55 minutes (its init waited
+/// for WSL with no end), and every reply, usage reading and check there waited as long, showing
+/// nothing.
+#[cfg(any(windows, test))]
+const ANSWER_WITHIN: Duration = Duration::from_secs(120);
+/// How long a reply waits for its distribution before it says so.
+#[cfg(any(windows, test))]
+const NOTE_AFTER: Duration = Duration::from_secs(10);
+
+/// Told the name of a distribution that keeps a reply waiting (`waiting`).
+pub type Note = Arc<dyn Fn(&str) + Send + Sync>;
+
+tokio::task_local! { static NOTE: Note; }
+
+/// Runs `future`, a reply's work, telling `note` the name of a distribution that keeps it
+/// waiting (`answered`).
+pub async fn waiting<T>(note: Note, future: impl Future<Output = T>) -> T {
+    NOTE.scope(note, future).await
+}
+
+/// Why nothing ran in `distribution`: WSL started nothing there within `ANSWER_WITHIN`.
+pub fn not_answering(distribution: &str) -> String {
+    format!(
+        "{distribution} is not answering. Restart it with wsl --terminate {distribution}, then try again."
+    )
+}
+
+/// Whether `error` says that the current connection's distribution did not answer, which any
+/// later command there would wait for as long.
+pub fn silent(error: &str) -> bool {
+    crate::profiles::current()
+        .distribution
+        .is_some_and(|distribution| error == not_answering(&distribution))
+}
+
+/// What `launch`, a command in `distribution`, gave, unless the distribution keeps it from
+/// running: the reply waiting for it hears so after `NOTE_AFTER`, and it is given up after
+/// `ANSWER_WITHIN`, the command ended with it (`kill_on_drop`).
+#[cfg(any(windows, test))]
+async fn answered<T>(distribution: &str, launch: impl Future<Output = T>) -> Result<T, String> {
+    let mut launch = std::pin::pin!(launch);
+    if let Ok(done) = tokio::time::timeout(NOTE_AFTER, launch.as_mut()).await {
+        return Ok(done);
+    }
+    let _ = NOTE.try_with(|note| note(distribution));
+    tokio::time::timeout(ANSWER_WITHIN - NOTE_AFTER, launch)
+        .await
+        .map_err(|_| not_answering(distribution))
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,77 +186,83 @@ pub async fn resolve(
         if !["codex", "claude"].contains(&provider) {
             return Err("WSL connections support Codex and Claude.".into());
         }
-        let installed = list(&["--list", "--quiet"]).await?.unwrap_or_default();
-        let candidates: Vec<_> = installed
-            .iter()
-            .filter(|listed| same_distribution(listed, distribution))
-            .map(|_| distribution.to_string())
-            .collect();
-        let profile = crate::profiles::current();
-        for distro in candidates {
-            let script = format!(
-                "{}\ncommand -v -- \"$1\"",
-                embedded_script(include_str!("wsl-env.sh"))
-            );
-            let mut command = tokio::process::Command::new("wsl.exe");
-            command
-                .args([
-                    "--distribution",
-                    &distro,
-                    "--cd",
-                    "~",
-                    "--exec",
-                    "bash",
-                    "-lc",
-                    &script,
-                    "agent-studio",
-                    provider,
-                ])
-                .creation_flags(0x08000000)
-                .kill_on_drop(true)
-                .stdin(std::process::Stdio::null());
-            let Ok(output) = command.output().await else {
-                continue;
-            };
-            if !output.status.success() {
-                continue;
-            }
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !valid_linux_binary(&path) {
-                continue;
-            }
-            let login = if profile.provider == provider && profile.isolated {
-                profile.id.as_str()
-            } else {
-                "existing"
-            };
-            let launch = Launch {
-                distribution: distro,
-                namespace: if profile.namespace.is_empty() {
-                    "agent-studio".into()
-                } else {
-                    profile.namespace.clone()
-                },
-                job: uuid::Uuid::new_v4().to_string(),
-                shared: login != "existing" && profile.shares_directory(),
-            };
-            return Ok(crate::providers::Executable {
-                provider: provider.into(),
-                program: "wsl.exe".into(),
-                prefix: launch.prefix(provider, &path, login),
-                wsl: Some(launch),
-            });
-        }
-        Err(format!(
-            "{provider} CLI was not found in {}. Install its Linux CLI, then refresh Connections.",
-            distribution
-        ))
+        answered(distribution, find(provider, distribution)).await?
     }
     #[cfg(not(windows))]
     {
         let _ = (provider, distribution);
         Err("WSL bridging is available from Windows.".into())
     }
+}
+
+/// The Linux CLI of `provider` in `distribution`, where a login shell there finds it.
+#[cfg(windows)]
+async fn find(provider: &str, distribution: &str) -> Result<crate::providers::Executable, String> {
+    let installed = list(&["--list", "--quiet"]).await?.unwrap_or_default();
+    let candidates: Vec<_> = installed
+        .iter()
+        .filter(|listed| same_distribution(listed, distribution))
+        .map(|_| distribution.to_string())
+        .collect();
+    let profile = crate::profiles::current();
+    for distro in candidates {
+        let script = format!(
+            "{}\ncommand -v -- \"$1\"",
+            embedded_script(include_str!("wsl-env.sh"))
+        );
+        let mut command = tokio::process::Command::new("wsl.exe");
+        command
+            .args([
+                "--distribution",
+                &distro,
+                "--cd",
+                "~",
+                "--exec",
+                "bash",
+                "-lc",
+                &script,
+                "agent-studio",
+                provider,
+            ])
+            .creation_flags(0x08000000)
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null());
+        let Ok(output) = command.output().await else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !valid_linux_binary(&path) {
+            continue;
+        }
+        let login = if profile.provider == provider && profile.isolated {
+            profile.id.as_str()
+        } else {
+            "existing"
+        };
+        let launch = Launch {
+            distribution: distro,
+            namespace: if profile.namespace.is_empty() {
+                "agent-studio".into()
+            } else {
+                profile.namespace.clone()
+            },
+            job: uuid::Uuid::new_v4().to_string(),
+            shared: login != "existing" && profile.shares_directory(),
+        };
+        return Ok(crate::providers::Executable {
+            provider: provider.into(),
+            program: "wsl.exe".into(),
+            prefix: launch.prefix(provider, &path, login),
+            wsl: Some(launch),
+        });
+    }
+    Err(format!(
+        "{provider} CLI was not found in {}. Install its Linux CLI, then refresh Connections.",
+        distribution
+    ))
 }
 
 #[cfg(any(windows, test))]
@@ -355,9 +417,8 @@ pub async fn installations(
             .creation_flags(0x08000000)
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null());
-        let output = command
-            .output()
-            .await
+        let output = answered(distribution, command.output())
+            .await?
             .map_err(|_| "Could not inspect CLIs in this WSL distribution.")?;
         if !output.status.success() {
             return Err("WSL CLI inspection failed. Check that the distribution is available, then refresh.".into());
@@ -406,6 +467,65 @@ mod tests {
             distribution_id(host, "Ubuntu-26.04"),
             distribution_id(host, "ubuntu-26.04")
         );
+    }
+    /// On 2026-12-10 WSL booted Ubuntu's instance and started nothing there for 55 minutes:
+    /// replies showed nothing but Responding, and Stop could not end them.
+    #[tokio::test(start_paused = true)]
+    async fn a_distribution_that_starts_nothing_is_named_and_its_reply_hears_it_first() {
+        let heard = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let told = heard.clone();
+        let note: Note =
+            Arc::new(move |distribution| told.lock().unwrap().push(distribution.into()));
+        // A command that runs in time gives its result, and nothing is said.
+        assert_eq!(
+            waiting(note.clone(), answered("Ubuntu", async { 7 })).await,
+            Ok(7)
+        );
+        assert!(heard.lock().unwrap().is_empty());
+        // A distribution slow to boot keeps its command, and the reply hears that it waits.
+        let slow = answered("Ubuntu", async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            8
+        });
+        assert_eq!(waiting(note.clone(), slow).await, Ok(8));
+        assert_eq!(*heard.lock().unwrap(), ["Ubuntu"]);
+        // One that starts nothing is given up after ANSWER_WITHIN, with what to do about it.
+        let started = tokio::time::Instant::now();
+        let never = answered("Ubuntu", std::future::pending::<()>());
+        assert_eq!(
+            waiting(note.clone(), never).await,
+            Err(not_answering("Ubuntu"))
+        );
+        assert!(
+            (ANSWER_WITHIN..ANSWER_WITHIN + Duration::from_secs(1)).contains(&started.elapsed())
+        );
+        assert_eq!(heard.lock().unwrap().len(), 2);
+        assert!(not_answering("Ubuntu").contains("wsl --terminate Ubuntu"));
+        // Outside a reply nobody is told, and the command is given up the same way.
+        assert_eq!(
+            answered("Debian", std::future::pending::<()>()).await,
+            Err(not_answering("Debian"))
+        );
+        assert_eq!(heard.lock().unwrap().len(), 2);
+    }
+    #[tokio::test]
+    async fn only_the_connections_own_distribution_counts_as_silent() {
+        let error = not_answering("Ubuntu");
+        assert!(!silent(&error));
+        crate::profiles::scope(
+            crate::profiles::Profile {
+                distribution: Some("Ubuntu".into()),
+                ..Default::default()
+            },
+            async {
+                assert!(silent(&not_answering("Ubuntu")));
+                assert!(!silent(&not_answering("Debian")));
+                assert!(!silent(
+                    "claude CLI was not found in Ubuntu. Install its Linux CLI, then refresh Connections."
+                ));
+            },
+        )
+        .await;
     }
     #[test]
     fn embedded_shell_scripts_reach_linux_with_lf_endings() {

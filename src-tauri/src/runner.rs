@@ -434,21 +434,37 @@ async fn run_reply(
     };
     let provider = request.agent.provider.clone();
     let model = request.agent.model.clone();
+    // A WSL distribution that keeps the reply from starting its CLI is named in its work.
+    let noted = output.clone();
+    let note: crate::wsl::Note = Arc::new(move |distribution| {
+        let _ = noted.send(RunEvent::Activity {
+            text: format!("Waiting for {distribution} to answer"),
+        });
+    });
     // A message that takes over a reply waiting for background work goes out at once. The
     // reading the waiting reply takes as it ends marks the same moment. A turn the CLI began by
     // itself runs already.
     if tracking && request.take_over.is_none() && adopted.is_none() {
-        observation.before = crate::usage::read_cancellable(
-            app.clone(),
-            &app.state::<crate::usage::UsageState>(),
-            &provider,
-            &model,
-            true,
-            cancel.clone(),
+        let before = crate::wsl::waiting(
+            note.clone(),
+            crate::usage::read_cancellable(
+                app.clone(),
+                &app.state::<crate::usage::UsageState>(),
+                &provider,
+                &model,
+                true,
+                cancel.clone(),
+            ),
         )
-        .await
-        .ok()
-        .map(Into::into);
+        .await;
+        // A distribution that started nothing for the reading would keep the reply waiting as
+        // long again.
+        if let Err(error) = &before {
+            if crate::wsl::silent(error) {
+                return Err(error.clone());
+            }
+        }
+        observation.before = before.ok().map(Into::into);
         let _ = output.send(RunEvent::AccountUsage {
             account_usage: observation.clone(),
         });
@@ -475,14 +491,17 @@ async fn run_reply(
             .await
         }
         None => {
-            execute(
-                app.clone(),
-                request,
-                Some(output.clone()),
-                cancel.clone(),
-                "chat-runtime",
-                Some(questions),
-                adopter,
+            crate::wsl::waiting(
+                note,
+                execute(
+                    app.clone(),
+                    request,
+                    Some(output.clone()),
+                    cancel.clone(),
+                    "chat-runtime",
+                    Some(questions),
+                    adopter,
+                ),
             )
             .await
         }
@@ -564,7 +583,13 @@ pub(crate) async fn execute(
             request.worktree = crate::worktrees::note(data, location);
         }
     }
-    let exe = crate::providers::resolve(&request.agent.provider).await?;
+    // Stop ends a reply still waiting for its CLI to be found, as in a WSL distribution that
+    // starts nothing (`wsl::answered`).
+    let exe = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Ok(("cancelled".into(), String::new())),
+        exe = crate::providers::resolve(&request.agent.provider) => exe?,
+    };
     // Conversation replies keep their tool results on this computer; titles and other
     // restricted runs have no tools to record.
     let channel = channel.map(|mut channel| {

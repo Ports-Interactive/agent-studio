@@ -309,7 +309,13 @@ pub async fn read_cancellable(
     {
         return Err("Invalid usage query".into());
     }
-    let location = crate::providers::resolve(provider).await?.location();
+    // A reply's reading ends with its Stop, also while its CLI is still being found, as in a WSL
+    // distribution that starts nothing (`wsl::answered`).
+    let location = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err("Usage query cancelled".into()),
+        exe = crate::providers::resolve(provider) => exe?.location(),
+    };
     let connection = crate::profiles::current().id;
     let revision = app
         .state::<crate::live_usage::LiveUsage>()

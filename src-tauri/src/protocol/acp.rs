@@ -62,6 +62,10 @@ impl Decoder {
                             tool: Box::new(tool),
                         }),
                 );
+                // The plan Antigravity writes for review, as the reply's proposed plan.
+                if let Some(proposed_plan) = self.proposed_plans.acp(update) {
+                    events.push(RunEvent::ProposedPlan { proposed_plan });
+                }
             }
             "usage_update" => {
                 self.context_input = update["used"].as_u64().or(self.context_input);

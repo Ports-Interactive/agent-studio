@@ -974,6 +974,9 @@ pub(crate) async fn execute(
             &mut request,
             channel.as_ref(),
             cancel,
+            questions
+                .as_mut()
+                .ok_or("Question channel is unavailable")?,
             // Set with its launch: a Gemini chat's process serves one reply.
             config_cwd.as_deref().unwrap_or_default(),
         )

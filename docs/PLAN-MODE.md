@@ -1,6 +1,6 @@
 # Plan mode
 
-Choose **Plan** or **Build** from **Mode** beside the composer, on a phone a book icon that lights up while Plan is on. Claude and Codex support this choice; Gemini does not. The choice is saved per conversation, captured with each reply, and applies when the next message is sent. It cannot change during a reply. Build keeps the existing full-access execution behavior. Changing the mode preserves the draft, attachments, selected computer, folder, and account.
+Choose **Plan** or **Build** from **Mode** beside the composer, on a phone a book icon that lights up while Plan is on. Claude, Codex and Gemini support this choice. The choice is saved per conversation, captured with each reply, and applies when the next message is sent. It cannot change during a reply. Build keeps the existing full-access execution behavior. Changing the mode preserves the draft, attachments, selected computer, folder, and account.
 
 ## Claude
 
@@ -25,6 +25,10 @@ Plan text of any length must be present in the native request. Missing plans fai
 `plan` items and `item/plan/delta` appear as **Proposed plan** documents. They are separate from `turn/plan/updated` and `studio_update_plan`, which continue to update the TODO/progress list. Only the active parent thread and turn can supply a proposal. The `item/completed` text replaces streamed text authoritatively, including an empty replacement. Duplicate completion and late deltas cannot reopen it. Every plan a reply proposes is retained whole. Stopped or failed drafts show that completion was not confirmed.
 
 A completed proposal is a valid reply even without a final agent message. Earlier commentary stays in Work history. Plans survive save, export, fork, relay checkpoints and stale-client reconciliation by identity/revision; complete plans, except ones an earlier release cut short, can bootstrap earlier conversation context without implying approval. To implement a Codex proposal, select Build and send the implementation request. Receiving a proposal never starts implementation automatically.
+
+## Gemini
+
+A Gemini chat selects Antigravity's own `plan` mode with `session/set_mode` over the Agent Client Protocol (`src-tauri/src/providers/gemini_acp.rs`), where Build selects `accept-edits`. In plan mode Antigravity changes nothing in the project: it writes its plan for review as an artifact of its own, `implementation_plan.md` in its `brain` folder, through a tool call whose `ArtifactMetadata.RequestFeedback` is set, then asks in prose whether to go on (probed with agy 1.5.28 on 2026-12-10). The reply shows that artifact's content as its **Proposed plan** (`ProposedPlans::acp`), complete once the call completed. Nothing approves it: to have the plan carried out, choose Build and send a message.
 
 ## Verification
 

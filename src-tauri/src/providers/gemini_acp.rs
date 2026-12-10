@@ -170,6 +170,23 @@ fn failure(error: &Value) -> String {
     }
 }
 
+/// Adds the token counts of one prompt's response to those of the prompts before it in a reply a
+/// steer carried on, which Antigravity reports apart.
+fn add_usage(total: &mut Value, usage: &Value) {
+    for key in [
+        "inputTokens",
+        "outputTokens",
+        "cachedReadTokens",
+        "cachedWriteTokens",
+        "thoughtTokens",
+        "totalTokens",
+    ] {
+        if let Some(count) = usage[key].as_u64() {
+            total[key] = json!(total[key].as_u64().unwrap_or(0) + count);
+        }
+    }
+}
+
 /// Records the chat's session in its host-local binding (`sessions`), once opened and again once it
 /// took this reply's message, as Claude's and Codex's are recorded.
 fn bind(request: &RunRequest, session: &str, received: bool) -> Result<(), String> {
@@ -186,6 +203,7 @@ pub async fn run(
     request: &mut RunRequest,
     channel: Option<&EventSink>,
     cancel: CancellationToken,
+    questions: &mut super::questions::Session,
     cwd: &str,
 ) -> Result<(String, String), String> {
     let mut decoder = Decoder::default();
@@ -218,12 +236,18 @@ pub async fn run(
     }
     let servers: Vec<Value> = server.iter().map(|s| s.definition()).collect();
     let opening = json!({"cwd":cwd,"mcpServers":servers,"_meta":{"antigravity":antigravity}});
+    // Steers sent as prompts of their own while the turn runs, in order, until it takes each.
+    let mut steers = std::collections::VecDeque::new();
+    // The token counts of the prompts a steered reply went through, added up.
+    let mut spent = json!({});
+    // Announcing form support makes Antigravity send its questions and MCP forms as
+    // `elicitation/create`, which the reply asks the user, rather than asking in chat.
     let mut pending = Some(
         send(
             process,
             Step::Initialize,
             "initialize",
-            json!({"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}),
+            json!({"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}}}}),
         )
         .await?,
     );
@@ -239,6 +263,8 @@ pub async fn run(
                 for event in decoder.tool_tick() { emit(channel, &cancel, event); }
             }
             _ = cancel.cancelled(), if !cancelling => {
+                questions.elicitation.close();
+                questions.steering.ready(false);
                 // Before the prompt there is nothing to interrupt: the process ends.
                 if !matches!(pending, Some((_, Step::Prompt))) {
                     process.healthy = false;
@@ -255,6 +281,28 @@ pub async fn run(
                 // The cancel was never confirmed; the process is ended.
                 process.healthy = false;
                 return Ok(("cancelled".into(), decoder.text));
+            }
+            // The user's answer to a question or form Antigravity asked.
+            Some(delivery) = questions.elicitation.rx.recv(), if !cancelling => {
+                let result = if questions.elicitation.can_deliver(&delivery) {
+                    write(process, delivery.payload.clone()).await
+                } else {
+                    Err("This question is no longer waiting.".into())
+                };
+                questions.elicitation.delivered(delivery, result);
+            }
+            // A steer goes as a prompt of its own, which Antigravity takes into the running turn:
+            // the prompt before it then answers at once, and this one carries the turn on.
+            Some(delivery) = questions.steering.rx.recv(), if !cancelling && matches!(pending, Some((_, Step::Prompt))) => {
+                let text = delivery.input.text.clone();
+                match send(process, Step::Prompt, "session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":text}]})).await {
+                    Ok((id, _)) => steers.push_back((id, delivery)),
+                    Err(error) => {
+                        questions.steering.delivered(delivery, Err(error.clone()));
+                        process.healthy = false;
+                        return Err(error);
+                    }
+                }
             }
             Some(call) = async { match server.as_mut() { Some(server) => server.calls.recv().await, None => std::future::pending().await } } => {
                 calls += 1;
@@ -291,6 +339,13 @@ pub async fn run(
                 };
                 let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
                 if value.get("id").is_some() && value["method"].is_string() {
+                    // A question or form the chat's session asks waits for the user's answer.
+                    if let Some(answer) = questions.elicitation.acp(&value, &session, !cancelling) {
+                        if let Some(response) = answer {
+                            write(process, response).await?;
+                        }
+                        continue;
+                    }
                     write(process, agent_request(&value)).await?;
                     continue;
                 }
@@ -348,7 +403,9 @@ pub async fn run(
                                 process.healthy = false;
                                 return Err(error);
                             }
-                            Some(send(process, Step::Mode, "session/set_mode", json!({"sessionId":session,"modeId":"accept-edits"})).await?)
+                            // Plan mode writes Antigravity's plan for review and changes nothing.
+                            let mode = if request.agent.plan_mode { "plan" } else { "accept-edits" };
+                            Some(send(process, Step::Mode, "session/set_mode", json!({"sessionId":session,"modeId":mode})).await?)
                         }
                         Step::Mode => {
                             let model = model_id(request, current.as_deref());
@@ -364,11 +421,21 @@ pub async fn run(
                         Step::Model => Some(send(process, Step::Prompt, "session/prompt", json!({"sessionId":session,"prompt":prompt(request)})).await?),
                         Step::Prompt => {
                             if !received {
+                                received = true;
                                 bind(request, &session, true)?;
                             }
-                            let event = decoder.acp_result(result);
-                            emit(channel, &cancel, event);
+                            add_usage(&mut spent, &result["usage"]);
                             let reason = result["stopReason"].as_str().unwrap_or_default();
+                            // A steer took the turn over: the prompt before it answered, and the
+                            // steer's prompt carries the reply on.
+                            let steer = if !cancelling && reason == "end_turn" { steers.pop_front() } else { None };
+                            if let Some((steered, delivery)) = steer {
+                                questions.steering.delivered(delivery, Ok(()));
+                                Some((steered, Step::Prompt))
+                            } else {
+                            questions.steering.ready(false);
+                            let event = decoder.acp_result(&json!({"stopReason":reason,"usage":spent}));
+                            emit(channel, &cancel, event);
                             if cancelling || reason == "cancelled" {
                                 return Ok(("cancelled".into(), decoder.text));
                             }
@@ -384,8 +451,13 @@ pub async fn run(
                             }
                             emit(channel, &cancel, RunEvent::Text { text: decoder.text.clone() });
                             return Ok(("complete".into(), decoder.text));
+                            }
                         }
                     };
+                    // While a prompt runs the user may steer it.
+                    if matches!(pending, Some((_, Step::Prompt))) {
+                        questions.steering.ready(true);
+                    }
                     continue;
                 }
                 if !session.is_empty() && value["method"] == "session/update" && value["params"]["sessionId"] == session.as_str() {

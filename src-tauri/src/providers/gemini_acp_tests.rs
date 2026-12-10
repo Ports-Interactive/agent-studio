@@ -123,6 +123,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     if ($null -eq $m.method) {
         Add-Content -LiteralPath (Join-Path $dir 'responses') -Value $line
         $seen[[string]$m.id] = $true
+        if ([string]$m.id -eq '80') {
+            Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Answered."},"messageId":"step-9"}'
+            Finish
+            continue
+        }
         if ($seen['90'] -and $seen['91']) {
             Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."},"messageId":"step-4"}'
             Finish
@@ -155,10 +160,33 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             Say ('{"jsonrpc":"2.0","id":' + $id + ',"result":{}}')
         }
         'session/prompt' {
+            if ($mode -eq 'steer' -and $promptId -ne 0) {
+                Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('steer ' + $m.params.prompt[0].text)
+                Say ('{"jsonrpc":"2.0","id":' + $promptId + ',"result":{"stopReason":"end_turn","usage":{"inputTokens":40,"outputTokens":4,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":1,"totalTokens":44}}}')
+                $promptId = $id
+                Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Steered."},"messageId":"step-8"}'
+                Finish
+                continue
+            }
             $promptId = $id
             Add-Content -LiteralPath (Join-Path $dir 'calls') -Value ('prompt ' + (($m.params.prompt | ForEach-Object { $_.type }) -join ','))
             Set-Content -LiteralPath (Join-Path $dir 'prompt.json') -Value (ConvertTo-Json -InputObject @($m.params.prompt) -Depth 6 -Compress)
             if ($mode -eq 'exit') { exit 0 }
+            if ($mode -eq 'steer') {
+                Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working."},"messageId":"step-7"}'
+                continue
+            }
+            if ($mode -eq 'question') {
+                Say ('{"jsonrpc":"2.0","id":80,"method":"elicitation/create","params":{"sessionId":"' + $sid + '","toolCallId":"q","mode":"form","message":"The agent has a question.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Red or blue?","oneOf":[{"const":"1","title":"red"},{"const":"2","title":"blue"}]},"q1_other":{"type":"string","title":"Other","description":"Optional free-form answer"}}}}}')
+                continue
+            }
+            if ($mode -eq 'plan') {
+                Update '{"sessionUpdate":"tool_call","toolCallId":"p1","name":"write_file","rawInput":{"ArtifactMetadata":{"RequestFeedback":true,"Summary":"Plan","UserFacing":true},"Content":"Plan\\n1. Write notes.txt","Path":"C:\\\\brain\\\\implementation_plan.md"},"status":"in_progress","kind":"edit"}'
+                Update '{"sessionUpdate":"tool_call_update","toolCallId":"p1","name":"write_file","rawInput":{"ArtifactMetadata":{"RequestFeedback":true,"Summary":"Plan","UserFacing":true},"Content":"Plan\\n1. Write notes.txt","Path":"C:\\\\brain\\\\implementation_plan.md"},"status":"completed","kind":"edit"}'
+                Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Review the plan."},"messageId":"step-6"}'
+                Finish
+                continue
+            }
             if ($mode -eq 'quota') { Say ('{"jsonrpc":"2.0","id":' + $id + ',"error":{"code":-32603,"message":"You have exhausted your quota on this model."}}'); continue }
             Update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Think."},"messageId":"step-1"}'
             Update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Looking."},"messageId":"step-2"}'
@@ -203,13 +231,33 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         reply_to(mode, stop_after, request(), "s1").await.0
     }
 
+    /// What a test does while its reply runs, as the window would: steer it with a text once a
+    /// progress comment arrived, or answer the first question it asks with form values.
+    #[derive(Clone)]
+    enum Act {
+        Nothing,
+        Steer(&'static str, &'static str),
+        Answer(Value),
+    }
+
     /// `reply` for `request`, whose session the fake names `session`; the request comes back with
     /// its native session, whose lock it holds until dropped.
     async fn reply_to(
         mode: &str,
         stop_after: Option<&str>,
+        request: RunRequest,
+        session: &str,
+    ) -> (Run, RunRequest) {
+        act_on(mode, stop_after, request, session, Act::Nothing).await
+    }
+
+    /// `reply_to`, doing `act` while the reply runs.
+    async fn act_on(
+        mode: &str,
+        stop_after: Option<&str>,
         mut request: RunRequest,
         session: &str,
+        act: Act,
     ) -> (Run, RunRequest) {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join("agent.ps1");
@@ -243,8 +291,19 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         let cwd = folder.path().to_string_lossy().into_owned();
         let stop = cancel.clone();
         let mut events = vec![];
+        let hub = crate::providers::questions::Questions::default();
+        let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+        let run_id = request.run_id.clone();
+        let mut acted = None;
         let result = {
-            let run = run(&mut process, &mut request, Some(&channel), cancel, &cwd);
+            let run = run(
+                &mut process,
+                &mut request,
+                Some(&channel),
+                cancel,
+                &mut questions,
+                &cwd,
+            );
             tokio::pin!(run);
             tokio::time::timeout(Duration::from_secs(60), async {
                 loop {
@@ -254,6 +313,17 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                             if let (Some(text), RunEvent::Progress { text: progress, .. }) = (stop_after, &event) {
                                 if progress == text { stop.cancel(); }
                             }
+                            match (&act, &event) {
+                                (Act::Steer(after, steer), RunEvent::Progress { text: progress, .. }) if progress == after && acted.is_none() => {
+                                    let (hub, run_id, input) = (hub.clone(), run_id.clone(), crate::providers::steering::Input { id: uuid::Uuid::new_v4().to_string(), text: steer.to_string() });
+                                    acted = Some(tokio::spawn(async move { hub.1.send(&run_id, None, input).await }));
+                                }
+                                (Act::Answer(content), RunEvent::Elicitation { elicitation }) if elicitation.status == "pending" && acted.is_none() => {
+                                    let (hub, run_id, input) = (hub.clone(), run_id.clone(), crate::providers::elicitation::Input { request_id: elicitation.id.clone(), action: Some("accept".into()), content: Some(content.clone()) });
+                                    acted = Some(tokio::spawn(async move { hub.2.manage(&run_id, None, input).await.map(|_| ()) }));
+                                }
+                                _ => {}
+                            }
                             events.push(event);
                         }
                     }
@@ -262,6 +332,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             .await
             .expect("the fake Antigravity timed out")
         };
+        if let Some(acted) = acted {
+            acted.await.unwrap().expect("the act was refused");
+        }
+        drop(questions);
         drop(channel);
         while let Ok(event) = rx.try_recv() {
             events.push(event);
@@ -494,6 +568,101 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     }
 
     #[tokio::test]
+    async fn a_question_antigravity_asks_waits_for_the_users_answer_in_its_form() {
+        let (run, _) = act_on(
+            "question",
+            None,
+            request(),
+            "s1",
+            Act::Answer(json!({"q1":"2"})),
+        )
+        .await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        let statuses: Vec<_> = run
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Elicitation { elicitation } => Some((
+                    elicitation.status.as_str(),
+                    elicitation.server_name.as_str(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            statuses,
+            [("pending", "Antigravity"), ("accepted", "Antigravity")]
+        );
+        // Antigravity receives the answer as the form values, by the request it asked with.
+        let answer: Value = run
+            .file("responses")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|value| value["id"] == 80)
+            .unwrap();
+        assert_eq!(
+            answer["result"],
+            json!({"action":"accept","content":{"q1":"2"}})
+        );
+        assert!(run.file("calls").contains("prompt "));
+    }
+
+    #[tokio::test]
+    async fn a_steer_goes_as_a_prompt_the_running_turn_takes_and_their_counts_add_up() {
+        let (run, _) = act_on(
+            "steer",
+            None,
+            request(),
+            "s1",
+            Act::Steer("Working.", "Also say hi"),
+        )
+        .await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        assert!(run.file("calls").contains("steer Also say hi"));
+        assert!(run.events.iter().any(
+            |e| matches!(e, RunEvent::Steering { steering, .. } if steering.text == "Also say hi" && steering.sequence == 1)
+        ));
+        // Both prompts' counts make the reply's, as Antigravity reports each apart.
+        let usage = run
+            .events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                RunEvent::Usage { usage } if usage.input.is_some() => Some(usage.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((usage.input, usage.output), (Some(140), Some(24)));
+        assert!(
+            matches!(run.events.last(), Some(RunEvent::Text { text }) if text.contains("Steered."))
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_mode_plans_in_antigravitys_mode_and_shows_its_plan_for_review() {
+        let mut planning = request();
+        planning.agent.plan_mode = true;
+        planning.validate().unwrap();
+        let (run, _) = act_on("plan", None, planning, "s1", Act::Nothing).await;
+        assert_eq!(run.result.as_ref().unwrap().0, "complete");
+        assert!(run.file("calls").lines().any(|line| line == "mode plan"));
+        let plans: Vec<_> = run
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::ProposedPlan { proposed_plan } => Some(proposed_plan.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plans.len(), 2);
+        assert!(!plans[0].complete && plans[1].complete);
+        assert!(plans[1].text.contains("1. Write notes.txt"));
+        assert!(
+            matches!(run.events.last(), Some(RunEvent::Text { text }) if text == "Review the plan.")
+        );
+    }
+
+    #[tokio::test]
     async fn a_turn_stopped_at_the_quota_shows_antigravitys_line_as_its_limit() {
         let run = reply("quota", None).await;
         let line = "You have exhausted your quota on this model.";
@@ -554,6 +723,9 @@ async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_un
             Ok(())
         })
         .with_outputs(crate::tool_output::Recorder::detached(&request.run_id));
+        let mut questions = crate::providers::questions::Questions::default()
+            .open(&request.run_id, None, channel.clone())
+            .unwrap();
         let result = tokio::time::timeout(
             Duration::from_secs(300),
             run(
@@ -561,6 +733,7 @@ async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_un
                 &mut request,
                 Some(&channel),
                 CancellationToken::new(),
+                &mut questions,
                 &cwd,
             ),
         )

@@ -39,11 +39,14 @@ pub struct Input {
 enum Wire {
     Claude(Value),
     Codex(Value),
+    /// Antigravity's `elicitation/create` over the Agent Client Protocol, a Gemini chat's
+    /// questions and forms (`gemini_acp`).
+    Acp(Value),
 }
 impl Wire {
     fn id(&self) -> &Value {
         match self {
-            Self::Claude(id) | Self::Codex(id) => id,
+            Self::Claude(id) | Self::Codex(id) | Self::Acp(id) => id,
         }
     }
     fn respond(&self, action: &str, content: Option<&Value>) -> Value {
@@ -58,6 +61,13 @@ impl Wire {
             Self::Codex(id) => {
                 json!({"id":id,"result":{"action":action,"content":content,"_meta":null}})
             }
+            Self::Acp(id) => {
+                let mut result = json!({"action":action});
+                if let Some(content) = content {
+                    result["content"] = content.clone();
+                }
+                json!({"jsonrpc":"2.0","id":id,"result":result})
+            }
         }
     }
     fn error(&self, message: &str) -> Value {
@@ -66,6 +76,9 @@ impl Wire {
                 json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":message}})
             }
             Self::Codex(id) => json!({"id":id,"error":{"code":-32602,"message":message}}),
+            Self::Acp(id) => {
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}})
+            }
         }
     }
 }
@@ -191,15 +204,20 @@ impl Session {
         if !parent {
             return Some(wire.respond("cancel", None));
         }
+        // Antigravity asks its own questions with no server named: they come from the agent.
+        let acp = matches!(wire, Wire::Acp(_));
         let parse = || -> Result<Request, &'static str> {
             let mode = params["mode"].as_str().unwrap_or("form");
-            let server_name = schema::text(
-                &params[if claude {
-                    "mcp_server_name"
-                } else {
-                    "serverName"
-                }],
-            )?;
+            let named = &params[if claude {
+                "mcp_server_name"
+            } else {
+                "serverName"
+            }];
+            let server_name = if acp && named.is_null() {
+                "Antigravity".to_string()
+            } else {
+                schema::text(named)?
+            };
             let message = schema::text(&params["message"])?;
             let (fields, url) = match mode {
                 "form" => (
@@ -295,6 +313,18 @@ impl Session {
             ));
         }
         Some(self.submit(Wire::Codex(value["id"].clone()), p, false, parent))
+    }
+    /// A Gemini chat's `elicitation/create` (agy 1.5.28), which Antigravity sends for its
+    /// ask_question tool, as a form of `oneOf` choices and an optional "Other" answer per question,
+    /// and for the forms of MCP servers. Only the reply's own session asks; a sub-agent's form is
+    /// cancelled, as Claude's and Codex's are.
+    pub fn acp(&mut self, value: &Value, session: &str, active: bool) -> Option<Option<Value>> {
+        if value["method"] != "elicitation/create" {
+            return None;
+        }
+        let p = &value["params"];
+        let parent = active && !session.is_empty() && p["sessionId"] == session;
+        Some(self.submit(Wire::Acp(value["id"].clone()), p, false, parent))
     }
     pub fn claude(&mut self, value: &Value, active: bool) -> Option<Option<Value>> {
         if value["type"] != "control_request" || value["request"]["subtype"] != "elicitation" {

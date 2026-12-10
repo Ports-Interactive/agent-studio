@@ -16,25 +16,23 @@
   } = $props();
 </script>
 
-{#if settings.provider !== 'gemini'}
-  <div class="mode-picker">
-    <ChoicePicker
-      label="Mode"
-      value={settings.planMode ? 'plan' : 'build'}
-      options={[
-        { id: 'build', name: 'Build' },
-        { id: 'plan', name: 'Plan' },
-      ]}
-      {disabled}
-      {iconOnly}
-      accent={iconOnly && !!settings.planMode}
-      title={iconOnly ? `Mode · ${settings.planMode ? 'Plan' : 'Build'}` : undefined}
-      onchange={(value) => change({ ...settings, planMode: value === 'plan' })}
-    >
-      {#snippet icon()}<BookOpen size={16} />{/snippet}
-    </ChoicePicker>
-  </div>
-{/if}
+<div class="mode-picker">
+  <ChoicePicker
+    label="Mode"
+    value={settings.planMode ? 'plan' : 'build'}
+    options={[
+      { id: 'build', name: 'Build' },
+      { id: 'plan', name: 'Plan' },
+    ]}
+    {disabled}
+    {iconOnly}
+    accent={iconOnly && !!settings.planMode}
+    title={iconOnly ? `Mode · ${settings.planMode ? 'Plan' : 'Build'}` : undefined}
+    onchange={(value) => change({ ...settings, planMode: value === 'plan' })}
+  >
+    {#snippet icon()}<BookOpen size={16} />{/snippet}
+  </ChoicePicker>
+</div>
 
 <style>
   .mode-picker {

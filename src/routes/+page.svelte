@@ -3097,8 +3097,11 @@
   const canCompact = $derived(canSend && !active?.rewind && !!active?.messages.some(m => m.role === 'assistant') &&
     ['claude', 'codex'].includes(selectedSettings.provider) &&
     active?.messages.findLast(m => m.role === 'assistant')?.settings?.connectionId === selectedSettings.connectionId);
+  // A Gemini reply steers by a prompt of its own, which its running turn takes (gemini_acp.rs).
   const steeringSupported = $derived(
-    observedReply?.settings?.provider === 'codex' || observedReply?.settings?.provider === 'claude',
+    observedReply?.settings?.provider === 'codex' ||
+      observedReply?.settings?.provider === 'claude' ||
+      observedReply?.settings?.provider === 'gemini',
   );
   const canSteer = $derived(
     loaded &&

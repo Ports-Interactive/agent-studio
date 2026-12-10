@@ -18,6 +18,43 @@ impl ProposedPlans {
             .iter()
             .any(|p| p.complete && !p.text.trim().is_empty())
     }
+    /// Antigravity's plan for review in a Gemini chat: a tool call that writes an artifact asking
+    /// for the user's feedback (`ArtifactMetadata.RequestFeedback`, its `implementation_plan.md` in
+    /// plan mode; agy 1.5.28), whose `Content` is the whole plan, complete once the call is.
+    pub fn acp(&mut self, update: &Value) -> Option<ProposedPlan> {
+        let input = if update["rawInput"].is_object() {
+            &update["rawInput"]
+        } else {
+            &update["args"]
+        };
+        if input["ArtifactMetadata"]["RequestFeedback"] != true {
+            return None;
+        }
+        let text = input["Content"].as_str()?;
+        let id = update["toolCallId"].as_str().filter(|id| !id.is_empty())?;
+        let complete = update["status"] == "completed";
+        let index = match self.0.iter().position(|plan| plan.id == id) {
+            Some(index) => index,
+            None => {
+                self.0.push(ProposedPlan {
+                    id: id.into(),
+                    revision: 0,
+                    text: String::new(),
+                    complete: false,
+                    truncated: false,
+                });
+                self.0.len() - 1
+            }
+        };
+        let current = &mut self.0[index];
+        if current.complete || (current.text == text && current.complete == complete) {
+            return None;
+        }
+        current.text = text.into();
+        current.complete = complete;
+        current.revision += 1;
+        Some(current.clone())
+    }
     pub fn codex(&mut self, value: &Value) -> Option<ProposedPlan> {
         let p = &value["params"];
         let method = value["method"].as_str()?;

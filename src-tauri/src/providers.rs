@@ -751,11 +751,12 @@ impl RunRequest {
             }
             crate::structured_output::schema(schema)?;
         }
+        // A Gemini chat plans in Antigravity's plan mode, over the Agent Client Protocol.
         if self.agent.plan_mode
             && (self.conversation_only
-                || !matches!(self.agent.provider.as_str(), "claude" | "codex"))
+                || !matches!(self.agent.provider.as_str(), "claude" | "codex" | "gemini"))
         {
-            return Err("Plan mode is available only for Claude and Codex chats.".into());
+            return Err("Plan mode is available only for Claude, Codex and Gemini chats.".into());
         }
         if self.agent.auto_compact_tokens == Some(0) {
             return Err("Auto-compaction size must be a positive number of tokens.".into());
@@ -2020,7 +2021,10 @@ mod tests {
         r.conversation_only = true;
         assert!(r.validate().is_err());
         r.conversation_only = false;
+        // A Gemini chat plans in Antigravity's plan mode (gemini_acp); its background work never.
         r.agent.provider = "gemini".into();
+        assert!(r.validate().is_ok());
+        r.conversation_only = true;
         assert!(r.validate().is_err());
     }
     #[tokio::test]

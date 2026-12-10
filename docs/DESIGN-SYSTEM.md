@@ -80,7 +80,8 @@ mark legible in light themes.
 Model marks are tinted the same way. `modelMark` in `src/lib/model-marks.ts` names a model's
 line and version and sets `--provider-color` to the line's token, which is the same in every theme:
 `--model-opus`, `--model-sonnet`, `--model-fable`, `--model-haiku`, `--model-mythos`,
-`--model-astra`, `--model-sol`, `--model-luna`, `--model-terra`, `--model-flash` and `--model-pro`.
+`--model-astra`, `--model-sol`, `--model-luna`, `--model-terra`, `--model-flash`, `--model-pro`,
+`--model-neon`, `--model-carbon`, `--model-hydrogen` and `--model-argon`.
 GPT and Gemini models of no named line keep the provider color. `ModelMark.svelte` sets the line's
 print beside its version in semibold tabular numerals, in three shapes: a pill in each Model picker
 choice (one width for the usual versions, so the names line up), a tile on reply avatars with the
@@ -94,7 +95,7 @@ abstract compositions of flat shapes on a 64-unit canvas, like mid-century art p
 square they are given. Each line has its own palette in `theme.css`, `--art-<line>-0` for the
 ground and `-1` to `-4` for its shapes, identical in every theme like the prints themselves.
 Overlaps are drawn as paths of their own rather than clipped, so the prints use no ids and a page
-can hold any number of copies: Opus arches under a pale sun, Sonnet three flowing ribbons, Fable two overlapping circles, Haiku a sun over a quiet horizon, Mythos a radiant sun disc, Astra a star cut by four quarter circles, Sol a striped setting sun, Luna a crescent in its halo, Terra layered hills, other GPT models quarter-circle tiles, Flash a zigzag split, Pro a faceted prism, and other Gemini models twin circles.
+can hold any number of copies: Opus arches under a pale sun, Sonnet three flowing ribbons, Fable two overlapping circles, Haiku a sun over a quiet horizon, Mythos a radiant sun disc, Astra a star cut by four quarter circles, Sol a striped setting sun, Luna a crescent in its halo, Terra layered hills, other GPT models quarter-circle tiles, Flash a zigzag split, Pro a faceted prism, Neon three lit tubes in their glow, Carbon a sheet of graphite's honeycomb running off the paper, Hydrogen a drop over still water, Argon four lobes of violet glow round a bright centre, and other Gemini models twin circles. Fable drew the four Gemini 4 lines (2026-12-09), with two more ideas for each in the verification record. A line without a `--chart-<line>` of its own (Flash, Pro, the Gemini 4 lines) takes Other's colour in the Cost report (`chartLines` in `src/lib/cost-report.ts`).
 
 Account colors are a third identity palette. Each account has one of ten named colors
 (`src/lib/account-colors.ts`), whose tokens have one value for dark themes and one for light ones:

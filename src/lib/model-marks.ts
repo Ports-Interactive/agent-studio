@@ -14,9 +14,15 @@ export type ModelLine =
   | 'gpt'
   | 'flash'
   | 'pro'
+  | 'neon'
+  | 'carbon'
+  | 'hydrogen'
+  | 'argon'
   | 'gemini';
 
 const claudeLines = new Set<ModelLine>(['opus', 'sonnet', 'fable', 'haiku', 'mythos']);
+// Gemini's named lines, by the word in their model's name (Gemini 4 Neon, gemini-4-neon).
+const geminiLines = 'flash|pro|neon|carbon|hydrogen|argon';
 // Lines that share their provider's color instead of a tint of their own in theme.css.
 const providerTinted = new Set<ModelLine>(['gpt', 'gemini']);
 
@@ -46,6 +52,6 @@ export function modelMark(provider: ProviderId, name: string): ModelMark {
     const line = word('astra|sol|luna|terra')?.[1].toLowerCase() as ModelLine | undefined;
     return mark(provider, line ?? (/gpt/i.test(name) ? 'gpt' : undefined), known);
   }
-  const line = word('flash|pro')?.[1].toLowerCase() as ModelLine | undefined;
+  const line = word(geminiLines)?.[1].toLowerCase() as ModelLine | undefined;
   return mark(provider, line ?? (/gemini/i.test(name) ? 'gemini' : undefined), known);
 }

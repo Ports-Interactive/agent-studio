@@ -9,14 +9,17 @@
 //! own record of the calls it waited on (`record_window_stall`), allocations that had to wait
 //! for memory are reported once they got it (memory.rs), and WebView2 processes that fail are
 //! reported with the window's repair (window_recovery.rs). A silent page's window is built again
-//! too, on Windows. Nothing here leaves this computer: not the workspace, sync, exports or
-//! prompts. See docs/DIAGNOSTICS.md.
+//! too, on Windows, and so is one that stops drawing while in front and in use, while the watch
+//! keeps the window's last minutes for the record written as the app quits or the window is built
+//! again (window_health.rs). Nothing here leaves this computer: not the workspace, sync, exports
+//! or prompts. See docs/DIAGNOSTICS.md.
+use crate::window_health::{self, Draw, Drawing, Minutes, PageHealth, PageSample, Reason, Sample};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc, Mutex, PoisonError,
+        mpsc, Arc, Mutex, MutexGuard, PoisonError,
     },
     time::{Duration, Instant},
 };
@@ -55,6 +58,51 @@ pub struct Watchdog {
     visible: AtomicBool,
     /// The app is ending, when the window thread stops taking tasks on purpose.
     ending: AtomicBool,
+    /// The window's last minutes (window_health.rs).
+    minutes: Mutex<Minutes>,
+    /// The longest the window thread took to run a task of the watch since the last sample.
+    slowest: AtomicU64,
+    /// The app's quit wrote its record: closing takes two turns when work is released first.
+    quit_kept: AtomicBool,
+}
+
+impl Watchdog {
+    fn minutes(&self) -> MutexGuard<'_, Minutes> {
+        self.minutes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds a moment to the window's record: what the page said with a check-in, or none while
+    /// it is quiet, with what the app sees itself.
+    fn sample(&self, app: &AppHandle, page: Option<PageSample>) {
+        let sample = Sample {
+            at: now_ms(),
+            page,
+            in_front: in_front(app),
+            user_idle_ms: window_health::user_idle().map(millis),
+            window_thread_ms: self.slowest.swap(0, Ordering::SeqCst),
+        };
+        self.minutes().add(sample);
+    }
+}
+
+/// The chat the page last said it showed, which the next page of this process opens again
+/// (`app_session` in lib.rs): a window built again shows what the old one did.
+static OPEN_CHAT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps the chat the page shows, when it names one the way chat ids are written.
+pub fn set_open_chat(chat: Option<String>) {
+    let chat = chat.filter(|id| {
+        (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    *OPEN_CHAT.lock().unwrap_or_else(PoisonError::into_inner) = chat;
+}
+
+/// The chat the page last said it showed.
+pub fn open_chat() -> Option<String> {
+    OPEN_CHAT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 /// Ends the watch as the app ends.
@@ -71,10 +119,19 @@ pub fn ending(app: &AppHandle) -> bool {
         .is_some_and(|watchdog| watchdog.ending.load(Ordering::SeqCst))
 }
 
+/// The page's check-in, every 5 seconds: whether it is shown, how it fares and the chat it shows.
 #[tauri::command]
-pub async fn window_heartbeat(watchdog: State<'_, Watchdog>, visible: bool) -> Result<(), String> {
+pub async fn window_heartbeat(
+    app: AppHandle,
+    watchdog: State<'_, Watchdog>,
+    visible: bool,
+    health: Option<PageHealth>,
+    chat: Option<String>,
+) -> Result<(), String> {
     watchdog.visible.store(visible, Ordering::SeqCst);
     watchdog.beats.fetch_add(1, Ordering::SeqCst);
+    set_open_chat(chat);
+    watchdog.sample(&app, health.map(|health| PageSample::new(visible, health)));
     Ok(())
 }
 
@@ -396,6 +453,8 @@ pub fn start(app: &AppHandle) {
 fn watch(app: &AppHandle) {
     let watchdog = app.state::<Watchdog>();
     let mut silence = Silence::default();
+    let mut drawing = Drawing::default();
+    let mut drawing_report: Option<Open> = None;
     let mut last_step = Instant::now();
     let mut failed_posts = 0;
     let mut queue_report = false;
@@ -432,7 +491,10 @@ fn watch(app: &AppHandle) {
         loop {
             let slice = Instant::now();
             match answered.recv_timeout(SLICE) {
-                Ok(()) => break,
+                Ok(()) => {
+                    waited += awake(slice.elapsed());
+                    break;
+                }
                 // The task was dropped unrun: the window thread has ended.
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -452,6 +514,7 @@ fn watch(app: &AppHandle) {
                 waited += started.elapsed();
             }
         }
+        watchdog.slowest.fetch_max(millis(waited), Ordering::SeqCst);
         if let Some((folder, stamp, report)) = stalled {
             report.recovered(&folder, &stamp, waited);
             // The stuck window thread silenced the page too, under its own report.
@@ -481,9 +544,131 @@ fn watch(app: &AppHandle) {
                     }
                 }
             }
+            // The window's record notes the moments the page lets pass without a check-in.
+            let now = now_ms();
+            if watchdog
+                .minutes()
+                .last_at()
+                .is_none_or(|at| now.saturating_sub(at) >= millis(window_health::QUIET))
+            {
+                watchdog.sample(app, None);
+            }
+            // A window in front and in use that draws nothing is built again. A server has no
+            // one at its window.
+            if !crate::server::active() {
+                let page = watchdog.minutes().current_page(now);
+                let idle = window_health::user_idle();
+                match drawing.step(page, in_front(app), idle, awake(took)) {
+                    Draw::Fine => {}
+                    Draw::Stopped(after) => {
+                        drawing_report = not_drawing(app, after);
+                        repair_drawing(app, drawing_report.clone());
+                    }
+                    Draw::Again(after) => {
+                        if let Some(report) = drawing_report.take() {
+                            report.update(|report| report.recovered_after_ms = Some(millis(after)));
+                        }
+                    }
+                }
+            }
         }
         std::thread::sleep(SLICE);
     }
+}
+
+/// Writes the report of a window that stopped drawing while in front and in use. The app itself
+/// answers, so no dump is saved: what stopped is WebView2's.
+fn not_drawing(app: &AppHandle, after: Duration) -> Option<Open> {
+    let folder = folder(app).ok()?;
+    let at = now_ms();
+    let stamp = stamp(at);
+    let report = Report {
+        kind: "windowNotDrawing",
+        detected_at: rfc3339(at),
+        after_ms: millis(after),
+        version: version(),
+        process_id: std::process::id(),
+        visible: true,
+        dump: None,
+        dump_error: None,
+        recovered_after_ms: None,
+        calls: vec![],
+        error: None,
+        process: None,
+        memory: None,
+        repair: None,
+    };
+    report.write(&folder, &stamp).ok()?;
+    Some(Open::new((folder, stamp, report)))
+}
+
+/// Builds again a window that stopped drawing, off this thread, after keeping its last minutes,
+/// and keeps how it went in its report (window_recovery.rs).
+#[cfg(windows)]
+fn repair_drawing(app: &AppHandle, report: Option<Open>) {
+    if let Some(report) = &report {
+        report.update(|report| report.repair = Some(crate::window_recovery::Repair::Window));
+    }
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("not-drawing-repair".into())
+        .spawn(move || {
+            keep_minutes(&app, Reason::NotDrawing);
+            crate::window_recovery::repair_drawing(&app, &mut |error| {
+                if let Some(report) = &report {
+                    report.update(|report| report.error = Some(error.chars().take(500).collect()));
+                }
+            });
+        });
+}
+
+#[cfg(not(windows))]
+fn repair_drawing(_app: &AppHandle, _report: Option<Open>) {}
+
+/// Writes the window's last minutes to `diagnostics/`, keeping the newest `KEEP_RECORDS`: as the
+/// app quits, and whenever the window is built again on purpose.
+pub fn keep_minutes(app: &AppHandle, reason: Reason) {
+    let Some(watchdog) = app.try_state::<Watchdog>() else {
+        return;
+    };
+    let Ok(folder) = folder(app) else { return };
+    // The moment itself, whatever the page said last.
+    watchdog.sample(app, None);
+    let at = now_ms();
+    let record = window_health::Record {
+        kind: "windowMinutes",
+        written_at: rfc3339(at),
+        reason,
+        version: version(),
+        process_id: std::process::id(),
+        samples: watchdog.minutes().samples(),
+    };
+    let _ = write_record(&folder, &stamp(at), &record);
+}
+
+/// Writes the record of the app's quit, once: closing takes two turns when work is released first.
+pub fn keep_quit_minutes(app: &AppHandle, reason: Reason) {
+    if app
+        .try_state::<Watchdog>()
+        .is_some_and(|watchdog| watchdog.quit_kept.swap(true, Ordering::SeqCst))
+    {
+        return;
+    }
+    keep_minutes(app, reason);
+}
+
+fn write_record(folder: &Path, stamp: &str, record: &window_health::Record) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|_| "Cannot create the diagnostics folder")?;
+    let bytes = serde_json::to_vec_pretty(record).map_err(|_| "Cannot encode the record")?;
+    std::fs::write(
+        folder.join(format!("{stamp}{}", window_health::RECORD)),
+        bytes,
+    )
+    .map_err(|_| "Cannot write the record")?;
+    prune(folder, window_health::KEEP_RECORDS, |name| {
+        name.ends_with(window_health::RECORD)
+    });
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -600,8 +785,8 @@ impl Silence {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Report {
-    /// `windowThread`, `windowQueue`, `windowSilent`, `windowCalls`, `ipcFallback`,
-    /// `webviewProcess` or `memoryWait`.
+    /// `windowThread`, `windowQueue`, `windowSilent`, `windowNotDrawing`, `windowCalls`,
+    /// `ipcFallback`, `webviewProcess` or `memoryWait`.
     kind: &'static str,
     detected_at: String,
     after_ms: u64,
@@ -617,15 +802,15 @@ struct Report {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     calls: Vec<WaitingCall>,
     /// Why a call's fetch failed, for `ipcFallback`, or why the latest attempt to repair the
-    /// window failed, for `webviewProcess` and `windowSilent`.
+    /// window failed, for `webviewProcess`, `windowSilent` and `windowNotDrawing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     process: Option<ProcessFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memory: Option<MemoryWaits>,
-    /// How a `webviewProcess` failure that left the window empty, or a `windowSilent` page, is
-    /// repaired; its `recoveredAfterMs` says when it was.
+    /// How a `webviewProcess` failure that left the window empty, a `windowSilent` page or a
+    /// window `windowNotDrawing` is repaired; its `recoveredAfterMs` says when it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     repair: Option<crate::window_recovery::Repair>,
 }
@@ -668,7 +853,7 @@ impl Report {
         let bytes = serde_json::to_vec_pretty(self).map_err(|_| "Cannot encode the report")?;
         std::fs::write(folder.join(format!("{stamp}-{}.json", self.kind)), bytes)
             .map_err(|_| "Cannot write the report")?;
-        prune(folder, ".json", KEEP_REPORTS);
+        prune(folder, KEEP_REPORTS, is_report);
         Ok(())
     }
     fn recovered(mut self, folder: &Path, stamp: &str, after: Duration) {
@@ -737,7 +922,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn rfc3339(ms: u64) -> String {
+pub(crate) fn rfc3339(ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(ms as i64)
         .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
         .unwrap_or_default()
@@ -750,8 +935,14 @@ fn stamp(ms: u64) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// Keeps the newest `keep` files ending in `suffix`.
-fn prune(folder: &Path, suffix: &str, keep: usize) {
+/// A report's file, rather than a dump or a record of the window's last minutes, which are kept
+/// apart.
+fn is_report(name: &str) -> bool {
+    name.ends_with(".json") && !name.ends_with(window_health::RECORD)
+}
+
+/// Keeps the newest `keep` files of a kind. Each name starts with its time, so names sort by it.
+fn prune(folder: &Path, keep: usize, kind: impl Fn(&str) -> bool) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -759,7 +950,7 @@ fn prune(folder: &Path, suffix: &str, keep: usize) {
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(suffix))
+        .filter(|name| kind(name))
         .collect();
     names.sort();
     let extra = names.len().saturating_sub(keep);
@@ -798,7 +989,7 @@ fn dump(folder: &Path, name: &str) -> Result<String, String> {
             }
         }
     }
-    prune(folder, ".dmp", KEEP_DUMPS);
+    prune(folder, KEEP_DUMPS, |name| name.ends_with(".dmp"));
     Ok(format!("{name}.dmp"))
 }
 
@@ -992,7 +1183,15 @@ mod tests {
             report.write(folder.path(), &stamp(second * 1000)).unwrap();
         }
         std::fs::write(folder.path().join("a.dmp"), b"").unwrap();
-        prune(folder.path(), ".json", 2);
+        // Records of the window's last minutes are kept apart.
+        std::fs::write(
+            folder
+                .path()
+                .join(format!("1970-01-01T00-00-00-000Z{}", window_health::RECORD)),
+            b"{}",
+        )
+        .unwrap();
+        prune(folder.path(), 2, is_report);
         let mut names: Vec<_> = std::fs::read_dir(folder.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1001,6 +1200,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "1970-01-01T00-00-00-000Z-windowMinutes.json",
                 "1970-01-01T00-00-03-000Z-windowThread.json",
                 "1970-01-01T00-00-04-000Z-windowThread.json",
                 "a.dmp"
@@ -1209,5 +1409,69 @@ mod tests {
         // Another program, such as this computer's System process.
         assert!(write_dump(data.path(), &args(4, "b")).is_err());
         assert!(write_dump(data.path(), &["1".into()]).is_err());
+    }
+
+    #[test]
+    fn records_of_the_last_minutes_keep_the_newest_and_leave_reports_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let report = Report {
+            kind: "windowNotDrawing",
+            detected_at: rfc3339(0),
+            after_ms: 60_000,
+            version: version(),
+            process_id: 1,
+            visible: true,
+            dump: None,
+            dump_error: None,
+            recovered_after_ms: None,
+            calls: vec![],
+            error: None,
+            process: None,
+            memory: None,
+            repair: Some(crate::window_recovery::Repair::Window),
+        };
+        report.write(folder.path(), &stamp(0)).unwrap();
+        let record = |second: u64| window_health::Record {
+            kind: "windowMinutes",
+            written_at: rfc3339(second * 1000),
+            reason: Reason::Quit,
+            version: version(),
+            process_id: 1,
+            samples: vec![],
+        };
+        for second in 1..=(window_health::KEEP_RECORDS as u64 + 3) {
+            write_record(folder.path(), &stamp(second * 1000), &record(second)).unwrap();
+        }
+        let mut names: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), window_health::KEEP_RECORDS + 1);
+        assert_eq!(names[0], "1970-01-01T00-00-00-000Z-windowNotDrawing.json");
+        assert_eq!(names[1], "1970-01-01T00-00-04-000Z-windowMinutes.json");
+        let written: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(folder.path().join(names.last().unwrap())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written["kind"], "windowMinutes");
+        assert_eq!(written["reason"], "quit");
+        assert_eq!(written["samples"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn the_open_chat_is_kept_only_when_named_as_chats_are() {
+        set_open_chat(Some("4f1c2d3e-0000-4000-8000-000000000001".into()));
+        assert_eq!(
+            open_chat().as_deref(),
+            Some("4f1c2d3e-0000-4000-8000-000000000001")
+        );
+        for name in ["..\\chats", "", "a b", &"a".repeat(65)] {
+            set_open_chat(Some(name.into()));
+            assert_eq!(open_chat(), None);
+        }
+        set_open_chat(Some("4f1c2d3e".into()));
+        set_open_chat(None);
+        assert_eq!(open_chat(), None);
     }
 }

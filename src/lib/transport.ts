@@ -8,6 +8,7 @@ import {
   type IpcFallback,
   type WindowStall,
 } from './window-answers';
+import type { WindowHealth } from './window-health';
 import { mentionRequestSchema, mentionResultSchema, type MentionResult } from './mentions';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -565,9 +566,36 @@ export function watchNotificationView(current: () => string | undefined): () => 
     document.removeEventListener('visibilitychange', refresh);
   };
 }
-/** Tells the desktop app this window still calls it, and whether it is shown (watchdog.rs). */
-export async function windowHeartbeat(shown: boolean): Promise<void> {
-  if (desktop()) await invoke('window_heartbeat', { visible: shown });
+/**
+ * Tells the desktop app this window still calls it, whether it is shown, how it fares and the
+ * chat it shows (watchdog.rs, window_health.rs).
+ */
+export async function windowHeartbeat(
+  shown: boolean,
+  health?: WindowHealth,
+  chat?: string,
+): Promise<void> {
+  if (desktop()) await invoke('window_heartbeat', { visible: shown, health, chat });
+}
+/**
+ * Lets this window save what it holds when the app is about to build it again
+ * (window_recovery.rs): `save` saves, and names the chat the new window opens.
+ */
+export function onWindowReloading(save: () => Promise<string | undefined>): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  let stop: (() => void) | undefined;
+  void listen<unknown>('studio-reloading', async () => {
+    const chat = await save().catch(() => undefined);
+    await invoke('window_reload_ready', { chat }).catch(() => {});
+  }).then((unlisten) => {
+    if (stopped) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    stopped = true;
+    stop?.();
+  };
 }
 /** Keeps this window's record of a time the app did not answer it with the app's diagnostics. */
 export async function recordWindowStall(stall: WindowStall): Promise<void> {
@@ -4367,15 +4395,21 @@ async function readSavedWorkspace(): Promise<{
  * after the first one of the process hears that it `reloaded`.
  */
 export async function appSession(): Promise<
-  { id: string; startedAt: string; reloaded: boolean } | undefined
+  { id: string; startedAt: string; reloaded: boolean; chat?: string } | undefined
 > {
   if (!desktop()) return undefined;
-  const value = await invoke<{ id?: unknown; startedAt?: unknown; reloaded?: unknown } | null>(
-    'app_session',
-  );
+  const value = await invoke<{
+    id?: unknown;
+    startedAt?: unknown;
+    reloaded?: unknown;
+    chat?: unknown;
+  } | null>('app_session');
   const startedAt = new Date(typeof value?.startedAt === 'number' ? value.startedAt : NaN);
   if (typeof value?.id !== 'string' || Number.isNaN(startedAt.getTime())) return undefined;
-  return { id: value.id, startedAt: startedAt.toISOString(), reloaded: value.reloaded === true };
+  const reloaded = value.reloaded === true;
+  // The chat the window showed before it reloaded, which it opens again.
+  const chat = reloaded && typeof value.chat === 'string' ? value.chat : undefined;
+  return { id: value.id, startedAt: startedAt.toISOString(), reloaded, ...(chat && { chat }) };
 }
 /** The desktop host asks for the whole workspace when it cannot complete a patch. */
 const needsWholeWorkspace = 'The whole workspace is needed to save this change.';

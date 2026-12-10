@@ -6,17 +6,22 @@
 //! on, and its new page follows the replies as after a reload (reply_feed.rs). A page whose
 //! renderer ended shows WebView2's error page instead, and is loaded again. A page that stopped
 //! calling while every WebView2 process lived on, as on 2026-10-23 at 13:08, has its browser
-//! process ended and the window built again (`repair_silence`). Repairs that follow one another
-//! closely wait longer each time, and none gives up. See docs/DIAGNOSTICS.md.
+//! process ended and the window built again (`repair_silence`), and so has one that kept calling
+//! but drew nothing while in front and in use, as on 2026-12-09 (`repair_drawing`). Repairs that
+//! follow one another closely wait longer each time, and none gives up. Reload window in the tray
+//! menu and Ctrl+R build the window again on purpose, at once (`reload`, requested 2026-12-09), and
+//! each repair and reload first lets a page that still runs save what it holds. See
+//! docs/DIAGNOSTICS.md.
+use crate::window_health::Reason;
 use serde::Serialize;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, MutexGuard, PoisonError,
+        mpsc, Mutex, MutexGuard, PoisonError,
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 const MAIN: &str = "main";
@@ -39,6 +44,11 @@ pub(crate) const ENDING: Duration = Duration::from_secs(10);
 /// The exit code of a browser process a repair ends: Chromium's own for a process it killed.
 #[cfg_attr(not(windows), allow(dead_code))]
 const ENDED_CODE: u32 = 1;
+/// How long a page may take to save what it holds before its window is built again: a page that
+/// draws nothing can still save, and one that answers nothing is not waited for longer.
+const SAVING: Duration = Duration::from_secs(3);
+/// The event that asks the page to save before its window is built again.
+const RELOADING: &str = "studio-reloading";
 
 /// What brings the window back from a WebView2 process that ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -70,6 +80,10 @@ pub struct Recovery {
     window: AtomicU64,
     /// The window is being built again, so its old one closing leaves the app running.
     rebuilding: AtomicBool,
+    /// A reload asked for is under way: another asked for meanwhile is the same one.
+    reloading: AtomicBool,
+    /// Hears that the page saved what it holds, while a repair or reload waits for it.
+    saving: Mutex<Option<mpsc::Sender<()>>>,
     /// Repairs run one at a time, each paced by the ones before.
     pacing: Mutex<Pacing>,
     /// The current window's WebView2 browser process, which the repair of a silent page ends.
@@ -88,6 +102,10 @@ impl Recovery {
     #[cfg_attr(not(windows), allow(dead_code))]
     fn pacing(&self) -> MutexGuard<'_, Pacing> {
         self.pacing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saving(&self) -> MutexGuard<'_, Option<mpsc::Sender<()>>> {
+        self.saving.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(windows)]
@@ -252,8 +270,9 @@ fn keep_browser(app: &AppHandle, window: &tauri::WebviewWindow, number: u64) {
     });
 }
 
-/// Whether the window is in front and not minimized. Its page is shown then and calls within a
-/// second, even when the last thing it could tell the app was that it was hidden.
+/// Whether the window is in front and not minimized, on the desktop the keyboard and pointer use.
+/// Its page is shown then and calls within a second, even when the last thing it could tell the
+/// app was that it was hidden.
 #[cfg(windows)]
 pub fn in_front(app: &AppHandle) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
@@ -263,7 +282,55 @@ pub fn in_front(app: &AppHandle) -> bool {
     let hwnd = recovery.hwnd.load(Ordering::SeqCst);
     // SAFETY: reads which window is in front, and whether this one is minimized; a handle that
     // closed meanwhile is in front of nothing.
-    hwnd != 0 && unsafe { GetForegroundWindow() as isize == hwnd && IsIconic(hwnd as _) == 0 }
+    hwnd != 0
+        && unsafe { GetForegroundWindow() as isize == hwnd && IsIconic(hwnd as _) == 0 }
+        && on_input_desktop()
+}
+
+/// Whether this app's desktop is the one the keyboard and pointer use: not while the screen is
+/// locked, nor for a copy of the app on a desktop of its own, as native checks run one. A window
+/// in front there is in front of nobody, and a hotkey it held would hold the key for every
+/// desktop (reload_key.rs).
+#[cfg(windows)]
+fn on_input_desktop() -> bool {
+    use windows_sys::Win32::System::{
+        StationsAndDesktops::{
+            CloseDesktop, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
+            DESKTOP_READOBJECTS, HDESK, UOI_NAME,
+        },
+        Threading::GetCurrentThreadId,
+    };
+    fn name(desktop: HDESK) -> Option<Vec<u16>> {
+        let mut text = [0u16; 256];
+        let mut needed = 0;
+        // SAFETY: the buffer holds `text.len()` UTF-16 units, its size in bytes given.
+        let read = unsafe {
+            GetUserObjectInformationW(
+                desktop,
+                UOI_NAME,
+                text.as_mut_ptr().cast(),
+                (text.len() * 2) as u32,
+                &mut needed,
+            )
+        };
+        let end = text
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(text.len());
+        (read != 0).then(|| text[..end].to_vec())
+    }
+    // SAFETY: opens the input desktop to read its name and closes it; this thread's desktop
+    // handle is the system's own, never closed.
+    unsafe {
+        let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if input.is_null() {
+            return false;
+        }
+        let ours = name(GetThreadDesktop(GetCurrentThreadId()));
+        let same = ours.is_some() && name(input) == ours;
+        CloseDesktop(input);
+        same
+    }
 }
 
 /// Repairs the window of a page that went silent while the window thread answered, returning
@@ -291,6 +358,94 @@ pub fn repair_silence(app: &AppHandle, failed: &mut dyn FnMut(String)) -> bool {
         return false;
     }
     repair(app, number, Repair::Window, failed)
+}
+
+/// Repairs the window of a page that kept calling but drew nothing while in front and in use, as
+/// on 2026-12-09, when the picture froze and took no input while the page, the app and two
+/// replies ran on. The page still runs, so it saves first; the window is then built on a new
+/// browser process, as for a silent page. Runs off the window thread.
+#[cfg(windows)]
+pub fn repair_drawing(app: &AppHandle, failed: &mut dyn FnMut(String)) -> bool {
+    if ending(app) {
+        return false;
+    }
+    let_page_save(app);
+    repair_silence(app, failed)
+}
+
+/// Builds the window again on purpose, for Reload window in the tray menu or Ctrl+R, whatever
+/// froze it: its last minutes are kept, its page saves what it holds if it still can, and the
+/// window is built on a new WebView2 browser process at once, with replies running on
+/// (requested 2026-12-09). Reload window also shows a hidden window. A reload asked for while one
+/// is under way is the same one. Off the caller's thread.
+pub fn reload(app: &AppHandle, reason: Reason) {
+    let recovery = app.state::<Recovery>();
+    if recovery.reloading.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("window-reload".into())
+        .spawn(move || {
+            crate::watchdog::keep_minutes(&handle, reason);
+            let_page_save(&handle);
+            build_again(&handle);
+            if reason == Reason::Reload {
+                crate::tray::show_window(&handle);
+            }
+            handle
+                .state::<Recovery>()
+                .reloading
+                .store(false, Ordering::SeqCst);
+        });
+    if spawned.is_err() {
+        recovery.reloading.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Builds the window again at once, on a new browser process.
+#[cfg(windows)]
+fn build_again(app: &AppHandle) {
+    let recovery = app.state::<Recovery>();
+    let number = recovery.window.load(Ordering::SeqCst);
+    if ending(app) {
+        return;
+    }
+    // A browser process that ended already, or that could not be kept, leaves the window to be
+    // built on whatever WebView2 starts.
+    let _ = end_browser(&recovery, number);
+    restore(app, number, Repair::Window, false, &mut |_| {});
+}
+
+/// Loads the page again: WebKit's windows have no browser process of their own to end, and
+/// replies run on through a reload (reply_feed.rs).
+#[cfg(not(windows))]
+fn build_again(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.reload();
+    }
+}
+
+/// Asks the page to save its drafts and unsaved changes and to name the chat it shows, then waits
+/// for it at most `SAVING`.
+fn let_page_save(app: &AppHandle) {
+    let (done, saved) = mpsc::channel();
+    *app.state::<Recovery>().saving() = Some(done);
+    if app.emit(RELOADING, ()).is_ok() {
+        let _ = saved.recv_timeout(SAVING);
+    }
+    app.state::<Recovery>().saving().take();
+}
+
+/// The page saved what it holds before its window is built again, and names the chat it shows,
+/// which the new page opens.
+#[tauri::command]
+pub async fn window_reload_ready(app: AppHandle, chat: Option<String>) -> Result<(), String> {
+    crate::watchdog::set_open_chat(chat);
+    if let Some(done) = app.state::<Recovery>().saving().take() {
+        let _ = done.send(());
+    }
+    Ok(())
 }
 
 /// Ends window `number`'s WebView2 browser process and waits for it to go.
@@ -342,13 +497,28 @@ pub fn repair(
     repair: Repair,
     failed: &mut dyn FnMut(String),
 ) -> bool {
+    restore(app, number, repair, true, failed)
+}
+
+/// Repairs window `number`, after the pause of repairs that follow one another when `paced`; one
+/// asked for on purpose waits for nothing but a repair under way.
+#[cfg(windows)]
+fn restore(
+    app: &AppHandle,
+    number: u64,
+    repair: Repair,
+    paced: bool,
+    failed: &mut dyn FnMut(String),
+) -> bool {
     let recovery = app.state::<Recovery>();
     let mut pacing = recovery.pacing();
     // A window built since replaced the one that failed.
     if recovery.window.load(Ordering::SeqCst) != number {
         return false;
     }
-    std::thread::sleep(pacing.next(Instant::now()));
+    if paced {
+        std::thread::sleep(pacing.next(Instant::now()));
+    }
     if ending(app) {
         return false;
     }
@@ -540,6 +710,52 @@ mod tests {
     #[test]
     fn a_free_runtime_answers_the_check() {
         assert!(runtime_answers(Duration::from_secs(10)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_desktop_of_its_own_is_not_the_one_the_keyboard_uses() {
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, SetThreadDesktop, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS,
+        };
+        // windows-sys offers it only with the GDI and security features, which nothing else needs.
+        #[link(name = "user32")]
+        extern "system" {
+            fn CreateDesktopW(
+                name: *const u16,
+                device: *const u16,
+                mode: *const std::ffi::c_void,
+                flags: u32,
+                access: u32,
+                attributes: *const std::ffi::c_void,
+            ) -> *mut std::ffi::c_void;
+        }
+        let name: Vec<u16> = format!("agent-studio-test-{}\0", std::process::id())
+            .encode_utf16()
+            .collect();
+        // SAFETY: a desktop made for this test and closed by it, with no window on it.
+        let desktop = unsafe {
+            CreateDesktopW(
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS,
+                std::ptr::null(),
+            )
+        };
+        assert!(!desktop.is_null());
+        let handle = desktop as usize;
+        let on_it = std::thread::spawn(move || {
+            // SAFETY: a thread with no window yet moves to the test's desktop.
+            assert_ne!(unsafe { SetThreadDesktop(handle as _) }, 0);
+            on_input_desktop()
+        })
+        .join()
+        .unwrap();
+        // SAFETY: the desktop this test made, which no thread uses any more.
+        unsafe { CloseDesktop(desktop) };
+        assert!(!on_it);
     }
 
     #[test]

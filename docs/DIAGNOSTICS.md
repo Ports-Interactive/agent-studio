@@ -275,30 +275,91 @@ of every load, with `stringify` under `sendIpcMessage` in the dump's `v8-oom-sta
 (`artifacts/desktop-oom/crashpad-keys.mjs <dmp>` prints it), is one call writing too much as
 text. `scripts/storage-parts-native-smoke.mjs` runs a real build against copies of real files.
 
+## What happened on 2026-12-09
+
+At about 21:49 the window of the installed 1.5.3, with two replies running, showed a picture that
+no longer changed and took no input, until the user quit it from the tray at 21:50:13, which
+stopped both replies. Nothing in the app had stopped:
+
+- `diagnostics/` held no report from that day: the window thread answered the watch every second,
+  the page kept calling, and WebView2 reported no process failure, not even a renderer that left
+  input unanswered.
+- The page's own code ran on. Its Local Storage kept its usual three-minute flushes through
+  21:48:46 (`EBWebView\Default\Local Storage\leveldb\LOG.old`) and wrote more before the quit,
+  and at the quit it recorded both replies stopping and sent the desktop alert at 21:50:15.
+- Windows logged a GPU engine timeout at 21:49:40 (LiveKernelEvent 141 twice and 0xA1000001,
+  which AMD's crash reporting driver writes), right after RustDesk was opened by mistake and
+  crashed in its encoder check. It came after the freeze began, the Unreal run of one of the two
+  chats kept rendering about 100 frames a second through it on the same GPU, and the same
+  timeouts happen 9 to 17 times a day on that computer without freezing the window.
+
+What stopped inside WebView2 is not known: the page drew nothing new and took no input while it
+and every process lived on. Every detector watched for something else, and Quit, the only way
+out, ends the replies.
+
+What the app does now:
+
+- **The window's last minutes are recorded** (`src-tauri/src/window_health.rs`,
+  `src/lib/window-health.ts`). With each check-in the page says whether the one animation frame
+  the check-in before asked for was drawn (`painted`, none when it asked for none or too recently
+  to tell), the milliseconds of long tasks since (`busyMs`, Chromium only), the presses, pointer
+  moves, keys and wheel turns that reached it (`inputs`) and whether it had focus. The watch keeps
+  ten minutes of that in memory with what it sees itself: whether the window was in front
+  (`inFront`), how long since anyone used the keyboard or pointer on the computer (`userIdleMs`,
+  from `GetLastInputInfo`) and the longest the window thread took to run its tasks
+  (`windowThreadMs`), with a sample of its own when the page lets 7 seconds pass. It costs one
+  animation frame asked for each 5 seconds and a counter per input event, about 20 KB of memory,
+  and a file of a few tens of KB.
+- **The record is written** as `diagnostics/<UTC time>-windowMinutes.json`, with its `reason`,
+  when the app quits (`quit`), restarts to update (`update`), and whenever the window is built
+  again on purpose (`reload`, `shortcut`) or because it stopped drawing (`notDrawing`). The newest
+  10 are kept, apart from the 30 reports.
+- **A window that stops drawing while in use is built again.** When the page keeps checking in
+  but a window in front has drawn nothing for a minute while someone used the keyboard or pointer
+  since, the watch writes `windowNotDrawing` (no dump: the app answers) and builds the window
+  again as for a silent page, on a new browser process (`repair_drawing`), once until a page draws
+  again. A window hidden, minimized or behind another, or a computer nobody uses, whose display
+  may be asleep, is left alone.
+- **Reload window in the tray menu, and Ctrl+R, build the window again on purpose**, at once and
+  with replies running on (`reload` in `window_recovery.rs`). While the window is in front Ctrl+R
+  is the app's own hotkey (`src-tauri/src/reload_key.rs`), so Windows hands it over even when the
+  page takes no keys, and other apps keep their Ctrl+R whenever another window is in front; where
+  another app holds the key, the page's guard takes Ctrl+R instead (`page_guard.rs`).
+- **Before building the window again on purpose or for not drawing, the app lets the page save**:
+  it asks with `studio-reloading`, the page saves its drafts and unsaved changes and answers with
+  `window_reload_ready` and the chat it shows, and the app waits at most 3 seconds. The new page
+  opens that chat (`app_session`'s `chat`), and does so after any reload of the window, with the
+  chat the page last named in a check-in.
+
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
 
-| Kind             | Meaning                                                                           |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `windowThread`   | A task posted to the window thread waited 10 seconds.                             |
-| `windowSilent`   | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
-| `windowQueue`    | Tasks could not be posted to the window thread three times in a row.              |
-| `windowCalls`    | The page's list of calls it waited on, from its own check.                        |
-| `ipcFallback`    | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
-| `webviewProcess` | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
-| `memoryWait`     | Allocations waited for memory: how many, the longest wait, the largest request.   |
+| Kind               | Meaning                                                                           |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `windowThread`     | A task posted to the window thread waited 10 seconds.                             |
+| `windowSilent`     | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
+| `windowNotDrawing` | A window in front and in use drew nothing for 60 seconds; it is rebuilt.          |
+| `windowQueue`      | Tasks could not be posted to the window thread three times in a row.              |
+| `windowCalls`      | The page's list of calls it waited on, from its own check.                        |
+| `ipcFallback`      | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
+| `webviewProcess`   | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
+| `memoryWait`       | Allocations waited for memory: how many, the longest wait, the largest request.   |
 
 Reports hold the time, how long the app had waited, the app version and process id, whether the
 page last said it was shown, the dump's file name or why none was saved, and
-`recoveredAfterMs` once the freeze ended. A `memoryWait` report's `memory` also gives the waits
+`recoveredAfterMs` once the freeze ended (for `windowNotDrawing`, once a page draws again). A
+`memoryWait` report's `memory` also gives the waits
 that ended still refused and the memory Windows had promised, and could promise, when the latest
 began. A `webviewProcess` report whose failure left the window empty names its `repair`
 (`window` or `page`), keeps why the latest attempt failed in `error`, and has `recoveredAfterMs`
 once the window or page is back. On Windows a `windowSilent` report names `window` as its repair
 too, with any `error`, and its `recoveredAfterMs` says when the page, or the new window's, called. Only the minidump holds memory: thread stacks, handles
-and module lists, no heap. The app keeps the newest 30 reports and 3 dumps. Nothing in
-`diagnostics/` is synced, exported or sent anywhere.
+and module lists, no heap. The app keeps the newest 30 reports and 3 dumps, and apart from them
+the newest 10 records of the window's last minutes (`<UTC time>-windowMinutes.json`: `reason`
+and `samples`, each with its time, the page's `page` part when it came with a check-in,
+`inFront`, `userIdleMs` and `windowThreadMs`). Nothing in `diagnostics/` is synced, exported or
+sent anywhere.
 
 A process cannot safely dump itself while it is stuck, so the watch starts the app's own program
 as a helper, `agent-studio.exe --write-minidump <process id> <name>`, which exits before

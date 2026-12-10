@@ -153,7 +153,15 @@ export async function mockDesktop(page: Page, mode = 'success') {
           const held = window as any;
           if (held.heldCommands?.includes(command))
             await new Promise<void>((resolve) => (held.releases ??= []).push(resolve));
-          if (command === 'window_heartbeat') return;
+          // Each check-in as the app hears it, and the page's answer before a reload.
+          if (command === 'window_heartbeat') {
+            ((window as any).heartbeats ??= []).push(args);
+            return;
+          }
+          if (command === 'window_reload_ready') {
+            ((window as any).reloadsReady ??= []).push(args);
+            return;
+          }
           // This computer's reservations for measurements, now and past.
           if (command === 'pc_state')
             return JSON.parse(localStorage.getItem('test-pc-state') ?? '{"reservations":[]}');

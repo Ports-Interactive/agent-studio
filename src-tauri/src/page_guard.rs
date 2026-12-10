@@ -3,7 +3,9 @@
 //! variants, the keyboard's Refresh, Back and Forward keys and Alt+Left/Right still reach the page
 //! as keys, but the browser does nothing with them, and the right-click menu offers no Back,
 //! Forward or Reload. Replies run on through a reload anyway (reply_feed.rs); the window would
-//! still lose what only it holds, such as queued messages.
+//! still lose what only it holds, such as queued messages. Ctrl+R itself builds the window again
+//! (requested 2026-12-09): the app holds the key while its window is in front (reload_key.rs), and
+//! when another app holds it, the page's Ctrl+R does the same from here.
 
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
@@ -22,6 +24,13 @@ fn navigates(key: u32, alt: bool) -> bool {
         VK_LEFT | VK_RIGHT => alt,
         _ => false,
     }
+}
+
+/// Whether a key going down is Ctrl+R alone, pressed rather than held, which builds the window
+/// again.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn reloads(key: u32, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
+    key == VK_R && ctrl && !shift && !alt && !repeat
 }
 
 /// The right-click menu's items that navigate the window, by WebView2's names for them.
@@ -59,21 +68,25 @@ fn kept_items(items: &[(String, bool)]) -> Vec<bool> {
 
 #[cfg(windows)]
 pub fn guard(window: &tauri::WebviewWindow) {
-    let _ = window.with_webview(|platform| {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    let _ = window.with_webview(move |platform| {
         use webview2_com::{
             AcceleratorKeyPressedEventHandler, ContextMenuRequestedEventHandler,
             Microsoft::Web::WebView2::Win32::{
                 ICoreWebView2AcceleratorKeyPressedEventArgs2, ICoreWebView2_11,
                 COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
                 COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-                COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+                COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
             },
         };
         use windows::core::{Interface, PWSTR};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
         let controller = platform.controller();
-        let keys = AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+        let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
-            // SAFETY: WebView2 calls this on the window thread with live event arguments.
+            // SAFETY: WebView2 calls this on the window thread with live event arguments, while
+            // the key's message is the thread's latest, which `GetKeyState` reads the keys of.
             unsafe {
                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                 let mut key = 0;
@@ -86,6 +99,20 @@ pub fn guard(window: &tauri::WebviewWindow) {
                         Ok(args) => args.SetIsBrowserAcceleratorKeyEnabled(false)?,
                         Err(_) => args.SetHandled(true)?,
                     }
+                }
+                let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                let repeat =
+                    args.PhysicalKeyStatus(&mut status).is_ok() && status.WasKeyDown.as_bool();
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && reloads(
+                        key,
+                        GetKeyState(i32::from(VK_CONTROL)) < 0,
+                        GetKeyState(i32::from(VK_SHIFT)) < 0,
+                        alt,
+                        repeat,
+                    )
+                {
+                    crate::window_recovery::reload(&app, crate::window_health::Reason::Shortcut);
                 }
             }
             Ok(())
@@ -157,6 +184,17 @@ mod tests {
         assert!(!navigates(VK_LEFT, false) && !navigates(VK_RIGHT, false));
         // Find, print and the rest stay the browser's.
         assert!(!navigates(0x46, false) && !navigates(0x50, false));
+    }
+
+    #[test]
+    fn only_ctrl_r_pressed_alone_builds_the_window_again() {
+        assert!(reloads(VK_R, true, false, false, false));
+        // Held down, with Shift or Alt too, without Ctrl, or another key.
+        assert!(!reloads(VK_R, true, false, false, true));
+        assert!(!reloads(VK_R, true, true, false, false));
+        assert!(!reloads(VK_R, true, false, true, false));
+        assert!(!reloads(VK_R, false, false, false, false));
+        assert!(!reloads(VK_F5, true, false, false, false));
     }
 
     #[test]

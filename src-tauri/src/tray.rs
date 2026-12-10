@@ -1,6 +1,9 @@
 //! Keeps Agent Studio running in the system tray (the menu bar on macOS) after its window
 //! closes, so replies, relay jobs, parked CLIs and notifications carry on. Quit in the tray's
-//! menu ends the app the way closing the window did before. See docs/BACKGROUND.md.
+//! menu ends the app the way closing the window did before, and Reload window builds the window
+//! again with replies running on, whatever froze it (requested 2026-12-09, after a window whose
+//! picture froze and took no input could only be quit, which stopped its replies;
+//! window_recovery.rs). See docs/BACKGROUND.md.
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -18,6 +21,7 @@ use tauri::{
 const SETTINGS_FILE: &str = "tray.json";
 const TRAY: &str = "agent-studio";
 const OPEN: &str = "tray-open";
+const RELOAD: &str = "tray-reload";
 const QUIT: &str = "tray-quit";
 /// A left click on the icon opens the window on Windows. macOS menu bar icons open their menu
 /// instead, and Linux reports no clicks, so the menu carries Open Agent Studio everywhere.
@@ -162,6 +166,7 @@ pub fn setup(app: &AppHandle) {
     // with each icon: an icon added again would otherwise quit once per earlier icon.
     app.on_menu_event(|app, event| match event.id().as_ref() {
         OPEN => show_window(app),
+        RELOAD => crate::window_recovery::reload(app, crate::window_health::Reason::Reload),
         QUIT => quit(app),
         _ => {}
     });
@@ -193,12 +198,15 @@ fn build(app: &AppHandle) -> Result<(), &'static str> {
     }
     let icon = app.default_window_icon().cloned().ok_or(UNAVAILABLE)?;
     let open = MenuItem::with_id(app, OPEN, "Open Agent Studio", true, None::<&str>);
+    let reload = MenuItem::with_id(app, RELOAD, "Reload window", true, None::<&str>);
     let quit_item = MenuItem::with_id(app, QUIT, "Quit Agent Studio", true, None::<&str>);
     let separator = PredefinedMenuItem::separator(app);
-    let (Ok(open), Ok(quit_item), Ok(separator)) = (open, quit_item, separator) else {
+    let (Ok(open), Ok(reload), Ok(quit_item), Ok(separator)) = (open, reload, quit_item, separator)
+    else {
         return Err(UNAVAILABLE);
     };
-    let menu = Menu::with_items(app, &[&open, &separator, &quit_item]).map_err(|_| UNAVAILABLE)?;
+    let menu = Menu::with_items(app, &[&open, &reload, &separator, &quit_item])
+        .map_err(|_| UNAVAILABLE)?;
     let _tray = TrayIconBuilder::with_id(TRAY)
         .icon(icon)
         .tooltip(&app.package_info().name)

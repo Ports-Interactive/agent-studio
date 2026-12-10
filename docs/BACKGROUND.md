@@ -18,8 +18,8 @@ app does on this computer carries on:
   **Open Agent Studio**. Windows 11 puts new icons in the hidden-icons flyout (the arrow beside
   the tray); drag the icon onto the taskbar, or turn it on in **Settings → Personalization →
   Taskbar → Other system tray icons**, to keep it in view.
-- **Linux:** the icon opens a menu with **Open Agent Studio** and **Quit Agent Studio**; desktops
-  report no clicks on the icon itself.
+- **Linux:** the icon opens a menu with **Open Agent Studio**, **Reload window** and **Quit Agent
+  Studio**; desktops report no clicks on the icon itself.
 - **macOS:** the menu bar icon opens the same menu, and clicking the Dock icon shows the window.
 - **Everywhere:** opening Agent Studio again (Start menu, taskbar, desktop shortcut) shows the
   running window instead of starting a second copy. Two copies would share one workspace file,
@@ -30,6 +30,14 @@ stops replies running on this computer, releases parked CLI processes, and insta
 update when no reply runs, without reopening the app. Hiding the window never stops work or
 installs an update; **Restart to update** in the sidebar still installs one at any time. macOS's
 own **Quit** (⌘Q) in the app menu is unchanged.
+
+**Reload window** in the same menu builds the window again while replies keep running, for a
+window that stopped drawing or answering (added 2026-12-09, after a frozen window could only be
+quit, which stopped its replies). It shows the window too. On Windows **Ctrl+R** does the same
+while the window is in front, also when the window takes no keys. Before the window goes, it saves
+its drafts and unsaved changes if it still can, and the new window opens the chat that was open.
+On Windows the window is built on a new WebView2 browser process; on macOS and Linux its page
+loads again.
 
 ## Turning it off
 
@@ -98,6 +106,8 @@ the app's data folder instead, so development and native QA follow the whole pat
 - `src-tauri/src/tray.rs` owns the setting, the icon and its menu. The close request in
   `src-tauri/src/lib.rs` hides the window while the icon is shown; otherwise, and after Quit, it
   takes the original path in `release_owned_work`, then closes the window and ends the app.
+  Reload window calls `reload` in `src-tauri/src/window_recovery.rs`, as Ctrl+R does from
+  `src-tauri/src/reload_key.rs` (docs/DIAGNOSTICS.md).
 - A hidden window keeps its page running: WebView2 still considers it visible, so timers and
   relay polls are not throttled, while the window loses focus. Alerts are suppressed only for the
   chat on screen in a visible, focused window, so they appear, and the relay stops suppressing
@@ -129,7 +139,8 @@ tray icon first. Native QA identifiers such as `com.vinicius.agentstudio.tray-qa
 
 - `src-tauri/src/tray.rs` tests: the setting defaults on and keeps a saved choice, closing hides
   only while the icon can bring the window back and never after Quit, and the reported status
-  serializes without an empty reason.
+  serializes without an empty reason. `tests/window-health.spec.ts`: before a reload the window
+  saves its draft and names its chat, and the new window opens that chat with the draft.
 - `src/lib/window-behavior.test.ts`: where the icon lives on each platform, whether closing keeps
   the app running (turned off, or no tray), and the reported shape.
 - `tests/background.spec.ts`: the Settings switch saves, survives a reload and restores itself

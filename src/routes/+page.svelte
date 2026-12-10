@@ -33,6 +33,7 @@
     submitSignInCode,
     cancelSignIn,
     windowHeartbeat,
+    onWindowReloading,
     recordWindowStall,
     recordIpcFallback,
     workingForOthers,
@@ -48,6 +49,7 @@
     watchIpcFallback,
     type WindowStall,
   } from '$lib/window-answers';
+  import { watchWindowHealth } from '$lib/window-health';
   import { signInKey, signInUpdate, type SignInView } from '$lib/sign-in';
   import { restartBlocked } from '$lib/app-updates';
   import { newlyUpdated } from '$lib/cli-updates';
@@ -4566,7 +4568,11 @@
         ).catch(() => {});
         // The baseline of this session: saved chats are read history, however they ended.
         noteFinishedChats();
-        if (!continueScratch()) newChat();
+        // A window built again opens the chat the old one showed, as a reload keeps its page.
+        const reopened =
+          started?.chat && workspace.conversations.find((c) => c.id === started.chat);
+        if (reopened) openConversation(reopened);
+        else if (!continueScratch()) newChat();
         if (installation)
           configureRuntime({
             installation,
@@ -4919,14 +4925,23 @@
     };
   });
   // Whether the desktop app still answers this window: a banner while it does not, and a record
-  // of the calls left waiting for its diagnostics (docs/DIAGNOSTICS.md).
+  // of the calls left waiting for its diagnostics (docs/DIAGNOSTICS.md). Each check-in also tells
+  // the app how the window fares and the chat it shows, for the record of its last minutes and a
+  // window built again (src-tauri/src/window_health.rs).
   function watchAppAnswers() {
     if (!desktop()) return () => {};
     const earlier = takeRememberedStall();
     if (earlier) void recordWindowStall(earlier).catch(() => rememberStall(earlier));
     let stall: WindowStall | undefined;
+    const health = watchWindowHealth();
+    // Before the app builds this window again: its drafts and changes saved, and the chat named.
+    const stopReloads = onWindowReloading(async () => {
+      await saveDraftsNow().catch(() => {});
+      await flushPending().catch(() => {});
+      return activeId ?? undefined;
+    });
     const answers = watchAnswers({
-      check: (shown) => windowHeartbeat(shown),
+      check: (shown) => windowHeartbeat(shown, health.take(shown), activeId ?? undefined),
       stalled: (started, waitedMs) => {
         appNotAnswering = !!started;
         if (started) {
@@ -4951,6 +4966,8 @@
     );
     return () => {
       answers.stop();
+      health.stop();
+      stopReloads();
       stopFallbackWatch();
       document.removeEventListener('visibilitychange', answers.check);
     };

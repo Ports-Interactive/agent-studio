@@ -35,6 +35,8 @@ mod profiles;
 mod protocol;
 mod providers;
 mod relay;
+#[cfg(windows)]
+mod reload_key;
 mod reply_feed;
 mod reservations;
 mod retention;
@@ -59,6 +61,7 @@ mod undo;
 mod updates;
 mod usage;
 mod watchdog;
+mod window_health;
 mod window_recovery;
 mod workflow_files;
 mod workspace_file;
@@ -652,6 +655,10 @@ struct AppSession {
     /// start again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reloaded: bool,
+    /// The chat the window showed before it reloaded, which the new page opens again
+    /// (watchdog.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<String>,
 }
 static APP_SESSION_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static APP_SESSION: std::sync::OnceLock<AppSession> = std::sync::OnceLock::new();
@@ -662,12 +669,15 @@ fn app_session_started() -> &'static AppSession {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64),
         reloaded: false,
+        chat: None,
     })
 }
 #[tauri::command]
 async fn app_session() -> AppSession {
+    let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
     AppSession {
-        reloaded: APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst),
+        reloaded,
+        chat: reloaded.then(watchdog::open_chat).flatten(),
         ..app_session_started().clone()
     }
 }
@@ -2126,11 +2136,17 @@ pub fn run() {
             #[cfg(windows)]
             app.manage(badges::Overlay::new());
             watchdog::start(app.handle());
-            // The taskbar count, WebView2's failures recorded and repaired, and F5, Ctrl+R and
-            // the menu's Reload no longer reloading the window.
+            // The taskbar count, WebView2's failures recorded and repaired, and F5 and the menu's
+            // Reload no longer reloading the window.
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 window_recovery::prepare(app.handle(), &window, 0);
+            }
+            // Ctrl+R builds the window again while it is in front, also when its page takes no
+            // keys. A server has no one at its window.
+            #[cfg(windows)]
+            if !server::active() {
+                reload_key::start(app.handle());
             }
             // When a Claude profile's two shared files need Windows' permission, ask once for
             // every account that needs it.
@@ -2213,6 +2229,8 @@ pub fn run() {
                     let _ = window.hide();
                     return;
                 }
+                // The window's last minutes, which tell what a window quit for freezing did.
+                watchdog::keep_quit_minutes(&app, window_health::Reason::Quit);
                 // An idle app installs a downloaded update as it closes, without relaunching.
                 let update = updates::take_for_close(&app);
                 if update.is_none() && !has_owned_work(&app) {
@@ -2354,7 +2372,8 @@ pub fn run() {
             shutdown::shut_down_computer,
             watchdog::window_heartbeat,
             watchdog::record_window_stall,
-            watchdog::record_ipc_fallback
+            watchdog::record_ipc_fallback,
+            window_recovery::window_reload_ready
         ])
         .build(context)
         .expect("error while building tauri application");

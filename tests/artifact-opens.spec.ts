@@ -524,6 +524,44 @@ test('the page asks the claude.ai panes one thing at a time, in order', async ({
   await finish(page, run, 'Published.');
 });
 
+// A rewind closed the chat's artifact only once its CLI had let go, seconds later, and so closed an
+// artifact the reader had opened again meanwhile (2026-12-10).
+test('a rewind closes the artifact at once, and one opened again while its process ends stays', async ({
+  page,
+}) => {
+  await open(page);
+  // The chat's process takes its time to end.
+  await page.evaluate(() => {
+    const w = window as any,
+      answer = w.__TAURI_INTERNALS__.invoke;
+    w.releases = [];
+    w.__TAURI_INTERNALS__.invoke = (command: string, args: any, options: any) =>
+      command === 'release_conversation'
+        ? new Promise((resolve) => w.releases.push(resolve))
+        : answer(command, args, options);
+  });
+  const first = await ask(page, 'Publish the quarterly report');
+  await emit(page, first, publish(report, 1));
+  const panel = claudeViewer(page);
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await finish(page, first, 'Published.');
+  const second = await ask(page, 'Go with option D');
+  await finish(page, second, 'Working on option D.', 'cancelled');
+  await page.getByRole('button', { name: 'Rewind here', exact: true }).last().click();
+  await expect.poll(() => page.evaluate(() => (window as any).releases.length)).toBe(1);
+  await expect(panels(page)).toHaveCount(0);
+  await expect.poll(async () => (await lastPageRequest(page)).bounds).toBeNull();
+  await page.getByRole('button', { name: 'Quarterly report claude.ai', exact: true }).click();
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  const shown = await lastPageRequest(page);
+  await page.evaluate(() => (window as any).releases.shift()());
+  // The rewind is over once Undo rewind can be pressed.
+  await expect(page.getByRole('button', { name: 'Undo rewind', exact: true })).toBeEnabled();
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  expect(await lastPageRequest(page)).toEqual(shown);
+});
+
 test('the chat stays at the line being read as an artifact opens and closes beside it @webkit', async ({
   page,
 }) => {

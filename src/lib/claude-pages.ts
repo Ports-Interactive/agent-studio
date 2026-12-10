@@ -33,21 +33,37 @@ export function slotPoints(
 }
 
 /**
- * Whether the slot is out of sight or something of the page covers it at any of its points:
- * `hit` names the topmost element at a point, as `document.elementFromPoint` does.
+ * What keeps the slot from showing its pane, if anything: the slot out of sight, or what of the
+ * page covers it at one of its points. `hit` names the topmost element at a point, as
+ * `document.elementFromPoint` does.
  */
-export function slotCovered(
+export function slotCover(
   slot: Element,
   place: Place,
   viewport: { width: number; height: number },
   hit: (x: number, y: number) => Element | null,
-): boolean {
+): string | undefined {
   const points = slotPoints(place, viewport);
-  if (!points.length) return true;
-  return points.some(([x, y]) => {
+  if (!points.length) return 'out of sight';
+  for (const [x, y] of points) {
     const top = hit(x, y);
-    return !top || !slot.contains(top);
-  });
+    if (!top) return 'nothing at a point of it';
+    if (!slot.contains(top)) return `covered by ${named(top)}`;
+  }
+}
+
+/** Whether the slot is out of sight or something of the page covers it at any of its points. */
+export const slotCovered = (...args: Parameters<typeof slotCover>) => !!slotCover(...args);
+
+/** An element as a selector names it, for the app's journal of the panes. */
+function named(element: Element) {
+  const tag = element.tagName?.toLowerCase() ?? 'element';
+  const id = element.id ? `#${element.id}` : '';
+  const classes = [...(element.classList ?? [])]
+    .slice(0, 3)
+    .map((name) => `.${name}`)
+    .join('');
+  return `${tag}${id}${classes}`;
 }
 
 /** Whether a pane would show in the same place, to the pixel. */

@@ -47,6 +47,9 @@ pub struct Request {
     /// The view's slot in the window, in CSS pixels, or none while it is hidden or covered.
     pub bounds: Option<Bounds>,
     pub dark: bool,
+    /// Why the view hides its pane, as the page saw it, for the journal (`native::journal`).
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -92,6 +95,10 @@ impl Request {
             Some(b) if b.width < 1.0 || b.height < 1.0 => None,
             bounds => bounds,
         };
+        // Only a short line of plain text goes to the journal.
+        self.why = self
+            .why
+            .filter(|why| why.len() <= 200 && !why.chars().any(char::is_control));
         Ok(self)
     }
 }
@@ -166,7 +173,8 @@ pub async fn close_claude_pages(
             .collect::<Result<Vec<_>, _>>()?;
         #[cfg(windows)]
         {
-            native::on_window(&app, move |_| {
+            native::on_window(&app, move |app| {
+                native::journal::open(app);
                 native::close_except(&keep);
                 Ok(())
             })
@@ -185,6 +193,7 @@ pub async fn close_claude_pages(
 pub fn page_loaded(app: &tauri::AppHandle) {
     #[cfg(windows)]
     {
+        native::journal::open(app);
         let _ = app.run_on_main_thread(native::reset);
     }
     #[cfg(not(windows))]
@@ -297,6 +306,76 @@ mod native {
         }
     }
 
+    /// What the page asked of the panes and what they did, a line each in app data
+    /// `diagnostics/claude-pages.log`, written off the window thread (2026-12-10: a panel the
+    /// user could not close after a rewind left nothing that told what its pane did). The file
+    /// starts again once it passes a megabyte, keeping the one before as `claude-pages.old.log`.
+    pub mod journal {
+        use std::io::Write;
+        use std::path::{Path, PathBuf};
+        use std::sync::{mpsc, OnceLock};
+        use tauri::{AppHandle, Manager};
+
+        static LINES: OnceLock<mpsc::Sender<String>> = OnceLock::new();
+        const NAME: &str = "claude-pages.log";
+        const BEFORE: &str = "claude-pages.old.log";
+        const KEEP: u64 = 1 << 20;
+
+        /// Starts the journal of this run in the app's diagnostics folder, once.
+        pub fn open(app: &AppHandle) {
+            if LINES.get().is_some() {
+                return;
+            }
+            let Ok(data) = app.path().app_local_data_dir() else {
+                return;
+            };
+            let folder = data.join("diagnostics");
+            LINES.get_or_init(|| {
+                let (lines, written) = mpsc::channel::<String>();
+                let _ = std::thread::Builder::new()
+                    .name("claude-pages-journal".into())
+                    .spawn(move || written.into_iter().for_each(|line| write(&folder, &line)));
+                lines
+            });
+        }
+
+        /// Notes what happened now, if the journal is open.
+        pub fn note(what: impl std::fmt::Display) {
+            let Some(lines) = LINES.get() else { return };
+            let _ = lines.send(format!("{} {what}\n", now()));
+        }
+
+        fn now() -> String {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|since| i64::try_from(since.as_millis()).ok())
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                .unwrap_or_default()
+        }
+
+        pub fn write(folder: &Path, line: &str) {
+            let path: PathBuf = folder.join(NAME);
+            if std::fs::metadata(&path).is_ok_and(|file| file.len() > KEEP) {
+                let _ = std::fs::rename(&path, folder.join(BEFORE));
+            }
+            let _ = std::fs::create_dir_all(folder);
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = file.write_all(line.as_bytes());
+            }
+        }
+    }
+
+    /// The first characters of an id, enough to tell views, loads and accounts apart.
+    fn short(id: &str) -> &str {
+        id.get(..8).unwrap_or(id)
+    }
+
     thread_local! {
         static PANES: RefCell<Panes> = RefCell::new(Panes::default());
         /// Each account's WebView2 as it answers, until the window thread builds its pane.
@@ -351,24 +430,47 @@ mod native {
             .get_webview_window("main")
             .ok_or("The window is not open")?;
         let hwnd = window.hwnd().map_err(|_| "The window is not open")?.0 as isize;
+        journal::open(app);
+        let asked = format!(
+            "{} {} asks {}",
+            request.seq,
+            short(&request.view),
+            short(&request.account)
+        );
         let Some(bounds) = request.bounds else {
+            let why = request.why.as_deref().unwrap_or("hidden");
             PANES.with_borrow_mut(|panes| {
-                if newer(panes, request.seq)
-                    && panes
-                        .shown
-                        .as_ref()
-                        .is_some_and(|shown| shown.view == request.view)
-                {
-                    panes.shown = None;
-                    for pane in &panes.list {
-                        hide(pane);
+                if !newer(panes, request.seq) {
+                    return journal::note(format_args!("{asked} to hide ({why}): late"));
+                }
+                match panes.shown.as_ref() {
+                    Some(shown) if shown.view == request.view => {
+                        panes.shown = None;
+                        for pane in &panes.list {
+                            hide(pane);
+                        }
+                        journal::note(format_args!("{asked} to hide ({why}): hidden"));
                     }
+                    shown => journal::note(format_args!(
+                        "{asked} to hide ({why}): left to {}",
+                        shown.map_or("nobody", |shown| short(&shown.view))
+                    )),
                 }
             });
             return Ok(());
         };
+        let asked = format!(
+            "{asked} to show {} at {:.0},{:.0} {:.0}x{:.0} (load {})",
+            request.url.rsplit('/').next().unwrap_or_default(),
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            short(&request.load)
+        );
         PANES.with_borrow_mut(|panes| {
             if !newer(panes, request.seq) {
+                journal::note(format_args!("{asked}: late"));
                 return Ok(());
             }
             // Panes of a window that is gone went with it.
@@ -386,7 +488,17 @@ mod native {
                 .iter_mut()
                 .find(|pane| pane.account == request.account)
             {
-                return show(app, pane, &request, bounds);
+                let loads = pane.url != request.url || pane.load != request.load;
+                let shown = show(app, pane, &request, bounds);
+                journal::note(format_args!(
+                    "{asked}: {}{}",
+                    if loads { "loaded, " } else { "" },
+                    match &shown {
+                        Ok(()) => placed(pane),
+                        Err(error) => error.clone(),
+                    }
+                ));
+                return shown;
             }
             // Its WebView2 starts without holding up the window thread, where every other pane,
             // the page's next requests and the window's own controls wait while wry makes one:
@@ -398,8 +510,14 @@ mod native {
                 .starting
                 .get(&request.account)
                 .is_some_and(|since| now.duration_since(*since) < START_PATIENCE);
-            if !starting {
-                start(app, &request.account, hwnd)?;
+            if starting {
+                journal::note(format_args!("{asked}: waits for its start"));
+            } else {
+                if let Err(error) = start(app, &request.account, hwnd) {
+                    journal::note(format_args!("{asked}: {error}"));
+                    return Err(error);
+                }
+                journal::note(format_args!("{asked}: starting"));
                 panes.starting.insert(request.account.clone(), now);
             }
             Ok(())
@@ -460,6 +578,7 @@ mod native {
                         return Ok(());
                     }
                 };
+                watch_browser(&environment, &named);
                 let (app, account, answering) =
                     (handle.clone(), named.clone(), environment.clone());
                 let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -502,9 +621,54 @@ mod native {
         })
     }
 
+    /// Notes when the browser of an account's WebView2 ends, and how: once every pane of it
+    /// closed, or failing.
+    fn watch_browser(environment: &ICoreWebView2Environment, account: &str) {
+        use webview2_com::{
+            BrowserProcessExitedEventHandler,
+            Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2Environment5, COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND,
+                COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
+            },
+        };
+        use windows::core::Interface;
+        let Ok(environment) = environment.cast::<ICoreWebView2Environment5>() else {
+            return;
+        };
+        let account = short(account).to_string();
+        let ended = BrowserProcessExitedEventHandler::create(Box::new(move |_, args| {
+            let (mut kind, mut process) = (COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND::default(), 0);
+            if let Some(args) = args {
+                // SAFETY: WebView2 calls this on the window thread with live event arguments.
+                unsafe {
+                    let _ = args.BrowserProcessExitKind(&mut kind);
+                    let _ = args.BrowserProcessId(&mut process);
+                }
+            }
+            let how = if kind == COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL {
+                "ended"
+            } else {
+                "failed"
+            };
+            journal::note(format_args!("{account}: browser {process} {how}"));
+            Ok(())
+        }));
+        let mut token = 0;
+        // SAFETY: a live environment on the window thread, with a handler it keeps.
+        let _ = unsafe { environment.add_BrowserProcessExited(&ended, &mut token) };
+    }
+
     /// Keeps how an account's WebView2 answered for the window thread, which builds its pane
     /// after what it is doing now. One that failed leaves no window.
     fn settle(app: &AppHandle, account: &str, started: Result<Started, String>, holder: isize) {
+        journal::note(format_args!(
+            "{}: WebView2 {}",
+            short(account),
+            match &started {
+                Ok(_) => "answered".to_string(),
+                Err(error) => format!("did not start: {error}"),
+            }
+        ));
         let started = started.map_err(|error| {
             // SAFETY: the hidden window made for it, which nothing else holds.
             let _ = unsafe { DestroyWindow(HWND(holder as _)) };
@@ -574,6 +738,7 @@ mod native {
         // Another chat, Settings or a closed panel may have come meanwhile; the environment
         // goes then, and its browser with it.
         let Some((request, bounds)) = PANES.with_borrow(|panes| wanted(panes, account)) else {
+            journal::note(format_args!("{}: not wanted any more", short(account)));
             return;
         };
         let Some(window) = app.get_webview_window("main") else {
@@ -584,7 +749,10 @@ mod native {
         };
         let pane = match build(app, &window, hwnd, &request, bounds, environment) {
             Ok(pane) => pane,
-            Err(error) => return failed(app, account, error),
+            Err(error) => {
+                journal::note(format_args!("{}: {error}", short(account)));
+                return failed(app, account, error);
+            }
         };
         let shown = PANES.with_borrow_mut(|panes| {
             if panes.list.iter().any(|p| p.account == account) {
@@ -600,6 +768,14 @@ mod native {
                     Ok(())
                 }
             };
+            journal::note(format_args!(
+                "{}: made, {}",
+                short(account),
+                match &shown {
+                    Ok(()) => placed(&pane),
+                    Err(error) => error.clone(),
+                }
+            ));
             panes.list.push(pane);
             shown
         });
@@ -619,6 +795,7 @@ mod native {
 
     /// Tells the page why an account's pane cannot show.
     fn failed(app: &AppHandle, account: &str, error: String) {
+        journal::note(format_args!("{}: the page hears {error:?}", short(account)));
         let failure = Failure {
             account: account.to_owned(),
             error,
@@ -658,6 +835,47 @@ mod native {
             .webview
             .set_memory_usage_level(MemoryUsageLevel::Normal);
         pane.webview.set_visible(true).map_err(failed)
+    }
+
+    /// Where a pane's window is, as Windows has it: shown or not, its place from the main
+    /// window's corner in physical pixels, and the windows shown above it there.
+    fn placed(pane: &Pane) -> String {
+        use windows::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible, GW_HWNDPREV},
+        };
+        let holder = HWND(pane.container as _);
+        let (mut rect, mut main) = (RECT::default(), RECT::default());
+        // SAFETY: reads of windows of this thread.
+        unsafe {
+            let shown = IsWindowVisible(holder).as_bool();
+            let _ = GetWindowRect(holder, &mut rect);
+            let _ = GetWindowRect(HWND(pane.window as _), &mut main);
+            let mut above = vec![];
+            let mut next = GetWindow(holder, GW_HWNDPREV).ok();
+            while let Some(window) = next {
+                if IsWindowVisible(window).as_bool() {
+                    let mut class = [0u16; 32];
+                    let length = GetClassNameW(window, &mut class);
+                    let length = usize::try_from(length).unwrap_or(0).min(class.len());
+                    above.push(String::from_utf16_lossy(&class[..length]));
+                }
+                next = GetWindow(window, GW_HWNDPREV).ok();
+            }
+            format!(
+                "{} at {},{} {}x{}, above it: {}",
+                if shown { "shown" } else { "hidden" },
+                rect.left - main.left,
+                rect.top - main.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                if above.is_empty() {
+                    "nothing".to_string()
+                } else {
+                    above.join(", ")
+                }
+            )
+        }
     }
 
     fn hide(pane: &Pane) {
@@ -811,6 +1029,11 @@ mod native {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             // SAFETY: WebView2 calls this on the window thread with live event arguments.
             unsafe { args.ProcessFailedKind(&mut kind)? };
+            journal::note(format_args!(
+                "{}: a process failed, kind {}",
+                short(&account),
+                kind.0
+            ));
             if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                 // What it showed went with it: nothing empty stays over the page meanwhile.
                 // SAFETY: the pane's holder, on the window thread that made it.
@@ -845,6 +1068,7 @@ mod native {
         });
         if let Some(pane) = gone {
             close(pane);
+            journal::note(format_args!("{}: ended with its browser", short(account)));
             let _ = tauri::Emitter::emit_to(app, "main", ENDED_EVENT, account);
         }
     }
@@ -863,6 +1087,7 @@ mod native {
     /// webview too), so the pane closes its WebView2 and its holder itself and leaves wry's
     /// handle unused.
     fn close(pane: Pane) {
+        journal::note(format_args!("{}: closed", short(&pane.account)));
         let Pane {
             webview,
             container,
@@ -882,6 +1107,8 @@ mod native {
     }
 
     pub fn close_except(keep: &[String]) {
+        let kept: Vec<_> = keep.iter().map(|account| short(account)).collect();
+        journal::note(format_args!("keeps {}", kept.join(" ")));
         PANES.with_borrow_mut(|panes| {
             let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut panes.list)
                 .into_iter()
@@ -892,6 +1119,7 @@ mod native {
     }
 
     pub fn reset() {
+        journal::note("a new page: panes closed");
         PANES.with_borrow_mut(|panes| {
             std::mem::take(&mut panes.list).into_iter().for_each(close);
             panes.shown = None;
@@ -929,6 +1157,7 @@ mod tests {
             load: "1".into(),
             bounds,
             dark: true,
+            why: None,
         }
     }
     const SLOT: Bounds = Bounds {
@@ -975,6 +1204,40 @@ mod tests {
             ..SLOT
         };
         assert!(request(Some(broken)).checked().is_err());
+    }
+
+    #[test]
+    fn why_a_view_hides_its_pane_is_kept_only_as_a_short_line() {
+        let why = |why: &str| {
+            Request {
+                why: Some(why.into()),
+                ..request(None)
+            }
+            .checked()
+            .unwrap()
+            .why
+        };
+        assert_eq!(
+            why("covered by div.toast").as_deref(),
+            Some("covered by div.toast")
+        );
+        assert_eq!(why("covered\nby a line"), None);
+        assert_eq!(why(&"x".repeat(201)), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_journal_starts_again_past_a_megabyte_and_keeps_the_one_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let line = format!("{}\n", "a".repeat(1023));
+        for _ in 0..1025 {
+            native::journal::write(folder.path(), &line);
+        }
+        native::journal::write(folder.path(), "the next\n");
+        let before = std::fs::read_to_string(folder.path().join("claude-pages.old.log")).unwrap();
+        let now = std::fs::read_to_string(folder.path().join("claude-pages.log")).unwrap();
+        assert_eq!(before.len(), 1025 * 1024);
+        assert_eq!(now, "the next\n");
     }
 
     #[cfg(windows)]

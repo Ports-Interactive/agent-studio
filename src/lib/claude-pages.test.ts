@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { samePlace, slotCovered, slotPoints } from './claude-pages';
+import { samePlace, slotCover, slotCovered, slotPoints } from './claude-pages';
 
 const viewport = { width: 1380, height: 900 };
 const slot = { x: 900, y: 110, width: 460, height: 770 };
@@ -39,6 +39,19 @@ describe('claude.ai panes', () => {
     expect(slotCovered(hit, slot, viewport, () => menu)).toBe(true);
     expect(slotCovered(hit, slot, viewport, () => null)).toBe(true);
     expect(slotCovered(hit, { ...slot, x: 1500 }, viewport, () => own)).toBe(true);
+  });
+
+  it('says what keeps the slot from showing its pane', () => {
+    const own = {} as Element;
+    const holder = { contains: (other: unknown) => other === holder || other === own };
+    const hit = holder as unknown as Element;
+    expect(slotCover(hit, slot, viewport, () => own)).toBeUndefined();
+    const toast = { tagName: 'DIV', id: '', classList: ['toast', 'shown'] } as unknown as Element;
+    expect(slotCover(hit, slot, viewport, () => toast)).toBe('covered by div.toast.shown');
+    const dialog = { tagName: 'DIALOG', id: 'rewind', classList: [] } as unknown as Element;
+    expect(slotCover(hit, slot, viewport, () => dialog)).toBe('covered by dialog#rewind');
+    expect(slotCover(hit, slot, viewport, () => null)).toBe('nothing at a point of it');
+    expect(slotCover(hit, { ...slot, x: 1500 }, viewport, () => own)).toBe('out of sight');
   });
 
   it('places a pane again only when it moves a pixel', () => {

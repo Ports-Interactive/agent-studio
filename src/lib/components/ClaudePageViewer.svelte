@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { X, RotateCcw, ExternalLink, PanelRightOpen, Maximize2 } from '@lucide/svelte';
   import { docks, panelRoom, showPanel, type PageView } from '$lib/side-panels';
-  import { samePlace, slotCovered, type Place } from '$lib/claude-pages';
+  import { samePlace, slotCover, type Place } from '$lib/claude-pages';
   import { appearance } from '$lib/appearance.svelte';
   import { onClaudePageEnded, onClaudePageFailed, openLink, showClaudePage } from '$lib/transport';
   import PanelResize from './PanelResize.svelte';
@@ -63,13 +63,13 @@
     if (!mounted || !slot) return;
     const rect = slot.getBoundingClientRect();
     const where = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
-    const covered = slotCovered(
+    const cover = slotCover(
       slot,
       where,
       { width: window.innerWidth, height: window.innerHeight },
       (x, y) => document.elementFromPoint(x, y),
     );
-    const next = { place: covered ? undefined : where, load: view.load, url: view.page.url, dark };
+    const next = { place: cover ? undefined : where, load: view.load, url: view.page.url, dark };
     if (
       sent &&
       samePlace(sent.place, next.place) &&
@@ -86,6 +86,7 @@
       load: next.load,
       bounds: next.place,
       dark: next.dark,
+      why: cover,
     }).then(
       () => (error = ''),
       (e) => (error = String(e).replace(/^Error: /, '')),
@@ -166,6 +167,7 @@
         url: view.page.url,
         load: view.load,
         dark,
+        why: dismissed ? 'closed' : 'gone',
       }).catch(() => {});
       if (dismissed && focused?.isConnected) focused.focus();
     };

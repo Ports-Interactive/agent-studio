@@ -769,3 +769,114 @@ async fn installed_antigravity_sees_an_image_reports_context_and_shows_a_file_un
         "The reply showed no file"
     );
 }
+
+/// The installed Antigravity and the production loop across replies: a chat's next reply resumes
+/// its session and sends it only the new message, so what it recalls came from the session, and a
+/// reply stopped at its first call is cancelled in-band with its process well.
+#[tokio::test]
+#[ignore = "Opt-in real Antigravity replies using the existing login; uses subscription capacity."]
+async fn installed_antigravity_resumes_its_session_and_stops_in_band() {
+    let bindings = tempfile::tempdir().unwrap();
+    let runtime = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let chat = |messages: &[(&str, &str)]| -> RunRequest {
+        let messages: Vec<_> = messages
+            .iter()
+            .map(|(role, text)| json!({"role":role,"text":text}))
+            .collect();
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":conversation,"agent":{"provider":"gemini","model":"gemini-4-hydrogen","reasoning":"low","instructions":""},"messages":messages})).unwrap();
+        request.validate().unwrap();
+        request.native_session =
+            crate::providers::sessions::Session::prepare(bindings.path(), &request).unwrap();
+        request
+    };
+    async fn reply(
+        mut request: RunRequest,
+        runtime: &std::path::Path,
+        stop_at_call: bool,
+    ) -> (Result<(String, String), String>, Vec<RunEvent>, bool) {
+        let exe = crate::providers::resolve("gemini").await.unwrap();
+        let mut command = crate::providers::chat_command(&request, runtime, &exe)
+            .await
+            .unwrap();
+        let cwd = command
+            .as_std()
+            .get_current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut process =
+            Process::new(exe, command.spawn().unwrap(), String::new(), String::new()).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| {
+            let _ = tx.send(event);
+            Ok(())
+        })
+        .with_outputs(crate::tool_output::Recorder::detached(&request.run_id));
+        let mut questions = crate::providers::questions::Questions::default()
+            .open(&request.run_id, None, channel.clone())
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let mut events = vec![];
+        let result = {
+            let run = run(
+                &mut process,
+                &mut request,
+                Some(&channel),
+                cancel,
+                &mut questions,
+                &cwd,
+            );
+            tokio::pin!(run);
+            tokio::time::timeout(Duration::from_secs(300), async {
+                loop {
+                    tokio::select! {
+                        result = &mut run => break result,
+                        Some(event) = rx.recv() => {
+                            if stop_at_call && matches!(event, RunEvent::Tool { .. }) { stop.cancel(); }
+                            events.push(event);
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("Installed Antigravity test timed out")
+        };
+        let healthy = process.healthy;
+        process.kill().await;
+        drop(questions);
+        drop(channel);
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        (result, events, healthy)
+    }
+    let remember = "This is an Agent Studio integration test. Run no tool. Remember the word MAPLE for later, and reply with only OK.";
+    let (result, _, _) = reply(chat(&[("user", remember)]), runtime.path(), false).await;
+    assert_eq!(result.expect("Antigravity failed").0, "complete");
+    let recall = "Run no tool. Which word did I ask you to remember? Reply with only that word.";
+    let second = chat(&[("user", remember), ("assistant", "OK"), ("user", recall)]);
+    assert!(second.native_session.as_ref().unwrap().resumed);
+    let (result, events, _) = reply(second, runtime.path(), false).await;
+    let (status, text) = result.expect("Antigravity failed");
+    assert_eq!(status, "complete");
+    assert!(text.to_uppercase().contains("MAPLE"), "{text}");
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, RunEvent::Progress { id, .. } if id == "studio-session-missing")));
+    let wait = "Run the shell command ping -n 30 127.0.0.1 and wait for it to finish, then reply with only DONE.";
+    let third = chat(&[
+        ("user", remember),
+        ("assistant", "OK"),
+        ("user", recall),
+        ("assistant", "MAPLE"),
+        ("user", wait),
+    ]);
+    let (result, _, healthy) = reply(third, runtime.path(), true).await;
+    assert_eq!(result.expect("Antigravity failed").0, "cancelled");
+    assert!(
+        healthy,
+        "Antigravity did not confirm the cancel within five seconds"
+    );
+}

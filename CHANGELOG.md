@@ -5,6 +5,38 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.6 - 2026-12-10
+
+### Added
+
+- Unsent drafts show on every device: what you write on a computer and do not send, in a chat or a
+  new one, shows in the Viewer, and what you write on a phone shows on the computer. Sending or
+  discarding a draft removes it everywhere, and when two devices wrote before hearing of each
+  other, both texts stay. Attached images stay on the device they were added on
+- Gemini chats take images, show how much context they use, count in the Cost report with a color of
+  their own, and show the files, comparisons and visuals they make, in WSL too
+- Gemini chats can be steered while they reply, ask you their questions in the chat, and have Plan
+  mode, which shows the plan for your review
+- A Gemini chat goes on in the same Antigravity session from one reply to the next, instead of
+  starting each one from the saved messages
+- A Gemini reply stopped at a usage limit shows the limit card, and its chat goes on by itself once
+  the limit resets
+
+### Changed
+
+- Gemini chats need a current Antigravity CLI, which they now talk to over its Agent Client
+  Protocol. They were checked with 1.5.28
+
+### Fixed
+
+- A new Gemini chat no longer fails on a model your plan leaves out: it starts on CLI default, and
+  the model list shows only what your plan includes
+- When a WSL distribution stops answering, a reply says so after 10 seconds and ends after two
+  minutes with the command that restarts it, and Stop works meanwhile. It stayed at Responding
+  for good
+- Rewinding a chat closes its claude.ai artifact at once, so one you open again right away stays
+  open
+
 ## 1.5.5 - 2026-12-10
 
 ### Added

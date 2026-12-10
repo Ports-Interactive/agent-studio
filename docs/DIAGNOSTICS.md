@@ -337,6 +337,23 @@ What the app does now:
   session, so a window in front on a desktop of its own, as native checks run one, or while the
   screen is locked, holds nothing, and its drawing is not judged there either.
 
+## What happened on 2026-12-10
+
+The user rewound a chat with its claude.ai artifact open beside it, and then, until they sent a
+message, could neither close the artifact nor open it again. Nothing recorded what the claude.ai
+panes did, so the minutes that followed were read from other files: the chat's transcript, whose
+CLI saved its total as it exited at 14:47:23.96 UTC, and the pane's own WebView2 profile, whose
+browser history shows the artifact's page left at 14:47:24.4 and loaded again at 14:48:31.5, in a
+browser started that second. So the rewind had closed the panel and its pane once the CLI ended,
+nothing asked for a pane for a minute, and then one was made and loaded within 0.3 seconds, which
+the user did not see. A build on a desktop that never shows, replaying the same steps with the GPU
+on as in the user's app, closed the artifact and opened it again every time, also within 12 ms of
+a close. It found one fault: a rewind closed the artifact only once the chat's CLI had ended,
+seconds later, so an artifact opened again meanwhile closed by itself. A rewind now closes it as
+it changes the conversation.
+
+So that the next one can be read, the app keeps a journal of the panes (below).
+
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
@@ -366,6 +383,17 @@ the newest 10 records of the window's last minutes (`<UTC time>-windowMinutes.js
 and `samples`, each with its time, the page's `page` part when it came with a check-in,
 `inFront`, `userIdleMs` and `windowThreadMs`). Nothing in `diagnostics/` is synced, exported or
 sent anywhere.
+
+`claude-pages.log` is the journal of the claude.ai panes (`journal` in
+`src-tauri/src/claude_pages.rs`), written off the window thread: a line for each request the page
+makes of them, with its number, view and account (the first eight characters of each), the
+artifact, the slot or why the view hides its pane (`covered by` the element of the page in the
+way, `out of sight`, `closed` by the reader, `gone` with its chat), and what came of it (late,
+hidden, left to another view, loaded, shown, starting); then each account's WebView2 as it
+answers or fails, each pane made, where Windows has a shown pane from the window's corner in
+physical pixels and which windows are shown above it, the accounts kept, closes, process failures
+and each browser as it ends. It starts again once it passes a megabyte, keeping the one before as
+`claude-pages.old.log`.
 
 A process cannot safely dump itself while it is stuck, so the watch starts the app's own program
 as a helper, `agent-studio.exe --write-minidump <process id> <name>`, which exits before

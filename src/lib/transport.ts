@@ -5339,6 +5339,8 @@ export type PageRequest = {
   /** None while the view is hidden or something covers its slot. */
   bounds?: PagePlace;
   dark: boolean;
+  /** Why it hides the pane, for the app's journal of the panes. */
+  why?: string;
 };
 /**
  * Whether this window shows claude.ai artifacts inside itself, in a WebView2 of their own over

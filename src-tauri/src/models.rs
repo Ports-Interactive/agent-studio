@@ -492,8 +492,14 @@ async fn codex_list(
     result
 }
 /// The efforts Antigravity names its model variants by (`<model>-<effort>`, as `agy models`
-/// lists them), from the least to the most: each model offers only those it lists.
-pub const GEMINI_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// lists them), from the least to the most: each model offers only those it lists. Its docs
+/// name `max` for models that publish such a variant, though agy 1.5.27 lists none.
+const GEMINI_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// A Gemini model ID's base model and effort, when it ends in one of those efforts.
+pub fn gemini_effort(slug: &str) -> Option<(&str, &str)> {
+    slug.rsplit_once('-')
+        .filter(|(_, effort)| GEMINI_EFFORTS.contains(effort))
+}
 fn parse_gemini(text: &str) -> Vec<ModelInfo> {
     let mut models: Vec<ModelInfo> = vec![];
     for line in text.lines() {
@@ -503,12 +509,9 @@ fn parse_gemini(text: &str) -> Vec<ModelInfo> {
         if !slug.starts_with("gemini-") {
             continue;
         }
-        let Some((base, effort)) = slug.rsplit_once('-') else {
+        let Some((base, effort)) = gemini_effort(slug) else {
             continue;
         };
-        if !GEMINI_EFFORTS.contains(&effort) {
-            continue;
-        }
         let index = models
             .iter()
             .position(|model| model.id == base)

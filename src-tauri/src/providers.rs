@@ -1584,13 +1584,7 @@ fn selection_args(agent: &Agent) -> Vec<String> {
         if model.is_empty() {
             model = "gemini-3.8-flash".into();
         }
-        if model.starts_with("gemini-")
-            && !crate::models::GEMINI_EFFORTS.iter().any(|effort| {
-                model
-                    .strip_suffix(effort)
-                    .is_some_and(|base| base.ends_with('-'))
-            })
-        {
+        if model.starts_with("gemini-") && crate::models::gemini_effort(&model).is_none() {
             let effort = if agent.reasoning.is_empty() {
                 if model.contains("-pro") {
                     "high"

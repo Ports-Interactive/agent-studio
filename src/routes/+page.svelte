@@ -491,6 +491,7 @@
     modelChoices,
     reasoningName,
     reasoningScale,
+    unlistedModel,
     type ModelCatalog,
   } from '$lib/models';
   import ChoicePicker from '$lib/components/ChoicePicker.svelte';
@@ -6010,6 +6011,12 @@
     if (updated.some((update) => update.provider === selectedSettings.provider))
       void refreshModels(true);
   }
+  // A new chat never starts on a model its account's list leaves out (`unlistedModel`): it takes
+  // CLI default, which this device then remembers in place of that model.
+  function leaveUnlistedModel() {
+    if (!active && unlistedModel(models, selectedSettings.provider, selectedSettings.model))
+      changeSettings({ ...selectedSettings, model: '', reasoning: '' });
+  }
   async function refreshModels(force = true) {
     const generation = ++modelGeneration;
     if ((!active && !selectedLocation) || !canQueryConnection(selectedSettings.connectionId)) {
@@ -6021,6 +6028,7 @@
     const cached = modelCache.get(key);
     if (!force && cached && Date.now() - cached.checkedAt < 300_000) {
       models = cached.catalog;
+      leaveUnlistedModel();
       modelsLoading = false;
       return;
     }
@@ -6047,6 +6055,7 @@
       const catalog = await request;
       if (generation === modelGeneration && key === modelScopeKey(selectedSettings)) {
         models = catalog;
+        leaveUnlistedModel();
         if (notice === modelRefreshWarning) notice = '';
       }
     } catch (error) {

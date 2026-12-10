@@ -840,8 +840,9 @@ export async function mockDesktop(page: Page, mode = 'success') {
                 model('fable', 'Fable'),
                 fast(model('opus', 'Opus', ['low', 'medium', 'high', 'max'])),
               ],
-              // ...and the models Antigravity lists.
+              // ...and CLI default with the models Antigravity lists.
               gemini: JSON.parse(localStorage.getItem('test-gemini-models') ?? 'null') ?? [
+                model('', 'CLI default'),
                 model('gemini-3.8-flash', 'Gemini 3.8 Flash'),
                 model('gemini-3.1-pro', 'Gemini 3.1 Pro', ['low', 'high'], 'high'),
               ],

@@ -777,8 +777,9 @@ export function settingsFor(
   provider = preferences.lastProvider,
   autoCompactDefaults?: AutoCompactDefaults,
 ): ChatSettings {
-  const model =
-    preferences.modelByProvider[provider] ?? (provider === 'gemini' ? 'gemini-3.8-flash' : '');
+  // CLI default until a model is chosen, for Gemini too: Antigravity's plans list different
+  // models, and one named for every account is refused where a plan lacks it.
+  const model = preferences.modelByProvider[provider] ?? '';
   return withStartingSize(
     {
       ...(preferences.connectionByProvider?.[provider]
@@ -788,7 +789,7 @@ export function settingsFor(
       model,
       reasoning:
         preferences.reasoningByProvider[provider]?.[model] ??
-        (provider === 'gemini' ? 'medium' : ''),
+        (provider === 'gemini' && model ? 'medium' : ''),
       instructions: '',
     },
     autoCompactDefaults,

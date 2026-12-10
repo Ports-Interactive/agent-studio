@@ -36,10 +36,15 @@ pub(crate) fn background_request(
 ) -> Result<RunRequest, String> {
     // Small-model policy verified 2026-09-08. Stay on the conversation's provider;
     // never fall back to its potentially expensive selected/default chat model.
+    // Gemini is the exception: Antigravity lists different models by plan, and no small
+    // model reaches every account (a Starter account lists only Gemini 4 Hydrogen, while
+    // the 3.8 Flash pinned here before is gone from individual plans; 2026-12-10). So a
+    // Gemini request names no model and asks the CLI's own model at its lowest level,
+    // which `agy --print /model --effort low` reads as `gemini-4-hydrogen-low` there.
     let (model, reasoning) = match provider {
         "codex" => ("gpt-5.6-luna", "low"),
         "claude" => ("haiku", ""),
-        "gemini" => ("gemini-3.8-flash", "low"),
+        "gemini" => ("", "low"),
         _ => return Err("Unknown provider".into()),
     };
     Ok(RunRequest {
@@ -118,7 +123,8 @@ mod tests {
         for (provider, model, effort) in [
             ("codex", "gpt-5.6-luna", "low"),
             ("claude", "haiku", ""),
-            ("gemini", "gemini-3.8-flash", "low"),
+            // The CLI's own model at Low: Antigravity has no small model every account lists.
+            ("gemini", "", "low"),
         ] {
             let request = request(provider, "help me plan a garden").unwrap();
             assert_eq!(request.agent.model, model);

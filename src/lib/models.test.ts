@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { reasoningName, reasoningScale } from './models';
+import {
+  fallbackModels,
+  reasoningName,
+  reasoningScale,
+  unlistedModel,
+  type ModelInfo,
+} from './models';
 
 describe('reasoning scale', () => {
   it('starts with Default and orders levels from the least to the most', () => {
@@ -38,5 +44,27 @@ describe('reasoning scale', () => {
 
   it('is only Default for a model without levels', () => {
     expect(reasoningScale([], '')).toEqual(['']);
+  });
+});
+
+describe('unlisted models', () => {
+  const model = (id: string): ModelInfo => ({
+    id,
+    name: id || 'CLI default',
+    reasoningLevels: [],
+    defaultReasoning: '',
+  });
+  // Antigravity 1.5.28 on a Starter account lists Gemini 4 Hydrogen alone.
+  const starter = { ...fallbackModels, gemini: [model(''), model('gemini-4-hydrogen')] };
+
+  it('give way to CLI default where a Gemini account lists other models', () => {
+    expect(unlistedModel(starter, 'gemini', 'gemini-3.8-flash')).toBe(true);
+    expect(unlistedModel(starter, 'gemini', 'gemini-4-hydrogen')).toBe(false);
+    expect(unlistedModel(starter, 'gemini', '')).toBe(false);
+  });
+
+  it('stay while the list has not been read, and for other agents', () => {
+    expect(unlistedModel(fallbackModels, 'gemini', 'gemini-3.8-flash')).toBe(false);
+    expect(unlistedModel(starter, 'codex', 'gpt-retired')).toBe(false);
   });
 });

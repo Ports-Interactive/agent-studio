@@ -84,6 +84,22 @@ fn every_agent_request_is_answered_and_failures_name_a_login_that_needs_attentio
         failure(&json!({"code":-32602,"message":"Unknown model\u{7}"})),
         "Antigravity could not complete the reply: Unknown model"
     );
+    // `agy acp` 1.5.28 on a Starter account, asked for the 3.8 Flash it does not list.
+    assert_eq!(
+        refused_model(
+            &json!({"code":-32602,"message":"Unknown model ID: gemini-3.8-flash-medium"}),
+            "gemini-3.8-flash-medium"
+        )
+        .as_deref(),
+        Some("Antigravity does not offer gemini-3.8-flash-medium to this account. Choose another model.")
+    );
+    assert_eq!(
+        refused_model(
+            &json!({"code":-32603,"message":"Internal error"}),
+            "gemini-4-neon-low"
+        ),
+        None
+    );
 }
 
 /// A fake Antigravity that speaks ACP as `agy acp` did when probed, by `STUDIO_TEST_MODE`.
@@ -348,11 +364,12 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         let ended = reply("exit", None).await;
         assert_eq!(ended.result.unwrap_err(), ENDED);
         assert!(!ended.healthy);
+        // A model the account's plan does not list is named with what to do.
         let refused = reply("error", None).await;
-        assert!(refused
-            .result
-            .unwrap_err()
-            .contains("Unknown model gemini-9"));
+        assert_eq!(
+            refused.result.unwrap_err(),
+            "Antigravity does not offer gemini-4-neon-low to this account. Choose another model."
+        );
         let login = reply("auth", None).await;
         assert_eq!(login.result.unwrap_err(), LOGIN);
     }

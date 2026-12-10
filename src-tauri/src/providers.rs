@@ -1610,10 +1610,9 @@ pub async fn chat_command(
 fn selection_args(agent: &Agent) -> Vec<String> {
     let mut args = vec![];
     let mut model = agent.model.trim().to_string();
-    if agent.provider == "gemini" {
-        if model.is_empty() {
-            model = "gemini-3.8-flash".into();
-        }
+    // Without a model Antigravity runs its own at the chosen effort, as titles ask: a model
+    // named for every account would be refused by the plans that do not list it.
+    if agent.provider == "gemini" && !model.is_empty() {
         model = gemini_model(&model, &agent.reasoning);
     }
     if !model.is_empty() {
@@ -2604,7 +2603,8 @@ mod tests {
         r.agent.provider = "gemini".into();
         // Background work keeps print mode; chats talk ACP (`gemini_acp`).
         r.conversation_only = true;
-        r.agent.model = "gemini-3.8-flash".into();
+        // The CLI's own model at Low, as titles run: no named model reaches every plan.
+        r.agent.model.clear();
         r.agent.reasoning = "low".into();
         r.messages[0].text = "Without calling tools, reply with only the absolute path of the selected project workspace directory listed in your session context. Ignore the app runtime workspace.".into();
         let exe = resolve("gemini").await.unwrap();
@@ -2668,6 +2668,13 @@ mod tests {
             selection_args(&r.agent),
             ["--model", "gemini-3.8-flash-high", "--effort", "high"]
         );
+        // Without a model, Antigravity runs its own at the chosen effort, as titles ask.
+        r.agent.model.clear();
+        r.agent.reasoning = "low".into();
+        assert_eq!(selection_args(&r.agent), ["--effort", "low"]);
+        r.agent.reasoning.clear();
+        assert!(selection_args(&r.agent).is_empty());
+        r.agent.reasoning = "high".into();
         r.agent.model = "gemini-4-neon".into();
         r.agent.reasoning = "xhigh".into();
         assert!(r.validate().is_ok());

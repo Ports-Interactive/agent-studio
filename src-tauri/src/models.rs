@@ -63,13 +63,16 @@ pub async fn catalog(provider: &str, runtime: Option<&Path>) -> BTreeMap<String,
     BTreeMap::from([
         ("codex".into(), codex.unwrap_or_else(|| vec![automatic()])),
         ("claude".into(), claude_models(&aliases)),
-        (
-            "gemini".into(),
-            gemini.unwrap_or_else(|| {
-                parse_gemini("gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)")
-            }),
-        ),
+        ("gemini".into(), gemini_choices(gemini)),
     ])
+}
+/// Gemini's choices: CLI default, then only the models Antigravity lists for the account, whose
+/// plan decides them. A model named for every account would be refused by plans without it, as
+/// a Starter account refuses Gemini 3.8 Flash (2026-12-10).
+fn gemini_choices(listed: Option<Vec<ModelInfo>>) -> Vec<ModelInfo> {
+    std::iter::once(automatic())
+        .chain(listed.unwrap_or_default())
+        .collect()
 }
 /// Each alias is named for the model the selected CLI resolves it to. An older CLI maps
 /// `opus` to an older Opus, so no name may promise the newest one; an alias the CLI did not
@@ -616,6 +619,31 @@ mod tests {
         );
         assert_eq!(models[0].id, "gemini-4-neon");
         assert!(models.iter().all(|m| m.default_reasoning == "medium"));
+    }
+    #[test]
+    fn gemini_offers_cli_default_then_only_the_models_its_account_lists() {
+        // Antigravity 1.5.28 on a Starter account lists only Gemini 4 Hydrogen.
+        let listed = parse_gemini("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)");
+        let choices = gemini_choices(Some(listed));
+        let names: Vec<_> = choices
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("", "CLI default"),
+                ("gemini-4-hydrogen", "Gemini 4 Hydrogen")
+            ]
+        );
+        assert!(choices[0].reasoning_levels.is_empty());
+        // A list that could not be read offers CLI default alone, never a model it guessed.
+        let unread = gemini_choices(None);
+        assert_eq!(unread.len(), 1);
+        assert_eq!(
+            (unread[0].id.as_str(), unread[0].name.as_str()),
+            ("", "CLI default")
+        );
     }
     #[test]
     fn codex_keeps_per_model_capabilities() {

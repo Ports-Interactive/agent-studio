@@ -103,6 +103,24 @@ describe('portable conversation state', () => {
       }).success,
     ).toBe(false);
   });
+  it('starts every agent on CLI default until a model is chosen, Gemini included', () => {
+    const preferences = initialWorkspace().preferences;
+    // Antigravity's plans list different models, so none is named for every account.
+    for (const provider of ['codex', 'claude', 'gemini'] as const)
+      expect(settingsFor(preferences, provider)).toMatchObject({ model: '', reasoning: '' });
+    rememberSettings(preferences, {
+      ...settingsFor(preferences, 'gemini'),
+      model: 'gemini-4-hydrogen',
+      reasoning: 'low',
+    });
+    expect(settingsFor(preferences, 'gemini')).toMatchObject({
+      model: 'gemini-4-hydrogen',
+      reasoning: 'low',
+    });
+    // A Gemini model remembered without a level takes Antigravity's middle one, as before.
+    delete preferences.reasoningByProvider.gemini;
+    expect(settingsFor(preferences, 'gemini').reasoning).toBe('medium');
+  });
   it('remembers the model per provider and reasoning per provider/model without changing chats', () => {
     const workspace = initialWorkspace();
     const settings = settingsFor(workspace.preferences);

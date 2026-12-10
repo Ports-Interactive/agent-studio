@@ -124,7 +124,7 @@ mod tests {
         for (provider, model) in [
             ("codex", "gpt-5.6-luna"),
             ("claude", "haiku"),
-            ("gemini", "gemini-3.8-flash"),
+            ("gemini", ""),
         ] {
             let request =
                 request(provider, "Github/agent-studio", "help me plan a garden").unwrap();

@@ -1126,6 +1126,44 @@ test('a Gemini reply reports its context in the composer', async ({ page }) => {
   await expect(page.locator('.context-chip strong')).toHaveText('2K / 20K');
 });
 
+test('a new Gemini chat starts on CLI default, which a remembered model its account does not list gives way to', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Gemini');
+  const model = page.getByRole('combobox', { name: 'Model', exact: true });
+  await expect(model).toContainText('CLI default');
+  // This device chooses a model that the account it meets next does not list, as a Starter
+  // plan lists Gemini 4 Hydrogen alone and refuses the 3.8 Flash remembered from before.
+  await pick(page, 'Model', 'Gemini 3.8 Flash');
+  await expect(model).toContainText('Gemini 3.8 Flash');
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'test-gemini-models',
+      JSON.stringify([
+        { id: '', name: 'CLI default', reasoningLevels: [], defaultReasoning: '' },
+        {
+          id: 'gemini-4-hydrogen',
+          name: 'Gemini 4 Hydrogen',
+          reasoningLevels: ['low', 'medium', 'high', 'xhigh'],
+          defaultReasoning: 'medium',
+        },
+      ]),
+    ),
+  );
+  await page.reload();
+  await chooseTestFolder(page);
+  await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toContainText('Gemini');
+  await expect(model).toContainText('CLI default');
+  await model.click();
+  const options = page.getByRole('option');
+  await expect(options).toHaveCount(2);
+  await expect(options.nth(0)).toHaveAccessibleName('CLI default');
+  await expect(options.nth(1)).toHaveAccessibleName('Gemini 4 Hydrogen');
+});
+
 test('reported context stays exact while typing and survives reload', async ({ page }) => {
   await mockDesktop(page, 'usage-success');
   await page.goto('/');

@@ -32,15 +32,25 @@ export const fallbackModels: ModelCatalog = {
       defaultReasoning: '',
     })),
   ],
-  gemini: [
-    {
-      id: 'gemini-3.8-flash',
-      name: 'Gemini 3.8 Flash',
-      reasoningLevels: ['low', 'medium', 'high'],
-      defaultReasoning: 'medium',
-    },
-  ],
+  // Antigravity lists the models of the account's plan (`agy models`), so nothing more is known
+  // until that list arrives.
+  gemini: [automaticModel],
 };
+/**
+ * Whether a new chat on `model` should start on CLI default instead: a Gemini account lists the
+ * models its plan offers, and refuses one it does not list before the prompt is sent, as a
+ * Starter account refuses the 3.8 Flash a device may remember from before. Only a list
+ * Antigravity gave counts, never CLI default alone, which stands for a list not read yet.
+ */
+export function unlistedModel(catalog: ModelCatalog, provider: ProviderId, model: string) {
+  const models = catalog[provider];
+  return (
+    provider === 'gemini' &&
+    !!model &&
+    models.some((listed) => listed.id) &&
+    !models.some((listed) => listed.id === model)
+  );
+}
 export function modelChoices(
   catalog: ModelCatalog,
   provider: ProviderId,

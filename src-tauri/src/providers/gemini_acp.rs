@@ -110,6 +110,14 @@ fn agent_request(value: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":value["id"],"error":{"code":-32601,"message":"Agent Studio does not offer this to Antigravity."}})
 }
 
+/// What a refused model selection means: the account's plan does not list that variant, as a
+/// Starter account refuses `gemini-3.8-flash-medium` (`-32602 Unknown model ID`, 2026-12-10).
+fn refused_model(error: &Value, model: &str) -> Option<String> {
+    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    (error["code"] == -32602 || message.contains("unknown model")).then(|| {
+        format!("Antigravity does not offer {model} to this account. Choose another model.")
+    })
+}
 /// What a refused request means for the reply.
 fn failure(error: &Value) -> String {
     let message: String = error["message"]
@@ -158,6 +166,8 @@ pub async fn run(
     let staging = Staging::new(&request.run_id, None, channel, cancel.clone());
     let mut session = String::new();
     let mut current: Option<String> = None;
+    // The variant `session/set_model` asked for, which a refusal names.
+    let mut selected = String::new();
     let mut calls = 0u64;
     let mut pending = Some(
         send(
@@ -242,6 +252,11 @@ pub async fn run(
                             return Ok(("cancelled".into(), decoder.text));
                         }
                         process.healthy = false;
+                        if step == Step::Model {
+                            if let Some(refused) = refused_model(error, &selected) {
+                                return Err(refused);
+                            }
+                        }
                         return Err(failure(error));
                     }
                     let result = &value["result"];
@@ -264,7 +279,10 @@ pub async fn run(
                             let model = model_id(request, current.as_deref());
                             decoder.reported_model(model.as_deref().or(current.as_deref()).map(base_model));
                             match model {
-                                Some(model) => Some(send(process, Step::Model, "session/set_model", json!({"sessionId":session,"modelId":model})).await?),
+                                Some(model) => {
+                                    selected.clone_from(&model);
+                                    Some(send(process, Step::Model, "session/set_model", json!({"sessionId":session,"modelId":model})).await?)
+                                }
                                 None => Some(send(process, Step::Prompt, "session/prompt", json!({"sessionId":session,"prompt":prompt(request)})).await?),
                             }
                         }

@@ -5,6 +5,25 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.5 - 2026-12-10
+
+### Added
+
+- A frozen window no longer has to be quit, which stopped its replies. When its picture stops
+  changing for a minute while you use the computer, the app builds the window again by itself, and
+  Reload window in the tray menu, or Ctrl+R while the window is in front, builds it again at once.
+  Running replies go on, your draft is saved first when the window still can, and the chat you had
+  open opens again. Ctrl+R stays every other app's while another window is in front
+- The app records the window's last ten minutes in its diagnostics when it quits or the window is
+  built again: whether it drew, how busy it was and whether clicks and keys reached it
+- Gemini 4 Neon, Carbon, Hydrogen and Argon have model prints of their own
+
+### Fixed
+
+- A chat with many pictures opens at once: each picture loads as it comes near the view, instead of
+  every one being read as the chat opens
+- Gemini 4 Neon and Hydrogen offer Extra high reasoning, as Antigravity lists it
+
 ## 1.5.4 - 2026-12-09
 
 ### Fixed

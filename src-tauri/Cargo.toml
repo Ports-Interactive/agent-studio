@@ -1,6 +1,6 @@
 [package]
 name = "agent-studio"
-version = "1.5.4"
+version = "1.5.5"
 description = "A local workspace for your AI agents"
 authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
 edition = "2021"

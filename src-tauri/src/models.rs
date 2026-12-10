@@ -491,6 +491,15 @@ async fn codex_list(
     exe.finish(child, Some(input), Some(Box::new(lines.into_inner())));
     result
 }
+/// The efforts Antigravity names its model variants by (`<model>-<effort>`, as `agy models`
+/// lists them), from the least to the most: each model offers only those it lists. Its docs
+/// name `max` for models that publish such a variant, though agy 1.5.27 lists none.
+const GEMINI_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// A Gemini model ID's base model and effort, when it ends in one of those efforts.
+pub fn gemini_effort(slug: &str) -> Option<(&str, &str)> {
+    slug.rsplit_once('-')
+        .filter(|(_, effort)| GEMINI_EFFORTS.contains(effort))
+}
 fn parse_gemini(text: &str) -> Vec<ModelInfo> {
     let mut models: Vec<ModelInfo> = vec![];
     for line in text.lines() {
@@ -500,12 +509,9 @@ fn parse_gemini(text: &str) -> Vec<ModelInfo> {
         if !slug.starts_with("gemini-") {
             continue;
         }
-        let Some((base, effort)) = slug.rsplit_once('-') else {
+        let Some((base, effort)) = gemini_effort(slug) else {
             continue;
         };
-        if !["low", "medium", "high"].contains(&effort) {
-            continue;
-        }
         let index = models
             .iter()
             .position(|model| model.id == base)
@@ -557,12 +563,9 @@ fn parse_gemini(text: &str) -> Vec<ModelInfo> {
         }
     }
     for model in &mut models {
-        model.reasoning_levels.sort_by_key(|level| {
-            ["low", "medium", "high"]
-                .iter()
-                .position(|v| v == level)
-                .unwrap_or(3)
-        });
+        model
+            .reasoning_levels
+            .sort_by_key(|level| GEMINI_EFFORTS.iter().position(|v| v == level));
     }
     models
 }
@@ -597,6 +600,22 @@ mod tests {
         assert_eq!(models[0].reasoning_levels, ["low", "medium", "high"]);
         assert_eq!(models[0].default_reasoning, "medium");
         assert_eq!(models[1].reasoning_levels, ["high"]);
+        // Antigravity 1.5.27: Neon and Hydrogen add an xhigh variant, Carbon does not.
+        let models = parse_gemini("Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\ngemini-4-carbon-high\tGemini 4 Carbon (High)\ngemini-4-carbon-low\tGemini 4 Carbon (Low)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)");
+        let levels: Vec<_> = models
+            .iter()
+            .map(|m| format!("{}: {}", m.name, m.reasoning_levels.join(",")))
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                "Gemini 4 Neon: low,medium,high,xhigh",
+                "Gemini 4 Carbon: low,medium,high",
+                "Gemini 4 Hydrogen: low,medium,high,xhigh",
+            ]
+        );
+        assert_eq!(models[0].id, "gemini-4-neon");
+        assert!(models.iter().all(|m| m.default_reasoning == "medium"));
     }
     #[test]
     fn codex_keeps_per_model_capabilities() {

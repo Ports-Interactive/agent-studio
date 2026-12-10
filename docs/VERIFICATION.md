@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Gemini 4 Neon and Hydrogen offer Extra high — 2026-12-09
+
+Pull request #5 (gabaeba), reviewed in the chat, then merged on request as it is, with a follow-up commit on `development`.
+
+- Cause: the Gemini catalog kept only the low, medium and high variants `agy models` lists, so it dropped the `-xhigh` variants Antigravity 1.5.27 lists for Gemini 4 Neon and Gemini 4 Hydrogen. A Gemini run also refused `xhigh`, and `selection_args` did not read `-xhigh` as an effort.
+- Pull request: the catalog keeps every effort Antigravity names a variant by (low, medium, high, xhigh, max), each model offering only those it lists, and a run on Extra high starts agy with `--model gemini-4-neon-xhigh --effort xhigh`. Its author's isolated debug builds of `5dd6d5b` and the pull request, with a real, signed-in Antigravity CLI 1.5.27, show Extra high for Neon and Hydrogen and not for Carbon, and a reply on Neon at Extra high.
+- Review: nothing else needed a change. The Reasoning picker and its names follow the catalog, and the workspace schema, the relay and chat import already take `xhigh` and `max`. The only other reading of these suffixes, `migrateSettings` in `domain.ts`, reads v1 workspaces, which are older than these models. Each computer lists its own models and checks its own runs, so one still on 1.5.4 never offers Extra high. `max` stays although agy 1.5.27 lists no such variant: Antigravity's headless and `/effort` pages give the `--effort` values as "low, medium, high, xhigh, or max (depending on the model)", `max` being "available only for models that publish a max variant".
+- Follow-up: one `gemini_effort` in `models.rs` reads a model ID's effort, for the catalog and for `selection_args`, which read it in two ways.
+- Pipeline, on the merge with the follow-up: `npm run check` found no problems in 5,619 files. 1,467 unit tests in 150 files passed on a second run; the first timed out one, `chat-snapshots.test.ts` following a thousand random events in Svelte state past its 5 s, while another chat ran Unreal. The production build passed. 711 of 714 browser tests passed at the first run, and the three of `appearance.spec.ts` that lost their page while the new worktree's dev server first loaded it passed when run again. `cargo fmt --check` and clippy passed, and so did 947 Rust tests.
+- Not exercised here: Antigravity, which this computer does not have. The author's captures stand for it.
+- Found, not changed: `gemini-3.8-flash` is still the model a new Gemini chat starts on when the device remembers none, and the one that names Gemini chats and chooses their folder icons (`--model gemini-3.8-flash-low`). Antigravity's models page lists Gemini 3.8 Flash for Enterprise only, and agy 1.5.27 on the author's Google AI Pro account does not list it.
+
 ## The Viewer starts again on a phone — 2026-12-09
 
 The user reported that the installed Viewer on their iPhone showed iOS's "Um problema ocorreu repetidamente" (A problem repeatedly occurred), and thought the server was broken. It was not: the relay had run 1.5.3 since 03:18 UTC without a restart and answered as usual. iOS was closing the page as it started, as it did on 2026-10-09. What changed is in [MOBILE.md](MOBILE.md), Workspace sign-in, storage, and reconnecting, and in CLAUDE.md.

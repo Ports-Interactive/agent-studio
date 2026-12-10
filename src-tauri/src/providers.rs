@@ -826,7 +826,7 @@ impl RunRequest {
                 "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
             ],
             "claude" => &["", "low", "medium", "high", "xhigh", "max"],
-            "gemini" => &["", "low", "medium", "high"],
+            "gemini" => &["", "low", "medium", "high", "xhigh", "max"],
             _ => &[],
         };
         if !allowed.contains(&self.agent.reasoning.as_str()) {
@@ -1585,9 +1585,11 @@ fn selection_args(agent: &Agent) -> Vec<String> {
             model = "gemini-3.8-flash".into();
         }
         if model.starts_with("gemini-")
-            && !["-low", "-medium", "-high"]
-                .iter()
-                .any(|suffix| model.ends_with(suffix))
+            && !crate::models::GEMINI_EFFORTS.iter().any(|effort| {
+                model
+                    .strip_suffix(effort)
+                    .is_some_and(|base| base.ends_with('-'))
+            })
         {
             let effort = if agent.reasoning.is_empty() {
                 if model.contains("-pro") {
@@ -2608,7 +2610,19 @@ mod tests {
             selection_args(&r.agent),
             ["--model", "gemini-3.8-flash-high", "--effort", "high"]
         );
-        r.agent.reasoning = "max".into();
+        r.agent.model = "gemini-4-neon".into();
+        r.agent.reasoning = "xhigh".into();
+        assert!(r.validate().is_ok());
+        assert_eq!(
+            selection_args(&r.agent),
+            ["--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]
+        );
+        r.agent.model = "gemini-4-neon-xhigh".into();
+        assert_eq!(
+            selection_args(&r.agent),
+            ["--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]
+        );
+        r.agent.reasoning = "ultra".into();
         assert!(r.validate().is_err());
         r.agent.reasoning = "high\"; run()".into();
         assert!(r.validate().is_err());

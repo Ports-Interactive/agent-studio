@@ -298,7 +298,7 @@ Tauri's native file-drop interception is disabled to let the WebView deliver fil
 
 ## Gemini chats over the Agent Client Protocol
 
-Requested 2026-12-10: "I'm using gemini with agentstudio, but it's missing too many features that claude and codex already have."
+From pull request #6, merged 2026-12-10.
 
 A Gemini chat's reply starts `agy acp --dangerously-skip-permissions` (with `--add-dir` for a selected folder) and drives it over the [Agent Client Protocol](https://agentclientprotocol.com/): `initialize`, `session/new` in the chat's folder, `session/set_mode` to accept-edits, `session/set_model` with the chosen variant (`gemini-4-neon-high`, or the session's own model at the chosen level under Default), then `session/prompt` with the conversation as text and each image as an image block (`src-tauri/src/providers/gemini_acp.rs`). Each reply has its own process and session, as print mode had; nothing parks or resumes it. Background titles and folder icons keep print mode, restricted as before.
 

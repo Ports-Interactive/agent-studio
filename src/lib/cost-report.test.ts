@@ -689,6 +689,14 @@ describe('cost series and colors', () => {
     );
     expect(chosen.get('CLI default')).toBe('var(--chart-rest)');
   });
+
+  it('gives a line without a chart color of its own the color of Other', () => {
+    // Gemini 4 Neon has a model mark of its own, and no --chart-neon to point at.
+    const chosen = costModelColors(
+      read(reply({ start: seconds(30, 9), provider: 'gemini', model: 'gemini-4-neon' })),
+    );
+    expect([...chosen.values()]).toEqual(['var(--chart-rest)']);
+  });
 });
 
 describe('cost labels', () => {

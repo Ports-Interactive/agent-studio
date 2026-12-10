@@ -179,6 +179,100 @@ test('each Claude line has its own print and tint beside its version, and a repl
   await expect(picker.locator('.picker-icon svg')).toBeVisible();
 });
 
+test('each Gemini line, Gemini 4 Neon, Carbon, Hydrogen and Argon among them, has its own print and tint @webkit', async ({
+  page,
+}) => {
+  await mkdir(output, { recursive: true });
+  await mockDesktop(page);
+  const workspace = initialWorkspace();
+  const now = new Date().toISOString();
+  const settings = {
+    ...settingsFor(workspace.preferences, 'gemini'),
+    model: 'gemini-4-neon',
+    reasoning: 'medium' as const,
+  };
+  workspace.conversations.push({
+    id: crypto.randomUUID(),
+    title: 'Gemini marks fixture',
+    settings,
+    createdAt: now,
+    updatedAt: now,
+    messages: [
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: now,
+        blocks: [{ type: 'markdown', text: 'Which model answers?' }],
+      },
+      {
+        id: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        role: 'assistant',
+        status: 'complete',
+        createdAt: now,
+        settings,
+        modelName: 'Gemini 4 Neon',
+        blocks: [{ type: 'markdown', text: 'Neon answers.' }],
+      },
+    ],
+  });
+  // The models Antigravity lists, as the catalog names them, and one of no known line.
+  const models = [
+    ['gemini-4-neon', 'Gemini 4 Neon'],
+    ['gemini-4-carbon', 'Gemini 4 Carbon'],
+    ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+    ['gemini-4-argon', 'Gemini 4 Argon'],
+    ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+    ['gemini-3.1-pro', 'Gemini 3.1 Pro'],
+    ['gemini-exp', 'Gemini Experimental'],
+  ];
+  await page.addInitScript(
+    ({ workspace, models }) => {
+      localStorage.setItem('test-workspace', JSON.stringify(workspace));
+      localStorage.setItem(
+        'test-gemini-models',
+        JSON.stringify(
+          models.map(([id, name]) => ({
+            id,
+            name,
+            reasoningLevels: ['low', 'medium', 'high'],
+            defaultReasoning: 'medium',
+          })),
+        ),
+      );
+    },
+    { workspace, models },
+  );
+  await page.goto('/');
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'Gemini marks fixture', exact: true }).click();
+
+  const avatar = page
+    .getByTestId('message')
+    .filter({ hasText: 'Neon answers.' })
+    .locator('.message-avatar .model-mark');
+  await expect(avatar).toHaveAttribute('data-line', 'neon');
+  await expect(avatar.locator('.version')).toHaveText('4');
+  const picker = page
+    .getByRole('form', { name: 'Message composer', exact: true })
+    .getByRole('combobox', { name: 'Model', exact: true });
+  await expect(picker.locator('.model-mark')).toHaveAttribute('data-line', 'neon');
+  await picker.click();
+  const marks = page.getByRole('option').locator('.model-mark');
+  await expect(marks).toHaveCount(models.length);
+  expect(
+    await marks.evaluateAll((all) => all.map((mark) => mark.getAttribute('data-line'))),
+  ).toEqual(['neon', 'carbon', 'hydrogen', 'argon', 'flash', 'pro', 'gemini']);
+  // Four models that share their version, "4", are told apart by their prints and tints alone.
+  await expect(marks.locator('.version')).toHaveText(['4', '4', '4', '4', '3.8', '3.1']);
+  const icons = await marks.locator('svg').evaluateAll((all) => all.map((icon) => icon.innerHTML));
+  expect(new Set(icons).size).toBe(models.length);
+  const tints = await Promise.all(models.map((_, index) => tint(marks.nth(index))));
+  expect(new Set(tints).size).toBe(models.length);
+  await page.screenshot({ path: `${output}/gemini-picker-${test.info().project.name}.png` });
+});
+
 test('Settings keeps Claude Code and Codex updated automatically and Connections shows their versions', async ({
   page,
 }) => {

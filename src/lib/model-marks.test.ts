@@ -78,6 +78,19 @@ describe('model marks', () => {
       line: 'pro',
       version: '3',
     });
+    // Gemini 4's lines, by the name the catalog gives and by the ID Antigravity lists.
+    for (const [name, line] of [
+      ['Gemini 4 Neon', 'neon'],
+      ['Gemini 4 Carbon', 'carbon'],
+      ['gemini-4-hydrogen', 'hydrogen'],
+      ['Gemini 4 Argon', 'argon'],
+    ])
+      expect(modelMark('gemini', name)).toEqual({
+        line,
+        version: '4',
+        glyph: providers.gemini.mark,
+        color: `var(--model-${line})`,
+      });
     expect(modelMark('gemini', 'Gemini Experimental')).toEqual({
       line: 'gemini',
       glyph: providers.gemini.mark,

@@ -672,16 +672,27 @@ export function costAccountColors(
   return chosen;
 }
 
+// The lines with a chart color of their own (`--chart-<line>` in theme.css); others share Other's.
+const chartLines = new Set<string>([
+  'opus',
+  'fable',
+  'sonnet',
+  'haiku',
+  'mythos',
+  'astra',
+  'sol',
+  'luna',
+  'terra',
+  'gpt',
+]);
+
 /** Each model's color in the report: its line's, paler for the line's less used versions. */
 export function costModelColors(facts: CostFacts): Map<string, string> {
   const taken = new Map<string, number>();
   const chosen = new Map<string, string>();
   for (const model of [...facts.models.values()].sort(bySpend)) {
     const line = modelMark(model.provider as ProviderId, model.name).line;
-    const token =
-      line && line !== 'flash' && line !== 'pro' && line !== 'gemini'
-        ? `var(--chart-${line})`
-        : 'var(--chart-rest)';
+    const token = line && chartLines.has(line) ? `var(--chart-${line})` : 'var(--chart-rest)';
     const shade = taken.get(token) ?? 0;
     taken.set(token, shade + 1);
     chosen.set(model.key, shaded(token, shade));

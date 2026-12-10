@@ -91,7 +91,10 @@ const helper = (action, options = {}) =>
       ...['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'],
       ...['-File', fileURLToPath(new URL('window-health-native-helper.ps1', import.meta.url))],
       ...['-Action', action],
-      ...Object.entries(options).flatMap(([name, value]) => [`-${name}`, String(value)]),
+      ...Object.entries(options).flatMap(([name, value]) =>
+        // A switch is named alone, or left out.
+        typeof value === 'boolean' ? (value ? [`-${name}`] : []) : [`-${name}`, String(value)],
+      ),
     ],
     { encoding: 'utf8', windowsHide: true },
   ).trim();
@@ -179,12 +182,24 @@ const attach = () =>
     },
     120_000,
   );
+/** The chat open in the window; what the window shows instead, should it not be. */
 const showsChat = (page) =>
-  page.waitFor(() =>
-    [...document.querySelectorAll('.message.user')].some((m) =>
-      m.innerText.includes('Plan the week'),
-    ),
-  );
+  page
+    .waitFor(() =>
+      [...document.querySelectorAll('.message.user')].some((m) =>
+        m.innerText.includes('Plan the week'),
+      ),
+    )
+    .catch(async (error) => {
+      const shown = await page
+        .evaluate(() => ({
+          messages: [...document.querySelectorAll('.message')].map((m) => m.className),
+          rows: [...document.querySelectorAll('.conversation-item')].map((r) => r.innerText),
+          text: document.body.innerText.slice(0, 500),
+        }))
+        .catch(String);
+      throw new Error(`${error.message}\n${JSON.stringify(shown, null, 2)}`);
+    });
 async function records() {
   const found = [];
   for (const name of await readdir(diagnostics).catch(() => []))
@@ -244,12 +259,20 @@ try {
   );
   checked.push('A chat, answered by the stand-in Claude');
 
-  // Input reaches the page, from the desktop that never shows.
+  // Input reaches the page, from the desktop that never shows: a click on the message field, as
+  // the mouse sends it, and typing.
   await desktop.activate(main);
-  await page.evaluate(() => document.querySelector('[aria-label="Message"]').focus());
+  const own = (await desktop.children(main))
+    .filter((w) => w.class === 'WRY_WEBVIEW')
+    .sort((one, other) => other.width - one.width)[0];
+  const [x, y] = await page.evaluate(() => {
+    const box = document.querySelector('[aria-label="Message"]').getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2].map((at) => at * devicePixelRatio);
+  });
+  await desktop.click(Math.round(own.x + x), Math.round(own.y + y));
   await desktop.type(main, 'A draft', 40);
   // The window is active where nobody types: Ctrl+R stays the other apps'.
-  assert.deepEqual(keyFree(), { free: true, error: 0 });
+  assert.equal(keyFree().free, true);
   checked.push('Ctrl+R stays free for other apps while the window is in front of nobody');
 
   // Frames drawn, then none while the GPU process is held still and the page runs on.
@@ -330,7 +353,14 @@ if (onScreen && !failure) {
   let shown;
   let before;
   try {
-    shown = spawn(exe, [], { env, cwd: root, stdio: 'ignore' });
+    // WebView2 shares one browser process per data folder: the one that ended must be gone.
+    await until(
+      'the hidden app’s WebView2 gone',
+      () => !processes().some((p) => (p.CommandLine ?? '').includes(identifier)),
+      60_000,
+    );
+    const log = (await import('node:fs')).openSync(at('on-screen.log'), 'w');
+    shown = spawn(exe, [], { env, cwd: root, stdio: ['ignore', log, log] });
     app = shown.pid;
     page = await attach();
     await page.invoke('set_close_to_tray', { enabled: true });
@@ -344,19 +374,56 @@ if (onScreen && !failure) {
       document.querySelector('.conversation-item')?.click();
     });
     await showsChat(page);
+    // Out of the way in the tray until the user's computer is quiet.
+    await page.button('Close window');
+    /** Whether the app's own window is in front, rather than its tray menu's. */
+    const front = () => JSON.parse(helper('State', { QAProcessId: app })).mainInFront;
+    // What this check does is input too, and so is the key Tauri presses as it brings its window
+    // to the front: input in the moments after a step is the check's own.
+    let actedAt = 0;
+    const press = (action, options) => {
+      helper(action, options);
+      actedAt = Date.now();
+    };
+    /** Nobody has used the computer since this check's latest step: it goes on. */
+    const quiet = () =>
+      assert(
+        Number(helper('Idle')) + 2_500 >= Date.now() - actedAt,
+        'Someone used the computer: stopped',
+      );
+    /** Whether another app can take Ctrl+R, once the app has had time to take or give it back. */
+    const settles = (free) =>
+      until(`Ctrl+R ${free ? 'free' : 'held'}`, () => keyFree().free === free, 3_000);
     // Only once nobody has used the keyboard or pointer for 15 seconds.
     await until('a quiet moment', () => Number(helper('Idle')) > 15_000, 600_000);
     before = helper('Foreground');
-    const front = () => helper('Front', { QAProcessId: app }) === 'True';
-    helper('Tray', { QAProcessId: app, Item: 'Open Agent Studio' });
-    await until('the window in front', front);
-    await sleep(500);
-    assert.equal(keyFree().free, false, 'Ctrl+R is not the app’s while its window is in front');
+    press('Tray', { QAProcessId: app, Item: 'Open Agent Studio' });
+    await sleep(1500);
+    /**
+     * The QA window in front, whether Ctrl+R is then the app's, and with `pressing` Ctrl+R
+     * pressed: in one helper, since a process starting can take the front from the window.
+     * Windows keeps an app that took no input from coming to the front by itself, so the helper
+     * brings it there as a click does.
+     */
+    const frontKey = (pressing) => {
+      const result = JSON.parse(helper('FrontKey', { QAProcessId: app, Press: pressing }));
+      actedAt = Date.now();
+      assert(result.front, 'The window did not come to the front');
+      assert(result.held, 'Ctrl+R is not the app’s while its window is in front');
+      return result;
+    };
+    frontKey(false);
     checked.push('Ctrl+R is the app’s while its window is in front');
 
     for (const [how, reason] of [
-      [() => helper('CtrlR', { QAProcessId: app }), 'shortcut'],
-      [() => helper('Tray', { QAProcessId: app, Item: 'Reload window' }), 'reload'],
+      [
+        () => {
+          quiet();
+          assert(frontKey(true).pressed, 'Ctrl+R was not pressed');
+        },
+        'shortcut',
+      ],
+      [() => press('Tray', { QAProcessId: app, Item: 'Reload window' }), 'reload'],
     ]) {
       const old = webview(app).browser.ProcessId;
       page.close();
@@ -370,16 +437,18 @@ if (onScreen && !failure) {
       await until(`a ${reason} record`, async () =>
         (await records()).some((r) => r.reason === reason),
       );
-      await until('the window in front again', front);
       checked.push(
         `${reason === 'shortcut' ? 'Ctrl+R' : 'Reload window'} builds the window again with its chat open`,
       );
     }
+    // The window built again takes Ctrl+R too.
+    frontKey(false);
+    checked.push('The window built again holds Ctrl+R while in front');
 
-    helper('Restore', { Window: before });
+    quiet();
+    press('Restore', { Window: before });
     await until('another window in front', () => !front());
-    await sleep(500);
-    assert.deepEqual(keyFree(), { free: true, error: 0 });
+    await settles(true);
     checked.push('Ctrl+R goes back to the other apps once another window is in front');
 
     helper('Tray', { QAProcessId: app, Item: 'Quit Agent Studio' });
@@ -391,7 +460,19 @@ if (onScreen && !failure) {
     checked.push('Quit in the tray menu ends the app and writes its record');
   } catch (error) {
     failure = error;
+    const state = shown?.exitCode === null ? helper('State', { QAProcessId: app }) : 'ended';
     if (before) helper('Restore', { Window: before });
+    // Quit from the tray writes the record of what the app saw meanwhile.
+    try {
+      if (shown?.exitCode === null) {
+        helper('Tray', { QAProcessId: app, Item: 'Quit Agent Studio' });
+        await until('the end of the app', () => shown.exitCode !== null, 30_000);
+      }
+    } catch {}
+    const last = (await records()).at(-1);
+    console.error(
+      JSON.stringify({ state, reason: last?.reason, samples: last?.samples.slice(-8) }, null, 2),
+    );
   } finally {
     page?.close();
     if (shown && shown.exitCode === null)

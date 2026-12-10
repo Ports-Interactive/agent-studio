@@ -3,10 +3,11 @@
 # front and putting one back there, choosing an item of the QA app's tray menu with the menu's own
 # keyboard handling, whether Ctrl+R is free for other apps, and pressing Ctrl+R.
 param(
-  [Parameter(Mandatory)][ValidateSet('Idle', 'Foreground', 'Restore', 'Front', 'Tray', 'KeyFree', 'CtrlR')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('Idle', 'Foreground', 'Restore', 'State', 'Tray', 'KeyFree', 'FrontKey')][string]$Action,
   [int]$QAProcessId = 0,
   [long]$Window = 0,
-  [string]$Item = ''
+  [string]$Item = '',
+  [switch]$Press
 )
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -56,16 +57,24 @@ public static class HealthQA {
     }, IntPtr.Zero);
     return found;
   }
-  // Puts a window in front the way a click on it would, from a process that is not in front.
+  // Puts a window in front the way a click on it would, from a process that is not in front:
+  // Windows lets the process that gave the latest input do so, and a key no app uses
+  // (VK_NONAME) is that input.
   public static bool Restore(IntPtr h) {
-    uint ignored;
-    uint front = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
-    uint mine = GetCurrentThreadId();
-    AttachThreadInput(mine, front, true);
-    BringWindowToTop(h);
-    bool done = SetForegroundWindow(h);
-    AttachThreadInput(mine, front, false);
-    return done;
+    var size = Marshal.SizeOf(typeof(KeyInput));
+    for (int attempt = 0; attempt < 3; attempt++) {
+      SendInput(2, new KeyInput[] { new KeyInput { Type = 1, Vk = 0xFC }, new KeyInput { Type = 1, Vk = 0xFC, Flags = 2 } }, size);
+      uint ignored;
+      uint front = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
+      uint mine = GetCurrentThreadId();
+      AttachThreadInput(mine, front, true);
+      BringWindowToTop(h);
+      bool done = SetForegroundWindow(h);
+      AttachThreadInput(mine, front, false);
+      if (done && GetForegroundWindow() == h) return true;
+      System.Threading.Thread.Sleep(200);
+    }
+    return GetForegroundWindow() == h;
   }
   public static string KeyFree() {
     bool free = RegisterHotKey(IntPtr.Zero, 77, 0x4002, 0x52);
@@ -94,17 +103,33 @@ switch ($Action) {
   'Idle' { [HealthQA]::Idle() }
   'Foreground' { [long][HealthQA]::GetForegroundWindow() }
   'Restore' { [HealthQA]::Restore([IntPtr]$Window) }
-  'Front' {
+  'State' {
+    $main = [HealthQA]::Find((QAApp), 'Tauri Window')
     $owner = [uint32]0
     [void][HealthQA]::GetWindowThreadProcessId([HealthQA]::GetForegroundWindow(), [ref]$owner)
-    $owner -eq (QAApp)
+    $foreground = [HealthQA]::GetForegroundWindow()
+    $class = New-Object System.Text.StringBuilder 256
+    [void][HealthQA]::GetClassName($foreground, $class, 256)
+    @{ visible = $main -ne [IntPtr]::Zero -and [HealthQA]::IsWindowVisible($main); front = $owner -eq (QAApp); mainInFront = $foreground -eq $main; foregroundClass = $class.ToString(); foregroundProcess = $owner } | ConvertTo-Json -Compress
   }
   'KeyFree' { [HealthQA]::KeyFree() }
-  'CtrlR' {
-    $owner = [uint32]0
-    [void][HealthQA]::GetWindowThreadProcessId([HealthQA]::GetForegroundWindow(), [ref]$owner)
-    if ($owner -ne (QAApp)) { throw 'The QA app is not in front.' }
-    [HealthQA]::CtrlR()
+  # In one process, since a process starting can take the front from the QA window: the QA
+  # window in front, whether Ctrl+R is then the app's, and with -Press, Ctrl+R pressed.
+  'FrontKey' {
+    $main = [HealthQA]::Find((QAApp), 'Tauri Window')
+    if ([HealthQA]::GetForegroundWindow() -ne $main) { [void][HealthQA]::Restore($main) }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ([HealthQA]::GetForegroundWindow() -ne $main -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+    $front = [HealthQA]::GetForegroundWindow() -eq $main
+    $held = $false
+    $deadline = (Get-Date).AddSeconds(3)
+    while ($front -and !$held -and (Get-Date) -lt $deadline) {
+      $held = !(ConvertFrom-Json ([HealthQA]::KeyFree())).free
+      if (!$held) { Start-Sleep -Milliseconds 100 }
+    }
+    $pressed = $false
+    if ($Press -and $front -and $held -and [HealthQA]::GetForegroundWindow() -eq $main) { $pressed = [HealthQA]::CtrlR() -eq 4 }
+    @{ front = $front; held = $held; pressed = $pressed } | ConvertTo-Json -Compress
   }
   'Tray' {
     $pid32 = QAApp

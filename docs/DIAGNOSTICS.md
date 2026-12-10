@@ -329,7 +329,13 @@ What the app does now:
   it asks with `studio-reloading`, the page saves its drafts and unsaved changes and answers with
   `window_reload_ready` and the chat it shows, and the app waits at most 3 seconds. The new page
   opens that chat (`app_session`'s `chat`), and does so after any reload of the window, with the
-  chat the page last named in a check-in.
+  chat the page before last named. The app notes it as the new page begins to load
+  (`page_started` in `watchdog.rs`): the new page checks in before it has chosen a chat, which in
+  the first native run left the window built again on a new chat.
+- **Ctrl+R is the app's own only while its window is in front on the desktop the keyboard
+  uses** (`in_front` in `window_recovery.rs`). A hotkey holds the key for every desktop of the
+  session, so a window in front on a desktop of its own, as native checks run one, or while the
+  screen is locked, holds nothing, and its drawing is not judged there either.
 
 ## Reports and dumps
 

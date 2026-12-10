@@ -677,7 +677,7 @@ async fn app_session() -> AppSession {
     let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
     AppSession {
         reloaded,
-        chat: reloaded.then(watchdog::open_chat).flatten(),
+        chat: reloaded.then(watchdog::reopen_chat).flatten(),
         ..app_session_started().clone()
     }
 }
@@ -2200,6 +2200,8 @@ pub fn run() {
             {
                 // Replies run on through a reload, and the new document follows them again.
                 webview.state::<runner::Runs>().reloaded();
+                // It opens the chat the old document showed.
+                watchdog::page_started();
                 // The claude.ai panes belonged to the old document's panels.
                 claude_pages::page_loaded(webview.app_handle());
                 for token in plugins::active_tokens() {

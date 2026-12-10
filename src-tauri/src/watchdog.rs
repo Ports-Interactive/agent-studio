@@ -85,9 +85,12 @@ impl Watchdog {
     }
 }
 
-/// The chat the page last said it showed, which the next page of this process opens again
-/// (`app_session` in lib.rs): a window built again shows what the old one did.
+/// The chat the page last said it showed.
 static OPEN_CHAT: Mutex<Option<String>> = Mutex::new(None);
+/// The chat the page before showed as this one began to load, which it opens again
+/// (`app_session` in lib.rs): a window built again shows what the old one did. Taken as the page
+/// starts, since the new page checks in before it has chosen its chat.
+static REOPEN: Mutex<Option<String>> = Mutex::new(None);
 
 /// Keeps the chat the page shows, when it names one the way chat ids are written.
 pub fn set_open_chat(chat: Option<String>) {
@@ -97,9 +100,18 @@ pub fn set_open_chat(chat: Option<String>) {
     *OPEN_CHAT.lock().unwrap_or_else(PoisonError::into_inner) = chat;
 }
 
-/// The chat the page last said it showed.
-pub fn open_chat() -> Option<String> {
-    OPEN_CHAT
+/// A page of the window began to load: the chat the page before showed is the one it opens.
+pub fn page_started() {
+    let shown = OPEN_CHAT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    *REOPEN.lock().unwrap_or_else(PoisonError::into_inner) = shown;
+}
+
+/// The chat the page that is loading opens again.
+pub fn reopen_chat() -> Option<String> {
+    REOPEN
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
@@ -1460,18 +1472,22 @@ mod tests {
     }
 
     #[test]
-    fn the_open_chat_is_kept_only_when_named_as_chats_are() {
-        set_open_chat(Some("4f1c2d3e-0000-4000-8000-000000000001".into()));
-        assert_eq!(
-            open_chat().as_deref(),
-            Some("4f1c2d3e-0000-4000-8000-000000000001")
-        );
+    fn a_page_opens_the_chat_the_page_before_showed_whatever_it_says_first() {
+        let chat = "4f1c2d3e-0000-4000-8000-000000000001";
+        set_open_chat(Some(chat.into()));
+        page_started();
+        // The new page checks in before it has chosen its chat.
+        set_open_chat(None);
+        assert_eq!(reopen_chat().as_deref(), Some(chat));
+        // Only ids written as chat ids are kept.
         for name in ["..\\chats", "", "a b", &"a".repeat(65)] {
             set_open_chat(Some(name.into()));
-            assert_eq!(open_chat(), None);
+            page_started();
+            assert_eq!(reopen_chat(), None);
         }
-        set_open_chat(Some("4f1c2d3e".into()));
+        set_open_chat(Some(chat.into()));
         set_open_chat(None);
-        assert_eq!(open_chat(), None);
+        page_started();
+        assert_eq!(reopen_chat(), None);
     }
 }

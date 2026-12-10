@@ -57,7 +57,7 @@ test('each chat keeps its unsent draft across switching, restarts and sending', 
   await expect
     .poll(() => savedTexts(page))
     .toEqual(['Unsent reply for the first chat', 'Unsent reply for the second chat']);
-  // Drafts belong to this device: never part of the portable workspace.
+  // Drafts are never part of the portable workspace.
   expect(await page.evaluate(() => localStorage.getItem('test-workspace'))).not.toContain(
     'Unsent reply',
   );
@@ -151,7 +151,7 @@ test('every new chat is a scratch chat that waits in its folder until it is sent
   await expect(folderScratches(page, 'studio')).toHaveCount(0);
   await expect(input(page)).toHaveValue('First idea\nwith its details');
   await expect.poll(() => savedTexts(page)).toEqual(['First idea\nwith its details']);
-  // Scratch chats stay on this device.
+  // Nor are scratch chats.
   expect(await page.evaluate(() => localStorage.getItem('test-workspace'))).not.toContain(
     'First idea',
   );

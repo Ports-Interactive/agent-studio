@@ -1,5 +1,6 @@
-//! Unsent composer drafts saved on this device only. They are never part of the workspace,
-//! workspace exports, or relay sync.
+//! Unsent composer drafts saved on this device. The window also sends them to the relay's drafts
+//! store, which shows them on the workspace's other devices (relay/drafts.ts); they are never part
+//! of the workspace, its exports, or its sync.
 use std::{io::Write, path::Path, sync::Mutex};
 use tauri::Manager;
 

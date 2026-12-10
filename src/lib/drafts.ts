@@ -4,9 +4,11 @@ import type { DraftImage } from './images';
 import { hasMention, mentionSchema, retainMentions, type Mention } from './mentions';
 
 /**
- * Unsent composer content for one conversation, or for one scratch chat. Drafts belong to this
- * device: they are saved in its local storage only, never added to the workspace, exported, or
- * relayed. Attached images stay with a draft while the app is open but are not saved.
+ * Unsent composer content for one conversation, or for one scratch chat. Drafts are saved on this
+ * device and, through the relay's drafts store (relay/drafts.ts), shown by every device of the
+ * workspace (requested 2026-12-10: "Can you show the drafts on the PWA/visualizer as well?"), but
+ * never added to the workspace or its exports. Attached images stay with a draft on the device
+ * that attached them while the app is open, and are neither saved nor sent.
  */
 export type Draft = {
   text: string;
@@ -57,7 +59,9 @@ export const hasDraft = (draft?: Pick<Draft, 'text' | 'images'>) =>
 export function sameDraft(a: DraftContent, b: DraftContent) {
   return (
     a.text === b.text &&
-    a.mentionScope === b.mentionScope &&
+    // Where mentions were chosen matters only while there are some: a draft read back from where
+    // it was saved, here or on another device, has no scope without them.
+    (a.mentionScope === b.mentionScope || (!a.mentions.length && !b.mentions.length)) &&
     a.images.length === b.images.length &&
     a.images.every((image, index) => image.id === b.images[index].id) &&
     JSON.stringify(a.mentions) === JSON.stringify(b.mentions) &&
@@ -85,6 +89,7 @@ const savedScratchSchema = z.object({
     .object({ mode: z.enum(['workflow', 'mission']), id: z.string().uuid().optional() })
     .optional(),
 });
+const stamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const savedDraftSchema = z.object({
   key: z
     .string()
@@ -95,12 +100,63 @@ const savedDraftSchema = z.object({
   staleMentions: z.array(z.string().min(1)).min(1).optional(),
   mentionScope: z.string().min(1).optional(),
   scratch: savedScratchSchema.optional(),
-  updatedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  updatedAt: stamp,
+  // When the version of it was written that the relay was last known to hold, from which what
+  // was written here since tells itself apart (src/lib/draft-exchange.ts).
+  shared: stamp.optional(),
 });
 export type SavedDraft = z.infer<typeof savedDraftSchema>;
-export type SavedDrafts = { version: 1; drafts: SavedDraft[] };
+/**
+ * A draft that was sent, emptied or discarded, kept for as long as the relay keeps one, so that a
+ * copy of it another device still holds does not come back.
+ */
+export type ClearedDraft = { key: string; updatedAt: number; shared?: number };
+export const clearedKept = 30 * 24 * 60 * 60 * 1000;
+export type SavedDrafts = { version: 1; drafts: SavedDraft[]; cleared?: ClearedDraft[] };
 /** A draft set or cleared in this window, applied over the copy saved on this device. */
-export type DraftChange = { at: number; draft?: SavedDraft };
+export type DraftChange = { at: number; draft?: SavedDraft; shared?: number };
+/** A draft as the relay keeps it: what a device saves of it, or the time it was cleared. */
+export type DraftEntry =
+  Omit<SavedDraft, 'shared'> | { key: string; updatedAt: number; cleared: true };
+
+const clearedSchema = z.object({
+  key: z.string(),
+  updatedAt: stamp,
+  shared: stamp.optional().catch(undefined),
+});
+/** The drafts every device shows: a chat's, and a scratch chat's. */
+export const sharedDraft = (key: string) =>
+  /^(?:chat|scratch):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key);
+const follow = (first: string, then: string) =>
+  then.trim() ? `${first.trimEnd()}\n\n${then.trimStart()}` : first.trimEnd();
+/**
+ * A draft's text after two devices changed it before either saw what the other did. `before` is
+ * what both had, unless this one no longer knows. A change only one made stands; of two, both
+ * texts stay, theirs first, unless one holds the other. Where one put a text ahead of what both
+ * had, as this does and a queued message taken back does, what the other made of that follows
+ * it, which is nothing once it was sent.
+ */
+export function mergeDrafts(before: string | undefined, theirs: string, mine: string): string {
+  if (mine === before || mine === theirs) return theirs;
+  if (theirs === before) return mine;
+  const tail = before?.trim() ? `\n\n${before.trim()}` : undefined;
+  for (const [ahead, other] of [
+    [theirs.trimEnd(), mine],
+    [mine.trimEnd(), theirs],
+  ])
+    if (tail && ahead.endsWith(tail)) return follow(ahead.slice(0, -tail.length), other);
+  if (theirs.includes(mine.trim())) return theirs;
+  if (mine.includes(theirs.trim())) return mine;
+  return follow(theirs, mine);
+}
+/** When this device last knew a draft to change: written here or elsewhere, or cleared. */
+export const knownAt = (draft: { updatedAt: number } | undefined, cleared: number | undefined) =>
+  Math.max(draft?.updatedAt ?? -1, cleared ?? -1);
+/**
+ * The time of a change made here, after every version of the draft this device knows, so that it
+ * replaces them on every device however far their clocks are apart.
+ */
+export const nextStamp = (known: number, now = Date.now()) => Math.max(now, known + 1);
 
 function parseScratch(value: unknown): SavedScratch | undefined {
   const parsed = savedScratchSchema.safeParse(value);
@@ -115,12 +171,13 @@ function parseSavedDraft(value: unknown): SavedDraft | undefined {
   const parsed = savedDraftSchema.safeParse(value);
   if (parsed.success) return parsed.data;
   // Unreadable mention metadata or settings must not discard the text itself.
-  const { key, text, updatedAt, scratch } = (value ?? {}) as Record<string, unknown>;
+  const { key, text, updatedAt, scratch, shared } = (value ?? {}) as Record<string, unknown>;
   const textOnly = savedDraftSchema.safeParse({
     key,
     text,
     updatedAt,
     scratch: parseScratch(scratch),
+    shared: stamp.safeParse(shared).data,
   });
   return textOnly.success ? textOnly.data : undefined;
 }
@@ -136,6 +193,38 @@ export function readSavedDrafts(value: unknown): Map<string, SavedDraft> {
       drafts.set(draft.key, draft);
   }
   return drafts;
+}
+
+/** The drafts a saved copy remembers as cleared within the last month, by key. */
+export function readClearedDrafts(value: unknown, now = Date.now()): Map<string, ClearedDraft> {
+  const cleared = new Map<string, ClearedDraft>();
+  const file = z.object({ version: z.literal(1), cleared: z.array(z.unknown()) }).safeParse(value);
+  if (!file.success) return cleared;
+  for (const entry of file.data.cleared) {
+    const read = clearedSchema.safeParse(entry);
+    if (!read.success || !sharedDraft(read.data.key) || now - read.data.updatedAt > clearedKept)
+      continue;
+    if ((cleared.get(read.data.key)?.updatedAt ?? -1) < read.data.updatedAt)
+      cleared.set(read.data.key, read.data);
+  }
+  return cleared;
+}
+
+/**
+ * Reads the drafts the relay sent leniently: one this release cannot read is left out, and the
+ * copy this device holds stays.
+ */
+export function readDraftEntries(value: unknown): DraftEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): DraftEntry[] => {
+    if ((item as { cleared?: unknown } | null)?.cleared === true) {
+      const cleared = clearedSchema.safeParse(item);
+      if (!cleared.success || !sharedDraft(cleared.data.key)) return [];
+      return [{ key: cleared.data.key, updatedAt: cleared.data.updatedAt, cleared: true }];
+    }
+    const draft = parseSavedDraft(item);
+    return draft && sharedDraft(draft.key) ? [draft] : [];
+  });
 }
 
 export function restoredDraft(saved: SavedDraft): Draft {
@@ -210,24 +299,45 @@ export function savedDraft(
   });
 }
 
-/** Every draft, the most recently edited first. */
-export function savedDraftsFile(drafts: Iterable<SavedDraft>): SavedDrafts {
-  return { version: 1, drafts: [...drafts].sort((a, b) => b.updatedAt - a.updatedAt) };
+/**
+ * Every draft, the most recently edited first, with those cleared within the last month that no
+ * later draft of their key replaced.
+ */
+export function savedDraftsFile(
+  drafts: Iterable<SavedDraft>,
+  cleared: Iterable<ClearedDraft> = [],
+  now = Date.now(),
+): SavedDrafts {
+  const kept = [...drafts].sort((a, b) => b.updatedAt - a.updatedAt);
+  const live = new Map(kept.map((draft) => [draft.key, draft.updatedAt]));
+  const gone = [...cleared]
+    .filter((c) => (live.get(c.key) ?? -1) < c.updatedAt && now - c.updatedAt <= clearedKept)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  return { version: 1, drafts: kept, ...(gone.length ? { cleared: gone } : {}) };
 }
 
 /**
  * Applies this window's changes over the saved copy. Drafts saved by another window stay, and a
- * newer save for the same chat is not replaced by an older change.
+ * newer save or clearing for the same chat is not replaced by an older change.
  */
 export function mergeSavedDrafts(
   saved: Map<string, SavedDraft>,
   changes: Map<string, DraftChange>,
+  cleared: Map<string, ClearedDraft> = new Map(),
+  now = Date.now(),
 ): SavedDrafts {
   const next = new Map(saved);
+  const gone = new Map(cleared);
   for (const [key, change] of changes) {
-    if ((next.get(key)?.updatedAt ?? -1) > change.at) continue;
-    if (change.draft) next.set(key, change.draft);
-    else next.delete(key);
+    if (knownAt(next.get(key), gone.get(key)?.updatedAt) > change.at) continue;
+    if (change.draft) {
+      next.set(key, change.draft);
+      gone.delete(key);
+    } else {
+      next.delete(key);
+      const shared = change.shared === undefined ? {} : { shared: change.shared };
+      if (sharedDraft(key)) gone.set(key, { key, updatedAt: change.at, ...shared });
+    }
   }
-  return savedDraftsFile(next.values());
+  return savedDraftsFile(next.values(), gone.values(), now);
 }

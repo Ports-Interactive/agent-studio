@@ -34,6 +34,7 @@ import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
 import type { InstalledFont } from './fonts';
 import type { SavedDrafts } from './drafts';
+import type { DraftAnswer, DraftStore, SentDraft } from './draft-exchange';
 import type { UsageSnapshot } from './usage';
 import {
   AccountUpdateGate,
@@ -1401,6 +1402,9 @@ function notifyRelayConnection(ready: boolean) {
   // The revision answer named the workflow store before the connection counted as made, so the
   // page chose this computer's own store then: it chooses again now.
   else announceWorkflows();
+  // Drafts written meanwhile go out once the connection is made again.
+  if (!ready) noteDrafts(undefined);
+  else announceDrafts();
   for (const listener of relayConnectionListeners) listener(ready);
 }
 
@@ -1618,7 +1622,10 @@ async function relayRaw(
       },
       body: text,
       cache: 'no-store',
-      keepalive: path === 'v1/notification-view',
+      keepalive:
+        path === 'v1/notification-view' ||
+        // A draft goes out as its page is left. A browser sends 64 KB of such requests at most.
+        (path === 'v1/drafts/write' && text!.length < 16_000),
       redirect: 'error',
       signal: controller.signal,
     });
@@ -1840,6 +1847,7 @@ const oldRelayImages = 'Update the relay to sync conversations with images.';
 function noteImageStore(probe: { status: number; body: any }) {
   if (probe.status !== 200) return;
   noteWorkflows(probe.body?.workflows);
+  noteDrafts(probe.body?.drafts);
   relayStoresImages = probe.body?.images === 1;
   relayLight = probe.body?.light === 1;
   relayPages = relayLight && probe.body?.pages === 1;
@@ -4614,7 +4622,8 @@ export async function saveWorkspace(
   updatePendingBadge(iconCount(workspace));
   return bytes;
 }
-// Unsent drafts stay on this device: never in the workspace, exports, or relay sync.
+// Unsent drafts are saved on this device, and go to the relay's drafts store (relay/drafts.ts)
+// rather than the workspace, its exports or its sync.
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {
   if (desktop()) return invoke('load_drafts');
   if (!scope) return null;
@@ -5440,6 +5449,43 @@ function announceWorkflows() {
   if (relayWorkflows === undefined) return;
   for (const listener of workflowRevisionListeners) listener(relayWorkflows);
 }
+/**
+ * The relay's store of unsent drafts (relay/drafts.ts), as its last answer named it. A server
+ * host, where nobody writes, takes no part.
+ */
+let relayDraftStore: DraftStore | undefined;
+const draftStoreListeners = new Set<(store: DraftStore | undefined) => void>();
+const draftStoreSchema = z.object({
+  id: z.string().min(1),
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
+function noteDrafts(value: unknown) {
+  const read = draftStoreSchema.safeParse(value);
+  const next = read.success && !serverHost() ? read.data : undefined;
+  if (next?.id === relayDraftStore?.id && next?.revision === relayDraftStore?.revision) return;
+  relayDraftStore = next;
+  for (const listener of draftStoreListeners) listener(next);
+}
+function announceDrafts() {
+  if (relayDraftStore) for (const listener of draftStoreListeners) listener(relayDraftStore);
+}
+/** The relay's drafts store, while this device reaches one that has it. */
+export const relayDrafts = () => (relayConnected ? relayDraftStore : undefined);
+export function watchRelayDrafts(listener: (store: DraftStore | undefined) => void) {
+  draftStoreListeners.add(listener);
+  return () => void draftStoreListeners.delete(listener);
+}
+async function draftsCall(path: string, body: unknown): Promise<DraftAnswer> {
+  const answer = await relayApi<DraftAnswer>('POST', path, body);
+  // Where the store now stands, which the next poll has nothing to tell of.
+  if (relayDraftStore) relayDraftStore = draftStoreSchema.parse(answer);
+  return answer;
+}
+/** The drafts that changed after a revision of the store. */
+export const readRelayDrafts = (since: number) => draftsCall('v1/drafts/read', { since });
+/** Sends drafts, and answers as a read does, with those the store now holds of all it was sent. */
+export const writeRelayDrafts = (since: number, drafts: SentDraft[]) =>
+  draftsCall('v1/drafts/write', { since, drafts });
 /** The revision of the relay's workflow store, while this device reaches one that has it. */
 export const relayWorkflowRevision = () => (relayConnected ? relayWorkflows : undefined);
 export function watchRelayWorkflows(listener: (revision: number | undefined) => void) {

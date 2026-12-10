@@ -487,6 +487,7 @@ describe('real HTTP relay', () => {
         light: 1,
         pages: 1,
         workflows: 0,
+        drafts: { id: expect.any(String), revision: 0 },
       },
     });
   });
@@ -1575,6 +1576,7 @@ describe('real HTTP relay', () => {
       light: 1,
       pages: 1,
       workflows: 0,
+      drafts: { id: expect.any(String), revision: 0 },
     });
     const workspace = emptyShared();
     workspace.fleet.computers.push({ id: crypto.randomUUID(), name: 'Desktop' });
@@ -1587,6 +1589,7 @@ describe('real HTTP relay', () => {
       light: 1,
       pages: 1,
       workflows: 0,
+      drafts: { id: expect.any(String), revision: 0 },
     });
   });
   it('routes work to the exact environment, claims once, streams progress, cancels and deduplicates submissions', async () => {

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clearedKept,
   draftKey,
   hasDraft,
+  knownAt,
+  mergeDrafts,
   mergeSavedDrafts,
+  nextStamp,
+  readClearedDrafts,
+  readDraftEntries,
   readSavedDrafts,
   restoredDraft,
+  sharedDraft,
   sameDraft,
   savedDraft,
   savedDraftsFile,
@@ -237,6 +244,113 @@ describe('composer drafts', () => {
     expect(legacy('folder:not/a/location')).toBeUndefined();
   });
 
+  it('remembers cleared drafts for a month, until a later draft of their chat replaces them', () => {
+    const now = 100 * 86_400_000;
+    const [a, b, c, d] = Array.from({ length: 4 }, () => draftKey.chat(crypto.randomUUID()));
+    const stored = new Map([[a, saved(a, 'Sent from here', 10)]]);
+    const merged = mergeSavedDrafts(
+      stored,
+      new Map<string, DraftChange>([
+        // With the version of it the relay was last known to hold.
+        [a, { at: now - 5, shared: 10 }],
+        [b, { at: now - 4 }],
+        // Earlier releases' new-chat drafts are no one else's: they leave nothing behind.
+        ['folder:desktop/a', { at: now - 3 }],
+      ]),
+      new Map([
+        [c, { key: c, updatedAt: now - clearedKept - 1 }],
+        [d, { key: d, updatedAt: now - 9, shared: now - 9 }],
+      ]),
+      now,
+    );
+    const cleared = [
+      { key: b, updatedAt: now - 4 },
+      { key: a, updatedAt: now - 5, shared: 10 },
+      { key: d, updatedAt: now - 9, shared: now - 9 },
+    ];
+    expect(merged).toEqual({ version: 1, drafts: [], cleared });
+    expect([...readClearedDrafts(merged, now).values()]).toEqual(cleared);
+    expect(readClearedDrafts(merged, now + clearedKept - 8).has(d)).toBe(false);
+    expect(readClearedDrafts({ version: 1, drafts: [] }).size).toBe(0);
+    // A change older than the clearing does not bring the draft back; a later one does.
+    const kept = new Map([[a, { key: a, updatedAt: now - 5 }]]);
+    expect(
+      mergeSavedDrafts(
+        new Map(),
+        new Map([[a, { at: now - 6, draft: saved(a, 'Old', now - 6) }]]),
+        kept,
+        now,
+      ),
+    ).toEqual({ version: 1, drafts: [], cleared: [{ key: a, updatedAt: now - 5 }] });
+    expect(
+      mergeSavedDrafts(
+        new Map(),
+        new Map([[a, { at: now - 1, draft: saved(a, 'Again', now - 1) }]]),
+        kept,
+        now,
+      ),
+    ).toEqual({ version: 1, drafts: [saved(a, 'Again', now - 1)] });
+  });
+
+  it('reads the drafts the relay sends, and stamps changes after every version known', () => {
+    const chat = draftKey.chat(crypto.randomUUID());
+    const scratch = draftKey.scratch(crypto.randomUUID());
+    expect(sharedDraft(chat) && sharedDraft(scratch)).toBe(true);
+    expect(sharedDraft('chat:a') || sharedDraft(`folder:${location.computerId}`)).toBe(false);
+    expect(
+      readDraftEntries([
+        { key: chat, text: 'Typed on the phone', updatedAt: 5, later: 'dropped' },
+        { key: scratch, text: 'Idea', scratch: place, updatedAt: 6 },
+        { key: chat, updatedAt: 7, cleared: true, text: 'dropped' },
+        { key: 'chat:a', text: 'Not a chat of a workspace', updatedAt: 8 },
+        { key: chat, text: '', updatedAt: 9 },
+        { key: chat, updatedAt: -1, cleared: true },
+        null,
+      ]),
+    ).toEqual([
+      saved(chat, 'Typed on the phone', 5),
+      { ...saved(scratch, 'Idea', 6), scratch: place },
+      { key: chat, updatedAt: 7, cleared: true },
+    ]);
+    expect(readDraftEntries({})).toEqual([]);
+    expect(knownAt(undefined, undefined)).toBe(-1);
+    expect(knownAt({ updatedAt: 5 }, 9)).toBe(9);
+    expect(nextStamp(-1, 100)).toBe(100);
+    // A device whose clock is behind still writes after what it received.
+    expect(nextStamp(500, 100)).toBe(501);
+  });
+
+  it('puts together what two devices made of a draft before either saw the other’s', () => {
+    // What only one of them changed stands.
+    expect(mergeDrafts('Before', 'Theirs', 'Before')).toBe('Theirs');
+    expect(mergeDrafts('Before', 'Before', 'Mine')).toBe('Mine');
+    expect(mergeDrafts('Before', '', 'Before')).toBe('');
+    expect(mergeDrafts('Before', 'Same', 'Same')).toBe('Same');
+    // Of two changes both stay, theirs first, unless one holds the other.
+    expect(mergeDrafts('', 'On the phone', 'Typed here')).toBe('On the phone\n\nTyped here');
+    expect(mergeDrafts('Before', 'Theirs\n', '\n Mine ')).toBe('Theirs\n\nMine ');
+    expect(mergeDrafts('Fix', 'Fix the login bug', 'Fix the login')).toBe('Fix the login bug');
+    expect(mergeDrafts('Fix', 'Fix the login', 'Fix the login bug ')).toBe('Fix the login bug ');
+    // A draft cleared by one gives way to what the other wrote.
+    expect(mergeDrafts('Before', '', 'Before and after')).toBe('Before and after');
+    expect(mergeDrafts('Before', 'Before and after', '')).toBe('Before and after');
+    // So they do where this device no longer knows what both had.
+    expect(mergeDrafts(undefined, 'Theirs', 'Mine')).toBe('Theirs\n\nMine');
+    expect(mergeDrafts(undefined, 'Theirs', '')).toBe('Theirs');
+    expect(mergeDrafts(undefined, 'Same', 'Same')).toBe('Same');
+    // A text put ahead of what both had stays ahead of what the other made of that.
+    expect(mergeDrafts('Before', 'Queued\n\nBefore', 'Before and after ')).toBe(
+      'Queued\n\nBefore and after ',
+    );
+    expect(mergeDrafts('Before', 'Before and after', 'Queued\n\nBefore')).toBe(
+      'Queued\n\nBefore and after',
+    );
+    expect(mergeDrafts('Before', 'One\n\nBefore', 'Two\n\nBefore')).toBe('One\n\nTwo\n\nBefore');
+    // What the other sent does not come back with it.
+    expect(mergeDrafts('Before', 'Queued\n\nBefore', '')).toBe('Queued');
+    expect(mergeDrafts('Before', '', 'Queued\n\nBefore')).toBe('Queued');
+  });
+
   it('compares drafts by content and image identity', () => {
     const [one, two, three] = ['1', '2', '3'].map((n) => image(`${n}.png`));
     const value = draft('Text', { images: [one, two], mentions: [file], mentionScope: 'scope' });
@@ -244,5 +358,8 @@ describe('composer drafts', () => {
     expect(sameDraft(value, { ...value, text: 'changed' })).toBe(false);
     expect(sameDraft(value, { ...value, images: [one, three] })).toBe(false);
     expect(sameDraft(value, { ...value, mentions: [app] })).toBe(false);
+    expect(sameDraft(value, { ...value, mentionScope: 'elsewhere' })).toBe(false);
+    const plain = draft('Text', { mentionScope: 'scope' });
+    expect(sameDraft(plain, { ...plain, mentionScope: '' })).toBe(true);
   });
 });

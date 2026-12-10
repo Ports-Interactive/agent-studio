@@ -160,9 +160,12 @@ test('the phone and the desktop share a chat’s queue, and the desktop sends it
     await page.screenshot({ path: testInfo.outputPath('desktop-held.png') });
     await expect.poll(relayQueue, { timeout: 15_000 }).toEqual(['One more from the phone (held)']);
 
-    // Back in the chat, the phone takes it back into its composer, and it leaves every list.
+    // Back in the chat, the phone takes it back into its composer, and it leaves every list. What
+    // returned to the desktop's is a draft, which both show (requested 2026-12-10).
     await openChat();
-    await expect(phoneInput).toHaveValue('One more from the phone', { timeout: 15_000 });
+    await expect(phoneInput).toHaveValue(/One more from the phone/, { timeout: 15_000 });
+    await expect(phoneInput).toHaveValue(/And document it/, { timeout: 15_000 });
+    await expect(input).toHaveValue(await phoneInput.inputValue(), { timeout: 15_000 });
     await expect(phoneQueue).toHaveCount(0);
     await expect(queue).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(relayQueue, { timeout: 15_000 }).toEqual([]);

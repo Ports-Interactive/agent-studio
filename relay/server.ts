@@ -25,6 +25,7 @@ import { accountUpdateSchema, accountActionSchema } from '../src/lib/live-usage.
 import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
 import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
+import { relayDrafts, sentDraftSchema } from './drafts.ts';
 import {
   handleWorkflows,
   hookPath,
@@ -368,6 +369,8 @@ export function createRelay({
     const sessions = sessionStore(directory, token, now);
     // Definitions and runs of workflows, beside the workspace (docs/WORKFLOWS.md).
     const workflows = relayWorkflows(directory, now);
+    // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
+    const drafts = relayDrafts(directory, now);
     // The chats each computer's Monitors keep at work, which have not finished.
     const monitors = new MonitorReports(now());
     const push = pushService({
@@ -547,6 +550,7 @@ export function createRelay({
       for (const [id, peer] of peers)
         if (now() - peer.seenAt > 24 * 60 * 60 * 1000) peers.delete(id);
       saved.tidy();
+      drafts.tidy();
       // Images nothing refers to any more leave the store, an hour apart at most.
       if (now() - imagesPrunedAt >= 60 * 60 * 1000) {
         imagesPrunedAt = now();
@@ -783,7 +787,27 @@ export function createRelay({
             pages: 1,
             // The workflow store's revision: it moves with every change of a workflow.
             workflows: workflows.revision(),
+            // The drafts store's id and revision, which moves with every change of a draft.
+            drafts: drafts.state(),
           });
+          return;
+        }
+        // Unsent drafts: those that changed after a revision of the store, and the drafts a
+        // device sends, each taken when it had seen the one held (relay/drafts.ts).
+        if (url.pathname === '/v1/drafts/read' && req.method === 'POST') {
+          const value = z
+            .object({ since: count })
+            .strict()
+            .parse(await body(req, authorized));
+          send(200, drafts.read(value.since));
+          return;
+        }
+        if (url.pathname === '/v1/drafts/write' && req.method === 'POST') {
+          const value = z
+            .object({ since: count, drafts: z.array(sentDraftSchema) })
+            .strict()
+            .parse(await body(req, authorized));
+          send(200, drafts.write(value.drafts, value.since));
           return;
         }
         // Which revision last changed each conversation, so a device downloads and uploads only

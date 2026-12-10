@@ -140,11 +140,13 @@ test('Viewer forks persist only in their authenticated workspace and retain offl
   }
 });
 
-test('Viewer drafts stay in this browser for their workspace and leave with sign out', async ({
+// Drafts are kept for their workspace by the relay, which shows them on every device of it
+// (requested 2026-12-10), and leave this browser's storage with sign out.
+test('Viewer drafts stay with their workspace, leave this browser with sign out and return with sign in', async ({
   page,
 }) => {
   const f = await hostedWorkspaces();
-  const [alice] = f.users;
+  const [alice, bob] = f.users;
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const stored = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
@@ -170,10 +172,18 @@ test('Viewer drafts stay in this browser for their workspace and leave with sign
     ).toHaveAttribute('aria-current', 'page');
     await openPrivateChat(page, alice.name);
     await expect(message).toHaveValue('Alice unsent reply');
-    // Drafts never reach the server's copy of the workspace.
+    // Drafts never reach the server's copy of the workspace, nor another workspace.
     expect(JSON.stringify(await f.call(alice.token, 'GET', 'state'))).not.toContain(
       'unsent reply',
     );
+    const drafts = async (token: string) =>
+      ((await f.call(token, 'POST', 'drafts/read', { since: 0 })).drafts as { text?: string }[])
+        .map((draft) => draft.text)
+        .sort();
+    await expect
+      .poll(() => drafts(alice.token))
+      .toEqual(['Alice scratch idea', 'Alice unsent reply']);
+    expect(await drafts(bob.token)).toEqual([]);
     await page.getByRole('button', { name: 'Connections', exact: true }).click();
     await page.getByText('Sync settings', { exact: true }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -181,9 +191,11 @@ test('Viewer drafts stay in this browser for their workspace and leave with sign
     expect(await stored()).not.toContain('unsent reply');
     expect(await stored()).not.toContain('scratch idea');
     await pair(page, alice.token);
-    await expect(page.locator('.scratch-item')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Unsent draft: Alice scratch idea', exact: true }),
+    ).toBeVisible();
     await openPrivateChat(page, alice.name);
-    await expect(message).toHaveValue('');
+    await expect(message).toHaveValue('Alice unsent reply');
     expect(errors).toEqual([]);
   } finally {
     await f.close();
@@ -389,10 +401,13 @@ test('a changed HttpOnly cookie cannot expose a new workspace to a stale tab eve
     );
     const mismatch = page.waitForResponse(
       (response) =>
-        ['/v1/state', '/v1/state/revision', '/v1/state/manifest'].includes(
-          new URL(response.url()).pathname,
-        ) &&
-        response.status() === 409,
+        [
+          '/v1/state',
+          '/v1/state/revision',
+          '/v1/state/manifest',
+          '/v1/drafts/read',
+          '/v1/drafts/write',
+        ].includes(new URL(response.url()).pathname) && response.status() === 409,
     );
     // APIRequestContext shares this browser's actual HttpOnly cookie jar. No
     // localStorage event or app callback warns the old tab about this change.
@@ -419,6 +434,9 @@ test('a changed HttpOnly cookie cannot expose a new workspace to a stale tab eve
     expect(saved.workspace.conversations).toHaveLength(1);
     expect(saved.workspace.conversations[0].id).toBe(alice.conversation);
     expect(JSON.stringify(saved)).not.toContain('Alice');
+    expect(
+      JSON.stringify(await f.call(bob.token, 'POST', 'drafts/read', { since: 0 })),
+    ).not.toContain('Alice');
     await page.screenshot({ path: testInfo.outputPath('stale-cookie-reloaded-bob.png') });
     expect(errors).toEqual([]);
   } finally {
@@ -482,10 +500,13 @@ test('a failed pending chat deletion cannot resurrect the old workspace after it
     );
     const mismatch = page.waitForResponse(
       (response) =>
-        ['/v1/state', '/v1/state/revision', '/v1/state/manifest'].includes(
-          new URL(response.url()).pathname,
-        ) &&
-        response.status() === 409,
+        [
+          '/v1/state',
+          '/v1/state/revision',
+          '/v1/state/manifest',
+          '/v1/drafts/read',
+          '/v1/drafts/write',
+        ].includes(new URL(response.url()).pathname) && response.status() === 409,
     );
     const switched = await context.request.post(`${f.url}/v1/browser-session`, {
       headers: { origin: f.url },

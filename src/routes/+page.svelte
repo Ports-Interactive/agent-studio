@@ -168,6 +168,10 @@
     loadWorkspace,
     loadDrafts,
     saveDrafts,
+    readRelayDrafts,
+    relayDrafts,
+    watchRelayDrafts,
+    writeRelayDrafts,
     loadModels,
     readUsage,
     watchAccountUpdates,
@@ -554,10 +558,14 @@
     withoutQueued,
     type QueuedMessage,
   } from '$lib/queue';
+  import { createDraftExchange } from '$lib/draft-exchange';
   import {
     draftKey,
     hasDraft,
+    knownAt,
     mergeSavedDrafts,
+    nextStamp,
+    readClearedDrafts,
     readSavedDrafts,
     restoredDraft,
     sameDraft,
@@ -565,9 +573,12 @@
     savedScratch,
     scratchIdOf,
     scratchTitle,
+    sharedDraft,
+    type ClearedDraft,
     type Draft,
     type DraftChange,
     type DraftContent,
+    type DraftEntry,
     type SavedDraft,
     type SavedScratch,
     type ScratchChat,
@@ -803,10 +814,22 @@
     if (view !== 'chat') templatesOpen = false;
   });
   let attachedImages = $state<DraftImage[]>([]);
-  // Unsent composer content per chat and per scratch chat. Text is saved on this device only;
-  // attached images stay until the app closes.
+  // Unsent composer content per chat and per scratch chat. Text is saved on this device and shown
+  // by the workspace's others; attached images stay here until the app closes.
   const drafts = new Map<string, Draft>();
   const changedDrafts = new Map<string, number>();
+  // When the drafts cleared within the last month, here or on another device, were cleared.
+  const clearedDrafts = new Map<string, number>();
+  // Drafts between this device and the workspace's others, through the relay.
+  const draftExchange = createDraftExchange({
+    store: () => (draftsReady ? relayDrafts() : undefined),
+    read: readRelayDrafts,
+    write: writeRelayDrafts,
+    keys: () => [...drafts.keys(), ...clearedDrafts.keys()],
+    entry: draftEntry,
+    take: takeDraft,
+    agreed: (key) => saveDraftSoon(key, knownAt(drafts.get(key), clearedDrafts.get(key))),
+  });
   let composerDraftKey = '';
   let draftsReady = false;
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3814,10 +3837,7 @@
     rememberWorkflowMode(mode);
     const key = draftKey.scratch(scratch.id);
     const draft = drafts.get(key);
-    if (draft) {
-      draft.updatedAt = Date.now();
-      draftChanged(key);
-    }
+    if (draft) putDraft(key, draft);
   }
   const computerNameOf = (environmentId?: string) =>
     (environmentId &&
@@ -4318,6 +4338,7 @@
     );
     const stopBrowserSession = watchBrowserSession();
     const stopAnswers = watchAppAnswers();
+    const stopRelayDrafts = watchRelayDrafts(() => void draftExchange.run());
     let stopNotifications = () => {};
     void watchDesktopNotifications((id) => {
       notificationTarget = id.startsWith('workflow:')
@@ -4421,10 +4442,14 @@
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onReturn);
     document.addEventListener('visibilitychange', onReturn);
-    // Save typed drafts right away when the window is left, hidden, or closed.
-    const saveDraftsOnLeave = () => void saveDraftsNow();
+    // Save typed drafts right away when the window is left, hidden, or closed, and show them on
+    // the device its reader goes on to.
+    const saveDraftsOnLeave = () => {
+      void saveDraftsNow();
+      void draftExchange.run();
+    };
     const saveDraftsWhenHidden = () => {
-      if (document.visibilityState === 'hidden') void saveDraftsNow();
+      if (document.visibilityState === 'hidden') saveDraftsOnLeave();
     };
     window.addEventListener('blur', saveDraftsOnLeave);
     window.addEventListener('pagehide', saveDraftsOnLeave);
@@ -4901,6 +4926,8 @@
       stopSignIns();
       stopBrowserSession();
       stopAnswers();
+      stopRelayDrafts();
+      draftExchange.reset();
       window.removeEventListener('hashchange', notificationHash);
       navigator.serviceWorker?.removeEventListener('message', notificationMessage);
       cancelTouchMenu();
@@ -5418,10 +5445,8 @@
   function setDraftOf(id: string, content: DraftContent) {
     const key = draftKey.chat(id);
     if (key === composerDraftKey) applyComposer(content);
-    else if (hasDraft(content)) {
-      drafts.set(key, { ...content, updatedAt: Date.now() });
-      draftChanged(key);
-    } else forgetDraft(key);
+    else if (hasDraft(content)) putDraft(key, content);
+    else forgetDraft(key);
   }
   // A rewound message returns to its open composer ahead of the draft, replacing one an earlier
   // rewind returned there that is still as it was. The function given back undoes this, for a
@@ -7929,10 +7954,7 @@
     const previous = drafts.get(key);
     if (!hasDraft(content)) {
       if (previous) forgetDraft(key);
-    } else if (!previous || !sameDraft(previous, content)) {
-      drafts.set(key, { ...content, updatedAt: Date.now() });
-      draftChanged(key);
-    }
+    } else if (!previous || !sameDraft(previous, content)) putDraft(key, content);
     // A scratch chat is listed in the sidebar by its first line while it has content.
     const scratch = scratchFor(key);
     if (!scratch) return;
@@ -7941,11 +7963,27 @@
     if (scratch.title !== title) scratch.title = title;
     if (scratch.filled !== filled) scratch.filled = filled;
   }
-  function forgetDraft(key: string) {
-    if (drafts.delete(key)) draftChanged(key);
+  function putDraft(key: string, content: DraftContent) {
+    const updatedAt = changeTime(key);
+    drafts.set(key, { ...content, updatedAt });
+    draftChanged(key, updatedAt);
   }
-  function draftChanged(key: string) {
-    changedDrafts.set(key, Date.now());
+  function forgetDraft(key: string) {
+    const at = changeTime(key);
+    if (!drafts.delete(key)) return;
+    if (sharedDraft(key)) clearedDrafts.set(key, at);
+    draftChanged(key, at);
+  }
+  // A change made here comes after all this device knows of a draft, whatever its clock says.
+  function changeTime(key: string) {
+    return nextStamp(knownAt(drafts.get(key), clearedDrafts.get(key)));
+  }
+  function draftChanged(key: string, at: number) {
+    saveDraftSoon(key, at);
+    draftExchange.change(key, at);
+  }
+  function saveDraftSoon(key: string, at: number) {
+    changedDrafts.set(key, Math.max(changedDrafts.get(key) ?? at, at));
     // Save a few times a second even while typing continues, so closing loses little.
     if (draftsReady) draftTimer ??= setTimeout(() => void saveDraftsNow(), 300);
   }
@@ -7972,9 +8010,7 @@
     scratch.worktree = place.worktree;
     const key = draftKey.scratch(id);
     const draft = drafts.get(key);
-    if (!draft) return;
-    draft.updatedAt = Date.now();
-    draftChanged(key);
+    if (draft) putDraft(key, draft);
   }
   // What a scratch chat's saved draft records besides its text.
   function scratchPlace(key: string): SavedScratch | undefined {
@@ -8042,6 +8078,8 @@
     draftTimer = undefined;
     drafts.clear();
     changedDrafts.clear();
+    clearedDrafts.clear();
+    draftExchange.reset();
     rewoundDrafts.clear();
     composerDraftKey = '';
     draftsReady = false;
@@ -8055,12 +8093,17 @@
     const scope = workspaceStorageScope();
     if (!scope) return;
     let saved = new Map<string, SavedDraft>();
+    let cleared = new Map<string, ClearedDraft>();
     try {
-      saved = readSavedDrafts(await loadDrafts(scope));
+      const value = await loadDrafts(scope);
+      saved = readSavedDrafts(value);
+      cleared = readClearedDrafts(value);
     } catch (error) {
       notice = `Saved drafts could not be read on this device. ${String(error).replace(/^Error: /, '')}`;
     }
     if (session !== workspaceSession || scope !== workspaceStorageScope()) return;
+    for (const [key, { updatedAt }] of cleared) clearedDrafts.set(key, updatedAt);
+    draftExchange.restore(saved.values(), cleared.values());
     for (const [key, draft] of saved) {
       if (key.startsWith('chat:')) {
         if (!drafts.has(key)) drafts.set(key, restoredDraft(draft));
@@ -8071,8 +8114,8 @@
       const next = draftKey.scratch(scratch.id);
       // An earlier release's new-chat draft for a folder or computer becomes a scratch chat.
       if (next !== key) {
-        draftChanged(key);
-        draftChanged(next);
+        draftChanged(key, Date.now());
+        draftChanged(next, draft.updatedAt);
       }
       drafts.set(next, restoredDraft(draft));
       scratches.push({
@@ -8084,6 +8127,7 @@
     draftsReady = true;
     if (loaded) continueScratch();
     if (changedDrafts.size) void saveDraftsNow();
+    void draftExchange.run();
   }
   function saveDraftsNow(): Promise<void> {
     clearTimeout(draftTimer);
@@ -8092,7 +8136,12 @@
     const changes = new Map<string, DraftChange>();
     for (const [key, at] of changedDrafts) {
       const draft = savedDraft(key, drafts.get(key), scratchPlace(key));
-      changes.set(key, draft ? { at: draft.updatedAt, draft } : { at });
+      // With the version of it the relay was last known to hold.
+      const shared = draftExchange.agreedAt(key);
+      changes.set(
+        key,
+        draft ? { at: draft.updatedAt, draft: { ...draft, shared } } : { at, shared },
+      );
     }
     changedDrafts.clear();
     const session = workspaceSession;
@@ -8102,8 +8151,11 @@
       .then(async () => {
         if (session !== workspaceSession) return;
         let saved: Map<string, SavedDraft>;
+        let cleared: Map<string, ClearedDraft>;
         try {
-          saved = readSavedDrafts(await loadDrafts(scope));
+          const value = await loadDrafts(scope);
+          saved = readSavedDrafts(value);
+          cleared = readClearedDrafts(value);
         } catch {
           // Without a readable saved copy, this window's drafts are the best copy to keep.
           saved = new Map(
@@ -8112,8 +8164,9 @@
               return value ? [[key, value] as const] : [];
             }),
           );
+          cleared = new Map([...clearedDrafts].map(([key, updatedAt]) => [key, { key, updatedAt }]));
         }
-        await saveDrafts(mergeSavedDrafts(saved, changes), scope);
+        await saveDrafts(mergeSavedDrafts(saved, changes, cleared), scope);
       })
       .then(
         () => {
@@ -8129,6 +8182,64 @@
         },
       );
     return draftSaves;
+  }
+  // A draft as the other devices get it: what this one saves of it, or when it was cleared.
+  function draftEntry(key: string): DraftEntry | undefined {
+    const draft = drafts.get(key);
+    const saved = savedDraft(key, draft, scratchPlace(key));
+    if (saved) return saved;
+    const at = knownAt(draft, clearedDrafts.get(key));
+    return at < 0 ? undefined : { key, updatedAt: at, cleared: true };
+  }
+  /**
+   * Shows a draft as another device left it, or `together` with what was written here. Images
+   * attached here stay with it, since they never leave this device, and a new chat open here keeps
+   * the computer, folder and settings chosen here.
+   */
+  function takeDraft(entry: DraftEntry, together?: { text: string; updatedAt: number }) {
+    const { key } = entry;
+    const open = key === composerDraftKey;
+    const local = drafts.get(key);
+    const theirs = 'cleared' in entry ? undefined : restoredDraft(entry);
+    const updatedAt = together?.updatedAt ?? entry.updatedAt;
+    const base = (together && local) || theirs;
+    // Mentions chosen under another account or folder, or for the other of two texts, are chosen
+    // again, as when a chat opens.
+    const mentions = open && base?.mentionScope !== mentionSelection ? [] : (base?.mentions ?? []);
+    const again = [base, theirs]
+      .flatMap((draft) => draft?.mentions ?? [])
+      .filter((m) => !mentions.some((chosen) => chosen.token === m.token));
+    let content: DraftContent = {
+      text: together?.text ?? theirs?.text ?? '',
+      images: (open ? $state.snapshot(attachedImages) : local?.images) ?? [],
+      mentions,
+      staleMentions: [...(base?.staleMentions ?? []), ...again.map((m) => m.token)],
+      mentionScope: base?.mentionScope ?? '',
+    };
+    if (open) {
+      applyComposer(content);
+      // As the composer holds it, which its own look at it then finds unchanged.
+      content = composerContent();
+    }
+    if (hasDraft(content)) drafts.set(key, { ...content, updatedAt });
+    else drafts.delete(key);
+    if (content.text) clearedDrafts.delete(key);
+    else clearedDrafts.set(key, updatedAt);
+    saveDraftSoon(key, updatedAt);
+    // A scratch chat's row follows; the composer sees to the open one's.
+    const id = scratchIdOf(key);
+    if (id === undefined || open) return;
+    const index = scratches.findIndex((s) => s.id === id);
+    const place = 'cleared' in entry ? undefined : savedScratch(entry);
+    const row = { title: scratchTitle(content), filled: true };
+    if (!hasDraft(content)) {
+      if (index >= 0) scratches.splice(index, 1);
+      balanceSettled.delete(id);
+    } else if (index < 0) {
+      if (place) scratches.push({ ...place, ...row });
+    } else if (place && !together)
+      scratches[index] = { ...place, ...row, balanced: scratches[index].balanced };
+    else Object.assign(scratches[index], row);
   }
   // Images attached while earlier ones are still being read wait for them, in order.
   let attaching: Promise<void> = Promise.resolve();

@@ -71,6 +71,22 @@ impl PlanDecoder {
             explanation: text(params, "explanation"),
         })
     }
+    /// An Agent Client Protocol `plan` update (Antigravity's `agy acp`), which replaces the whole
+    /// plan each time: its `entries`, each with `content` and `status`, as the ACP specification
+    /// names them.
+    pub fn acp(&mut self, update: &Value) -> Option<Plan> {
+        let rows = update["entries"].as_array()?;
+        let steps = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| step(row, i.to_string(), "content"))
+            .collect::<Option<Vec<_>>>()?;
+        self.publish(Plan {
+            revision: 0,
+            steps,
+            explanation: None,
+        })
+    }
     pub fn claude(&mut self, v: &Value) -> Option<Plan> {
         if v["parent_tool_use_id"].as_str().is_some() {
             return None;
@@ -301,6 +317,36 @@ mod tests {
             .codex(&json!({"plan":[{"step":"bad","status":"invented"}]}))
             .is_none());
         assert!(d.codex(&json!({"plan":[]})).unwrap().steps.is_empty());
+    }
+    #[test]
+    fn acp_plan_updates_replace_the_plan_by_their_entries() {
+        let mut d = PlanDecoder::default();
+        let update = json!({"sessionUpdate":"plan","entries":[
+            {"content":"Read the module","priority":"high","status":"completed"},
+            {"content":"Change the decoder","priority":"medium","status":"in_progress"},
+            {"content":"Run the tests","priority":"low","status":"pending"}
+        ]});
+        let plan = d.acp(&update).unwrap();
+        let steps: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|s| (s.title.as_str(), s.status.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("Read the module", "complete"),
+                ("Change the decoder", "running"),
+                ("Run the tests", "pending")
+            ]
+        );
+        assert_eq!(plan.revision, 1);
+        // The same plan again changes nothing; an entry of no known status is refused whole.
+        assert!(d.acp(&update).is_none());
+        assert!(d
+            .acp(&json!({"entries":[{"content":"x","status":"invented"}]}))
+            .is_none());
+        assert!(d.acp(&json!({"sessionUpdate":"plan"})).is_none());
     }
     #[test]
     fn plans_keep_every_step_whole() {

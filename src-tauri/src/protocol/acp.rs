@@ -68,6 +68,12 @@ impl Decoder {
                 self.acp.window = update["size"].as_u64().or(self.acp.window);
                 events.push(self.acp_usage(TokenUsage::default()));
             }
+            // The agent's plan of steps, which the reply's Plan toggle shows as it moves.
+            "plan" => {
+                if let Some(plan) = self.plan.acp(update) {
+                    events.push(RunEvent::Plan { plan });
+                }
+            }
             _ => {}
         }
         events
@@ -156,6 +162,17 @@ mod tests {
         assert_eq!(d.text, "Done here.\n\nMore.");
     }
 
+    #[test]
+    fn a_plan_update_is_the_replys_plan() {
+        let mut d = Decoder::default();
+        let events = decode(
+            &mut d,
+            json!({"sessionUpdate":"plan","entries":[{"content":"Read","priority":"high","status":"in_progress"},{"content":"Write","priority":"low","status":"pending"}]}),
+        );
+        assert!(
+            matches!(&events[..], [RunEvent::Plan { plan }] if plan.steps.len() == 2 && plan.steps[0].status == "running" && plan.steps[1].title == "Write")
+        );
+    }
     #[test]
     fn context_comes_from_each_usage_update_and_counts_from_the_response() {
         let mut d = Decoder::default();

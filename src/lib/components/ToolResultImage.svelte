@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ImageOff, RotateCcw } from '@lucide/svelte';
-  import { imageLabel, toolOutputImageUrl, type ToolOutputImageInfo } from '$lib/tool-output';
+  import { imageLabel, type ToolOutputImageInfo } from '$lib/tool-output';
   import { KeptImage } from '$lib/tool-output-images.svelte';
 
   let {
@@ -31,7 +31,7 @@
 </script>
 
 <figure class="result-image" class:small class:tile>
-  {#if kept.image}
+  {#if kept.src}
     <button
       type="button"
       title={tile ? `${name} · ${label}` : 'Open image'}
@@ -39,7 +39,7 @@
       onclick={(event) => open(event.currentTarget)}
     >
       <img
-        src={toolOutputImageUrl(kept.image)}
+        src={kept.src}
         alt={`Image ${info.index + 1} returned by ${name}`}
         width={info.width}
         height={info.height}
@@ -57,6 +57,7 @@
     <div
       class="image-state"
       role="status"
+      {@attach kept.watch}
       style:aspect-ratio={!tile && info.width && info.height
         ? `${info.width} / ${info.height}`
         : undefined}

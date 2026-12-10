@@ -3915,6 +3915,21 @@ export async function toolOutputMedia(source: {
   const url = URL.createObjectURL(new Blob([await base64Bytes(file.data)], { type }));
   return { url, release: () => URL.revokeObjectURL(url) };
 }
+/**
+ * Where this computer's window loads an image a finished tool call kept here: from its own store,
+ * by URL, as it plays a video, so the image's bytes never pass through the page's script. None for
+ * an image another computer keeps, which a window reads through the relay (`readToolOutputImage`).
+ */
+export function keptImageFile(source: {
+  runId: string;
+  toolId: string;
+  index: number;
+  connectionId?: string;
+}): string | undefined {
+  const { runId, toolId, index, connectionId } = source;
+  if (!desktop() || remoteTarget(connectionId)) return undefined;
+  return convertFileSrc(`image/${runId}/${index}/${toolId}`, 'studio-file');
+}
 /** One image of a finished tool call's result, read like `readToolOutput`. */
 export async function readToolOutputImage(
   runId: string,

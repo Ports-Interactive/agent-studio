@@ -2,7 +2,7 @@
   import { ImageOff, RotateCcw } from '@lucide/svelte';
   import type { PaneLink, PanePlace } from '$lib/comparison';
   import { imageInfo, paneLabel, type SentFile } from '$lib/sent-files';
-  import { imageLabel, toolOutputImageUrl } from '$lib/tool-output';
+  import { imageLabel } from '$lib/tool-output';
   import { KeptImage } from '$lib/tool-output-images.svelte';
   import ComparePane from './ComparePane.svelte';
   import ZoomableImage from './ZoomableImage.svelte';
@@ -57,10 +57,10 @@
 </script>
 
 {#snippet picture(place: PanePlace)}
-  {#if kept.image}
+  {#if kept.src}
     <ZoomableImage
       bind:this={images[place]}
-      src={toolOutputImageUrl(kept.image)}
+      src={kept.src}
       alt={`Image ${position + 1}, ${label}`}
       width={info.width}
       height={info.height}
@@ -80,7 +80,7 @@
       >
     </div>
   {:else}
-    <p class="pane-note" role="status">Loading image…</p>
+    <p class="pane-note" role="status" {@attach kept.watch}>Loading image…</p>
   {/if}
 {/snippet}
 

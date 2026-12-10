@@ -263,7 +263,6 @@ export function createFetchCache<T>(
 }
 export const outputSize = (output: ToolOutput) =>
   (output.stdout.text.length + output.stderr.text.length) * 2;
-export const imageSize = (image: ToolOutputImage) => image.data.length * 2;
 
 /** Lines of text for display, without the final line ending. */
 export function outputLines(text: string): string[] {

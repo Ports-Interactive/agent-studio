@@ -1,5 +1,28 @@
 # Verification — 2026-09-08
 
+## A chat with many pictures opens at once — 2026-12-09
+
+The user reported that opening a chat had lately taken about two seconds, the window frozen meanwhile. Each image a chat's replies showed was read as the chat opened, wherever it stood: through IPC, as a JSON object holding its bytes in base64, which the page parsed, checked with zod's `base64` regular expression and set as a data URL that Blink decodes on the page's thread, while the app's window thread handed WebView2 every answer (wry 0.58 copies each protocol answer there). The window keeps 64 images, so such a chat read all of them again each time it opened. Now each waits as its placeholder until it comes within 600 px of the view (`whenNear`, as models, tables, documents and audio did), and this computer's window loads its own by URL from the result store (`studio-file`). What changed is in CLAUDE.md (send_files and tool results), [CAPABILITIES.md](CAPABILITIES.md) and [PERFORMANCE.md](PERFORMANCE.md).
+
+- Measured in an optimized build of 1.5.4 (LTO off) on a desktop that never shows, over copies of the user's 1,212 chats (954 MB), the 1.4 GB of tool results the opened chats' pictures live in and this computer's installation identity, so the build read those pictures as its own; it was not paired. Each open was timed by the page's frames over CDP, with its long tasks, a CPU profile, the app's thread times and a trivial IPC call every 50 ms. Before and after, run one after the other, each chat opened twice:
+
+| | 1.5.4 | Now |
+| --- | --- | --- |
+| "Cell Shading…" (36 messages, 86 sent pictures of 271 MB, 14 attached): frames dropped | 3.0 to 4.9 s | 0.25 to 0.67 s |
+| — its window thread busy | 1.3 to 1.8 s | 0.09 to 0.14 s |
+| — the IPC call held up to | 2.3 to 3.9 s | 0.61 s |
+| "Making the UI Feel Less Formal" (116 messages, 294 pictures of 420 MB): frames dropped | 5.6 to 12.3 s | 0.72 to 0.97 s |
+| — its window thread busy | 2.0 to 3.2 s | 0.03 to 0.14 s |
+| — the IPC call held up to | 3.5 to 8.7 s | 0.73 s |
+| "Investigating Framerate…" (19 pictures): frames dropped | 0.5 to 1.4 s | 0.20 to 0.30 s |
+
+- In 1.5.4's profile of "Cell Shading…", the regular expression took 1.6 s of the page's thread and inserting the data URLs 0.6 s, and the chat's own work, read from its file, came 2.4 s late behind the pictures; for the 294 pictures the regular expression took 2.6 s and copies of the account registry, two for each picture's routing, 0.4 s.
+- Scrolling each of the three chats up 40 views, 600 ms a view: every picture that came into view had loaded, none waited, failed or was broken, and pictures loaded about 600 px before they came into view.
+- What remains of opening is drawing the chat, which the IPC calls above waited behind: 0.37 to 0.64 s for the 116 messages of "Making the UI…" and 0.18 to 0.5 s for "Cell Shading…", in that build.
+- Tests: the Rust test of a reply's numbered images also loads one by its `studio-file` path, checks its type and headers, and refuses other paths; `csp.test.ts` checks the desktop policies let images load from `studio-file`; the browser test "this computer loads the images a reply sent from their files, each as it nears the view" fails on 1.5.4, where both of its images were read through IPC at once. The desktop mock answers `studio-file` image paths with the fixture's bytes, and an image a test holds or fails does not load, so the window reads it and that read waits or fails, as the app's does for a file that is gone.
+- Pipeline on this change merged with `development` (8d8e040): `npm run check` found no problems, 1,470 unit tests in 150 files, the production build, `cargo fmt --check`, Clippy with warnings denied and 947 Rust tests passed, and 714 of 715 browser tests on a warmed dev server. The other, `appearance.spec.ts:429`, a size read as the row settled, failed under the load of the whole run and passed in 12 repeats in both browsers.
+- Not exercised: the user's own running app, which allows no debugger; macOS and Linux, where the same protocol is `studio-file://` and their engines load images from it as they play videos; the Viewer, whose images still come through the relay, now as they near the view (federation tests).
+
 ## Gemini 4 Neon and Hydrogen offer Extra high — 2026-12-09
 
 Pull request #5 (gabaeba), reviewed in the chat, then merged on request as it is, with a follow-up commit on `development`.

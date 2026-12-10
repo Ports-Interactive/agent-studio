@@ -109,4 +109,14 @@ describe.each(
       expect(allowed).toContain('http://studio-file.localhost');
     }
   });
+  // This computer's window loads the images its replies show from the same store, by URL, so their
+  // bytes never pass through the page's script; another device shows the bytes it read as data.
+  it('lets an image a reply shows load', () => {
+    const allowed = sources(policy, 'img-src');
+    expect(allowed).toContain('data:');
+    if (label.startsWith('src-tauri/')) {
+      expect(allowed).toContain('studio-file:');
+      expect(allowed).toContain('http://studio-file.localhost');
+    }
+  });
 });

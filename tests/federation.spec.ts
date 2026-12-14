@@ -159,7 +159,8 @@ async function host(
       w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
       w.emitTauriEvent = (event: string, payload: unknown) => {
         for (const listener of w.eventListeners ?? [])
-          if (listener.event === event) callbacks.get(listener.handler)?.({ event, id: 0, payload });
+          if (listener.event === event)
+            callbacks.get(listener.handler)?.({ event, id: 0, payload });
       };
       w.__TAURI_INTERNALS__ = {
         convertFileSrc: (path: string, protocol?: string) => {
@@ -1025,18 +1026,23 @@ test('account creation shows progress, retries the same connection, and tracks i
   await expect(notice).toHaveCount(0);
 });
 
-test('the additional-account modal offers supported providers without login choices', async ({
-  page,
-}) => {
-  await host(page, '', '', 'Desktop', 'windows');
-  await page.getByRole('button', { name: 'Add account', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add account', exact: true });
-  await expect(dialog.getByRole('combobox')).toHaveCount(1);
-  await dialog.getByRole('combobox', { name: 'Account provider' }).click();
-  await expect(page.getByRole('option', { name: 'Claude', exact: true })).toBeVisible();
-  await expect(page.getByRole('option', { name: 'Codex', exact: true })).toBeVisible();
-  await expect(page.getByRole('option', { name: 'Gemini', exact: true })).toHaveCount(0);
-});
+// Gemini separates accounts on Windows only, where Antigravity's login store was checked.
+for (const [platform, gemini] of [
+  ['windows', 1],
+  ['macos', 0],
+] as const)
+  test(`the additional-account modal offers supported providers without login choices on ${platform}`, async ({
+    page,
+  }) => {
+    await host(page, '', '', 'Desktop', platform);
+    await page.getByRole('button', { name: 'Add account', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add account', exact: true });
+    await expect(dialog.getByRole('combobox')).toHaveCount(1);
+    await dialog.getByRole('combobox', { name: 'Account provider' }).click();
+    await expect(page.getByRole('option', { name: 'Claude', exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Codex', exact: true })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Gemini', exact: true })).toHaveCount(gemini);
+  });
 
 test('missing WSL CLIs require installation before connecting accounts', async ({ page }) => {
   await page.addInitScript(() => {

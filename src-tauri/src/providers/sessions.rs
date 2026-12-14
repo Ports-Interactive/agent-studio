@@ -776,8 +776,8 @@ impl Session {
         let Some(previous) = self.transfer_from.clone().filter(|_| !self.forked()) else {
             return Ok(());
         };
-        // Antigravity has one login on a computer and keeps its sessions in its own store, so no
-        // account switch carries one over: the reply starts a new session from the saved messages.
+        // Antigravity keeps each profile's sessions in that profile's own store, so no account
+        // switch carries one over: the reply starts a new session from the saved messages.
         if request.agent.provider == "gemini" {
             self.transfer_from = None;
             self.switched_account = false;

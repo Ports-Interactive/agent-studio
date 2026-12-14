@@ -439,3 +439,57 @@ test('Claude signs in through its page alone, takes the code the page shows, and
   await expect(row).not.toContainText('Sign-in needed');
   await expect(page.locator('.notice[role="status"]')).toHaveCount(0);
 });
+
+test('a second Gemini account is a separate profile on this computer, never in WSL', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'computer-routing');
+  await page.addInitScript(() => localStorage.setItem('test-wsl-installed-gemini', 'yes'));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  const ubuntu = page.getByRole('article', { name: 'WSL · Ubuntu computer', exact: true });
+  await ubuntu.getByRole('button', { name: 'Add account', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add account', exact: true });
+  await dialog.getByRole('combobox', { name: 'Account provider' }).click();
+  await expect(page.getByRole('option', { name: 'Codex', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Gemini', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const desktop = page.getByRole('article', { name: 'Desktop computer', exact: true });
+  await desktop.getByRole('button', { name: 'Add account', exact: true }).first().click();
+  await dialog.getByRole('combobox', { name: 'Account provider' }).click();
+  await page.getByRole('option', { name: 'Gemini', exact: true }).click();
+  await dialog.getByRole('textbox', { name: 'Account name', exact: true }).fill('Second Google');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await page.evaluate(() => {
+    const fleet = JSON.parse(localStorage.getItem('test-workspace')!).fleet;
+    const account = fleet.accounts.find((a: { name: string }) => a.name === 'Second Google');
+    return {
+      provider: account.provider,
+      connections: fleet.connections
+        .filter((c: { accountId: string }) => c.accountId === account.id)
+        .map((c: { id: string; environmentId: string; profile: string }) => ({
+          id: c.id,
+          environmentId: c.environmentId,
+          profile: c.profile,
+        })),
+    };
+  });
+  expect(saved.provider).toBe('gemini');
+  expect(saved.connections).toHaveLength(1);
+  expect(saved.connections[0]).toMatchObject({
+    environmentId: '11111111-1111-4111-8111-111111111111',
+    profile: 'isolated',
+  });
+  // Antigravity signs in in its own console, so the new account is followed until it connects.
+  expect(await page.evaluate(() => localStorage.getItem('test-sign-in-provider'))).toBe('gemini');
+  expect(await page.evaluate(() => localStorage.getItem('test-sign-in-connection'))).toBe(
+    saved.connections[0].id,
+  );
+  await expect(
+    desktop.locator('.fleet-account').filter({ hasText: 'Second Google' }),
+  ).not.toContainText('Sign-in needed');
+  await expect(ubuntu.getByRole('heading', { name: 'Second Google' })).toHaveCount(0);
+});

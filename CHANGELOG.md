@@ -5,6 +5,20 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.7 - 2026-12-14
+
+### Added
+
+- A second Gemini account can be added on Windows with Add account in Connections, and signs in to
+  Antigravity on its own. It is used only while Antigravity keeps its login apart from the
+  computer's own, so an Antigravity update that stopped doing so can never run it on, or sign it
+  in over, that login
+
+### Fixed
+
+- Scrolling away right after sending a message, as find in page does, no longer takes you back to
+  the end when the reply adds a line in that same moment
+
 ## 1.5.6 - 2026-12-10
 
 ### Added

@@ -443,6 +443,116 @@ enum LoginCheck {
     Ready,
     Login,
     Unknown,
+    /// A separate profile's Antigravity would answer with this computer's own login
+    /// (`separation`).
+    Shared,
+}
+/// Why a separate Antigravity profile is not used (`separation`).
+const SHARED_LOGIN: &str =
+    "This version of Antigravity does not keep this account's login apart from this computer's own.";
+/// Whether the current profile, when it is a separate Antigravity one, keeps a login of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Separation {
+    /// Not a separate profile: this computer's own login, or one inside WSL.
+    Unneeded,
+    Kept,
+    /// `agy` answers with this computer's own login whatever folder it is given.
+    Shared,
+    Unknown,
+}
+/// The folder, under `~/.gemini/agent-studio`, where `separation` asks `agy` for a login. Nothing
+/// ever signs in there, so it never holds one.
+const SEPARATION_CHECK: &str = ".separation-check";
+/// Whether a separate Antigravity profile keeps a login of its own (`profiles::configure`). The
+/// two switches that give it one are undocumented and `agy` updates itself: one that ignored them
+/// would answer with this computer's own login, so the account's replies and usage would be that
+/// login's, and its sign-in would replace that login. So a folder that holds no login must still
+/// ask for a sign-in, as agy 1.5.30's does. Asked once for each `agy` executable, and again before
+/// each sign-in (`fresh`), the step that would replace this computer's login. This cannot tell
+/// while this computer has no Antigravity login of its own, when there is none to answer with.
+async fn separation(
+    exe: &Executable,
+    cancel: &tokio_util::sync::CancellationToken,
+    fresh: bool,
+) -> Separation {
+    static KNOWN: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+    static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let profile = crate::profiles::current();
+    if profile.provider != "gemini" || profile.root.is_none() || exe.wsl.is_some() {
+        return Separation::Unneeded;
+    }
+    // An `agy` updated in place is another executable, asked again.
+    let key = crate::pool::installed(exe).map(|installed| {
+        format!(
+            "{}\n{}\n{installed}",
+            exe.program.display(),
+            exe.prefix.join("\n")
+        )
+    });
+    let known = || {
+        let key = key.as_ref()?;
+        let known = KNOWN.lock().ok()?;
+        let (_, kept) = known.as_ref().filter(|(known, _)| known == key)?;
+        Some(if *kept {
+            Separation::Kept
+        } else {
+            Separation::Shared
+        })
+    };
+    if let Some(answer) = known().filter(|_| !fresh) {
+        return answer;
+    }
+    let _one = ASKING.lock().await;
+    if let Some(answer) = known().filter(|_| !fresh) {
+        return answer;
+    }
+    let check = crate::profiles::scope(
+        crate::profiles::Profile {
+            provider: "gemini".into(),
+            namespace: profile.namespace,
+            ..Default::default()
+        },
+        async {
+            let mut command = exe.command();
+            crate::profiles::separate_antigravity(&mut command, SEPARATION_CHECK);
+            account_query(exe, command, cancel).await
+        },
+    )
+    .await;
+    if let Some(folder) = crate::profiles::antigravity_folder(SEPARATION_CHECK) {
+        // What the `agy` just ended still holds is let go of a moment later.
+        let _ = tokio::task::spawn_blocking(move || {
+            for _ in 0..5 {
+                if !folder.exists() || std::fs::remove_dir_all(&folder).is_ok() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        })
+        .await;
+    }
+    let answer = match check {
+        LoginCheck::Login => Separation::Kept,
+        LoginCheck::Ready => Separation::Shared,
+        LoginCheck::Unknown | LoginCheck::Shared => return Separation::Unknown,
+    };
+    if let (Some(key), Ok(mut known)) = (key, KNOWN.lock()) {
+        *known = Some((key, answer == Separation::Kept));
+    }
+    answer
+}
+/// Refuses a launch of a separate Antigravity profile whose login would not be its own.
+pub(crate) async fn require_separate_login(
+    exe: &Executable,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<(), String> {
+    match separation(exe, cancel, false).await {
+        Separation::Unneeded | Separation::Kept => Ok(()),
+        Separation::Shared => Err(SHARED_LOGIN.into()),
+        Separation::Unknown => {
+            Err("Antigravity could not be checked for this account. Try again.".into())
+        }
+    }
 }
 
 fn gemini_login_result(success: bool, stdout: &str, diagnostics: &str) -> LoginCheck {
@@ -465,10 +575,20 @@ async fn check_gemini_login(
     exe: &Executable,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> LoginCheck {
+    match separation(exe, cancel, false).await {
+        Separation::Unneeded | Separation::Kept => account_query(exe, exe.command(), cancel).await,
+        Separation::Shared => LoginCheck::Shared,
+        Separation::Unknown => LoginCheck::Unknown,
+    }
+}
+async fn account_query(
+    exe: &Executable,
+    mut command: Command,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> LoginCheck {
     // /usage is a built-in account query, not a model prompt. Keep it headless;
     // never infer authentication from credential files or a surviving terminal.
-    let Ok(mut child) = exe
-        .command()
+    let Ok(mut child) = command
         .args(["--print", "/usage", "--output-format", "json"])
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
@@ -525,6 +645,7 @@ pub async fn require_gemini_login(
         LoginCheck::Ready => Ok(()),
         LoginCheck::Login => Err("Your CLI login needs attention. Open Connections and connect to Gemini before sending a message.".into()),
         LoginCheck::Unknown => Err("Your Gemini connection could not be verified. Open Connections and refresh before sending a message.".into()),
+        LoginCheck::Shared => Err(format!("{SHARED_LOGIN} The account was not used.")),
     }
 }
 pub async fn detect_one(id: &str) -> ProviderStatus {
@@ -559,6 +680,7 @@ pub async fn detect_one(id: &str) -> ProviderStatus {
             LoginCheck::Ready => ("ready", "Signed in to Google through Antigravity CLI. Your account connection is verified."),
             LoginCheck::Login => ("login", "Sign in to Google through Antigravity CLI. This status updates automatically after sign-in."),
             LoginCheck::Unknown => ("unknown", "Antigravity CLI is installed, but account status could not be verified. Check your connection and refresh; no new sign-in is required unless the CLI asks for it."),
+            LoginCheck::Shared => ("unknown", SHARED_LOGIN),
         };
         s.auth = auth.into();
         s.detail = detail.into();
@@ -1688,6 +1810,16 @@ fn separate_sign_in() -> Vec<String> {
 /// Opens a terminal where Antigravity signs in.
 pub async fn terminal_sign_in(directory: &Path) -> Result<(), String> {
     let exe = resolve("gemini").await?;
+    // A separate profile's sign-in would replace this computer's own login once `agy` stops
+    // keeping the two apart, so it asks `agy` again first.
+    match separation(&exe, &tokio_util::sync::CancellationToken::new(), true).await {
+        Separation::Unneeded | Separation::Kept => {}
+        Separation::Shared => return Err(format!("{SHARED_LOGIN} Its sign-in did not open.")),
+        Separation::Unknown => return Err(
+            "Antigravity could not be checked, so this account's sign-in did not open. Try again."
+                .into(),
+        ),
+    }
     #[cfg(windows)]
     {
         std::fs::create_dir_all(directory).map_err(|_| "Cannot prepare the sign-in directory")?;
@@ -2893,6 +3025,122 @@ mod tests {
                 expected == LoginCheck::Ready
             );
         }
+    }
+    #[tokio::test]
+    async fn a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart() {
+        let directory = tempfile::tempdir().unwrap();
+        // An `agy` that `keeps` a separate login asks an empty folder for a sign-in, as 1.5.30
+        // does; one that `shares` answers with this computer's own login whatever its folder.
+        let agy = |mode: &str| {
+            let success =
+                r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{}}}"#;
+            let (program, prefix) = if cfg!(windows) {
+                let script = directory.path().join(format!("agy-{mode}.ps1"));
+                std::fs::write(&script, format!(
+                    "$folder = ''\n$rest = @()\nforeach ($a in $args) {{ if ($a -like '--app_data_dir=*') {{ $folder = $a.Substring(15) }} else {{ $rest += $a }} }}\nif (($rest -join '|') -ne '--print|/usage|--output-format|json') {{ exit 9 }}\nif ('{mode}' -eq 'fails') {{ exit 3 }}\nif ('{mode}' -eq 'keeps' -and $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -eq '1' -and $folder -eq 'agent-studio/.separation-check') {{\n[Console]::Error.WriteLine('Authentication required. Please visit the URL to log in:')\nexit 1\n}}\n[Console]::Out.WriteLine('{success}')\n"
+                )).unwrap();
+                (
+                    "powershell.exe",
+                    vec![
+                        "-NoProfile".into(),
+                        "-NonInteractive".into(),
+                        "-File".into(),
+                        script.to_string_lossy().into_owned(),
+                    ],
+                )
+            } else {
+                let script = directory.path().join(format!("agy-{mode}.sh"));
+                std::fs::write(&script, format!(
+                    "folder=''; rest=''\nfor a in \"$@\"; do case \"$a\" in --app_data_dir=*) folder=\"${{a#--app_data_dir=}}\";; *) rest=\"$rest $a\";; esac; done\n[ \"$rest\" = ' --print /usage --output-format json' ] || exit 9\n[ '{mode}' = fails ] && exit 3\nif [ '{mode}' = keeps ] && [ \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\" = 1 ] && [ \"$folder\" = agent-studio/.separation-check ]; then echo 'Authentication required. Please visit the URL to log in:' >&2; exit 1; fi\nprintf '%s\\n' '{success}'\n"
+                )).unwrap();
+                ("/bin/sh", vec![script.to_string_lossy().into_owned()])
+            };
+            Executable {
+                provider: "gemini".into(),
+                program: program.into(),
+                prefix,
+                wsl: None,
+            }
+        };
+        let separate = crate::profiles::Profile {
+            id: "c0ffee00-0000-4000-8000-000000000000".into(),
+            provider: "gemini".into(),
+            root: Some(directory.path().join("separate")),
+            isolated: true,
+            ..Default::default()
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let keeps = agy("keeps");
+        crate::profiles::scope(separate.clone(), async {
+            assert_eq!(separation(&keeps, &cancel, true).await, Separation::Kept);
+            // The account's own folder then answers for its login.
+            assert_eq!(check_gemini_login(&keeps, &cancel).await, LoginCheck::Ready);
+            assert!(require_separate_login(&keeps, &cancel).await.is_ok());
+        })
+        .await;
+        let shares = agy("shares");
+        crate::profiles::scope(separate.clone(), async {
+            assert_eq!(separation(&shares, &cancel, true).await, Separation::Shared);
+            assert_eq!(
+                check_gemini_login(&shares, &cancel).await,
+                LoginCheck::Shared
+            );
+            assert_eq!(
+                require_gemini_login(&shares, &cancel).await.unwrap_err(),
+                format!("{SHARED_LOGIN} The account was not used.")
+            );
+            assert_eq!(
+                require_separate_login(&shares, &cancel).await.unwrap_err(),
+                SHARED_LOGIN
+            );
+        })
+        .await;
+        // This computer's own login is what such an `agy` answers with, and is asked nothing more.
+        let own = crate::profiles::Profile {
+            provider: "gemini".into(),
+            ..Default::default()
+        };
+        crate::profiles::scope(own, async {
+            assert_eq!(
+                separation(&shares, &cancel, true).await,
+                Separation::Unneeded
+            );
+            assert_eq!(
+                check_gemini_login(&shares, &cancel).await,
+                LoginCheck::Ready
+            );
+        })
+        .await;
+        // One that cannot be asked leaves the account unverified rather than used.
+        let fails = agy("fails");
+        crate::profiles::scope(separate, async {
+            assert_eq!(separation(&fails, &cancel, true).await, Separation::Unknown);
+            assert_eq!(
+                check_gemini_login(&fails, &cancel).await,
+                LoginCheck::Unknown
+            );
+            assert!(require_separate_login(&fails, &cancel).await.is_err());
+        })
+        .await;
+    }
+    #[tokio::test]
+    #[ignore = "Opt-in: asks the installed Antigravity for a login in an empty folder of its own; no model turn."]
+    async fn installed_antigravity_keeps_a_separate_login_apart() {
+        let exe = resolve("gemini").await.unwrap();
+        let profile = crate::profiles::Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            provider: "gemini".into(),
+            root: Some(PathBuf::from("unused")),
+            isolated: true,
+            ..Default::default()
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let answer = crate::profiles::scope(profile, separation(&exe, &cancel, true)).await;
+        assert_eq!(answer, Separation::Kept);
+        let folder = crate::profiles::antigravity_folder(SEPARATION_CHECK).unwrap();
+        assert!(!folder.exists(), "{} stayed", folder.display());
+        // `agy` made `~/.gemini/agent-studio` for it, which separate profiles would hold.
+        let _ = std::fs::remove_dir(folder.parent().unwrap());
     }
     #[test]
     fn prompts_preserve_untrusted_text_as_data() {

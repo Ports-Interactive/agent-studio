@@ -458,7 +458,7 @@ pub fn fingerprint(request: &RunRequest, exe: &Executable) -> Result<String, Str
 /// the executable itself). Updating the CLI in place changes them, so the next reply starts
 /// the new version instead of reusing a process that still runs the old one, which can mean
 /// a different model for the same alias. WSL's Linux file is not visible from here.
-fn installed(exe: &Executable) -> Option<String> {
+pub(crate) fn installed(exe: &Executable) -> Option<String> {
     if exe.wsl.is_some() {
         return None;
     }

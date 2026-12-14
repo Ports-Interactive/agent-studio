@@ -231,6 +231,7 @@ pub async fn claude_usage(
 
 pub async fn gemini_usage(directory: &Path, cancel: CancellationToken) -> Result<Value, String> {
     let exe = resolve("gemini").await?;
+    crate::providers::require_separate_login(&exe, &cancel).await?;
     let mut child = exe
         .command()
         .current_dir(directory)

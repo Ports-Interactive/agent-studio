@@ -1,5 +1,22 @@
 # Verification — 2026-09-08
 
+## A second Gemini account keeps a login of its own — 2026-12-14
+
+Pull request #7 (gabaeba) lets Add account make a second Gemini account on this Windows computer. A separate profile runs `agy` with `--app_data_dir=agent-studio/<connection>`, a folder of its own under `~/.gemini`, and with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, which keeps its Google login in a file there rather than in the Credential Manager's single `gemini:antigravity` entry. Neither switch is documented. Reviewed in the chat; the user answered "Go ahead with the merge and follow-up commits", so it was merged as it was, with the follow-up below.
+
+- The switches, on this computer's agy 1.5.30, through `--print /usage` (a built-in account query, no model turn) run as Agent Studio's login check runs it:
+  - A fresh `--app_data_dir` folder with the variable asked for a sign-in ("Authentication required. Please visit the URL to log in:"), and agy logged "Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set".
+  - The same fresh folder without the variable answered SUCCESS with the computer's own login (`ChainedAuth: authenticated via keyring`). The folder alone does not separate the login; the variable does.
+  - `agy --help` names neither switch, and `agy.exe` refuses a rooted folder ("must not be rooted"). Its strings give other reasons to keep tokens in files, a keyring timeout recorded recently among them, and no token file name.
+- Follow-up: agy updates itself, and one that ignored the variable would have a second account answer with the computer's login (its replies, usage and balancing that login's) and its Open sign-in replace that login. A separate profile is now used only while an empty folder of its own asks for a sign-in (`separation` in providers.rs):
+  - Asked once per agy executable, by its size and modification time as parked processes compare it, and again before each sign-in, in `~/.gemini/agent-studio/.separation-check`, removed afterwards. It never looks at token files.
+  - Otherwise the account's check reports it unverified with "This version of Antigravity does not keep this account's login apart from this computer's own.", its replies, model list and usage readings are refused, and its sign-in does not open.
+  - It cannot tell while this computer has no Antigravity login of its own, when there is none to answer with.
+- Also: CLAUDE.md credited the contributor's own request as the owner's ("requested 2026-12-14"); it now reads pull request #7. The docs say what a second account shares (`GEMINI.md` and `~/.gemini/config`, with the MCP servers), what stays its own (agy's settings, knowledge and skills), and that Disconnect leaves its folder and login on disk.
+- Tests: from the pull request, `separate_gemini_profiles_keep_their_login_in_their_own_antigravity_folder`, `a_separate_antigravity_profile_signs_in_to_its_own_folder`, `account-sign-in.spec.ts` (Desktop offers Gemini, saves a separate profile and opens its sign-in; WSL · Ubuntu does not, with agy installed there) and `federation.spec.ts` (Add account offers Gemini on Windows, not on macOS). From the follow-up, `a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart` (fake agents that keep the login apart, answer with the computer's, or cannot be asked; the computer's own login asked nothing more), and the opt-in `installed_antigravity_keeps_a_separate_login_apart`, which passed against agy 1.5.30 in 0.46 s and left no folder.
+- Pipeline, on the merge and the follow-up over `development` at 62f27fd: `cargo fmt --check`, Clippy with warnings denied and 991 Rust tests (73 opt-in ignored); `npm run check` found no problems in 5,629 files, 1,498 unit tests in 153 files, the production build, and 727 of 729 browser tests. Of the other two, `chat-places.spec.ts:207` passed when run again. WebKit's `artifact-opens.spec.ts:565` (the chat keeps the line being read as an artifact opens and closes beside it) never shows Jump to latest: it failed 6 times of 6 here and 3 of 3 on unchanged `development` in a copy of its own. The pull request alone, in a copy, passed fmt, Clippy, 990 Rust tests, svelte-check and its two specs.
+- Not exercised: Add account and its console sign-in with a real second Google account in a built app.
+
 ## Unsent drafts show on every device — 2026-12-10
 
 The user asked "Can you show the drafts on the PWA/visualizer as well?": unsent drafts stayed on the device that wrote them.

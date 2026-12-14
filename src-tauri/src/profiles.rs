@@ -228,19 +228,15 @@ fn resolve_in(
         // Antigravity keeps a separate profile's state and login under `~/.gemini` (`configure`).
         // Checked on Windows only, where its login otherwise lives in the Credential Manager.
         Some("isolated") if provider == "gemini" && cfg!(windows) => {
-            let path = PathBuf::from(
-                std::env::var_os("USERPROFILE").ok_or("Cannot prepare account profile")?,
-            )
-            .join(".gemini")
-            .join(GEMINI_PROFILES)
-            .join(id);
+            let path = antigravity_folder(id).ok_or("Cannot prepare account profile")?;
             std::fs::create_dir_all(&path).map_err(|_| "Cannot prepare account profile")?;
             Some(path)
         }
         _ => return Err("This provider does not support a separate account profile".into()),
     };
     // A broken context source must not break sign-in, account usage, or credential management.
-    // A separate Antigravity profile reads this computer's `~/.gemini` settings itself.
+    // A separate Antigravity profile reads this computer's `GEMINI.md` and `~/.gemini/config`,
+    // which holds its MCP servers, itself; the rest of its Antigravity folder is its own.
     let kind = if provider == "gemini" {
         SharedSource::None
     } else {
@@ -418,7 +414,9 @@ fn validate_shared_source(fleet: &Value, target_id: &str, source_id: &str) -> Re
 }
 // Antigravity keeps one login per OS user in the system's credential store, whatever its home.
 // A separate profile keeps its state in a folder of its own, which `agy` takes relative to
-// `~/.gemini`, and its login in a file there. Neither switch is documented (found in agy 1.5.30).
+// `~/.gemini`, and its login in a file there. Neither switch is documented (found in agy 1.5.30),
+// so a separate profile is used only while `agy` still keeps its login apart
+// (`providers::separation`).
 const GEMINI_PROFILES: &str = "agent-studio";
 pub const GEMINI_FILE_TOKENS: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
 pub const GEMINI_KEYS: [&str; 5] = [
@@ -430,6 +428,28 @@ pub const GEMINI_KEYS: [&str; 5] = [
 ];
 pub fn gemini_data_dir(id: &str) -> String {
     format!("--app_data_dir={GEMINI_PROFILES}/{id}")
+}
+/// The folder `agy` keeps a separate profile's state and login in: `name` under this computer's
+/// `~/.gemini/agent-studio`.
+pub fn antigravity_folder(name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    Some(
+        PathBuf::from(home)
+            .join(".gemini")
+            .join(GEMINI_PROFILES)
+            .join(name),
+    )
+}
+/// What every launch of a separate Antigravity profile gets: its own folder, `name` under
+/// `~/.gemini/agent-studio`, its login kept in a file there rather than in this computer's
+/// credential store, and none of the Google keys of this app's environment.
+pub fn separate_antigravity(command: &mut tokio::process::Command, name: &str) {
+    command
+        .env(GEMINI_FILE_TOKENS, "1")
+        .arg(gemini_data_dir(name));
+    for key in GEMINI_KEYS {
+        command.env_remove(key);
+    }
 }
 pub async fn scope<T>(profile: Profile, future: impl Future<Output = T>) -> T {
     CURRENT.scope(profile, future).await
@@ -443,12 +463,7 @@ pub fn configure(command: &mut tokio::process::Command, provider: &str) {
         return;
     };
     if provider == "gemini" {
-        command
-            .env(GEMINI_FILE_TOKENS, "1")
-            .arg(gemini_data_dir(&profile.id));
-        for name in GEMINI_KEYS {
-            command.env_remove(name);
-        }
+        separate_antigravity(command, &profile.id);
         return;
     }
     command.env(

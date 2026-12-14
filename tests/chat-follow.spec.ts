@@ -361,11 +361,14 @@ test('sending while reading above the end of a chat leaves the reading position 
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 });
 
-for (const by of ['wheel', 'elsewhere'] as const)
-  test(`${by === 'wheel' ? "the reader's wheel" : 'a scroll from elsewhere, such as find in page,'} ends a glide where it is @webkit`, async ({
-    page,
-  }) => {
-    const { composer, second, scroll } = await finishedChat(page);
+const glideEnders = {
+  wheel: "the reader's wheel",
+  elsewhere: 'a scroll from elsewhere, such as find in page,',
+  content: 'a scroll from elsewhere in the frame the reply adds a row',
+};
+for (const by of ['wheel', 'elsewhere', 'content'] as const)
+  test(`${glideEnders[by]} ends a glide where it is @webkit`, async ({ page }) => {
+    const { composer, first, second, scroll } = await finishedChat(page);
     const top = () => scroll.evaluate((el) => el.scrollTop);
     // The pointer rests over the conversation, and Enter sends a message long enough to glide
     // for a while.
@@ -381,7 +384,30 @@ for (const by of ['wheel', 'elsewhere'] as const)
     );
     if (by === 'wheel') await page.mouse.wheel(0, -400);
     // No wheel, pointer or key reaches the conversation, as when find in page shows a match.
-    else await scroll.evaluate((el) => (el.scrollTop -= 400));
+    else if (by === 'elsewhere') await scroll.evaluate((el) => (el.scrollTop -= 400));
+    else {
+      // The reply's first row changes the conversation's height in the same task, before the
+      // glide's next frame: until 2026-12-14 the glide took that move for the content's and
+      // brought the reader back to the end.
+      const { gliding, grew } = await scroll.evaluate(async (el, first) => {
+        const runs = (window as any).capabilityRuns;
+        while (!Object.keys(runs).some((id) => id !== first))
+          await new Promise(requestAnimationFrame);
+        const run = Object.keys(runs).find((id) => id !== first)!;
+        const range = () => el.scrollHeight - el.clientHeight;
+        const before = range();
+        const gliding = before - el.scrollTop > 1;
+        runs[run].emit({ kind: 'progress', id: 'look', revision: 1, text: 'Reading it.' });
+        await Promise.resolve();
+        await Promise.resolve();
+        const grew = range() - before;
+        el.scrollTop -= 400;
+        return { gliding, grew };
+      }, first.runId);
+      expect(gliding).toBe(true);
+      expect(grew).toBeGreaterThan(0);
+      expect(grew).toBeLessThan(400);
+    }
     await expect.poll(() => fromEnd(page)).toBeGreaterThan(300);
     // The glide does not resume, and the reply arrives below without moving the reader.
     await page.waitForTimeout(800);

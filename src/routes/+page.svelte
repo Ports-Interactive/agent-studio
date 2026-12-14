@@ -1591,8 +1591,11 @@
   // Whether something else scrolled the chat, as find in page does. Content that changes height
   // moves the position by itself: a reply ending during the glide makes the conversation shorter
   // for a moment, which pulls the position up with it, and that is no scroll of the reader's.
+  // Content moves it no further than the scroll range changed, so a move beyond that is a scroll
+  // even in the frame the content changed, as when find in page jumps while a reply adds a row.
   function scrolledElsewhere(current: NonNullable<typeof glide>, scroll: HTMLElement) {
-    return Math.abs(scroll.scrollTop - current.top) >= 1 && scrollRange(scroll) === current.range;
+    const changed = Math.abs(scrollRange(scroll) - current.range);
+    return Math.abs(scroll.scrollTop - current.top) >= changed + 1;
   }
   const reducedMotion = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;

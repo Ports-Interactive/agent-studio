@@ -1,5 +1,21 @@
 # Verification — 2026-09-08
 
+## Find in page ends a send glide in the frame a reply adds a row — 2026-12-14
+
+Asked "Look into the webkit failure" after WebKit's `artifact-opens.spec.ts:565` failed every run in the pipeline of pull request #7, and on unchanged `development` (62f27fd) as well.
+
+- Cause:
+  - The test sends a message and emits the reply's sub-agent row. It then scrolls the chat to paragraph 20 by setting `scrollTop`, as find in page would, while the send glide still runs.
+  - The glide (`glide` in `+page.svelte`) counted a moved position as a scroll from elsewhere only while the scroll range was what its last frame saw (2026-11-04). The new row had changed it since, so the glide took the move for the content's and brought the chat back to its end in about 600 ms. Jump to latest never showed.
+  - In WebKit no glide frame fell between the row and the scroll; in Edge one did, which recorded the new range first. Edge failed too once the row and the scroll came in one task, and WebKit passed once two frames came between them, so the bug is not WebKit's.
+  - Only the version had changed since the test passed on 2026-12-10, so the timing of the run decided it. This is the limit the 2026-11-04 entry names.
+- Fix: `scrolledElsewhere` counts a move larger than the change of the scroll range as a scroll. Content moves the position no further than the range changed: by a clamp when the conversation gets shorter, or by scroll anchoring when content above changes height. While the range is the same it decides as before.
+- Limit: a scroll from elsewhere shorter than a change of height in the same frame is still taken for the content's, for at most the 700 ms a glide lasts.
+- Tests:
+  - `chat-follow.spec.ts` adds "a scroll from elsewhere in the frame the reply adds a row ends a glide where it is", in Edge and WebKit, which first checks that the glide still ran and that the row changed the height. On the old code it failed 6 of 6 in both engines, 0 px from the end. With the fix, the three glide-ending tests passed 60 of 60.
+  - The tests of the 2026-11-04 fix held: "a position the content moves under a glide keeps the chat following" passed 30 of 30 in both engines, and `chat-days.spec.ts:155` 60 of 60 in WebKit. `artifact-opens.spec.ts:565` passed 3 of 3 in WebKit.
+- Pipeline, on `development` at b8198df with the fix: `npm run check` found no problems in 5,629 files, 1,498 unit tests in 153 files, the production build, and all 731 browser tests at the first run, WebKit's `artifact-opens.spec.ts:565` among them. Rust is unchanged since b8198df.
+
 ## A second Gemini account keeps a login of its own — 2026-12-14
 
 Pull request #7 (gabaeba) lets Add account make a second Gemini account on this Windows computer. A separate profile runs `agy` with `--app_data_dir=agent-studio/<connection>`, a folder of its own under `~/.gemini`, and with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, which keeps its Google login in a file there rather than in the Credential Manager's single `gemini:antigravity` entry. Neither switch is documented. Reviewed in the chat; the user answered "Go ahead with the merge and follow-up commits", so it was merged as it was, with the follow-up below.

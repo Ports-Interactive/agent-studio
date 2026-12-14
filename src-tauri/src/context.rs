@@ -500,12 +500,7 @@ fn inventory(mut scan: Scan, home: PathBuf, config: PathBuf) -> Scan {
             scan.walk(&dir.join(".agents/skills"), "skills", "Project", false);
         }
         scan.file(&home.join(".gemini/GEMINI.md"), "instructions", "User");
-        scan.walk(
-            &home.join(".gemini/antigravity-cli/skills"),
-            "skills",
-            "User",
-            false,
-        );
+        scan.walk(&config.join("skills"), "skills", "User", false);
         scan.note("Antigravity reports no context inventory; listed files are candidates.");
         scan.note("Antigravity MCP status is not inspected.");
     }
@@ -970,7 +965,10 @@ pub async fn read(
                 .ok_or("Cannot locate the CLI home directory")?,
         );
         let config = if provider == "gemini" {
-            home.join(".gemini/antigravity-cli")
+            profile
+                .root
+                .clone()
+                .unwrap_or_else(|| home.join(".gemini/antigravity-cli"))
         } else if profile.linked() {
             native_default_root(&provider).ok_or("Cannot locate the selected CLI profile")?
         } else {

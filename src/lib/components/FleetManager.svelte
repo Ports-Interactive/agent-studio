@@ -360,14 +360,15 @@
   }
   function connectableProviders(computerId: string) {
     const environments = computers.find((c) => c.id === computerId)?.environments ?? [];
-    return providerIds.filter(
-      (id) =>
-        id !== 'gemini' &&
-        environments.some(
-          (e) =>
-            (localEnvironment(e.id) && cliInstalled(e.id, id)) ||
+    // Antigravity separates accounts on this Windows computer only: never in WSL, nor on a host
+    // that signs in from here.
+    return providerIds.filter((id) =>
+      environments.some((e) =>
+        id === 'gemini'
+          ? localEnvironment(e.id) && e.platform === 'windows' && cliInstalled(e.id, id)
+          : (localEnvironment(e.id) && cliInstalled(e.id, id)) ||
             (!e.discoveredOn && managedRemotely(e.id) && cliAvailable(e.id, id)),
-        ),
+      ),
     );
   }
   function distroState(environment: Environment) {
@@ -484,8 +485,11 @@
     if (!account) throw new Error('Choose an account.');
     if (!cliAvailable(targetEnvironment.id, account.provider))
       throw new Error('Install this CLI on the selected computer, then refresh Connections.');
-    if (account.provider === 'gemini')
-      throw new Error('Additional accounts are supported for Claude and Codex.');
+    if (
+      account.provider === 'gemini' &&
+      (!localEnvironment(targetEnvironment.id) || targetEnvironment.platform !== 'windows')
+    )
+      throw new Error('Gemini accounts can be added on this Windows computer only.');
     if (linkedAccountId && connectionOnTarget(linkedAccountId))
       throw new Error('This account is already connected on this computer.');
     const connection = {

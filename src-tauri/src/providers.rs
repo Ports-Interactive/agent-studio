@@ -1654,11 +1654,36 @@ fn ps_literal(value: &str) -> String {
 // Codex sign in without one (`sign_in`).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn login_script(exe: &Executable, directory: &Path) -> String {
+    let separate = separate_sign_in();
+    let setup = if separate.is_empty() {
+        String::new()
+    } else {
+        let cleared: String = crate::profiles::GEMINI_KEYS
+            .iter()
+            .map(|name| format!("$env:{name} = $null\n"))
+            .collect();
+        format!(
+            "$env:{} = '1'\n{cleared}",
+            crate::profiles::GEMINI_FILE_TOKENS
+        )
+    };
     format!(
-        "$Host.UI.RawUI.WindowTitle = 'Agent Studio - Antigravity sign-in'\n$env:CLAUDECODE = $null\ntry {{\nSet-Location -LiteralPath {} -ErrorAction Stop\nWrite-Host 'Complete sign-in here, then return to Agent Studio.'\n& {} {}\n}} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}\nWrite-Host 'Return to Agent Studio. Your account will update automatically. This window can now be closed.'\n",
+        "$Host.UI.RawUI.WindowTitle = 'Agent Studio - Antigravity sign-in'\n$env:CLAUDECODE = $null\n{setup}try {{\nSet-Location -LiteralPath {} -ErrorAction Stop\nWrite-Host 'Complete sign-in here, then return to Agent Studio.'\n& {} {}\n}} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}\nWrite-Host 'Return to Agent Studio. Your account will update automatically. This window can now be closed.'\n",
         ps_literal(&directory.to_string_lossy()), ps_literal(&exe.program.to_string_lossy()),
-        exe.prefix.iter().map(|a| ps_literal(a)).collect::<Vec<_>>().join(" ")
+        exe.prefix.iter().chain(&separate).map(|a| ps_literal(a)).collect::<Vec<_>>().join(" ")
     )
+}
+/// A separate Antigravity profile signs in to its own folder, where its chats read the login
+/// (`profiles::configure`), with `agy login` rather than an interactive session.
+fn separate_sign_in() -> Vec<String> {
+    let profile = crate::profiles::current();
+    if profile.provider != "gemini" || profile.root.is_none() {
+        return Vec::new();
+    }
+    vec![
+        crate::profiles::gemini_data_dir(&profile.id),
+        "login".into(),
+    ]
 }
 /// Opens a terminal where Antigravity signs in.
 pub async fn terminal_sign_in(directory: &Path) -> Result<(), String> {
@@ -1676,11 +1701,21 @@ pub async fn terminal_sign_in(directory: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
         std::fs::create_dir_all(directory).map_err(|_| "Cannot prepare sign-in directory")?;
+        let separate = separate_sign_in();
+        let setup = if separate.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "export {}=1\nunset {}\n",
+                crate::profiles::GEMINI_FILE_TOKENS,
+                crate::profiles::GEMINI_KEYS.join(" ")
+            )
+        };
         let script = format!(
-            "#!/bin/sh\ncd {} || exit 1\nunset CLAUDECODE\n{} {}\nprintf '\\nReturn to Agent Studio. Press Enter to close.\\n'\nread answer\n",
+            "#!/bin/sh\ncd {} || exit 1\nunset CLAUDECODE\n{setup}{} {}\nprintf '\\nReturn to Agent Studio. Press Enter to close.\\n'\nread answer\n",
             quote(&directory.to_string_lossy()),
             quote(&exe.program.to_string_lossy()),
-            exe.prefix.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+            exe.prefix.iter().chain(&separate).map(|a| quote(a)).collect::<Vec<_>>().join(" ")
         );
         let path = directory.join(format!("login-{}.command", uuid::Uuid::new_v4()));
         std::fs::write(&path, script).map_err(|_| "Cannot write sign-in launcher")?;
@@ -3024,8 +3059,41 @@ mod tests {
             wsl: None,
         };
         let script = login_script(&exe, Path::new("C:/App Data/login"));
-        assert!(script.contains("& 'C:/Program Files/Node/node.exe' 'C:/O''Brien/$data/cli.js'"));
+        assert!(script.contains("& 'C:/Program Files/Node/node.exe' 'C:/O''Brien/$data/cli.js'\n"));
         assert!(script.contains("Set-Location -LiteralPath 'C:/App Data/login'"));
+        assert!(!script.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"));
+    }
+    #[tokio::test]
+    async fn a_separate_antigravity_profile_signs_in_to_its_own_folder() {
+        let exe = Executable {
+            provider: "gemini".into(),
+            program: PathBuf::from("C:/agy/agy.exe"),
+            prefix: Vec::new(),
+            wsl: None,
+        };
+        let profile = crate::profiles::Profile {
+            id: "c0ffee00-0000-4000-8000-000000000000".into(),
+            provider: "gemini".into(),
+            root: Some(PathBuf::from("C:/Users/me/.gemini/agent-studio/c0ffee00")),
+            isolated: true,
+            ..Default::default()
+        };
+        let script = crate::profiles::scope(profile, async {
+            login_script(&exe, Path::new("C:/App Data/login"))
+        })
+        .await;
+        let cleared: String = crate::profiles::GEMINI_KEYS
+            .iter()
+            .map(|name| format!("$env:{name} = $null\n"))
+            .collect();
+        assert!(script.contains(&format!(
+            "$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'\n{cleared}try {{"
+        )));
+        assert!(cleared.starts_with("$env:GEMINI_API_KEY = $null\n"));
+        assert!(cleared.contains("$env:GOOGLE_APPLICATION_CREDENTIALS = $null\n"));
+        assert!(script.contains(
+            "& 'C:/agy/agy.exe' '--app_data_dir=agent-studio/c0ffee00-0000-4000-8000-000000000000' 'login'\n"
+        ));
     }
 
     /// A CLI that, once its input ends, takes a moment to save something before it exits, as

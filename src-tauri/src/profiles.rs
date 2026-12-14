@@ -225,10 +225,28 @@ fn resolve_in(
                 Some(path)
             }
         }
+        // Antigravity keeps a separate profile's state and login under `~/.gemini` (`configure`).
+        // Checked on Windows only, where its login otherwise lives in the Credential Manager.
+        Some("isolated") if provider == "gemini" && cfg!(windows) => {
+            let path = PathBuf::from(
+                std::env::var_os("USERPROFILE").ok_or("Cannot prepare account profile")?,
+            )
+            .join(".gemini")
+            .join(GEMINI_PROFILES)
+            .join(id);
+            std::fs::create_dir_all(&path).map_err(|_| "Cannot prepare account profile")?;
+            Some(path)
+        }
         _ => return Err("This provider does not support a separate account profile".into()),
     };
     // A broken context source must not break sign-in, account usage, or credential management.
-    let shared = match shared_source_kind(connection) {
+    // A separate Antigravity profile reads this computer's `~/.gemini` settings itself.
+    let kind = if provider == "gemini" {
+        SharedSource::None
+    } else {
+        shared_source_kind(connection)
+    };
+    let shared = match kind {
         SharedSource::Connection(source_id) => validate_shared_source(fleet, id, &source_id)
             .and_then(|()| {
                 // Like a requested connection, the source names a profile directory.
@@ -398,6 +416,21 @@ fn validate_shared_source(fleet: &Value, target_id: &str, source_id: &str) -> Re
     }
     Ok(())
 }
+// Antigravity keeps one login per OS user in the system's credential store, whatever its home.
+// A separate profile keeps its state in a folder of its own, which `agy` takes relative to
+// `~/.gemini`, and its login in a file there. Neither switch is documented (found in agy 1.5.30).
+const GEMINI_PROFILES: &str = "agent-studio";
+pub const GEMINI_FILE_TOKENS: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+pub const GEMINI_KEYS: [&str; 5] = [
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+    "AGY_ADC_AUTH",
+];
+pub fn gemini_data_dir(id: &str) -> String {
+    format!("--app_data_dir={GEMINI_PROFILES}/{id}")
+}
 pub async fn scope<T>(profile: Profile, future: impl Future<Output = T>) -> T {
     CURRENT.scope(profile, future).await
 }
@@ -409,6 +442,15 @@ pub fn configure(command: &mut tokio::process::Command, provider: &str) {
     let Some(root) = profile.root else {
         return;
     };
+    if provider == "gemini" {
+        command
+            .env(GEMINI_FILE_TOKENS, "1")
+            .arg(gemini_data_dir(&profile.id));
+        for name in GEMINI_KEYS {
+            command.env_remove(name);
+        }
+        return;
+    }
     command.env(
         if profile.provider == "codex" {
             "CODEX_HOME"
@@ -484,6 +526,64 @@ mod tests {
             .remove("sharedContextConnectionId");
         fleet["accounts"][1]["provider"] = "claude".into();
         assert!(validate_shared_source(&fleet, "one", "two").is_err());
+    }
+    #[tokio::test]
+    async fn separate_gemini_profiles_keep_their_login_in_their_own_antigravity_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let local = Installation {
+            id: "desktop".into(),
+            computer_id: "host".into(),
+            name: "Host".into(),
+            platform: "windows".into(),
+            distribution: None,
+            server: false,
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let fleet = serde_json::json!({
+            "accounts": [{"id": "g", "provider": "gemini"}],
+            "connections": [{"id": id, "accountId": "g", "environmentId": "desktop", "profile": "isolated"}],
+            "environments": [{"id": "desktop", "computerId": "host", "platform": "windows"}]
+        });
+        let resolved = resolve_in("app", &local, data.path(), &fleet, "gemini", &id);
+        // Elsewhere Antigravity's login store is unchecked, so no separate profile is offered.
+        if !cfg!(windows) {
+            assert!(resolved.is_err());
+            return;
+        }
+        let profile = resolved.unwrap();
+        let root = profile.root.clone().unwrap();
+        assert!(root.ends_with(PathBuf::from(".gemini").join("agent-studio").join(&id)));
+        assert!(root.is_dir());
+        std::fs::remove_dir(&root).unwrap();
+        let _ = std::fs::remove_dir(root.parent().unwrap());
+        assert!(profile.shared_source.is_none() && profile.shared_error.is_none());
+        scope(profile, async {
+            let mut command = tokio::process::Command::new("agy");
+            configure(&mut command, "gemini");
+            let args: Vec<_> = command.as_std().get_args().collect();
+            assert_eq!(args, [format!("--app_data_dir=agent-studio/{id}").as_str()]);
+            let env: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+            assert_eq!(
+                env.get(std::ffi::OsStr::new(GEMINI_FILE_TOKENS)),
+                Some(&Some(std::ffi::OsStr::new("1")))
+            );
+            for name in GEMINI_KEYS {
+                assert_eq!(env.get(std::ffi::OsStr::new(name)), Some(&None));
+            }
+        })
+        .await;
+        // The existing login keeps the computer's own Antigravity folder and login.
+        let mut fleet = fleet;
+        fleet["connections"][0]["profile"] = "existing".into();
+        let profile = resolve_in("app", &local, data.path(), &fleet, "gemini", &id).unwrap();
+        assert!(profile.root.is_none());
+        scope(profile, async {
+            let mut command = tokio::process::Command::new("agy");
+            configure(&mut command, "gemini");
+            assert_eq!(command.as_std().get_args().count(), 0);
+            assert_eq!(command.as_std().get_envs().count(), 0);
+        })
+        .await;
     }
     #[test]
     fn account_context_sources_resolve_from_the_same_registry_with_checked_ids() {

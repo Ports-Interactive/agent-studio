@@ -28,16 +28,18 @@
     pcOutcome,
     pcOwner,
     pcSlotReason,
+    pcTaskKind,
     pcTotals,
+    pcTrain,
     pcTurnEnd,
     pcTurnGroups,
     pcTurnNote,
     pcWaited,
     type PcBuilds,
-    type PcGrant,
     type PcRecord,
     type PcReservation,
     type PcSlot,
+    type PcTask,
     type PcTrain,
     type PcTurn,
     type PcTurnRecord,
@@ -47,7 +49,9 @@
   import { formatReplyTime } from '$lib/replies';
   import { formatBytes } from '$lib/tool-output';
   import { readPcHistory } from '$lib/transport';
+  import PcLabel from './PcLabel.svelte';
   import TimeMakeup from './TimeMakeup.svelte';
+  import WorkMark from './WorkMark.svelte';
   let {
     reservations,
     turns = [],
@@ -55,7 +59,8 @@
     trains = [],
     waiting = [],
     waits = [],
-    grants = [],
+    works = [],
+    buildSlots,
     builds,
     title,
     opens,
@@ -73,8 +78,12 @@
     /** Chats waiting in pc_wait for the computer, and the same with what each asked to run. */
     waiting?: string[];
     waits?: PcWait[];
-    /** The memory builds and runs hold, and the builds running while others wait for room. */
-    grants?: PcGrant[];
+    /**
+     * The builds and runs under way and how many builds run at once here, and while others wait for
+     * room, the builds running, one outside Agent Studio included.
+     */
+    works?: PcTask[];
+    buildSlots?: number;
     builds?: PcBuilds;
     /** A chat's title. */
     title: (conversationId: string) => string;
@@ -150,9 +159,6 @@
   const percent = (value: number) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`;
   const plural = (count: number, one: string, many: string) =>
     `${count} ${count === 1 ? one : many}`;
-  // A label names a call by its description and its command in backticks.
-  const parts = (label: string) =>
-    label.split('`').map((text, index) => ({ text, code: index % 2 === 1 }));
   const phase = (reservation: PcReservation) =>
     reservation.phase === 'open'
       ? 'Measuring'
@@ -179,30 +185,32 @@
       ? `Other chats work on until none runs heavy work, or until ${clockTime(reservation.holdsAt)}.`
       : 'Other chats work on until none runs heavy work.';
   };
-  const weights = {
-    build: 'A build',
-    light: 'A build of a few files',
-    run: 'A game or test run',
-  } as const;
   // The chats waiting for the computer, with what each asked to run, earliest first.
   const computerWaits = $derived<{ conversationId: string; since?: number; label?: string }[]>(
     waits.length ? waits : waiting.map((conversationId) => ({ conversationId })),
   );
-  // What builds and runs hold now: the work granted memory, then the builds no grant stands for,
-  // such as one outside Agent Studio.
+  // The builds and runs under way, then the builds none of them stands for, such as one outside
+  // Agent Studio.
+  type Entry = {
+    conversationId?: string;
+    label?: string;
+    since?: number;
+    bytes?: number;
+    mark: 'build' | 'tests' | 'game';
+  };
   const running = $derived.by(() => {
-    const list: { conversationId?: string; label: string; since?: number; bytes?: number }[] =
-      grants.map((grant) => ({
-        conversationId: grant.conversationId,
-        label: grant.label ?? weights[grant.weight],
-        since: grant.since,
-        bytes: grant.bytes,
-      }));
+    // A merge train's name says what it runs.
+    const list: Entry[] = works.map((work) => ({
+      ...work,
+      label: pcTrain(work.conversationId) ? undefined : work.label,
+      mark: pcTaskKind(work),
+    }));
     for (const build of builds?.running ?? [])
-      if (!build.conversationId || !grants.some((g) => g.conversationId === build.conversationId))
-        list.push({ conversationId: build.conversationId, label: build.label });
+      if (!build.conversationId || !works.some((w) => w.conversationId === build.conversationId))
+        list.push({ conversationId: build.conversationId, label: build.label, mark: 'build' });
     return list;
   });
+  const atOnce = $derived(builds?.slots ?? buildSlots);
   const turnName = (turn: { name: string; landing: boolean }) =>
     turn.landing ? turn.name.replace(/^the landing of /, 'Landing of ') : turn.name;
   const since = (reservation: PcReservation) =>
@@ -218,11 +226,6 @@
   const shown = <T,>(name: string, items: T[], first: number) =>
     all[name] ? items : items.slice(0, first);
 </script>
-
-{#snippet label(text: string)}
-  {#each parts(text) as part, index (index)}{#if part.code}<code>{part.text}</code
-      >{:else}{part.text}{/if}{/each}
-{/snippet}
 
 {#snippet more(name: string, count: number, first: number)}
   {#if count > first}
@@ -246,23 +249,24 @@
   >
 {/snippet}
 
-<!-- One chat's work or wait in a live card: whose, what it runs or waits to run, for how long. -->
+<!-- One chat's work or wait in a live card: whose, what it runs or waits to run, for how long. Its
+     icon is the one its row in the sidebar has for it. -->
 {#snippet entry(
-  kind: 'wait' | 'work',
+  kind: 'wait' | 'work' | 'build' | 'tests' | 'game' | 'train',
   conversationId: string | undefined,
   what: string | undefined,
   since?: number,
   extra?: string,
 )}
   <li class="entry" class:waits-here={kind === 'wait'}>
-    {#if kind === 'wait'}<Hourglass size={13} aria-hidden="true" />{:else}<Cpu
+    {#if kind === 'wait'}<Hourglass size={13} aria-hidden="true" />{:else if kind === 'work'}<Cpu
         size={13}
         aria-hidden="true"
-      />{/if}
+      />{:else}<WorkMark {kind} size={13} still />{/if}
     {#if conversationId}<span class="who" title={title(conversationId)}
         >{title(conversationId)}</span
       >{/if}
-    {#if what}<span class="what" title={plain(what)}>{@render label(what)}</span>{/if}
+    {#if what}<span class="what" title={plain(what)}><PcLabel text={what} short /></span>{/if}
     {#if extra}<span class="extra">{extra}</span>{/if}
     {#if since != null}<span class="time">{ago(since)}</span>{/if}
     {#if conversationId && opens(conversationId)}<button
@@ -387,7 +391,7 @@
             <ul class="rows">
               {#each record.ranBeside as beside, index (index)}
                 <li class="row">
-                  <span class="name">{@render label(pcBesideText(beside, title))}</span>
+                  <span class="name"><PcLabel text={pcBesideText(beside, title)} /></span>
                   <TimeMakeup
                     makeup={[
                       { family: 'overhead', name: 'Ran beside it', ms: beside.ms, share: 1 },
@@ -413,9 +417,9 @@
                 <li class="row">
                   <span class="name"
                     >{title(blocker.conversationId)}<span class="muted"
-                      >{#if pcHandingOver(blocker.label)}{' · '}handing over{:else}{' · '}{@render label(
-                          blocker.label,
-                        )}{/if}</span
+                      >{#if pcHandingOver(blocker.label)}{' · '}handing over{:else}{' · '}<PcLabel
+                          text={blocker.label}
+                        />{/if}</span
                     ></span
                   >
                   <TimeMakeup
@@ -563,7 +567,7 @@
                   <li>
                     <span class="fact-name">{title(other.conversationId)}</span>
                     <span
-                      >{@render label(other.label)}<span class="muted"
+                      ><PcLabel text={other.label} /><span class="muted"
                         >{' · '}{formatReplyTime(other.ms)}</span
                       ></span
                     >
@@ -578,7 +582,7 @@
                   <li>
                     <span class="fact-name">{title(other.conversationId)}</span>
                     <span
-                      >{@render label(other.label)}<span class="muted"
+                      ><PcLabel text={other.label} /><span class="muted"
                         >{' · '}{formatReplyTime(other.ms)}</span
                       ></span
                     >
@@ -598,9 +602,9 @@
                 <li class="row">
                   <span class="name"
                     >{title(cause.conversationId)}<span class="muted"
-                      >{#if pcHandingOver(cause.label)}{' · '}handing over{:else}{' · '}{@render label(
-                          cause.label,
-                        )}{/if}</span
+                      >{#if pcHandingOver(cause.label)}{' · '}handing over{:else}{' · '}<PcLabel
+                          text={cause.label}
+                        />{/if}</span
                     ></span
                   >
                   <TimeMakeup
@@ -679,9 +683,9 @@
       {#if slots.length || running.length}
         <section class="card resource" aria-labelledby="pc-builds">
           <h3 id="pc-builds">
-            <Hammer size={14} aria-hidden="true" />Builds and runs{#if builds}<span
+            <Hammer size={14} aria-hidden="true" />Builds and runs{#if atOnce}<span
                 class="muted heading-facts"
-                >{' · '}{plural(builds.slots, 'build', 'builds')} at once{#if builds.available != null}{' · '}{formatBytes(
+                >{' · '}{plural(atOnce, 'build', 'builds')} at once{#if builds?.available != null}{' · '}{formatBytes(
                     builds.available,
                   )} free{/if}</span
               >{/if}
@@ -691,7 +695,7 @@
             <ul class="entries">
               {#each running as work, index (index)}
                 {@render entry(
-                  'work',
+                  work.mark,
                   work.conversationId,
                   work.label,
                   work.since,
@@ -772,7 +776,7 @@
             <h4>On the train · {ago(train.startedAt)}</h4>
             <ul class="entries">
               {#each riding as car (car.id)}
-                {@render entry('work', car.conversationId, `\`${car.branch}\` ${car.purpose}`)}
+                {@render entry('train', car.conversationId, `\`${car.branch}\` ${car.purpose}`)}
               {/each}
             </ul>
           {/if}
@@ -1082,10 +1086,6 @@
     font-size: var(--text-xs);
     font-weight: 600;
   }
-  code {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-  }
   /* One grid for a card's rows, so names, bars and numbers line up. */
   .rows {
     display: grid;
@@ -1226,7 +1226,7 @@
     border-radius: var(--radius-md);
     background: var(--surface-2);
   }
-  .entry > :global(svg) {
+  .entry > :global(:is(svg, .work)) {
     flex: none;
     color: var(--text-muted);
   }

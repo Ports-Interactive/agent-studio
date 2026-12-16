@@ -57,7 +57,8 @@
   import VisualizationView from './VisualizationView.svelte';
   import SentFilesView from './SentFilesView.svelte';
   import { messageFiles } from '$lib/sent-files';
-  import type { PcHold } from '$lib/pc-reservations';
+  import type { PcActive, PcHold } from '$lib/pc-reservations';
+  import PcActiveCard from './PcActiveCard.svelte';
   import PcHoldCard from './PcHoldCard.svelte';
   import QuestionForm from './QuestionForm.svelte';
   import PlanApproval from './PlanApproval.svelte';
@@ -95,6 +96,7 @@
     openedSubagent,
     idle = false,
     onHold,
+    underWay,
     holdChats,
     switchAccount,
     continuation,
@@ -148,6 +150,12 @@
      * the chat sees it; never above the work (requested 2026-11-28).
      */
     onHold?: PcHold;
+    /**
+     * What its chat has under way on this computer once such a wait ended: a build, tests or a
+     * game, its branch on a merge train, its measurement or a turn it holds (requested 2026-12-16,
+     * `pcActive`). A quiet card says so in the same place.
+     */
+    underWay?: PcActive[];
     /** Chats a card or a message from another chat names: their titles, and opening one. */
     holdChats?: {
       self: string;
@@ -199,10 +207,14 @@
         : ''),
   );
   const tools = $derived(replyTools(message));
+  // Its branch on its way on a merge train, whose arrival pc_wait waits for too.
+  const riding = $derived(
+    message.status === 'running' ? underWay?.find((item) => item.kind === 'train') : undefined,
+  );
   // The call of the reply's own agent that waits on this computer now (pc_wait), whose row the
   // card of what it waits for takes.
   const waitCall = $derived(
-    onHold && message.status === 'running'
+    (onHold || riding) && message.status === 'running'
       ? tools.findLast(
           (tool) =>
             tool.status === 'running' &&
@@ -218,6 +230,9 @@
       ? onHold
       : undefined,
   );
+  const working = $derived(message.status === 'running' && !!underWay?.length);
+  // It waits for nothing but its branch's arrival.
+  const arriving = $derived(!hold && !!waitCall && !!riding);
   // A /compact reply is its compaction; any other reply's are entries of its work.
   const parts = $derived(
     replyParts(blocks, tools, text, message.compact ? undefined : message.compactions, steers),
@@ -326,12 +341,14 @@
   <span
     class="live-label"
     class:waiting={waiting || (!!hold && !hold.ready)}
-    class:idle={!waiting && !hold && idle}
-    title={!waiting && !hold && idle ? 'A message sent now goes at once.' : undefined}
+    class:idle={!waiting && !hold && !arriving && idle}
+    title={!waiting && !hold && !arriving && idle ? 'A message sent now goes at once.' : undefined}
     >{#if waiting}<MessageCircleQuestionMark size={13} aria-hidden="true" />Waiting for you{:else if hold}<Hourglass
         size={13}
         aria-hidden="true"
-      />{hold.heading}{:else if idle}<Hourglass
+      />{hold.heading}{:else if arriving && riding}<Spinner
+        size={13}
+      />{riding.heading}{:else if idle}<Hourglass
         size={13}
         aria-hidden="true"
       />Waiting for background work{:else}<Spinner size={13} />{message.compact ||
@@ -345,6 +362,16 @@
   {#if hold}<PcHoldCard
       {hold}
       self={holdChats?.self}
+      title={holdChats?.title ?? (() => 'Another chat')}
+      opens={holdChats?.opens}
+      open={holdChats?.open}
+      openReservations={holdChats?.openReservations}
+    />{/if}
+{/snippet}
+
+{#snippet workCard()}
+  {#if underWay?.length}<PcActiveCard
+      items={underWay}
       title={holdChats?.title ?? (() => 'Another chat')}
       opens={holdChats?.opens}
       open={holdChats?.open}
@@ -706,10 +733,12 @@
             openedSubagent={opened}
             {writing}
             scope={`${message.id}/${part.steer?.id ?? ''}`}
-            hold={hold && waitCall ? holdCard : undefined}
+            hold={waitCall ? (hold ? holdCard : arriving ? workCard : undefined) : undefined}
             holdCall={waitCall}
           />
-          <!-- With no call of its own agent waiting, the card ends the reply's live work. -->
+          <!-- What is under way ends the reply's live work, then what it waits for, with no call of
+               its own agent waiting. -->
+          {#if last && working && !arriving}{@render workCard()}{/if}
           {#if last && hold && !waitCall}{@render holdCard()}{/if}
           {#if last}{@render outcome()}{/if}
         </div>

@@ -2042,6 +2042,76 @@ async fn work_holds_the_memory_it_was_granted_and_a_run_beside_it_needs_room() {
     assert!(broker.snapshot().grants.is_empty());
 }
 
+/// The chat, weight and label of each build and run the window shows under way.
+fn under_way(broker: &Broker) -> Vec<(String, &'static str, String)> {
+    broker
+        .snapshot()
+        .works
+        .into_iter()
+        .map(|work| (work.conversation_id, work.weight, work.label))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_build_shows_under_way_until_it_ends_and_a_call_claude_reported_first_holds_its_grant() {
+    // Requested 2026-12-16, after a chat whose wait for a slot had ended showed nothing while its
+    // build ran: "add both the icon and the info card while running the thing".
+    let folder = tempfile::tempdir().unwrap();
+    let broker = broker_with(vec![], Some(folder.path().join("history.jsonl")));
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    // Claude Code reports a call as started before it asks the gate.
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    assert!(broker
+        .gate("ui", "cargo build --release", Some(&build.id), "pc_wait")
+        .is_none());
+    let view = broker.snapshot();
+    assert_eq!(view.works.len(), 1);
+    let work = &view.works[0];
+    assert_eq!(
+        (work.conversation_id.as_str(), work.weight, work.run),
+        ("ui", "build", None)
+    );
+    assert_eq!(work.label, "`cargo build --release`");
+    assert_eq!(work.bytes, Some(view.grants[0].bytes));
+    assert_eq!(work.since, view.grants[0].since);
+    assert_eq!(work.waited_ms, None);
+    assert_eq!(view.build_slots, builds::slots(cores()));
+    // One slot on eight cores: another chat's build is refused, and never ran.
+    broker.run_started("run-art", "art");
+    let (other, _) = command("other", "dotnet build");
+    broker.tool("run-art", &other);
+    assert!(broker
+        .gate("art", "dotnet build", Some(&other.id), "pc_wait")
+        .is_some());
+    assert_eq!(under_way(&broker).len(), 1);
+    // It ends: nothing is under way, though its grant holds its memory a little longer, and no
+    // longer than that.
+    broker.tool("run-ui", &built);
+    assert!(under_way(&broker).is_empty());
+    assert_eq!(broker.snapshot().grants.len(), 1);
+    {
+        let mut state = broker.lock();
+        let now = Instant::now();
+        assert!(!broker.settle_grants(&mut state, None, None, now));
+        assert!(broker.settle_grants(&mut state, None, None, now + builds::RAMP));
+        // The other chat waited for its slot 21 seconds by now.
+        let waiting = &mut state.slots[0];
+        waiting.since = now.checked_sub(Duration::from_secs(21)).unwrap();
+        waiting.granted = None;
+    }
+    let (again, _) = command("again", "dotnet build");
+    broker.tool("run-art", &again);
+    assert!(broker
+        .gate("art", "dotnet build", Some(&again.id), "pc_wait")
+        .is_none());
+    let work = broker.snapshot().works.remove(0);
+    assert_eq!(work.conversation_id, "art");
+    let waited = work.waited_ms.unwrap();
+    assert!((21_000..22_000).contains(&waited), "{waited}");
+}
+
 #[tokio::test]
 async fn a_run_holds_its_grant_for_as_long_as_it_runs() {
     // Found 2026-12-16: a test suite of a Claude chat had let go of its memory while it still ran,
@@ -2055,9 +2125,11 @@ async fn a_run_holds_its_grant_for_as_long_as_it_runs() {
     assert!(broker
         .gate("ui", suite, Some(&tests.id), "pc_wait")
         .is_none());
+    let work = broker.snapshot().works.remove(0);
+    assert_eq!((work.weight, work.run), ("run", Some("tests")));
     let later = Instant::now() + GRANT + Duration::from_secs(3600);
     assert!(!broker.settle_grants(&mut broker.lock(), None, None, later));
-    assert_eq!(broker.snapshot().grants[0].bytes, builds::RUN_FREE);
+    assert_eq!(broker.snapshot().works[0].bytes, Some(builds::RUN_FREE));
     broker.tool("run-ui", &tested);
     assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
     assert!(broker.snapshot().grants.is_empty());
@@ -2088,6 +2160,160 @@ async fn a_build_s_grant_ends_soon_after_it_or_with_the_reply_that_reported_it()
     broker.run_ended("run-2");
     let later = Instant::now() + builds::RAMP;
     assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+}
+
+#[tokio::test]
+async fn every_build_a_chat_runs_side_by_side_shows() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker.run_started("run-ui", "ui");
+    let (check, checked) = command("check", "cargo check");
+    let (test, _) = command("test", "cargo test -p view");
+    for (call, asked) in [(&check, "cargo check"), (&test, "cargo test -p view")] {
+        // The build before had its half minute to grow.
+        broker.lock().last_build = None;
+        broker.tool("run-ui", call);
+        assert!(broker
+            .gate("ui", asked, Some(&call.id), "pc_wait")
+            .is_none());
+    }
+    let mut works = broker.snapshot().works;
+    works.sort_by(|a, b| a.label.cmp(&b.label));
+    assert_eq!(
+        works.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(),
+        ["`cargo check`", "`cargo test -p view`"]
+    );
+    // Its chat holds one grant, the last one's.
+    assert!(works[0].bytes.is_none() && works[1].bytes.is_some());
+    broker.tool("run-ui", &checked);
+    assert_eq!(
+        under_way(&broker),
+        [("ui".into(), "build", "`cargo test -p view`".into())]
+    );
+}
+
+#[tokio::test]
+async fn a_command_a_measurement_refused_is_not_under_way() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    broker.run_started("run-ui", "ui");
+    let (build, _) = command("build", "cargo build");
+    broker.tool("run-ui", &build);
+    assert_eq!(under_way(&broker).len(), 1);
+    assert!(broker
+        .gate("ui", "cargo build", Some(&build.id), "pc_wait")
+        .is_some());
+    assert!(under_way(&broker).is_empty());
+}
+
+#[tokio::test]
+async fn the_window_hears_as_work_begins_and_ends_with_nothing_reserved() {
+    let told: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let left: Arc<Mutex<Vec<BackgroundWork>>> = Arc::default();
+    let (record, background) = (told.clone(), left.clone());
+    let broker = Broker::new(
+        Box::new(move |snapshot: &Snapshot| record.lock().unwrap().push(snapshot.works.len())),
+        Box::new(|_| None),
+        Box::new(move || background.lock().unwrap().clone()),
+        None,
+    );
+    let heard = || std::mem::take(&mut *told.lock().unwrap());
+    broker.run_started("run-ui", "ui");
+    let (status, seen) = command("status", "git status");
+    broker.tool("run-ui", &status);
+    broker.tool("run-ui", &seen);
+    assert!(heard().is_empty(), "a light command changes nothing here");
+    let (build, _) = command("build", "cargo build");
+    broker.tool("run-ui", &build);
+    // The same call reported again, as its time passes, says nothing new.
+    broker.tool("run-ui", &build);
+    let (tests, _) = command("tests", "pwsh -File Tools/Run-Tests.ps1");
+    broker.tool("run-ui", &tests);
+    assert_eq!(heard(), [1, 2]);
+    // Its reply ends with both left in the background: the build goes on for its chat until the
+    // CLI no longer lists it, and the tests are no work of its chat's any more.
+    *left.lock().unwrap() = [&build, &tests]
+        .map(|call| BackgroundWork {
+            conversation: "ui".into(),
+            id: call.id.clone(),
+            label: "left".into(),
+        })
+        .to_vec();
+    broker.run_ended("run-ui");
+    assert_eq!(heard(), [1]);
+    assert_eq!(
+        under_way(&broker),
+        [("ui".into(), "build", "`cargo build`".into())]
+    );
+    broker.changed();
+    assert!(heard().is_empty());
+    left.lock().unwrap().clear();
+    broker.changed();
+    assert_eq!(heard(), [0]);
+    // A reply that ends with its command, as one stopped does, leaves nothing.
+    broker.run_started("run-ui-2", "ui");
+    broker.tool("run-ui-2", &build);
+    broker.run_ended("run-ui-2");
+    assert_eq!(heard(), [1, 0]);
+}
+
+#[tokio::test]
+async fn what_a_taken_over_reply_waited_for_stays_its_chat_s_and_lets_go_of_its_memory_as_it_ends()
+{
+    // A message the user sends takes over a reply that only waits for background work, whose end
+    // the reply that goes on never reports here.
+    let left: Arc<Mutex<Vec<BackgroundWork>>> = Arc::default();
+    let background = left.clone();
+    let broker = Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(move || background.lock().unwrap().clone()),
+        None,
+    );
+    broker.read_with(roomy);
+    broker.run_started("run-1", "ui");
+    let suite = "pwsh -File Tools/Run-Tests.ps1";
+    let (build, _) = command("build", "cargo build");
+    let (tests, _) = command("tests", suite);
+    for (call, asked) in [(&tests, suite), (&build, "cargo build")] {
+        broker.tool("run-1", call);
+        assert!(broker
+            .gate("ui", asked, Some(&call.id), "pc_wait")
+            .is_none());
+    }
+    let running = |calls: &[&ToolActivity]| {
+        *left.lock().unwrap() = calls
+            .iter()
+            .map(|call| BackgroundWork {
+                conversation: "ui".into(),
+                id: call.id.clone(),
+                label: "left".into(),
+            })
+            .collect();
+        broker.changed();
+    };
+    running(&[&build, &tests]);
+    broker.run_started("run-2", "ui");
+    broker.run_ended("run-1");
+    let weights = || {
+        let mut weights: Vec<_> = under_way(&broker).into_iter().map(|w| w.1).collect();
+        weights.sort();
+        weights
+    };
+    assert_eq!(weights(), ["build", "run"]);
+    // The build holds its memory until it ends, then for the rest of its half minute at most.
+    let later = Instant::now() + builds::RAMP;
+    assert!(!broker.settle_grants(&mut broker.lock(), None, None, later));
+    running(&[&tests]);
+    assert_eq!(weights(), ["run"]);
+    assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+    // Reported again by the reply that goes on, it shows once.
+    broker.tool("run-2", &tests);
+    assert_eq!(weights(), ["run"]);
+    // Left running once its chat no longer replies, it is no work of its chat's.
+    broker.run_ended("run-2");
+    assert!(weights().is_empty());
 }
 
 #[tokio::test]
@@ -2261,6 +2487,7 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         bytes,
         at: now.checked_sub(ago).unwrap_or(now),
         at_ms: epoch_ms(),
+        waited: Duration::ZERO,
         call: None,
         ended: false,
         train: false,
@@ -2801,6 +3028,16 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
         .grants
         .iter()
         .any(|g| g.conversation_id == train_id));
+    let works = &snapshot.works;
+    assert_eq!(works.len(), 1);
+    assert_eq!(
+        (works[0].conversation_id.as_str(), works[0].weight),
+        (train_id, "build")
+    );
+    assert_eq!(
+        works[0].label,
+        "the merge train of github.com/simpx-tech/bluevox"
+    );
     // The same commit again is no second car.
     let again = broker.land("bench", &worktrees[0], "Fed rivers").unwrap();
     assert!(
@@ -2880,6 +3117,7 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
     assert_eq!(snapshot.turns.len(), 1);
     assert_eq!(snapshot.turns[0].conversation_id, "art");
     assert!(snapshot.grants.is_empty());
+    assert!(snapshot.works.is_empty());
     assert!(broker
         .status("art", None)
         .contains("Landed on github.com/simpx-tech/bluevox"));
@@ -3245,6 +3483,10 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     assert_eq!(grants[0].conversation_id, "workflow:run-2:job-1");
     assert_eq!(grants[0].weight, "build");
     assert_eq!(grants[0].label.as_deref(), Some("`cargo build`"));
+    let works = broker.snapshot().works;
+    assert_eq!(works.len(), 1);
+    assert_eq!(works[0].conversation_id, "workflow:run-2:job-1");
+    assert_eq!(works[0].bytes, Some(grants[0].bytes));
     assert!(broker.snapshot().slots.is_empty());
     // A chat's build now waits for the workflow's.
     let reason = broker.gate("ui", "cargo build", None, "pc_wait").unwrap();
@@ -3255,6 +3497,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     drop(ticket);
     // Its grant ends with its work, as a chat's does.
     assert!(broker.lock().grants["workflow:run-2:job-1"].ended);
+    assert!(broker.snapshot().works.is_empty());
     // One stopped while it waits leaves the line.
     broker.run_started("run-art", "art");
     let (art, _) = command("art", "dotnet build");

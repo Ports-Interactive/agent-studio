@@ -384,6 +384,26 @@ pub fn signature(command: &str) -> Option<String> {
         })
 }
 
+/// What the run `command` is, which the window calls it (requested 2026-12-16): `tests` of an
+/// engine (a project's `Run-Tests`, or an editor told to run automation tests), a `game` (a
+/// project's `Run-Game` or `Run-Net`, or an editor given `-game` or `-server`), or else an
+/// `editor`, a commandlet's included. None for a command that is not a run.
+pub fn run_kind(command: &str) -> Option<&'static str> {
+    let kind = signature(command)?;
+    let mut words = kind.split(' ');
+    let program = words.next().unwrap_or_default();
+    let game = words.any(|flag| flag == "-game" || flag == "-server");
+    let lower = command.to_ascii_lowercase();
+    Some(match program {
+        "run-tests" => "tests",
+        "run-game" | "run-net" => "game",
+        "run-editor" => "editor",
+        _ if lower.contains("-execcmds") && lower.contains("automation") => "tests",
+        _ if game => "game",
+        _ => "editor",
+    })
+}
+
 /// The kind of build `command` is, when the programs it builds with run what they run whatever
 /// memory they are granted (requested 2026-12-06): each compiler driver and its subcommand, such
 /// as `cargo build`, `cargo test` or `dotnet build`, with `--release` where a build says so, under
@@ -876,6 +896,42 @@ mod tests {
             "git commit -m x",
         ] {
             assert!(!renders(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_tests_a_game_or_an_editor() {
+        for (command, expected) in [
+            (
+                r#"& "D:\p\Tools\Run-Tests.ps1" -Filter Bluevox.Water 2>&1 | Select-Object -Last 20"#,
+                Some("tests"),
+            ),
+            (
+                r#"UnrealEditor-Cmd.exe Bluevox.uproject -ExecCmds="Automation RunTests Bluevox" -NullRHI"#,
+                Some("tests"),
+            ),
+            ("pwsh -File Tools/Run-Game.ps1 -Mode net", Some("game")),
+            (r".\Tools\Run-Net.ps1", Some("game")),
+            (
+                "UnrealEditor.exe Bluevox.uproject -game -windowed",
+                Some("game"),
+            ),
+            (
+                "UnrealEditor-Cmd.exe Bluevox.uproject -server",
+                Some("game"),
+            ),
+            (r".\Tools\Run-Editor.ps1", Some("editor")),
+            ("UnrealEditor.exe Bluevox.uproject", Some("editor")),
+            (
+                "UnrealEditor-Cmd.exe Bluevox.uproject -run=Cook",
+                Some("editor"),
+            ),
+            // Neither a build nor anything else is a run.
+            (r".\Tools\Build.ps1 -Candidate", None),
+            ("cargo test", None),
+            ("git status", None),
+        ] {
+            assert_eq!(run_kind(command), expected, "{command}");
         }
     }
 

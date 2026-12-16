@@ -62,8 +62,9 @@ removes nothing. The runs' chats are ordinary conversations.
 
 The sidebar lists a comparison once, as its first run's chat in the comparison's own folder, with a
 columns mark, `N runs` on hover and its name for assistive technology. That row reads the whole
-comparison (`comparisonFace`): it runs while any run runs and waits for an answer when one asks.
-The other runs stay out of Active, History, search and the pending count. Move to history,
+comparison (`comparisonFace`): it runs while any run runs, waits for an answer when one asks, and
+marks what any run waits for or has under way on the computer, such as a build slot or a build
+(`pcMarks`, [RESERVATIONS.md](RESERVATIONS.md)). The other runs stay out of Active, History, search and the pending count. Move to history,
 Snooze, Pin and the sidebar's order act on the row; Move to history and deleting it take every
 run, and deleting removes the worktrees too, once the runs' CLIs are released.
 

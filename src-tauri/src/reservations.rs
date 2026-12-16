@@ -185,6 +185,11 @@ pub struct Snapshot {
     pub waits: Vec<WaitView>,
     /// The memory chats' builds and runs hold now (`builds::grant`).
     pub grants: Vec<GrantView>,
+    /// The builds and runs under way, earliest first, which the rows of their chats in the sidebar
+    /// mark and their running replies' cards say (requested 2026-12-16).
+    pub works: Vec<WorkView>,
+    /// How many builds run at once here (`builds::slots`).
+    pub build_slots: usize,
     /// Repositories' merge trains: the cars waiting and the train running (`train`).
     pub trains: Vec<TrainView>,
     /// While builds or runs wait for room: the builds running now, how many run at once here and
@@ -273,6 +278,29 @@ pub struct GrantView {
     /// The work that took it: its call's description and command.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+}
+/// A build or a run under way (requested 2026-12-16, after a chat whose wait for a slot had ended
+/// showed nothing while its build ran). A grant tells something else: it outlives a short build by
+/// up to `builds::RAMP`, and a chat holds one, whatever it runs side by side.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkView {
+    /// The chat, the workflow's job or the merge train whose work it is.
+    pub conversation_id: String,
+    /// `build`, `light` (a build of a few files) or `run` (a game, an editor or a test run).
+    pub weight: &'static str,
+    /// What a run is (`builds::run_kind`): `tests`, a `game` or an `editor`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<&'static str>,
+    /// Its call's description and command.
+    pub label: String,
+    pub since: u64,
+    /// The memory its grant sets aside for it, while it holds one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// How long it waited for its slot, or for room, before it started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waited_ms: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -438,6 +466,9 @@ struct State {
     /// The memory each chat's build or run was granted as it started, held until it ends, so
     /// that what starts beside it leaves it room (`builds::grant`, requested 2026-11-26).
     grants: HashMap<String, Grant>,
+    /// What replies left running in the background as they ended, which the window shows until
+    /// their chats' CLIs no longer list it (`works`).
+    left: Vec<Left>,
     /// When the computer was last read to watch the turns' holders (`STALL_READ`).
     stall_read_at: Option<Instant>,
     /// When each chat last released the computer, and in which reply.
@@ -592,6 +623,14 @@ struct SlotWait {
     /// `compilers` (a build waiting for room for two) or `room` (a run's or a build of a few files').
     why: &'static str,
 }
+impl SlotWait {
+    /// How long it waited: until a slot was kept for it, or until `now`.
+    fn waited(&self, now: Instant) -> Duration {
+        self.granted
+            .unwrap_or(now)
+            .saturating_duration_since(self.since)
+    }
+}
 /// Memory a chat's build or run was granted (`builds::grant`), held until that work ends: its
 /// call ended (or never started), the chat's compilers stopped and `builds::RAMP` passed.
 struct Grant {
@@ -599,6 +638,8 @@ struct Grant {
     bytes: u64,
     at: Instant,
     at_ms: u64,
+    /// How long its work waited for its slot, or for room, before it started.
+    waited: Duration,
     /// The call that took it, once it reported running.
     call: Option<String>,
     /// That call ended, or the reply that asked for it did; a background build goes on, and so
@@ -617,6 +658,12 @@ struct Grant {
     peak: u64,
     /// The work that took it, for the window: its command, then its call's label once reported.
     label: Option<String>,
+}
+impl Grant {
+    /// How long its work waited before it started, for the window: a second or more.
+    fn waited_ms(&self) -> Option<u64> {
+        (self.waited >= Duration::from_secs(1)).then(|| ms(self.waited))
+    }
 }
 /// A build running on the computer now.
 struct Running {
@@ -720,9 +767,20 @@ struct Call {
     /// What it asks of the computer (`builds::weight`): a build takes a build slot while it runs,
     /// and any weighed call holds its chat's grant.
     weight: Option<builds::Weight>,
+    /// What a run is (`builds::run_kind`).
+    run: Option<&'static str>,
+    /// When it was first reported as the build or the run it is.
+    since: u64,
     /// The lengths of the command and description it was read from: Claude streams a call's
     /// input, so its first report may name neither.
     read: (usize, usize),
+}
+/// A build or a run a reply left running in the background as it ended (`Broker::leave`): its
+/// call, by tool activity identity, which its chat's CLI lists as background work until it ends.
+struct Left {
+    id: String,
+    conversation: String,
+    call: Call,
 }
 struct Wait {
     id: u64,
@@ -1149,6 +1207,8 @@ impl Broker {
             if granted {
                 self.end_grant(&mut state, conversation);
             }
+            let left = state.left.len();
+            state.left.retain(|l| l.conversation != conversation);
             let mut cars = 0;
             for line in state.lines.values_mut() {
                 let before = line.waiting.len();
@@ -1164,6 +1224,7 @@ impl Broker {
             if reports.is_empty()
                 && waiting == state.slots.len()
                 && !granted
+                && left == state.left.len()
                 && cars == 0
                 && !mailed
             {
@@ -1187,6 +1248,8 @@ impl Broker {
         }
         let mut regrant = false;
         let update = {
+            // Whether it builds or runs, which the window shows while it goes on (`works`).
+            let mut weighed = false;
             let mut state = self.lock();
             if state.refused.contains(&tool.id) {
                 if tool.status != "running" {
@@ -1222,18 +1285,28 @@ impl Broker {
                 // A server's tool may drive a program that renders, as unreal-mcp drives an
                 // editor's.
                 let renders = !light && (tool.connected().is_some() || builds::renders(&command));
-                run.calls.insert(
+                let earlier = run.calls.insert(
                     tool.id.clone(),
                     Call {
                         label: label_of(tool),
                         light,
                         renders,
                         weight,
+                        run: weight.and_then(|_| builds::run_kind(&command)),
+                        since: epoch_ms(),
                         read,
                     },
                 );
+                // Its description may follow its command, which began it.
+                if let Some(earlier) = earlier.filter(|call| call.weight.is_some()) {
+                    weighed = true;
+                    if let Some(call) = run.calls.get_mut(&tool.id) {
+                        call.since = earlier.since;
+                    }
+                }
                 // The call that took its chat's grant holds it, and names it.
                 if weight.is_some() {
+                    weighed = true;
                     if let Some(grant) = state.grants.get_mut(&run.conversation).filter(|g| {
                         (g.call.is_none() && !g.ended) || g.call.as_deref() == Some(&tool.id)
                     }) {
@@ -1244,8 +1317,9 @@ impl Broker {
             } else {
                 match run.calls.remove(&tool.id) {
                     None => return,
-                    Some(call) => regrant = call.weight.is_some(),
+                    Some(call) => weighed = call.weight.is_some(),
                 }
+                regrant = weighed;
                 if let Some(grant) = state
                     .grants
                     .get_mut(&run.conversation)
@@ -1255,7 +1329,10 @@ impl Broker {
                 }
             }
             regrant &= !state.slots.is_empty() || !state.grants.is_empty();
-            self.settled(state, Instant::now())
+            match self.settled(state, Instant::now()) {
+                None if weighed => Some(self.view(state)),
+                settled => settled,
+            }
         };
         if let Some(snapshot) = update {
             self.publish(snapshot);
@@ -1340,7 +1417,13 @@ impl Broker {
         let (report, snapshot, kept, unread) = {
             let mut state = self.lock();
             let now = Instant::now();
-            let ended = state.runs.remove(run_id).map(|run| run.conversation);
+            let (ended, worked) = match state.runs.remove(run_id) {
+                Some(run) => {
+                    let worked = run.calls.values().any(|call| call.weight.is_some());
+                    (Some(self.leave(&mut state, run)), worked)
+                }
+                None => (None, false),
+            };
             state.readers.remove(run_id);
             let report = state
                 .queue
@@ -1371,7 +1454,7 @@ impl Broker {
             let snapshot = match (&report, changed) {
                 (_, Some(snapshot)) => Some(snapshot),
                 (Some(_), None) => Some(self.view(&state)),
-                (None, None) if asks_ended || kept => Some(self.view(&state)),
+                (None, None) if asks_ended || kept || worked => Some(self.view(&state)),
                 (None, None) => None,
             };
             let unread = state.natives.iter().any(|n| n.idle == Some(now));
@@ -1393,14 +1476,54 @@ impl Broker {
         }
     }
 
-    /// Background work moved: what a reservation waits for may have changed.
+    /// Keeps what the reply `run` left running in the background as it ended (`Left`): a build,
+    /// which takes its slot without it, and a game, an editor or tests while another reply of its
+    /// chat took it over. Those left when its chat stops replying are no work of its any more, as a
+    /// server left running is not (`reply_gone`). Returns its chat.
+    fn leave(&self, state: &mut State, run: Run) -> String {
+        let replies = state
+            .runs
+            .values()
+            .any(|r| r.conversation == run.conversation);
+        let kept = |call: &Call| match call.weight {
+            None => false,
+            Some(builds::Weight::Run) => replies,
+            Some(_) => true,
+        };
+        if run.calls.values().any(kept) {
+            let background = (self.background)();
+            for (id, call) in run.calls {
+                if kept(&call) && background.iter().any(|work| work.id == id) {
+                    state.left.push(Left {
+                        id,
+                        conversation: run.conversation.clone(),
+                        call,
+                    });
+                }
+            }
+        }
+        run.conversation
+    }
+
+    /// Background work moved: what a reservation waits for may have changed, and what a reply left
+    /// running may have ended.
     pub fn changed(&self) {
         let update = {
             let mut state = self.lock();
-            if state.queue.is_empty() {
+            if state.queue.is_empty() && state.left.is_empty() {
                 return;
             }
-            self.settled(&mut state, Instant::now())
+            let left = state.left.len();
+            if left > 0 {
+                let background = (self.background)();
+                state
+                    .left
+                    .retain(|left| background.iter().any(|work| work.id == left.id));
+            }
+            match self.settled(&mut state, Instant::now()) {
+                None if left != state.left.len() => Some(self.view(&state)),
+                settled => settled,
+            }
         };
         if let Some(snapshot) = update {
             self.publish(snapshot);
@@ -1423,6 +1546,10 @@ impl Broker {
         if let Some(grant) = state.grants.get_mut(conversation) {
             grant.ended = true;
         }
+        // A game, an editor or tests still left running are no work of its any more.
+        state.left.retain(|left| {
+            left.conversation != conversation || left.call.weight != Some(builds::Weight::Run)
+        });
         for reservation in state.queue.iter_mut() {
             for ask in reservation
                 .asks
@@ -2965,7 +3092,8 @@ impl Broker {
                     kept.weight,
                     kept.bytes,
                     now,
-                    kept.signature,
+                    kept.waited(now),
+                    kept.signature.clone(),
                     base,
                 );
                 name_grant(&mut state, conversation, call, command);
@@ -3052,6 +3180,7 @@ impl Broker {
                     weight,
                     bytes,
                     now,
+                    waited,
                     signature,
                     base,
                 );
@@ -3065,6 +3194,7 @@ impl Broker {
             }
             // It never ran, though Claude Code reported it as started, its description with it.
             let label = refused_call(&mut state, call)
+                .map(|refused| refused.label)
                 .filter(|reported| reported.contains('`'))
                 .unwrap_or_else(|| command_label(command));
             // What the work started before it holds and has not taken yet, which is not free.
@@ -3234,6 +3364,7 @@ impl Broker {
         weight: builds::Weight,
         bytes: u64,
         now: Instant,
+        waited: Duration,
         signature: Option<String>,
         base: Option<u64>,
     ) {
@@ -3249,6 +3380,7 @@ impl Broker {
                 bytes,
                 at: now,
                 at_ms,
+                waited,
                 call: None,
                 ended: false,
                 train: conversation.starts_with(train::PREFIX),
@@ -3275,9 +3407,9 @@ impl Broker {
     }
 
     /// Lets go of the grants whose work ended: its call ended, or went with the reply that reported
-    /// it, or never started within `GRANT`, the chat's compilers stopped (a background build runs on
-    /// after its call ended), and `builds::RAMP` passed since it was granted. Returns whether any
-    /// ended.
+    /// it and was not left running (`Left`), or never started within `GRANT`, the chat's compilers
+    /// stopped (a background build runs on after its call ended), and `builds::RAMP` passed since it
+    /// was granted. Returns whether any ended.
     fn settle_grants(
         &self,
         state: &mut State,
@@ -3321,6 +3453,7 @@ impl Broker {
             .runs
             .values()
             .flat_map(|run| run.calls.keys())
+            .chain(state.left.iter().map(|left| &left.id))
             .map(String::as_str)
             .collect();
         let ended: Vec<String> = state
@@ -3535,6 +3668,7 @@ impl Broker {
         let own = light::own(command);
         let light = light::is_light(&own);
         let weight = (!light).then(|| builds::weight(&own)).flatten();
+        let run = weight.and_then(|_| builds::run_kind(&own));
         let renders = !light && builds::renders(&own);
         let label = command_label(&own);
         let snapshot = {
@@ -3551,6 +3685,8 @@ impl Broker {
                             light,
                             renders,
                             weight,
+                            run,
+                            since: epoch_ms(),
                             read: (own.len(), 0),
                         },
                     )]),
@@ -3566,7 +3702,10 @@ impl Broker {
                     grant.label = Some(label);
                 }
             }
-            self.settled(&mut state, Instant::now())
+            match self.settled(&mut state, Instant::now()) {
+                None if weight.is_some() => Some(self.view(&state)),
+                settled => settled,
+            }
         };
         if let Some(snapshot) = snapshot {
             self.publish(snapshot);
@@ -3643,12 +3782,19 @@ impl Broker {
                 first.refused += 1;
             }
             // As Claude Code reported it before it asked: a first report may lack its command.
-            let label = refused_call(&mut state, call)
+            let refused = refused_call(&mut state, call);
+            let weighed = refused.as_ref().is_some_and(|call| call.weight.is_some());
+            let label = refused
+                .map(|call| call.label)
                 .filter(|reported| matches!(asked, Asked::Tool) || reported.contains('`'))
                 .unwrap_or_else(label);
             state.queue[0].wanted.insert(conversation.into(), label);
             let reason = self.refusal(&state.queue[0], asked, wait);
-            (reason, self.settled(&mut state, Instant::now()))
+            let snapshot = match self.settled(&mut state, Instant::now()) {
+                None if weighed => Some(self.view(&state)),
+                settled => settled,
+            };
+            (reason, snapshot)
         };
         if let Some(snapshot) = snapshot {
             self.publish(snapshot);
@@ -4197,6 +4343,8 @@ impl Broker {
                 grants.sort_by_key(|g| g.since);
                 grants
             },
+            works: works(state),
+            build_slots: builds::slots(cores()),
             trains: {
                 let mut trains: Vec<TrainView> = state
                     .lines
@@ -5324,7 +5472,8 @@ impl Broker {
             let kept = state.slots.remove(index);
             state.last_build = Some(now);
             slot_wait_ended(state, &kept, "started");
-            self.hold_grant(state, &id, kept.weight, kept.bytes, now, None, None);
+            let waited = kept.waited(now);
+            self.hold_grant(state, &id, kept.weight, kept.bytes, now, waited, None, None);
             if let Some(grant) = state.grants.get_mut(&id) {
                 grant.label = Some(kept.label.clone());
             }
@@ -5943,17 +6092,17 @@ fn cores() -> u32 {
 }
 
 /// A call the gate refused, which Claude Code reported as started before it asked the gate: it
-/// never ran, so it counts for nothing until it ends. Returns the label it was reported with.
-fn refused_call(state: &mut State, call: Option<&str>) -> Option<String> {
+/// never ran, so it counts for nothing until it ends. Returns it as it was reported.
+fn refused_call(state: &mut State, call: Option<&str>) -> Option<Call> {
     let call = call?;
     state.refused.insert(call.into());
-    let mut label = None;
+    let mut refused = None;
     for run in state.runs.values_mut() {
         if let Some(removed) = run.calls.remove(call) {
-            label = Some(removed.label);
+            refused = Some(removed);
         }
     }
-    label
+    refused
 }
 
 /// Gives the grant `conversation`'s work just took to the call that asked, whose end then ends it,
@@ -5975,6 +6124,65 @@ fn name_grant(state: &mut State, conversation: &str, call: Option<&str>, command
                 .unwrap_or_else(|| command_label(command)),
         );
     }
+}
+
+/// The builds and runs under way (`WorkView`), earliest first: the calls of running replies and of
+/// workflows' jobs, what replies left running in the background, and the merge trains' builds,
+/// which their grants tell.
+fn works(state: &State) -> Vec<WorkView> {
+    let called = |conversation: &String, id: &String, call: &Call| {
+        // Its chat's grant, when this call took it.
+        let grant = state
+            .grants
+            .get(conversation)
+            .filter(|grant| grant.call.as_ref() == Some(id));
+        Some(WorkView {
+            conversation_id: conversation.clone(),
+            weight: call.weight?.name(),
+            run: call.run,
+            label: call.label.clone(),
+            since: grant.map_or(call.since, |grant| grant.at_ms),
+            bytes: grant.map(|grant| grant.bytes),
+            waited_ms: grant.and_then(Grant::waited_ms),
+        })
+    };
+    let mut works: Vec<WorkView> = state
+        .runs
+        .values()
+        .flat_map(|run| {
+            run.calls
+                .iter()
+                .map(|(id, call)| (&run.conversation, id, call))
+        })
+        .chain(
+            state
+                .left
+                .iter()
+                // Unless the reply that goes on reports it now.
+                .filter(|left| !state.runs.values().any(|r| r.calls.contains_key(&left.id)))
+                .map(|left| (&left.conversation, &left.id, &left.call)),
+        )
+        .filter_map(|(conversation, id, call)| called(conversation, id, call))
+        .chain(
+            state
+                .grants
+                .iter()
+                .filter(|(_, grant)| grant.train)
+                .map(|(train, grant)| WorkView {
+                    conversation_id: train.clone(),
+                    weight: grant.weight.name(),
+                    run: None,
+                    label: grant.label.clone().unwrap_or_default(),
+                    since: grant.at_ms,
+                    bytes: Some(grant.bytes),
+                    waited_ms: grant.waited_ms(),
+                }),
+        )
+        .collect();
+    works.sort_by(|a, b| {
+        (a.since, &a.conversation_id, &a.label).cmp(&(b.since, &b.conversation_id, &b.label))
+    });
+    works
 }
 
 /// Notes the builds running now, how many run at once here and the memory new work may start on
@@ -6589,7 +6797,7 @@ fn slot_wait_ended(state: &mut State, wait: &SlotWait, by: &str) {
         "grantedAt": wait.granted.map(|at| epoch_ms().saturating_sub(ms(now.saturating_duration_since(at)))),
         "endedAt": epoch_ms(),
         "endedBy": by,
-        "waitedMs": ms(wait.granted.unwrap_or(now).saturating_duration_since(wait.since)),
+        "waitedMs": ms(wait.waited(now)),
     }));
 }
 

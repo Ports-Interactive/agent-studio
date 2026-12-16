@@ -16,6 +16,9 @@
     ShipWheel,
     TimerReset,
     Workflow,
+    Activity,
+    SquareTerminal,
+    Layers,
   } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import {
@@ -574,8 +577,10 @@
   class:user={message.role === 'user' &&
     message.sentBy !== 'limit' &&
     !message.idleCompact &&
-    !message.fromChat}
-  class:continued={message.role === 'user' && (message.sentBy === 'limit' || !!message.idleCompact)}
+    !message.fromChat &&
+    !message.fromWork}
+  class:continued={message.role === 'user' &&
+    (message.sentBy === 'limit' || !!message.idleCompact || !!message.fromWork)}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
   data-message-id={message.id}
@@ -604,6 +609,18 @@
     <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts). -->
     <p class="reply-switch">
       <FoldVertical size={13} aria-hidden="true" />Compacted before the prompt cache expired
+    </p>
+  {:else if message.role === 'user' && message.fromWork}
+    <!-- What began a turn the chat's CLI took by itself for its background work, which its agent
+         answers below (src/lib/peer-replies.ts). -->
+    {@const Icon =
+      message.fromWork.kind === 'monitor'
+        ? Activity
+        : message.fromWork.kind === 'command'
+          ? SquareTerminal
+          : Layers}
+    <p class="reply-switch work-report" data-testid="work-report">
+      <Icon size={13} aria-hidden="true" /><span>{text}</span>
     </p>
   {:else if message.role === 'user' && message.fromChat}
     <!-- A message another chat's agent sent this chat, which its agent answers below
@@ -850,6 +867,19 @@
   }
   .message.continued .reply-switch {
     margin: 0;
+  }
+  /* Each thing a report names takes a line of its own, its icon beside the first. */
+  .work-report {
+    align-items: flex-start;
+  }
+  .work-report > :global(svg) {
+    flex: none;
+    margin-top: calc((1lh - 13px) / 2);
+  }
+  .work-report span {
+    min-width: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
   .response-extras {
     display: flex;

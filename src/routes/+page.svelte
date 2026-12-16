@@ -4325,8 +4325,9 @@
     });
     const stopAccountUpdates = watchAccountUpdates(applyAccountUpdate);
     const stopBackgroundWork = watchBackgroundWork(applyBackgroundWork);
-    // Replies chats' CLIs begin by themselves for messages other chats sent them: those heard
-    // before the replies a reload left running are taken up wait for them.
+    // Replies chats' CLIs begin by themselves, for messages other chats sent them and for their
+    // background work's reports: those heard before the replies a reload left running are taken
+    // up wait for them.
     let heardPeerReplies: PeerReply[] | undefined = [];
     const stopPeerReplies = watchPeerReplies((reply) => {
       if (heardPeerReplies) heardPeerReplies.push(reply);
@@ -4893,8 +4894,13 @@
         // another device asked for go on publishing their requests once the relay answers.
         const jobs = live.filter((run) => run.job).map((run) => run.runId);
         for (const run of liveInChatOrder(live.filter((run) => !run.job)))
-          if (run.peer && run.conversationId)
-            takePeerReply({ runId: run.runId, conversationId: run.conversationId, peer: run.peer });
+          if ((run.peer || run.report) && run.conversationId)
+            takePeerReply({
+              runId: run.runId,
+              conversationId: run.conversationId,
+              peer: run.peer,
+              report: run.report,
+            });
           else followLiveReply(run.runId);
         for (const reply of heardPeerReplies?.splice(0) ?? [])
           if (!live.some((run) => run.runId === reply.runId)) takePeerReply(reply);
@@ -5380,7 +5386,7 @@
     if (loaded && desktop() && !installation?.server) untrack(() => void shutdown.start());
   });
   function openRewind(messageId?: string) {
-    if (!active?.messages.some((m) => m.role === 'user' && !m.fromChat)) {
+    if (!active?.messages.some((m) => m.role === 'user' && !m.fromChat && !m.fromWork)) {
       historyError = 'There are no messages to rewind.';
       return;
     }
@@ -8862,11 +8868,11 @@
     }
   }
   /**
-   * Adds to its chat the message another chat's agent sent it after its reply ended, and follows
-   * the reply its parked CLI began by itself to answer it (src/lib/peer-replies.ts). Like a sent
-   * message, it brings a chat in History back to Active. A chat that already holds the reply, as
-   * after a reload of the window, follows it as any reply the reload left running, and a reply
-   * whose chat is gone stops.
+   * Adds to its chat the message another chat's agent sent it after its reply ended, or the line
+   * naming what its background work reported, and follows the reply its parked CLI began by itself
+   * for it (src/lib/peer-replies.ts). Like a sent message, it brings a chat in History back to
+   * Active. A chat that already holds the reply, as after a reload of the window, follows it as any
+   * reply the reload left running, and a reply whose chat is gone stops.
    */
   function takePeerReply(taken: PeerReply) {
     const conversation = workspace.conversations.find((c) => c.id === taken.conversationId);
@@ -10997,6 +11003,7 @@
                       i === active.messages.length - 1 &&
                       (m.status === 'error' || m.status === 'cancelled') &&
                       !active.messages[i - 1]?.fromChat &&
+                      !active.messages[i - 1]?.fromWork &&
                       !activeRunning}
                     retry={() => void send(true)}
                     retryDisabled={!canSend}
@@ -11009,7 +11016,7 @@
                     continuation={i === active.messages.length - 1
                       ? continuationOf(active, m)
                       : undefined}
-                    rewind={m.role === 'user' && !m.fromChat && !readOnlyChat
+                    rewind={m.role === 'user' && !m.fromChat && !m.fromWork && !readOnlyChat
                       ? () => openRewind(m.id)
                       : undefined}
                     undoEdits={!readOnlyChat && m.runId && m.fileChanges?.edits.length

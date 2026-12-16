@@ -43,7 +43,7 @@ import {
   withStartingSize,
   type AutoCompactDefaults,
 } from './auto-compact-defaults.ts';
-import { fromChatSchema, peerHistory } from './peer-replies.ts';
+import { fromChatSchema, fromWorkSchema, peerHistory, reportHistory } from './peer-replies.ts';
 import { appSessionsSchema } from './app-sessions.ts';
 import { folderIconsSchema } from './folder-icons.ts';
 import { accountColorsSchema } from './account-colors.ts';
@@ -334,6 +334,10 @@ export const messageSchema = z
     // agent answered in a reply of its own (src/lib/peer-replies.ts). Apart from sentBy, whose
     // values earlier releases validate strictly.
     fromChat: fromChatSchema.optional(),
+    // What began a turn the chat's parked CLI took by itself for its background work, which its
+    // agent answered in a reply of its own (src/lib/peer-replies.ts): a Monitor's event or end, or
+    // a background command's end, which its text names.
+    fromWork: fromWorkSchema.optional(),
   })
   .refine(
     (message) =>
@@ -608,17 +612,19 @@ export function historyFor(conversation: Conversation): RunRequest['messages'] {
     )
     .map((m) => ({
       role: m.role === 'assistant' && m.status !== 'complete' ? ('user' as const) : m.role,
-      text: m.fromChat
-        ? peerHistory(m.fromChat, messageText(m))
-        : (m.role === 'assistant' && m.status !== 'complete' ? '' : messageText(m)) +
-          (m.filesUndone ? filesUndoneMark : '') +
-          (m.role === 'assistant'
-            ? questionHistory(m.questions) +
-              steeringHistory(m.steering) +
-              (m.status === 'complete'
-                ? proposedPlanHistory(m.proposedPlans) + publishedHistory(m.publishedArtifacts)
-                : '')
-            : ''),
+      text: m.fromWork
+        ? reportHistory(messageText(m))
+        : m.fromChat
+          ? peerHistory(m.fromChat, messageText(m))
+          : (m.role === 'assistant' && m.status !== 'complete' ? '' : messageText(m)) +
+            (m.filesUndone ? filesUndoneMark : '') +
+            (m.role === 'assistant'
+              ? questionHistory(m.questions) +
+                steeringHistory(m.steering) +
+                (m.status === 'complete'
+                  ? proposedPlanHistory(m.proposedPlans) + publishedHistory(m.publishedArtifacts)
+                  : '')
+              : ''),
       ...(m.role === 'user' && m.images?.length ? { images: m.images } : {}),
       ...(m.role === 'user' && m.skills?.length ? { skills: m.skills } : {}),
       ...(m.role === 'user' && m.mentions?.length ? { mentions: m.mentions } : {}),

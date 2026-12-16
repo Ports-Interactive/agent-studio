@@ -17,6 +17,10 @@ pub(crate) const STALE_HISTORY: &str =
 /// (`peerHistory` in `src/lib/peer-replies.ts`). The chat's own session received it in a turn of
 /// its own, which became a reply of the chat (`peer_replies`).
 pub(crate) const PEER_MESSAGE: &str = "\n\nMessage from another chat (earlier context):\n";
+/// What the report of background work that began a turn of the chat's session begins with in a
+/// run request's history (`reportHistory` in `src/lib/peer-replies.ts`): the session received it
+/// by itself too, in a turn that became a reply of the chat (`peer_replies`).
+pub(crate) const REPORT_MESSAGE: &str = "\n\nBackground work reported (earlier context):\n";
 /// What a file Undo adds to a reply's saved text (`historyFor` in `src/lib/domain.ts`).
 pub(crate) const FILES_UNDONE_MARK: &str = "\n\n[The user undid this response’s recorded file edits after the response. Check the current files before continuing.]";
 /// The notes a session that kept its context reads once, in the words the Claude app uses.
@@ -116,12 +120,18 @@ struct Record {
     /// undone too, and no saved text tells of those.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     files_undone: bool,
-    /// The messages other chats' sessions sent this session since its last reply started, which
-    /// its parked CLI received by itself (`peer_replies`): each as the fingerprint of a user
-    /// message of that text, as a copy of the chat whose sender an earlier release left out holds
-    /// it.
+    /// The messages this session received by itself since its last reply started, in turns its
+    /// parked CLI began on its own (`peer_replies`): those other chats' sessions sent it and the
+    /// reports of its background work. Each is the fingerprint of a user message of that text, as a
+    /// copy of the chat holds it once an earlier release left out who sent it or what it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     peer_messages: Vec<String>,
+    /// The replies of the chat that took over a turn its sessions began for a report of background
+    /// work, by run: the id of that turn's first message of the model's own, which no message
+    /// precedes on the CLI's output. A fork through the reply before one ends ahead of the report
+    /// (`find_cut`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reports: Vec<String>,
 }
 impl Record {
     /// Whether the session may still hold the earlier rule for pages.
@@ -400,12 +410,19 @@ pub fn note_files_undone(root: &Path, conversation: &str) -> Result<(), String> 
     write_record(&path, &record)
 }
 
-/// Records a message another chat's session sent the conversation's native session, which its
-/// parked CLI received by itself and answered in a reply of its own (`peer_replies`): the next
-/// reply counts it as received however the chat's history holds it, since an app or relay of an
-/// earlier release leaves out who sent it and keeps it as an ordinary message. A conversation
-/// without a session has nothing to record.
-pub fn note_peer_message(root: &Path, conversation: &str, text: &str) -> Result<(), String> {
+/// Records what the conversation's native session received by itself in a turn its parked CLI
+/// began on its own, which became a reply of the chat (`peer_replies`): another chat's session's
+/// message, or the report of its background work, whose reply's run is `report`. The next reply
+/// counts the message as received however the chat's history holds it, since an app or relay of
+/// an earlier release leaves out who sent it or what it is and keeps it as an ordinary message,
+/// and a fork through the reply before a report ends ahead of it. A conversation without a session
+/// has nothing to record.
+pub fn note_own_turn(
+    root: &Path,
+    conversation: &str,
+    text: &str,
+    report: Option<&str>,
+) -> Result<(), String> {
     let conversation =
         uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
     let path = root
@@ -427,6 +444,9 @@ pub fn note_peer_message(root: &Path, conversation: &str, text: &str) -> Result<
     })?;
     if !record.peer_messages.contains(&plain) {
         record.peer_messages.push(plain);
+    }
+    if let Some(run) = report.filter(|run| !record.reports.iter().any(|known| known == run)) {
+        record.reports.push(run.to_owned());
     }
     write_record(&path, &record)
 }
@@ -597,6 +617,7 @@ impl Session {
                             "\n\nUser steering accepted during this reply (earlier context):\n",
                         )
                         && !m.text.starts_with(PEER_MESSAGE)
+                        && !m.text.starts_with(REPORT_MESSAGE)
                         && !previous.peer_messages.contains(&history[index])
                 });
             if request.history_revision == previous.history_revision {
@@ -678,6 +699,7 @@ impl Session {
                 rewound_at: None,
                 files_undone: false,
                 peer_messages: Vec::new(),
+                reports: Vec::new(),
             })
         });
         let shared_context_changed = previous
@@ -690,7 +712,9 @@ impl Session {
             (None, Some(replaced)) => replaced.lineage(),
             (None, None) => Vec::new(),
         };
-        let turns = prior.map(|record| record.turns).unwrap_or_default();
+        let (turns, reports) = prior
+            .map(|record| (record.turns, record.reports))
+            .unwrap_or_default();
         Ok(Some(Self {
             path,
             _lock: Arc::new(lock),
@@ -749,6 +773,7 @@ impl Session {
                 rewound_at: None,
                 files_undone: false,
                 peer_messages: Vec::new(),
+                reports,
             },
         }))
     }
@@ -929,8 +954,9 @@ impl Session {
             });
         } else {
             let (sessions, reply) = (record.lineage(), cut.reply.clone());
+            let reports = record.reports.clone();
             let snapshot = tokio::task::spawn_blocking(move || {
-                cut_snapshot(&source, &target, &sessions, &reply)
+                cut_snapshot(&source, &target, &sessions, &reply, &reports)
             })
             .await;
             let Ok(Ok(Some(snapshot))) = snapshot else {
@@ -1238,16 +1264,37 @@ fn in_conversation(entry: &serde_json::Value) -> bool {
     }
 }
 
+/// Whether a transcript entry is a message of no person's that begins a turn of the CLI's own,
+/// such as the report of background work (`origin.kind` `task-notification`). It begins a reply of
+/// the chat when the turn's first message of the model's own is one of `reports`; otherwise its
+/// turn went unseen, or belongs to the reply that waited for that work.
+fn reported(entry: &serde_json::Value) -> bool {
+    entry["type"] == "user"
+        && entry["origin"]["kind"]
+            .as_str()
+            .is_some_and(|kind| !matches!(kind, "human" | "peer"))
+        && !entry["message"]["content"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
+}
+
 /// Where a copy of a Claude transcript ends to hold what the session held when `reply` ended:
 /// `None` when the reply is not in this transcript, `Some(None)` when nothing came after it. The
 /// transcript is append-only and a fork begins a new one, so what comes before that place in the
-/// file is the conversation as it stood then, compactions included.
-fn find_cut(path: &Path, reply: &LastReply) -> Result<Option<Option<u64>>, String> {
+/// file is the conversation as it stood then, compactions included. `reports` are the chat's
+/// replies that took over a turn its CLI began for its background work (`Record::reports`).
+fn find_cut(
+    path: &Path,
+    reply: &LastReply,
+    reports: &[String],
+) -> Result<Option<Option<u64>>, String> {
     use std::io::{BufRead, BufReader};
     let file = File::open(path).map_err(|_| "Cannot read the native transcript")?;
     let mut reader = BufReader::with_capacity(1024 * 1024, file);
     let mut line = Vec::new();
     let (mut offset, mut kept, mut found, mut cut) = (0u64, 0u64, false, None);
+    // Where the conversation stood before a report, until the turn it began shows whose it is.
+    let mut before_report = None;
     loop {
         line.clear();
         let read = reader
@@ -1268,10 +1315,22 @@ fn find_cut(path: &Path, reply: &LastReply) -> Result<Option<Option<u64>>, Strin
             found = true;
             cut = None;
             kept = offset;
+            before_report = None;
             continue;
         }
-        if found && cut.is_none() && starts_reply(&entry, &reply.steering) {
-            cut = Some(kept);
+        if found && cut.is_none() {
+            if starts_reply(&entry, &reply.steering) {
+                cut = Some(kept);
+            } else if reported(&entry) {
+                before_report.get_or_insert(kept);
+            } else if entry["type"] == "assistant" {
+                let uuid = entry["uuid"].as_str().unwrap_or_default();
+                if let Some(at) = before_report.take() {
+                    if reports.iter().any(|run| run == uuid) {
+                        cut = Some(at);
+                    }
+                }
+            }
         }
         if in_conversation(&entry) {
             kept = offset;
@@ -1286,13 +1345,14 @@ fn cut_snapshot(
     target: &Path,
     sessions: &[String],
     reply: &LastReply,
+    reports: &[String],
 ) -> Result<Option<tempfile::TempPath>, String> {
     std::fs::create_dir_all(target).map_err(|_| "Cannot access the selected profile")?;
     for id in sessions {
         let Some(path) = crate::native_instructions::find_record(source, "claude", id)? else {
             continue;
         };
-        let Some(end) = find_cut(&path, reply)? else {
+        let Some(end) = find_cut(&path, reply, reports)? else {
             continue;
         };
         let copy = read_transcript(source, target, "claude", id, Some(path), end)?;
@@ -2104,10 +2164,19 @@ mod tests {
     }
     /// What a copy cut for `reply` holds of a transcript of `entries`.
     fn kept_text(entries: &[serde_json::Value], reply: &LastReply) -> Option<String> {
+        kept_with(entries, reply, &[])
+    }
+    /// The same, for a chat whose replies `reports` took over turns begun for background work.
+    fn kept_with(
+        entries: &[serde_json::Value],
+        reply: &LastReply,
+        reports: &[String],
+    ) -> Option<String> {
         let store = tempfile::tempdir().unwrap();
         let session = uuid::Uuid::new_v4().to_string();
         let path = write_transcript(store.path(), &session, entries);
-        let snapshot = cut_snapshot(store.path(), store.path(), &[session], reply).unwrap()?;
+        let snapshot =
+            cut_snapshot(store.path(), store.path(), &[session], reply, reports).unwrap()?;
         let kept = std::fs::read_to_string(&snapshot).unwrap();
         // The original stays whole, with no copy of the transcript beside it.
         assert_eq!(
@@ -2176,6 +2245,110 @@ mod tests {
         assert!(copy.contains("PEER-MESSAGE") && copy.contains("PEER-ANSWER"));
         assert!(!copy.contains("NEXT-ANSWER"));
     }
+    /// What Claude Code 2.1.348 records for a report of background work that begins a turn.
+    fn report(text: &str) -> serde_json::Value {
+        json!({"type":"user","uuid":uuid::Uuid::new_v4(),"origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":format!("<task-notification><summary>{text}</summary></task-notification>")}})
+    }
+    fn answer_as(id: &str, text: &str) -> serde_json::Value {
+        let mut line = answer(text);
+        line["uuid"] = json!(id);
+        line
+    }
+    #[test]
+    fn a_report_of_background_work_begins_a_reply_once_the_chat_took_its_turn() {
+        let ids: Vec<String> = (0..4).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        let (kept, first, second, next) = (&ids[0], &ids[1], &ids[2], &ids[3]);
+        let entries = [
+            human(kept, "Watch the pull request"),
+            answer("KEPT-ANSWER"),
+            report("REPORT-ONE"),
+            attachment(),
+            answer_as(first, "FIRST-REPORT-ANSWER"),
+            tool_result("FIRST-REPORT-TOOL"),
+            answer("FIRST-REPORT-END"),
+            report("REPORT-TWO"),
+            answer_as(second, "SECOND-REPORT-ANSWER"),
+            human(next, "Then this"),
+            answer("NEXT-ANSWER"),
+        ];
+        let reports = vec![first.clone(), second.clone()];
+        // A fork through the reply before them holds neither report nor its reply.
+        let copy = kept_with(&entries, &after(kept, &[]), &reports).unwrap();
+        assert!(copy.contains("KEPT-ANSWER"));
+        for later in [
+            "REPORT-ONE",
+            "FIRST-REPORT-ANSWER",
+            "REPORT-TWO",
+            "NEXT-ANSWER",
+        ] {
+            assert!(!copy.contains(later), "{later} came through");
+        }
+        assert_eq!(copy.lines().count(), 2);
+        // A report's reply is named by its first message of the model's own: it holds its report
+        // and its work, and ends before the next report.
+        let copy = kept_with(&entries, &after(first, &[]), &reports).unwrap();
+        for held in [
+            "REPORT-ONE",
+            "FIRST-REPORT-ANSWER",
+            "FIRST-REPORT-TOOL",
+            "FIRST-REPORT-END",
+        ] {
+            assert!(copy.contains(held), "{held} was cut");
+        }
+        assert!(!copy.contains("REPORT-TWO") && !copy.contains("SECOND-REPORT-ANSWER"));
+        // The last ends before the user's next message.
+        let copy = kept_with(&entries, &after(second, &[]), &reports).unwrap();
+        assert!(copy.contains("SECOND-REPORT-ANSWER") && !copy.contains("NEXT-ANSWER"));
+        // A turn no reply took, or one a reply waited for, stays with the reply before it.
+        let copy = kept_with(&entries, &after(kept, &[]), &[]).unwrap();
+        assert!(copy.contains("FIRST-REPORT-END") && copy.contains("SECOND-REPORT-ANSWER"));
+        assert!(!copy.contains("NEXT-ANSWER"));
+    }
+    #[test]
+    fn a_report_of_background_work_reached_the_session_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let conversation = r.conversation_id.clone().unwrap();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let id = session.id().to_string();
+        session.bind(&id, true).unwrap();
+        drop(session);
+        let text = "Background command \"CI\" completed (exit code 0)";
+        r.messages.extend([
+            message("assistant", "Watching."),
+            message(
+                "user",
+                &format!("{REPORT_MESSAGE}{}", json!({ "text": text })),
+            ),
+            message("assistant", "CI passed."),
+            message("user", "Next"),
+        ]);
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.history_rewritten && !session.retry);
+        drop(session);
+        // Also once an app or relay of an earlier release keeps it as an ordinary message.
+        r.messages[2] = message("user", text);
+        assert!(Session::prepare(root.path(), &r).is_err_and(|e| e.contains("has not received")));
+        let run = uuid::Uuid::new_v4().to_string();
+        note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
+        note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.history_rewritten);
+        // The reply's run stays named for later forks, once a reply bound the session again.
+        session.bind(&id, true).unwrap();
+        drop(session);
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                root.path()
+                    .join("native-sessions")
+                    .join(format!("{conversation}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["reports"], json!([run]));
+        assert!(record.get("peer_messages").is_none());
+    }
     #[test]
     fn a_message_another_chat_sent_reached_the_session_itself() {
         let root = tempfile::tempdir().unwrap();
@@ -2215,7 +2388,7 @@ mod tests {
         ]);
         let unrecorded = Session::prepare(root.path(), &r);
         assert!(unrecorded.is_err_and(|e| e.contains("has not received")));
-        note_peer_message(root.path(), &conversation, "Your build is done.").unwrap();
+        note_own_turn(root.path(), &conversation, "Your build is done.", None).unwrap();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         assert!(session.resumed && !session.history_rewritten && !session.retry);
         assert_eq!(session.id(), id);
@@ -2234,7 +2407,7 @@ mod tests {
         assert!(record.get("peer_messages").is_none());
         // A chat without a session has nothing to record.
         let other = uuid::Uuid::new_v4().to_string();
-        note_peer_message(root.path(), &other, "Hello").unwrap();
+        note_own_turn(root.path(), &other, "Hello", None).unwrap();
         assert!(!root
             .path()
             .join("native-sessions")
@@ -2340,15 +2513,27 @@ mod tests {
             &[boundary("auto"), summary("Summary"), human(&later, "Later")],
         );
         let sessions = [newer.clone(), older.clone()];
-        let snapshot = cut_snapshot(store.path(), store.path(), &sessions, &after(&kept, &[]))
-            .unwrap()
-            .unwrap();
+        let snapshot = cut_snapshot(
+            store.path(),
+            store.path(),
+            &sessions,
+            &after(&kept, &[]),
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         let copy = std::fs::read_to_string(&snapshot).unwrap();
         assert!(copy.contains("OLDER-SESSION") && !copy.contains("Gone"));
         // The nearest one wins when both hold it.
-        let snapshot = cut_snapshot(store.path(), store.path(), &sessions, &after(&later, &[]))
-            .unwrap()
-            .unwrap();
+        let snapshot = cut_snapshot(
+            store.path(),
+            store.path(),
+            &sessions,
+            &after(&later, &[]),
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         assert!(std::fs::read_to_string(&snapshot)
             .unwrap()
             .contains("Summary"));
@@ -2356,7 +2541,7 @@ mod tests {
         let gone = [uuid::Uuid::new_v4().to_string(), newer];
         let run = uuid::Uuid::new_v4().to_string();
         assert!(
-            cut_snapshot(store.path(), store.path(), &gone, &after(&run, &[]))
+            cut_snapshot(store.path(), store.path(), &gone, &after(&run, &[]), &[])
                 .unwrap()
                 .is_none()
         );
@@ -2381,9 +2566,15 @@ mod tests {
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str("{\"type\":\"assistant\",\"partial");
         std::fs::write(&path, text).unwrap();
-        let snapshot = cut_snapshot(store.path(), store.path(), &[session], &after(&kept, &[]))
-            .unwrap()
-            .unwrap();
+        let snapshot = cut_snapshot(
+            store.path(),
+            store.path(),
+            &[session],
+            &after(&kept, &[]),
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         let copy = std::fs::read_to_string(&snapshot).unwrap();
         assert_eq!(copy.lines().count(), 2);
         assert!(!copy.contains("partial"));

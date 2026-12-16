@@ -5,11 +5,16 @@
 //! adds the message to the chat as one another chat sent (`fromChat`) and follows the turn as it
 //! follows a reply a reload left running (reply_feed.rs). The reply runs on the parked process
 //! with the settings of the reply that parked it, and nothing is written to the CLI to begin it.
+//! So does a turn the parked CLI begins for its background work, a Monitor's event or end or a
+//! background command's end (requested 2026-12-16: "Show them as replies", after a chat's agent
+//! fixed a review, pushed it and ended its watch in five turns nobody saw): the window adds a line
+//! naming what began it (`fromWork`), in the CLI's words where its output has them
+//! (`background_work::Watch::report`).
 //! A dynamic workflow's orchestrator keeps its turns unseen, since its workflow drives its replies;
 //! the chats of a workflow's agents never park, since their process ends with each reply.
 
 use crate::{
-    pool::Adopter,
+    pool::{Adopter, OwnTurn},
     providers::{ChatMessage, RunRequest},
 };
 use serde::Serialize;
@@ -35,18 +40,62 @@ pub struct PeerTurn {
     pub at: u64,
 }
 
+/// What a turn the parked CLI began for its background work reported, as the window adds it to
+/// the chat above the reply.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTurn {
+    /// `monitor`, `command`, or `work` when it names neither alone.
+    pub kind: &'static str,
+    /// What it reported, a line each.
+    pub text: String,
+    /// When the turn began, in milliseconds since the epoch.
+    pub at: u64,
+}
+
+/// What a reply took over a turn of its chat's parked CLI for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Begun {
+    Peer(PeerTurn),
+    Report(ReportTurn),
+}
+
+impl Begun {
+    pub fn peer(&self) -> Option<&PeerTurn> {
+        match self {
+            Begun::Peer(peer) => Some(peer),
+            Begun::Report(_) => None,
+        }
+    }
+    pub fn report(&self) -> Option<&ReportTurn> {
+        match self {
+            Begun::Report(report) => Some(report),
+            Begun::Peer(_) => None,
+        }
+    }
+    /// The text of the message the chat keeps for it.
+    fn text(&self) -> &str {
+        match self {
+            Begun::Peer(peer) => &peer.text,
+            Begun::Report(report) => &report.text,
+        }
+    }
+}
+
 /// What windows hear as a reply takes over such a turn.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Taken<'a> {
     run_id: &'a str,
     conversation_id: &'a str,
-    peer: &'a PeerTurn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peer: Option<&'a PeerTurn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<&'a ReportTurn>,
 }
 
-/// Whether the process of the reply `request` asked for has the turns it begins for other
-/// sessions' messages taken over once parked: a saved Claude chat with tools that orchestrates
-/// no dynamic workflow.
+/// Whether the process of the reply `request` asked for has the turns it begins by itself taken
+/// over once parked: a saved Claude chat with tools that orchestrates no dynamic workflow.
 fn adopts(request: &RunRequest) -> bool {
     request.uses_claude_visualizer()
         && request.conversation_id.is_some()
@@ -95,9 +144,8 @@ fn template(request: &RunRequest) -> RunRequest {
     template
 }
 
-/// What takes over the turns the process of the reply `request` asked for begins by itself for
-/// other sessions' messages once parked, run under that reply's account; None for a chat that
-/// keeps them unseen.
+/// What takes over the turns the process of the reply `request` asked for begins by itself once
+/// parked, run under that reply's account; None for a chat that keeps them unseen.
 pub fn adopter(
     app: &tauri::AppHandle,
     request: &RunRequest,
@@ -110,7 +158,7 @@ pub fn adopter(
     let template = Arc::new(template(request));
     let profile = crate::profiles::current();
     let app = app.clone();
-    Some(Arc::new(move |serial, line| {
+    Some(Arc::new(move |serial, turn| {
         begin(
             &app,
             &conversation,
@@ -118,9 +166,25 @@ pub fn adopter(
             &profile,
             connection_id.clone(),
             serial,
-            line,
+            turn,
         )
     }))
+}
+
+/// What began a turn the CLI took for its background work, as the watch of its process saw it.
+fn report_turn(watch: Option<&crate::background_work::Watch>, at: u64) -> ReportTurn {
+    let reported = watch.map_or_else(
+        || crate::background_work::Reported {
+            kind: "work",
+            text: "Background work reported".into(),
+        },
+        crate::background_work::Watch::report,
+    );
+    ReportTurn {
+        kind: reported.kind,
+        text: reported.text,
+        at,
+    }
 }
 
 fn now_ms() -> u64 {
@@ -130,9 +194,11 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// Takes over the turn the line of the parked process numbered `serial` begins, when it brings
-/// another session's message and nothing else runs for the conversation. Its reply's run is the
-/// id of that line, which the CLI's transcript keeps too, so a rewind finds where it began.
+/// Takes over the turn the parked process numbered `serial` began by itself, when nothing else
+/// runs for the conversation: for another session's message, or for its background work. Its
+/// reply's run is the id of the line that showed what began it, which the CLI's transcript keeps
+/// too, so a rewind or a fork finds where it began: the message's, or for a report, which comes
+/// with no line of its own, the turn's first message of the model's own.
 fn begin(
     app: &tauri::AppHandle,
     conversation: &str,
@@ -140,20 +206,28 @@ fn begin(
     profile: &crate::profiles::Profile,
     connection_id: Option<String>,
     serial: u64,
-    line: &serde_json::Value,
+    turn: OwnTurn<'_>,
 ) -> bool {
-    let Some(message) = crate::reservations::peers::received(line) else {
-        return false;
+    let (run_id, message, at) = match turn {
+        OwnTurn::Peer(line) => {
+            let Some(message) = crate::reservations::peers::received(line) else {
+                return false;
+            };
+            (message.uuid.clone(), Some(message), now_ms())
+        }
+        OwnTurn::Report { first, at } => {
+            let Some(id) = first["uuid"].as_str() else {
+                return false;
+            };
+            (id.to_owned(), None, at)
+        }
     };
     // Saved chats name a reply's run in this form alone.
-    if !uuid::Uuid::parse_str(&message.uuid).is_ok_and(|id| {
-        id.hyphenated()
-            .to_string()
-            .eq_ignore_ascii_case(&message.uuid)
-    }) {
+    if !uuid::Uuid::parse_str(&run_id)
+        .is_ok_and(|id| id.hyphenated().to_string().eq_ignore_ascii_case(&run_id))
+    {
         return false;
     }
-    let run_id = message.uuid.clone();
     let runs = app.state::<crate::runner::Runs>();
     let cancel = CancellationToken::new();
     if !runs.adopt(&run_id, conversation, cancel.clone()) {
@@ -166,36 +240,49 @@ fn begin(
         runs.forget(&run_id);
         return false;
     };
-    let sender = app
-        .try_state::<Arc<crate::reservations::Broker>>()
-        .zip(message.from.as_deref())
-        .and_then(|(broker, socket)| broker.chat_of_socket(socket));
-    let peer = PeerTurn {
-        chat_id: sender,
-        text: message.text(),
-        name: message.name.unwrap_or_default(),
-        at: now_ms(),
+    let begun = match message {
+        Some(message) => {
+            let sender = app
+                .try_state::<Arc<crate::reservations::Broker>>()
+                .zip(message.from.as_deref())
+                .and_then(|(broker, socket)| broker.chat_of_socket(socket));
+            Begun::Peer(PeerTurn {
+                chat_id: sender,
+                text: message.text(),
+                name: message.name.unwrap_or_default(),
+                at,
+            })
+        }
+        None => Begun::Report(report_turn(process.background.as_deref(), at)),
     };
     let feed = runs
         .2
-        .open_unfollowed(&run_id, conversation.to_string(), peer.clone());
+        .open_unfollowed(&run_id, conversation.to_string(), begun.clone());
     let _ = app.emit(
         "studio-peer-reply",
         Taken {
             run_id: &run_id,
             conversation_id: conversation,
-            peer: &peer,
+            peer: begun.peer(),
+            report: begun.report(),
         },
     );
     let mut request = template.clone();
     request.run_id = run_id.clone();
     let (app, profile) = (app.clone(), profile.clone());
-    let (conversation, text) = (conversation.to_string(), peer.text);
+    let (conversation, text) = (conversation.to_string(), begun.text().to_owned());
+    let report = begun.report().map(|_| run_id.clone());
     tauri::async_runtime::spawn(async move {
-        // The chat's session received the message, however the chat's copies keep it.
+        // The chat's session received the message, however the chat's copies keep it, and a
+        // report's turn begins a reply of the chat's in its transcript.
         if let Ok(root) = app.path().app_local_data_dir() {
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                crate::providers::sessions::note_peer_message(&root, &conversation, &text)
+                crate::providers::sessions::note_own_turn(
+                    &root,
+                    &conversation,
+                    &text,
+                    report.as_deref(),
+                )
             })
             .await;
         }
@@ -285,12 +372,38 @@ mod tests {
         let taken = serde_json::to_value(Taken {
             run_id: "run",
             conversation_id: "chat",
-            peer: &peer,
+            peer: Some(&peer),
+            report: None,
         })
         .unwrap();
         assert_eq!(
             taken,
             serde_json::json!({"runId":"run","conversationId":"chat","peer":{"name":"agent-studio-3f","text":"Done","at":5}})
+        );
+    }
+
+    #[test]
+    fn a_report_s_turn_names_what_began_it_for_the_window() {
+        // Without a watch, as a process launched for no saved chat has none.
+        let report = report_turn(None, 7);
+        assert_eq!(
+            (report.kind, report.text.as_str()),
+            ("work", "Background work reported")
+        );
+        let watch = crate::background_work::Watch::new("chat", Box::new(|_| {}));
+        watch.observe(r#"{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"c1","status":"completed","summary":"Background command \"CI\" completed (exit code 0)"}"#);
+        watch.observe(r#"{"type":"system","subtype":"init","session_id":"s"}"#);
+        let report = report_turn(Some(&watch), 9);
+        let taken = serde_json::to_value(Taken {
+            run_id: "run",
+            conversation_id: "chat",
+            peer: None,
+            report: Some(&report),
+        })
+        .unwrap();
+        assert_eq!(
+            taken,
+            serde_json::json!({"runId":"run","conversationId":"chat","report":{"kind":"command","text":"Background command \"CI\" completed (exit code 0)","at":9}})
         );
     }
 }

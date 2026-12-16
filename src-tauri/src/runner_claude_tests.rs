@@ -243,6 +243,24 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"completed"}')
             continue
         }
+        if ($mode -eq 'Parked report') {
+            # The reply ends; then, its process parked, a background command's end begins a turn of
+            # the CLI's own, with no command and no message, as Claude Code 2.1.348 does.
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"first","model":"fixture-model","content":[{"type":"text","text":"Building."}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Building.","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
+            $parked = Join-Path (Split-Path $PSCommandPath) 'parked'
+            while (-not (Test-Path -LiteralPath $parked)) { Start-Sleep -Milliseconds 20 }
+            $first = (Get-Content -LiteralPath $parked -Raw).Trim()
+            [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"ci","status":"completed","summary":"Background command \"CI\" completed (exit code 0)","parent_tool_use_id":null}')
+            [Console]::WriteLine('{"type":"system","subtype":"session_state_changed","state":"running"}')
+            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            [Console]::WriteLine('{"type":"system","subtype":"status","status":"requesting"}')
+            [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"report","model":"fixture-model","usage":{"input_tokens":3,"cache_read_input_tokens":900}}}}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"uuid":"' + $first + '","message":{"id":"report","model":"fixture-model","content":[{"type":"text","text":"CI passed; the pull request is ready."}],"usage":{"input_tokens":3,"output_tokens":1}}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"CI passed; the pull request is ready.","origin":{"kind":"task-notification","producer":"session-task"},"usage":{"input_tokens":3,"output_tokens":1},"total_cost_usd":' + (Cost 0.002d) + '}')
+            [Console]::WriteLine('{"type":"system","subtype":"session_state_changed","state":"idle"}')
+            continue
+        }
         if ($mode -eq 'Run wait') {
             # The model waits for a workflow run's end.
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"wait","content":[{"type":"tool_use","id":"wait-call","name":"mcp__agent_studio__workflow_status","input":{"id":"r","wait":true}}]}}')
@@ -816,7 +834,10 @@ async fn a_turn_a_parked_process_begins_for_another_session_s_message_becomes_a_
         let before = sent();
         // Parked, the process offers the turn the CLI begins by itself for the message.
         let (offers, mut offered) = tokio::sync::mpsc::unbounded_channel();
-        process.adopt_turns(Some(Arc::new(move |serial, message| {
+        process.adopt_turns(Some(Arc::new(move |serial, turn| {
+            let crate::pool::OwnTurn::Peer(message) = turn else {
+                panic!("a peer message's turn read as a report");
+            };
             let id = message["uuid"].as_str().unwrap_or_default().to_owned();
             offers.send((serial, id)).unwrap();
             true
@@ -907,6 +928,109 @@ async fn a_turn_a_parked_process_begins_for_another_session_s_message_becomes_a_
         assert_eq!(result.unwrap(), ("complete".into(), "Turn 2".into()));
         process.kill().await;
     }
+}
+
+#[tokio::test]
+async fn a_turn_a_parked_process_begins_for_its_background_work_becomes_a_reply() {
+    // Claude Code 2.1.348, probed 2026-12-16: a background command's end begins a turn with no
+    // command and no message, so the reply is named by the turn's first message of the model's.
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mode = "Parked report";
+    let first = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{ "role": "user", "text": mode }]),
+    );
+    let session = first.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    process.fingerprint = crate::pool::fingerprint(&first, &process.exe).unwrap();
+    let (result, _) = turn(&mut process, &first, CancellationToken::new(), false, false).await;
+    assert_eq!(result.unwrap(), ("complete".into(), "Building.".into()));
+    let sent = || {
+        settings_input(root.path())
+            .into_iter()
+            .filter(|line| line["type"] == "user")
+            .count()
+    };
+    let before = sent();
+    let (offers, mut offered) = tokio::sync::mpsc::unbounded_channel();
+    process.adopt_turns(Some(Arc::new(move |serial, turn| {
+        let crate::pool::OwnTurn::Report { first, .. } = turn else {
+            panic!("a report's turn read as a message");
+        };
+        let id = first["uuid"].as_str().unwrap_or_default().to_owned();
+        offers.send((serial, id)).unwrap();
+        true
+    })));
+    process.turns += 1;
+    process.park();
+    let report = uuid::Uuid::new_v4().to_string();
+    std::fs::write(root.path().join("parked.tmp"), &report).unwrap();
+    std::fs::rename(root.path().join("parked.tmp"), root.path().join("parked")).unwrap();
+    let (serial, id) = tokio::time::timeout(Duration::from_secs(20), offered.recv())
+        .await
+        .expect("the turn was never offered")
+        .unwrap();
+    assert_eq!((serial, id.as_str()), (process.serial, report.as_str()));
+    let mut adopted = first.clone();
+    adopted.native_session = None;
+    adopted.run_id = report.clone();
+    process.adopted().await;
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&adopted.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        take_turn(
+            &mut process,
+            &adopted,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            Turn::Adopted,
+        ),
+    )
+    .await
+    .expect("the turn must finish");
+    drop((questions, channel));
+    let answer = "CI passed; the pull request is ready.";
+    assert_eq!(result.unwrap(), ("complete".into(), answer.into()));
+    assert!(process.healthy && process.alive());
+    let mut all = vec![];
+    while let Ok(event) = received.try_recv() {
+        all.push(event);
+    }
+    assert!(serde_json::to_string(&all).unwrap().contains(answer));
+    assert_eq!(sent(), before, "nothing written to begin the turn");
+    // The chat's next reply goes on in the same process and session, the report received.
+    process.turns += 1;
+    process.park();
+    drop((first, adopted));
+    let message = format!(
+        "{}{}",
+        crate::providers::sessions::REPORT_MESSAGE,
+        serde_json::json!({"text":"Background command \"CI\" completed (exit code 0)"})
+    );
+    let next = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([
+            { "role": "user", "text": mode },
+            { "role": "assistant", "text": "Building." },
+            { "role": "user", "text": message },
+            { "role": "assistant", "text": answer },
+            { "role": "user", "text": "After" }
+        ]),
+    );
+    let fingerprint = crate::pool::fingerprint(&next, &process.exe).unwrap();
+    assert!(process.serves(&fingerprint, next.native_session.as_ref().unwrap()));
+    process.claim().await;
+    let (result, _) = turn(&mut process, &next, CancellationToken::new(), true, false).await;
+    assert_eq!(result.unwrap(), ("complete".into(), "Turn 2".into()));
+    process.kill().await;
 }
 
 /// The guidance a compaction's hooks gave, their pieces in order, from what the fixture read.

@@ -28,7 +28,14 @@ import {
   staleAlerts,
 } from './notifications';
 import { listedPendingCount } from './comparisons';
-import { peerReplySchema, peerTurnSchema, type PeerReply, type PeerTurn } from './peer-replies';
+import {
+  peerReplySchema,
+  peerTurnSchema,
+  reportTurnSchema,
+  type PeerReply,
+  type PeerTurn,
+  type ReportTurn,
+} from './peer-replies';
 import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
@@ -4691,6 +4698,8 @@ export type LiveRun = {
   ended: boolean;
   // The message another chat sent, whose turn of the chat's parked CLI the reply took over.
   peer?: PeerTurn;
+  // Or what reported of the chat's background work, which began such a turn.
+  report?: ReportTurn;
 };
 const liveRunSchema = z.object({
   runId: z.string().min(1),
@@ -4698,6 +4707,7 @@ const liveRunSchema = z.object({
   job: z.boolean(),
   ended: z.boolean(),
   peer: peerTurnSchema.optional().catch(undefined),
+  report: reportTurnSchema.optional().catch(undefined),
 });
 /** The replies this computer runs, and those that ended while no window followed them. */
 export async function liveRuns(): Promise<LiveRun[]> {

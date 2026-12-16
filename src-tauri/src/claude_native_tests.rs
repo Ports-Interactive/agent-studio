@@ -752,6 +752,119 @@ async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
 
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_a_monitor_s_event_becomes_a_reply_of_its_chat() {
+    // A parked CLI begins a turn by itself for a Monitor's event, with no command and no message
+    // on its output (Claude Code 2.1.348, 2026-12-16). Until that day nobody saw it; now a reply
+    // takes it over, named by the turn's first message of the model's own.
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let text = "This is an Agent Studio integration test in a disposable folder. Call the Monitor tool once with command `sleep 5; echo PROBE-EVENT; sleep 600`, description `probe watch` and timeout_ms 60000, then end your turn at once by replying: armed. Later, when the monitor reports its event, reply with one short sentence that quotes what it printed, and call no tool.";
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let watch = crate::background_work::Watch::new("conversation", Box::new(|_| {}));
+    let mut process = crate::pool::Process::new_observed(
+        exe,
+        command.spawn().unwrap(),
+        "real-report-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+        crate::background_work::observer(None, Some(watch.clone())),
+    )
+    .unwrap();
+    process.background = Some(watch.clone());
+    let channel = EventSink::new(|_| Ok(()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let armed = tokio::time::timeout(
+        Duration::from_secs(120),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    assert_eq!(armed.expect("Installed CLI failed").0, "complete");
+    drop((questions, channel));
+    // As after a production reply: the watch takes over and the process waits, parked, with what
+    // takes over the turns it begins by itself.
+    watch.detach(&request.run_id);
+    let (offers, mut offered) = tokio::sync::mpsc::unbounded_channel();
+    process.adopt_turns(Some(Arc::new(move |_, turn| {
+        let crate::pool::OwnTurn::Report { first, at } = turn else {
+            return false;
+        };
+        let id = first["uuid"].as_str().unwrap_or_default().to_owned();
+        offers.send((id, at)).unwrap();
+        true
+    })));
+    process.park();
+    let parked = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let (run, at) = tokio::time::timeout(Duration::from_secs(90), offered.recv())
+        .await
+        .expect("The Monitor's event began no turn a reply took over")
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(&run).is_ok(), "{run}");
+    assert!(at >= parked, "{at} {parked}");
+    let reported = watch.report();
+    assert_eq!(
+        (reported.kind, reported.text.as_str()),
+        ("monitor", "Monitor event: \"probe watch\"")
+    );
+    // The reply that takes it over reads the turn from its start and ends at its result.
+    let mut adopted = request.clone();
+    adopted.native_session = None;
+    adopted.run_id = run.clone();
+    process.adopted().await;
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&adopted.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        take_turn(
+            &mut process,
+            &adopted,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            Turn::Adopted,
+        ),
+    )
+    .await
+    .expect("The adopted turn never ended");
+    drop((questions, channel));
+    process.kill().await;
+    let (status, answer) = result.expect("The adopted turn failed");
+    let mut all = vec![];
+    while let Ok(event) = received.try_recv() {
+        all.push(event);
+    }
+    eprintln!(
+        "Adopted {run} at {at}; answered {answer:?} with {} events",
+        all.len()
+    );
+    assert_eq!(status, "complete");
+    assert!(answer.contains("PROBE-EVENT"), "{answer}");
+}
+
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_a_reply_waits_for_declared_runs_that_finish_together() {
     // Claude Code 2.1.332 gives reports that arrive together one turn, ending the first one's
     // command with an empty result before it. Until 2026-11-25 the reply ended at that result,

@@ -39,16 +39,19 @@ pub struct LiveRun {
     /// The reply ended while no window followed it.
     pub ended: bool,
     /// The turn of its chat's parked CLI the reply took over, begun by itself for another
-    /// session's message, which the window adds to the chat before following it (peer_replies.rs).
+    /// session's message or for its background work's report, which the window adds to the chat
+    /// before following it (peer_replies.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peer: Option<crate::peer_replies::PeerTurn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<crate::peer_replies::ReportTurn>,
 }
 
 pub struct Feed {
     run_id: String,
     conversation: Option<String>,
     job: bool,
-    peer: Option<crate::peer_replies::PeerTurn>,
+    begun: Option<crate::peer_replies::Begun>,
     state: Mutex<State>,
     end: watch::Sender<Option<End>>,
 }
@@ -123,7 +126,7 @@ impl Feeds {
             run_id: run_id.into(),
             conversation,
             job,
-            peer: None,
+            begun: None,
             state: Mutex::new(State {
                 window: Some(window),
                 ..State::default()
@@ -135,19 +138,19 @@ impl Feeds {
     }
 
     /// Starts keeping what the reply `run_id` reports before any window follows it: a reply
-    /// that took over a turn its chat's parked CLI began by itself for `peer`, which the window
-    /// adds to the chat and follows as it hears of it (peer_replies.rs).
+    /// that took over a turn its chat's parked CLI began by itself for what `begun` names, which
+    /// the window adds to the chat and follows as it hears of it (peer_replies.rs).
     pub fn open_unfollowed(
         &self,
         run_id: &str,
         conversation: String,
-        peer: crate::peer_replies::PeerTurn,
+        begun: crate::peer_replies::Begun,
     ) -> Arc<Feed> {
         let feed = Arc::new(Feed {
             run_id: run_id.into(),
             conversation: Some(conversation),
             job: false,
-            peer: Some(peer),
+            begun: Some(begun),
             state: Mutex::default(),
             end: watch::Sender::new(None),
         });
@@ -173,7 +176,8 @@ impl Feeds {
                 conversation_id: feed.conversation.clone(),
                 job: feed.job,
                 ended: feed.end.borrow().is_some(),
-                peer: feed.peer.clone(),
+                peer: feed.begun.as_ref().and_then(|b| b.peer()).cloned(),
+                report: feed.begun.as_ref().and_then(|b| b.report()).cloned(),
             })
             .collect();
         live.sort_by(|a, b| a.run_id.cmp(&b.run_id));
@@ -371,6 +375,7 @@ mod tests {
                 job: true,
                 ended: false,
                 peer: None,
+                report: None,
             }]
         );
         let (second, seen_second) = recorder();
@@ -449,15 +454,21 @@ mod tests {
             text: "Your build is done.".into(),
             at: 1,
         };
-        let feed = feeds.open_unfollowed("run", "chat".into(), peer.clone());
+        let feed = feeds.open_unfollowed(
+            "run",
+            "chat".into(),
+            crate::peer_replies::Begun::Peer(peer.clone()),
+        );
         feed.send(text("Thanks")).unwrap();
         let live = feeds.live();
         assert_eq!(live[0].conversation_id.as_deref(), Some("chat"));
         assert_eq!(live[0].peer.as_ref(), Some(&peer));
+        assert!(live[0].report.is_none());
         assert!(!live[0].job && !live[0].ended);
         let listed = serde_json::to_value(&live[0]).unwrap();
         assert_eq!(listed["peer"]["chatId"], "sender");
         assert_eq!(listed["peer"]["text"], "Your build is done.");
+        assert!(listed.get("report").is_none());
         // Its end waits for the window that follows it, which hears what it reported.
         feeds.finish(&feed, Ok("complete".into()));
         let (window, seen) = recorder();
@@ -465,13 +476,29 @@ mod tests {
         assert_eq!(texts(&lock(&seen)), ["text Thanks"]);
         feeds.release(&feed, &window);
         assert!(feeds.live().is_empty());
+        // One begun for a report lists it in the message's place.
+        let report = crate::peer_replies::ReportTurn {
+            kind: "monitor",
+            text: "Monitor event: \"PR reviews\"".into(),
+            at: 2,
+        };
+        feeds.open_unfollowed(
+            "reported",
+            "chat".into(),
+            crate::peer_replies::Begun::Report(report.clone()),
+        );
+        let listed = serde_json::to_value(&feeds.live()[0]).unwrap();
+        assert_eq!(
+            listed["report"],
+            serde_json::json!({"kind":"monitor","text":"Monitor event: \"PR reviews\"","at":2})
+        );
+        assert!(listed.get("peer").is_none());
         // Replies a window asked for list no message.
+        let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
         feeds.open("asked", None, false, window);
-        assert!(serde_json::to_value(&feeds.live()[0])
-            .unwrap()
-            .get("peer")
-            .is_none());
+        let listed = serde_json::to_value(&feeds.live()[0]).unwrap();
+        assert!(listed.get("peer").is_none() && listed.get("report").is_none());
     }
 
     #[tokio::test(start_paused = true)]

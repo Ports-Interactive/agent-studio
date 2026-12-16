@@ -1,5 +1,33 @@
 # Verification — 2026-09-08
 
+## The turns a parked CLI begins for its background work are replies — 2026-12-16
+
+The fix below explained why the Monitor of the user's chat APO-6740 looked lost: its agent stopped it itself in a turn its CLI began by itself, which nobody saw. Asked whether those turns should show, the user answered "Show them as replies".
+
+- Probed on Claude Code 2.1.348 in stream-json as Agent Studio drives it (Haiku; a Monitor that printed an event after 4 s and expired at 25 s, and a background command of 12 s):
+  - Each began a turn of the CLI's own with `system/session_state_changed`, `system/init` and a request, with no `command_lifecycle` line and no user line.
+  - The command's end and the Monitor's expiry told of themselves first in `task_notification`: the summary `Background command "probe job" completed (exit code 0)`, and for the expiry the Monitor's description alone, `stopped`. The Monitor's event printed nothing at all.
+  - The transcript keeps each notice as a user entry whose origin is `task-notification`. The turn's first assistant line has the same uuid there, and its parent is that entry.
+- Change:
+  - `pool::turn_start` keeps a turn begun with `system/init` and no command until its first parent message of the model's own, and offers it as `OwnTurn::Report`, that message's uuid naming the reply's run. A first message whose start came before the process parked is offered alone. A turn no reply takes, or begun with a command whose message is no other session's, stays unseen until its result.
+  - The background watch keeps what `task_notification` said ended since the CLI's last request and freezes it as a turn of its own begins. `Watch::report` words it in Claude Code's words, or for a Monitor's event as `Monitor event: "<the one Monitor running>"`.
+  - `peer_replies::begin` takes such a turn over as it takes another session's message. It tells the window the report (`studio-peer-reply` `report`, `live_runs` `report`) and records its fingerprint and run in the binding (`note_own_turn`, `reports`). The runner lets the turn's first message stand for the message a reply waits to see replayed.
+  - `find_cut` cuts before a report entry whose turn's first message is one of `reports`. A fork through the reply before such a report then ends ahead of it, while a report a reply waited for stays with that reply.
+  - The window adds the message's optional `fromWork` (`{kind}`) as a quiet line above the reply, with Work history's icon for its kind. It gets no Rewind or Retry, and its history replays it under `REPORT_MESSAGE`.
+- Tests:
+  - Rust: the parked reader offers a report at its first message with its whole start, including a start missed before parking, and never offers a declined turn again. The watch words a Monitor's event, its expiry, a command's end, two ends together, and nothing for a notice an earlier request read. The event and `live_runs` carry the report.
+  - Rust, continued: `find_cut` cuts before an adopted report and keeps the reports a reply waited for. The binding counts a report as received, also as a plain message once its fingerprint is recorded, and keeps its run. A scripted CLI's report turn becomes a reply, and the chat's next reply resumes the same process and session.
+  - `peer-replies.test.ts`: the history prefix matches the Rust constant, and a report joins the chat as a line above a reply with the last reply's settings. A kind a later release adds reads as `work`, and an event names a peer or a report, never both.
+  - `peer-replies.spec.ts`: a report's line and reply show and save, its history replays it, and a reload takes a report's reply up once. The line was also looked at in the browser, its icon beside the first of two lines.
+- Real CLI: `installed_claude_a_monitor_s_event_becomes_a_reply_of_its_chat` (opt-in, Claude Code 2.1.348, Haiku, 12.8 s). A Monitor's event while the chat was parked was offered as a report under its first message's uuid, the watch named it `Monitor event: "probe watch"`, and the reply that took it over ended at the turn's result with "The monitor printed "PROBE-EVENT".". In the transcript, that uuid's parent was the Monitor's task-notification entry. `installed_claude_a_monitor_armed_again_while_parked_stays_listed` (opt-in, 48 s) still passes.
+- Pipeline, on `development` at f6dbe1f with the change, beside an Unreal build, three `rustc` jobs and another chat's whole browser suite (CPU at 90%):
+  - `npm run check` found no problems in 5,629 files, and the production build passed.
+  - All 1,511 unit tests passed.
+  - 732 of 737 browser tests passed in 15.6 minutes. The five that failed are outside this change: a cost report's click, a phone alert's poll, two performance budgets (187 ms of 150, 35.8 ms of 25) and a workflow page that took over 5 s to show. Four passed when run again. The fifth, the open sub-agent conversation's budget, missed again at 26.1 ms, then passed twice on this tree and twice on the commit before it, run alternately.
+  - `cargo fmt --check` and Clippy with warnings denied passed, and 1,004 Rust tests (77 opt-in ignored).
+- Not exercised: the desktop app itself taking such a turn over in a native build (the tests drive the runner's own functions), a WSL chat, and a fork through a reply before a report on a real transcript.
+- Choices of mine, not confirmed: the line's wording, `Monitor event` when several Monitors run, the three kinds and their icons, and that any turn begun with no command is offered, not only those begun for a report.
+
 ## Idle compaction counts the turns a parked CLI begins by itself — 2026-12-16
 
 Asked to investigate and fix a chat that "had automatically compacted but lost its monitor": a screenshot of the user's chat APO-6740 (WSL), whose row had no monitor mark under its reply "Context compacted." at 10:24.

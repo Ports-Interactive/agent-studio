@@ -8,7 +8,14 @@ import {
   type Conversation,
   type Message,
 } from './domain';
-import { peerHistory, peerMessage, peerReplyMessages, peerReplySchema } from './peer-replies';
+import {
+  peerHistory,
+  peerMessage,
+  peerReplyMessages,
+  peerReplySchema,
+  reportHistory,
+  reportMessage,
+} from './peer-replies';
 
 const settings = settingsFor(initialWorkspace().preferences);
 
@@ -121,5 +128,67 @@ describe('messages another chat sent', () => {
     expect(peerReplySchema.safeParse({ runId, conversationId, peer }).success).toBe(true);
     expect(peerReplySchema.safeParse({ runId: 'run', conversationId, peer }).success).toBe(false);
     expect(peerReplySchema.safeParse({ runId, conversationId }).success).toBe(false);
+  });
+});
+
+describe('reports of background work that began a turn', () => {
+  // 2026-12-16: a chat's agent fixed a review, pushed it and ended its watch in turns its CLI began
+  // by itself, which nobody saw ("Show them as replies").
+  const report = {
+    kind: 'command' as const,
+    text: 'Background command "Follow PR 5960\'s CI checks" completed (exit code 0)',
+    at: Date.parse('2026-12-14T13:42:04.000Z'),
+  };
+
+  it('read in a run request as the computer records what the session received', () => {
+    const rust = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const constant = rust.match(/pub\(crate\) const REPORT_MESSAGE: &str = "([^"]*)";/)?.[1];
+    expect(constant?.replaceAll('\\n', '\n')).toBe(reportMessage);
+    expect(reportHistory('Done')).toBe(`${reportMessage}{"text":"Done"}`);
+  });
+
+  it('join the chat as a line above the reply, which runs with the last reply’s settings', () => {
+    const conversation = chat([user('Watch the PR'), answer('Watching.', 'claude-opus-5-5')]);
+    const runId = crypto.randomUUID();
+    const { message, reply } = peerReplyMessages(conversation, { runId, report });
+    expect(message).toMatchObject({
+      role: 'user',
+      fromWork: { kind: 'command' },
+      blocks: [{ type: 'markdown', text: report.text }],
+      status: 'complete',
+      createdAt: '2026-12-14T13:42:04.000Z',
+    });
+    expect(message.fromChat).toBeUndefined();
+    expect(reply).toMatchObject({ role: 'assistant', runId, status: 'running', blocks: [] });
+    expect(reply.settings).toEqual(conversation.messages[1].settings);
+    conversation.messages.push(message, reply);
+    expect(conversationSchema.parse(conversation).messages[2].fromWork).toEqual({
+      kind: 'command',
+    });
+    reply.status = 'complete';
+    reply.blocks = [{ type: 'markdown', text: 'PR #5960 is ready for you to merge.' }];
+    expect(historyFor(conversation).slice(2)).toEqual([
+      { role: 'user', text: reportHistory(report.text) },
+      { role: 'assistant', text: 'PR #5960 is ready for you to merge.' },
+    ]);
+  });
+
+  it('keep a kind a later release names as background work', () => {
+    const conversation = chat([user('Hello')]);
+    const { message } = peerReplyMessages(conversation, {
+      runId: crypto.randomUUID(),
+      report: { ...report, kind: 'monitor' },
+    });
+    const later = { ...message, fromWork: { kind: 'schedule' } };
+    expect(
+      conversationSchema.parse({ ...conversation, messages: [later] }).messages[0].fromWork,
+    ).toEqual({ kind: 'work' });
+    // What the computer reports names a peer's message or a report, never both.
+    const reply = { runId: crypto.randomUUID(), conversationId: crypto.randomUUID() };
+    expect(peerReplySchema.safeParse({ ...reply, report }).success).toBe(true);
+    expect(
+      peerReplySchema.safeParse({ ...reply, report, peer: { name: 'B', text: 'Hi', at: 1 } })
+        .success,
+    ).toBe(false);
   });
 });

@@ -39,6 +39,23 @@ async function peerReply(page: Page, conversationId: string, name: string, text:
   return runId;
 }
 
+/** What the computer reports as a chat's parked CLI begins a turn for its background work. */
+async function reportReply(page: Page, conversationId: string, kind: string, text: string) {
+  const runId = crypto.randomUUID();
+  await page.evaluate(
+    ({ runId, conversationId, kind, text }) => {
+      localStorage.setItem('test-live-runs', JSON.stringify([{ runId, conversationId }]));
+      (window as any).emitTauriEvent('studio-peer-reply', {
+        runId,
+        conversationId,
+        report: { kind, text, at: Date.now() },
+      });
+    },
+    { runId, conversationId, kind, text },
+  );
+  return runId;
+}
+
 const finish = (page: Page, runId: string, text: string) =>
   page.evaluate(
     ({ runId, text }) => {
@@ -115,6 +132,103 @@ test('a chat in History that another chat writes to comes back to Active', async
   await expect(page.locator('.message:not(.user)').last()).toContainText(
     'I will read the results.',
   );
+});
+
+// 2026-12-16: an agent fixed a review, pushed it and ended its watch in turns its CLI began by
+// itself for its Monitor's events and its commands' ends, which nobody saw ("Show them as
+// replies").
+test('a turn the chat began for its background work shows as a reply under what reported', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Watch the pull request');
+  const text = 'Background command "Follow the CI checks" completed (exit code 0)';
+  const runId = await reportReply(page, chat.id, 'command', text);
+  const line = page.getByTestId('work-report');
+  await expect(line).toHaveText(text);
+  // No message of the user's: no bubble at the user's edge, and nothing to rewind to.
+  const report = page.locator('.message').filter({ has: line });
+  await expect(report).not.toHaveClass(/\buser\b/);
+  await expect(report.getByRole('button', { name: 'Rewind here' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).followed)).toEqual([runId]);
+
+  await finish(page, runId, 'CI is green; the pull request is ready to merge.');
+  await expect(page.locator('.message:not(.user)').last()).toContainText(
+    'CI is green; the pull request is ready to merge.',
+  );
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.slice(2))
+    .toMatchObject([
+      { role: 'user', fromWork: { kind: 'command' }, status: 'complete' },
+      { role: 'assistant', runId, status: 'complete' },
+    ]);
+
+  // The next message's history names it as a report.
+  await page.getByLabel('Message', { exact: true }).fill('Merge it');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request') ?? '{}').messages),
+    )
+    .toEqual([
+      { role: 'user', text: 'Watch the pull request' },
+      { role: 'assistant', text: expect.any(String) },
+      {
+        role: 'user',
+        text: `\n\nBackground work reported (earlier context):\n${JSON.stringify({ text })}`,
+      },
+      { role: 'assistant', text: 'CI is green; the pull request is ready to merge.' },
+      { role: 'user', text: 'Merge it' },
+    ]);
+});
+
+test('a reload of the window takes up a report’s reply once', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Watch the build');
+  const runId = crypto.randomUUID();
+  await page.evaluate(
+    ({ runId, conversationId }) => {
+      const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+      const session = workspace.appSessions.at(-1);
+      localStorage.setItem(
+        'test-app-session',
+        JSON.stringify({
+          id: session.id,
+          startedAt: Date.parse(session.startedAt),
+          reloaded: true,
+        }),
+      );
+      localStorage.setItem(
+        'test-live-runs',
+        JSON.stringify([
+          {
+            runId,
+            conversationId,
+            report: { kind: 'monitor', text: 'Monitor event: "Build failures"', at: Date.now() },
+            events: [{ kind: 'text', text: 'The build failed on a missing file.' }],
+            end: 'complete',
+          },
+        ]),
+      );
+    },
+    { runId, conversationId: chat.id },
+  );
+  await page.reload();
+  await page.locator('.conversation-item').first().click();
+  await expect(page.getByTestId('work-report')).toHaveText(['Monitor event: "Build failures"']);
+  await expect(page.locator('.message:not(.user)').last()).toContainText(
+    'The build failed on a missing file.',
+  );
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.slice(2))
+    .toMatchObject([
+      { role: 'user', fromWork: { kind: 'monitor' } },
+      { role: 'assistant', runId, status: 'complete' },
+    ]);
+  expect(await page.evaluate(() => (window as any).followed)).toEqual([runId]);
 });
 
 test('a reload of the window takes up such a reply once', async ({ page }) => {

@@ -13,21 +13,18 @@
     close: () => void;
     apply: (id: string) => Promise<void>;
   } = $props();
-  let selected = $state(
-    untrack(
-      () => conversation.messages.findLast((m) => m.role === 'user' && !m.fromChat)?.id ?? '',
-    ),
-  );
+  // A message another chat sent, or a report of background work, is no message of the user's to
+  // return to the composer.
+  const yours = (m: Conversation['messages'][number]) =>
+    m.role === 'user' && !m.fromChat && !m.fromWork;
+  let selected = $state(untrack(() => conversation.messages.findLast(yours)?.id ?? ''));
   let busy = $state(false);
   let error = $state('');
   const choices = $derived(
-    // A message another chat sent is no message of the user's to return to the composer.
-    conversation.messages
-      .filter((m) => m.role === 'user' && !m.fromChat)
-      .map((m, i) => ({
-        id: m.id,
-        name: `${i + 1}. ${messageText(m).slice(0, 100) || 'Image message'}`,
-      })),
+    conversation.messages.filter(yours).map((m, i) => ({
+      id: m.id,
+      name: `${i + 1}. ${messageText(m).slice(0, 100) || 'Image message'}`,
+    })),
   );
   const count = $derived(
     conversation.messages.length - conversation.messages.findIndex((m) => m.id === selected),

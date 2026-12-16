@@ -174,6 +174,69 @@ impl Tracked {
     }
 }
 
+/// What a turn the CLI began by itself for its background work reported, which the reply that
+/// takes the turn over shows above its own (`peer_replies::ReportTurn`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reported {
+    /// `monitor`, `command`, or `work` when it names neither alone.
+    pub kind: &'static str,
+    /// What it reported, a line each, in Claude Code's words where it has them.
+    pub text: String,
+}
+
+/// What a `task_notification` said ended: a Monitor's or a background command's end, which begins
+/// a turn of the CLI's own when it comes after the CLI's last request (`Watch::report`).
+#[derive(Clone, Debug, PartialEq)]
+struct Finished {
+    monitor: bool,
+    /// The description of the call that started it, when the watch listed that call.
+    label: Option<String>,
+    /// Claude Code's own line about it, where it says more than the description.
+    summary: Option<String>,
+    status: String,
+}
+
+impl Finished {
+    fn new(tracked: Option<&Tracked>, notice: &Value) -> Self {
+        let plain = |text: &str| -> String { text.chars().filter(|c| !c.is_control()).collect() };
+        let summary = notice["summary"]
+            .as_str()
+            .map(plain)
+            .filter(|s| !s.is_empty());
+        let status = notice["status"].as_str().map(plain).unwrap_or_default();
+        let Some(tracked) = tracked else {
+            return Self {
+                monitor: summary.as_deref().is_some_and(|s| s.starts_with("Monitor")),
+                label: None,
+                summary,
+                status,
+            };
+        };
+        let label = tracked.run().label;
+        Self {
+            monitor: tracked.tool.is_monitor(),
+            summary: summary.filter(|s| *s != label),
+            label: Some(label),
+            status,
+        }
+    }
+    fn text(&self) -> String {
+        if let Some(summary) = &self.summary {
+            return summary.clone();
+        }
+        let how = match self.status.as_str() {
+            "stopped" | "killed" => "stopped",
+            "" | "completed" => "ended",
+            other => other,
+        };
+        match &self.label {
+            Some(label) if self.monitor => format!("Monitor \"{label}\" {how}"),
+            Some(label) => format!("Background command \"{label}\" {how}"),
+            None => format!("Background work {how}"),
+        }
+    }
+}
+
 /// What the turns the CLI began by itself since the last reply did that a reply would have
 /// recorded in its reading (`OwnTurns`).
 #[derive(Default)]
@@ -224,9 +287,18 @@ struct State {
     ended: HashMap<String, &'static str>,
     /// The turns the CLI began by itself since the last reply, once one began.
     own: Option<Own>,
+    /// What ended since the CLI's last request, which the next turn it begins by itself reports.
+    since_request: Vec<Finished>,
+    /// What the turn of its own under way, or the last one, began for.
+    began_for: Vec<Finished>,
 }
 
 impl State {
+    /// A turn of the CLI's own begins: what ended since its last request began it.
+    fn own_turn_began(&mut self) {
+        self.own.get_or_insert_with(Own::default);
+        self.began_for = std::mem::take(&mut self.since_request);
+    }
     fn monitored(&self) -> bool {
         self.leaving
             || self.report != Report::None
@@ -335,6 +407,41 @@ impl Watch {
             Err(_) => self.listed(&State::default()),
         }
     }
+    /// What began the turn of the CLI's own under way: what the CLI said ended before it, or else
+    /// a Monitor's event, which no line tells of, of the one Monitor running when one alone runs.
+    pub fn report(&self) -> Reported {
+        let Ok(state) = self.state.lock() else {
+            return Reported {
+                kind: "work",
+                text: "Background work reported".into(),
+            };
+        };
+        if !state.began_for.is_empty() {
+            let monitors = state.began_for.iter().filter(|f| f.monitor).count();
+            let kind = match monitors {
+                0 => "command",
+                all if all == state.began_for.len() => "monitor",
+                _ => "work",
+            };
+            let lines: Vec<String> = state.began_for.iter().map(Finished::text).collect();
+            return Reported {
+                kind,
+                text: lines.join("\n"),
+            };
+        }
+        let monitors: Vec<String> = state
+            .tracked
+            .iter()
+            .filter(|t| t.tool.is_monitor())
+            .map(|t| t.run().label)
+            .collect();
+        let (kind, text) = match monitors.as_slice() {
+            [one] => ("monitor", format!("Monitor event: \"{one}\"")),
+            [] => ("work", "Background work reported".into()),
+            _ => ("monitor", "Monitor event".into()),
+        };
+        Reported { kind, text }
+    }
     /// The CLI may begin a turn by itself within `wait`: the chat stays monitored until that turn
     /// ended, or until the wait is over without one.
     fn expect_turn(&self, state: &mut State, wait: Duration) {
@@ -379,10 +486,10 @@ impl Watch {
     /// keeps it so until the turn's end, whatever the turn does with its Monitors. Returns whether
     /// the window hears of it: one no reply follows began or ended.
     fn turn_line(&self, state: &mut State, value: &Value) -> bool {
-        let before = state.own_turns();
+        let (before, was) = (state.own_turns(), state.turn);
         state.turn = value["type"] != "result";
-        if state.turn && state.following.is_none() {
-            state.own.get_or_insert_with(Own::default);
+        if state.turn && !was && state.following.is_none() {
+            state.own_turn_began();
         }
         let changed = state.own_turns() != before;
         if state.following.is_some() || !state.monitored() {
@@ -438,6 +545,7 @@ impl Watch {
             state.ended.clear();
             state.report = Report::None;
             state.report_left = false;
+            state.began_for.clear();
             // Its reading tells of the cache from now on.
             let own = state.own.take().is_some();
             if own || state.monitored() != monitored {
@@ -458,7 +566,7 @@ impl Watch {
             }
             // A turn under way now is the CLI's own, begun after the reply's result.
             if state.turn && state.following.is_none() {
-                state.own.get_or_insert_with(Own::default);
+                state.own_turn_began();
             }
             state.last = Some(run_id.into());
             let ended = std::mem::take(&mut state.ended);
@@ -508,15 +616,17 @@ impl Watch {
         // A Monitor, or a shell run in the background, that a turn no reply follows calls.
         let launch = line.contains("\"tool_use\"")
             && (line.contains("\"Monitor\"") || line.contains("\"run_in_background\""));
-        // A request of such a turn, which reads and refreshes the prompt cache, or its compaction.
-        let own = line.contains("\"message_start\"")
+        // A request, which reads what ended before it, and of a turn no reply follows refreshes
+        // the prompt cache, or such a turn's compaction.
+        let request = line.contains("\"message_start\"");
+        let own = request
             || line.contains("\"type\":\"assistant\"")
             || line.contains("\"compact_boundary\"");
         if !task && !turn && !launch && !own {
             return;
         }
         // A reply's decoder reads its own calls, requests and compactions.
-        if !task && !turn && self.state.lock().map_or(true, |s| s.following.is_some()) {
+        if !task && !turn && !request && self.state.lock().map_or(true, |s| s.following.is_some()) {
             return;
         }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -531,13 +641,13 @@ impl Watch {
                     state.note_launches(&value);
                     parent && state.requested(&value["message"])
                 }
-                // A request's response starts with its input, before its first block.
+                // A request's response starts with its input, before its first block, and the
+                // request read what ended before it.
                 (Some("stream_event"), _)
-                    if state.following.is_none()
-                        && parent
-                        && value["event"]["type"] == "message_start" =>
+                    if parent && value["event"]["type"] == "message_start" =>
                 {
-                    state.requested(&value["event"]["message"])
+                    state.since_request.clear();
+                    state.following.is_none() && state.requested(&value["event"]["message"])
                 }
                 (Some("system"), Some("compact_boundary"))
                     if state.following.is_none() && parent =>
@@ -603,10 +713,17 @@ impl Watch {
                     .map(str::to_owned)
                     .or_else(|| task.and_then(|task| state.tasks.get(task).cloned()));
                 let outcome = status(value["status"].as_str().unwrap_or_default());
-                let Some(id) = call
-                    .map(|call| format!("claude:{call}"))
-                    .filter(|_| outcome != "running")
-                else {
+                if outcome == "running" {
+                    return;
+                }
+                let id = call.map(|call| format!("claude:{call}"));
+                // What ended, for the turn of the CLI's own it may begin.
+                let tracked = id
+                    .as_ref()
+                    .and_then(|id| state.tracked.iter().find(|t| &t.tool.id == id));
+                let finished = Finished::new(tracked, value);
+                state.since_request.push(finished);
+                let Some(id) = id else {
                     return;
                 };
                 match state.tracked.iter().position(|t| t.tool.id == id) {
@@ -714,6 +831,8 @@ impl Watch {
             let report = std::mem::take(&mut state.report);
             state.report_left = false;
             state.turn = false;
+            state.since_request.clear();
+            state.began_for.clear();
             let own = state.own.take().is_some();
             if !tracked.is_empty() || report != Report::None || own {
                 for item in tracked.into_iter().filter(|t| t.detached && !t.unseen) {
@@ -1605,6 +1724,94 @@ mod tests {
         assert_eq!(own(&taken(&events)), [None]);
         watch.ended();
         assert!(taken(&events).is_empty());
+    }
+
+    fn notice(task: &str, call: &str, status: &str, summary: &str) -> String {
+        line(
+            json!({"type":"system","subtype":"task_notification","task_id":task,"tool_use_id":call,"status":status,"summary":summary}),
+        )
+    }
+
+    #[test]
+    fn a_turn_of_the_clis_own_tells_what_began_it() {
+        // Claude Code 2.1.348, probed 2026-12-16: a Monitor's event begins a turn with no line
+        // about it; a Monitor's expiry and a background command's end tell of themselves first.
+        let reported = |watch: &Watch| {
+            let report = watch.report();
+            (report.kind, report.text)
+        };
+        let (watch, _) = watch();
+        left_monitor(&watch);
+        watch.observe(&init());
+        assert_eq!(
+            reported(&watch),
+            ("monitor", "Monitor event: \"CI\"".to_owned())
+        );
+        // Its expiry, which says no more than the Monitor's description.
+        watch.observe(&result("task-notification"));
+        watch.observe(&notice("b1", "watch-1", "stopped", "CI"));
+        watch.observe(&init());
+        assert_eq!(
+            reported(&watch),
+            ("monitor", "Monitor \"CI\" stopped".to_owned())
+        );
+        // A background command's end, in Claude Code's words, and nothing running beside it.
+        let (watch, _) = self::watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        let build = launch(
+            &mut decoder,
+            "build",
+            "Bash",
+            json!({"description":"Build the image","run_in_background":true}),
+            json!({"backgroundTaskId":"b1"}),
+        );
+        watch.observe(&started("b1", "build", "Build the image"));
+        watch.tool("run-1", &build);
+        watch.observe(&result("human"));
+        watch.detach("run-1");
+        let done = "Background command \"Build the image\" completed (exit code 0)";
+        watch.observe(&notice("b1", "build", "completed", done));
+        watch.observe(&init());
+        assert_eq!(reported(&watch), ("command", done.to_owned()));
+        // What a request read before the turn reports nothing of it: Claude Code delivers it with
+        // that request. Two ends together are told a line each.
+        watch.observe(&result("task-notification"));
+        watch.follow("run-2");
+        watch.observe(&notice("b9", "seen", "completed", "Read with a request"));
+        watch.observe(&line(
+            json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m"}}}),
+        ));
+        watch.observe(&notice(
+            "b2",
+            "tests",
+            "failed",
+            "Background command \"Tests\" failed with exit code 1",
+        ));
+        watch.observe(&notice(
+            "b3",
+            "watch",
+            "completed",
+            "Monitor \"PR\" stream ended",
+        ));
+        watch.observe(&result("human"));
+        watch.detach("run-2");
+        watch.observe(&init());
+        assert_eq!(
+            reported(&watch),
+            (
+                "work",
+                "Background command \"Tests\" failed with exit code 1\nMonitor \"PR\" stream ended"
+                    .to_owned()
+            )
+        );
+        // With nothing running and nothing told, it names nothing.
+        let (idle, _) = self::watch();
+        idle.observe(&init());
+        assert_eq!(
+            reported(&idle),
+            ("work", "Background work reported".to_owned())
+        );
     }
 
     #[test]

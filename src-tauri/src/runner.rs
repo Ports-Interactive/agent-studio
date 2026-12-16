@@ -302,9 +302,8 @@ pub async fn run(
     run_reply(app, request, feed, cancel, connection_id, None).await
 }
 
-/// A reply that took over a turn its conversation's parked CLI began by itself for another
-/// session's message (`peer_replies`), on that process, which its output reader already
-/// forwards from the turn's start.
+/// A reply that took over a turn its conversation's parked CLI began by itself (`peer_replies`),
+/// on that process, which its output reader already forwards from the turn's start.
 pub async fn run_adopted(
     app: tauri::AppHandle,
     request: RunRequest,
@@ -995,11 +994,12 @@ pub(crate) async fn execute(
     settle(&pool, &mut request, process, result, parkable).await
 }
 
-/// A reply that took over a turn its conversation's parked Claude CLI began by itself for another
-/// session's message (`peer_replies`): nothing is written to begin it, and the process parks again
-/// as after any reply. Its native session stays as the last reply bound it: the turn adds to the
-/// session a message the chat records as one another chat sent, which the next reply's history
-/// names as received (`sessions::PEER_MESSAGE`).
+/// A reply that took over a turn its conversation's parked Claude CLI began by itself, for another
+/// session's message or its background work's report (`peer_replies`): nothing is written to begin
+/// it, and the process parks again as after any reply. Its native session stays as the last reply
+/// bound it: the turn adds to the session a message the chat records as one another chat sent, or
+/// as the report, which the next reply's history names as received (`sessions::PEER_MESSAGE`,
+/// `sessions::REPORT_MESSAGE`).
 async fn execute_adopted(
     app: tauri::AppHandle,
     mut request: RunRequest,
@@ -1432,7 +1432,11 @@ async fn take_turn(
                                 && (matches!(value["type"].as_str(), Some("assistant" | "stream_event" | "user"))
                                     || (value["type"] == "system" && value["subtype"] == "init"))
                             {
-                                if value["type"] == "user" && value["uuid"].as_str() == Some(request.run_id.as_str()) {
+                                // The message that began the reply: the one it sent, another
+                                // session's, or for a report of background work, which comes with
+                                // no message, the turn's first of the model's own (`peer_replies`).
+                                let began = value["type"] == "user" || (adopted && value["type"] == "assistant");
+                                if began && value["uuid"].as_str() == Some(request.run_id.as_str()) {
                                     prompt_replayed = true;
                                 }
                                 // A turn started, so the reply's text may change from here.

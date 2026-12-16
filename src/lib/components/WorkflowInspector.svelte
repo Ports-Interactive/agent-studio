@@ -30,6 +30,7 @@
     type WorkflowNode,
   } from '$lib/workflow-model';
   import { reasoningName } from '$lib/models';
+  import { persistentName } from '$lib/persistent-mode';
   import { scheduleLabel } from '$lib/workflow-schedule';
   import { templateParts } from '$lib/workflow-templates';
   import { chatEventLabels, type WorkflowPickers } from '$lib/workflow-view';
@@ -149,9 +150,12 @@
   );
   const chosenModel = $derived(models.find((m) => m.id === config.model));
   const levels = $derived(chosenModel?.levels ?? ['low', 'medium', 'high']);
-  // Codex's Persistent mode, for a step whose agent works on until its goal is met.
+  // Codex's Persistent mode stands after the model's levels, for an Agent step, whose agent then
+  // works on until its goal is met.
+  const persistentLevel = 'persistent';
+  const persistent = $derived(type === 'agent' && provider === 'codex' && !!config.persistent);
   const persistentOffered = $derived(
-    provider === 'codex' && (!!config.persistent || !!chosenModel?.persistent),
+    persistent || (type === 'agent' && provider === 'codex' && !!chosenModel?.persistent),
   );
   function chooseComputer(id: string) {
     if (id === '') {
@@ -401,12 +405,20 @@
       <ChoicePicker
         field
         label="Reasoning"
-        options={['', ...levels].map((level) => ({
-          id: level,
-          name: reasoningName(level as Reasoning) ?? level,
-        }))}
-        value={(config.reasoning as string) ?? ''}
-        onchange={(value) => chooseAgent({ reasoning: value })}
+        options={[
+          ...['', ...levels].map((level) => ({
+            id: level,
+            name: reasoningName(level as Reasoning) ?? level,
+          })),
+          ...(persistentOffered ? [{ id: persistentLevel, name: persistentName }] : []),
+        ]}
+        value={persistent ? persistentLevel : ((config.reasoning as string) ?? '')}
+        onchange={(value) =>
+          chooseAgent(
+            value === persistentLevel
+              ? { persistent: true }
+              : { reasoning: value, persistent: undefined },
+          )}
       />
     </div>
   </div>
@@ -1109,7 +1121,6 @@
       {/if}
     {:else if type === 'agent'}
       {@render agentFields()}
-      {#if persistentOffered}{@render toggle('Persistent mode', 'persistent')}{/if}
       {@render text('Prompt', 'prompt', 6, 'What the agent should do')}
       {@render text('Chat title', 'title')}
       {@render text('One chat per', 'chatKey', 0, '{{trigger.id}}')}

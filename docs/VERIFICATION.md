@@ -1,5 +1,23 @@
 # Verification — 2026-09-08
 
+## Persistent is a reasoning level — 2026-12-16
+
+Asked after the entry below: "Since on chatgpt app it works like a reasoning level I think makes sense to keep as a reasoning level rather than creating a button just for this".
+
+- How the ChatGPT app (26.1212.5555) does it, read from its window's code: Persistent lies past the end of its reasoning slider under an ∞, and a drag has to be pulled past the end and held for a second to reach it. Choosing it is never saved as the default for new chats, its shortcuts for more or less reasoning never reach it, and it has a command, `/persistent`, that chooses it.
+- Change: the ∞ button beside Fast is gone. Persistent is the last stop of the Reasoning slider for a model that offers it, and the last level of a workflow's Agent step, which had a switch of its own. `/persistent` chooses it, where it turned a mode on and off. Notices and hints read Persistent reasoning. What a chat saves and what Codex receives are as before.
+- A drag that overshoots the levels stays at the highest one, and so does End. Resting on Persistent for half a second, a click, or one more arrow key chooses it (`apart` in `ChoiceSlider.svelte`).
+- Tests:
+  - `persistent-mode.spec.ts`: the stops and their order, a fling, End, a rest, clicks and arrow keys, a model without it, `/persistent` with and without a draft, and the level new chats start at; and on a phone, in WebKit too, eight names that fit without touching, marks for the levels alone and the ∞. `workflows.spec.ts` "a Codex step takes Persistent as the last of its model’s levels".
+  - `replies.test.ts` and `commands.test.ts` for the wording.
+  - Looked at in Edge, dark: the open slider on the desktop and on a phone.
+- Real Codex in the real app: `scripts/persistent-mode-native-smoke.mjs`, which now chooses the level in the slider, passed its five stages again, the last an ordinary reply once Low was chosen.
+- Pipeline, on `development` at b734d09 with the change, while other chats worked:
+  - `cargo fmt --check` and Clippy with warnings denied passed, and 1,029 Rust tests (79 opt-in ignored).
+  - `npm run check` found no problems in 5,639 files, the production build passed, and so did all 1,554 unit tests with four workers.
+  - 749 of 750 browser tests passed in 16.1 minutes. The other, `artifact-opens.spec.ts:276`, read whether its window covers the chat once, right after the page was resized, and passed eight times of eight when run alone.
+- Choice of mine, not confirmed: half a second rather than the app's second, with the name lighting up meanwhile rather than its ∞ being drawn.
+
 ## Codex's Persistent mode — 2026-12-16
 
 The user asked: "Add full support for the new Codex Persistence mode". How it works is in NATIVE-SESSIONS.md, Codex's Persistent mode.

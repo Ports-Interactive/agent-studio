@@ -16,6 +16,8 @@
     fill?: string;
     /** The option needs the user's attention, as its detail says (an account to sign in to). */
     attention?: boolean;
+    /** In a slider, the option lies past the scale's end (`ChoiceSlider.svelte`). */
+    apart?: boolean;
   };
   // How much of a long list is drawn at first, and at a time as it is scrolled.
   const PART = 200;

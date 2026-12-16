@@ -663,7 +663,7 @@ pub async fn run(
                         } else if kind == Kind::Turn && request.agent.output_schema.is_some() && !request.compact {
                             "Codex could not start this structured reply. Check the output schema, model access, and CLI version, or disable structured output."
                         } else if kind == Kind::Turn && request.agent.persists() {
-                            "Codex could not start this reply in Persistent mode. Check that this account has a model that offers it, or turn the mode off."
+                            "Codex could not start this reply with Persistent reasoning. Check that this account has a model that offers it, or choose another level."
                         } else if kind == Kind::Login {
                             "Codex in WSL did not accept this account's Windows login. Check its sign-in on Windows and the Codex version in WSL."
                         } else { "Codex could not start this reply. Check its login, model access, and CLI version." }.into());

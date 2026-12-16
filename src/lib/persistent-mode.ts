@@ -6,8 +6,12 @@ import type { ChatSettings, Conversation, Message } from './domain.ts';
  * Codex's Persistent mode (requested 2026-12-16, docs/NATIVE-SESSIONS.md): a reply that goes on for
  * hours or days by itself. Its agent tells the user what it finds while it works, asks without
  * waiting for the answer, and rests between its checks until something is due or a message wakes
- * it. Codex names the mode as a reasoning effort, and a chat keeps it apart from its level.
+ * it. Codex names the mode as a reasoning effort, and the reader chooses it as one, past the model's
+ * levels. A chat keeps it apart from its level (`ChatSettings.persistent`), since earlier releases
+ * refuse a chat whose level they do not know.
  */
+/** What the mode is called among the levels. */
+export const persistentName = 'Persistent';
 
 /** The operation of the record that stands for a rest (src-tauri/src/protocol/activity.rs). */
 export const restOperation = 'rest';

@@ -354,6 +354,70 @@ test('a workflow is edited on its graph, beside its chat card, which resizes', a
   await expect.poll(async () => (await card.boundingBox())!.width).toBeGreaterThan(before + 70);
 });
 
+test('a Codex step takes Persistent as the last of its model’s levels', async ({ page }) => {
+  await page.addInitScript(() => {
+    const model = (id: string, name: string, persistent = false) => ({
+      id,
+      name,
+      reasoningLevels: ['low', 'high'],
+      defaultReasoning: 'low',
+      ...(persistent ? { persistent } : {}),
+    });
+    localStorage.setItem(
+      'test-codex-models',
+      JSON.stringify([
+        model('', 'CLI default'),
+        model('gpt-6.3-astra', 'GPT-6.3 Astra', true),
+        model('gpt-6.2-sol', 'GPT-6.2 Sol'),
+      ]),
+    );
+  });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { assistant, workflowId } = await savedWorkflow(
+    page,
+    'Watcher',
+    (start) => [
+      start,
+      { key: 'watch', type: 'agent', title: 'Watch', config: { prompt: 'Watch the release.' } },
+    ],
+    (start) => [{ source: start, target: 'watch' }],
+  );
+  const graph = page.locator('.workflow-main');
+  await graph.locator('.workflow-card').filter({ hasText: 'Watch' }).click();
+  const pick = async (label: string, name: string) => {
+    await graph.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  const level = graph.getByRole('combobox', { name: 'Reasoning', exact: true });
+  const saved = async () => {
+    const now = JSON.parse((await call(page, assistant, 'workflow_read', { id: workflowId })).text);
+    const { reasoning, persistent } = now.nodes.find((n: any) => n.key === 'watch').config;
+    return { reasoning, persistent: !!persistent };
+  };
+  await pick('Agent', 'Codex');
+  // The models of the account whose chat the page opened on, which it has read.
+  await pick('Account', 'Codex CLI login');
+  await pick('Model', 'GPT-6.3 Astra');
+  await pick('Reasoning', 'High');
+  await level.click();
+  await expect(page.getByRole('option')).toHaveText(['Default', 'Low', 'High', 'Persistent']);
+  await page.getByRole('option', { name: 'Persistent', exact: true }).click();
+  await expect(level).toHaveText('Persistent');
+  await expect.poll(saved).toEqual({ reasoning: 'high', persistent: true });
+  // A level of the model's, or a model without it, takes its place.
+  await pick('Reasoning', 'Low');
+  await expect.poll(saved).toEqual({ reasoning: 'low', persistent: false });
+  await pick('Reasoning', 'Persistent');
+  await pick('Model', 'GPT-6.2 Sol');
+  await expect(level).toHaveText('Low');
+  await level.click();
+  await expect(page.getByRole('option')).toHaveText(['Default', 'Low', 'High']);
+  await page.keyboard.press('Escape');
+  await expect.poll(saved).toEqual({ reasoning: 'low', persistent: false });
+});
+
 test('a workflow runs in its graph, through an agent and a Confirm step, with its history', async ({
   page,
 }) => {

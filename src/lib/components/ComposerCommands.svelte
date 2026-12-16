@@ -351,14 +351,10 @@
       return { handled: true };
     }
     if (name === '/persistent' && settings.provider === 'codex') {
-      const argument = prompt.slice(match[0].length).trim();
-      if (argument && !['on', 'off'].includes(argument)) {
-        error = 'Use /persistent, /persistent on or /persistent off.';
-        return;
-      }
-      prompt = '';
+      // What follows it stays in the draft, as when it is chosen from the list.
+      prompt = prompt.slice(match[0].length).trimStart();
       open = false;
-      oncommand(argument ? `persistent:${argument}` : 'persistent');
+      oncommand('persistent');
       return { handled: true };
     }
     if (name === '/compact') {

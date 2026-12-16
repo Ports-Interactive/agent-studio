@@ -342,7 +342,7 @@
   import { planCountText, runningPlanProgress } from '$lib/plans';
   import { clock } from '$lib/clock';
   import { awaitingAnswer } from '$lib/questions';
-  import { persists, restingLabel, restsNow } from '$lib/persistent-mode';
+  import { persistentName, persists, restingLabel, restsNow } from '$lib/persistent-mode';
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
     heardBackgroundWork,
@@ -504,7 +504,6 @@
     fallbackModels,
     fastModeBlock,
     fastModeTitle,
-    persistentTitle,
     modelChoices,
     reasoningName,
     reasoningScale,
@@ -2698,8 +2697,9 @@
     (selectedSettings.provider === 'claude' || selectedSettings.provider === 'codex') &&
       !!currentModel.fastMode,
   );
-  // Codex's Persistent mode belongs to the models that offer it too, and a chat in it can always
-  // leave it. An orchestrator takes no part: its workflow wakes it each time its turn has ended.
+  // Codex's Persistent mode is the last stop of the Reasoning slider for a model that offers it, as
+  // in the ChatGPT app (requested 2026-12-16), and a chat in it can always leave it. An orchestrator
+  // takes no part: its workflow wakes it each time its turn has ended.
   const orchestrates = $derived(
     active
       ? !!workflows.missionOf(active.id)
@@ -2711,25 +2711,35 @@
       !orchestrates &&
       (persistent || !!currentModel.persistent),
   );
-  // Codex runs the mode as an effort of its own, so while a chat is in it the mode stands last
-  // among the levels, and choosing one of them leaves it. It is turned on by its own button, never
-  // by a slider dragged to its end.
   const persistentStop = 'persistent';
+  const reasoningLevels = $derived(
+    reasoningScale(currentModel.reasoningLevels, selectedSettings.reasoning),
+  );
   const reasoningOptions = $derived([
-    ...reasoningScale(currentModel.reasoningLevels, selectedSettings.reasoning).map((id) => ({
-      id: id as string,
-      name: reasoningName(id),
-    })),
-    ...(persistent ? [{ id: persistentStop, name: 'Persistent' }] : []),
+    ...reasoningLevels.map((id) => ({ id: id as string, name: reasoningName(id) })),
+    ...(persistentOffered
+      ? [
+          {
+            id: persistentStop,
+            name: persistentName,
+            title: currentModel.persistentDetail,
+            apart: true,
+          },
+        ]
+      : []),
   ]);
   const reasoningChosen = $derived(persistent ? persistentStop : selectedSettings.reasoning);
+  // A chat keeps the level it had, which new chats go on starting with.
   function chooseReasoning(value: string) {
-    if (value === persistentStop) return;
-    changeSettings({
-      ...selectedSettings,
-      reasoning: value as Reasoning,
-      ...(persistent ? { persistent: false } : {}),
-    });
+    changeSettings(
+      value === persistentStop
+        ? { ...selectedSettings, persistent: true }
+        : {
+            ...selectedSettings,
+            reasoning: value as Reasoning,
+            ...(persistent ? { persistent: false } : {}),
+          },
+    );
   }
   const recent = $derived(
     // A workflow's chats stay with their workflow, and a comparison is listed as one chat.
@@ -6336,18 +6346,12 @@
         ? 'Fast mode off for the next reply.'
         : 'Fast mode follows the CLI default.';
   }
-  // `/persistent` turns Persistent mode on or off for the next reply, and `/persistent on` and
-  // `/persistent off` set it; only a model that offers it turns it on.
-  function commandPersistent(command: string) {
-    const on = command === 'persistent' ? !persistent : command === 'persistent:on';
-    if (on && !persistentOffered) {
-      notice = 'This model has no Persistent mode.';
-      return;
-    }
-    changeSettings({ ...selectedSettings, persistent: on });
-    notice = on
-      ? `Persistent mode on for the next reply · ${currentModel.persistentDetail ?? 'Keep working on long-running tasks'}`
-      : 'Persistent mode off for the next reply.';
+  // `/persistent` chooses the Reasoning slider's last stop for the next reply.
+  function commandPersistent() {
+    if (persistentOffered) chooseReasoning(persistentStop);
+    notice = persistentOffered
+      ? `${persistentName} reasoning for the next reply.`
+      : `This model has no ${persistentName} reasoning.`;
   }
   // `chosen` marks an agent or account the user picked, which new chats then start with.
   function changeSettings(settings: ChatSettings, remember = true, chosen = false) {
@@ -7002,7 +7006,7 @@
     const name =
       modelName ||
       selectedModelName(settings.model, modelChoices(catalog, settings.provider, settings.model));
-    const effort = persists(settings) ? 'Persistent' : reasoningName(settings.reasoning);
+    const effort = persists(settings) ? persistentName : reasoningName(settings.reasoning);
     const label = [name, effort, ...(settings.fastMode ? ['Fast'] : [])]
       .filter(Boolean)
       .join(' · ');
@@ -10152,7 +10156,7 @@
     label="Reasoning"
     iconOnly={small}
     title={small
-      ? `Reasoning · ${persistent ? 'Persistent' : reasoningName(selectedSettings.reasoning)}`
+      ? `Reasoning · ${persistent ? persistentName : reasoningName(selectedSettings.reasoning)}`
       : undefined}
     slider
     alignEnd
@@ -10165,8 +10169,8 @@
     onchange={chooseReasoning}
   >
     {#snippet icon()}{#if persistent}<InfinityMark size={16} />{:else if small}<ReasoningLevel
-          level={reasoningOptions.findIndex((option) => option.id === selectedSettings.reasoning)}
-          levels={reasoningOptions.length - 1}
+          level={reasoningLevels.indexOf(selectedSettings.reasoning)}
+          levels={reasoningLevels.length - 1}
         />{:else}<Brain size={16} />{/if}{/snippet}
   </ChoicePicker>{/snippet}
 
@@ -11543,8 +11547,7 @@
                     void tick().then(() => picker()?.showPicker());
                   } else if (name === 'instructions') editorOpen = true;
                   else if (name === 'fast' || name.startsWith('fast:')) commandFastMode(name);
-                  else if (name === 'persistent' || name.startsWith('persistent:'))
-                    commandPersistent(name);
+                  else if (name === 'persistent') commandPersistent();
                   else if (name === 'context') contextOpen = true;
                   else if (name === 'time') {
                     if (active) timeReportOpen = { chat: active.id };
@@ -11617,17 +11620,6 @@
                       onclick={() =>
                         changeSettings({ ...selectedSettings, fastMode: !selectedSettings.fastMode })}
                       ><Zap size={16} aria-hidden="true" /></button
-                    >{/if}
-                  {#if persistentOffered}<button
-                      type="button"
-                      class="fast-toggle"
-                      aria-label="Persistent mode"
-                      aria-pressed={persistent}
-                      title={persistentTitle(currentModel)}
-                      disabled={!loaded}
-                      onclick={() =>
-                        changeSettings({ ...selectedSettings, persistent: !persistent })}
-                      ><InfinityMark size={17} aria-hidden="true" /></button
                     >{/if}
                   {#if !active && !currentScratch?.workflow}<button
                       type="button"

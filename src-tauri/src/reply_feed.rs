@@ -79,7 +79,7 @@ fn place(event: &RunEvent) -> Place {
     Place::Kept(match event {
         RunEvent::Text { .. } => "text".into(),
         RunEvent::Tool { tool } => format!("tool:{}", tool.id),
-        RunEvent::Progress { id, .. } => format!("progress:{id}"),
+        RunEvent::Progress { id, .. } | RunEvent::Interim { id, .. } => format!("progress:{id}"),
         RunEvent::Reasoning { id, .. } => format!("reasoning:{id}"),
         RunEvent::Activity { text } => format!("activity:{text}"),
         RunEvent::Usage { .. } => "usage".into(),

@@ -4,6 +4,8 @@ On Windows, Linux, and macOS, native notification cards and the Agent Studio chi
 
 Alerts cover finished replies, stopped/failed runs, and explicit parent question-tool events. Questions in ordinary text are covered when the reply finishes. A Claude reply that waits for background tests or builds the model declared finishes only after the model has reported them, not when its turn ends; servers left running for the user never delay it (see [NATIVE-SESSIONS.md](NATIVE-SESSIONS.md#waiting-for-background-work)). A chat whose Monitor still runs finishes only once the Monitor's work is over (see [below](#chats-a-monitor-keeps-at-work)). Local and synchronized conversations use the same lifecycle tracking. Startup history, replayed checkpoints, title changes, and child-agent questions do not generate extra alerts.
 
+A Codex reply in [Persistent mode](NATIVE-SESSIONS.md#codexs-persistent-mode) goes on for hours or days and tells you what it finds meanwhile, so each message it sends alerts as a finished reply does, with the start of the message, on the desktop and on phones, and gives the chat's row the green dot (**New message** on hover) until you open it. One older than ten minutes when a window or the relay first hears of it, as after a computer was away, raises no alert. A question it asks without waiting for the answer alerts as any question does.
+
 Each alert is titled with its chat's title (the start of the first message until a title is generated) and says what the reply did:
 
 - **Finished:** the start of the final answer, or of a proposed plan when that is the answer.

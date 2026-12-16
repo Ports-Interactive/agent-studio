@@ -17,14 +17,14 @@ const noWaits: Waits = [];
  * What a reply records as waiting for someone or something else, using no model. Sub-agents it left
  * in the background use theirs while it waits for them, but few replies do (3% of those measured).
  */
-const WAITING = ['user', 'held', 'slot', 'turn', 'commands', 'background'];
+const WAITING = ['user', 'held', 'slot', 'turn', 'commands', 'background', 'resting'];
 /** Waits shorter than this in all change no hour and no climb worth telling. */
 const WAITS_FROM_MS = 60_000;
 
 /**
  * The stretches of a reply that began at `start` (seconds) in which it only waited: for the user's
- * answer, for the computer, a build slot or its turn, or for its commands and background work
- * (`TimeSpent`). A reply saved before its time was recorded has none.
+ * answer, for the computer, a build slot or its turn, for its commands and background work, or for
+ * the end of a rest of its own (`TimeSpent`). A reply saved before its time was recorded has none.
  */
 export function replyWaits(timeSpent: object | undefined, start: number): Waits {
   const spent = timeSpent && (liveField(timeSpent, 'spent') as object | undefined);

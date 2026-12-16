@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { providerIds, type ChatLocation, type ChatSettings, type ProviderId } from './domain';
+import { persists } from './persistent-mode';
 import { answerText, taskStatuses, type Actor, type RunAgent, type WorkflowRun } from './workflow-model';
 import {
   RunDriver,
@@ -271,6 +272,7 @@ async function startAgent(driver: RunDriver, agent: RunAgent) {
         provider: agent.provider,
         model: agent.model,
         reasoning: agent.reasoning,
+        ...(agent.persistent ? { persistent: true } : {}),
         instructions: '',
         ...(agent.connectionId ? { connectionId: agent.connectionId } : {}),
       };
@@ -798,6 +800,8 @@ const agentChoiceInput = z
     reasoning: z.string().optional(),
   })
   .strict();
+/** An agent it starts may work on in Codex's Persistent mode; an orchestrator is woken instead. */
+const workerChoiceInput = agentChoiceInput.extend({ persistent: z.boolean().optional() });
 const questionsInput = z
   .array(
     z
@@ -844,7 +848,7 @@ const inputs = {
       taskId: z.string().optional(),
       computer: z.string().optional(),
       folder: z.string().optional(),
-      agent: agentChoiceInput.optional(),
+      agent: workerChoiceInput.optional(),
       includeContext: z.boolean().optional(),
       after: z.array(z.string()).optional(),
     })
@@ -1068,6 +1072,7 @@ export async function missionCall(
         provider,
         model,
         reasoning: (choice.reasoning ?? '') as RunAgent['reasoning'],
+        ...(spec.agent?.persistent && provider === 'codex' ? { persistent: true } : {}),
         location,
         status: 'waiting',
         wait: 'Starting',
@@ -1100,7 +1105,11 @@ export async function missionCall(
       if (!conversation) throw new Error('No chat has that id. dynamic_chats lists them.');
       let agent = run.agents.find((a) => a.conversationId === chat);
       if (agent?.role === 'orchestrator') throw new Error('That is your own chat.');
-      if (mode === 'steer' && replying(conversation)) {
+      // A reply in Persistent mode may not end for days, so a message reaches it as it runs.
+      if (
+        replying(conversation) &&
+        (mode === 'steer' || persists(conversation.messages.at(-1)?.settings))
+      ) {
         await host.steerChat(chat, text);
         return 'Steered into its running reply.';
       }

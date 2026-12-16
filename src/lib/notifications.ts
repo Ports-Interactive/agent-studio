@@ -160,6 +160,26 @@ export function attentionKeys(
   return requestsAttention(message) ? ['attention'] : [];
 }
 
+// How long a message an agent sent while its reply goes on stays news worth an alert.
+const messageNews = 10 * 60_000;
+// An alert's tag and its receipt hold few characters, and the end of an id tells it apart.
+const messageKey = (id: string) => `message:${id.slice(-40)}`;
+/**
+ * A key for each message the agent sent the user lately while its reply goes on (`interim`,
+ * src/lib/persistent-mode.ts), the latest last. Each is worth an alert of its own, as a reply is:
+ * this one may not end for days.
+ */
+export function messageKeys(message: Pick<Message, 'interim'>, now: number): string[] {
+  return (message.interim ?? []).flatMap(({ id, at }) => {
+    const sent = Date.parse(at ?? '');
+    return sent > now - messageNews && sent < now + 60_000 ? [messageKey(id)] : [];
+  });
+}
+const sentMessage = (message: Pick<Message, 'blocks'>, key: string) =>
+  message.blocks.findLast(
+    (b) => b.type === 'activity' && !!b.progress && messageKey(b.progress.id) === key,
+  )?.text;
+
 // Shown when a notice carries no text of its own, and always for tests.
 const generic: Record<NotificationKind, [title: string, body: string]> = {
   complete: ['Reply ready', 'Your agent finished its reply.'],
@@ -183,12 +203,16 @@ export function notificationContent(notice: PushNotice) {
 
 /**
  * What a lifecycle alert says: the chat's title, and the start of the final answer, the
- * text a stopped reply had reached, the error, or the question waiting for an answer.
+ * text a stopped reply had reached, the error, the question waiting for an answer, or what the
+ * agent told the user while the reply goes on. A reply that ended without an answer had told it all.
  */
 export function chatNotification(
   kind: Exclude<NotificationKind, 'test'>,
   conversation: Pick<Conversation, 'title'>,
-  message: Pick<Message, 'blocks' | 'error' | 'questions' | 'elicitations' | 'proposedPlans'>,
+  message: Pick<
+    Message,
+    'blocks' | 'error' | 'questions' | 'elicitations' | 'proposedPlans' | 'interim'
+  >,
   key = 'terminal',
 ): { title: string; body: string } {
   const [title, fallback] = generic[kind];
@@ -207,7 +231,15 @@ export function chatNotification(
           )
         : kind === 'cancelled'
           ? labelled('Stopped', markdownText(answer(message) || progress(message)))
-          : markdownText(answer(message) || message.proposedPlans?.findLast((p) => p.text)?.text);
+          : markdownText(
+              key.startsWith('message:')
+                ? sentMessage(message, key)
+                : answer(message) ||
+                    message.proposedPlans?.findLast((p) => p.text)?.text ||
+                    (message.interim?.length
+                      ? sentMessage(message, messageKey(message.interim.at(-1)!.id))
+                      : undefined),
+            );
   return {
     title: notificationLine(conversation.title, noticeTitleLimit) || title,
     body: notificationLine(body, noticeBodyLimit) || fallback,

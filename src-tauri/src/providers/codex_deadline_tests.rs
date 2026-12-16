@@ -7,6 +7,8 @@ use std::process::Stdio;
 
 const FIXTURE: &str = r#"
 $ErrorActionPreference = 'Stop'
+$persistent = Join-Path (Split-Path $PSCommandPath) 'persistent'
+function Item($method, $item) { [Console]::WriteLine('{"method":"' + $method + '","params":{"threadId":"fixture","turnId":"turn1","item":' + $item + '}}') }
 while ($null -ne ($line = [Console]::ReadLine())) {
     $request = $line | ConvertFrom-Json
     $id = $request.id
@@ -60,6 +62,24 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn1","status":"completed"}}}')
                 continue
             }
+            if (Test-Path -LiteralPath $persistent) {
+                # What Codex 0.178.0 reports of a turn in Persistent mode (probed 2026-12-16).
+                $sent = '{"type":"agentMessage","id":"told","text":"Deployed. Now I watch it.","phase":"final_answer","delivery":"async"}'
+                Item 'item/started' $sent
+                Item 'item/completed' $sent
+                $asks = '{"type":"agentMessage","id":"asks","text":"Which region?","phase":"final_answer","delivery":"async","questions":[{"title":"Which region?","options":["Europe","Refuse"]}]}'
+                Item 'item/started' $asks
+                Item 'item/completed' $asks
+                $next = '"tool":"update_up_next","arguments":{"status":"I will check it again."}'
+                [Console]::WriteLine('{"id":20,"method":"item/tool/call","params":{"threadId":"fixture","turnId":"turn1","callId":"next",' + $next + '}}')
+                Item 'item/completed' ('{"type":"dynamicToolCall","id":"next","status":"completed","success":true,' + $next + '}')
+                if (Test-Path -LiteralPath "$persistent-waits") {
+                    # Its code mode left this call running in a cell.
+                    [Console]::WriteLine('{"id":21,"method":"item/tool/call","params":{"threadId":"fixture","turnId":"turn1","callId":"waits","namespace":"agent_studio","tool":"pc_wait","arguments":{}}}')
+                }
+                Item 'item/started' '{"type":"sleep","id":"rest1","durationMs":43200000}'
+                continue
+            }
             if ($request.params.collaborationMode.mode -eq 'plan') {
                 [Console]::WriteLine('{"method":"item/plan/delta","params":{"threadId":"fixture","turnId":"old","itemId":"old-plan","delta":"Stale"}}')
                 [Console]::WriteLine('{"method":"item/plan/delta","params":{"threadId":"child","turnId":"turn1","itemId":"child-plan","delta":"Child"}}')
@@ -87,6 +107,21 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         'turn/steer' {
             if ($request.params.threadId -ne 'fixture' -or $request.params.expectedTurnId -ne ('turn' + $env:STUDIO_TEST_TURNS)) { exit 9 }
+            if (Test-Path -LiteralPath $persistent) {
+                $text = $request.params.input[0].text
+                if ($text -like '*"answer":"Refuse"*') {
+                    [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"The turn takes no input now"}}')
+                    continue
+                }
+                Add-Content -LiteralPath $persistent -Value ($text | ConvertTo-Json -Compress)
+                [Console]::WriteLine('{"id":' + $id + ',"result":{"turnId":"turn1"}}')
+                # Any message ends a rest at once. The first starts another, the second ends the turn.
+                $rests = @(Get-Content -LiteralPath $persistent).Count
+                Item 'item/completed' ('{"type":"sleep","id":"rest' + $rests + '","durationMs":43200000,"startedAtMs":1000,"completedAtMs":4000}')
+                if ($rests -eq 1) { Item 'item/started' '{"type":"sleep","id":"rest2","durationMs":60000}' }
+                else { [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn1","status":"completed"}}}') }
+                continue
+            }
             if ($request.params.input[0].text -eq 'Reject this') {
                 [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"No active turn"}}')
             } else {
@@ -272,6 +307,218 @@ async fn steering_ack_rejection_and_stop_use_the_same_native_turn() {
     let (result, healthy) = task.await.unwrap();
     assert_eq!(result.unwrap().0, "cancelled");
     assert!(healthy);
+}
+
+/// A reply in Persistent mode rests for hours: only an answer, a message or Stop ends that sooner.
+#[tokio::test]
+async fn a_persistent_reply_rests_until_an_answer_a_message_or_stop_wakes_it() {
+    for stops in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let steers = folder.path().join("persistent");
+        std::fs::write(&steers, "").unwrap();
+        let mut process = fixture(folder.path(), &folder.path().join("unused"), false);
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string()));
+        let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","reasoning":"high","instructions":"","persistent":true},"messages":[{"role":"user","text":"Deploy and watch it"}]})).unwrap();
+        request.validate().unwrap();
+        let hub = Questions::default();
+        let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+        let broker = crate::reservations::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        questions.pc = Some(crate::reservations::tools::Session::new(
+            broker.clone(),
+            "chat",
+            &request.run_id,
+        ));
+        broker.run_started(&request.run_id, "chat");
+        broker.run_started("run-bench", "bench");
+        let run_id = request.run_id.clone();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let task = tokio::spawn(async move {
+            let result = run(
+                &mut process,
+                &request,
+                Some(&channel),
+                cancel,
+                &mut questions,
+                None,
+                false,
+            )
+            .await;
+            let healthy = process.healthy;
+            process.kill().await;
+            (result, healthy)
+        });
+        // It tells the user what it found, asks without waiting, and rests.
+        let mut seen = vec![];
+        while let Some(event) = events.recv().await {
+            let event = serde_json::to_value(&event).unwrap();
+            let rests = event["tool"]["operation"] == "rest";
+            seen.push(event);
+            if rests {
+                break;
+            }
+        }
+        let told = seen.iter().find(|e| e["id"] == "told").unwrap();
+        assert_eq!(told["kind"], "progress");
+        assert_eq!(told["text"], "Deployed. Now I watch it.");
+        assert!(told["interim"].as_str().is_some_and(|at| at.ends_with('Z')));
+        assert!(!seen.iter().any(|e| e["id"] == "asks"), "{seen:?}");
+        let question = &seen.iter().find(|e| e["kind"] == "question").unwrap()["question"];
+        assert_eq!(question["nonblocking"], true);
+        assert_eq!(question["questions"][0]["question"], "Which region?");
+        let rest = &seen.last().unwrap()["tool"];
+        assert_eq!(rest["status"], "running");
+        assert_eq!(rest["detail"], "I will check it again.");
+        assert!(rest["until"].as_u64().unwrap() > crate::protocol::now_ms().unwrap());
+        assert!(!seen
+            .iter()
+            .any(|e| e["tool"]["name"] == crate::protocol::activity::UP_NEXT));
+        let efforts = std::fs::read_to_string(folder.path().join("efforts")).unwrap();
+        assert_eq!(efforts.trim(), "persistent|persistent");
+        let answer = |value: &str| crate::providers::questions::Answer {
+            request_id: question["id"].as_str().unwrap().into(),
+            answers: vec![crate::providers::questions::AnswerItem {
+                id: question["questions"][0]["id"].as_str().unwrap().into(),
+                values: vec![value.into()],
+            }],
+            skipped: false,
+        };
+        // An answer the turn refuses leaves the question open, to be answered again.
+        assert!(hub.answer(&run_id, None, answer("Refuse")).await.is_err());
+        hub.answer(&run_id, None, answer("Europe")).await.unwrap();
+        let mut answered = false;
+        while let Some(event) = events.recv().await {
+            let event = serde_json::to_value(&event).unwrap();
+            answered |= event["question"]["status"] == "answered";
+            if event["tool"]["status"] == "running" {
+                break;
+            }
+        }
+        assert!(answered);
+        if stops {
+            stop.cancel();
+            let (result, healthy) = task.await.unwrap();
+            assert_eq!(result.unwrap().0, "cancelled");
+            assert!(healthy);
+            continue;
+        }
+        // Its next rest ends as another chat writes to it, and what it told the user is its answer.
+        broker
+            .message("bench", "chat", "Main moved.", false)
+            .unwrap();
+        let (result, healthy) = tokio::time::timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.unwrap(), ("complete".into(), String::new()));
+        assert!(healthy);
+        assert!(broker.snapshot().messages.is_empty());
+        let steers: Vec<String> = std::fs::read_to_string(&steers)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(steers.len(), 2);
+        let reply = steers[0]
+            .strip_prefix("<send_user_message_question_reply>\n")
+            .and_then(|text| text.strip_suffix("\n</send_user_message_question_reply>"))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(reply).unwrap(),
+            json!([{"answer":"Europe","question":"Which region?","questionItemId":"[\"request_user_input_async\",\"asks\",0]"}])
+        );
+        assert!(
+            steers[1].starts_with("A message from another chat (id bench)")
+                && steers[1].contains("(not the user): Main moved.")
+                && steers[1].ends_with(crate::reservations::tools::WHILE_RESTING),
+            "{}",
+            steers[1]
+        );
+        // Each rest's record ends with how long it lasted.
+        let rests: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|event| serde_json::to_value(&event).unwrap())
+            .filter(|e| e["tool"]["operation"] == "rest" && e["tool"]["status"] == "complete")
+            .collect();
+        assert_eq!(rests.len(), 1);
+        assert_eq!(rests[0]["tool"]["elapsedMs"], 3000);
+    }
+}
+
+/// Codex's code mode can leave a call running while the agent rests: its answer ends the rest, and
+/// so does another chat waiting for what the resting agent's chat holds.
+#[tokio::test]
+async fn a_rest_ends_once_a_call_left_running_beside_it_is_answered() {
+    let folder = tempfile::tempdir().unwrap();
+    let steers = folder.path().join("persistent");
+    std::fs::write(&steers, "").unwrap();
+    std::fs::write(folder.path().join("persistent-waits"), "").unwrap();
+    let mut process = fixture(folder.path(), &folder.path().join("unused"), false);
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string()));
+    let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","reasoning":"high","instructions":"","persistent":true},"messages":[{"role":"user","text":"Build once the computer is free"}]})).unwrap();
+    let hub = Questions::default();
+    let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        "chat",
+        &request.run_id,
+    ));
+    broker.run_started(&request.run_id, "chat");
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Profile", None);
+    let task = tokio::spawn(async move {
+        let result = run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        )
+        .await;
+        process.kill().await;
+        result
+    });
+    while let Some(event) = events.recv().await {
+        if serde_json::to_value(&event).unwrap()["tool"]["operation"] == "rest" {
+            break;
+        }
+    }
+    // It waits and rests: nothing reaches it before its answer does.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(broker.snapshot().waiting.len(), 1);
+    assert_eq!(std::fs::read_to_string(&steers).unwrap().trim(), "");
+    broker.release("bench").unwrap();
+    while let Some(event) = events.recv().await {
+        let event = serde_json::to_value(&event).unwrap();
+        if event["tool"]["operation"] == "rest" && event["tool"]["status"] == "complete" {
+            break;
+        }
+    }
+    assert_eq!(
+        serde_json::from_str::<String>(std::fs::read_to_string(&steers).unwrap().trim()).unwrap(),
+        crate::reservations::tools::ANSWERED_WHILE_RESTING
+    );
+    // It rests again, with nothing left running: the next message ends the turn.
+    broker.message("bench", "chat", "Done.", false).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(20), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.unwrap().0, "complete");
 }
 
 fn fixture(folder: &std::path::Path, gate: &std::path::Path, question: bool) -> Process {

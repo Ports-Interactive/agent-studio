@@ -1,5 +1,6 @@
 import type { ChatSettings, Message } from './domain';
 import { reasoningName, type ModelInfo } from './models';
+import { persists } from './persistent-mode.ts';
 import { syntheticModel } from './usage-limits';
 
 export type ReplyTimeTotal = { durationMs: number | null; missing: number };
@@ -101,11 +102,17 @@ export function replyAccountChanged(previous: ChatSettings, next: ChatSettings):
   );
 }
 
+/** What a reply runs at, as notices and the next message's hint name it: its level or its mode. */
+export const effortName = (settings: ChatSettings) =>
+  persists(settings) ? 'Persistent mode' : `${reasoningName(settings.reasoning)} reasoning`;
+/** Whether two replies run alike: in Persistent mode a chat's level only waits for its return. */
+export const sameEffort = (a: ChatSettings, b: ChatSettings) => effortName(a) === effortName(b);
+
 export function replySettingsChanged(previous: ChatSettings, next: ChatSettings): boolean {
   return (
     previous.provider !== next.provider ||
     previous.model !== next.model ||
-    previous.reasoning !== next.reasoning ||
+    !sameEffort(previous, next) ||
     !!previous.planMode !== !!next.planMode ||
     !!previous.fastMode !== !!next.fastMode ||
     replyAccountChanged(previous, next)
@@ -147,8 +154,7 @@ export function replySwitches(
         changes.push(`${replyAccountName(message, accountName)} account`);
       if (before.provider !== after.provider || before.model !== after.model)
         changes.push(replyModelName(message));
-      if (before.reasoning !== after.reasoning)
-        changes.push(`${reasoningName(after.reasoning)} reasoning`);
+      if (!sameEffort(before, after)) changes.push(effortName(after));
       if (!!before.planMode !== !!after.planMode)
         changes.push(after.planMode ? 'Plan mode' : 'Build mode');
       if (!!before.fastMode !== !!after.fastMode) changes.push(fastModeName(after));

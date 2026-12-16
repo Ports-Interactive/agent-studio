@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// An image of a message: a reference to the image store, or, from an app older than the store,
 /// its bytes inline. The fields serialize in this order, so an inline image fingerprints exactly
 /// as native sessions recorded it before the store (see `sessions::Session::prepare`).
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatImage {
     pub id: String,

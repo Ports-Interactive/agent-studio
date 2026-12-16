@@ -1,5 +1,6 @@
 //! Run-owned human input. Only native acknowledgment records successful delivery.
-use crate::{protocol::RunEvent, runner::EventSink};
+use super::{images::ChatImage, SkillReference};
+use crate::{mentions::Mention, protocol::RunEvent, runner::EventSink};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -13,6 +14,65 @@ pub struct Input {
     pub id: String,
     pub text: String,
 }
+/// What a message to a running reply carries besides its text, as one that starts a reply does.
+/// Codex alone takes any of it into a turn under way (`Session::carries`). It never joins the
+/// receipt, whose shape earlier releases validate strictly: the images go beside it, and the text
+/// keeps what names the rest.
+#[derive(Clone, Default)]
+pub struct Carried {
+    pub images: Vec<ChatImage>,
+    pub skills: Vec<SkillReference>,
+    pub mentions: Vec<Mention>,
+}
+impl Carried {
+    fn is_empty(&self) -> bool {
+        self.images.is_empty() && self.skills.is_empty() && self.mentions.is_empty()
+    }
+    /// Its images are references, whose bytes are put in later (`chat_images::fill`) and which the
+    /// message keeps once sent.
+    fn valid(&self, text: &str) -> bool {
+        self.images
+            .iter()
+            .all(|image| image.data.is_none() && image.validate().is_ok())
+            && self.skills.iter().all(SkillReference::valid)
+            && self.mentions.iter().all(|mention| {
+                crate::mentions::valid(mention) && crate::mentions::has_token(text, &mention.token)
+            })
+    }
+}
+/// A message to a running reply as a window sends it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Message {
+    id: String,
+    text: String,
+    #[serde(default)]
+    images: Vec<ChatImage>,
+    #[serde(default)]
+    skills: Vec<SkillReference>,
+    #[serde(default)]
+    mentions: Vec<Mention>,
+}
+impl Message {
+    /// Its text and what it carries, checked as the window sent them.
+    pub fn split(self) -> Result<(Input, Carried), String> {
+        let carried = Carried {
+            images: self.images,
+            skills: self.skills,
+            mentions: self.mentions,
+        };
+        if !carried.valid(&self.text) {
+            return Err(
+                "This message holds an image, skill or mention that cannot be sent.".into(),
+            );
+        }
+        let input = Input {
+            id: self.id,
+            text: self.text,
+        };
+        Ok((input, carried))
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
@@ -24,6 +84,7 @@ pub struct Receipt {
 struct Run {
     connection: Option<String>,
     ready: bool,
+    carries: bool,
     entries: Vec<(Input, Option<Result<(), String>>)>,
     tx: mpsc::UnboundedSender<Delivery>,
 }
@@ -31,6 +92,7 @@ struct Run {
 pub struct Hub(Arc<Mutex<HashMap<String, Run>>>);
 pub struct Delivery {
     pub input: Input,
+    pub carried: Carried,
     ack: oneshot::Sender<Result<(), String>>,
 }
 pub struct Session {
@@ -47,6 +109,7 @@ impl Hub {
             Run {
                 connection,
                 ready: false,
+                carries: false,
                 entries: vec![],
                 tx,
             },
@@ -58,11 +121,22 @@ impl Hub {
             rx,
         }
     }
+    #[cfg(test)]
     pub async fn send(
         &self,
         run_id: &str,
         connection: Option<&str>,
         input: Input,
+    ) -> Result<(), String> {
+        self.deliver(run_id, connection, input, Carried::default())
+            .await
+    }
+    pub async fn deliver(
+        &self,
+        run_id: &str,
+        connection: Option<&str>,
+        input: Input,
+        carried: Carried,
     ) -> Result<(), String> {
         if uuid::Uuid::parse_str(&input.id).is_err()
             || input.text.trim().is_empty()
@@ -90,13 +164,20 @@ impl Hub {
                     )
                 });
             }
+            if !carried.is_empty() && !run.carries {
+                return Err("Only text reaches this reply while it runs. Queue images, skills and mentions for the next one.".into());
+            }
             if !run.ready {
                 return Err("This reply is not ready for steering. Keep the draft and try when the agent is running.".into());
             }
             let (ack, rx) = oneshot::channel();
             run.entries.push((input.clone(), None));
             run.tx
-                .send(Delivery { input, ack })
+                .send(Delivery {
+                    input,
+                    carried,
+                    ack,
+                })
                 .map_err(|_| "This reply has ended. Your steering was not sent.")?;
             rx
         };
@@ -108,6 +189,14 @@ impl Session {
         if let Ok(mut runs) = self.hub.0.lock() {
             if let Some(run) = runs.get_mut(&self.run_id) {
                 run.ready = ready;
+            }
+        }
+    }
+    /// This reply's provider takes what a message carries besides its text (`Carried`).
+    pub fn carries(&self) {
+        if let Ok(mut runs) = self.hub.0.lock() {
+            if let Some(run) = runs.get_mut(&self.run_id) {
+                run.carries = true;
             }
         }
     }
@@ -128,7 +217,17 @@ impl Session {
                                 run_id: self.run_id.clone(),
                                 sequence: index + 1,
                             },
-                            at: confirmed_at(),
+                            at: crate::protocol::moment(None),
+                            // As the message keeps them: their bytes went to the provider alone.
+                            images: delivery
+                                .carried
+                                .images
+                                .into_iter()
+                                .map(|image| ChatImage {
+                                    data: None,
+                                    ..image
+                                })
+                                .collect(),
                         });
                     }
                 }
@@ -144,15 +243,6 @@ impl Drop for Session {
         }
     }
 }
-/// The time an input was confirmed, as the page writes its own times.
-fn confirmed_at() -> Option<String> {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    chrono::DateTime::from_timestamp_millis(i64::try_from(since.as_millis()).ok()?)
-        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +336,79 @@ mod tests {
             }
             assert!(task.await.unwrap().is_err());
         }
+    }
+    #[tokio::test]
+    async fn images_skills_and_mentions_reach_only_a_provider_that_takes_them() {
+        let message = |text: &str, extra: serde_json::Value| -> Message {
+            let mut value = serde_json::json!({"id":uuid::Uuid::new_v4(),"text":text});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+        let image = serde_json::json!({"id":uuid::Uuid::new_v4(),"name":"shot.png","mediaType":"image/png","hash":"a".repeat(64),"bytes":9});
+        // As `steer_run` hands it over: the bytes of its images are read before it is delivered.
+        let whole = || {
+            let (input, mut carried) = message(
+                "Look at @src/a.ts",
+                serde_json::json!({"images":[image],"skills":[{"name":"review","path":"/p/SKILL.md"}],"mentions":[{"kind":"file","name":"src/a.ts","path":"/p/src/a.ts","token":"@src/a.ts"}]}),
+            )
+            .split()
+            .unwrap();
+            carried.images[0].data = Some("iVBORw0KGgo=".into());
+            (input, carried)
+        };
+        let hub = Hub::default();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let mut session = hub.open(
+            "run",
+            None,
+            EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string())),
+        );
+        session.ready(true);
+        let (input, carried) = whole();
+        let refused = hub.deliver("run", None, input, carried).await.unwrap_err();
+        assert!(
+            refused.starts_with("Only text reaches this reply"),
+            "{refused}"
+        );
+        session.carries();
+        for (text, extra) in [
+            (
+                "Look",
+                serde_json::json!({"images":[{"id":"x","name":"a","mediaType":"image/png"}]}),
+            ),
+            // Bytes sent along would leave the reply an image without a reference.
+            (
+                "Look",
+                serde_json::json!({"images":[{"id":uuid::Uuid::new_v4(),"name":"a.png","mediaType":"image/png","data":"iVBORw0KGgo="}]}),
+            ),
+            (
+                "Look",
+                serde_json::json!({"skills":[{"name":"re view","path":"/p"}]}),
+            ),
+            // A mention its text does not hold.
+            (
+                "Look",
+                serde_json::json!({"mentions":[{"kind":"app","name":"Demo","path":"app://demo","token":"$demo"}]}),
+            ),
+        ] {
+            assert!(message(text, extra).split().is_err());
+        }
+        let (input, carried) = whole();
+        let (sent, ()) = tokio::join!(hub.deliver("run", None, input, carried), async {
+            let delivery = session.rx.recv().await.unwrap();
+            assert_eq!(delivery.carried.skills[0].name, "review");
+            assert_eq!(delivery.carried.mentions[0].token, "@src/a.ts");
+            assert_eq!(delivery.carried.images[0].base64(), "iVBORw0KGgo=");
+            session.delivered(delivery, Ok(()));
+        });
+        sent.unwrap();
+        let event = serde_json::to_value(events.recv().await.unwrap()).unwrap();
+        assert_eq!(event["images"], serde_json::json!([image]));
+        assert_eq!(event["steering"]["text"], "Look at @src/a.ts");
+        assert!(event["steering"].get("images").is_none());
     }
     #[tokio::test]
     async fn steering_of_any_length_and_number_reaches_the_reply() {

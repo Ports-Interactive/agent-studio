@@ -1869,6 +1869,78 @@ async fn a_turn_whose_holder_runs_work_that_uses_no_cpu_goes_to_the_next_in_line
     broker.tool("run-bench", &built);
 }
 
+/// A rest of the agent of a Codex reply in Persistent mode, then the same rest once it ended.
+fn rest(id: &str, parent: bool) -> (ToolActivity, ToolActivity) {
+    let mut decoder = ToolDecoder::default();
+    let thread = if parent { "root" } else { "child" };
+    // The sub-agent the thread that is not the chat's own belongs to.
+    decoder.codex_server(
+        &json!({"method":"item/completed","params":{"threadId":"root","turnId":"turn","item":{"type":"subAgentActivity","id":"spawn","kind":"started","agentThreadId":"child","agentPath":"/root/child"}}}),
+        "root",
+    );
+    let mut line = |method: &str| {
+        decoder
+            .codex_server(
+                &json!({"method":method,"params":{"threadId":thread,"turnId":"turn","item":{"type":"sleep","id":id,"durationMs":43_200_000,"startedAtMs":1,"completedAtMs":2}}}),
+                "root",
+            )
+            .pop()
+            .unwrap()
+    };
+    (line("item/started"), line("item/completed"))
+}
+
+#[tokio::test]
+async fn an_agent_that_rests_while_others_wait_for_what_its_chat_holds_hears_so_once() {
+    let broker = broker_with(vec![], None);
+    let key = named::key("landing:github.com/simpx-tech/bluevox");
+    two_in_line(&broker, &key);
+    let at = |seconds: u64| Instant::now() + Duration::from_secs(seconds);
+    // A sub-agent's rest leaves its parent at work.
+    broker.tool("run-bench", &rest("child", false).0);
+    broker.watch_at(None, &[], at(120));
+    assert!(broker.deliver("bench").is_none());
+    // A short rest, as between two looks at its own work, passes by itself.
+    let (resting, rested) = rest("short", true);
+    broker.tool("run-bench", &resting);
+    broker.watch_at(None, &[], at(30));
+    assert!(broker.deliver("bench").is_none());
+    broker.tool("run-bench", &rested);
+    broker.watch_at(None, &[], at(120));
+    assert!(broker.deliver("bench").is_none());
+    // One that goes on is told, once.
+    broker.tool("run-bench", &rest("long", true).0);
+    broker.watch_at(None, &[], at(61));
+    let told = broker.deliver("bench").unwrap();
+    assert!(
+        told.starts_with("Agent Studio: you sleep while this chat holds the landing of github.com/simpx-tech/bluevox (Final check and push), and 1 chat waits for it.")
+            && told.contains("Release it with pc_release (landing: true)"),
+        "{told}"
+    );
+    broker.watch_at(None, &[], at(600));
+    assert!(broker.deliver("bench").is_none());
+    // The chat in line for the turn rests too, and holds nothing.
+    broker.tool("run-ui", &rest("other", true).0);
+    broker.watch_at(None, &[], at(600));
+    assert!(broker.deliver("ui").is_none());
+    // It hears that its turn came, which wakes it. With nobody in line after it, it may sleep on.
+    broker.release_turns("bench", None).unwrap();
+    assert!(broker.deliver("ui").unwrap().contains("Your turn came"));
+    broker.watch_at(None, &[], at(600));
+    assert!(broker.deliver("ui").is_none());
+    // The computer held for a measurement holds every other chat's heavy work.
+    broker.reserve("run-ui", "ui", "Chunk benchmark", None);
+    broker.watch_at(None, &[], at(600));
+    let told = broker.deliver("ui").unwrap();
+    assert!(
+        told.contains("you sleep while this chat holds this computer for its measurement (Chunk benchmark), and other chats' heavy work waits until that ends."),
+        "{told}"
+    );
+    // Its reply's end takes its rest along.
+    broker.run_ended("run-ui");
+    assert!(broker.lock().resting.keys().all(|run| run == "run-bench"));
+}
+
 #[tokio::test]
 async fn a_turn_is_kept_while_its_holder_waits_thinks_or_works_and_nobody_waits_for_it() {
     let broker = broker_with(vec![], None);

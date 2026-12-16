@@ -81,6 +81,8 @@ export const importedChatSchema = z.object({
   provider: z.enum(importProviders),
   model: z.string(),
   reasoning: reasoningSchema,
+  // The Codex thread was in Persistent mode, which it keeps until the mode is turned off.
+  persistent: z.boolean().optional(),
   location: locationSchema.optional(),
   connectionId: z.string().uuid().optional(),
   createdAt: z.string(),
@@ -135,6 +137,7 @@ export function importedConversation(chat: ImportedChat, id: string, fleet: Flee
     provider: chat.provider,
     model,
     reasoning: model === 'haiku' ? '' : chat.reasoning,
+    ...(chat.persistent ? { persistent: true } : {}),
     instructions: '',
   };
   const executionLabel = chat.connectionId ? connectionLabel(fleet, chat.connectionId) : undefined;

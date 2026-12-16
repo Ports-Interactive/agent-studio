@@ -41,6 +41,7 @@
     ListTodo,
     MessageCircleQuestionMark,
     MonitorPlay,
+    Moon,
     NotebookPen,
     Package,
     PackageSearch,
@@ -129,6 +130,7 @@
     compare: Columns2,
     hook: Webhook,
     background: Layers,
+    rest: Moon,
     tool: Wrench,
   } satisfies Record<ToolIconKey, unknown>;
   const Icon = $derived(icons[icon] ?? Wrench);

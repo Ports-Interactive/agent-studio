@@ -3,6 +3,7 @@ import type { Workspace } from './domain';
 import {
   attentionKeys,
   chatNotification,
+  messageKeys,
   provisionalAttention,
   type PushNotice,
 } from './notifications';
@@ -27,7 +28,7 @@ export function createDesktopNotificationTracker(now = Date.now, wake?: (delay: 
   const started = now();
   const runs = new Map<
     string,
-    { standing: ReplyStanding; attention: Set<string>; asked?: number }
+    { standing: ReplyStanding; attention: Set<string>; told: Set<string>; asked?: number }
   >();
   return (
     workspace: Pick<Workspace, 'conversations'>,
@@ -51,6 +52,7 @@ export function createDesktopNotificationTracker(now = Date.now, wake?: (delay: 
       });
       const running = standing.state === 'runs';
       const attention = new Set(old?.attention);
+      const told = new Set(old?.told);
       let asked = old?.asked;
       if (ready && (old || fresh)) {
         if (finishes) {
@@ -81,16 +83,29 @@ export function createDesktopNotificationTracker(now = Date.now, wake?: (delay: 
               ...chatNotification('attention', conversation, message, key),
             });
           }
+          // What the agent told the user while the reply goes on: the latest alerts for those
+          // that came with it.
+          const news = messageKeys(message, now()).filter((key) => !told.has(key));
+          for (const key of news) told.add(key);
+          const latest = news.at(-1);
+          if (latest)
+            notices.push({
+              kind: 'complete',
+              conversationId: conversation.id,
+              tag: `${message.runId}:${latest}`,
+              ...chatNotification('complete', conversation, message, latest),
+            });
         }
       } else if (running) {
         // A reply that ended asks nothing more, so a first look reads only the calls of those
         // still running: reading every chat's last reply through the page's state made all of
         // their calls reactive, 130 MB with 556 chats on 2026-11-10.
         for (const key of attentionKeys(message)) attention.add(key);
+        for (const key of messageKeys(message, now())) told.add(key);
       }
       // Most recently seen last, so the runs of chats still present are the last to go.
       runs.delete(message.runId);
-      runs.set(message.runId, { standing, attention, asked });
+      runs.set(message.runId, { standing, attention, told, asked });
     }
     ready = true;
     // Bound session memory to more than the chats themselves hold; evicted historical runs

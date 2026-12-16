@@ -204,13 +204,17 @@ type ReplyPart = { key: string } & (
   | { type: 'files'; groups: SentFiles[] }
 );
 
-/** A reply's answer in its parts, and the artifacts it shows as cards (by `artifactKey`). */
-export type ReplyContent = { parts: ReplyPart[]; cards: Set<string> };
+/**
+ * A reply's answer in its parts, the artifacts it shows as cards (by `artifactKey`), and the keys
+ * of the visuals, pages and groups of files it shows.
+ */
+export type ReplyContent = { parts: ReplyPart[]; cards: Set<string>; placed: Set<string> };
 
 /**
  * A reply's answer: its text, with each visual, artifact page and group of files at its marker
  * and each artifact fence as a card in place of its code. While the reply runs (`writing`), an
- * artifact still being written shows as the card it becomes.
+ * artifact still being written shows as the card it becomes. What the messages the agent `sent`
+ * the user before it already show is not shown again.
  */
 export function replyContent(
   text: string,
@@ -218,11 +222,36 @@ export function replyContent(
   files: SentFiles[] = [],
   writing = false,
   artifacts: ArtifactRecord[] = [],
+  sent: readonly ReplyContent[] = [],
 ): ReplyContent {
-  return rendering(writing ? 'writing' : 'cards', () => ({
-    parts: answerParts(text, visuals, files, artifacts),
-    cards: new Set(shownCards),
-  }));
+  return contentOf(text, { visuals, files, artifacts }, sent, writing ? 'writing' : 'cards', true);
+}
+/**
+ * A message the agent sent the user while its reply went on, shown as its answer is, with only what
+ * its own markers place: the answer shows the rest.
+ */
+export function sentContent(
+  text: string,
+  visuals: Visualization[] = [],
+  files: SentFiles[] = [],
+  artifacts: ArtifactRecord[] = [],
+  sent: readonly ReplyContent[] = [],
+): ReplyContent {
+  return contentOf(text, { visuals, files, artifacts }, sent, 'cards', false);
+}
+type Shown = { visuals: Visualization[]; files: SentFiles[]; artifacts: ArtifactRecord[] };
+function contentOf(
+  text: string,
+  shown: Shown,
+  sent: readonly ReplyContent[],
+  mode: ArtifactCards,
+  rest: boolean,
+): ReplyContent {
+  const earlier = new Set(sent.flatMap((content) => [...content.placed]));
+  return rendering(mode, () => {
+    const { parts, placed } = answerParts(text, shown, earlier, rest);
+    return { parts, cards: new Set(shownCards), placed };
+  });
 }
 
 // Only standalone, top-level markers can position a visual, an artifact page or a group of
@@ -230,13 +259,13 @@ export function replyContent(
 // remain inert.
 function answerParts(
   text: string,
-  visuals: Visualization[],
-  files: SentFiles[],
-  artifacts: ArtifactRecord[],
-): ReplyPart[] {
+  { visuals, files, artifacts }: Shown,
+  earlier: ReadonlySet<string>,
+  rest: boolean,
+): { parts: ReplyPart[]; placed: Set<string> } {
   const tokens = markdown.lexer(text);
   const result: ReplyPart[] = [];
-  const placed = new Set<string>();
+  const placed = new Set(earlier);
   let pending: Token[] = [];
   let key = 'text:start';
   function flush() {
@@ -288,6 +317,7 @@ function answerParts(
     if (group) placeFiles(group);
   }
   flush();
+  if (!rest) return { parts: result, placed };
   // Older replies and content received before its prose keep an inline fallback.
   for (const visual of visuals) {
     if (!placed.has(`visual:${visual.id}`))
@@ -298,7 +328,7 @@ function answerParts(
       result.push({ key: `artifact:${artifact.id}`, type: 'artifact', artifact });
   }
   for (const group of files) placeFiles(group);
-  return result;
+  return { parts: result, placed };
 }
 
 function sanitizeMarkdown(html: string): string {

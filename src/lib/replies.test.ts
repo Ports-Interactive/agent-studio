@@ -200,4 +200,25 @@ describe('reply identities and model switches', () => {
     ]);
     expect(replySettingsChanged(fourth.settings!, fifth.settings!)).toBe(false);
   });
+  it('announces Persistent mode by name, and the level a chat goes back to', () => {
+    const [first, second, third, fourth, fifth] = [0, 1, 2, 3, 4].map(() =>
+      reply('gpt-6.3-astra', 'high'),
+    );
+    second.settings!.persistent = true;
+    // In the mode, the chat's level only waits for its return.
+    third.settings!.persistent = true;
+    third.settings!.reasoning = 'low';
+    fourth.settings!.persistent = false;
+    expect([...replySwitches([first, second, third, fourth, fifth])]).toEqual([
+      [second.id, 'Switched to Persistent mode'],
+      [fourth.id, 'Switched to High reasoning'],
+    ]);
+    expect(replySettingsChanged(second.settings!, third.settings!)).toBe(false);
+    expect(replySettingsChanged(fourth.settings!, fifth.settings!)).toBe(false);
+    const [plain, both] = [reply('gpt-6-astra'), reply('gpt-6.3-astra')];
+    both.settings!.persistent = true;
+    expect(replySwitches([plain, both]).get(both.id)).toBe(
+      'Switched to GPT-6.3-Astra · Persistent mode',
+    );
+  });
 });

@@ -301,6 +301,7 @@ impl Exchange {
                 sequence: self.steering,
             },
             at: None,
+            images: vec![],
         });
     }
 }
@@ -333,6 +334,11 @@ pub fn convert(thread: &Value, turns: &[Value]) -> Conversion {
                 continue;
             }
             current.any = true;
+            // A message sent while the turn went on shows its time, at least its turn's.
+            let mut item = item.clone();
+            if item["delivery"] == "async" && item["completedAtMs"].is_null() {
+                item["completedAtMs"] = json!(turn["startedAt"].as_i64().map(|at| at * 1000));
+            }
             current.notify(
                 root,
                 json!({"method":"item/completed","params":{"threadId":root,"turnId":turn_id,"item":item}}),
@@ -446,7 +452,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 RunEvent::Tool { .. } => Some("call".to_string()),
-                RunEvent::Steering { steering, at } => {
+                RunEvent::Steering { steering, at, .. } => {
                     assert!(at.is_none() && steering.run_id.is_empty());
                     Some(format!("steer {} {}", steering.sequence, steering.text))
                 }
@@ -483,6 +489,56 @@ mod tests {
         let second = conversion.turns[1].reply.as_ref().unwrap();
         assert_eq!(second.status, "cancelled");
         assert_eq!(second.duration_ms, None);
+    }
+
+    #[test]
+    fn a_persistent_turn_keeps_what_it_told_the_user_and_how_long_it_rested() {
+        let thread = json!({"id":"019a0000-0000-7000-8000-000000000001","name":"Watch it","model":"gpt-6.3-astra","reasoningEffort":"persistent","createdAt":1790000000,"updatedAt":1790000100});
+        let turns = vec![
+            json!({"id":"turn1","status":"completed","startedAt":1790000000,"durationMs":60000,"items":[
+                {"type":"userMessage","id":"u1","content":[{"type":"text","text":"Deploy and watch it","text_elements":[]}]},
+                {"type":"agentMessage","id":"m1","text":"Deployed.","phase":"final_answer","delivery":"async","completedAtMs":1790000005000u64},
+                {"type":"agentMessage","id":"m2","text":"Which region?","phase":"final_answer","delivery":"async","questions":[{"title":"Which region?","options":["Europe"]}]},
+                {"type":"sleep","id":"s1","durationMs":60000,"startedAtMs":1790000010000u64,"completedAtMs":1790000040000u64},
+                {"type":"agentMessage","id":"m3","text":"All good.","phase":"final_answer"}
+            ]}),
+        ];
+        let conversion = convert(&thread, &turns);
+        let reply = conversion.turns[0].reply.as_ref().unwrap();
+        let told: Vec<_> = reply
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Interim { text, interim, .. } => Some((text.as_str(), interim.as_str())),
+                _ => None,
+            })
+            .collect();
+        // A question of a finished turn is one of its words, at the turn's time when none is kept.
+        assert_eq!(
+            told,
+            [
+                ("Deployed.", "2026-09-21T14:13:25.000Z"),
+                ("Which region?", "2026-09-21T14:13:20.000Z")
+            ]
+        );
+        let rest = reply
+            .events
+            .iter()
+            .find_map(|e| match e {
+                RunEvent::Tool { tool } if tool.is_rest() => {
+                    Some(serde_json::to_value(tool).unwrap())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(rest["status"], "complete");
+        assert_eq!(rest["elapsedMs"], 30000);
+        assert_eq!(rest["until"], 1790000070000u64);
+        assert!(reply
+            .events
+            .iter()
+            .any(|e| matches!(e, RunEvent::Text { text } if text == "All good.")));
+        assert_eq!(conversion.reasoning.as_deref(), Some("persistent"));
     }
 
     #[test]

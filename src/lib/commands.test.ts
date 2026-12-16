@@ -29,6 +29,13 @@ describe('composer commands', () => {
       expect(commandChoices(provider).find((c) => c.name === '/fast')?.kind).toBe('app');
     expect(commandChoices('gemini').some((c) => c.name === '/fast')).toBe(false);
   });
+  it('offers Persistent mode only where the chat can turn it on or off', () => {
+    const offered = (persistent?: boolean) =>
+      commandChoices('codex', catalog, persistent).find((c) => c.name === '/persistent');
+    expect(offered(true)?.kind).toBe('app');
+    expect(offered(false)).toBeUndefined();
+    expect(offered()).toBeUndefined();
+  });
   it('recognizes a leading command at the caret without swallowing paths, prose, or arguments', () => {
     expect(commandQuery('/skill rest', 4)).toBe('ski');
     expect(commandQuery('/skill rest', 8)).toBeUndefined();

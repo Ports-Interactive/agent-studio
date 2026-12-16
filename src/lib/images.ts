@@ -171,6 +171,12 @@ export async function draftImage(
   };
 }
 
+/** The images two copies of a reply hold, each once. */
+export function mergeImages(left: ChatImage[] = [], right: ChatImage[] = []): ChatImage[] {
+  const held = new Set(left.map((image) => image.id));
+  return [...left, ...right.filter((image) => !held.has(image.id))];
+}
+
 type WithImages = { images?: readonly ChatImage[] };
 /**
  * The image lists a conversation holds: in its messages and in the messages a rewind keeps to

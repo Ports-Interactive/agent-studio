@@ -11,6 +11,7 @@ import {
 } from './domain';
 import type { Fleet } from './fleet';
 import { markdownText } from './notifications';
+import { persists } from './persistent-mode';
 import type { UsageSnapshot } from './usage';
 import {
   KEPT_ALERTS,
@@ -1281,6 +1282,7 @@ export class RunDriver {
           provider: config.provider,
           model: config.model,
           reasoning: config.reasoning,
+          ...(config.persistent && config.provider === 'codex' ? { persistent: true } : {}),
           instructions: config.instructions,
           ...(connectionId ? { connectionId } : {}),
           ...(config.json && config.schema.trim() && !screen
@@ -1405,7 +1407,8 @@ export class RunDriver {
     const ready = this.host.readiness(conversation.settings, conversation.location);
     if (!ready.ready) return this.wait(activation, 'ready', ready.reason, this.now + 30_000);
     const running = replying(conversation) ? conversation.messages.at(-1) : undefined;
-    if (config.mode === 'steer' && running) {
+    // A reply in Persistent mode may not end for days, so a message reaches it as it runs.
+    if (running && (config.mode === 'steer' || persists(running.settings))) {
       await this.host.steerChat(conversation.id, text);
       if (!config.wait) return this.finish(activation, { text: '' });
       this.update(activation, { conversationId: conversation.id, replyId: running.id });

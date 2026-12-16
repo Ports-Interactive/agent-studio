@@ -7,6 +7,7 @@ import {
 import type { Compaction } from './compaction';
 import type { ContentBlock, Message } from './domain';
 import { filePathKey, relativeFilePath } from './file-changes';
+import { isRest, restingLabel, type InterimMessage } from './persistent-mode.ts';
 import type { ReasoningBlock } from './reasoning';
 import type { PlacedSteering } from './steering';
 import {
@@ -25,10 +26,18 @@ type CommentEntry = Omit<Extract<ContentBlock, { type: 'activity' }>, 'tool'> & 
 type CompactionEntry = { type: 'compaction'; compaction: Compaction };
 export type ActivityEntry = CommentEntry | ReasoningBlock | CompactionEntry;
 /**
- * A reply's work from one steer to the next: the steer that began the part, none for the work
- * before the first, then what the reply recorded until the next steer.
+ * A reply's work from one steer, or one message of its agent's, to the next: the steer that began
+ * the part, if one did, then what the reply recorded until the next, and the message the agent sent
+ * the user there while the reply went on, which ends the part. `key` names the part by what began
+ * it, and `since` is when that was, when it is known.
  */
-export type ReplyPart = { steer?: PlacedSteering; entries: ActivityEntry[] };
+export type ReplyPart = {
+  key: string;
+  steer?: PlacedSteering;
+  since?: string;
+  entries: ActivityEntry[];
+  message?: { id: string; text: string; at?: string };
+};
 /** A reply's saved blocks, or activity arranged like them, such as a sub-agent's conversation. */
 export type ActivitySource = ContentBlock | CommentEntry;
 type ActivityGroup =
@@ -62,17 +71,23 @@ function steerPlaces(steers: PlacedSteering[], length: number): number[] {
 
 /**
  * The comment a reply that ended without an answer shows in its place: its last one, unless
- * the user steered the reply after it, when it stays with the work before that steer.
+ * the user steered the reply after it, when it stays with the work before that steer, or it was a
+ * message to the user already (`interim`), which shows as one.
  */
-export function closingComment(blocks: ContentBlock[], steers: PlacedSteering[] = []): string {
+export function closingComment(
+  blocks: ContentBlock[],
+  steers: PlacedSteering[] = [],
+  interim: InterimMessage[] = [],
+): string {
   let work = 0,
     at = -1,
     text = '';
   for (const block of blocks) {
     if (block.type === 'markdown') continue;
     if (block.type === 'activity' && block.progress) {
+      const { id } = block.progress;
       at = work;
-      text = block.text;
+      text = interim.some((message) => message.id === id) ? '' : block.text;
     }
     work++;
   }
@@ -84,8 +99,9 @@ export function closingComment(blocks: ContentBlock[], steers: PlacedSteering[] 
  * calls in their recorded order, with the reply's compactions where each began among them and a
  * new part where each steer arrived (`after` counts the blocks recorded before either, the
  * hidden ones included). A compaction saved before its place was recorded follows the work, and
- * so does a steer, which then leaves only the answer after it. A reply nobody steered is one
- * part.
+ * so does a steer, which then leaves only the answer after it. A message the agent sent the user
+ * while the reply went on (`interim`) ends its part where it was written. A reply nobody steered
+ * that sent none is one part.
  */
 export function replyParts(
   blocks: ActivitySource[],
@@ -93,6 +109,7 @@ export function replyParts(
   finalText: string,
   compactions: Compaction[] = [],
   steers: PlacedSteering[] = [],
+  interim: InterimMessage[] = [],
 ): ReplyPart[] {
   const source: (CommentEntry | ReasoningBlock)[] = blocks.length
     ? blocks.filter((b) => b.type !== 'markdown')
@@ -127,18 +144,26 @@ export function replyParts(
         order: compactions.length + index,
       })),
     ].sort((a, b) => a.at - b.at || a.order - b.order);
-  const parts: ReplyPart[] = [{ entries: [] }];
+  const sent = new Map(interim.map((message) => [message.id, message]));
+  const parts: ReplyPart[] = [{ key: '', entries: [] }];
   let entries = parts[0].entries;
   let next = 0;
   const mark = (recorded: number) => {
     while (next < markers.length && markers[next].at <= recorded) {
       const { compaction, steer } = markers[next++];
       if (compaction) entries.push({ type: 'compaction', compaction });
-      else parts.push({ steer, entries: (entries = []) });
+      else if (steer)
+        parts.push({ key: steer.id, steer, since: steer.at, entries: (entries = []) });
     }
   };
   for (const [index, b] of source.entries()) {
     mark(index);
+    const message = b.type === 'activity' && b.progress && sent.get(b.progress.id);
+    if (message && b.text.trim()) {
+      parts.at(-1)!.message = { ...message, text: b.text };
+      parts.push({ key: `after:${message.id}`, since: message.at, entries: (entries = []) });
+      continue;
+    }
     if (!shown(b)) continue;
     entries.push(
       b.type === 'activity' && b.tool?.id === 'activity-limit'
@@ -212,6 +237,7 @@ const kindIcons: Record<keyof typeof phrases, ToolIconKey> = {
   skill: 'skill',
   image: 'image',
   artifact: 'artifact',
+  rest: 'rest',
   tool: 'tool',
 };
 
@@ -264,6 +290,7 @@ function action(tool: ToolActivity): keyof typeof phrases {
   // A message another chat on this computer sent the reply (src-tauri/src/reservations.rs).
   if (tool.operation === 'receivedMessage') return 'received';
   if (tool.operation === 'listAgents') return 'directory';
+  if (isRest(tool)) return 'rest';
   if (tool.category === 'skill') return 'skill';
   if (['View image', 'view_image'].includes(tool.name)) return 'image';
   if (publishesClaudeAiArtifact(tool)) return 'artifact';
@@ -297,6 +324,8 @@ const phrases = {
   image: ['image', 'images', 'viewed #', 'viewing #', '#'],
   // Claude Code's own Artifact tool publishing to claude.ai.
   artifact: ['artifact', 'artifacts', 'published #', 'publishing #', 'publishes of #'],
+  // An agent in Codex's Persistent mode between two of its checks.
+  rest: ['rest', 'rests', 'took #', 'taking #', '#'],
   tool: ['tool', 'tools', 'used #', 'using #', '#'],
 } as const;
 
@@ -561,6 +590,8 @@ export type LiveAction = {
   code?: boolean;
   /** The whole target, for hover. */
   hint?: string;
+  /** What follows it, shown below it as a sub-agent's latest call is. */
+  next?: string;
 };
 // Running, done, and unfinished forms. An unfinished call failed, stopped or has an unconfirmed
 // outcome, and its form names it without claiming it happened.
@@ -587,6 +618,7 @@ const liveForms: Record<keyof typeof phrases, Forms> = {
   skill: ['Using skill', 'Used skill', 'Skill'],
   image: ['Viewing', 'Viewed', 'Image'],
   artifact: ['Publishing', 'Published', 'Publish of'],
+  rest: ['Resting', 'Rested', 'Rest'],
   tool: ['Using', 'Used', ''],
 };
 // Claude Code's other artifact actions, by their call's title, naming the artifact they act on.
@@ -681,12 +713,22 @@ export function liveAction(
   tool: ToolActivity,
   status: ActivityDisplayStatus,
   // `writing`: Claude is still writing the call's question, which cannot be answered yet.
-  options: { folder?: string; newFile?: boolean; writing?: boolean } = {},
+  // `now`: the clock a rest's end is told beside.
+  options: { folder?: string; newFile?: boolean; writing?: boolean; now?: number } = {},
 ): LiveAction {
   const visual = toolVisual(tool, options);
   if (options.writing && status === 'running' && visual.icon === 'question')
     return { icon: visual.icon, verb: 'Writing a question' };
   const kind = action(tool);
+  if (kind === 'rest' && status === 'running')
+    return {
+      icon: visual.icon,
+      verb:
+        tool.until != null
+          ? restingLabel({ until: tool.until }, options.now ?? Date.now())
+          : liveForms.rest[0],
+      next: tool.detail,
+    };
   const forms =
     kind === 'background' || kind === 'backgroundAgent'
       ? liveForms[kind]
@@ -747,6 +789,8 @@ function liveTarget(
       return { target: visual.detail, code: true };
     case 'artifact':
       return { target: visual.detail };
+    case 'rest':
+      return { target: tool.detail, hint: tool.detail };
     case 'tool': {
       // An artifact call names its artifact, the claude-artifacts MCP server's calls too.
       if (artifactForm(visual)) return { target: tool.detail };

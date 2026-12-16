@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { storedImageSchema, type ChatImage } from './images.ts';
+import { mentionSchema, skillReferenceSchema } from './mentions.ts';
 
 export const steeringInputSchema = z
   .object({
@@ -9,6 +11,17 @@ export const steeringInputSchema = z
       .refine((v) => !!v.trim() && !v.includes('\0') && !v.trimStart().startsWith('/')),
   })
   .strict();
+/**
+ * A message to a running reply as a window sends it. Codex takes images, skills and mentions into a
+ * turn under way; the other agents take the text alone. None of them joins the receipt, whose
+ * shape earlier releases validate strictly.
+ */
+export const steeringMessageSchema = steeringInputSchema.extend({
+  images: z.array(storedImageSchema).optional(),
+  skills: z.array(skillReferenceSchema).optional(),
+  mentions: z.array(mentionSchema).optional(),
+});
+export type SteeringMessage = z.infer<typeof steeringMessageSchema>;
 export const steeringReceiptSchema = steeringInputSchema.extend({
   runId: z.string().uuid(),
   sequence: z.number().int().min(1),
@@ -29,15 +42,17 @@ export function mergeSteering(left: SteeringReceipt[] = [], right: SteeringRecei
 }
 /**
  * Where an accepted steer arrived in its reply: `after` that many of the calls, comments, notes
- * and reasoning blocks the reply had recorded, and `at` the time its computer confirmed it. The
- * reply's work divides there, with the steer shown between the two parts as a message of the
- * user's own. Places are kept beside the receipts, whose shape releases before 2026-10-13
- * validate strictly: those drop this list and keep every receipt.
+ * and reasoning blocks the reply had recorded, and `at` the time its computer confirmed it, with
+ * the ids of the `images` it carried, which the reply itself keeps. The reply's work divides there,
+ * with the steer shown between the two parts as a message of the user's own. Places are kept beside
+ * the receipts, whose shape releases before 2026-10-13 validate strictly: those drop this list and
+ * keep every receipt.
  */
 export const steeringPlaceSchema = z.object({
   id: z.string().uuid(),
   after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   at: z.string().optional(),
+  images: z.array(z.string()).optional(),
 });
 export const steeringPlacesSchema = z.array(steeringPlaceSchema);
 export type SteeringPlace = z.infer<typeof steeringPlaceSchema>;
@@ -55,21 +70,37 @@ export function mergeSteeringPlaces(left: SteeringPlace[] = [], right: SteeringP
     const after = Math.max(held?.after ?? 0, next.after);
     const at =
       held?.at && next.at ? (held.at < next.at ? held.at : next.at) : (held?.at ?? next.at);
-    places.set(next.id, { id: next.id, after, ...(at ? { at } : {}) });
+    const images = held?.images ?? next.images;
+    places.set(next.id, {
+      id: next.id,
+      after,
+      ...(at ? { at } : {}),
+      ...(images ? { images } : {}),
+    });
   }
   return [...places.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
-/** A steer with where it arrived in its reply, when a window recorded that. */
-export type PlacedSteering = SteeringReceipt & { after?: number; at?: string };
+/** A steer with where it arrived in its reply, when a window recorded that, and its images. */
+export type PlacedSteering = SteeringReceipt & {
+  after?: number;
+  at?: string;
+  images?: ChatImage[];
+};
 export function placedSteering(
   receipts: SteeringReceipt[] = [],
   places: SteeringPlace[] = [],
+  images: ChatImage[] = [],
 ): PlacedSteering[] {
   return receipts.map((receipt) => {
     const place = places.find((p) => p.id === receipt.id);
-    return place
-      ? { ...receipt, after: place.after, ...(place.at ? { at: place.at } : {}) }
-      : receipt;
+    if (!place) return receipt;
+    const carried = images.filter((image) => place.images?.includes(image.id));
+    return {
+      ...receipt,
+      after: place.after,
+      ...(place.at ? { at: place.at } : {}),
+      ...(carried.length ? { images: carried } : {}),
+    };
   });
 }
 export function steeringHistory(items: SteeringReceipt[] = []) {

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { fallbackModelSetting } from './claude-options.ts';
 import { outputSchemaSetting } from './structured-output.ts';
-import { mentionSchema, type Mention } from './mentions.ts';
+import { mentionSchema, skillReferenceSchema, type Mention } from './mentions.ts';
 import { compactionsSchema, type Compaction } from './compaction.ts';
 import { accountUsageSchema, type AccountUsage } from './spend.ts';
 import { emptyFleet, fleetSchema, type Fleet } from './fleet.ts';
 import { toolActivitySchema, type ToolActivity } from './activity.ts';
-import { imageSchema, storedImageSchema, type ChatImage } from './images.ts';
+import { imageSchema, storedImageSchema, type ChatImage, type StoredImage } from './images.ts';
 import { planSchema, type Plan } from './plans.ts';
 import { proposedPlansSchema, proposedPlanHistory, type ProposedPlan } from './proposed-plans.ts';
 import { visualizationsSchema, type Visualization } from './visualizations.ts';
@@ -36,6 +36,7 @@ import {
 } from './steering.ts';
 import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-limits.ts';
 import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
+import { interimSchema, interimTexts, restingSchema } from './persistent-mode.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
 import { claudeInstructionsSchema } from './claude-instructions.ts';
 import {
@@ -134,6 +135,10 @@ export const chatSettingsSchema = z.object({
   outputSchema: outputSchemaSetting.optional(),
   planMode: z.boolean().optional(),
   autoCompactTokens: z.number().int().positive().optional(),
+  // Codex's Persistent mode (src/lib/persistent-mode.ts), in which `reasoning` is the level the
+  // chat goes back to: never a level itself, since releases before it would refuse the whole chat.
+  // False once it is turned off; a copy without it came through a release that drops it.
+  persistent: z.boolean().optional(),
   connectionId: z.string().uuid().optional(),
   provider: z.enum(providerIds),
   model: z.string(),
@@ -250,22 +255,14 @@ export const tokenUsageSchema = z.object({
   model: z.string().nullable().optional(),
 });
 export type TokenUsage = z.infer<typeof tokenUsageSchema>;
-export const skillReferenceSchema = z.object({
-  name: z
-    .string()
-    .min(1)
-    .regex(/^[a-zA-Z0-9_:.-]+$/),
-  path: z
-    .string()
-    .min(1)
-    .refine((path) => !/[\u0000-\u001f]/.test(path)),
-});
 export type SkillReference = z.infer<typeof skillReferenceSchema>;
 export const messageSchema = z
   .object({
     id: z.string().uuid(),
     role: z.enum(['user', 'assistant']),
     blocks: z.array(blockSchema),
+    // The images of the user's message. A reply keeps those of the messages it was steered with,
+    // which `steeringPlaces` tells apart, so whatever follows a chat's images follows these too.
     images: z.array(imageSchema).optional(),
     skills: z.array(skillReferenceSchema).optional(),
     mentions: z.array(mentionSchema).optional(),
@@ -315,6 +312,10 @@ export const messageSchema = z
     // A running Claude reply whose turn ended while background work it waits for continues:
     // the number of that idle stretch, in which the next message takes the reply over.
     backgroundWait: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    // Which of its comments the agent sent the user as messages while the reply went on, and when.
+    interim: interimSchema.optional(),
+    // The running reply's agent rests between two checks, as one in Persistent mode does.
+    resting: restingSchema.optional(),
     // The reply this one took over, by id: it goes on waiting for that reply's sub-agents, whose
     // records stay with that reply.
     tookOver: z.string().uuid().optional(),
@@ -514,6 +515,8 @@ export type RunEvent = TokenUsage & {
   id?: string;
   accountUsage?: AccountUsage;
   revision?: number;
+  // A progress comment the agent sent the user as a message while its reply goes on: when.
+  interim?: string;
   // The idle stretch a Claude reply waits in for background work, or null once a turn started.
   wait?: number | null;
   text?: string;
@@ -536,8 +539,9 @@ export type RunEvent = TokenUsage & {
   questionDraft?: QuestionDraft;
   elicitation?: ElicitationReceipt;
   steering?: SteeringReceipt;
-  // When the reply's computer confirmed that steer.
+  // When the reply's computer confirmed that steer, and the images it carried.
   at?: string;
+  images?: StoredImage[];
   compaction?: Compaction;
   fileChanges?: FileChanges;
   workflow?: WorkflowProgress;
@@ -581,6 +585,9 @@ export type RunRequest = {
     mentions?: Mention[];
     visualizations?: Visualization[];
     artifacts?: ArtifactRecord[];
+    // What the agent told the user while it worked on this message, ahead of its answer, for a
+    // native session that starts from the saved messages.
+    interim?: string[];
   }[];
 };
 
@@ -601,6 +608,15 @@ export const messageText = (message: Message) =>
 export const filesUndoneMark =
   '\n\n[The user undid this response’s recorded file edits after the response. Check the current files before continuing.]';
 export function historyFor(conversation: Conversation): RunRequest['messages'] {
+  // What a reply told the user while it went on was said, however the reply ended, and goes with
+  // the message it worked on: a stopped reply has no entry of its own.
+  const interim = new Map<string, string[]>();
+  let asked: string | undefined;
+  for (const m of conversation.messages) {
+    if (m.role === 'user') asked = m.id;
+    else if (asked && m.interim?.length)
+      interim.set(asked, [...(interim.get(asked) ?? []), ...interimTexts(m)]);
+  }
   // Interrupted and failed responses never become fabricated assistant history.
   return conversation.messages
     .filter(
@@ -634,6 +650,7 @@ export function historyFor(conversation: Conversation): RunRequest['messages'] {
       ...(m.role === 'assistant' && m.status === 'complete' && m.artifacts?.length
         ? { artifacts: m.artifacts }
         : {}),
+      ...(interim.get(m.id)?.length ? { interim: interim.get(m.id) } : {}),
     }))
     .filter(
       (m) => m.text.trim() || m.images?.length || m.visualizations?.length || m.artifacts?.length,
@@ -755,6 +772,7 @@ export function restoreWorkspace(
         m.status = 'cancelled';
         m.error = interruptedReplyError;
         delete m.backgroundWait;
+        delete m.resting;
         changed?.add(c.id);
       }
   }

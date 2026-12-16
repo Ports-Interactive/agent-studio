@@ -831,6 +831,51 @@ describe('real HTTP relay', () => {
     });
     expect(await held()).toMatchObject({ archived: true, worktree });
   });
+  it('keeps a chat in Persistent mode, and what its agent said, when an app before it uploads the chat', async () => {
+    const f = await fixture();
+    const settings = {
+      provider: 'codex',
+      model: 'gpt-6.3-astra',
+      reasoning: 'high',
+      instructions: '',
+    };
+    const reply = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      runId: crypto.randomUUID(),
+      status: 'running',
+      createdAt: '2026-12-16T12:00:00.000Z',
+      settings,
+      blocks: [{ type: 'activity', text: 'Deployed.', progress: { id: 'm1', revision: 1 } }],
+    };
+    const interim = [{ id: 'm1', at: '2026-12-16T12:05:00.000Z' }];
+    const plain = { ...conversation('Deploy it'), settings, messages: [reply] };
+    const persistent = { ...settings, persistent: true };
+    await f.call('PUT', 'state', {
+      revision: 0,
+      workspace: {
+        ...emptyShared(),
+        conversations: [
+          {
+            ...plain,
+            settings: persistent,
+            messages: [{ ...reply, settings: persistent, interim }],
+          },
+        ],
+      },
+    });
+    const held = async () => (await f.call('GET', 'state')).body.workspace.conversations[0];
+    const kept = { settings: persistent, messages: [{ settings: persistent, interim }] };
+    expect(await held()).toMatchObject(kept);
+    const patch = { revision: 1, upsert: [{ ...plain, title: 'Renamed there' }] };
+    expect((await f.call('POST', 'state/patch', patch)).status).toBe(200);
+    expect(await held()).toMatchObject({ title: 'Renamed there', ...kept });
+    // Turned off reads false, which stands.
+    const off = { ...settings, persistent: false };
+    const left = { revision: 2, upsert: [{ ...plain, settings: off }] };
+    expect((await f.call('POST', 'state/patch', left)).status).toBe(200);
+    expect(await held()).toMatchObject({ ...kept, settings: off });
+  });
   it('routes sign-ins opened on another device with only an account and a code, read once', async () => {
     const f = await fixture();
     const peers = await f.call(

@@ -7,6 +7,7 @@
     Rewind,
     Undo2,
     Hourglass,
+    Moon,
     MessageCircleQuestionMark,
     LayoutDashboard,
     AppWindow,
@@ -29,10 +30,12 @@
     type ChatSettings,
     type TokenUsage,
   } from '$lib/domain';
-  import { awaitingAnswer } from '$lib/questions';
+  import { heldForAnswer } from '$lib/questions';
+  import { restsNow } from '$lib/persistent-mode';
+  import { untrack } from 'svelte';
   import { recall } from '$lib/chat-recall';
   import { draftRequest, shownQuestionDrafts, type QuestionDraft } from '$lib/question-drafts';
-  import { replyContent, highlightCode } from '$lib/markdown';
+  import { replyContent, sentContent, highlightCode, type ReplyContent } from '$lib/markdown';
   import { openLink } from '$lib/transport';
   import {
     replyModelMismatch,
@@ -197,14 +200,16 @@
   const mark = $derived(modelMark(author.provider, replyModelName(message)));
   const mismatch = $derived(message.role === 'assistant' ? replyModelMismatch(message) : undefined);
   // What the user sent while the reply ran, with where each arrived in its work.
-  const steers = $derived(placedSteering(message.steering, message.steeringPlaces));
+  const steers = $derived(
+    placedSteering(message.steering, message.steeringPlaces, message.images),
+  );
   const text = $derived(
     messageText(message) ||
       (message.status !== 'running' &&
       !limit &&
       !message.proposedPlans?.length &&
       !message.settings?.outputSchema
-        ? closingComment(message.blocks, steers)
+        ? closingComment(message.blocks, steers, message.interim)
         : ''),
   );
   const tools = $derived(replyTools(message));
@@ -235,14 +240,28 @@
   // It waits for nothing but its branch's arrival.
   const arriving = $derived(!hold && !!waitCall && !!riding);
   // A /compact reply is its compaction; any other reply's are entries of its work.
-  const parts = $derived(
-    replyParts(blocks, tools, text, message.compact ? undefined : message.compactions, steers),
-  );
-  // A steer nothing has followed yet: the reply is about to go on from it.
+  const parts = $derived.by(() => {
+    const parts = replyParts(
+      blocks,
+      tools,
+      text,
+      message.compact ? undefined : message.compactions,
+      steers,
+      message.interim,
+    );
+    // A reply that ended with nothing after its last message to the user ends with that message.
+    const last = parts.at(-1)!;
+    return message.status !== 'running' && parts.at(-2)?.message && !last.steer && !last.entries.length
+      ? parts.slice(0, -1)
+      : parts;
+  });
+  // A steer, or a message of the agent's, nothing has followed yet: the reply is about to go on.
   const steered = $derived(parts.length > 1 && !parts.at(-1)!.entries.length);
   // The first part that shows, which opens the reply.
   const opening = $derived(
-    parts.findIndex((part, index) => index === parts.length - 1 || part.entries.length > 0),
+    parts.findIndex(
+      (part, index) => index === parts.length - 1 || part.entries.length > 0 || !!part.message,
+    ),
   );
   const clock = (time?: string) => {
     const date = time ? new Date(time) : undefined;
@@ -251,6 +270,13 @@
       : '';
   };
   const sent = $derived(clock(message.createdAt));
+  // A time within the reply, with its day once that is another than the reply's own.
+  const within = (time?: string) => {
+    const hour = clock(time);
+    if (!hour || new Date(time!).toDateString() === new Date(message.createdAt).toDateString())
+      return hour;
+    return `${new Date(time!).toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${hour}`;
+  };
   // The chat that sent a message from another chat, when it is here to open, and its name: the
   // chat's title, else the name its session went by.
   const senderChat = $derived.by(() => {
@@ -310,6 +336,22 @@
   const writingIds = $derived(drafts.map((draft) => `claude:${draft.id}`).join('\n'));
   const writing = $derived(new Set(writingIds ? writingIds.split('\n') : []));
   const structured = $derived(!!message.settings?.outputSchema && !message.compact);
+  // What the agent told the user while the reply went on, each message with the visuals, files and
+  // pages it places. A message never changes once sent, so the reply's further work renders none.
+  const told = $derived(parts.map((part) => part.message?.id ?? '').join('\n'));
+  const sentContents = $derived.by(() => {
+    const contents = new Map<string, ReplyContent>();
+    if (!told.trim()) return contents;
+    for (const { message: sent } of untrack(() => parts))
+      if (sent)
+        contents.set(
+          sent.id,
+          sentContent(sent.text, message.visualizations, messageFiles(message), message.artifacts, [
+            ...contents.values(),
+          ]),
+        );
+    return contents;
+  });
   // A structured reply's text is its JSON, shown whole above; its visuals and files follow it.
   // The answer shows its artifacts as cards in place of their code, and one it is still writing
   // as the card it becomes.
@@ -320,19 +362,27 @@
       messageFiles(message),
       message.status === 'running',
       message.artifacts,
+      [...sentContents.values()],
     ),
   );
-  // The artifacts the answer does not show: html and svg blocks it shows as code, and those of
-  // the reply's earlier comments, which a short closing status can follow.
-  const artifacts = $derived(
-    messageArtifacts(message).filter((artifact) => !content.cards.has(artifactKey(artifact))),
-  );
+  // The artifacts neither the answer nor a message before it shows: html and svg blocks it shows
+  // as code, and those of the reply's earlier comments, which a short closing status can follow.
+  const artifacts = $derived.by(() => {
+    const shown = [content, ...sentContents.values()];
+    return messageArtifacts(message).filter(
+      (artifact) => !shown.some((content) => content.cards.has(artifactKey(artifact))),
+    );
+  });
   const jsonHighlight = $derived(structured ? highlightCode(text, 'json') : null);
-  const waiting = $derived(awaitingAnswer(message));
+  const waiting = $derived(heldForAnswer(message));
+  // Its agent rests between two checks, until something is due or a message wakes it.
+  const rest = $derived(restsNow(message));
   // A /compact reply, or one whose latest compaction runs, compacts its context now.
   const compacting = $derived(
     !!message.compact || message.compactions?.at(-1)?.status === 'running',
   );
+  // It waits for nothing a card names and for no answer, so its heading says what it does.
+  const free = $derived(!waiting && !hold && !arriving);
   function linkClick(event: MouseEvent) {
     const link = (event.target as Element).closest('a');
     if (link) {
@@ -346,15 +396,24 @@
   <span
     class="live-label"
     class:waiting={waiting || (!!hold && !hold.ready)}
-    class:idle={!waiting && !hold && !arriving && idle}
-    class:compacting={!waiting && !hold && !arriving && !idle && compacting}
-    title={!waiting && !hold && !arriving && idle ? 'A message sent now goes at once.' : undefined}
+    class:idle={free && (idle || !!rest)}
+    class:compacting={free && !idle && !rest && compacting}
+    title={!free
+      ? undefined
+      : rest
+        ? 'A message sent now wakes it.'
+        : idle
+          ? 'A message sent now goes at once.'
+          : undefined}
     >{#if waiting}<MessageCircleQuestionMark size={13} aria-hidden="true" />Waiting for you{:else if hold}<Hourglass
         size={13}
         aria-hidden="true"
       />{hold.heading}{:else if arriving && riding}<Spinner
         size={13}
-      />{riding.heading}{:else if idle}<Hourglass
+      />{riding.heading}{:else if rest}<!-- Its row below says until when. --><Moon
+        size={13}
+        aria-hidden="true"
+      />Resting{:else if idle}<Hourglass
         size={13}
         aria-hidden="true"
       />Waiting for background work{:else}<Spinner size={13} />{compacting
@@ -384,24 +443,8 @@
     />{/if}
 {/snippet}
 
-<!-- What a reply shows after its work: its answer and everything that came with it. -->
-{#snippet outcome()}
-  <!-- A /compact reply is its compaction; any other reply's are entries of its work above. -->
-  {#if message.compact && message.compactions?.length}
-    <div class="compaction-history" aria-label="Context compaction">
-      {#each message.compactions as item (item.id)}
-        {@const sizes = compactionTokens(item)}
-        <p role="status">
-          {compactionLabel(item, message.status)}{#if sizes}<span>{` · ${sizes}`}</span>{/if}
-        </p>
-      {/each}
-    </div>
-  {/if}
-  {#if structured && text}
-    <div class="prose" aria-label="Structured output">
-      <pre><code class="hljs language-json">{#if jsonHighlight}{@html jsonHighlight.html}{:else}{text}{/if}</code></pre>
-    </div>
-  {/if}
+<!-- What the agent wrote to the user, with the visuals, pages and files at their places in it. -->
+{#snippet prose(content: ReplyContent)}
   {#each content.parts as part (part.key)}
     {#if part.type === 'visual'}
       <VisualizationView visual={part.visual} messageId={message.id} {openArtifact} />
@@ -427,6 +470,27 @@
       <div class="prose" onclick={linkClick}>{@html part.html}</div>
     {/if}
   {/each}
+{/snippet}
+
+<!-- What a reply shows after its work: its answer and everything that came with it. -->
+{#snippet outcome()}
+  <!-- A /compact reply is its compaction; any other reply's are entries of its work above. -->
+  {#if message.compact && message.compactions?.length}
+    <div class="compaction-history" aria-label="Context compaction">
+      {#each message.compactions as item (item.id)}
+        {@const sizes = compactionTokens(item)}
+        <p role="status">
+          {compactionLabel(item, message.status)}{#if sizes}<span>{` · ${sizes}`}</span>{/if}
+        </p>
+      {/each}
+    </div>
+  {/if}
+  {#if structured && text}
+    <div class="prose" aria-label="Structured output">
+      <pre><code class="hljs language-json">{#if jsonHighlight}{@html jsonHighlight.html}{:else}{text}{/if}</code></pre>
+    </div>
+  {/if}
+  {@render prose(content)}
   {#each message.questions ?? [] as request (request.id)}
     {#if request.planApproval}
       <PlanApproval
@@ -699,23 +763,34 @@
       </div>{/if}
   {:else}
     <!-- The reply's work divides where the user steered it: each steer stands between two parts
-         as a message of the user's own, and the reply goes on below it under its own heading. -->
-    {#each parts as part, index (part.steer?.id ?? '')}
+         as a message of the user's own, and the reply goes on below it under its own heading. It
+         divides as well after each message the agent sent the user while the reply went on, which
+         ends its part below the work that led to it. -->
+    {#each parts as part, index (part.key)}
       {@const last = index === parts.length - 1}
-      {@const entering = fresh(part.steer?.at)}
+      {@const entering = fresh(part.since)}
       {#if part.steer}
         {@const confirmed = clock(part.steer.at)}
         <div class="steer-message" class:entering role="group" aria-label="Steering message">
           <span class="steer-sender">You{confirmed ? ` ${confirmed}` : ''}</span>
           <span class="steer-mark"><ShipWheel size={13} aria-hidden="true" />Steer</span>
+          {#if part.steer.images}<ImageAttachments images={part.steer.images} />{/if}
           <div class="user-text">{part.steer.text}</div>
         </div>
       {/if}
       <!-- A part without work shows only as the steer that began it, unless the reply ends there. -->
-      {#if last || part.entries.length}
-        {@const began = part.steer ? clock(part.steer.at) : sent}
-        <div class="message-avatar model" class:entering><ModelMark {mark} variant="tile" /></div>
-        <div class="message-content" class:entering>
+      {#if last || part.entries.length || part.message}
+        <!-- A message reads with the time it was sent, the rest with the time it began. -->
+        {@const began = part.message
+          ? within(part.message.at)
+          : part.key
+            ? within(part.since)
+            : sent}
+        {@const follows = index > 0 && !part.steer}
+        <div class="message-avatar model" class:entering class:follows>
+          <ModelMark {mark} variant="tile" />
+        </div>
+        <div class="message-content" class:entering class:follows>
           <div class="message-heading">
             <strong>{replyModelName(message)}</strong>{#if began}<span>{began}</span
               >{/if}{#if last && message.status === 'running'}{@render liveLabel()}{/if}
@@ -728,6 +803,7 @@
             replyStatus={message.status}
             work={part.entries}
             continued={!last}
+            settled={!!part.message}
             limited={!!limit}
             runId={message.runId}
             connectionId={author.connectionId}
@@ -737,10 +813,16 @@
             {openSubagent}
             openedSubagent={opened}
             {writing}
-            scope={`${message.id}/${part.steer?.id ?? ''}`}
+            scope={`${message.id}/${part.key}`}
             hold={waitCall ? (hold ? holdCard : arriving ? workCard : undefined) : undefined}
             holdCall={waitCall}
           />
+          {#if part.message}{@const content = sentContents.get(part.message.id)}{#if content}<div
+                class="sent-message"
+                data-testid="sent-message"
+              >
+                {@render prose(content)}
+              </div>{/if}{/if}
           <!-- What is under way ends the reply's live work, then what it waits for, with no call of
                its own agent waiting. -->
           {#if last && working && !arriving}{@render workCard()}{/if}
@@ -804,6 +886,10 @@
     max-width: min(86%, 680px * var(--chat-scale));
     /* The reply goes on as far below the bubble as a reply begins below any other message. */
     margin: 14px 0 48px;
+  }
+  /* The reply goes on below a message its agent sent as far as a reply begins below another. */
+  .follows {
+    margin-top: 30px;
   }
   /* Nothing of the reply shows above a steer that came before its work. */
   .steer-message:first-child,

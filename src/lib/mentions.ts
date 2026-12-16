@@ -20,6 +20,17 @@ export const mentionSchema = z
         m.token === fileToken(m.name),
   );
 export type Mention = z.infer<typeof mentionSchema>;
+/** A skill chosen in the composer, by its name and the file that holds it. */
+export const skillReferenceSchema = z.object({
+  name: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z0-9_:.-]+$/),
+  path: z
+    .string()
+    .min(1)
+    .refine((path) => !/[\u0000-\u001f]/.test(path)),
+});
 export const mentionResultSchema = z.object({
   entries: z.array(mentionSchema),
   truncated: z.boolean(),

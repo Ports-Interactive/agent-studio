@@ -1,9 +1,12 @@
 import { followReply, startedSince, type ReplyStanding } from './chat-finishes';
 import type { Conversation, Message } from './domain';
 
-type Reply = Pick<Message, 'role' | 'status' | 'runId' | 'createdAt' | 'error' | 'idleCompact'>;
+type Reply = Pick<
+  Message,
+  'role' | 'status' | 'runId' | 'createdAt' | 'error' | 'idleCompact' | 'interim'
+>;
 type Chat = Pick<Conversation, 'id' | 'archived' | 'updatedAt'> & { messages: readonly Reply[] };
-/** The finished run each chat has not been read since, by conversation. */
+/** The run each chat has not been read since it finished, or told its reader something. */
 export type FinishedChats = Record<string, string>;
 
 /**
@@ -13,6 +16,8 @@ export type FinishedChats = Record<string, string>;
  * ended before this session are never marked, and each mark names the run that finished, so
  * another reply, a rewritten history or a deleted chat drops it. The marks given are left
  * untouched, and returned unchanged when nothing moved.
+ * A running reply whose agent told the user something meanwhile (`interim`) marks its chat too, until
+ * it is read.
  * A completed reply whose chat Monitors keep at work (`monitored`, src/lib/monitored-chats.ts) has
  * not finished it yet: it counts as finished once they no longer do, whether or not it was read
  * meanwhile, unless the user moved the chat to History, which ends its Monitors. While that is not
@@ -21,8 +26,9 @@ export type FinishedChats = Record<string, string>;
 export function createFinishedChatTracker(now = Date.now) {
   let ready = false;
   const started = now();
-  // Where each run stood at the last look. Bounded like lifecycle alerts.
-  const runs = new Map<string, ReplyStanding>();
+  // Where each run stood at the last look, and how many messages it had sent by then. Bounded like
+  // lifecycle alerts.
+  const runs = new Map<string, { standing: ReplyStanding; sent: number }>();
   return (
     chats: readonly Chat[],
     marked: FinishedChats,
@@ -42,14 +48,18 @@ export function createFinishedChatTracker(now = Date.now) {
       // Only a mark for the reply a reader would meet now survives.
       let unread = runId && marked[chat.id] === runId ? runId : undefined;
       if (reply && runId) {
-        const { standing, finishes } = followReply(runs.get(runId), chat, reply, {
+        const last = runs.get(runId);
+        const fresh = ready && startedSince(reply, started, now());
+        const { standing, finishes } = followReply(last?.standing, chat, reply, {
           monitored: held,
-          fresh: ready && startedSince(reply, started, now()),
+          fresh,
         });
-        if (finishes && chat.id !== open) unread = runId;
+        const sent = reply.interim?.length ?? 0;
+        const told = standing.state === 'runs' && sent > (last?.sent ?? (fresh ? 0 : sent));
+        if ((finishes || told) && chat.id !== open) unread = runId;
         // Most recently seen last, so the runs of chats still present are the last to go.
         runs.delete(runId);
-        runs.set(runId, standing);
+        runs.set(runId, { standing, sent });
       }
       if (unread === marked[chat.id]) continue;
       if (unread) change()[chat.id] = unread;

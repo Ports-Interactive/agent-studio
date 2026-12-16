@@ -194,6 +194,9 @@ fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
         "thread/tokenUsage/updated" => (None, true),
         "item/started" => match kind {
             "reasoning" => (None, true),
+            // A message it sends the user while it works on, in Codex's Persistent mode among
+            // others, is a call like the wait, which the same request may have asked for.
+            "agentMessage" if item["delivery"] == "async" => (None, false),
             // An answer to the user is work; a note may only say that it waits.
             "agentMessage" => match item["phase"].as_str() {
                 Some("final_answer" | "partial_answer") => (Some(Early::WentOn), true),
@@ -561,10 +564,11 @@ impl Session {
     }
 }
 
-/// What other chats write to one whose reply only waits: for background work, its turn ended, or for
-/// a workflow run's end. An agent reads its messages with its next call, which such a reply makes
-/// only once what it waits for is done: one waited 8 minutes for a pipeline with its envelope in
-/// the sidebar (found 2026-12-08). So it reads them at once, as a message ends `pc_wait`.
+/// What other chats write to one whose reply only waits: for background work, its turn ended, for a
+/// workflow run's end, or for the end of its rest in Codex's Persistent mode. An agent reads its
+/// messages with its next call, which such a reply makes only once what it waits for is done: one
+/// waited 8 minutes for a pipeline with its envelope in the sidebar (found 2026-12-08). So it reads
+/// them at once, as a message ends `pc_wait`.
 pub struct Mail {
     broker: Arc<Broker>,
     conversation: String,
@@ -572,6 +576,11 @@ pub struct Mail {
 }
 /// What an agent whose turn had ended hears after such a message.
 pub const WHILE_WAITING: &str = "This reached you while you only wait for background work, which goes on. If it asks something of you, do that now; then end your turn again, and you are re-invoked when that work finishes.";
+/// What a resting agent hears after one, which ended its rest.
+pub const WHILE_RESTING: &str = "This reached you while you slept, and woke you. If it asks something of you, do that now; then go on with your work, and sleep again when nothing else is left to do meanwhile.";
+/// What it hears once a call it left running beside its rest, as Codex's code mode lets it, has its
+/// answer: the window of its measurement opened, the user answered or a workflow run ended.
+pub const ANSWERED_WHILE_RESTING: &str = "Agent Studio: a call you left running was answered while you slept, and this woke you. Read its result now, then go on with your work.";
 impl Mail {
     /// Returns once a message waits for the chat.
     pub async fn arrives(&mut self) {
@@ -1213,6 +1222,11 @@ mod tests {
                 "t",
                 "u",
                 json!({"type":"agentMessage","id":"m1","text":"","phase":"commentary"}),
+            ),
+            started(
+                "t",
+                "u",
+                json!({"type":"agentMessage","id":"m0","text":"I wait for the computer.","phase":"final_answer","delivery":"async"}),
             ),
             started("sub", "s", command.clone()),
             started("t", "v", command.clone()),

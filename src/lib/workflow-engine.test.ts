@@ -136,6 +136,41 @@ describe('static workflow runs', () => {
     expect(t.closedChats).toEqual([draft]);
   });
 
+  it('runs an agent in Codex’s Persistent mode, whose running reply takes a later message', async () => {
+    const agent = { prompt: 'Keep it healthy.', model: 'gpt-6.3-astra', reasoning: 'high' };
+    const { t, driver } = await start(
+      workflow(
+        [
+          ['start', 'start'],
+          ['watch', 'agent', { ...agent, provider: 'codex', persistent: true }],
+          // Another agent does not take it.
+          ['review', 'agent', { prompt: 'Review it.', provider: 'claude', persistent: true }],
+          ['tell', 'message', { target: 'step', step: 'watch', text: 'Watch the errors too.' }],
+        ],
+        [
+          ['start', 'watch'],
+          ['start', 'review'],
+          ['review', 'tell'],
+        ],
+      ),
+    );
+    await driver.tick();
+    const chat = (text: string) => t.started.find((s) => s.text === text)!;
+    expect(chat('Keep it healthy.').settings).toMatchObject({
+      provider: 'codex',
+      reasoning: 'high',
+      persistent: true,
+    });
+    expect(chat('Review it.').settings.persistent).toBeUndefined();
+    t.answer(chat('Review it.').id, 'Fine.');
+    await driver.tick();
+    // Its reply may not end for days, so the message does not wait for that.
+    expect(t.steered).toEqual([
+      { conversationId: chat('Keep it healthy.').id, text: 'Watch the errors too.' },
+    ]);
+    expect(t.sent).toEqual([]);
+  });
+
   it('lets go of what its chats held when it is stopped', async () => {
     const { t, driver } = await start(
       workflow(

@@ -34,6 +34,24 @@ pub struct ModelInfo {
     /// Why Claude says Fast mode cannot serve this account (`FAST_MODE_BLOCKS`).
     #[serde(skip_serializing_if = "Option::is_none")]
     fast_mode_blocked: Option<String>,
+    /// The model offers Codex's Persistent mode, which its catalog lists among its reasoning
+    /// efforts (`PERSISTENT`). It is a mode of its own here, never one of `reasoning_levels`:
+    /// releases before it validate a chat's level strictly and would refuse the whole chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    persistent: bool,
+    /// What the CLI says of it, such as "Keep working on long-running tasks".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    persistent_detail: Option<String>,
+}
+/// The reasoning effort Codex names its Persistent mode by, in its catalog and in a turn.
+pub const PERSISTENT: &str = "persistent";
+/// A line a CLI's catalog gives to show, when it holds nothing but text.
+fn shown_line(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !text.contains(char::is_control))
+        .map(String::from)
 }
 fn automatic() -> ModelInfo {
     ModelInfo {
@@ -324,12 +342,19 @@ fn parse_codex(data: &[Value], local: bool) -> Vec<ModelInfo> {
         let Some(id) = model["model"].as_str() else {
             continue;
         };
-        let levels: Vec<String> = model["supportedReasoningEfforts"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let efforts = || {
+            model["supportedReasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        };
+        let levels: Vec<String> = efforts()
             .filter_map(|level| level["reasoningEffort"].as_str().map(String::from))
+            .filter(|level| level != PERSISTENT)
             .collect();
+        let persistence = efforts().find(|level| level["reasoningEffort"] == PERSISTENT);
+        let persistent = persistence.is_some();
+        let persistent_detail = persistence.and_then(|level| shown_line(&level["description"]));
         let context_window = capacities.get(id).copied();
         let context_source =
             context_window.map(|_| "Codex CLI model metadata (effective window)".to_string());
@@ -349,11 +374,7 @@ fn parse_codex(data: &[Value], local: bool) -> Vec<ModelInfo> {
             || model["additionalSpeedTiers"]
                 .as_array()
                 .is_some_and(|tiers| tiers.iter().any(|tier| tier == "fast"));
-        let fast_mode_detail = tier
-            .and_then(|tier| tier["description"].as_str())
-            .map(str::trim)
-            .filter(|text| !text.is_empty() && !text.contains(char::is_control))
-            .map(String::from);
+        let fast_mode_detail = tier.and_then(|tier| shown_line(&tier["description"]));
         if model["isDefault"] == true {
             models[0].name = format!(
                 "CLI default · {}",
@@ -364,6 +385,8 @@ fn parse_codex(data: &[Value], local: bool) -> Vec<ModelInfo> {
             models[0].context_source = context_source.clone();
             models[0].fast_mode = fast_mode;
             models[0].fast_mode_detail = fast_mode_detail.clone();
+            models[0].persistent = persistent;
+            models[0].persistent_detail = persistent_detail.clone();
         }
         models.push(ModelInfo {
             id: id.into(),
@@ -371,6 +394,7 @@ fn parse_codex(data: &[Value], local: bool) -> Vec<ModelInfo> {
             reasoning_levels: levels,
             default_reasoning: model["defaultReasoningEffort"]
                 .as_str()
+                .filter(|level| *level != PERSISTENT)
                 .unwrap_or("")
                 .into(),
             context_window,
@@ -378,6 +402,8 @@ fn parse_codex(data: &[Value], local: bool) -> Vec<ModelInfo> {
             fast_mode,
             fast_mode_detail,
             fast_mode_blocked: None,
+            persistent,
+            persistent_detail,
         });
     }
     models
@@ -695,6 +721,40 @@ mod tests {
             .unwrap()
             .iter()
             .all(|m| m.get("fastModeBlocked").is_none()));
+    }
+    #[test]
+    fn codex_persistent_mode_is_an_offer_of_its_own_and_never_a_level() {
+        // Codex 0.178.0 lists it last among the efforts of GPT-6.3 Astra.
+        let effort = |level: &str, description: &str| json!({"reasoningEffort":level,"description":description});
+        let models = parse_codex(
+            &[
+                json!({"model":"gpt-6.3-astra","isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[effort("low","Fast"),effort("ultra","Delegates"),effort("persistent","Keep working on long-running tasks")]}),
+                json!({"model":"gpt-6.2-sol","defaultReasoningEffort":"low","supportedReasoningEfforts":[effort("low","Fast")]}),
+                json!({"model":"odd","defaultReasoningEffort":"persistent","supportedReasoningEfforts":[effort("persistent","Line\nbreak")]}),
+            ],
+            false,
+        );
+        let offers: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.persistent, m.persistent_detail.as_deref()))
+            .collect();
+        let detail = "Keep working on long-running tasks";
+        assert_eq!(
+            offers,
+            [
+                ("", true, Some(detail)),
+                ("gpt-6.3-astra", true, Some(detail)),
+                ("gpt-6.2-sol", false, None),
+                ("odd", true, None),
+            ]
+        );
+        assert_eq!(models[0].reasoning_levels, ["low", "ultra"]);
+        assert_eq!(models[1].reasoning_levels, ["low", "ultra"]);
+        assert!(models[3].reasoning_levels.is_empty() && models[3].default_reasoning.is_empty());
+        let json = serde_json::to_value(&models).unwrap();
+        assert_eq!(json[1]["persistent"], true);
+        assert_eq!(json[1]["persistentDetail"], detail);
+        assert!(json[2].get("persistent").is_none() && json[2].get("persistentDetail").is_none());
     }
     #[tokio::test]
     async fn codex_lists_its_models_with_a_lent_login() {

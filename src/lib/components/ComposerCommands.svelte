@@ -28,6 +28,7 @@
     forked = false,
     location,
     available,
+    persistent = false,
     busy,
     scope,
     oncommand,
@@ -42,6 +43,8 @@
     forked?: boolean;
     location?: ChatLocation;
     available: boolean;
+    /** The chat's model offers Codex's Persistent mode, or the chat is in it. */
+    persistent?: boolean;
     busy: boolean;
     scope: string;
     oncommand: (name: string) => void;
@@ -190,7 +193,7 @@
   const token = $derived(commandToken(prompt));
   const query = $derived(commandQuery(prompt, caret));
   const choices = $derived(
-    commandChoices(settings.provider, available ? snapshot : undefined).filter(
+    commandChoices(settings.provider, available ? snapshot : undefined, persistent).filter(
       (c) => !busy || c.name !== '/instructions',
     ),
   );
@@ -345,6 +348,17 @@
       prompt = '';
       open = false;
       oncommand(argument ? `fast:${argument}` : 'fast');
+      return { handled: true };
+    }
+    if (name === '/persistent' && settings.provider === 'codex') {
+      const argument = prompt.slice(match[0].length).trim();
+      if (argument && !['on', 'off'].includes(argument)) {
+        error = 'Use /persistent, /persistent on or /persistent off.';
+        return;
+      }
+      prompt = '';
+      open = false;
+      oncommand(argument ? `persistent:${argument}` : 'persistent');
       return { handled: true };
     }
     if (name === '/compact') {

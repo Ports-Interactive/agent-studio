@@ -77,7 +77,9 @@ pub(crate) fn coalesce(events: Vec<RunEvent>) -> Vec<RunEvent> {
     for event in events {
         let key = match &event {
             RunEvent::Tool { tool } => Some(format!("tool\n{}", tool.id)),
-            RunEvent::Progress { id, .. } => Some(format!("progress\n{id}")),
+            RunEvent::Progress { id, .. } | RunEvent::Interim { id, .. } => {
+                Some(format!("progress\n{id}"))
+            }
             RunEvent::Reasoning { id, .. } => Some(format!("reasoning\n{id}")),
             RunEvent::Compaction { compaction } => Some(format!("compaction\n{}", compaction.id)),
             RunEvent::Plan { .. } => Some("plan".into()),
@@ -1217,6 +1219,10 @@ pub struct Imported {
     provider: String,
     model: String,
     reasoning: String,
+    /// The thread was in Codex's Persistent mode, which a Codex thread keeps until it is turned
+    /// off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    persistent: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1535,6 +1541,8 @@ pub async fn import(
         title,
         provider: source.provider.clone(),
         model: valid_model(conversion.model).unwrap_or_default(),
+        persistent: source.provider == "codex"
+            && conversion.reasoning.as_deref() == Some(crate::models::PERSISTENT),
         reasoning: valid_reasoning(&source.provider, conversion.reasoning).unwrap_or_default(),
         location: placement.map(|p| p.location),
         connection_id,
@@ -1862,6 +1870,7 @@ mod tests {
                 sequence,
             },
             at: None,
+            images: vec![],
         };
         // As a converter leaves them: among the reply's records, here between two states of
         // one message and before the answer.
@@ -1880,7 +1889,7 @@ mod tests {
             .iter()
             .map(|e| match e {
                 RunEvent::Progress { text, .. } | RunEvent::Text { text } => text.clone(),
-                RunEvent::Steering { steering, at } => {
+                RunEvent::Steering { steering, at, .. } => {
                     assert!(at.is_none());
                     format!("{} for {}", steering.text, steering.run_id)
                 }

@@ -18,12 +18,14 @@ import { mergeScreenCards } from './screens.ts';
 import { mergeQuestions } from './questions.ts';
 import { mergeElicitations } from './elicitations.ts';
 import { mergeSteering, mergeSteeringPlaces } from './steering.ts';
+import { mergeImages } from './images.ts';
 import { mergeCompactions } from './compaction.ts';
 import { mergeProposedPlans } from './proposed-plans.ts';
 import { latestFileChanges } from './file-changes.ts';
 import { latestAccountUsage, latestTokenUsage } from './spend.ts';
 import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
 import { latestTimeSpent } from './time-spent.ts';
+import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
 import { mergeAutoCompactDefaults, sameAutoCompactDefaults } from './auto-compact-defaults.ts';
 import { mergeAppSessions } from './app-sessions.ts';
@@ -228,6 +230,8 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.timeSpent &&
         !previous.autoContinue &&
         !previous.tookOver &&
+        !previous.interim?.length &&
+        !previous.resting &&
         previous.usage?.revision == null)
     )
       return message;
@@ -267,6 +271,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
             steeringPlaces: mergeSteeringPlaces(message.steeringPlaces, previous.steeringPlaces),
           }
         : {}),
+      ...(previous.images?.length ? { images: mergeImages(message.images, previous.images) } : {}),
       ...(message.fileChanges || previous.fileChanges
         ? { fileChanges: latestFileChanges(message.fileChanges, previous.fileChanges) }
         : {}),
@@ -278,6 +283,12 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         : {}),
       ...(message.autoContinue || previous.autoContinue
         ? { autoContinue: mergeAutoContinue(message.autoContinue, previous.autoContinue) }
+        : {}),
+      ...(message.interim || previous.interim
+        ? { interim: mergeInterim(message.interim, previous.interim) }
+        : {}),
+      ...(message.status === 'running' && previous.resting
+        ? { resting: latestResting(message.resting, previous.resting) }
         : {}),
     };
     // A message that gained nothing stays the object it is, so the copies made after this one
@@ -345,7 +356,7 @@ function settledReplies(conversation: Conversation): Conversation {
   let messages: Message[] | undefined;
   conversation.messages.forEach((message, index) => {
     if (message.status !== 'running' || !followedPast(conversation.messages, index)) return;
-    const { backgroundWait: _wait, ...ended } = message;
+    const { backgroundWait: _wait, resting: _rest, ...ended } = message;
     (messages ??= [...conversation.messages])[index] = {
       ...ended,
       status: 'cancelled',
@@ -484,6 +495,11 @@ function sameRun(
       ...(a.steeringPlaces || b.steeringPlaces
         ? { steeringPlaces: mergeSteeringPlaces(a.steeringPlaces, b.steeringPlaces) }
         : {}),
+      ...(a.images || b.images ? { images: mergeImages(a.images, b.images) } : {}),
+      ...(a.interim || b.interim ? { interim: mergeInterim(a.interim, b.interim) } : {}),
+      ...(selected.status === 'running' && (a.resting || b.resting)
+        ? { resting: latestResting(a.resting, b.resting) }
+        : {}),
       plan: (a.plan?.revision ?? -1) >= (b.plan?.revision ?? -1) ? a.plan : b.plan,
       ...(a.visualizations || b.visualizations
         ? { visualizations: mergeVisualizations(a.visualizations, b.visualizations) }
@@ -592,6 +608,7 @@ function conflictCopy(conversation: Conversation): Conversation {
       copy.status = 'cancelled';
       copy.error = copiedReplyError;
       delete copy.backgroundWait;
+      delete copy.resting;
       return copy;
     }),
   };
@@ -659,10 +676,9 @@ export function mergeShared(
         left = l.get(id),
         right = r.get(id);
       if (chats === true)
-        [before, left, right] = sameWorktree([before, left, right] as unknown as (
-          | Conversation
-          | undefined
-        )[]) as unknown as (T | undefined)[];
+        [before, left, right] = samePersistence(
+          sameWorktree([before, left, right] as unknown as (Conversation | undefined)[]),
+        ) as unknown as (T | undefined)[];
       // A conversation this device only received follows the relay, whatever the baseline holds,
       // and goes once the relay no longer has it.
       if (chats === true && left && !equal(left, right) && options?.received?.(id)) {

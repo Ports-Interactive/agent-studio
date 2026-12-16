@@ -55,6 +55,8 @@ const agentChoiceShape = {
   connectionId: z.union([uuid, z.literal(''), z.literal(WORKFLOW_ACCOUNT)]).default(''),
   model: z.string().default(''),
   reasoning: reasoningSchema.default(''),
+  // Codex's Persistent mode, for an agent that works on until its goal is met, for hours or days.
+  persistent: z.boolean().optional(),
 };
 export const agentChoiceSchema = z.object(agentChoiceShape);
 export type AgentChoice = z.infer<typeof agentChoiceSchema>;
@@ -692,6 +694,7 @@ export const runAgentSchema = z.object({
   provider: z.enum(providerIds),
   model: z.string().default(''),
   reasoning: reasoningSchema.default(''),
+  persistent: z.boolean().optional(),
   location: locationSchema.optional(),
   // A chat of yours a dynamic workflow writes to, which stays yours: listed and answering you.
   // The chats a workflow starts belong to it alone, as do those runs before 2026-10-19 marked

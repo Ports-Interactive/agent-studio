@@ -97,7 +97,7 @@ import {
 } from './pc-reservations';
 import { answerSchema, type QuestionAnswer } from './questions';
 import { elicitationInputSchema, type ElicitationInput } from './elicitations';
-import { steeringInputSchema, type SteeringInput } from './steering';
+import { steeringMessageSchema, type SteeringMessage } from './steering';
 import type { ConsoleShell } from './code-blocks';
 import {
   screenDetailSchema,
@@ -4901,10 +4901,10 @@ export async function manageElicitation(
     connectionId,
   );
 }
-export async function steerRun(runId: string, input: SteeringInput, connectionId?: string) {
+export async function steerRun(runId: string, input: SteeringMessage, connectionId?: string) {
   return routed<void>(
     'steer',
-    { runId, input: steeringInputSchema.parse(input), connectionId },
+    { runId, input: steeringMessageSchema.parse(input), connectionId },
     connectionId,
   );
 }

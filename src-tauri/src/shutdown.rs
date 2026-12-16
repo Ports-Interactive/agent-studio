@@ -97,7 +97,7 @@ fn set_armed(app: &AppHandle, armed: bool) {
     inner.armed = armed;
     let released = if armed {
         if inner.awake.is_none() {
-            inner.awake = stay_awake();
+            inner.awake = stay_awake("Shut down when chats finish");
         }
         None
     } else {
@@ -107,17 +107,19 @@ fn set_armed(app: &AppHandle, armed: bool) {
     drop(released);
 }
 
-/// Keeps the computer from sleeping while the watch is on: the chats it waits for finish only on
-/// a computer that is awake, and Windows' power plans sleep without input however busy it is. The
-/// display may still turn off. Dropping it lets the computer sleep again, as the app's end does.
+/// Keeps the computer from sleeping while the watch is on, or a reply runs in Codex's Persistent
+/// mode: such work goes on only on a computer that is awake, and Windows' power plans sleep without
+/// input however busy it is. The display may still turn off. Dropping it lets the computer sleep
+/// again, as the app's end does.
 #[cfg(windows)]
-struct Awake {
+pub(crate) struct Awake {
     // The thread holding the request ends with it once this sender goes.
     _release: std::sync::mpsc::Sender<()>,
 }
 
+/// `why` is what Linux shows beside the app as the reason.
 #[cfg(windows)]
-fn stay_awake() -> Option<Awake> {
+pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
     use windows_sys::Win32::System::Power::{
         SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
     };
@@ -138,7 +140,7 @@ fn stay_awake() -> Option<Awake> {
 
 /// macOS's `caffeinate` and Linux's `systemd-inhibit`, each ending by itself with this app.
 #[cfg(unix)]
-struct Awake(std::process::Child);
+pub(crate) struct Awake(std::process::Child);
 
 #[cfg(unix)]
 impl Drop for Awake {
@@ -159,7 +161,7 @@ impl Drop for Awake {
 }
 
 #[cfg(target_os = "macos")]
-fn stay_awake() -> Option<Awake> {
+pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
     std::process::Command::new("/usr/bin/caffeinate")
         .args(["-i", "-w", &std::process::id().to_string()])
         .stdin(Stdio::null())
@@ -171,14 +173,15 @@ fn stay_awake() -> Option<Awake> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn stay_awake() -> Option<Awake> {
+pub(crate) fn stay_awake(why: &str) -> Option<Awake> {
     use std::os::unix::process::CommandExt;
     let pid = format!("--pid={}", std::process::id());
+    let why = format!("--why={why}");
     std::process::Command::new("systemd-inhibit")
         .args([
             "--what=sleep",
             "--who=Agent Studio",
-            "--why=Shut down when chats finish",
+            &why,
             "--mode=block",
             "tail",
             &pid,
@@ -402,7 +405,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn staying_awake_holds_a_thread_until_released() {
-        let awake = stay_awake().expect("a thread holds the request");
+        let awake = stay_awake("A test").expect("a thread holds the request");
         drop(awake);
     }
 }

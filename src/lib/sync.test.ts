@@ -584,6 +584,102 @@ describe('workspace replication', () => {
       expect(merged.conversations[0].messages[0].blocks).toHaveLength(3);
     }
   });
+  describe('a chat in Persistent mode', () => {
+    const settings = {
+      provider: 'codex' as const,
+      model: 'gpt-6.3-astra',
+      reasoning: 'high' as const,
+      instructions: '',
+    };
+    const sent = { id: 'm1', at: '2026-12-16T12:00:00.000Z' };
+    const reply = (steps: number, extra: Partial<Message> = {}): Message => ({
+      id: 'b3f0c7f1-8a0e-4c47-9f64-7a2f9b1d0c11',
+      runId: 'f0e5a9d2-3b1c-4c8e-a7d4-2e6b8f9c0a13',
+      role: 'assistant',
+      createdAt: '',
+      status: 'running',
+      settings: { ...settings, persistent: true },
+      interim: [sent],
+      blocks: Array.from({ length: steps }, (_, i) => ({ type: 'activity', text: `Step ${i}` })),
+      ...extra,
+    });
+    const at = (message: Message, persistent?: boolean) => {
+      const shared = emptyShared();
+      shared.conversations.push({
+        ...chat(),
+        id: 'chat',
+        settings: persistent === undefined ? settings : { ...settings, persistent },
+        messages: [message],
+      });
+      return shared;
+    };
+    // What a relay or an app of a release before the mode gives back.
+    const older = (message: Message) => {
+      const { interim: _interim, resting: _resting, ...rest } = message;
+      return { ...rest, settings };
+    };
+
+    it('keeps the mode and what its agent said when an older relay drops them', () => {
+      const base = at(reply(1), true);
+      for (const local of [base, at(reply(2), true)]) {
+        const merged = mergeShared(base, local, at(older(reply(3))));
+        expect(merged.conversations).toHaveLength(1);
+        const [conversation] = merged.conversations;
+        expect(conversation.settings.persistent).toBe(true);
+        expect(conversation.messages[0]).toMatchObject({
+          settings: { persistent: true },
+          interim: [sent],
+        });
+        expect(conversation.messages[0].blocks).toHaveLength(3);
+      }
+    });
+
+    it('takes a one-sided change of the mode with the other side’s reply', () => {
+      const base = at(reply(1), true);
+      const off = at(reply(1), false);
+      const moved = at(reply(2), true);
+      for (const [local, remote] of [
+        [off, moved],
+        [moved, off],
+        // The reply moved on at a relay that does not know of the mode.
+        [off, at(older(reply(2)))],
+      ]) {
+        const merged = mergeShared(base, local, remote);
+        expect(merged.conversations).toHaveLength(1);
+        expect(merged.conversations[0].settings.persistent).toBe(false);
+        expect(merged.conversations[0].messages[0].blocks).toHaveLength(2);
+      }
+      // Turned on here for the first time.
+      const plain = at(reply(1, { settings, interim: undefined }));
+      const on = at(reply(1, { settings, interim: undefined }), true);
+      expect(mergeShared(plain, on, plain).conversations[0].settings.persistent).toBe(true);
+      expect(mergeShared(plain, plain, on).conversations[0].settings.persistent).toBe(true);
+    });
+
+    it('hears that the agent rests or woke though nothing else of the reply moved', () => {
+      const until = 1_797_451_644_421;
+      const working = at(reply(2, { resting: { revision: 1 } }), true);
+      const resting = at(reply(2, { resting: { revision: 2000, until } }), true);
+      const woke = at(reply(2, { resting: { revision: 2001 } }), true);
+      const shown = (local: typeof base, remote: typeof base, viewer = false) =>
+        mergeShared(base, local, remote, viewer ? { received: () => true } : undefined)
+          .conversations[0].messages[0].resting;
+      const base = at(reply(1), true);
+      for (const viewer of [false, true]) {
+        expect(shown(working, resting, viewer)).toEqual({ revision: 2000, until });
+        expect(shown(resting, woke, viewer)).toEqual({ revision: 2001 });
+        expect(shown(woke, resting, viewer)).toEqual({ revision: 2001 });
+      }
+      // A reply that ended rests no more, whatever an earlier copy holds.
+      const { resting: _resting, ...ended } = reply(2, { status: 'complete' });
+      const done = at(ended as Message, true);
+      for (const [local, remote] of [
+        [resting, done],
+        [done, resting],
+      ])
+        expect(shown(local, remote)).toBeUndefined();
+    });
+  });
   it('keeps an account switched on one device with the reply another device saw end', () => {
     // A reply hit a usage limit; the desktop switched the chat to another account and went on,
     // while a phone still held the first account and the reply as it was before.

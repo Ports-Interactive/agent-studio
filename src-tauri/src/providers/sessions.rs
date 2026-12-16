@@ -441,6 +441,7 @@ pub fn note_own_turn(
         mentions: Vec::new(),
         visualizations: Vec::new(),
         artifacts: Vec::new(),
+        interim: Vec::new(),
     })?;
     if !record.peer_messages.contains(&plain) {
         record.peer_messages.push(plain);

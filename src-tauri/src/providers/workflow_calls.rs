@@ -58,7 +58,7 @@ pub const WAIT_ENDED_BY_MESSAGE: &str = "A message for you ended this wait early
 
 const STEPS: &str = "Steps (type: settings in config; outputs):
 - start (a trigger; a workflow may have several, each starting its own runs): trigger manual|schedule|chat|workflow|webhook|computer|usage|watch. manual: inputs [{name, label, default, multiline}] (Run and workflow_run). schedule: schedules [{id, every: minutes|hours|days|weeks, interval, at: HH:MM, days: [0-6], timezone}]. chat: chat {events: [completed|failed|stopped|question], environmentId, path (folder prefix), provider, title (contains), workflowChats} for a reply ending or asking in a matching chat (empty filters match any). workflow: workflow {workflowId ('' for any other workflow, static or dynamic), statuses: [completed|failed|stopped]}. webhook: webhook {secret (leave it empty; the editor makes one), signing (an optional secret the request's body must be signed with as X-Hub-Signature-256)}, started by a POST to its URL; a delivery sent again (X-GitHub-Delivery) starts no second run. computer: computer {environmentId ('' for any), event: online|offline}. usage: usage {connectionId or provider ('' for any)} when an account's 5-hour or weekly limit reset after it was reached. watch: watch {location {computerId, environmentId, path} (omit for the computer that runs the workflow, empty path for its home folder), shell bash|powershell, script, timeout (seconds, 0 for none), every, unit minutes|hours, id (the path of each item's id, default id), version (the path of what changes, '' for the whole item), initial (also start runs for the items listed when watching begins)}: runs the script every so often, reads the JSON list (or one JSON object a line) it prints and starts a run for each item that is new or changed since the last look. Every trigger but manual may set overlap parallel|skip|queue: while a run it started (for watch, one for the same item) still goes on, start another, start none (a watched item is looked at again), or start it once that run ended. Every trigger but manual may also set hours {days: [0-6] (0 for Sunday), from, to (HH:MM), timezone (an IANA time zone, this computer's when omitted)} to start runs by itself only on those days from from until to (a to before from reaches past midnight); without hours it starts them at any time. Its output is what fired it (a chat's reply, a run's output, the webhook's body, the watched item); out.
-- agent: prompt, location {computerId, environmentId, path} (omit for the driving computer, empty path for a Standalone folder), provider claude|codex|gemini, connectionId (an account's connection id; empty for the least used account; workflow for the account of the workflow's own chat: the orchestrator of a dynamic workflow that started the run, else its assistant), model (empty for the CLI default), reasoning, json (ask for a JSON reply), schema (a JSON Schema as text), chat continue|new (a repeated run for the same loop item continues its chat or starts a new one), chatKey (a template such as {{trigger.id}}: the step continues the chat it had for the same value in any run of the workflow), title, instructions; out, error. Its chat belongs to the run, as every chat a workflow starts does: the user reads it from the workflow, never among their own chats, and never writes in it.
+- agent: prompt, location {computerId, environmentId, path} (omit for the driving computer, empty path for a Standalone folder), provider claude|codex|gemini, connectionId (an account's connection id; empty for the least used account; workflow for the account of the workflow's own chat: the orchestrator of a dynamic workflow that started the run, else its assistant), model (empty for the CLI default), reasoning, persistent (true for Codex's Persistent mode, on models that offer it, such as gpt-6.3-astra: the agent works on until its goal is met, for hours or days, resting between its checks), json (ask for a JSON reply), schema (a JSON Schema as text), chat continue|new (a repeated run for the same loop item continues its chat or starts a new one), chatKey (a template such as {{trigger.id}}: the step continues the chat it had for the same value in any run of the workflow), title, instructions; out, error. Its chat belongs to the run, as every chat a workflow starts does: the user reads it from the workflow, never among their own chats, and never writes in it.
 - message: target step|chat, step (the key of an earlier step whose chat it uses) or conversationId (a chat's id, or a template naming one, such as {{trigger.json.conversationId}}), text, mode next|steer, wait; out, error.
 - read: target, step or conversationId, what reply|messages|chat, count; out, error.
 - condition: left, op contains|notContains|equals|notEquals|matches|greater|less|empty|notEmpty|true, right, ignoreCase; true, false.
@@ -89,6 +89,12 @@ fn agent_choice() -> Value {
         "model":{"type":"string"},
         "reasoning":{"type":"string"}
     },"additionalProperties":false})
+}
+/// Who works on a task of an orchestrator's, which is woken itself rather than kept going.
+fn worker_choice() -> Value {
+    let mut choice = agent_choice();
+    choice["properties"]["persistent"] = json!({"type":"boolean","description":"Codex's Persistent mode, on models that offer it, such as gpt-6.3-astra: the agent works on until its goal is met, for hours or days, resting between its checks. Any message you send it reaches its running reply."});
+    choice
 }
 fn questions() -> Value {
     json!({"type":"array","minItems":1,"items":{"type":"object","properties":{
@@ -157,7 +163,7 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
                 "taskId":{"type":"string","description":"The plan task this agent works on."},
                 "computer":{"type":"string"},
                 "folder":{"type":"string"},
-                "agent":agent_choice(),
+                "agent":worker_choice(),
                 "includeContext":{"type":"boolean"},
                 "after":{"type":"array","items":{"type":"string"}}
             }), &["title","task"]),

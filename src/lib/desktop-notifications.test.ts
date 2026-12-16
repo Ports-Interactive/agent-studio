@@ -116,6 +116,47 @@ it('names the chat and starts with its reply in each notice', () => {
     },
   ]);
 });
+it('alerts with what the agent tells the user while its reply goes on, and with its end', () => {
+  let clock = time;
+  const observe = createDesktopNotificationTracker(() => clock);
+  const c = chat();
+  c.title = 'Deploy it';
+  const tell = (id: string, text: string) => {
+    const message = c.messages[0];
+    message.blocks.push({ type: 'activity', text, progress: { id, revision: 1 } });
+    message.interim = [
+      ...(message.interim ?? []),
+      { id, at: new Date((clock += 1000)).toISOString() },
+    ];
+  };
+  // What it had told when the window started is no news.
+  tell('before', 'Starting.');
+  expect(observe({ conversations: [c] })).toEqual([]);
+  tell('m1', 'Deployed to **production**.');
+  expect(observe({ conversations: [c] })).toEqual([
+    {
+      kind: 'complete',
+      conversationId: c.id,
+      tag: `${c.messages[0].runId}:message:m1`,
+      title: 'Deploy it',
+      body: 'Deployed to production.',
+    },
+  ]);
+  expect(observe({ conversations: [c] })).toEqual([]);
+  // Two at once: the latest stands for both.
+  tell('m2', 'One check is slow.');
+  tell('m3', 'It recovered.');
+  expect(observe({ conversations: [c] }).map((n) => n.body)).toEqual(['It recovered.']);
+  // One that arrives long after it was sent, as from a computer that slept, is history.
+  tell('m4', 'Hours ago.');
+  clock += 3_600_000;
+  expect(observe({ conversations: [c] })).toEqual([]);
+  tell('m5', 'All done.');
+  c.messages[0].status = 'complete';
+  expect(observe({ conversations: [c] }).map((n) => [n.tag.split(':')[1], n.body])).toEqual([
+    ['terminal', 'All done.'],
+  ]);
+});
 it('alerts with the question a question tool records a moment after it starts', () => {
   let clock = time;
   const wakes: number[] = [];

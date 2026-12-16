@@ -9,7 +9,7 @@
 //! Workspaces and requests from before this store carry images inline as base64. They are moved
 //! into the store where they arrive (`store_inline`, `store_request`), so the rest of the app
 //! sees references only.
-use crate::providers::RunRequest;
+use crate::providers::{ChatImage, RunRequest};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -258,21 +258,23 @@ pub fn store_request(root: &Path, request: &mut RunRequest) -> Result<(), String
 /// only; what it saves and fingerprints are references.
 pub async fn materialize(app: &tauri::AppHandle, request: &mut RunRequest) -> Result<(), String> {
     for index in 0..request.messages.len() {
-        if !request.native_image_message(index) {
+        if request.native_image_message(index) {
+            fill(app, &mut request.messages[index].images).await?;
+        }
+    }
+    Ok(())
+}
+/// Puts the bytes of these images into them, read here or from the relay.
+pub async fn fill(app: &tauri::AppHandle, images: &mut [ChatImage]) -> Result<(), String> {
+    for image in images {
+        if image.data.is_some() {
             continue;
         }
-        for image in 0..request.messages[index].images.len() {
-            let current = &request.messages[index].images[image];
-            if current.data.is_some() {
-                continue;
-            }
-            let name = current.name.clone();
-            let hash = current.hash.clone().ok_or("Invalid image")?;
-            let bytes = ensure(app, &hash)
-                .await
-                .map_err(|error| format!("{name}: {error}"))?;
-            request.messages[index].images[image].data = Some(STANDARD.encode(bytes));
-        }
+        let hash = image.hash.clone().ok_or("Invalid image")?;
+        let bytes = ensure(app, &hash)
+            .await
+            .map_err(|error| format!("{}: {error}", image.name))?;
+        image.data = Some(STANDARD.encode(bytes));
     }
     Ok(())
 }

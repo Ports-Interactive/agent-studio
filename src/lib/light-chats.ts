@@ -92,8 +92,9 @@ export function lightChat(
  * same blocks when its text is that copy's, and otherwise its own text with that copy's calls and
  * reasoning added, as two copies of a reply merge (`mergeActivityBlocks`). File changes and the
  * source of its pages come back whenever the message has none, and so do the groups of tables,
- * documents, videos and audio it showed (`extraSentFiles`, `laterSentFiles`), which an earlier
- * release leaves out of its uploads. Returns the message itself when there is nothing to add.
+ * documents, videos and audio it showed (`extraSentFiles`, `laterSentFiles`) and the messages it
+ * sent the user while it went on (`interim`), which an earlier release leaves out of its uploads.
+ * Returns the message itself when there is nothing to add.
  */
 export function restoreMessage(message: Message, source: Message | undefined): Message {
   if (!source || source.id !== message.id || source === message) return message;
@@ -110,12 +111,14 @@ export function restoreMessage(message: Message, source: Message | undefined): M
   // once a reply has it.
   const extraSentFiles = message.extraSentFiles ?? source.extraSentFiles;
   const laterSentFiles = message.laterSentFiles ?? source.laterSentFiles;
+  const interim = message.interim ?? source.interim;
   if (
     blocks === message.blocks &&
     fileChanges === message.fileChanges &&
     artifacts === message.artifacts &&
     extraSentFiles === message.extraSentFiles &&
-    laterSentFiles === message.laterSentFiles
+    laterSentFiles === message.laterSentFiles &&
+    interim === message.interim
   )
     return message;
   return inSavedOrder({
@@ -125,6 +128,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
     ...(artifacts ? { artifacts } : {}),
     ...(extraSentFiles ? { extraSentFiles } : {}),
     ...(laterSentFiles ? { laterSentFiles } : {}),
+    ...(interim ? { interim } : {}),
   });
 }
 

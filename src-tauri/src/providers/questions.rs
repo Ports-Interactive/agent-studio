@@ -30,6 +30,7 @@ pub fn tool() -> Value {
 }
 pub fn codex_tool() -> Value {
     let mut value = tool();
+    value["description"] = json!(format!("{GUIDANCE} In Persistent mode, ask with request_user_input_async instead unless nothing can go on without the answer: it lets you work on until the user is back."));
     value["type"] = json!("function");
     value["deferLoading"] = json!(false);
     value
@@ -71,6 +72,10 @@ pub struct Request {
     pub questions: Vec<Question>,
     #[serde(rename = "planApproval", skip_serializing_if = "Option::is_none")]
     pub plan_approval: Option<PlanApproval>,
+    /// The agent works on meanwhile, and the answer reaches it as a message of the user's
+    /// (Codex's `request_user_input_async`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nonblocking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response: Option<Answer>,
 }
@@ -164,9 +169,68 @@ fn valid_answer(request: &Request, answer: &Answer) -> bool {
         })
 }
 
+/// The questions of Codex's `request_user_input_async`, which asks without waiting: they arrive as
+/// a message of the agent's with the questions beside its text. Each one's id is the one Codex's
+/// own clients give it, which its answer names.
+fn codex_nonblocking(item: &Value) -> Option<Vec<Question>> {
+    let id = item["id"].as_str().filter(|id| filled(id))?;
+    let questions: Vec<Question> = item["questions"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, asked)| {
+            let question = asked["title"].as_str().filter(|title| filled(title))?;
+            let mut options: Vec<OptionItem> = vec![];
+            for label in asked["options"].as_array().into_iter().flatten() {
+                let Some(label) = label.as_str().filter(|label| filled(label)) else {
+                    continue;
+                };
+                if !options.iter().any(|option| option.label == label) {
+                    options.push(OptionItem {
+                        label: label.into(),
+                        description: String::new(),
+                    });
+                }
+            }
+            Some(Question {
+                id: json!(["request_user_input_async", id, index]).to_string(),
+                header: String::new(),
+                question: question.into(),
+                options,
+                multi_select: false,
+            })
+        })
+        .collect();
+    (!questions.is_empty()).then_some(questions)
+}
+/// An answer to such questions as the message Codex's own clients send for it: each question by
+/// its id and the start of its text, with what the user chose or wrote.
+fn codex_answer(request: &Request, answer: &Answer) -> String {
+    let replies: Vec<Value> = request
+        .questions
+        .iter()
+        .filter_map(|question| {
+            let values = &answer.answers.iter().find(|a| a.id == question.id)?.values;
+            let asked = &question.question;
+            let end = asked.floor_char_boundary(asked.len().min(512));
+            Some(json!({
+                "answer": values.join(", "),
+                "question": asked[..end].replace(['\n', '\r'], " "),
+                "questionItemId": question.id,
+            }))
+        })
+        .collect();
+    format!(
+        "<send_user_message_question_reply>\n{}\n</send_user_message_question_reply>",
+        json!(replies)
+    )
+}
+
 #[derive(Clone)]
 enum Wire {
     Codex(Value, bool),
+    /// Questions Codex does not wait for, answered by a message to its turn.
+    CodexMessage,
     Claude(Value, bool),
     ClaudePlan(Value),
 }
@@ -185,6 +249,8 @@ impl Wire {
         let result = json!({"answers":values,"skipped":answer.is_some_and(|a| a.skipped)});
         match self {
             Self::ClaudePlan(value) => plan_approval::response(value, answer, error),
+            // No request waits for it (`Wire::message`).
+            Self::CodexMessage => Value::Null,
             Self::Codex(value, dynamic) => {
                 if *dynamic {
                     json!({"id":value["id"],"result":{"success":error.is_none(),"contentItems":[{"type":"inputText","text":error.map(String::from).unwrap_or_else(|| result.to_string())}]}})
@@ -223,6 +289,12 @@ impl Wire {
             }
         }
     }
+    /// The message to the running turn that carries an answer, for questions no request waits for.
+    /// Skipped ones send nothing.
+    fn message(&self, request: &Request, answer: &Answer) -> Option<String> {
+        (matches!(self, Self::CodexMessage) && !answer.skipped)
+            .then(|| codex_answer(request, answer))
+    }
 }
 struct Entry {
     request: Request,
@@ -243,7 +315,10 @@ pub struct Questions(
     pub super::workflow_calls::Hub,
 );
 pub struct Delivery {
+    /// The line for the CLI's input, or null when no request of its waits for the answer.
     pub payload: Value,
+    /// The answer as a message to the running turn (`Request::nonblocking`), for the caller to send.
+    pub message: Option<String>,
     request: Request,
     ack: oneshot::Sender<Result<(), String>>,
 }
@@ -342,6 +417,7 @@ impl Questions {
             let payload = entry
                 .wire
                 .response(Some(&entry.request), Some(&answer), None);
+            let message = entry.wire.message(&entry.request, &answer);
             let mut request = entry.request.clone();
             request.status = "answered".into();
             request.revision = 2;
@@ -350,6 +426,7 @@ impl Questions {
             run.tx
                 .send(Delivery {
                     payload,
+                    message,
                     request,
                     ack: tx,
                 })
@@ -420,6 +497,16 @@ impl Session {
                 question: delivery.request,
                 draft: None,
             });
+        } else if delivery.request.nonblocking {
+            // The turn refused the message that carried it and goes on: it can be sent again.
+            if let Ok(mut runs) = self.hub.0.lock() {
+                if let Some(entry) = runs
+                    .get_mut(&self.run_id)
+                    .and_then(|r| r.entries.get_mut(&delivery.request.id))
+                {
+                    entry.submitted = None;
+                }
+            }
         }
         let _ = delivery.ack.send(result);
     }
@@ -442,16 +529,26 @@ impl Session {
             Ok(q) => q,
             Err(e) => return Some(wire.response(None, None, Some(e))),
         };
+        self.ask(wire, questions, draft);
+        None
+    }
+    /// Records a question and shows it.
+    fn ask(&mut self, wire: Wire, questions: Vec<Question>, draft: Option<String>) {
         let request = Request {
             plan_approval: None,
             id: uuid::Uuid::new_v4().to_string(),
             revision: 1,
             status: "pending".into(),
             questions,
+            nonblocking: matches!(wire, Wire::CodexMessage),
             response: None,
         };
-        let mut runs = self.hub.0.lock().ok()?;
-        let run = runs.get_mut(&self.run_id)?;
+        let Ok(mut runs) = self.hub.0.lock() else {
+            return;
+        };
+        let Some(run) = runs.get_mut(&self.run_id) else {
+            return;
+        };
         run.entries.insert(
             request.id.clone(),
             Entry {
@@ -464,7 +561,30 @@ impl Session {
             question: request,
             draft,
         });
-        None
+    }
+    /// Whether a line is a message of the conversation's own agent that asks without waiting
+    /// (`request_user_input_async`), whose questions this records in its place.
+    pub fn codex_message(&mut self, value: &Value, root: &str) -> bool {
+        let params = &value["params"];
+        let item = &params["item"];
+        if root.is_empty()
+            || value["method"] != "item/completed"
+            || params["threadId"] != root
+            || item["type"] != "agentMessage"
+        {
+            return false;
+        }
+        let Some(questions) = codex_nonblocking(item) else {
+            return false;
+        };
+        // Their ids carry the message's, so a message reported again asks nothing twice.
+        let asked = self
+            .consumed
+            .insert(item["id"].as_str().unwrap_or_default().into());
+        if asked {
+            self.ask(Wire::CodexMessage, questions, None);
+        }
+        true
     }
     pub fn codex(&mut self, value: &Value, root: &str) -> Option<Option<Value>> {
         let p = &value["params"];
@@ -847,6 +967,7 @@ mod tests {
             revision: 1,
             status: "pending".into(),
             questions: parse(&args(), false).unwrap(),
+            nonblocking: false,
             response: None,
         };
         let mut answer = Answer {
@@ -869,6 +990,121 @@ mod tests {
             wire.response(Some(&request), Some(&answer), None)["response"]["response"]["behavior"],
             "deny"
         );
+    }
+    #[tokio::test]
+    async fn questions_codex_does_not_wait_for_are_answered_by_a_message_to_its_turn() {
+        let hub = Questions::default();
+        let mut session = hub.open("run", None, sink()).unwrap();
+        let item = |id: &str, questions: Value| json!({"method":"item/completed","params":{"threadId":"root","turnId":"t","item":{"type":"agentMessage","id":id,"text":"Asked","phase":"final_answer","delivery":"async","questions":questions}}});
+        let long = format!("Which\nregion? {}", "é".repeat(400));
+        let asked = item(
+            "m1",
+            json!([{"title":long,"options":["Europe","Europe"," ","Asia"]},{"title":" ","options":null},{"title":"Anything else?","options":null}]),
+        );
+        // Only a finished message of the conversation's own agent asks, and once.
+        let mut child = asked.clone();
+        child["params"]["threadId"] = json!("child");
+        let mut started = asked.clone();
+        started["method"] = json!("item/started");
+        for other in [
+            &child,
+            &started,
+            &item("m2", json!([])),
+            &item("m3", Value::Null),
+        ] {
+            assert!(!session.codex_message(other, "root"));
+        }
+        assert!(session.codex_message(&asked, "root"));
+        assert!(session.codex_message(&asked, "root"));
+        assert_eq!(hub.0.lock().unwrap()["run"].entries.len(), 1);
+        let request = pending(&session);
+        assert!(request.nonblocking);
+        let wire = serde_json::to_value(&request).unwrap();
+        assert_eq!(wire["nonblocking"], true);
+        let ids: Vec<&str> = request.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                r#"["request_user_input_async","m1",0]"#,
+                r#"["request_user_input_async","m1",2]"#
+            ]
+        );
+        let labels: Vec<&str> = request.questions[0]
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Europe", "Asia"]);
+        assert!(request.questions[1].options.is_empty());
+        let answer = Answer {
+            request_id: request.id.clone(),
+            skipped: false,
+            answers: vec![
+                AnswerItem {
+                    id: request.questions[0].id.clone(),
+                    values: vec!["Asia".into()],
+                },
+                AnswerItem {
+                    id: request.questions[1].id.clone(),
+                    values: vec!["No, \"go on\"".into()],
+                },
+            ],
+        };
+        // The turn refuses the message that carries the answer, which can then be sent again.
+        for (result, accepted) in [(Err("Refused".into()), false), (Ok(()), true)] {
+            let (answered, ()) = tokio::join!(hub.answer("run", None, answer.clone()), async {
+                let delivery = session.rx.recv().await.unwrap();
+                assert!(session.can_deliver(&delivery) && delivery.payload.is_null());
+                let text = delivery.message.clone().unwrap();
+                let replies: Value = serde_json::from_str(
+                    text.strip_prefix("<send_user_message_question_reply>\n")
+                        .and_then(|t| t.strip_suffix("\n</send_user_message_question_reply>"))
+                        .unwrap(),
+                )
+                .unwrap();
+                // Codex's own clients cut a long question to 512 bytes, on one line.
+                let question = replies[0]["question"].as_str().unwrap();
+                assert!(question.starts_with("Which region? é") && question.len() == 512);
+                assert_eq!(replies[0]["answer"], "Asia");
+                assert_eq!(replies[0]["questionItemId"], ids[0]);
+                assert_eq!(replies[1]["answer"], "No, \"go on\"");
+                session.delivered(delivery, result);
+            });
+            assert_eq!(answered.is_ok(), accepted);
+            assert_eq!(session.pending(), !accepted);
+        }
+        // Skipped questions are closed without a word to the agent.
+        assert!(session.codex_message(
+            &item("m4", json!([{"title":"Now?","options":null}])),
+            "root"
+        ));
+        let request = hub.0.lock().unwrap()["run"]
+            .entries
+            .values()
+            .find(|e| e.request.status == "pending")
+            .unwrap()
+            .request
+            .clone();
+        let skip = Answer {
+            request_id: request.id,
+            skipped: true,
+            answers: vec![],
+        };
+        let (skipped, ()) = tokio::join!(hub.answer("run", None, skip), async {
+            let delivery = session.rx.recv().await.unwrap();
+            assert!(delivery.payload.is_null() && delivery.message.is_none());
+            session.delivered(delivery, Ok(()));
+        });
+        assert!(skipped.is_ok() && !session.pending());
+        assert!(serde_json::to_value(pending_blocking()).unwrap()["nonblocking"].is_null());
+    }
+    /// A question that a reply waits for, as earlier releases read every question.
+    fn pending_blocking() -> Request {
+        let hub = Questions::default();
+        let mut session = hub.open("run", None, sink()).unwrap();
+        let call = json!({"id":1,"method":"item/tool/requestUserInput","params":{"threadId":"root","questions":args()["questions"]}});
+        assert_eq!(session.codex(&call, "root"), Some(None));
+        pending(&session)
     }
     #[test]
     fn claude_cancelled_control_requests_close_only_the_matching_question() {

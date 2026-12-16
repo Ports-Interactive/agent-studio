@@ -114,7 +114,11 @@ pub fn codex_config(request: &mut RunRequest, config: &Value) {
         }
     }
     if request.agent.reasoning.is_empty() {
-        if let Some(effort) = config["model_reasoning_effort"].as_str() {
+        // Persistent mode is the chat's own choice (`Agent::persists`), never a level it takes.
+        if let Some(effort) = config["model_reasoning_effort"]
+            .as_str()
+            .filter(|effort| *effort != crate::models::PERSISTENT)
+        {
             request.agent.reasoning = effort.into();
         }
     }

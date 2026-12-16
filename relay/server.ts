@@ -17,7 +17,7 @@ import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
-import { steeringInputSchema } from '../src/lib/steering.ts';
+import { steeringMessageSchema } from '../src/lib/steering.ts';
 import { mcpRequestSchema } from '../src/lib/mcp.ts';
 import { pluginRequestSchema } from '../src/lib/plugins.ts';
 import { mentionRequestSchema } from '../src/lib/mentions.ts';
@@ -25,6 +25,7 @@ import { accountUpdateSchema, accountActionSchema } from '../src/lib/live-usage.
 import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
 import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
+import { samePersistence } from '../src/lib/persistent-mode.ts';
 import { relayDrafts, sentDraftSchema } from './drafts.ts';
 import {
   handleWorkflows,
@@ -171,7 +172,7 @@ const jobInput = z
     if (
       job.method === 'steer' &&
       !z
-        .object({ runId: uuid, connectionId: uuid, input: steeringInputSchema })
+        .object({ runId: uuid, connectionId: uuid, input: steeringMessageSchema })
         .strict()
         .safeParse(job.args).success
     )
@@ -445,7 +446,8 @@ export function createRelay({
      * (tool calls, reasoning and file diffs) put back from this relay's copy of that message, its
      * own conversation's first: the Viewer uploads light chats (src/lib/light-chats.ts), and no
      * app's upload ever erases the work a reply recorded. Nor does one that does not know of
-     * worktrees erase where a chat works, which never changes.
+     * worktrees erase where a chat works, which never changes, or one that does not know of Codex's
+     * Persistent mode erase whether the chat, or a reply of it, is in it.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -453,10 +455,9 @@ export function createRelay({
       return conversations.map((conversation) => {
         const own = held.get(conversation.id);
         const mine = own ? messagesById([own]) : undefined;
+        const [known] = samePersistence([conversation, own]);
         return restoreChat(
-          own?.worktree && !conversation.worktree
-            ? { ...conversation, worktree: own.worktree }
-            : conversation,
+          own?.worktree && !conversation.worktree ? { ...known!, worktree: own.worktree } : known!,
           (id) =>
             mine?.get(id) ?? (everywhere ??= messagesById(state.workspace.conversations)).get(id),
         );

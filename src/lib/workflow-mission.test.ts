@@ -145,6 +145,31 @@ describe('dynamic workflows', () => {
     expect(finished?.messageId).toBe(t.conversations.get(worker.id)!.messages.at(-1)!.id);
   });
 
+  it('starts an agent in Codex’s Persistent mode and writes into its running reply', async () => {
+    const { t, driver, tick } = await mission();
+    await tick();
+    const { agent } = JSON.parse(
+      await missionCall(driver, 'dynamic_spawn', {
+        title: 'Watch',
+        task: 'Keep the deployment healthy.',
+        agent: { provider: 'codex', model: 'gpt-6.3-astra', persistent: true },
+      }),
+    );
+    expect(t.started[1].settings).toMatchObject({ provider: 'codex', persistent: true });
+    expect(driver.run.agents.find((a) => a.conversationId === agent)?.persistent).toBe(true);
+    expect(
+      await missionCall(driver, 'dynamic_message', { chat: agent, text: 'Watch the errors too.' }),
+    ).toBe('Steered into its running reply.');
+    expect(t.steered).toEqual([{ conversationId: agent, text: 'Watch the errors too.' }]);
+    // An orchestrator is woken by its agents instead.
+    await expect(
+      missionCall(driver, 'dynamic_run_workflow', {
+        goal: 'Go on.',
+        orchestrator: { persistent: true },
+      }),
+    ).rejects.toThrow();
+  });
+
   it('runs other workflows, static by id or dynamic with a goal, and hears how they end', async () => {
     const { t, driver, tick } = await mission();
     await tick();

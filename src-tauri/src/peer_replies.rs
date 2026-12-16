@@ -139,6 +139,7 @@ fn template(request: &RunRequest) -> RunRequest {
             mentions: Vec::new(),
             visualizations: Vec::new(),
             artifacts: Vec::new(),
+            interim: Vec::new(),
         })
         .collect();
     template

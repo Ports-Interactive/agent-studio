@@ -823,7 +823,7 @@ export type WorkflowPickers = {
   models(
     provider: 'claude' | 'codex' | 'gemini',
     connectionId: string,
-  ): (Choice & { levels: string[] })[];
+  ): (Choice & { levels: string[]; persistent?: boolean })[];
   chats(): Choice[];
   screens(environmentId: string): Choice[];
   workflows(): Choice[];

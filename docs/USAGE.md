@@ -145,7 +145,7 @@ A reply's timing row opens a summary above its tokens and cost: the total, the m
 
 | Section | What it shows |
 | --- | --- |
-| Total | The time, the model requests, and who spent it: **Model**, **Commands and tools**, **On hold** (waiting for you or for background work) and **Overhead** (starting, compacting, the rest), as one bar and a tile each |
+| Total | The time, the model requests, and who spent it: **Model**, **Commands and tools**, **On hold** (waiting for you or for background work, or resting) and **Overhead** (starting, compacting, the rest), as one bar and a tile each |
 | Timeline | One response's time in order, coloured by who spent it, with the steps of its plan and its sub-agents drawn under it; the pointer names the moment, what the reply waited on and the step |
 | Responses | Each reply of the chat with its time and what it was made of; a row opens that reply |
 | Steps | **Plan**: each step of the reply's plan with the time it was in progress, in how many stretches, and what that time was made of, then what no step covered. **Notes**: the stretches between the agent's own progress comments, each named by the comment's first line, longest first |
@@ -165,6 +165,7 @@ What a reply waited on:
 | Commands, Tools, Sub-agents, Hooks | The reply's own calls while the model waited for them |
 | Waiting for you | A question, an MCP form or a plan decision waiting for an answer |
 | Background work | The reply's turn ended and it waited for work it left running |
+| Resting | A Codex agent in Persistent mode slept between two checks, using no model |
 | Waiting for the computer | Another chat had the computer reserved for a measurement (docs/RESERVATIONS.md) |
 | Waiting for a build slot | The builds running on the computer left no room for the reply's build |
 | Waiting for its turn | Another chat held what the reply reserved by name, such as its repository's landing turn |

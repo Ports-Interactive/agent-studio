@@ -121,6 +121,9 @@ pub enum RunEvent {
         /// the receipt, whose shape earlier releases validate strictly.
         #[serde(skip_serializing_if = "Option::is_none")]
         at: Option<String>,
+        /// The images the message carried, as the reply keeps them: references to the image store.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<crate::providers::ChatImage>,
     },
     AccountUsage {
         #[serde(rename = "accountUsage")]
@@ -189,6 +192,17 @@ pub enum RunEvent {
         revision: u64,
         text: String,
     },
+    /// A message the agent sent the user while its reply goes on: Codex's
+    /// `send_message_to_user_async`, as an answer or a finding a long reply does not hold back for
+    /// its end. It is a comment of the reply's work with the time it was sent, so a release that
+    /// does not know of these shows it as any other comment.
+    #[serde(rename = "progress")]
+    Interim {
+        id: String,
+        revision: u64,
+        text: String,
+        interim: String,
+    },
     Reasoning {
         id: String,
         revision: u64,
@@ -253,6 +267,8 @@ pub struct Decoder {
     pub proposed_plans: proposed_plan::ProposedPlans,
     workflows: workflow::WorkflowDecoder,
     progress: Vec<(String, String, u64)>,
+    /// The reply sent the user a message while it went on (`RunEvent::Interim`).
+    interim: bool,
     reasoning: reasoning::ReasoningDecoder,
     current_message: String,
     message_number: u64,
@@ -273,6 +289,22 @@ fn string(value: &Value, pointer: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+/// Milliseconds since 1970 on this computer's clock.
+pub(crate) fn now_ms() -> Option<u64> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+/// A moment as the page writes its own times: `at`, in milliseconds since 1970, or else now.
+pub(crate) fn moment(at: Option<i64>) -> Option<String> {
+    let at = match at {
+        Some(at) => at,
+        None => i64::try_from(now_ms()?).ok()?,
+    };
+    chrono::DateTime::from_timestamp_millis(at)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 impl Decoder {
     fn progress_event(&mut self, id: String, text: String, append: bool) -> Option<RunEvent> {
@@ -298,6 +330,30 @@ impl Decoder {
             revision: item.2,
             text: item.1.clone(),
         })
+    }
+    /// A message Codex sent the user while the turn goes on, which arrives whole.
+    fn interim_event(&mut self, item: &Value) -> Option<RunEvent> {
+        let sent = moment(item["completedAtMs"].as_i64());
+        let event = self.progress_event(string(item, "/id"), string(item, "/text"), false)?;
+        self.interim = true;
+        Some(match (event, sent) {
+            (RunEvent::Progress { id, revision, text }, Some(interim)) => RunEvent::Interim {
+                id,
+                revision,
+                text,
+                interim,
+            },
+            (event, _) => event,
+        })
+    }
+    /// Whether the reply's own agent rests between two checks (`activity::REST`).
+    pub fn resting(&self) -> bool {
+        self.tools.resting
+    }
+    /// Whether the reply already told the user something while it went on, which a turn that ends
+    /// without another word leaves as its response.
+    pub fn sent_interim(&self) -> bool {
+        self.interim
     }
     fn limit_reached(&mut self, text: String) -> Option<RunEvent> {
         if self
@@ -432,6 +488,14 @@ impl Decoder {
                 if let Some(item) = self.progress.iter().find(|p| p.0 == id) {
                     self.text = item.1.clone();
                 }
+            }
+            // A message sent while the turn goes on answers nothing yet: the reply's answer is
+            // still to come, whatever phase the message names.
+            "item/completed"
+                if params["item"]["type"] == "agentMessage"
+                    && params["item"]["delivery"] == "async" =>
+            {
+                events.extend(self.interim_event(&params["item"]));
             }
             "item/completed" if params["item"]["type"] == "agentMessage" => {
                 let item = &params["item"];

@@ -48,6 +48,8 @@
   import { toolVisual } from '$lib/tool-presentation';
   import { openLink } from '$lib/transport';
   import { recall } from '$lib/chat-recall';
+  import { clock as ticks } from '$lib/clock';
+  import { isRest } from '$lib/persistent-mode';
   import { revealedDisclosures } from '$lib/disclosures';
   import DiffTable from './DiffTable.svelte';
   import ToolIcon from './ToolIcon.svelte';
@@ -60,6 +62,7 @@
     finalText = '',
     work,
     continued = false,
+    settled = false,
     runId,
     connectionId,
     folder,
@@ -83,8 +86,13 @@
     finalText?: string;
     /** One part of a steered reply's work, arranged by the reply, instead of `blocks`. */
     work?: ActivityEntry[];
-    /** A steer follows this part: the reply went on in the next, which ends it. */
+    /** A steer, or a message to the user, follows this part: the reply went on in the next. */
     continued?: boolean;
+    /**
+     * The agent told the user what came of this part, so its work reads as history though the
+     * reply goes on.
+     */
+    settled?: boolean;
     /** The reply's run, which finds results kept on the computer that ran it. */
     runId?: string;
     connectionId?: string;
@@ -137,11 +145,14 @@
     owner ? undefined : replyStatus === 'running' ? 'writing' : 'cards',
   );
   const groups = $derived(groupActivityEntries(entries));
+  // While the reply runs, each call shows what it is doing in a row of its own until it folds
+  // into its group's summary.
+  const live = $derived(replyStatus === 'running' && !settled);
   // As the reader left them when the chat was last shown (`src/lib/chat-recall.ts`): the live
   // activity of a running reply and the Work history it becomes each recall their own.
   const disclosures = revealedDisclosures(
     recall(() => scope),
-    () => (replyStatus === 'running' ? 'live' : 'history'),
+    () => (live ? 'live' : 'history'),
   );
   // The sub-agents these calls hold, whose own calls show in their conversations.
   const agentIds = $derived.by(() => {
@@ -153,9 +164,6 @@
   function topLevel(tool: ToolActivity) {
     return !tool.parentId || !agentIds.has(tool.parentId);
   }
-  // While the reply runs, each call shows what it is doing in a row of its own until it folds
-  // into its group's summary.
-  const live = $derived(replyStatus === 'running');
   const memory = liveMemory();
   // The latest entry showing anything; its latest call keeps its row until the agent moves on,
   // or the user steers the reply, which begins its next part.
@@ -545,6 +553,8 @@
     folder,
     newFile: newFile(tool),
     writing: writing?.has(tool.id),
+    // Only a rest's row reads the clock, and only its day can change its words.
+    now: isRest(tool) && status === 'running' ? ticks.now : undefined,
   })}
   {@const child = tool.category === 'agent' && status === 'running' ? latestChild(tool) : undefined}
   <details
@@ -558,7 +568,7 @@
       <ToolIcon icon={act.icon} size={16} />
       <span class="live-line" title={act.hint}>
         {#if act.verb}<span class="live-verb"
-            >{act.verb}{#if status === 'running'}<span
+            >{act.verb}{#if status === 'running' && !isRest(tool)}<span
                 class="live-sheen"
                 data-text={act.verb}
                 aria-hidden="true"
@@ -587,7 +597,11 @@
                 >{doing.target}</span
               >{/if}</span
           >{/key}
-      {/if}
+      {:else if act.next}<span class="live-child" title={act.next}
+          ><CornerDownRight size={12} aria-hidden="true" /><span class="live-target"
+            >{act.next}</span
+          ></span
+        >{/if}
     </summary>
     {@render toolBody(tool)}
   </details>
@@ -659,11 +673,11 @@
 {#if entries.length}
   <div
     class="tool-activity"
-    class:live-activity={replyStatus === 'running'}
+    class:live-activity={live}
     aria-label="Tools, hooks and sub-agents"
     bind:this={root}
   >
-    {#if replyStatus === 'running' || !history}{@render timeline()}
+    {#if live || !history}{@render timeline()}
     {:else}
       <details
         class="activity-summary"

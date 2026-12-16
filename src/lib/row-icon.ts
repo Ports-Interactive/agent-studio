@@ -6,7 +6,9 @@ import type { PcMark } from './pc-reservations';
  * a hammer and a flag side by side). Everything else the chat does still reads on hover and in its
  * running reply's cards.
  */
-export type RowIcon = PcMark | { kind: 'compacting' | 'snoozed' | 'limited' | 'monitor' };
+export type RowIcon =
+  | PcMark
+  | { kind: 'compacting' | 'snoozed' | 'limited' | 'monitor' | 'resting' };
 
 /** Something the chat has under way on this computer, its own measurement included. */
 const runs = (mark: PcMark) =>
@@ -18,7 +20,8 @@ const runs = (mark: PcMark) =>
  * reply compacts its context; you snoozed the chat; a usage limit holds it back; something of its own
  * runs here, what began first of several, so the icon stays until that ends; a Monitor of its own
  * still watches; it waits for the computer, a build slot, room or its turn, so that an hourglass
- * says nothing of its own runs; it holds a turn.
+ * says nothing of its own runs; its agent rests between two checks (persistent-mode.ts), whose moon
+ * stands in the running time's place as the question mark does; it holds a turn.
  */
 export function rowIcon(row: {
   /** Where the chat stands with this computer, what runs first (`pcMarks`). */
@@ -28,6 +31,7 @@ export function rowIcon(row: {
   snoozed?: boolean;
   limited?: boolean;
   monitored?: boolean;
+  resting?: boolean;
 }): RowIcon | undefined {
   if (row.asking) return undefined;
   if (row.compacting) return { kind: 'compacting' };
@@ -36,5 +40,6 @@ export function rowIcon(row: {
   const running = row.marks.find(runs);
   if (running) return running;
   if (row.monitored) return { kind: 'monitor' };
-  return row.marks[0];
+  const [standing] = row.marks;
+  return row.resting && (!standing || standing.kind === 'turn') ? { kind: 'resting' } : standing;
 }

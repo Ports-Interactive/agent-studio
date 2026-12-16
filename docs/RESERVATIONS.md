@@ -262,7 +262,10 @@ for beside the wait, in the same request. Either way the chat counts as waiting 
 and its row's hourglass go, and so does its place among the chats waiting and in the report's time
 waited. Codex's `pc_wait` says so, so that its agents call it once nothing is left to do but what
 waits. One whose own reservation holds the others meanwhile hears that too, with the choice to wait
-for its window or to release (`went_on_status`).
+for its window or to release (`went_on_status`). A message the agent sends the user meanwhile says
+nothing of it, since the same request may have asked for both. An agent in Persistent mode can also
+rest beside the wait, which then goes on: its answer ends the rest (`ANSWERED_WHILE_RESTING`), where
+the agent would otherwise sleep on, for hours if need be.
 
 An agent may work on rather than wait, as long as it keeps no other chat waiting (the user,
 2026-12-16, for Codex chats beside Claude ones). So what comes for a chat reaches it whether or not
@@ -270,7 +273,8 @@ it waits in `pc_wait`: its reservation's window opening, its turn at a name or l
 build slot or room kept for it (`grant_news`). Until then only `pc_wait` told it, and a chat that
 worked on could hold the computer, a landing turn or a kept slot without knowing it while the
 others waited for nothing. A chat whose `pc_wait` runs hears it from that wait (`Listening`);
-another hears it as a message, with its next tool call, or at once while its reply only waits.
+another hears it as a message, with its next tool call, or at once while its reply only waits or its
+agent rests.
 Nothing is said twice: what a wait, a reservation's answer or a turn's answer already told, no
 message tells again, and a wait hears at once what came before it began.
 
@@ -427,6 +431,12 @@ runs nothing to watch, and a chat inside WSL, whose work this computer's reading
 not watched. The Reservations window marks a held turn kept for its chat's next reply, or whose
 work has used no CPU, and the chat's row in the sidebar says so on hover.
 
+A Codex agent in Persistent mode can **rest** for hours with its reply running on, so nothing takes
+what its chat holds from it. Once it has rested for a minute (`REST_HOLDS`) while other chats are in
+line for a name it holds, or while the window of its own measurement is open, it is told so, once for
+each thing it holds, which wakes it to release it, or to sleep on because its work still needs it
+(`wake_holders`).
+
 ## Merge trains
 
 Landing one chat at a time still redid work when several chats were ready together: every push
@@ -513,15 +523,17 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   and with what to do next (`WHILE_WAITING`), the CLI begins a turn, and the reply waits on after it.
   The reply does not end before the CLI replayed the message, so one sent just as that work reports
   is read too. A wait for a workflow run's end (`workflow_status` with `wait: true`) answers with the
-  message. What Agent Studio itself tells a chat goes the same way, such as that the work it runs
+  message. A Codex agent that rests in Persistent mode, for hours if need be, is woken by it: the
+  message goes to its turn with what to do next (`WHILE_RESTING`). What Agent Studio itself tells a
+  chat goes the same way, such as that the work it runs
   under a turn may have stalled, which a chat waiting on that work used to hear only once it ended.
   Only the chat's own agent reads it, never a sub-agent: Claude names a
   sub-agent's calls with `agent_id`, and a Codex sub-agent works in a thread of its own, which
   the gate compares with the chat's. The reply shows it in its Work history as a record of its
   own, Message from another chat, with the text in its details. A chat that is not replying
   cannot read one, so the sender is told at once, and a message its reader's reply ended before
-  reading goes back to its sender as a notice. Codex refuses a steer without input, so no message
-  reaches a chat as the user's. The window's snapshot lists the messages chats sent each other
+  reading goes back to its sender as a notice. Codex refuses a steer without input, so only a rest
+  is ended by one, with the message as its text, which says that it is not the user's. The window's snapshot lists the messages chats sent each other
   that their readers have not read yet (`messages`: an id, sender, reader, when it was sent and
   whether it asks to hand over), published as one is sent, read or goes back, so the sidebar
   draws each as a wire from its sender's row to its reader's and marks the reader's row with an

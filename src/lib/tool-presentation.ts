@@ -1,5 +1,6 @@
 import type { ToolActivity } from './activity';
 import { relativeFilePath } from './file-changes';
+import { isRest } from './persistent-mode.ts';
 
 /** Icons of tool calls, drawn by ToolIcon. */
 export type ToolIconKey =
@@ -67,6 +68,7 @@ export type ToolIconKey =
   | 'compare'
   | 'hook'
   | 'background'
+  | 'rest'
   | 'tool';
 
 export type CommandKind = Extract<
@@ -903,6 +905,8 @@ export function toolVisual(
       : { icon: 'web', title: tool.name, detail: tool.query };
   if (tool.operation === 'sendMessage' || tool.operation === 'receivedMessage')
     return { icon: 'message', title: tool.name, detail: tool.detail };
+  // A rest between two checks, with what the agent said it will do after it.
+  if (isRest(tool)) return { icon: 'rest', title: tool.name, detail: tool.detail };
   if (tool.operation === 'listAgents')
     return { icon: 'directory', title: tool.name, detail: tool.detail };
   if (tool.operation === 'toolSearch')

@@ -51,6 +51,8 @@ enum Kind {
     /// The reply waits for its turn at a named reservation, such as its repository's landing
     /// (`reservations::named`).
     Turn,
+    /// The agent rests between two checks, as one in Codex's Persistent mode does for hours.
+    Resting,
     Compaction,
     Other,
     /// Before the reply's turn began, not yet known to be the CLI getting ready or the first
@@ -78,6 +80,7 @@ impl Kind {
             Kind::Held => "held",
             Kind::Slot => "slot",
             Kind::Turn => "turn",
+            Kind::Resting => "resting",
             Kind::Compaction => "compaction",
             Kind::Other => "other",
         }
@@ -369,6 +372,10 @@ impl Ledger {
             }
             return;
         }
+        // A rest lasts until its time comes, whatever the reply left running meanwhile.
+        if waits(Wait::Rest) {
+            return self.add(Kind::Resting, time);
+        }
         self.add(
             if self.background {
                 Kind::Background
@@ -484,17 +491,21 @@ impl Ledger {
             return;
         }
         let item = params["item"]["type"].as_str().unwrap_or_default();
-        let written = matches!(item, "reasoning" | "agentMessage" | "plan");
-        let call = matches!(
-            item,
-            "commandExecution"
-                | "fileChange"
-                | "mcpToolCall"
-                | "dynamicToolCall"
-                | "webSearch"
-                | "imageView"
-                | "collabAgentToolCall"
-        );
+        // A message sent while the turn goes on is a call that returns at once.
+        let sent = item == "agentMessage" && params["item"]["delivery"] == "async";
+        let written = matches!(item, "reasoning" | "agentMessage" | "plan") && !sent;
+        let call = sent
+            || matches!(
+                item,
+                "commandExecution"
+                    | "fileChange"
+                    | "mcpToolCall"
+                    | "dynamicToolCall"
+                    | "webSearch"
+                    | "imageView"
+                    | "collabAgentToolCall"
+                    | "sleep"
+            );
         match value["method"].as_str().unwrap_or_default() {
             "turn/started" => {
                 self.ready(now);
@@ -576,10 +587,11 @@ impl Ledger {
                     self.waits.remove(&tool.id);
                 }
             },
+            // A reply works on past a question that does not hold it up.
             RunEvent::Question { question, .. } => pending(
                 &mut self.asking,
                 format!("question:{}", question.id),
-                question.status == "pending",
+                question.status == "pending" && !question.nonblocking,
             ),
             RunEvent::Elicitation { elicitation } => pending(
                 &mut self.asking,
@@ -609,7 +621,7 @@ impl Ledger {
             }
             // A note of the model's own begins a stretch of the reply's work. Agent Studio's
             // notices about the session are not the model's.
-            RunEvent::Progress { id, .. }
+            RunEvent::Progress { id, .. } | RunEvent::Interim { id, .. }
                 if !id.starts_with("studio-") && self.noted.insert(id.clone()) =>
             {
                 self.notes.push(NoteMark {
@@ -742,6 +754,20 @@ mod tests {
     }
     fn result(id: &str) -> Value {
         json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"PRIVATE"}]}})
+    }
+    fn asks(status: &str, nonblocking: bool) -> RunEvent {
+        RunEvent::Question {
+            question: crate::providers::questions::Request {
+                id: "q".into(),
+                revision: 1,
+                status: status.into(),
+                questions: vec![],
+                plan_approval: None,
+                nonblocking,
+                response: None,
+            },
+            draft: None,
+        }
     }
 
     #[test]
@@ -884,17 +910,7 @@ mod tests {
     fn a_question_a_compaction_and_background_work_outrank_what_else_goes_on() {
         let mut run = Run::new();
         run.claude(prompt());
-        let question = |status: &str| RunEvent::Question {
-            question: crate::providers::questions::Request {
-                id: "q".into(),
-                revision: 1,
-                status: status.into(),
-                questions: vec![],
-                plan_approval: None,
-                response: None,
-            },
-            draft: None,
-        };
+        let question = |status: &str| asks(status, false);
         run.wait(1000).stream(block(
             0,
             json!({"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{}}),
@@ -985,6 +1001,38 @@ mod tests {
             ]
         );
         assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn a_persistent_reply_rests_between_its_checks_and_works_on_past_its_questions() {
+        let mut run = Run::new();
+        let about = |method: &str, item: Value| json!({"method":method,"params":{"threadId":"root","turnId":"t","item":item}});
+        run.wait(400)
+            .codex(json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"t"}}}));
+        // A message sent while the turn goes on is a call: the next request follows it.
+        let sent = json!({"id":"m1","type":"agentMessage","text":"Deployed","phase":"final_answer","delivery":"async"});
+        run.wait(2000).codex(about("item/started", sent.clone()));
+        run.codex(about("item/completed", sent));
+        // A question that holds nothing up leaves the time with what the reply does.
+        run.event(asks("pending", true));
+        let rest = json!({"id":"s1","type":"sleep","durationMs":1_800_000});
+        run.wait(1500).codex(about("item/started", rest.clone()));
+        // A command left running meanwhile is what the reply rests for.
+        run.wait(1_800_000).codex(about("item/completed", rest));
+        run.wait(900)
+            .codex(about("item/started", json!({"id":"r1","type":"reasoning"})));
+        run.wait(5000).codex(
+            json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"t","status":"completed"}}}),
+        );
+        assert_eq!(
+            run.spent(),
+            [
+                ("resting", 1_800_000),
+                ("startup", 400),
+                ("thinking", 5000),
+                ("waiting", 4400),
+            ]
+        );
     }
 
     #[test]

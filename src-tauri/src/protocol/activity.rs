@@ -97,6 +97,10 @@ pub struct ToolActivity {
     /// the task, which the CLI reports once it completes, fails, or is stopped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+    /// When a rest (`REST`) ends by itself, in milliseconds since 1970 on this computer's clock. A
+    /// message to the reply ends it sooner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<u64>,
     facts: Vec<ActivityFact>,
     sources: Vec<Source>,
     agents: Vec<AgentActivity>,
@@ -114,8 +118,25 @@ pub enum Wait {
     Hook,
     /// Another chat holds this computer for a measurement (`reservations`).
     Held,
+    /// The agent rests between two checks (`REST`), using no model.
+    Rest,
 }
+/// The operation of a record that stands for a rest: Codex's `clock.sleep`, with which a reply in
+/// Persistent mode waits between its checks, for hours if need be, and which a message wakes.
+pub const REST: &str = "rest";
+/// The tool with which a Codex chat's agent says what it will do once it wakes. Codex's own
+/// instructions for Persistent mode ask for it by this name, and leave it to the client to offer
+/// (`providers::up_next`).
+pub const UP_NEXT: &str = "update_up_next";
 impl ToolActivity {
+    /// Whether the record is a rest of the reply's own agent, or of a sub-agent of it.
+    pub fn is_rest(&self) -> bool {
+        self.operation.as_deref() == Some(REST)
+    }
+    /// Whether it is a rest of the reply's own agent, which leaves nobody at work in the reply.
+    pub fn is_own_rest(&self) -> bool {
+        self.is_rest() && self.parent_id.is_none()
+    }
     /// The reported description of the call.
     pub fn detail(&self) -> Option<&str> {
         self.detail.as_deref()
@@ -141,6 +162,7 @@ impl ToolActivity {
                 .any(|a| a.status == "running" && !a.background && a.parent_id.is_none())
                 .then_some(Wait::Agents),
             _ if self.status != "running" || self.background => None,
+            _ if self.is_rest() => Some(Wait::Rest),
             _ if self.operation.as_deref() == Some("pcWait") => Some(Wait::Held),
             // A workflow run's agents do the work the reply waits for.
             _ if self.operation.as_deref() == Some("workflowWait") => Some(Wait::Agents),
@@ -245,6 +267,7 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         input: None,
         output: None,
         background: false,
+        until: None,
         facts: vec![],
         sources: vec![],
         agents: vec![],
@@ -534,6 +557,12 @@ pub struct ToolDecoder {
     origin: Option<std::time::Instant>,
     /// Sub-agents that run: since when, and what each ran before this stretch.
     agent_clocks: HashMap<String, (std::time::Instant, u64)>,
+    /// What the agent said it will do after its next rest, and what it had done until then, which
+    /// that rest's record says (`UP_NEXT`).
+    up_next: Option<String>,
+    done: Option<String>,
+    /// The reply's own agent rests now.
+    pub resting: bool,
 }
 impl ToolDecoder {
     /// The reply's records count their start from `origin`, the moment the reply began.
@@ -571,6 +600,9 @@ impl ToolDecoder {
             return out;
         }
         if self.codex_hook(value, root, &mut out) {
+            return out;
+        }
+        if self.codex_rest(value, thread == root, &mut out) {
             return out;
         }
         if matches!(method, "item/started" | "item/completed") && kind == "dynamicToolCall" {
@@ -654,6 +686,78 @@ impl ToolDecoder {
             self.codex(&event, &mut out);
         }
         out
+    }
+    /// Codex's rests between two checks, and what the agent says it will do after the next one,
+    /// which shows on that rest's record rather than as a call of its own. Returns whether the line
+    /// was about either.
+    fn codex_rest(&mut self, value: &Value, own: bool, out: &mut Vec<ToolActivity>) -> bool {
+        let started = match value["method"].as_str() {
+            Some("item/started") => true,
+            Some("item/completed") => false,
+            _ => return false,
+        };
+        let (params, item) = (&value["params"], &value["params"]["item"]);
+        match item["type"].as_str().unwrap_or_default() {
+            "sleep" => {
+                let Some(id) = field(item, "id") else {
+                    return true;
+                };
+                let thread = params["threadId"].as_str().unwrap_or_default();
+                let id = format!("codex:{thread}:{id}");
+                let mut tool = self.existing(&id).unwrap_or_else(|| {
+                    let mut tool = fresh(id, "tool", "Rest");
+                    tool.operation = Some(REST.into());
+                    if own {
+                        tool.detail = self.up_next.clone();
+                        if let Some(done) = self.done.take() {
+                            fact(&mut tool, "Done so far", done);
+                        }
+                    } else {
+                        tool.parent_id = Some(thread.into());
+                    }
+                    tool
+                });
+                let began = item["startedAtMs"].as_u64();
+                if tool.until.is_none() {
+                    // A transcript read afterwards names when the rest began.
+                    let from = if started { super::now_ms() } else { began };
+                    tool.until = from
+                        .zip(item["durationMs"].as_u64())
+                        .map(|(from, rests)| from.saturating_add(rests));
+                }
+                if own {
+                    self.resting = started;
+                }
+                if !started {
+                    tool.status = "complete".into();
+                    tool.elapsed_ms = item["completedAtMs"]
+                        .as_u64()
+                        .zip(began)
+                        .map(|(ended, began)| ended.saturating_sub(began))
+                        .filter(|ms| *ms <= progress::MAX_ELAPSED_MS);
+                }
+                self.publish(tool, out);
+                true
+            }
+            "dynamicToolCall" | "mcpToolCall" if item["tool"] == UP_NEXT => {
+                let refused = item["success"] == false || item["status"] == "failed";
+                if own && !started && !refused {
+                    let said = &item["arguments"];
+                    self.up_next = field(said, "status");
+                    if let Some(done) = field(said, "history_summary") {
+                        self.done = Some(done);
+                    }
+                }
+                true
+            }
+            // What the user writes can change what comes next, so the agent says it again.
+            "userMessage" if own => {
+                self.up_next = None;
+                self.done = None;
+                false
+            }
+            _ => false,
+        }
     }
     fn existing(&self, id: &str) -> Option<ToolActivity> {
         self.tools.iter().find(|t| t.id == id).cloned()

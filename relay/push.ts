@@ -10,6 +10,7 @@ import {
   attentionKeys,
   awaitingAnswer,
   chatNotification,
+  messageKeys,
   noticeBodyLimit,
   noticeTitleLimit,
   notificationLine,
@@ -37,6 +38,17 @@ function jobRequests(job: RelayJob) {
       : [];
   });
   return { questions, elicitations };
+}
+/** The messages a run's agent sent the user while its reply goes on, as its job reports them. */
+function jobInterim(job: RelayJob): NonNullable<Message['interim']> {
+  return job.events.flatMap((event) => {
+    const value = event as { kind?: unknown; id?: unknown; interim?: unknown };
+    return value?.kind === 'progress' &&
+      typeof value.id === 'string' &&
+      typeof value.interim === 'string'
+      ? [{ id: value.id, at: value.interim }]
+      : [];
+  });
 }
 /** A running reply's job waits for the user's answer, so its chat counts as pending. */
 export function jobAwaitsAnswer(job: RelayJob): boolean {
@@ -204,7 +216,7 @@ function jobReply(
     }
   }
   if (answer) blocks.push({ type: 'markdown', text: answer });
-  return { blocks, error, questions, elicitations, proposedPlans };
+  return { blocks, error, questions, elicitations, proposedPlans, interim: jobInterim(job) };
 }
 export type PushSender = (
   subscription: webpush.PushSubscription,
@@ -611,7 +623,7 @@ export function pushService({
             kind: status,
             ...chatNotification(status, conversation, message),
           }));
-        } else if (status === 'running')
+        } else if (status === 'running') {
           // Keys already announced still refresh an alert that is being held.
           for (const key of attentionKeys(message))
             enqueue(next, `${message.runId}:${key}`, () => ({
@@ -619,6 +631,15 @@ export function pushService({
               kind: 'attention',
               ...chatNotification('attention', conversation, message, key),
             }));
+          // What its agent tells the user while the reply goes on, perhaps for days.
+          if (message.interim?.length && !quiet(conversation.id))
+            for (const key of messageKeys(message, now()))
+              enqueue(next, `${message.runId}:${key}`, () => ({
+                ...base,
+                kind: 'complete',
+                ...chatNotification('complete', conversation, message, key),
+              }));
+        }
       }
       // A deleted chat's alerts lead nowhere.
       const kept = new Set(after.conversations.map((c) => c.id));
@@ -715,17 +736,18 @@ export function pushService({
           ? 'attention'
           : undefined;
       const chat = request.data.conversationId;
-      if (!kind || isolated(chat)) return;
-      if (kind !== 'attention' && !keeper(kind, chat) && quiet(chat)) return;
+      // What its agent told the user while the reply goes on.
+      const told =
+        job.status === 'running' && !quiet(chat)
+          ? messageKeys({ interim: jobInterim(job) }, now())
+          : [];
+      if ((!kind && !told.length) || isolated(chat)) return;
+      if (kind && kind !== 'attention' && !keeper(kind, chat) && quiet(chat)) return;
       try {
         const next = pruned();
         // Built at most once per update, and only for an alert that goes out or is refreshed.
         let reply: Reply | undefined;
-        for (const key of kind === 'attention'
-          ? questions.length || elicitations.length
-            ? attentionKeys({ blocks: [], questions, elicitations })
-            : ['attention']
-          : ['terminal'])
+        const alert = (kind: 'complete' | 'error' | 'cancelled' | 'attention', key: string) =>
           enqueue(next, `${job.id}:${key}`, () => ({
             kind,
             conversationId: request.data.conversationId,
@@ -737,6 +759,14 @@ export function pushService({
               key,
             ),
           }));
+        if (kind)
+          for (const key of kind === 'attention'
+            ? questions.length || elicitations.length
+              ? attentionKeys({ blocks: [], questions, elicitations })
+              : ['attention']
+            : ['terminal'])
+            alert(kind, key);
+        for (const key of told) alert('complete', key);
         save(next);
         void drain();
       } catch {

@@ -147,8 +147,11 @@
       config.connectionId === WORKFLOW_ACCOUNT ? '' : ((config.connectionId as string) ?? ''),
     ),
   );
-  const levels = $derived(
-    models.find((m) => m.id === config.model)?.levels ?? ['low', 'medium', 'high'],
+  const chosenModel = $derived(models.find((m) => m.id === config.model));
+  const levels = $derived(chosenModel?.levels ?? ['low', 'medium', 'high']);
+  // Codex's Persistent mode, for a step whose agent works on until its goal is met.
+  const persistentOffered = $derived(
+    provider === 'codex' && (!!config.persistent || !!chosenModel?.persistent),
   );
   function chooseComputer(id: string) {
     if (id === '') {
@@ -351,6 +354,7 @@
             connectionId: '',
             model: remembered.model,
             reasoning: remembered.reasoning,
+            persistent: undefined,
           });
         }}
       />
@@ -379,11 +383,16 @@
         options={models.length ? models : [{ id: '', name: 'CLI default' }]}
         value={(config.model as string) ?? ''}
         onchange={(value) => {
-          const listed = models.find((m) => m.id === value)?.levels ?? [];
+          const next = models.find((m) => m.id === value);
+          const listed = next?.levels ?? [];
           const reasoning = listed.includes(String(config.reasoning))
             ? config.reasoning
             : highestReasoning(listed);
-          chooseAgent({ model: value, reasoning });
+          chooseAgent({
+            model: value,
+            reasoning,
+            ...(config.persistent && !next?.persistent ? { persistent: undefined } : {}),
+          });
         }}
       />
     </div>
@@ -1100,6 +1109,7 @@
       {/if}
     {:else if type === 'agent'}
       {@render agentFields()}
+      {#if persistentOffered}{@render toggle('Persistent mode', 'persistent')}{/if}
       {@render text('Prompt', 'prompt', 6, 'What the agent should do')}
       {@render text('Chat title', 'title')}
       {@render text('One chat per', 'chatKey', 0, '{{trigger.id}}')}

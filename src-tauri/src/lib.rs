@@ -1680,14 +1680,21 @@ async fn pending_workflow_calls(
 }
 #[tauri::command]
 async fn steer_run(
+    app: tauri::AppHandle,
     questions: State<'_, providers::questions::Questions>,
     call: calls::Call,
     run_id: String,
     connection_id: Option<String>,
-    input: providers::steering::Input,
+    input: providers::steering::Message,
 ) -> Result<(), String> {
-    call.once(questions.1.send(&run_id, connection_id.as_deref(), input))
-        .await
+    let hub = questions.1.clone();
+    call.once(async move {
+        let (input, mut carried) = input.split()?;
+        chat_images::fill(&app, &mut carried.images).await?;
+        hub.deliver(&run_id, connection_id.as_deref(), input, carried)
+            .await
+    })
+    .await
 }
 /// Signs in to the selected profile's CLI. Claude Code and Codex sign in without a terminal:
 /// their sign-in page opens in the browser, and windows follow the sign-in through

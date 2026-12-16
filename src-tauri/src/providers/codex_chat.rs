@@ -3,7 +3,7 @@
 //! One app-server process serves a conversation's replies in turn until it is released.
 use super::RunRequest;
 use crate::pool::{Line, Process, INTERRUPT_GRACE};
-use crate::protocol::Decoder;
+use crate::protocol::{activity::UP_NEXT, Decoder};
 use crate::runner::EventSink;
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
@@ -79,6 +79,8 @@ const HELD_BACK: &[&str] = &[
     "pc_land",
     "pc_stop",
     "chat_message",
+    // Loaded in a chat that begins in Persistent mode, whose agent calls it before every rest.
+    UP_NEXT,
 ];
 /// The workflow tools held back too, except for an orchestrator, whose work they are. A static
 /// workflow's assistant reads and saves its workflow before every change, so workflow_read and
@@ -91,7 +93,7 @@ const HELD_BACK_WORKFLOW: &[&str] = &[
 ];
 /// The namespace of the tools held back, as Claude Code names Agent Studio's MCP server.
 pub const NAMESPACE: &str = "agent_studio";
-const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, and building and running workflows.";
+const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
 
 /// Whether a dynamic tool call comes from a tool Agent Studio registered: one of its own, or one
 /// in `NAMESPACE`. A chat begun before 2026-11-19 keeps its tools outside the namespace.
@@ -125,6 +127,7 @@ fn dynamic_tools(request: &RunRequest) -> Vec<Value> {
         super::sent_files::codex_tool(),
         super::sent_files::codex_compare_tool(),
         super::artifact_tool::codex_tool(),
+        super::up_next::codex_tool(),
     ];
     tools.extend(crate::screens::tools::codex_tools());
     // A saved conversation can reserve this computer for a measurement (reservations.rs).
@@ -138,7 +141,9 @@ fn dynamic_tools(request: &RunRequest) -> Vec<Value> {
     ));
     let (held, mut tools): (Vec<Value>, Vec<Value>) = tools.into_iter().partition(|tool| {
         let name = tool["name"].as_str().unwrap_or_default();
-        HELD_BACK.contains(&name) || (!orchestrator && HELD_BACK_WORKFLOW.contains(&name))
+        let used_often = name == UP_NEXT && request.agent.persists();
+        (HELD_BACK.contains(&name) && !used_often)
+            || (!orchestrator && HELD_BACK_WORKFLOW.contains(&name))
     });
     let held: Vec<Value> = held
         .into_iter()
@@ -233,8 +238,14 @@ fn turn_params(request: &RunRequest, thread: &str) -> Value {
             input.push(json!({"type":"image","url":image.data_url()}));
         }
     }
-    if !request.agent.reasoning.is_empty() {
-        params["effort"] = json!(request.agent.reasoning);
+    // Persistent mode is an effort to Codex: the next turn without it names the chat's own again.
+    let effort = if request.agent.persists() {
+        crate::models::PERSISTENT
+    } else {
+        request.agent.reasoning.as_str()
+    };
+    if !effort.is_empty() {
+        params["effort"] = json!(effort);
     }
     // Fast mode is this turn's service tier, never the thread's, so a turn without the
     // setting runs at the speed the CLI profile configures. Codex takes `fast` for its Fast
@@ -250,7 +261,7 @@ fn turn_params(request: &RunRequest, thread: &str) -> Value {
     }
     if !request.agent.model.is_empty() {
         params["collaborationMode"] = json!({"mode":if request.agent.plan_mode {"plan"} else {"default"},
-            "settings":{"model":request.agent.model,"reasoning_effort":if request.agent.reasoning.is_empty() {Value::Null} else {json!(request.agent.reasoning)},"developer_instructions":null}});
+            "settings":{"model":request.agent.model,"reasoning_effort":if effort.is_empty() {Value::Null} else {json!(effort)},"developer_instructions":null}});
     }
     params
 }
@@ -266,6 +277,12 @@ enum Kind {
     Turn,
     Interrupt,
     Steer,
+    /// The user's answer to questions Codex does not wait for (`Questions`).
+    Answer,
+    /// What other chats wrote to an agent that rests.
+    Note,
+    /// A call the agent left running has its answer, which ends its rest.
+    Wake,
 }
 
 async fn send(
@@ -283,6 +300,46 @@ async fn send(
         .write_all(format!("{}\n", json!({"id":id,"method":method,"params":params})).as_bytes())
         .await
         .map_err(|_| "Could not send the Codex request".into())
+}
+
+/// A message to a running turn as the items of its input, what it carries as native ones.
+fn steer_input(text: &str, carried: &super::steering::Carried) -> Vec<Value> {
+    let mut input = vec![json!({"type":"text","text":text,"text_elements":[]})];
+    for skill in &carried.skills {
+        input.push(json!({"type":"skill","name":skill.name,"path":skill.path}));
+    }
+    for mention in &carried.mentions {
+        input.push(json!({"type":"mention","name":mention.name,"path":mention.path}));
+    }
+    for (index, image) in carried.images.iter().enumerate() {
+        let label = format!(
+            "Image {} attached to this message. Filename: {}",
+            index + 1,
+            json!(image.name)
+        );
+        input.push(json!({"type":"text","text":label,"text_elements":[]}));
+        input.push(json!({"type":"image","url":image.data_url()}));
+    }
+    input
+}
+/// Sends a message to the running turn, whose model reads it once the call it runs returns. A rest
+/// ends at once.
+async fn steer(
+    process: &mut Process,
+    pending: &mut HashMap<u64, Kind>,
+    kind: Kind,
+    (thread, turn): (&str, &str),
+    text: &str,
+    carried: &super::steering::Carried,
+) -> Result<(), String> {
+    send(
+        process,
+        pending,
+        kind,
+        "turn/steer",
+        json!({"threadId":thread,"expectedTurnId":turn,"input":steer_input(text, carried)}),
+    )
+    .await
 }
 
 async fn start_turn(
@@ -385,6 +442,17 @@ pub async fn run(
     let request = &mut effective;
     let mut pending: HashMap<u64, Kind> = HashMap::new();
     let mut steering = HashMap::new();
+    // Answers on their way as messages to the turn, and whether it asked any such question.
+    let mut answers = HashMap::new();
+    let mut asked = false;
+    // The agent's own calls of the reservation tools without their answer yet, by request.
+    let mut pc_calls = std::collections::HashSet::new();
+    // A reply in Persistent mode goes on for hours by itself, resting between its checks, which
+    // Windows' power plans take for a computer nobody uses.
+    let _awake = (request.agent.persists() && !crate::server::active())
+        .then(|| crate::shutdown::stay_awake("A chat works in Persistent mode"))
+        .flatten();
+    questions.steering.carries();
     let mut decoder = Decoder::default();
     if let Some(began) = channel.and_then(EventSink::began) {
         decoder.time_from(began);
@@ -440,6 +508,8 @@ pub async fn run(
     let mut mail = questions.pc.as_ref().map(|pc| pc.mail());
     loop {
         let only_waits = questions.workflow.waits();
+        let resting = decoder.resting();
+        let mut answered = false;
         let pc_rx = questions.pc.as_mut().map(|pc| &mut pc.rx);
         tokio::select! {
             biased;
@@ -470,22 +540,41 @@ pub async fn run(
                 return Ok(("cancelled".into(), decoder.text));
             }
             Some(delivery) = questions.rx.recv(), if !cancelling => {
-                let live = questions.can_deliver(&delivery);
-                let result = if live { process.stdin.write_all(format!("{}\n", delivery.payload).as_bytes()).await.map_err(|_| "Could not send answers to Codex.".to_string()) } else { Err("This request is no longer waiting.".into()) };
-                let failed = live && result.is_err();
-                questions.delivered(delivery, result);
-                if failed { process.healthy = false; return Err("Could not send answers to Codex.".into()); }
+                if !questions.can_deliver(&delivery) {
+                    questions.delivered(delivery, Err("This request is no longer waiting.".into()));
+                    continue;
+                }
+                let id = process.next_id;
+                let sent = match &delivery.message {
+                    // Codex confirms it once the turn takes the message.
+                    Some(text) => steer(process, &mut pending, Kind::Answer, (&thread, &turn), text, &Default::default()).await.is_ok(),
+                    // Skipped questions the agent does not wait for send nothing.
+                    None if delivery.payload.is_null() => true,
+                    None => process.stdin.write_all(format!("{}\n", delivery.payload).as_bytes()).await.is_ok(),
+                };
+                if !sent {
+                    questions.delivered(delivery, Err("Could not send answers to Codex.".into()));
+                    process.healthy = false;
+                    return Err("Could not send answers to Codex.".into());
+                }
+                if delivery.message.is_some() { answers.insert(id, delivery); }
+                else {
+                    answered = !delivery.payload.is_null();
+                    questions.delivered(delivery, Ok(()));
+                }
             },
             Some(delivery) = questions.workflow.rx.recv(), if !cancelling => {
                 let result = if questions.workflow.can_deliver(&delivery) {
                     process.stdin.write_all(format!("{}\n", delivery.payload).as_bytes()).await.map_err(|_| "Could not send the workflow's answer to Codex.".to_string())
                 } else { Err("Codex is no longer waiting for this workflow call.".into()) };
+                answered = result.is_ok();
                 questions.workflow.delivered(delivery, result);
             },
             Some(delivery) = questions.elicitation.rx.recv(), if !cancelling => {
                 let result = if questions.elicitation.can_deliver(&delivery) {
                     process.stdin.write_all(format!("{}\n", delivery.payload).as_bytes()).await.map_err(|_| "Could not send MCP input to Codex.".to_string())
                 } else { Err("This MCP request is no longer waiting.".into()) };
+                answered = result.is_ok();
                 questions.elicitation.delivered(delivery, result);
             },
             // The answer to a call of the reservation tools, which may have waited for the computer.
@@ -494,19 +583,26 @@ pub async fn run(
                     process.healthy = false;
                     return Err("Could not answer the reservation tool.".into());
                 }
+                answered = pc_calls.remove(&answer["id"].to_string());
             },
             Some(delivery) = questions.steering.rx.recv(), if !cancelling => {
                 let id = process.next_id;
-                let result = send(process, &mut pending, Kind::Steer, "turn/steer", json!({
-                    "threadId":thread, "expectedTurnId":turn,
-                    "input":[{"type":"text","text":delivery.input.text,"text_elements":[]}]
-                })).await;
+                let result = steer(process, &mut pending, Kind::Steer, (&thread, &turn), &delivery.input.text, &delivery.carried).await;
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
             },
-            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !cancelling => {
-                if let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) {
+            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if (only_waits || resting) && !cancelling => {
+                let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
+                if !resting {
                     questions.workflow.end_waits(&format!("{}\n\n{messages}", super::workflow_calls::WAIT_ENDED_BY_MESSAGE));
+                    continue;
+                }
+                // A resting agent makes no call to read it with until its rest ends, which can be
+                // hours away: the message wakes it.
+                let text = format!("{messages}\n\n{}", crate::reservations::tools::WHILE_RESTING);
+                if steer(process, &mut pending, Kind::Note, (&thread, &turn), &text, &Default::default()).await.is_err() {
+                    process.healthy = false;
+                    return Err("Could not hand Codex another chat's message.".into());
                 }
             },
             line = process.lines.recv() => {
@@ -522,9 +618,21 @@ pub async fn run(
                     && value["params"]["turnId"].as_str().is_some_and(|id| !turn.is_empty() && id != turn) { continue; }
                 if let Some(id) = value["id"].as_u64().filter(|_| value.get("method").is_none()) {
                     let Some(kind) = pending.remove(&id) else { continue; };
+                    let accepted = value["result"]["turnId"] == turn && value.get("error").is_none();
+                    if kind == Kind::Answer {
+                        if let Some(delivery) = answers.remove(&id) {
+                            if accepted { questions.workflow.end_waits(super::workflow_calls::WAIT_INTERRUPTED); }
+                            questions.delivered(delivery, if accepted { Ok(()) } else { Err("Codex did not take this answer. Send it again, or write it as a message.".into()) });
+                        }
+                        continue;
+                    }
+                    if kind == Kind::Note {
+                        if accepted { questions.workflow.end_waits(super::workflow_calls::WAIT_ENDED_BY_MESSAGE); }
+                        continue;
+                    }
                     if kind == Kind::Steer {
                         if let Some(delivery) = steering.remove(&id) {
-                            let result = if value["result"]["turnId"] == turn && value.get("error").is_none() { Ok(()) }
+                            let result = if accepted { Ok(()) }
                             else { Err("Codex did not accept steering for this reply. It may have ended, or this CLI version may not support steering.".into()) };
                             // The model reads it once the running call returns: a wait for a
                             // workflow run ends.
@@ -533,7 +641,7 @@ pub async fn run(
                         }
                         continue;
                     }
-                    if kind == Kind::Interrupt { continue; }
+                    if matches!(kind, Kind::Interrupt | Kind::Wake) { continue; }
                     if value["error"].is_object() {
                         // A thread or turn the fork names may be gone: the reply goes on from the
                         // saved messages in a thread of its own.
@@ -554,6 +662,8 @@ pub async fn run(
                             "Codex could not resume this conversation's native session. Its saved history was preserved. Check the selected CLI profile, or start a new conversation; no message was replayed."
                         } else if kind == Kind::Turn && request.agent.output_schema.is_some() && !request.compact {
                             "Codex could not start this structured reply. Check the output schema, model access, and CLI version, or disable structured output."
+                        } else if kind == Kind::Turn && request.agent.persists() {
+                            "Codex could not start this reply in Persistent mode. Check that this account has a model that offers it, or turn the mode off."
                         } else if kind == Kind::Login {
                             "Codex in WSL did not accept this account's Windows login. Check its sign-in on Windows and the Codex version in WSL."
                         } else { "Codex could not start this reply. Check its login, model access, and CLI version." }.into());
@@ -595,7 +705,7 @@ pub async fn run(
                                 // one reports its own last instead, which `defaults::codex_config`
                                 // already replaced with the profile's.
                                 if request.agent.reasoning.is_empty() && thread_method(request) == "thread/start" {
-                                    if let Some(effort) = value["result"]["reasoningEffort"].as_str() {
+                                    if let Some(effort) = value["result"]["reasoningEffort"].as_str().filter(|effort| *effort != crate::models::PERSISTENT) {
                                         request.agent.reasoning = effort.into();
                                     }
                                 }
@@ -628,7 +738,7 @@ pub async fn run(
                             }
                             questions.steering.ready(!request.compact && !turn.is_empty() && !cancelling);
                         }
-                        Kind::Interrupt | Kind::Steer => {}
+                        Kind::Interrupt | Kind::Steer | Kind::Answer | Kind::Note | Kind::Wake => {}
                     }
                     continue;
                 }
@@ -647,6 +757,7 @@ pub async fn run(
                     }
                     // Reserving this computer: the answer comes once the call is done.
                     if questions.pc.as_ref().and_then(|pc| pc.codex(&value)).is_some() {
+                        if value["params"]["threadId"] == thread { pc_calls.insert(value["id"].to_string()); }
                         continue;
                     }
                     if let Some((response, event)) = screen_tools.codex(&value, &thread, screen_context.as_deref()).await {
@@ -672,6 +783,11 @@ pub async fn run(
                     if let Some((response, events)) = plan_response(&value, &thread, &mut decoder) {
                         for event in events { if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } } }
                         process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| "Could not confirm the Codex plan")?;
+                        continue;
+                    }
+                    // The decoder reads what comes next from the call's own item.
+                    if let Some(response) = super::up_next::codex_response(&value, &thread) {
+                        process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| "Could not confirm what comes next to Codex")?;
                         continue;
                     }
                     // A borrowed login's token was refused: the Windows Codex renews it.
@@ -720,6 +836,8 @@ pub async fn run(
                 if reasoning && value["params"]["turnId"].as_str().is_some_and(|id| id != turn) { continue; }
                 let proposed_plan = value["method"] == "item/plan/delta" || value["params"]["item"]["type"] == "plan";
                 if proposed_plan && (turn.is_empty() || value["params"]["turnId"] != turn) { continue; }
+                // Questions the agent does not wait for show as questions, never as its words.
+                if questions.codex_message(&value, &thread) { asked = true; continue; }
                 for mut event in decoder.decode_codex_server(&value, &thread) {
                     if let crate::protocol::RunEvent::Compaction { compaction } = &event {
                         if compaction.status == "complete" { last_usage.context_input = None; }
@@ -746,7 +864,7 @@ pub async fn run(
                     questions.elicitation.close();
                     questions.steering.ready(false);
                     // Never leave unacknowledged input running invisibly in a parked process.
-                    if !steering.is_empty() { process.healthy = false; }
+                    if !steering.is_empty() || !answers.is_empty() { process.healthy = false; }
                     let status = value["params"]["turn"]["status"].as_str().unwrap_or_default();
                     // An interrupted turn leaves the thread loaded for the next reply.
                     if status == "interrupted" { return Ok(("cancelled".into(), decoder.text)); }
@@ -765,7 +883,7 @@ pub async fn run(
                         if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Text { text: "Context compacted.".into() }); }
                         return Ok(("complete".into(), "Context compacted.".into()));
                     }
-                    if decoder.text.trim().is_empty() && !visualizer.has_visuals() && !sender.has_files() && !shower.has_artifacts() && !screen_tools.has_screens() && !decoder.proposed_plans.completed() { process.healthy = false; return Err("The CLI finished without a text response. Check Connections or try another model.".into()); }
+                    if decoder.text.trim().is_empty() && !visualizer.has_visuals() && !sender.has_files() && !shower.has_artifacts() && !screen_tools.has_screens() && !decoder.proposed_plans.completed() && !decoder.sent_interim() && !asked { process.healthy = false; return Err("The CLI finished without a text response. Check Connections or try another model.".into()); }
                     if request.agent.output_schema.is_some() {
                         let value = serde_json::from_str(&decoder.text).unwrap_or(Value::Null);
                         decoder.text = crate::structured_output::result(&value)?;
@@ -801,6 +919,25 @@ pub async fn run(
                     }
                     return Ok(("complete".into(), decoder.text));
                 }
+            }
+        }
+        // Codex's code mode can leave a call running in a cell while the agent rests, and nothing
+        // but a message ends a rest before its time, which can be hours away.
+        if answered && resting {
+            let text = crate::reservations::tools::ANSWERED_WHILE_RESTING;
+            if steer(
+                process,
+                &mut pending,
+                Kind::Wake,
+                (&thread, &turn),
+                text,
+                &Default::default(),
+            )
+            .await
+            .is_err()
+            {
+                process.healthy = false;
+                return Err("Could not tell Codex that a call of it was answered.".into());
             }
         }
     }
@@ -845,6 +982,37 @@ mod tests {
             assert!(turn.get("serviceTier").is_none());
             assert!(start_params(&request).get("serviceTier").is_none());
         }
+    }
+    #[test]
+    fn persistent_mode_is_the_turns_effort_and_the_next_turn_names_the_chats_own_again() {
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","reasoning":"high","instructions":"","persistent":true},"messages":[{"role":"user","text":"Watch it"}]})).unwrap();
+        request.validate().unwrap();
+        let efforts = |request: &RunRequest| {
+            let turn = turn_params(request, "thread");
+            (
+                turn["effort"].clone(),
+                turn["collaborationMode"]["settings"]["reasoning_effort"].clone(),
+            )
+        };
+        let persistent = (json!("persistent"), json!("persistent"));
+        assert_eq!(efforts(&request), persistent);
+        request.agent.plan_mode = true;
+        assert_eq!(efforts(&request), persistent);
+        assert!(start_params(&request).get("effort").is_none());
+        // Its agent says what comes next before every rest, so a chat that begins in it has the
+        // tool at hand, and any other finds it once the mode is turned on.
+        let loaded = |request: &RunRequest| {
+            dynamic_tools(request)
+                .iter()
+                .any(|tool| tool["name"] == UP_NEXT && tool["deferLoading"] == false)
+        };
+        assert!(loaded(&request) && !held_back_guidance(&request).contains(UP_NEXT));
+        request.agent.persistent = Some(false);
+        assert!(!loaded(&request) && held_back_guidance(&request).contains(UP_NEXT));
+        assert_eq!(efforts(&request), (json!("high"), json!("high")));
+        // The model's own level, which only the collaboration mode can name.
+        request.agent.reasoning.clear();
+        assert_eq!(efforts(&request), (Value::Null, Value::Null));
     }
     #[test]
     fn proposed_plan_mode_uses_native_collaboration_and_build_resets_it() {
@@ -993,6 +1161,31 @@ mod tests {
         assert!(request.validate().is_err());
     }
     #[test]
+    fn a_steer_carries_its_images_skills_and_mentions_as_a_turns_message_does() {
+        use super::super::steering::{Carried, Message};
+        let plain = steer_input("Check the tests", &Carried::default());
+        assert_eq!(
+            plain,
+            [json!({"type":"text","text":"Check the tests","text_elements":[]})]
+        );
+        let message: Message = serde_json::from_value(json!({"id":uuid::Uuid::new_v4(),"text":"$review this with $demo",
+            "images":[{"id":uuid::Uuid::new_v4(),"name":"a \"b\".png","mediaType":"image/png","hash":"a".repeat(64),"bytes":5}],
+            "skills":[{"name":"review","path":"/profile/review/SKILL.md"}],
+            "mentions":[{"kind":"app","name":"Demo","path":"app://demo","token":"$demo"}]})).unwrap();
+        let (input, mut carried) = message.split().unwrap();
+        carried.images[0].data = Some("aGVsbG8=".into());
+        assert_eq!(
+            steer_input(&input.text, &carried),
+            [
+                json!({"type":"text","text":"$review this with $demo","text_elements":[]}),
+                json!({"type":"skill","name":"review","path":"/profile/review/SKILL.md"}),
+                json!({"type":"mention","name":"Demo","path":"app://demo"}),
+                json!({"type":"text","text":"Image 1 attached to this message. Filename: \"a \\\"b\\\".png\"","text_elements":[]}),
+                json!({"type":"image","url":"data:image/png;base64,aGVsbG8="}),
+            ]
+        );
+    }
+    #[test]
     fn image_inputs_preserve_order_and_replay_images_as_visual_data() {
         let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","instructions":""},"messages":[{"role":"user","text":"first","images":[{"id":uuid::Uuid::new_v4(),"name":"first.png","mediaType":"image/png","data":"aGVsbG8="}]},{"role":"assistant","text":"seen"},{"role":"user","text":"second","images":[{"id":uuid::Uuid::new_v4(),"name":"second.jpeg","mediaType":"image/jpeg","data":"d29ybGQ="}]}]})).unwrap();
         let params = turn_params(&request, "thread");
@@ -1113,7 +1306,10 @@ mod tests {
     fn the_guidance_names_the_tools_held_back_and_asks_to_read_them_first() {
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
         let held = held_back_guidance(&request);
-        assert!(held.starts_with("compare_files, save_screen, "), "{held}");
+        assert!(
+            held.starts_with("compare_files, update_up_next, save_screen, "),
+            "{held}"
+        );
         assert!(held.contains(" and dynamic_start wait in your tool search, under agent_studio"));
         assert!(held.contains("read the description of the one you need"));
         assert!(request.guidance().contains(&held));

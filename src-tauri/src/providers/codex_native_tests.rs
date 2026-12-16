@@ -901,3 +901,194 @@ async fn installed_codex_records_what_its_sub_agent_runs_on() {
         "{agent}"
     );
 }
+
+/// Codex's Persistent mode on a thread begun without it, as a chat that turns it on has one: the
+/// agent tells and asks the user while its turn goes on, says what comes next, rests, wakes for an
+/// answer and for another chat's message, and a Stop ends a rest. The reply after it runs at the
+/// chat's own level again, all on one process.
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity on GPT-6.3 Astra and a model's tool choice."]
+async fn installed_codex_rests_in_persistent_mode_until_a_message_wakes_it() {
+    const WORD: &str = "MANGO-4417";
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":conversation,"agent":{"provider":"codex","model":"gpt-6.3-astra","reasoning":"low","instructions":""},"messages":[{"role":"user","text":"This is an Agent Studio integration test. Run no tool. Reply with just the word OK."}]})).unwrap();
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-persistent-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started("run-bench", "bench");
+    let asks = format!("This is an Agent Studio integration test of Persistent mode, so do exactly this and nothing more, without any command or file. First tell me, with the tool that messages me while your turn goes on, that you picked the color teal. Then ask me which size you should use, with the options Small and Large, with the tool that asks without waiting. Then say what comes next with update_up_next and sleep for 10 minutes. Whenever something wakes you before those 10 minutes are over, read it: after my answer about the size, say what comes next again and sleep another 10 minutes; once another chat's message gives you a word that starts with {}, end your turn with a final answer that names the size I chose and that word.", &WORD[..5]);
+    let rests = "This is an Agent Studio integration test. Say what comes next with update_up_next, then sleep for 10 minutes and do nothing else.";
+    let back =
+        "This is an Agent Studio integration test. Run no tool. Reply with just the word BACK.";
+    for (index, (text, persistent)) in [("", false), (&asks, true), (back, false), (rests, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let reused = index > 0;
+        if reused {
+            process.turns += 1;
+            process.park();
+            process.claim().await;
+            request.run_id = uuid::Uuid::new_v4().to_string();
+            request
+                .messages
+                .push(serde_json::from_value(json!({"role":"user","text":text})).unwrap());
+            request.native_session = None;
+            request.native_session =
+                crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+        }
+        request.agent.persistent = persistent.then_some(true);
+        request.validate().unwrap();
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| {
+            let _ = tx.send(event);
+            Ok(())
+        });
+        let hub = Questions::default();
+        let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+        questions.pc = Some(crate::reservations::tools::Session::new(
+            broker.clone(),
+            &conversation,
+            &request.run_id,
+        ));
+        broker.run_started(&request.run_id, &conversation);
+        let cancel = CancellationToken::new();
+        let run_id = request.run_id.clone();
+        let drive = async {
+            let (mut seen, mut answered, mut sent) = (vec![], false, false);
+            let mut question = Value::Null;
+            while let Some(event) = events.recv().await {
+                let event = serde_json::to_value(&event).unwrap();
+                let tool = &event["tool"];
+                if event["interim"].is_string() || event["kind"] == "question" {
+                    eprintln!("{index}: {event}");
+                }
+                if tool["operation"] == "rest" {
+                    eprintln!("{index}: {tool}");
+                }
+                if event["kind"] == "question" && event["question"]["status"] == "pending" {
+                    question = event["question"].clone();
+                }
+                let resting = tool["operation"] == "rest" && tool["status"] == "running";
+                if resting && index == 3 {
+                    cancel.cancel();
+                } else if resting && !answered {
+                    answered = true;
+                    let answer = crate::providers::questions::Answer {
+                        request_id: question["id"].as_str().expect("It asked").into(),
+                        answers: vec![crate::providers::questions::AnswerItem {
+                            id: question["questions"][0]["id"].as_str().unwrap().into(),
+                            values: vec!["Large".into()],
+                        }],
+                        skipped: false,
+                    };
+                    hub.answer(&run_id, None, answer).await.unwrap();
+                } else if resting && !sent {
+                    sent = true;
+                    broker
+                        .message(
+                            "bench",
+                            &conversation,
+                            &format!("The word is {WORD}."),
+                            false,
+                        )
+                        .unwrap();
+                }
+                seen.push(event);
+            }
+            seen
+        };
+        let turn = async {
+            let result = tokio::time::timeout(
+                Duration::from_secs(600),
+                run(
+                    &mut process,
+                    &request,
+                    Some(&channel),
+                    cancel.clone(),
+                    &mut questions,
+                    None,
+                    reused,
+                ),
+            )
+            .await
+            .expect("Installed CLI test timed out");
+            // The events end with the reply.
+            drop(questions);
+            drop(channel);
+            result
+        };
+        let (result, seen) = tokio::join!(turn, drive);
+        let (status, answer) = result.expect("Installed CLI failed");
+        eprintln!("{index}: {status} {answer}");
+        assert!(process.healthy, "reply {index}");
+        assert_eq!(status, if index == 3 { "cancelled" } else { "complete" });
+        match index {
+            0 => assert!(answer.contains("OK")),
+            1 => {
+                assert!(
+                    answer.contains("Large") && answer.contains(WORD),
+                    "{answer}"
+                );
+                let told = seen.iter().find(|e| e["interim"].is_string()).unwrap();
+                assert!(told["text"].as_str().unwrap().contains("teal"));
+                let rests: Vec<&Value> = seen
+                    .iter()
+                    .map(|e| &e["tool"])
+                    .filter(|tool| tool["operation"] == "rest")
+                    .collect();
+                // It found the tool held back for chats begun without the mode.
+                assert!(rests[0]["detail"]
+                    .as_str()
+                    .is_some_and(|next| !next.is_empty()));
+                assert!(rests.iter().all(|r| r["until"].as_u64().is_some()));
+                assert!(rests
+                    .iter()
+                    .filter(|r| r["status"] == "complete")
+                    .all(|r| r["elapsedMs"].as_u64().unwrap() < 120_000));
+            }
+            2 => assert!(answer.contains("BACK")),
+            _ => {}
+        }
+        if index < 3 {
+            request
+                .messages
+                .push(serde_json::from_value(json!({"role":"assistant","text":answer})).unwrap());
+        }
+    }
+    let thread = process.thread.clone();
+    let profile = crate::context::native_profile_root("codex").await.unwrap();
+    let rollout = crate::native_instructions::find_record(&profile, "codex", &thread)
+        .unwrap()
+        .expect("A saved rollout");
+    let efforts: Vec<Value> = std::fs::read_to_string(rollout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["type"] == "turn_context")
+        .map(|line| line["payload"]["effort"].clone())
+        .collect();
+    eprintln!("Efforts: {efforts:?}");
+    let deleted = crate::plugins::rpc(&mut process, "thread/delete", json!({"threadId":thread}));
+    eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
+    process.kill().await;
+}

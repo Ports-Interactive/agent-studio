@@ -109,6 +109,8 @@
     BatteryLow,
     Play,
     Mail,
+    Moon,
+    Infinity as InfinityMark,
   } from '@lucide/svelte';
   import Spinner from '$lib/components/Spinner.svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -340,6 +342,7 @@
   import { planCountText, runningPlanProgress } from '$lib/plans';
   import { clock } from '$lib/clock';
   import { awaitingAnswer } from '$lib/questions';
+  import { persists, restingLabel, restsNow } from '$lib/persistent-mode';
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
     heardBackgroundWork,
@@ -501,6 +504,7 @@
     fallbackModels,
     fastModeBlock,
     fastModeTitle,
+    persistentTitle,
     modelChoices,
     reasoningName,
     reasoningScale,
@@ -595,6 +599,7 @@
   } from '$lib/drafts';
   import {
     fastModeName,
+    effortName,
     replyAccountSwitches,
     replyModelName,
     replySettingsChanged,
@@ -1139,7 +1144,7 @@
   // The steer each running reply has yet to take, by run, as written: the composer holds it until
   // then.
   let steeringPending = $state<Record<string, string>>({});
-  let steeringAttempt: { runId: string; text: string; id: string } | undefined;
+  let steeringAttempt: { runId: string; key: string; id: string } | undefined;
   // How wide the interface's font writes the word beside Steer's icon (styles.css).
   let steerWord = $state(0);
   // Every file the open chat's replies show, connected in one viewer that steps through them.
@@ -2693,12 +2698,39 @@
     (selectedSettings.provider === 'claude' || selectedSettings.provider === 'codex') &&
       !!currentModel.fastMode,
   );
-  const reasoningOptions = $derived(
-    reasoningScale(currentModel.reasoningLevels, selectedSettings.reasoning).map((id) => ({
-      id,
+  // Codex's Persistent mode belongs to the models that offer it too, and a chat in it can always
+  // leave it. An orchestrator takes no part: its workflow wakes it each time its turn has ended.
+  const orchestrates = $derived(
+    active
+      ? !!workflows.missionOf(active.id)
+      : currentScratch?.workflow?.mode === 'mission' && !currentScratch.workflow.id,
+  );
+  const persistent = $derived(persists(selectedSettings) && !orchestrates);
+  const persistentOffered = $derived(
+    selectedSettings.provider === 'codex' &&
+      !orchestrates &&
+      (persistent || !!currentModel.persistent),
+  );
+  // Codex runs the mode as an effort of its own, so while a chat is in it the mode stands last
+  // among the levels, and choosing one of them leaves it. It is turned on by its own button, never
+  // by a slider dragged to its end.
+  const persistentStop = 'persistent';
+  const reasoningOptions = $derived([
+    ...reasoningScale(currentModel.reasoningLevels, selectedSettings.reasoning).map((id) => ({
+      id: id as string,
       name: reasoningName(id),
     })),
-  );
+    ...(persistent ? [{ id: persistentStop, name: 'Persistent' }] : []),
+  ]);
+  const reasoningChosen = $derived(persistent ? persistentStop : selectedSettings.reasoning);
+  function chooseReasoning(value: string) {
+    if (value === persistentStop) return;
+    changeSettings({
+      ...selectedSettings,
+      reasoning: value as Reasoning,
+      ...(persistent ? { persistent: false } : {}),
+    });
+  }
   const recent = $derived(
     // A workflow's chats stay with their workflow, and a comparison is listed as one chat.
     listedChats(workspace.conversations, workspace.comparisons)
@@ -2896,7 +2928,12 @@
   const pendingSteer = $derived(
     observedReply?.runId ? steeringPending[observedReply.runId] : undefined,
   );
-  const activeSteering = $derived(!!pendingSteer);
+  const activeSteering = $derived(pendingSteer !== undefined);
+  // A reply in Persistent mode goes on for hours or days: what is sent meanwhile reaches it, and
+  // wakes it while it rests, rather than waiting for an end that may never come.
+  const persistentReply = $derived(
+    activeRunning && observedReply?.settings?.provider === 'codex' && persists(observedReply.settings),
+  );
   // A reply this window started is running in any conversation.
   const localRunning = $derived(Object.keys(runs).length > 0);
   // Background work this computer still runs for each chat, including after its reply.
@@ -3173,7 +3210,9 @@
       observedReply?.settings?.provider === 'claude' ||
       observedReply?.settings?.provider === 'gemini',
   );
-  const canSteer = $derived(
+  // Codex takes images, skills and mentions into a turn under way; the other agents only text.
+  const steerCarries = $derived(observedReply?.settings?.provider === 'codex');
+  const steerReady = $derived(
     loaded &&
       !readOnlyChat &&
       activeRunning &&
@@ -3184,12 +3223,18 @@
       !activeSteering &&
       !imagesLoading &&
       !imagesSending &&
-      !attachedImages.length &&
-      !hasComposerMentions &&
-      !!prompt.trim() &&
-      !prompt.trimStart().startsWith('/') &&
       (desktop() || (paired && online)) &&
       (!selectedRemote || (paired && !syncError)),
+  );
+  // What the reply cannot take while it runs, such as what was chosen for another account, which
+  // answers the next message.
+  const steerHeld = $derived(
+    prompt.trimStart().startsWith('/') ||
+      (hasComposerMentions && (!steerCarries || accountSwitchPending)) ||
+      (!steerCarries && !!attachedImages.length),
+  );
+  const canSteer = $derived(
+    steerReady && !steerHeld && (!!prompt.trim() || !!attachedImages.length),
   );
   // A message may wait for the running reply of the open conversation.
   const canQueue = $derived(
@@ -4212,6 +4257,7 @@
         id: m.id,
         name: m.name,
         levels: m.reasoningLevels,
+        persistent: m.persistent,
       }));
     },
     chats: () =>
@@ -4793,6 +4839,7 @@
                 message.status = status;
                 message.error = error;
                 delete message.backgroundWait;
+                delete message.resting;
                 delete heardWaits[request.runId];
                 delete questionDrafts[request.runId];
                 conversation.updatedAt = new Date().toISOString();
@@ -4811,6 +4858,7 @@
               if (clock) marks.quiet(conversation.id, message.id);
               else marks.chat(conversation.id, message.id);
               if (event && savesAtOnce(event)) saveSoon(conversation.id, message.id);
+              if (event?.kind === 'progress' && event.interim) noteFinishedChats();
               if (activeId === conversation.id) void scrollToEnd(true);
             },
             apply: async (value) => {
@@ -6288,11 +6336,24 @@
         ? 'Fast mode off for the next reply.'
         : 'Fast mode follows the CLI default.';
   }
+  // `/persistent` turns Persistent mode on or off for the next reply, and `/persistent on` and
+  // `/persistent off` set it; only a model that offers it turns it on.
+  function commandPersistent(command: string) {
+    const on = command === 'persistent' ? !persistent : command === 'persistent:on';
+    if (on && !persistentOffered) {
+      notice = 'This model has no Persistent mode.';
+      return;
+    }
+    changeSettings({ ...selectedSettings, persistent: on });
+    notice = on
+      ? `Persistent mode on for the next reply · ${currentModel.persistentDetail ?? 'Keep working on long-running tasks'}`
+      : 'Persistent mode off for the next reply.';
+  }
   // `chosen` marks an agent or account the user picked, which new chats then start with.
   function changeSettings(settings: ChatSettings, remember = true, chosen = false) {
     if (!loaded) return;
-    // Only the next request's account, model, reasoning and Fast mode may change while a reply
-    // is running.
+    // Only the next request's account, model, reasoning, Fast mode and Persistent mode may change
+    // while a reply is running.
     if (
       activeRunning &&
       (settings.provider !== selectedSettings.provider ||
@@ -6414,16 +6475,24 @@
     if (view !== 'connections') untrack(() => (connectionsHighlight = ''));
   });
   function chooseModel(model: string) {
-    const levels = availableModels.find((m) => m.id === model)?.reasoningLevels ?? [];
+    const chosen = availableModels.find((m) => m.id === model);
+    const levels = chosen?.reasoningLevels ?? [];
     // A workflow chat keeps its reasoning where the model has it, else the model's highest.
     const reasoning = workflowChat
       ? levels.includes(selectedSettings.reasoning)
         ? selectedSettings.reasoning
         : highestReasoning(levels)
       : (workspace.preferences.reasoningByProvider[selectedSettings.provider]?.[model] ??
-        availableModels.find((m) => m.id === model)?.defaultReasoning ??
+        chosen?.defaultReasoning ??
         '');
-    changeSettings({ ...selectedSettings, model, reasoning });
+    // Codex refuses a model its Persistent mode, unlike a Fast tier it does not offer.
+    const leaves = persistent && !chosen?.persistent;
+    changeSettings({
+      ...selectedSettings,
+      model,
+      reasoning,
+      ...(leaves ? { persistent: false } : {}),
+    });
   }
   // A chat started on a computer or in a folder is revealed in the sidebar and focused, unless
   // `reveal` is false, as when Move to history continues in the folder it left. `connectionId`
@@ -6933,7 +7002,8 @@
     const name =
       modelName ||
       selectedModelName(settings.model, modelChoices(catalog, settings.provider, settings.model));
-    const label = [name, reasoningName(settings.reasoning), ...(settings.fastMode ? ['Fast'] : [])]
+    const effort = persists(settings) ? 'Persistent' : reasoningName(settings.reasoning);
+    const label = [name, effort, ...(settings.fastMode ? ['Fast'] : [])]
       .filter(Boolean)
       .join(' · ');
     const account = settings.connectionId
@@ -7006,6 +7076,7 @@
     (a.connectionId ?? '') === (b.connectionId ?? '') &&
     a.model === b.model &&
     a.reasoning === b.reasoning &&
+    persists(a) === persists(b) &&
     !!a.fastMode === !!b.fastMode;
   // Adds the agent, model and reasoning chosen now, or runs them once more when they are there.
   function addCompareChoice() {
@@ -8525,7 +8596,11 @@
       )
         continue;
       const target = takeOverTarget(conversation, takeOverRefused, heardWaits);
-      if (target && !steeringPending[target.reply.runId!] && readyToSend(conversation))
+      if (
+        target &&
+        steeringPending[target.reply.runId!] === undefined &&
+        readyToSend(conversation)
+      )
         untrack(() => takeOverQueued(conversation, target.reply, next));
     }
   });
@@ -8611,24 +8686,75 @@
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
     });
   }
-  async function steer() {
-    if (!canSteer || !observedReply?.runId) return;
+  /**
+   * Sends the composer's message to the open chat's running reply. `chosen` is what the composer
+   * found in it already, as `send` does; the Steer button looks for mentions itself.
+   */
+  async function steer(chosen?: Pick<QueuedMessage, 'skills' | 'mentions'>) {
+    if (!steerReady || (!chosen && !canSteer) || !active || !observedReply?.runId) return;
     const reply = observedReply,
       runId = reply.runId!,
       draft = prompt,
+      images = attachedImages,
       selected = activeId,
-      session = workspaceSession;
-    const text = draft.trim();
-    if (steeringAttempt?.runId !== runId || steeringAttempt.text !== text)
-      steeringAttempt = { runId, text, id: crypto.randomUUID() };
-    const input = { id: steeringAttempt.id, text };
-    steeringPending[runId] = text;
-    attachmentError = '';
+      session = workspaceSession,
+      elsewhere = chatHost(active) !== installation?.id;
+    const same = () =>
+      session === workspaceSession &&
+      activeId === selected &&
+      prompt === draft &&
+      attachedImages === images;
+    attachmentError = draft.trim() || images.length ? '' : 'Enter a message first.';
+    if (attachmentError) return;
+    if (!chosen && steerCarries && hasComposerMentions) {
+      if (preparingCommand) return;
+      preparingCommand = true;
+      try {
+        chosen = await composerCommands?.submission();
+      } finally {
+        if (session === workspaceSession) preparingCommand = false;
+      }
+      if (!chosen || !same()) return;
+    }
+    // The images go to the image stores first, as a message's do.
+    let stored: StoredImage[] = [];
+    if (images.length) {
+      imagesSending = true;
+      try {
+        stored = await storeChatImages(images);
+        if (elsewhere) await publishQueuedImages(stored);
+      } catch (error) {
+        if (session === workspaceSession)
+          attachmentError = `The images could not be kept: ${(error as Error)?.message ?? error}`;
+        return;
+      } finally {
+        if (session === workspaceSession) imagesSending = false;
+      }
+      if (!same()) return;
+    }
+    // A skill is spelled as Codex names one, and an image alone goes by its name.
+    const skill = chosen?.skills?.[0];
+    const written = draft.trim();
+    const text =
+      (skill && written.startsWith(`/${skill.name}`) ? `$${written.slice(1)}` : written) ||
+      images.map((image) => image.name).join(', ');
+    const key = [text, ...stored.map((image) => image.id)].join('\n');
+    if (steeringAttempt?.runId !== runId || steeringAttempt.key !== key)
+      steeringAttempt = { runId, key, id: crypto.randomUUID() };
+    const input = {
+      id: steeringAttempt.id,
+      text,
+      ...(stored.length ? { images: stored } : {}),
+      ...(chosen?.skills?.length ? { skills: $state.snapshot(chosen.skills) } : {}),
+      ...(chosen?.mentions?.length ? { mentions: $state.snapshot(chosen.mentions) } : {}),
+    };
+    steeringPending[runId] = written;
     try {
       await steerRun(runId, input, reply.settings?.connectionId);
       if (session !== workspaceSession) return;
-      if (activeId === selected && prompt === draft) {
+      if (same()) {
         prompt = '';
+        clearImages();
         restAfterSending();
       }
       steeringAttempt = undefined;
@@ -8668,6 +8794,9 @@
     const skills = command?.skills;
     const mentions = command?.mentions;
     if (!retry && activeId && activeRunning) {
+      // A skill or mention chosen for another account waits for the reply that account gives.
+      const elsewhere = accountSwitchPending && !!(skills?.length || mentions?.length);
+      if (persistentReply && steerReady && !elsewhere) return void steer({ skills, mentions });
       // The reply is still running: the message waits for it in the chat's queue, which every
       // device shows and the computer running the chat sends from once the reply completes.
       if (!canQueue) return;
@@ -8768,8 +8897,10 @@
     }
     endRewind(conversation);
     if (retry && conversation.messages.at(-1)?.role === 'assistant') {
-      if (conversation.messages.at(-1)?.steering?.length) {
-        // Preserve the steered attempt and its accepted inputs for portable history.
+      const attempt = conversation.messages.at(-1)!;
+      if (attempt.steering?.length || attempt.interim?.length) {
+        // Preserve the attempt and its accepted inputs for portable history, or what it already
+        // told the user.
         conversation.messages.push({
           id: crypto.randomUUID(),
           role: 'user',
@@ -8778,7 +8909,9 @@
           blocks: [
             {
               type: 'markdown',
-              text: 'Continue the previous request, including my steering. Check existing results before repeating any work.',
+              text: attempt.steering?.length
+                ? 'Continue the previous request, including my steering. Check existing results before repeating any work.'
+                : 'Continue the previous request. Check existing results before repeating any work.',
             },
           ],
         });
@@ -9052,6 +9185,8 @@
     const responseSettings = structuredClone(
       $state.snapshot(resume?.settings ?? conversation.settings),
     );
+    // An orchestrator's turns end, for its workflow to wake it with what happened.
+    if (mission && !resume) delete responseSettings.persistent;
     const runId = resume?.runId ?? crypto.randomUUID();
     // Legacy host bindings cannot tell an account switch from a moved chat by themselves.
     const accountSwitch =
@@ -9221,6 +9356,7 @@
         message().durationMs = message().accountUsage?.runDurationMs ?? elapsed();
         if (publishes) planContinue(conversation, message());
         delete message().backgroundWait;
+        delete message().resting;
         delete heardWaits[runId];
         delete questionDrafts[runId];
         if (!options.idle && !message().idleCompact)
@@ -9281,9 +9417,13 @@
         if (publishes) saveSoon(conversation.id, m.id);
         else saveLocalSoon();
       }
+      // A message of the agent's while its reply goes on marks the chat as unread, as an answer does.
+      const told = event.kind === 'progress' && !!event.interim;
+      if (told) noteFinishedChats();
       // A question waits for the reader, so it reaches the relay, and the phone alert,
-      // at once rather than on a poll that a hidden window runs about once a minute.
-      if (asks && publishes && paired) void syncNow(true);
+      // at once rather than on a poll that a hidden window runs about once a minute. So does what
+      // the agent tells them meanwhile.
+      if ((asks || told) && publishes && paired) void syncNow(true);
       if (activeId === conversation.id) void scrollToEnd(true);
     }
   }
@@ -9592,6 +9732,7 @@
       message.status = 'cancelled';
       message.error = abandonedReplyError;
       delete message.backgroundWait;
+      delete message.resting;
       delete heardWaits[message.runId!];
       delete questionDrafts[message.runId!];
       saveSoon(conversation.id, message.id);
@@ -9817,7 +9958,8 @@
 {#snippet conversationRow(c: Conversation, pinned?: PinnedChat)}{@const runningReply =
     c.messages.find((m) => m.status === 'running')}{@const limited =
     !runningReply && atLimit(c, limitNow)}{@const finished =
-    !runningReply && !limited && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const monitors =
+    !runningReply && !limited && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const told =
+    !!runningReply && !!finishedChats[c.id]}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
     snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const compared = comparisonsByChat.get(
@@ -9826,11 +9968,14 @@
     pcNow,
     compared ? compared.runs.map((run) => run.conversationId) : [c.id],
     pcChatTitle,
-  )}{@const compacting = compactingNow(runningReply)}{@const mail = pcUnread.get(c.id)}{@const mailNote =
+  )}{@const compacting = compactingNow(runningReply)}{@const rest =
+    runningReply && restsNow(runningReply)}{@const mail = pcUnread.get(c.id)}{@const mailNote =
     mail && unreadNote(mail, pcChatTitle)}{@const notes = [
     ...rowNotes(finished, monitors, plan, snoozed),
     ...(limited ? limitNotes(c, Date.now()) : []),
     ...(compacting ? ['Compacting context'] : []),
+    ...(told ? ['New message'] : []),
+    ...(rest ? [restingLabel(rest, clock.now)] : []),
     ...(mailNote ? [mailNote] : []),
     ...standing.map((mark) => mark.title),
   ]}{@const asking = !!runningReply && awaitingAnswer(runningReply)}{@const icon = rowIcon({
@@ -9840,6 +9985,7 @@
     snoozed: !runningReply && snoozed,
     limited,
     monitored: !!(monitors?.running || monitors?.acting),
+    resting: !!rest,
   })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}
   <div class="conversation-row" data-order={c.id}>
     <button
@@ -9923,16 +10069,22 @@
           size={14}
           class="conversation-turn"
           aria-hidden="true"
-        />{:else if icon}<WorkMark kind={icon.kind} class="conversation-working" />{/if}{#if plan}<small
-          class="conversation-plan"
-          aria-hidden="true">{plan.count}/{plan.total}</small
+        />{:else if icon && icon.kind !== 'resting'}<WorkMark
+          kind={icon.kind}
+          class="conversation-working"
+        />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
+          >{plan.count}/{plan.total}</small
         >{/if}{#if asking}<i class="conversation-waiting" aria-hidden="true"
           ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-        >{:else if runningReply}{@const started = Date.parse(
+        >{:else if icon?.kind === 'resting'}<Moon
+          size={14}
+          class="conversation-resting"
+          aria-hidden="true"
+        />{:else if runningReply}{@const started = Date.parse(
           runningReply.createdAt,
         )}{#if Number.isFinite(started)}<span class="conversation-running" aria-hidden="true"
             >{toolElapsed(Math.max(0, clock.now - started))}</span
-          >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished}<i
+          >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished || told}<i
           class="conversation-finished"
           aria-hidden="true"
         ></i>{/if}</button
@@ -9999,18 +10151,20 @@
     bind:this={reasoningPicker}
     label="Reasoning"
     iconOnly={small}
-    title={small ? `Reasoning · ${reasoningName(selectedSettings.reasoning)}` : undefined}
+    title={small
+      ? `Reasoning · ${persistent ? 'Persistent' : reasoningName(selectedSettings.reasoning)}`
+      : undefined}
     slider
     alignEnd
-    value={selectedSettings.reasoning}
+    value={reasoningChosen}
     options={reasoningOptions}
     disabled={!loaded ||
       readOnlyChat ||
       reasoningOptions.length < 2 ||
       (desktop() && (locationPending || (!selectedLocation && !active)))}
-    onchange={(value) => changeSettings({ ...selectedSettings, reasoning: value as Reasoning })}
+    onchange={chooseReasoning}
   >
-    {#snippet icon()}{#if small}<ReasoningLevel
+    {#snippet icon()}{#if persistent}<InfinityMark size={16} />{:else if small}<ReasoningLevel
           level={reasoningOptions.findIndex((option) => option.id === selectedSettings.reasoning)}
           levels={reasoningOptions.length - 1}
         />{:else}<Brain size={16} />{/if}{/snippet}
@@ -11002,14 +11156,14 @@
           </div>
           {#if accountSwitchPending || nextReplyChanged}
             <p class="next-reply-settings" role="status">
-              Next message: {#if accountSwitchPending}<span
+              {persistentReply ? 'Next reply' : 'Next message'}: {#if accountSwitchPending}<span
                   class="account-dot"
                   style:--account-color={connectionColor(selectedSettings.connectionId)}
                   aria-hidden="true"
                 ></span>{accountName(workspace.fleet, selectedSettings.connectionId) ?? 'Another'} account{#if nextReplyChanged}{' · '}{/if}{/if}{#if nextReplyChanged}{selectedModelName(
                   selectedSettings.model,
                   availableModels,
-                )} · {reasoningName(selectedSettings.reasoning)} reasoning{#if !!observedReply?.settings?.fastMode !== !!selectedSettings.fastMode}{' · '}{fastModeName(
+                )} · {effortName(selectedSettings)}{#if !!observedReply?.settings?.fastMode !== !!selectedSettings.fastMode}{' · '}{fastModeName(
                     selectedSettings,
                   )}{/if}{/if}
             </p>
@@ -11330,7 +11484,11 @@
                 placeholder={compareDraft
                   ? 'Describe the task…'
                   : activeRunning && !waitingReply
-                  ? `Message ${selectedAgent.name} after this reply…`
+                  ? persistentReply
+                    ? observedReply && restsNow(observedReply)
+                      ? `Message ${selectedAgent.name} to wake it…`
+                      : `Message ${selectedAgent.name}…`
+                    : `Message ${selectedAgent.name} after this reply…`
                   : currentScratch?.workflow && !currentScratch.workflow.id
                     ? currentScratch.workflow.mode === 'mission'
                       ? 'Describe the goal…'
@@ -11370,6 +11528,7 @@
                 input={composerInput}
                 bind:prompt
                 settings={selectedSettings}
+                persistent={persistentOffered}
                 location={selectedLocation?.path ? selectedLocation : undefined}
                 available={selectedConnectionAvailable &&
                   !!selectedStatus?.installed &&
@@ -11384,6 +11543,8 @@
                     void tick().then(() => picker()?.showPicker());
                   } else if (name === 'instructions') editorOpen = true;
                   else if (name === 'fast' || name.startsWith('fast:')) commandFastMode(name);
+                  else if (name === 'persistent' || name.startsWith('persistent:'))
+                    commandPersistent(name);
                   else if (name === 'context') contextOpen = true;
                   else if (name === 'time') {
                     if (active) timeReportOpen = { chat: active.id };
@@ -11457,6 +11618,17 @@
                         changeSettings({ ...selectedSettings, fastMode: !selectedSettings.fastMode })}
                       ><Zap size={16} aria-hidden="true" /></button
                     >{/if}
+                  {#if persistentOffered}<button
+                      type="button"
+                      class="fast-toggle"
+                      aria-label="Persistent mode"
+                      aria-pressed={persistent}
+                      title={persistentTitle(currentModel)}
+                      disabled={!loaded}
+                      onclick={() =>
+                        changeSettings({ ...selectedSettings, persistent: !persistent })}
+                      ><InfinityMark size={17} aria-hidden="true" /></button
+                    >{/if}
                   {#if !active && !currentScratch?.workflow}<button
                       type="button"
                       class="fast-toggle compare-toggle"
@@ -11500,19 +11672,22 @@
                       ><FolderGit2 size={16} aria-hidden="true" /></span
                     >{/if}
                 </div>
-                {#if activeRunning && steeringSupported}<div class="composer-steer">
+                <!-- What is sent to a reply in Persistent mode reaches it without a button of its own. -->
+                {#if activeRunning && steeringSupported && !persistentReply}<div class="composer-steer">
                     <button
                       type="button"
                       class="steer-button"
                       style:--word={`${steerWord}px`}
                       disabled={!canSteer}
-                      onclick={steer}
+                      onclick={() => void steer()}
                       aria-label={activeSteering ? 'Sending…' : undefined}
                       title={activeSteering
                         ? 'Sending…'
-                        : attachedImages.length || hasComposerMentions || prompt.trimStart().startsWith('/')
-                          ? 'Images, mentions and commands wait for the next reply'
-                          : 'Send to the running reply'}
+                        : !steerHeld
+                          ? 'Send to the running reply'
+                          : steerCarries
+                            ? 'Commands wait for the next reply'
+                            : 'Images, mentions and commands wait for the next reply'}
                       ><span class="steer-face"
                         ><span
                           >{#if activeSteering}<Spinner size={16} />{:else}<ShipWheel
@@ -11540,8 +11715,14 @@
                       class="send-button"
                       type="submit"
                       disabled={!canQueue || (!prompt.trim() && !attachedImages.length)}
-                      aria-label={waitingReply ? 'Send message' : 'Queue message'}
-                      title={waitingReply ? 'Send now' : 'Send after this reply'}
+                      aria-label={waitingReply || (persistentReply && steerReady)
+                        ? 'Send message'
+                        : 'Queue message'}
+                      title={waitingReply
+                        ? 'Send now'
+                        : persistentReply && steerReady
+                          ? 'Send to the running reply'
+                          : 'Send after this reply'}
                       ><ArrowUp size={19} /></button
                     >{:else}<button
                       class="send-button"

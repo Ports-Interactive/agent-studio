@@ -77,6 +77,7 @@ pub(crate) fn background_request(
             provider: provider.into(),
             model: model.into(),
             reasoning: reasoning.into(),
+            persistent: None,
             instructions: instructions.into(),
         },
         messages: vec![ChatMessage {
@@ -87,6 +88,7 @@ pub(crate) fn background_request(
             mentions: vec![],
             visualizations: vec![],
             artifacts: vec![],
+            interim: vec![],
         }],
     })
 }

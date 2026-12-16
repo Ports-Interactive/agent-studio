@@ -18,6 +18,8 @@ import { workflowProgressSchema, nativeWorkflowsSchema } from './workflows.ts';
 import { reasoningBlockSchema, mergeReasoningBlocks } from './reasoning.ts';
 import { usageLimitSchema, latestUsageLimit } from './usage-limits.ts';
 import { timeSpentSchema, latestTimeSpent } from './time-spent.ts';
+import { latestResting, mergeInterim, restOf } from './persistent-mode.ts';
+import { mergeImages, storedImageSchema } from './images.ts';
 import { jsonEqual } from './json-equal.ts';
 
 export const activityStatusSchema = z.enum([
@@ -70,6 +72,8 @@ export const toolActivitySchema = z.object({
   commandRun: z.boolean().optional(),
   // The launch returned while its task kept running; the status then follows that task.
   background: z.boolean().optional(),
+  // When a rest of the agent's ends by itself, in milliseconds since 1970 on its computer's clock.
+  until: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   facts: z.array(z.object({ label: z.string(), value: z.string() })).default([]),
   sources: z.array(z.object({ title: z.string(), url: z.string() })).default([]),
   agents: z
@@ -189,7 +193,9 @@ export function mergeActivityBlocks(left: ContentBlock[], right: ContentBlock[])
  * a reader must not lose or must see without waiting. Streamed text and tool progress go out with
  * the next sync and reach the disk with the next save.
  */
-export function savesAtOnce(event: Pick<RunEvent, 'kind'>): boolean {
+export function savesAtOnce(event: Pick<RunEvent, 'kind' | 'interim'>): boolean {
+  // A message the agent sent the user while its reply goes on.
+  if (event.kind === 'progress' && event.interim) return true;
   return [
     'nativeworkflow',
     'plan',
@@ -283,16 +289,20 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     if (message.role === 'assistant' && parsed.success && parsed.data.runId === message.runId) {
       const held = message.steering?.length ?? 0;
       message.steering = mergeSteering(message.steering, [parsed.data]);
+      const images = z.array(storedImageSchema).safeParse(event.images ?? []).data ?? [];
       // A steer divides the reply's work where it arrived: its first arrival records how much
       // the reply held until then. One already held gets no place from what came since.
-      if (message.steering.length > held)
+      if (message.steering.length > held) {
         message.steeringPlaces = mergeSteeringPlaces(message.steeringPlaces, [
           {
             id: parsed.data.id,
             after: recordedWork(message),
             ...(typeof event.at === 'string' && event.at ? { at: event.at } : {}),
+            ...(images.length ? { images: images.map((image) => image.id) } : {}),
           },
         ]);
+        if (images.length) message.images = mergeImages(message.images, images);
+      }
     }
     return;
   }
@@ -366,6 +376,9 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     if (!parsed.success) return;
     const tool = parsed.data;
     const block = message.blocks.find((b) => b.type === 'activity' && b.tool?.id === tool.id);
+    const rest =
+      message.role === 'assistant' && message.status === 'running' ? restOf(tool) : undefined;
+    if (rest) message.resting = latestResting(rest, message.resting);
     if (block?.type === 'activity') {
       if (tool.revision > (block.tool?.revision ?? -1)) {
         const clock = !!block.tool && sameButClock(block.tool, tool);
@@ -389,6 +402,10 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
       typeof event.text !== 'string'
     )
       return;
+    if (message.role === 'assistant' && typeof event.interim === 'string')
+      message.interim = mergeInterim(message.interim, [
+        { id: event.id, ...(event.interim ? { at: event.interim } : {}) },
+      ]);
     const block = message.blocks.find((b) => b.type === 'activity' && b.progress?.id === event.id);
     const progress = { id: event.id, revision: event.revision! };
     if (block?.type === 'activity') {
@@ -585,6 +602,7 @@ export function retainRunEvent(events: RunEvent[], event: RunEvent) {
         kind: 'steering',
         steering: parsed.data,
         ...(typeof event.at === 'string' && event.at ? { at: event.at } : {}),
+        ...(event.images?.length ? { images: event.images } : {}),
       });
     return;
   }
@@ -730,7 +748,9 @@ export function retainRunEvent(events: RunEvent[], event: RunEvent) {
     return;
   }
   if (event.kind === 'tool') makeRoomForCall(events);
-  if (
+  // What the agent sent the user: a job keeps every such message, as it keeps every question.
+  if (event.kind === 'progress' && event.interim) events.push(event);
+  else if (
     events.filter((e) => e.kind !== 'reasoning').length < jobEvents &&
     (event.kind !== 'tool' || events.filter((e) => e.kind === 'tool').length < jobCalls) &&
     (event.kind !== 'progress' ||

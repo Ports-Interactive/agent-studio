@@ -119,6 +119,7 @@ impl Session {
             revision: 1,
             status: "pending".into(),
             response: None,
+            nonblocking: false,
             plan_approval: Some(PlanApproval {
                 action: if exit { "exit" } else { "enter" }.into(),
                 text,

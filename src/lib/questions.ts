@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { awaitingAnswer } from './notifications.ts';
 
 const text = z
   .string()
@@ -33,6 +34,9 @@ export const questionRequestSchema = z
       .object({ action: z.enum(['enter', 'exit']), text: z.string().min(1).optional() })
       .refine((p) => p.action === 'enter' || !!p.text?.trim())
       .optional(),
+    // The agent works on without the answer, which reaches it as a message (Codex's
+    // `request_user_input_async`).
+    nonblocking: z.boolean().optional(),
   })
   .refine((q) => (q.status === 'answered' ? q.response?.requestId === q.id : !q.response));
 export type QuestionRequest = z.infer<typeof questionRequestSchema>;
@@ -79,7 +83,20 @@ export function mergeQuestions(left: QuestionRequest[] = [], right: QuestionRequ
   return result;
 }
 
-export { awaitingAnswer } from './notifications.ts';
+export { awaitingAnswer };
+/**
+ * Whether a running reply goes no further until the user answers, which a question its agent works
+ * on past does not make it do.
+ */
+export function heldForAnswer(message: {
+  questions?: { status: string; nonblocking?: boolean }[];
+  elicitations?: { status: string }[];
+}) {
+  return awaitingAnswer({
+    ...message,
+    questions: message.questions?.filter((question) => !question.nonblocking),
+  });
+}
 
 // Replay actual user answers as data, never as another invocation of the tool.
 export function questionHistory(questions: QuestionRequest[] = []) {

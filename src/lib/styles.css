@@ -1368,11 +1368,13 @@ pre {
 .conversation-item .conversation-monitoring {
   color: var(--accent-strong);
 }
-/* A snoozed chat's row carries a quiet alarm until its snooze ends. */
-.conversation-item .conversation-snoozed {
+/* A snoozed chat's row carries a quiet alarm until its snooze ends, and one whose running reply
+   rests between its checks (Codex's Persistent mode) a quiet moon in place of its time. */
+.conversation-item :is(.conversation-snoozed, .conversation-resting) {
+  flex: none;
   color: var(--text-faint);
 }
-.conversation-item.current .conversation-snoozed {
+.conversation-item.current :is(.conversation-snoozed, .conversation-resting) {
   color: var(--text-muted);
 }
 /* A chat whose usage limit holds it back shows a battery run low until it goes on or its limit

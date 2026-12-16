@@ -99,6 +99,10 @@ const STALL_WARN: Duration = Duration::from_secs(10 * 60);
 const STALL_RELEASE: Duration = Duration::from_secs(20 * 60);
 /// How often the computer is read only to watch the turns' holders.
 const STALL_READ: Duration = Duration::from_secs(10);
+/// How long an agent rests between two checks (Codex's Persistent mode) while other chats wait for
+/// what its chat holds before it hears so, which wakes it: its rest can last for hours, and one that
+/// looks at its measurement every few seconds rests too.
+const REST_HOLDS: Duration = Duration::from_secs(60);
 /// How long a turn outlives the reply that took it, for its chat's next reply to take on
 /// (requested 2026-11-26: a message the user sent ended a reply waiting on its build, and its
 /// chat lost its landing turn and its place, going back to the end of the line).
@@ -510,6 +514,10 @@ struct State {
     building: Option<BuildsView>,
     next: u64,
     ticking: bool,
+    /// Since when the agent of each reply rests (`REST_HOLDS`), by run id.
+    resting: HashMap<String, Instant>,
+    /// The turns and reservations whose resting holder heard that other chats wait.
+    woken: HashSet<String>,
 }
 /// What readings found of a chat's work: on this computer (`machine::work`), and inside WSL for a
 /// chat whose CLI runs there (`programs::wsl_work`), whose processes this computer sees only as
@@ -1061,7 +1069,8 @@ impl Broker {
     ) {
         let (reports, snapshot) = {
             let mut state = self.lock();
-            let (reports, changed) = self.watch_turns(&mut state, work, background, now);
+            let (reports, mut changed) = self.watch_turns(&mut state, work, background, now);
+            changed |= wake_holders(&mut state, now);
             (reports, changed.then(|| self.view(&state)))
         };
         for report in &reports {
@@ -1252,6 +1261,18 @@ impl Broker {
     /// A call a running reply reported. Commands, monitors and calls of MCP servers' tools count
     /// while they run.
     pub fn tool(&self, run_id: &str, tool: &ToolActivity) {
+        if tool.is_own_rest() {
+            let mut state = self.lock();
+            if tool.status != "running" {
+                state.resting.remove(run_id);
+            } else if state.runs.contains_key(run_id) {
+                state
+                    .resting
+                    .entry(run_id.into())
+                    .or_insert_with(Instant::now);
+            }
+            return;
+        }
         if !(tool.runs_command() || tool.is_monitor() || tool.connected().is_some()) {
             return;
         }
@@ -1434,6 +1455,7 @@ impl Broker {
                 None => (None, false),
             };
             state.readers.remove(run_id);
+            state.resting.remove(run_id);
             let report = state
                 .queue
                 .iter()
@@ -2565,6 +2587,7 @@ impl Broker {
             let (reports, turns_changed) =
                 self.watch_turns(&mut state, work.as_ref(), &background, now);
             changed |= turns_changed;
+            changed |= wake_holders(&mut state, now);
             if let (Some(reading), Some(owners), Some(launches)) = (reading, owners, &launches) {
                 if let Some(first) = state.queue.first_mut().filter(|r| r.opened.is_some()) {
                     let holder = first.conversation.clone();
@@ -6143,6 +6166,72 @@ fn grant_turns(turns: &mut [Turn], now: Instant) -> bool {
         }
     }
     changed
+}
+
+/// Tells each chat whose agent has rested for `REST_HOLDS` while it holds what other chats wait for,
+/// once for each thing it holds: a turn others are in line for, or the computer, whose open window
+/// holds all their heavy work. A message ends the rest (`tools::Mail`), where nothing else would
+/// before its time. Returns whether any was told.
+fn wake_holders(state: &mut State, now: Instant) -> bool {
+    let State {
+        queue,
+        turns,
+        messages,
+        resting,
+        woken,
+        ..
+    } = state;
+    woken.retain(|id| queue.iter().any(|r| r.id == *id) || turns.iter().any(|t| t.id == *id));
+    let rests = |run_id: &str| {
+        resting
+            .get(run_id)
+            .is_some_and(|since| now.saturating_duration_since(*since) >= REST_HOLDS)
+    };
+    let mut told = vec![];
+    if let Some(first) = queue
+        .first()
+        .filter(|r| r.opened.is_some() && rests(&r.run_id))
+    {
+        told.push((
+            &first.id,
+            &first.conversation,
+            format!(
+                "you sleep while this chat holds this computer for its measurement ({}), and other chats' heavy work waits until that ends. Release it with pc_release, unless the measurement still runs.",
+                first.purpose
+            ),
+        ));
+    }
+    for turn in turns
+        .iter()
+        .filter(|t| t.granted.is_some() && t.orphaned.is_none() && rests(&t.run_id))
+    {
+        let others = turns
+            .iter()
+            .filter(|t| t.key == turn.key && t.granted.is_none())
+            .count();
+        if others > 0 {
+            told.push((
+                &turn.id,
+                &turn.conversation,
+                format!(
+                    "you sleep while this chat holds {} ({}), and {} for it. Release it with pc_release ({}), unless work you left running still needs it.",
+                    turn.name,
+                    turn.purpose,
+                    plural(others, "chat waits", "chats wait"),
+                    release_hint(turn)
+                ),
+            ));
+        }
+    }
+    told.retain(|(id, ..)| woken.insert((*id).clone()));
+    messages.extend(told.iter().map(|(_, to, text)| Message {
+        from: None,
+        to: (*to).clone(),
+        text: text.clone(),
+        hand_over: false,
+        sent: None,
+    }));
+    !told.is_empty()
 }
 
 /// How an agent names its turn to release it.

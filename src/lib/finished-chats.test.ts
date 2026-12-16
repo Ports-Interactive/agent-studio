@@ -84,6 +84,35 @@ it('marks a reply that started and finished between two updates, but not an old 
   expect(observe([quick, stale], {})).toEqual({ [quick.id]: reply(quick).runId });
 });
 
+it('marks a running chat each time its agent tells the user something, until it is read', () => {
+  const observe = createFinishedChatTracker(() => time);
+  const conversation = chat();
+  const restored = chat('running', time - 3_600_000);
+  reply(restored).interim = [{ id: 'before' }];
+  const chats = [conversation, restored];
+  // What was told before the window started is no news.
+  expect(observe(chats, {})).toEqual({});
+  reply(conversation).interim = [{ id: 'first' }];
+  let marks = observe(chats, {});
+  expect(marks).toEqual({ [conversation.id]: reply(conversation).runId });
+  expect(observe(chats, marks)).toBe(marks);
+  // Read, then told something else, and told something on screen.
+  marks = observe(chats, {});
+  expect(marks).toEqual({});
+  reply(conversation).interim = [{ id: 'first' }, { id: 'second' }];
+  expect(observe(chats, {}, conversation.id)).toEqual({});
+  expect(observe(chats, {})).toEqual({});
+  reply(restored).interim = [{ id: 'before' }, { id: 'after' }];
+  expect(observe(chats, {})).toEqual({ [restored.id]: reply(restored).runId });
+  // Its end is news of its own.
+  reply(conversation).status = 'complete';
+  expect(observe(chats, {})).toEqual({ [conversation.id]: reply(conversation).runId });
+  // A reply another computer runs that this window first meets with its message.
+  const synced = chat();
+  reply(synced).interim = [{ id: 'm' }];
+  expect(observe([...chats, synced], {})).toEqual({ [synced.id]: reply(synced).runId });
+});
+
 it('marks a reply restored as interrupted once another computer finishes it', () => {
   const conversation = chat('cancelled', time - 30_000);
   reply(conversation).error = interruptedReplyError;

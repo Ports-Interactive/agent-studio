@@ -202,6 +202,54 @@ describe('imported chats', () => {
     });
   });
 
+  it('continues a Codex thread left in Persistent mode in it, with what its agent had said', () => {
+    const { connectionId: _account, ...chat } = claudeChat();
+    const at = '2026-12-16T12:00:00.000Z';
+    const imported = importedChatSchema.parse({
+      ...chat,
+      provider: 'codex',
+      model: 'gpt-6.3-astra',
+      reasoning: '',
+      persistent: true,
+      messages: [
+        { role: 'user', text: 'Keep it healthy', status: 'complete', createdAt: at },
+        {
+          role: 'assistant',
+          runId: crypto.randomUUID(),
+          status: 'complete',
+          createdAt: at,
+          events: [
+            { kind: 'progress', id: 'm1', revision: 1, text: 'Deployed.', interim: at },
+            {
+              kind: 'tool',
+              tool: {
+                id: 'rest',
+                revision: 1,
+                category: 'tool',
+                name: 'Rest',
+                operation: 'rest',
+                status: 'complete',
+                startMs: 10,
+                until: 1_797_451_644_421,
+              },
+            },
+            { kind: 'text', text: 'All good.' },
+          ],
+        },
+      ],
+    });
+    const conversation = importedConversation(imported, crypto.randomUUID(), fleet());
+    expect(conversation.settings).toMatchObject({ reasoning: '', persistent: true });
+    const reply = conversation.messages[1];
+    expect(reply.settings?.persistent).toBe(true);
+    expect(reply.interim).toEqual([{ id: 'm1', at }]);
+    // Its rests are history: it rests no more.
+    expect(reply.resting).toBeUndefined();
+    expect(reply.blocks.some((b) => b.type === 'activity' && b.tool?.operation === 'rest')).toBe(
+      true,
+    );
+  });
+
   it('keeps host results of any length and refuses ones the workspace cannot keep', () => {
     const chat = importedChatSchema.parse({
       ...claudeChat(),

@@ -377,6 +377,60 @@ it('describes remote jobs from their events when they end before the final check
     body: 'Question: Which branch?',
   });
 });
+it('tells a phone what the agent says while its reply goes on, once, whichever path says it', async () => {
+  const f = fixture();
+  const running = workspace();
+  const [conversation] = running.conversations;
+  const [message] = conversation.messages;
+  const told = (text: string, sent = new Date(f.advance(0)).toISOString()) => {
+    const next = structuredClone(running);
+    const reply = next.conversations[0].messages[0];
+    reply.blocks = [{ type: 'activity', text, progress: { id: 'call_1', revision: 1 } }];
+    reply.interim = [{ id: 'call_1', at: sent }];
+    return next;
+  };
+  f.titles.set(conversation.id, conversation.title);
+  f.service.changed(emptyShared(), running);
+  const next = told('**Deployed.** I keep watching it.');
+  f.service.changed(running, next);
+  // The job of a reply another device asked for reports the same message.
+  const job = {
+    ...runJob(conversation.id, 'running', [
+      {
+        kind: 'progress',
+        id: 'call_1',
+        revision: 1,
+        text: '**Deployed.** I keep watching it.',
+        interim: next.conversations[0].messages[0].interim![0].at,
+      },
+    ]),
+    id: message.runId!,
+  };
+  job.args = { request: { runId: job.id, conversationId: conversation.id } };
+  f.service.jobUpdated(job);
+  await f.settle();
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(f.send.mock.calls[0][1])).toMatchObject({
+    kind: 'complete',
+    conversationId: conversation.id,
+    title: 'Release checklist',
+    body: 'Deployed. I keep watching it.',
+  });
+  f.service.changed(next, next);
+  f.service.jobUpdated(job);
+  await f.settle();
+  // One sent long before this update, as after a relay restart, is history; a workflow's chat tells
+  // its workflow alone.
+  const late = told('Hours ago.', new Date(f.advance(0) - 3_600_000).toISOString());
+  late.conversations[0].messages[0].interim![0].id = 'call_2';
+  f.service.changed(next, late);
+  f.quiet.add(conversation.id);
+  const quiet = told('Quiet.');
+  quiet.conversations[0].messages[0].interim![0].id = 'call_3';
+  f.service.changed(next, quiet);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
 it('recognizes only explicit parent question tools and deduplicates job and workspace notifications', async () => {
   const f = fixture(),
     running = workspace();

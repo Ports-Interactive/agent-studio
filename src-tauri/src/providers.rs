@@ -27,6 +27,7 @@ pub mod sent_files;
 pub mod sessions;
 pub mod steering;
 pub mod take_over;
+pub mod up_next;
 pub mod visualize;
 pub mod workflow_calls;
 
@@ -814,11 +815,32 @@ pub struct Agent {
     pub instructions: String,
     #[serde(default)]
     pub reasoning: String,
+    /// Codex's Persistent mode, which sets the turn's reasoning itself: `reasoning` is the level
+    /// the chat goes back to without it.
+    #[serde(default)]
+    pub persistent: Option<bool>,
+}
+impl Agent {
+    /// Whether this reply runs in Codex's Persistent mode.
+    pub fn persists(&self) -> bool {
+        self.persistent == Some(true)
+    }
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SkillReference {
     pub name: String,
     pub path: String,
+}
+impl SkillReference {
+    pub fn valid(&self) -> bool {
+        !self.name.is_empty()
+            && self
+                .name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c))
+            && !self.path.is_empty()
+            && !self.path.chars().any(char::is_control)
+    }
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct ChatMessage {
@@ -835,8 +857,14 @@ pub struct ChatMessage {
     /// The pages an earlier reply showed with show_artifact, replayed as earlier context.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<artifact_tool::ArtifactRecord>,
+    /// What the agent told the user while it worked on this message, ahead of its answer, for a
+    /// session that starts from the saved messages. Never part of a binding's history, whose
+    /// session said it itself: an older relay or app can drop it from the saved reply.
+    #[serde(default, skip_serializing)]
+    pub interim: Vec<String>,
 }
 mod images;
+pub use images::ChatImage;
 impl RunRequest {
     pub fn validate(&self) -> Result<(), String> {
         if self.agent.fast_mode.is_some()
@@ -844,6 +872,12 @@ impl RunRequest {
                 || !matches!(self.agent.provider.as_str(), "claude" | "codex"))
         {
             return Err("Fast mode is available only for Claude and Codex chats.".into());
+        }
+        // Whether the model offers it is the CLI's to say, which refuses the turn otherwise.
+        if self.agent.persistent.is_some()
+            && (self.conversation_only || self.agent.provider != "codex")
+        {
+            return Err("Persistent mode is available only for Codex chats.".into());
         }
         if let Some(value) = &self.agent.fallback_model {
             if self.conversation_only || self.agent.provider != "claude" {
@@ -992,15 +1026,7 @@ impl RunRequest {
             if !message.skills.is_empty()
                 && (!self.uses_codex_server()
                     || message.role != "user"
-                    || message.skills.iter().any(|skill| {
-                        skill.name.is_empty()
-                            || !skill
-                                .name
-                                .chars()
-                                .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c))
-                            || skill.path.is_empty()
-                            || skill.path.chars().any(char::is_control)
-                    }))
+                    || !message.skills.iter().all(SkillReference::valid))
             {
                 return Err("Invalid Codex skill reference".into());
             }
@@ -1055,6 +1081,9 @@ impl RunRequest {
                 // A page shown earlier, whole, so a new session can change it.
                 if !message.artifacts.is_empty() && self.tools_enabled() {
                     value["artifacts"] = serde_json::json!(message.artifacts);
+                }
+                if !message.interim.is_empty() {
+                    value["assistant_messages_while_working"] = serde_json::json!(message.interim);
                 }
                 if !message.images.is_empty() {
                     value["images"] = serde_json::json!(message
@@ -1999,6 +2028,7 @@ mod tests {
                 model: String::new(),
                 instructions: "Be concise".into(),
                 reasoning: String::new(),
+                persistent: None,
             },
             messages: vec![ChatMessage {
                 role: "user".into(),
@@ -2008,6 +2038,7 @@ mod tests {
                 mentions: vec![],
                 visualizations: vec![],
                 artifacts: vec![],
+                interim: vec![],
             }],
         }
     }
@@ -2102,6 +2133,39 @@ mod tests {
         r.agent.fast_mode = None;
         r.agent.fallback_model = Some("sonnet".into());
         assert!(r.validate().is_err());
+    }
+    #[test]
+    fn persistent_mode_belongs_to_codex_chats_and_keeps_their_process() {
+        let mut r = request();
+        let exe = Executable {
+            provider: "codex".into(),
+            program: "fixture".into(),
+            prefix: vec![],
+            wsl: None,
+        };
+        r.agent.provider = "codex".into();
+        r.agent.reasoning = "high".into();
+        let parked = crate::pool::fingerprint(&r, &exe).unwrap();
+        for persistent in [None, Some(false), Some(true)] {
+            r.agent.persistent = persistent;
+            r.validate().unwrap();
+            assert_eq!(r.agent.persists(), persistent == Some(true));
+            // Each turn names its own effort, so the process goes on through the change.
+            assert_eq!(parked, crate::pool::fingerprint(&r, &exe).unwrap());
+        }
+        // The level never carries it: releases before it refuse a chat saved with that level.
+        r.agent.persistent = None;
+        r.agent.reasoning = crate::models::PERSISTENT.into();
+        assert!(r.validate().is_err());
+        r.agent.reasoning = "high".into();
+        r.agent.persistent = Some(true);
+        r.conversation_only = true;
+        assert!(r.validate().is_err());
+        r.conversation_only = false;
+        for provider in ["claude", "gemini"] {
+            r.agent.provider = provider.into();
+            assert!(r.validate().is_err(), "{provider}");
+        }
     }
     #[tokio::test]
     async fn claude_chat_instructions_are_a_validated_literal_system_prompt_append() {
@@ -3152,6 +3216,27 @@ mod tests {
         assert_eq!(data["conversation"][0]["text"], r.messages[0].text);
     }
     #[test]
+    fn what_the_agent_sent_while_it_worked_reaches_a_new_session_and_no_binding() {
+        let mut r = request();
+        let saved = serde_json::to_string(&r.messages[0]).unwrap();
+        let plain = r.prompt();
+        assert!(!plain.contains("assistant_messages_while_working"));
+        r.messages[0].interim = vec!["The build \"passes\".".into(), "Deployed.".into()];
+        let prompt = r.prompt();
+        let (_, json) = prompt.split_once('\n').unwrap();
+        let data: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            data["conversation"][0]["assistant_messages_while_working"],
+            serde_json::json!(["The build \"passes\".", "Deployed."])
+        );
+        // A binding compares messages as they serialize.
+        assert_eq!(serde_json::to_string(&r.messages[0]).unwrap(), saved);
+        let read: ChatMessage =
+            serde_json::from_value(serde_json::json!({"role":"user","text":"Go","interim":["Hi"]}))
+                .unwrap();
+        assert_eq!(read.interim, ["Hi"]);
+    }
+    #[test]
     #[cfg(windows)]
     fn npm_entrypoints_run_native_binaries_directly_and_scripts_with_node() {
         for (provider, package) in [
@@ -3266,6 +3351,7 @@ mod tests {
             mentions: vec![],
             visualizations: vec![],
             artifacts: vec![],
+            interim: vec![],
         });
         let lines: Vec<serde_json::Value> = r
             .stdin_payload()

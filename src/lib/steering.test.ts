@@ -11,6 +11,7 @@ import { emptyShared, sharedWorkspace, mergeShared } from './sync';
 import {
   mergeSteeringPlaces,
   placedSteering,
+  steeringMessageSchema,
   steeringSchema,
   steeringInputSchema,
   type SteeringPlace,
@@ -109,6 +110,74 @@ const steered = (m: Message, id: string, sequence: number, at?: string): RunEven
   kind: 'steering',
   steering: { id, runId: m.runId!, sequence, text: `Steer ${sequence}` },
   ...(at ? { at } : {}),
+});
+
+it('keeps the images a steer carried with the reply, apart from its receipt', () => {
+  const image = (id: string, hash: string) => ({
+    id: `00000000-0000-4000-8000-0000000000${id}`,
+    name: `${id}.png`,
+    mediaType: 'image/png' as const,
+    hash: hash.repeat(64),
+    bytes: 10,
+  });
+  const shot = image('11', 'a'),
+    other = image('12', 'b');
+  const message = {
+    id: first,
+    text: 'This looks wrong in @src/a.ts',
+    images: [shot],
+    mentions: [
+      { kind: 'file', name: 'src/a.ts', path: '/app/src/a.ts', token: '@src/a.ts' } as const,
+    ],
+    skills: [{ name: 'review', path: '/p/SKILL.md' }],
+  };
+  expect(steeringMessageSchema.parse(message)).toEqual(message);
+  expect(steeringMessageSchema.safeParse({ ...message, path: '/etc' }).success).toBe(false);
+  const m = reply();
+  const event: RunEvent = { ...steered(m, first, 1, '2026-12-16T12:00:00.000Z'), images: [shot] };
+  applyRunEvent(m, call('read1'));
+  applyRunEvent(m, event);
+  applyRunEvent(m, event);
+  applyRunEvent(m, { ...steered(m, second, 2), images: [other] });
+  // Whatever follows a chat's images, as pruning and syncing them do, follows these too.
+  expect(m.images).toEqual([shot, other]);
+  expect(Object.keys(m.steering![0]).sort()).toEqual(['id', 'runId', 'sequence', 'text']);
+  expect(
+    placedSteering(m.steering, m.steeringPlaces, m.images).map((steer) => steer.images),
+  ).toEqual([[shot], [other]]);
+  const job: RunEvent[] = [];
+  retainRunEvent(job, event);
+  expect(job[0].images).toEqual([shot]);
+  // A copy from before, or from a relay that drops where they belong, takes none of them away.
+  const held = m.steeringPlaces!.map(({ images: _images, ...place }) => place);
+  expect(mergeSteeringPlaces(held, m.steeringPlaces)).toEqual(m.steeringPlaces);
+  expect(mergeSteeringPlaces(m.steeringPlaces, held)).toEqual(m.steeringPlaces);
+  const shared = (message: Message) => {
+    const value = emptyShared();
+    value.conversations.push({
+      id: 'chat',
+      title: 'Steered',
+      settings: { provider: 'codex', model: '', instructions: '', reasoning: '' },
+      createdAt: '',
+      updatedAt: '',
+      messages: [message],
+    });
+    return value;
+  };
+  const before = reply();
+  before.id = m.id;
+  before.runId = m.runId;
+  const later = structuredClone(m);
+  delete later.images;
+  later.blocks.push({ type: 'activity', text: 'More' });
+  for (const [local, remote] of [
+    [m, later],
+    [later, m],
+  ]) {
+    const [chat] = mergeShared(shared(before), shared(local), shared(remote)).conversations;
+    expect(chat.messages[0].images).toEqual([shot, other]);
+    expect(chat.messages[0].blocks).toHaveLength(2);
+  }
 });
 
 it('records where a steer arrived among the reply’s work, and when its computer confirmed it', () => {

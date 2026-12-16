@@ -288,8 +288,8 @@ mark in the script and `BrandMark.svelte` together.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
   and 220px in windows up to 1100px wide), and the composer its two at 220px, times the text's
   scale: a cap on the trigger alone leaves the room a longer name asked for empty beside it.
-- **Composer row:** the tools (Build/Plan, Fast, Compare, Attach images, Templates and, for a new
-  chat, Branch), then the next message's Model and Reasoning beside the send button (requested
+- **Composer row:** the tools (Build/Plan, Fast, Persistent mode, Compare, Attach images, Templates
+  and, for a new chat, Branch; Fast and Persistent mode only for a model that offers them), then the next message's Model and Reasoning beside the send button (requested
   2026-12-07: "move the model and reasoning to sit next to the send button"). Every tool but
   Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the Build/Plan be
   icon only (remove label from fast and templates) for consistency"): a `--control-md` square,
@@ -310,7 +310,8 @@ mark in the script and `BrandMark.svelte` together.
   share what the send button's side leaves, all 44px high and equally wide, 44px at most. Their
   `flex-basis` is the 27px they can give way to, which is what makes the row wrap, so a very small
   phone gets a second line instead of smaller targets. Check it with a new chat's six tools and with a
-  running reply's Steer, at 360px and at the largest text.
+  running reply's Steer, at 360px and at the largest text. A model that offers both Fast and
+  Persistent mode makes it seven in a new chat, which fit in one line from 390px on.
 - **Stop and Steer:** the send button also stops a running reply (requested 2026-12-07: "Move the
   stop button to the send button itself, and rename the steer now to just steer with an icon, you
   can show the icon only when there is no space"). It is Stop response, in `--surface-2` with an

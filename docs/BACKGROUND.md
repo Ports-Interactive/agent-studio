@@ -77,7 +77,9 @@ such as Waiting for 2 chats and 1 workflow. Click it again to turn it off.
   ([USAGE.md](USAGE.md#going-on-once-the-limit-resets)), or paused workflow runs.
 - **Staying awake:** while the watch is on, the computer does not sleep, though the display may
   turn off. Windows' power plans put a computer without input to sleep after a while, however
-  busy its programs are, which would stop the chats it waits for.
+  busy its programs are, which would stop the chats it waits for. A Codex reply in Persistent mode
+  keeps the computer awake the same way for as long as it runs, with the watch on or off, since it
+  rests for hours between its checks. The watch waits for it to end, as for any reply.
 - **The countdown:** once nothing is left, the window counts down a minute, with Cancel and Shut
   down now, and a desktop alert when the window is hidden or another app is in front. Work that
   begins meanwhile ends the countdown, and the watch waits again. Cancel turns the watch off.

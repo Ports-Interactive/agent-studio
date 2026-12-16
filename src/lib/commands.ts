@@ -68,8 +68,17 @@ export function commandQuery(text: string, caret: number): string | undefined {
 export function commandChoices(
   provider: ProviderId,
   snapshot?: ContextSnapshot,
+  /** The chat's model offers Codex's Persistent mode, or the chat is in it. */
+  persistent = false,
 ): ComposerCommand[] {
   const choices = [...appCommands];
+  if (persistent)
+    choices.push({
+      id: 'app:persistent',
+      name: '/persistent',
+      kind: 'app',
+      detail: 'Persistent mode · on or off',
+    });
   if (provider === 'claude' || provider === 'codex')
     choices.push(
       {

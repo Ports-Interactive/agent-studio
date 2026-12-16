@@ -76,11 +76,13 @@ impl ToolDecoder {
 
     pub fn tick(&mut self) -> Vec<ToolActivity> {
         let mut out = vec![];
-        // Only running calls advance, so the rest of a long reply is not copied every second.
+        // Only running calls advance, so the rest of a long reply is not copied every second. A
+        // rest says when it ends instead: it can last for hours, through which the reply then
+        // reports nothing, and no device saves or syncs it.
         let running: Vec<_> = self
             .tools
             .iter()
-            .filter(|t| t.status == "running")
+            .filter(|t| t.status == "running" && !t.is_rest())
             .cloned()
             .collect();
         for tool in running {

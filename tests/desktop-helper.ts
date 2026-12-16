@@ -828,7 +828,8 @@ export async function mockDesktop(page: Page, mode = 'success') {
                 : {}),
             });
             return {
-              codex: [
+              // A spec can give a Codex profile its own models, such as one with Persistent mode.
+              codex: JSON.parse(localStorage.getItem('test-codex-models') ?? 'null') ?? [
                 fast(model('', 'CLI default'), '2x speed, increased usage'),
                 fast(model('gpt-6-astra', 'GPT-6 Astra'), '2x speed, increased usage'),
                 model('gpt-5.6-sol', 'GPT-5.6 Sol', ['low', 'high'], 'low'),
@@ -1650,11 +1651,14 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (w.holdSteering) await new Promise<void>((resolve) => (w.releaseSteering = resolve));
             if (w.steeringFailure)
               throw new Error('This reply has ended. Your steering was not sent.');
-            // Like the host, with the time it confirmed the input beside the receipt.
+            // Like the host, with the time it confirmed the input and its images beside the
+            // receipt.
+            const { id, text, images } = args.input;
             w.emitCapability({
               kind: 'steering',
-              steering: { ...args.input, runId: args.runId, sequence: w.steeringSent.length },
+              steering: { id, text, runId: args.runId, sequence: w.steeringSent.length },
               at: new Date().toISOString(),
+              ...(images?.length ? { images } : {}),
             });
             return;
           }

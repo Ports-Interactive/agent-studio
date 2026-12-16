@@ -248,24 +248,44 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
 tools, goes back to the CLI through the run's own channel (`Session::rx`), so a long wait never
 holds up the reply's loop, and Stop ends it.
 
-A Codex chat's wait also ends once its agent no longer waits in it (requested 2026-12-16, after a
-Codex chat read Waiting for the computer for eight minutes while it worked; `CodexWait` in
-`reservations/tools.rs`). Codex's code mode runs calls in cells that yield while they run: that
-chat called `pc_wait` in a cell that yielded after a second, went on searching files and writing
-its answer, and ended the cell, which Agent Studio never heard of. So a wait Codex gives up ends
-without an answer: its request resolved (`serverRequest/resolved`, as when its turn ends) or its
-call's item ended before its answer went back. A wait its agent goes on working beside ends with
-where the chat stands (`wait_status`), told that `pc_wait` waits only while it does nothing else:
-going on is a call, or an answer to the user, after a step of the agent's own since the wait
-began. A step is its thinking, a note or a request of its that ended; a call before one was asked
-for beside the wait, in the same request. Either way the chat counts as waiting no more: its card
-and its row's hourglass go, and so does its place among the chats waiting and in the report's time
-waited. Codex's `pc_wait` says so, so that its agents call it once nothing is left to do but what
-waits. One whose own reservation holds the others meanwhile hears that too, with the choice to wait
-for its window or to release (`went_on_status`). A message the agent sends the user meanwhile says
-nothing of it, since the same request may have asked for both. An agent in Persistent mode can also
-rest beside the wait, which then goes on: its answer ends the rest (`ANSWERED_WHILE_RESTING`), where
-the agent would otherwise sleep on, for hours if need be.
+A Codex chat waits for the computer as a Claude chat does (requested 2026-12-16: "In practice I
+want parity between the two"). A Claude chat's `pc_wait` holds its turn until it returns. Codex's
+code mode, which every model of Codex 0.178 uses (`tool_mode: code_mode_only`), runs a tool from a
+script cell that yields to the model after 30 seconds, or after one when the model asks, and the
+model could then go on working, end the cell or end its turn instead of waiting. So each Codex
+chat's app-server starts with `features.code_mode.direct_only_tool_namespaces=["agent_studio_waits"]`
+(`codex_gate::direct_waits_flag`), which offers the tools of that namespace among the model's own
+rather than inside the cell, and a new thread has `pc_wait` there (`codex_chat::WAITS_NAMESPACE`),
+reading what Claude reads of it. Its model calls it directly, and its turn waits for the answer
+with no request to the model meanwhile: an installed Codex held a wait for 70 seconds so
+(`installed_codex_waits_for_the_computer_as_a_claude_chat_does`), where the same call in a cell
+yielded after 30. A Codex that does not know the option refuses to start with it, so each Codex is
+asked once in a run (`features list` with the flag, `codex_gate::direct_waits`) and goes without
+it when it refuses, which the process remembers (`Process::direct_waits`). The flag replaces a list
+the user's own configuration gives. A direct wait ends only when Codex gives it up (below), since
+what the agent's cells still run is work it left running, as a Claude chat's background commands
+are. A thread keeps the tools it started with, so a chat begun before, or on a Codex without the
+option, calls `pc_wait` from a cell as before.
+
+Where a Codex chat calls `pc_wait` from a cell, its wait also ends once its agent no longer waits
+in it (requested 2026-12-16, after a Codex chat read Waiting for the computer for eight minutes
+while it worked; `CodexWait` in `reservations/tools.rs`). That chat called `pc_wait` in a cell that
+yielded after a second, went on searching files and writing its answer, and ended the cell, which
+Agent Studio never heard of. So a wait Codex gives up ends without an answer: its request resolved
+(`serverRequest/resolved`, as when its turn ends) or its call's item ended before its answer went
+back. A wait its agent goes on working beside ends with where the chat stands (`wait_status`),
+told that `pc_wait` waits only while it does nothing else: going on is a call, or an answer to the
+user, after a step of the agent's own since the wait began. A step is its thinking, a note or a
+request of its that ended; a call before one was asked for beside the wait, in the same request.
+Either way the chat counts as waiting no more: its card and its row's hourglass go, and so does its
+place among the chats waiting and in the report's time waited. Codex's `pc_wait` says so in such a
+thread, so that its agents call it once nothing is left to do but what waits. One whose own
+reservation holds the others meanwhile hears that too, with the choice to wait for its window or to
+release, and one that still waits for something hears not to end its turn instead
+(`went_on_status`). A message the agent sends the user meanwhile says nothing of it, since the same
+request may have asked for both. An agent in Persistent mode can also rest beside the wait, which
+then goes on: its answer ends the rest (`ANSWERED_WHILE_RESTING`), where the agent would otherwise
+sleep on, for hours if need be.
 
 An agent may work on rather than wait, as long as it keeps no other chat waiting (the user,
 2026-12-16, for Codex chats beside Claude ones). So what comes for a chat reaches it whether or not

@@ -133,6 +133,22 @@ try {
       label,
       text,
     );
+  /** Chooses a level of the Reasoning slider by its name. */
+  const reason = (name) =>
+    page.evaluate(async (name) => {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+      const picker = document.querySelector('[role="combobox"][aria-label="Reasoning"]');
+      picker.click();
+      await wait();
+      const names = [...document.querySelectorAll('.slider-names > span')];
+      const slider = document.querySelector('.choice-slider input');
+      slider.value = String(names.findIndex((n) => n.textContent.trim() === name));
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait();
+      slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait();
+      if (picker.innerText.trim() !== name) throw new Error(`Reasoning is ${picker.innerText}`);
+    }, name);
   /** Writes a message and sends it with Enter, with a picture of a number when one is named. */
   async function send(text, number) {
     if (number)
@@ -198,14 +214,8 @@ try {
       ),
     60000,
   );
-  await page.waitFor(() => document.querySelector('[aria-label="Persistent mode"]'));
-  await page.click('[aria-label="Persistent mode"]');
-  assert.equal(
-    await page.evaluate(() =>
-      document.querySelector('[aria-label="Persistent mode"]').getAttribute('aria-pressed'),
-    ),
-    'true',
-  );
+  await reason('Low');
+  await reason('Persistent');
 
   const again =
     'Then call update_up_next with the status "I will look at it again." and sleep for 30 minutes with clock.sleep. Never end your turn.';
@@ -277,7 +287,7 @@ try {
   assert.ok(!persistent.resting);
   checked.push('Stop ends it as it rests, and what it told stays');
 
-  await page.click('[aria-label="Persistent mode"]');
+  await reason('Low');
   await send('Reply with exactly DONE.');
   await shows('the next reply', () => {
     const last = [...document.querySelectorAll('[data-testid="message"]')].at(-1);

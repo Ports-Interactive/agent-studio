@@ -849,6 +849,8 @@ pub(crate) async fn execute(
                     .get_current_dir()
                     .map(|p| p.to_string_lossy().into_owned())
             };
+            let direct_waits =
+                crate::reservations::codex_gate::launches_direct_waits(command.as_std());
             let child = command
                 .spawn()
                 .map_err(|_| "Could not launch the provider CLI. Check Connections.")?;
@@ -904,6 +906,7 @@ pub(crate) async fn execute(
                 observer,
             )?;
             process.background = watch;
+            process.direct_waits = direct_waits;
             process
         }
     };

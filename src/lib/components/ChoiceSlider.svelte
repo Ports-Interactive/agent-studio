@@ -16,7 +16,15 @@
 </script>
 
 <script lang="ts">
-  type Option = { id: string; name: string };
+  type Option = {
+    id: string;
+    name: string;
+    title?: string;
+    /** It lies past the scale's end, as a mode of its own does, so a drag that overshoots stays at
+     * the option before it: one has to rest on it for a moment. A press or an arrow key chooses it
+     * as any other. */
+    apart?: boolean;
+  };
 
   let {
     options,
@@ -46,6 +54,10 @@
   let dragAt = $state(0);
   let pointer: number | undefined;
   let pressedAt = 0;
+  // The option apart a drag rests on, until it has for long enough.
+  const REST_MS = 500;
+  let nearing = $state<number>();
+  let resting: ReturnType<typeof setTimeout> | undefined;
   const index = $derived(
     Math.max(
       0,
@@ -63,6 +75,19 @@
     const option = options[at];
     if (option && option.id !== value) onchange(option.id);
   }
+  // The last option of the scale itself.
+  const last = $derived(options.findLastIndex((option) => !option.apart));
+  function near(at?: number) {
+    if (at === nearing) return;
+    clearTimeout(resting);
+    nearing = at;
+    if (at == null) return;
+    resting = setTimeout(() => {
+      near();
+      choose(at);
+    }, REST_MS);
+  }
+  $effect(() => () => clearTimeout(resting));
   // Where along the stops a point lies, from 0 at the first to 1 at the last.
   function along(x: number) {
     if (!track) return 0;
@@ -91,16 +116,25 @@
     if (!dragging && Math.abs(event.clientX - pressedAt) < 3) return;
     dragging = true;
     dragAt = along(event.clientX);
-    choose(Math.round(dragAt * stops));
+    const at = Math.round(dragAt * stops);
+    const waits = !!options[at]?.apart && at !== index;
+    near(waits ? at : undefined);
+    choose(waits ? last : at);
   }
   // The thumb settles on the stop nearest to where it was let go.
   function release(event: PointerEvent) {
     if (event.pointerId !== pointer) return;
     pointer = undefined;
     dragging = false;
+    near();
   }
 
   function keys(event: KeyboardEvent) {
+    if (event.key === 'End' && index < last) {
+      event.preventDefault();
+      choose(last);
+      return;
+    }
     if (event.key !== 'Escape' && event.key !== 'Enter') return;
     event.preventDefault();
     event.stopPropagation();
@@ -178,7 +212,9 @@
     >
       {#each options as option, i (option.id)}<span
           data-stop={i}
+          title={option.title}
           class:chosen={i === index}
+          class:nearing={i === nearing}
           style:--stop={i}
           style:--line={i % lines}>{option.name}</span
         >{/each}
@@ -317,6 +353,11 @@
   }
   .slider-names > .chosen {
     color: var(--text);
+  }
+  /* Lights up as a drag rests on it, for as long as that takes (`REST_MS`). */
+  .slider-names > .nearing {
+    color: var(--text);
+    transition-duration: 500ms;
   }
   @media (max-width: 650px) {
     .choice-slider {

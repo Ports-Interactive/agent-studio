@@ -288,8 +288,8 @@ mark in the script and `BrandMark.svelte` together.
   The toolbar caps each picker, which its trigger fills, at 220px and the Agent's at 280px (170px
   and 220px in windows up to 1100px wide), and the composer its two at 220px, times the text's
   scale: a cap on the trigger alone leaves the room a longer name asked for empty beside it.
-- **Composer row:** the tools (Build/Plan, Fast, Persistent mode, Compare, Attach images, Templates
-  and, for a new chat, Branch; Fast and Persistent mode only for a model that offers them), then the next message's Model and Reasoning beside the send button (requested
+- **Composer row:** the tools (Build/Plan, Fast, Compare, Attach images, Templates and, for a new
+  chat, Branch), then the next message's Model and Reasoning beside the send button (requested
   2026-12-07: "move the model and reasoning to sit next to the send button"). Every tool but
   Build/Plan is its icon alone (requested 2026-12-06: "make all buttons apart from the Build/Plan be
   icon only (remove label from fast and templates) for consistency"): a `--control-md` square,
@@ -306,12 +306,12 @@ mark in the script and `BrandMark.svelte` together.
   `badge`), as high as Steer and with its corners (requested that day: "For consistency, can you make
   the model picker be the same height as the steer one?"); Reasoning is its icon over one 3px mark for
   each level, lit up to the one chosen, and none for Default (`ReasoningLevel.svelte`), which hang
-  below it so that the icons stay in line. The tools
+  below it so that the icons stay in line, or the ∞ of Persistent alone, on wider windows too. The
+  tools
   share what the send button's side leaves, all 44px high and equally wide, 44px at most. Their
   `flex-basis` is the 27px they can give way to, which is what makes the row wrap, so a very small
   phone gets a second line instead of smaller targets. Check it with a new chat's six tools and with a
-  running reply's Steer, at 360px and at the largest text. A model that offers both Fast and
-  Persistent mode makes it seven in a new chat, which fit in one line from 390px on.
+  running reply's Steer, at 360px and at the largest text.
 - **Stop and Steer:** the send button also stops a running reply (requested 2026-12-07: "Move the
   stop button to the send button itself, and rename the steer now to just steer with an icon, you
   can show the icon only when there is no space"). It is Stop response, in `--surface-2` with an
@@ -343,7 +343,11 @@ mark in the script and `BrandMark.svelte` together.
   stop's name under it at `--text-xs` in `--text-muted`, the chosen one in `--text`. The thumb and
   fill glide over `--duration-slow` with `--ease-out`, through transforms only, and follow a drag
   at once. The popover widens with the stops and the text (`sliderWidth`), and names that would
-  still touch, as larger text makes them on a phone, take turns on as many lines as they need.
+  still touch, as larger text makes them on a phone, take turns on as many lines as they need. An
+  option `apart` lies past the scale's end and does more than one more step of it would, as
+  Persistent does: a drag that overshoots, and the End key, stay at the option before it, and one
+  has to rest on it for half a second, while its name lights up. A press or an arrow key chooses it
+  as any other.
 - **Tabs:** a switch between whole sections, such as the sidebar's Agent and Workflow modes or
   Model context's categories, is text tabs over a hairline with a 2px `--accent-strong` line
   under the chosen one; a filter of one list, such as Active, History and Screens, is a segmented

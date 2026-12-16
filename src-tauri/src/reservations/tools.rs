@@ -47,8 +47,9 @@ pub fn guidance_added() -> String {
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
 const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU, such as frame times or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new commands and MCP tool calls wait, except light commands such as git status, while what they already run finishes first. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
 const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once no other chat holds the computer: call it when a command or MCP tool call of yours was refused because another chat reserved the computer, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
-/// What Codex reads of `pc_wait` besides: its code mode can leave a call running in a cell that
-/// yields while the agent goes on working, which ends the wait (`CodexWait`).
+/// What Codex reads of `pc_wait` besides, in a thread whose `pc_wait` its code mode calls from a
+/// cell, which yields while the agent goes on working, and that ends the wait (`CodexWait`). A
+/// thread that calls it directly (`codex_chat::WAITS_NAMESPACE`) reads what Claude reads.
 const CODEX_WAIT: &str = " It waits only while you do nothing else: another call or an answer of yours while it runs ends it, saying where this chat stands, so call it once nothing is left to do but what waits, and wait for its answer.";
 /// What a Codex agent that went on working beside its `pc_wait` hears, before where its chat
 /// stands (`Broker::went_on_status`). What comes for it later it hears as a message with its next
@@ -128,15 +129,17 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-/// The same tools as Codex dynamic tools.
-pub fn codex_tools() -> Vec<Value> {
+/// The same tools as Codex dynamic tools. With `direct_waits`, the thread calls `pc_wait`
+/// directly, outside code mode, and waits for its answer as Claude does
+/// (`codex_chat::WAITS_NAMESPACE`).
+pub fn codex_tools(direct_waits: bool) -> Vec<Value> {
     tools()
         .into_iter()
         .map(|mut tool| {
             if let Some(fields) = tool.as_object_mut() {
                 fields.remove("_meta");
             }
-            if tool["name"] == WAIT {
+            if tool["name"] == WAIT && !direct_waits {
                 tool["description"] = json!(format!("{WAIT_DESCRIPTION}{CODEX_WAIT}"));
             }
             tool["type"] = json!("function");
@@ -151,7 +154,10 @@ pub fn codex_tools() -> Vec<Value> {
 /// working (found 2026-12-16: a chat ran pc_wait in a cell that yielded after a second, went on
 /// searching files and writing its answer, and ended the cell eight minutes later, while its card
 /// said it waited for the computer all along). Such a wait ends: once Codex gives it up, without
-/// an answer, and once its agent goes on working, with where the chat stands.
+/// an answer, and once its agent goes on working, with where the chat stands. A wait called
+/// directly, outside code mode (`direct`), holds its agent's turn until it returns, as a Claude
+/// chat's does, so only Codex giving it up ends it: what the agent's cells still run meanwhile is
+/// work it left running, as a Claude chat's background commands are.
 struct CodexWait {
     /// The id of the request that asked for it.
     request: Value,
@@ -159,6 +165,8 @@ struct CodexWait {
     call: String,
     thread: String,
     turn: String,
+    /// It was called directly, outside code mode.
+    direct: bool,
     /// Its agent took a step of its own since it began: it thought, wrote or ended a request. A
     /// call that starts before then was asked for beside it, in the same request.
     stepped: bool,
@@ -190,6 +198,8 @@ fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
         }
         // Its item ends before its answer went back only when Codex gave it up.
         "item/completed" if own => (Some(Early::GivenUp), false),
+        // Its agent waits in the call itself, whatever its cells still run.
+        _ if wait.direct => (None, false),
         _ if params["turnId"].as_str() != Some(wait.turn.as_str()) => (None, false),
         "thread/tokenUsage/updated" => (None, true),
         "item/started" => match kind {
@@ -255,6 +265,9 @@ pub struct Session {
     cancel: CancellationToken,
     /// Codex's waits not answered yet, by the id of their request as JSON text.
     codex_waits: Arc<std::sync::Mutex<HashMap<String, CodexWait>>>,
+    /// The reply's Codex app-server offers Agent Studio's waits outside code mode
+    /// (`Process::direct_waits`), so a call of `pc_wait` in their namespace is a direct one.
+    direct_waits: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for Session {
@@ -280,7 +293,14 @@ impl Session {
             rx,
             cancel: CancellationToken::new(),
             codex_waits: Arc::default(),
+            direct_waits: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether the reply's Codex app-server offers Agent Studio's waits outside code mode.
+    pub fn direct_waits(&self, direct: bool) {
+        self.direct_waits
+            .store(direct, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The chat's folder, as this computer reads it.
@@ -450,7 +470,10 @@ impl Session {
         }
         let name = p["tool"].as_str().filter(|n| NAMES.contains(n))?;
         let id = value["id"].clone();
-        // A wait Codex may give up, or leave running while its agent works on (`CodexWait`).
+        // A wait Codex may give up, or leave running while its agent works on (`CodexWait`),
+        // unless its agent called it directly, outside code mode.
+        let direct = p["namespace"] == crate::providers::codex_chat::WAITS_NAMESPACE
+            && self.direct_waits.load(std::sync::atomic::Ordering::Relaxed);
         let early = (name == WAIT).then(|| {
             let (end, ends) = oneshot::channel();
             let request = id.to_string();
@@ -462,6 +485,7 @@ impl Session {
                     call: text("callId"),
                     thread: text("threadId"),
                     turn: text("turnId"),
+                    direct,
                     stepped: false,
                     end: Some(end),
                 },
@@ -873,9 +897,11 @@ mod tests {
             .collect();
         assert_eq!(names, NAMES);
         assert_eq!(tools()[2]["_meta"]["anthropic/alwaysLoad"], true);
-        assert!(codex_tools()
-            .iter()
-            .all(|t| t["type"] == "function" && t.get("_meta").is_none()));
+        for direct in [false, true] {
+            assert!(codex_tools(direct)
+                .iter()
+                .all(|t| t["type"] == "function" && t.get("_meta").is_none()));
+        }
         assert_eq!(hooks()["PreToolUse"][0]["hookCallbackIds"][0], GATE);
         assert_eq!(hooks()["PreToolUse"][0]["matcher"], GATED);
         // Claude Code tests a matcher that is more than names as a regular expression.
@@ -1289,8 +1315,8 @@ mod tests {
         assert_eq!(answered(&mut codex).await["id"], 22);
         holds(held, 0).await;
         assert!(codex.waits().is_empty());
-        // Only Codex reads how its waits end.
-        assert!(codex_tools()[2]["description"]
+        // Only Codex reads how its waits end, where it calls them from a cell.
+        assert!(codex_tools(false)[2]["description"]
             .as_str()
             .unwrap()
             .ends_with(CODEX_WAIT));
@@ -1298,5 +1324,78 @@ mod tests {
             .as_str()
             .unwrap()
             .contains(CODEX_WAIT));
+        assert_eq!(
+            codex_tools(true)[2]["description"],
+            tools()[2]["description"]
+        );
+    }
+
+    /// A call of `pc_wait` in the namespace a Codex app-server offers outside code mode.
+    fn direct_wait(id: u64, call: &str) -> Value {
+        json!({"id":id,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","callId":call,"tool":WAIT,"namespace":crate::providers::codex_chat::WAITS_NAMESPACE,"arguments":{}}})
+    }
+
+    #[tokio::test]
+    async fn a_codex_wait_called_directly_waits_as_a_claude_chats_does() {
+        let broker = broker();
+        let mut codex = Session::new(broker.clone(), "other", "run-other");
+        codex.direct_waits(true);
+        broker.reserve("run-bench", "bench", "Profile", None);
+        let held = || broker.snapshot().reservations[0].held;
+        codex.codex(&direct_wait(30, "call-1")).unwrap();
+        settle().await;
+        assert_eq!(held(), 1);
+        // Its turn waits in the call: what a cell it left running does meanwhile, after a step
+        // of its own, is not its agent going on, and the wait goes on, as a Claude chat's goes on
+        // beside its background commands.
+        for seen in [
+            json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{}}}),
+            started(
+                "t",
+                "u",
+                json!({"type":"commandExecution","id":"exec-9","command":"rg -n wait","status":"inProgress"}),
+            ),
+            started(
+                "t",
+                "u",
+                json!({"type":"agentMessage","id":"m1","text":"","phase":"final_answer"}),
+            ),
+        ] {
+            codex.codex_seen(&seen);
+        }
+        settle().await;
+        assert_eq!(held(), 1);
+        assert!(codex.rx.try_recv().is_err());
+        // It returns once the computer is free, as Claude's does.
+        broker.release("bench").unwrap();
+        let answer = answered(&mut codex).await;
+        assert_eq!(answer["id"], 30);
+        assert!(answer["result"]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("The computer is free again after"));
+        // Codex giving it up still ends it, without an answer.
+        broker.reserve("run-bench", "bench", "Profile", None);
+        codex.codex(&direct_wait(31, "call-2")).unwrap();
+        settle().await;
+        assert_eq!(held(), 1);
+        codex.codex_seen(
+            &json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":31}}),
+        );
+        settle().await;
+        assert_eq!(held(), 0);
+        assert!(codex.rx.try_recv().is_err());
+        // A process that does not offer the namespace outside code mode runs it in a cell, as
+        // a chat begun before does, and working beside it ends it.
+        codex.direct_waits(false);
+        codex.codex(&direct_wait(32, "call-3")).unwrap();
+        settle().await;
+        codex.codex_seen(&started(
+            "t",
+            "u",
+            json!({"type":"agentMessage","id":"m2","text":"","phase":"final_answer"}),
+        ));
+        assert_eq!(answered(&mut codex).await["id"], 32);
+        assert!(codex.waits().is_empty());
     }
 }

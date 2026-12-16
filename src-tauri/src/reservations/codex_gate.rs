@@ -114,6 +114,72 @@ pub fn trust_flag(trust: &Trust) -> String {
     )
 }
 
+/// The session flag that has Codex offer Agent Studio's waits (`codex_chat::WAITS_NAMESPACE`)
+/// outside code mode: its model calls `pc_wait` as a tool of its own rather than from a cell, and
+/// its turn waits for the answer as Claude's does, without a request to the model meanwhile
+/// (requested 2026-12-16: "In practice I want parity between the two"). In a cell, which yields
+/// after 30 seconds or as soon as the model asks, the model could go on working, end the cell or
+/// end its turn instead of waiting. It replaces a list the user's own configuration gives.
+pub fn direct_waits_flag() -> String {
+    format!(
+        "features.code_mode.direct_only_tool_namespaces=[{}]",
+        toml_string(crate::providers::codex_chat::WAITS_NAMESPACE)
+    )
+}
+
+/// Whether each Codex took `direct_waits_flag()`, as this run asked it.
+static DIRECT: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+
+/// `direct_waits_flag()` for a Codex that takes it, asked once per Codex in each run. A Codex that
+/// does not know a `-c` key refuses to start (Codex 0.178 has the option, unknown to earlier ones),
+/// and `features list` with the flag answers at once, starting no thread, model or connection. A
+/// check that never answers is asked again next time; a refused flag is left out.
+pub async fn direct_waits(exe: &crate::providers::Executable) -> Option<String> {
+    let flag = direct_waits_flag();
+    // The file it runs, which an update of it changes (`pool::installed`); a WSL Codex, whose file
+    // this computer cannot read, by its launch.
+    let codex = format!(
+        "{}|{}|{}",
+        exe.program.display(),
+        crate::wsl::reusable_prefix(exe).join("\u{1f}"),
+        crate::pool::installed(exe).unwrap_or_default()
+    );
+    let known = DIRECT
+        .lock()
+        .ok()?
+        .as_ref()
+        .and_then(|known| known.get(&codex))
+        .copied();
+    let takes = match known {
+        Some(takes) => takes,
+        None => {
+            let mut c = exe.command();
+            c.args(["features", "list", "-c", &flag])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // A liveness bound, as the trust's probe has.
+            let status = tokio::time::timeout(std::time::Duration::from_secs(60), c.status())
+                .await
+                .ok()?
+                .ok()?;
+            DIRECT
+                .lock()
+                .ok()?
+                .get_or_insert_with(HashMap::new)
+                .insert(codex, status.success());
+            status.success()
+        }
+    };
+    takes.then_some(flag)
+}
+
+/// Whether a chat's launch offers Agent Studio's waits outside code mode (`direct_waits`).
+pub fn launches_direct_waits(command: &std::process::Command) -> bool {
+    let flag = direct_waits_flag();
+    command.get_args().any(|arg| arg == flag.as_str())
+}
+
 /// What a Codex chat's app-server takes to run the gate: its `-c` values and environment.
 pub struct Launch {
     pub flags: Vec<String>,
@@ -553,6 +619,54 @@ mod tests {
             Some("sha256:745fe2")
         );
         assert_eq!(toml_string("a\tb"), "\"a\\u0009b\"");
+    }
+
+    #[tokio::test]
+    async fn the_direct_waits_flag_goes_only_to_a_codex_that_takes_it() {
+        let flag: toml::Value = toml::from_str(&direct_waits_flag()).unwrap();
+        assert_eq!(
+            flag["features"]["code_mode"]["direct_only_tool_namespaces"],
+            toml::Value::Array(vec![toml::Value::String(
+                crate::providers::codex_chat::WAITS_NAMESPACE.into()
+            )])
+        );
+        // Codex refuses to start with a `-c` key it does not know, as `features list` shows.
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("codex.cjs");
+        let asked = dir.path().join("asked.txt");
+        std::fs::write(
+            &script,
+            format!(
+                "const fs = require('fs');\nconst [mode, ...args] = process.argv.slice(2);\nfs.appendFileSync({}, mode + '\\n');\nconst takes = mode === 'takes' && args.join(' ') === 'features list -c ' + {};\nif (!takes) console.error('Error: unknown configuration field');\nprocess.exit(takes ? 0 : 1);\n",
+                serde_json::to_string(&asked.to_string_lossy()).unwrap(),
+                serde_json::to_string(&direct_waits_flag()).unwrap()
+            ),
+        )
+        .unwrap();
+        let codex = |mode: &str| crate::providers::Executable {
+            provider: "codex".into(),
+            program: "node".into(),
+            prefix: vec![script.to_string_lossy().into(), mode.into()],
+            wsl: None,
+        };
+        assert_eq!(
+            direct_waits(&codex("takes")).await,
+            Some(direct_waits_flag())
+        );
+        assert_eq!(direct_waits(&codex("refuses")).await, None);
+        // Asked once per Codex in a run.
+        assert_eq!(
+            direct_waits(&codex("takes")).await,
+            Some(direct_waits_flag())
+        );
+        assert_eq!(direct_waits(&codex("refuses")).await, None);
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), "takes\nrefuses\n");
+        // The launch names it when it was given.
+        let mut command = std::process::Command::new("codex");
+        command.args(["app-server", "--stdio", "-c", "web_search=\"live\""]);
+        assert!(!launches_direct_waits(&command));
+        command.args(["-c", &direct_waits_flag()]);
+        assert!(launches_direct_waits(&command));
     }
 
     #[test]

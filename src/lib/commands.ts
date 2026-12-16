@@ -77,7 +77,7 @@ export function commandChoices(
       id: 'app:persistent',
       name: '/persistent',
       kind: 'app',
-      detail: 'Persistent mode · on or off',
+      detail: 'Persistent reasoning',
     });
   if (provider === 'claude' || provider === 'codex')
     choices.push(

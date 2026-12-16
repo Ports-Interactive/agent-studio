@@ -1,6 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
+import {
+  chooseReasoning,
+  reasoningLevels,
+  reasoningPicker,
+  reasoningSlider,
+} from './reasoning-helper';
 
 // What Codex 0.178.0 lists for a profile with GPT-6.3 Astra, the model that offers the mode.
 const astra = {
@@ -78,10 +84,9 @@ async function open(page: Page, offered: unknown[] = models) {
   await chooseTestFolder(page);
 }
 const input = (page: Page) => page.getByLabel('Message', { exact: true });
-const toggle = (page: Page) => page.getByRole('button', { name: 'Persistent mode', exact: true });
 const steer = (page: Page) => page.getByRole('button', { name: 'Steer', exact: true });
 const picker = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
-const reasoning = (page: Page) => picker(page, 'Reasoning');
+const reasoning = reasoningPicker;
 async function pickModel(page: Page, name: RegExp) {
   await picker(page, 'Model').click();
   await page.getByRole('option', { name }).click();
@@ -98,7 +103,7 @@ async function command(page: Page, text: string) {
 /** A chat in Persistent mode whose reply has started. */
 async function persistentReply(page: Page, task = 'Deploy it and keep it healthy') {
   await open(page);
-  await toggle(page).click();
+  await chooseReasoning(page, 'Persistent');
   await input(page).fill(task);
   await input(page).press('Enter');
   await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
@@ -292,7 +297,7 @@ test('an app named for another account waits for the reply that account gives', 
   await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
-  await toggle(page).click();
+  await chooseReasoning(page, 'Persistent');
   await input(page).fill('Deploy it and keep it healthy');
   await input(page).press('Enter');
   await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
@@ -334,12 +339,12 @@ test('keeps what the agent told once the reply ends and the app starts again', a
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'artifacts/persistent/ended.png' });
 
-  // The chat stays in the mode until it is turned off, and says what the next reply runs at.
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true');
-  await toggle(page).click();
+  // The chat stays in the mode until another level is chosen, which the next reply names.
+  await expect(reasoning(page)).toHaveText('Persistent');
+  await chooseReasoning(page, 'High');
   await input(page).fill('Thanks, what did you change?');
   await input(page).press('Enter');
-  await expect(page.locator('.reply-switch')).toHaveText(/Switched to \w+ reasoning/);
+  await expect(page.locator('.reply-switch')).toHaveText('Switched to High reasoning');
   const request = await lastRequest(page);
   expect(request.agent.persistent).toBe(false);
   expect(request.messages[0]).toMatchObject({
@@ -353,7 +358,7 @@ test('keeps what the agent told once the reply ends and the app starts again', a
   await page.getByRole('tab', { name: /^History/ }).click();
   await page.locator('#conversation-panel-history .conversation-item').first().click();
   await expect(sent(page)).toHaveText(/Version 2\.4 is live in production\./);
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(reasoning(page)).toHaveText('High');
 });
 
 test('a stopped reply ends with what it told, and Retry keeps it', async ({ page }) => {
@@ -369,98 +374,125 @@ test('a stopped reply ends with what it told, and Retry keeps it', async ({ page
   await expect(sent(page)).toHaveCount(1);
 });
 
-test('the mode is turned on and off beside Fast, in Reasoning and by command, for one chat', async ({
+test('Persistent is the last stop of Reasoning, for a model that offers it and for one chat', async ({
   page,
 }) => {
   await open(page);
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(toggle(page)).toHaveAttribute(
-    'title',
-    'Persistent mode · Keep working on long-running tasks',
-  );
-  await expect(reasoning(page)).not.toContainText('Persistent');
-  await toggle(page).click();
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(reasoning(page)).toContainText('Persistent');
-
-  // In it, the mode stands last among the levels, and choosing a level leaves it.
+  // A level like the others, with no button of its own (requested 2026-12-16).
+  await expect(page.getByRole('button', { name: /Persistent/ })).toHaveCount(0);
+  await pickModel(page, /^GPT-6\.3 Astra/);
+  await chooseReasoning(page, 'Low');
   await reasoning(page).click();
-  const slider = page.getByRole('slider', { name: 'Reasoning' });
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Persistent');
+  const slider = reasoningSlider(page);
+  const names = reasoningLevels(page);
+  const chosen = (name: string) => expect(slider).toHaveAttribute('aria-valuetext', name);
+  await expect(names).toHaveText([
+    ...['Default', 'Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra'],
+    'Persistent',
+  ]);
+  await expect(names.last()).toHaveAttribute('title', 'Keep working on long-running tasks');
+
+  // A drag that overshoots the levels stays at the highest one, and so does End.
+  const fling = () =>
+    page.evaluate(() => {
+      const area = document.querySelector('.slider-area')!;
+      const thumb = document.querySelector('.slider-thumb')!.getBoundingClientRect();
+      const y = thumb.y + thumb.height / 2;
+      const send = (type: string, x: number) =>
+        area.dispatchEvent(
+          new PointerEvent(type, { pointerId: 7, clientX: x, clientY: y, button: 0, bubbles: true }),
+        );
+      const from = thumb.x + thumb.width / 2;
+      send('pointerdown', from);
+      for (let step = 1; step <= 5; step++) send('pointermove', from + step * 120);
+      send('pointerup', from + 600);
+    });
+  await fling();
+  await chosen('Ultra');
+  await names.filter({ hasText: /^Low$/ }).click();
+  await chosen('Low');
+  await slider.press('End');
+  await chosen('Ultra');
+  // Resting there chooses it, as a click and one more step of the keys do.
+  const thumb = (await page.locator('.slider-thumb').boundingBox())!;
+  const at = { x: thumb.x + thumb.width / 2, y: thumb.y + thumb.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 200, at.y, { steps: 4 });
+  await chosen('Persistent');
+  await page.mouse.up();
+  await chosen('Persistent');
+  await expect(reasoning(page)).toContainText('Persistent');
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'artifacts/persistent/reasoning.png' });
+  await names.filter({ hasText: /^High$/ }).click();
+  await chosen('High');
+  await names.last().click();
+  await chosen('Persistent');
   await slider.press('ArrowLeft');
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Ultra');
-  // The slider's end is its highest level again, never the mode.
-  await slider.press('End');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Ultra');
+  await chosen('Ultra');
+  await slider.press('ArrowRight');
+  await chosen('Persistent');
   await slider.press('Escape');
 
-  await command(page, '/persistent on');
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(input(page)).toHaveValue('');
-  await command(page, '/persistent');
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
-  await command(page, '/persistent maybe');
-  await expect(page.getByText('Use /persistent, /persistent on or /persistent off.')).toBeVisible();
-  await command(page, '/persistent on');
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true');
-
-  // Codex refuses a model the mode, so another model leaves it, and takes it back by choice alone.
+  // Codex refuses it for another model, which leaves it, and it is chosen again by the reader alone.
   await pickModel(page, /GPT-6\.2 Sol/);
-  await expect(toggle(page)).toHaveCount(0);
   await expect(reasoning(page)).not.toContainText('Persistent');
-  await command(page, '/persistent on');
-  await expect(page.getByText('This model has no Persistent mode.')).toBeVisible();
+  await command(page, '/persistent');
+  await expect(page.getByText('This model has no Persistent reasoning.')).toBeVisible();
   await pickModel(page, /^GPT-6\.3 Astra/);
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(reasoning(page)).toHaveText('Ultra');
 
-  // A new chat never starts in it.
-  await toggle(page).click();
-  await input(page).fill('Watch the build');
+  // `/persistent` chooses it, and what follows stays in the draft.
+  await command(page, '/persistent Watch the build');
+  await expect(reasoning(page)).toHaveText('Persistent');
+  await expect(input(page)).toHaveValue('Watch the build');
   await input(page).press('Enter');
   await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  expect((await lastRequest(page)).agent).toMatchObject({ persistent: true, reasoning: 'ultra' });
+  // New chats start at the level before it, as in the ChatGPT app.
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(reasoning(page)).toHaveText('Ultra');
 });
 
-test('a phone holds the mode beside a new chat’s other tools in one line @webkit', async ({
+test('a phone’s slider holds every stop, and its button tells Persistent by its sign @webkit', async ({
   page,
 }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem(
-      'test-repository',
-      JSON.stringify({
-        repository: true,
-        current: 'main',
-        commit: 'a1b2c3d',
-        branches: [{ name: 'main' }],
-      }),
-    ),
+  await open(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const marks = reasoning(page).locator('.marks i');
+  const sign = reasoning(page).locator('svg.lucide-infinity');
+  await reasoning(page).click();
+  const names = reasoningLevels(page);
+  await names.filter({ hasText: /^Ultra$/ }).click();
+  // Its levels alone are marked, each lit.
+  await expect(marks).toHaveCount(6);
+  await expect(marks.and(page.locator('.lit'))).toHaveCount(6);
+  await expect(sign).toHaveCount(0);
+  const boxes = await names.evaluateAll((all) =>
+    all.map((name) => {
+      const { left, right, top, bottom } = name.getBoundingClientRect();
+      return { left, right, top, bottom };
+    }),
   );
-  await open(
-    page,
-    models.map((model) => ({ ...model, fastMode: true })),
-  );
-  await toggle(page).click();
-  const form = page.getByRole('form', { name: 'Message composer', exact: true });
-  await expect(form.locator('.composer-tools button')).toHaveCount(7);
-  for (const width of [430, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    const row = await form.locator('.composer-bottom').evaluate((row) => {
-      const boxes = [...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
-      return {
-        lines: new Set(boxes.map((b) => Math.round(b.top + b.height / 2))).size,
-        narrowest: Math.min(...boxes.map((b) => b.width)),
-      };
-    });
-    expect(row.lines, `at ${width}px`).toBe(1);
-    expect(row.narrowest, `at ${width}px`).toBeGreaterThanOrEqual(27);
+  expect(boxes).toHaveLength(8);
+  for (const [i, box] of boxes.entries()) {
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(390);
+    for (const other of boxes.slice(i + 1))
+      expect(
+        other.left >= box.right ||
+          box.left >= other.right ||
+          other.top >= box.bottom ||
+          box.top >= other.bottom,
+      ).toBe(true);
   }
-  // Its model's other effort, where its levels are counted.
+  await names.last().click();
+  await expect(sign).toHaveCount(1);
+  await expect(marks).toHaveCount(0);
   await expect(reasoning(page)).toHaveAttribute('title', 'Reasoning · Persistent');
-  await page.screenshot({ path: 'artifacts/persistent/phone-new-chat.png' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'artifacts/persistent/phone-reasoning.png' });
 });
 
 test('its row rests with a moon, and marks what the agent told while you were elsewhere', async ({

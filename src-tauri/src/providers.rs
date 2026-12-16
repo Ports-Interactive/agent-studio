@@ -1610,6 +1610,13 @@ pub async fn chat_command(
                     c.arg("-c")
                         .arg(format!("model_auto_compact_token_limit={tokens}"));
                 }
+                // Its pc_wait is a tool of its own, outside code mode, so its turn waits for the
+                // answer as a Claude chat's does (reservations/codex_gate.rs).
+                if request.conversation_id.is_some() {
+                    if let Some(flag) = crate::reservations::codex_gate::direct_waits(exe).await {
+                        c.args(["-c", &flag]);
+                    }
+                }
                 // Its commands wait while another chat measures (reservations/codex_gate.rs).
                 if let (Some(conversation), Some(data)) =
                     (request.conversation_id.as_deref(), data.as_deref())

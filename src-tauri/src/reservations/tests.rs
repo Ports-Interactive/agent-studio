@@ -3990,6 +3990,11 @@ async fn a_chat_that_does_not_wait_hears_its_window_and_its_turn_with_its_next_c
         away.starts_with("Your window has not opened yet: call pc_wait again to wait for it. Meanwhile your reservation holds other chats' new commands and MCP tool calls"),
         "{away}"
     );
+    // Nor does it end its turn instead of waiting, as a Claude chat's held turn cannot.
+    assert!(
+        away.ends_with("Do not end your turn while you still wait: once nothing else is left to do, call pc_wait and wait for its answer."),
+        "{away}"
+    );
     assert!(broker.deliver("bench").is_none());
     broker.tool("run-ui", &built);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");

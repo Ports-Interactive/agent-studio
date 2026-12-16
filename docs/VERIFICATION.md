@@ -11,7 +11,7 @@ Pull request #8 (gabaeba, below) landed as it was, with this follow-up. Probed o
 - Not done: asking the account query whenever `--status` cannot tell, for agy 1.5.22 to 1.5.27, which have `usage` but no `login`: it would read every account signed out while Google is out of reach. Those versions read unverified until agy updates itself.
 - Tests: the fake agents answer `usage --json`, and any `--print` marks the browser file and fails. `a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart` adds an `agy` that answers with this computer's login while Google is out of reach: its separation is unknown and this computer's login reads unverified. Against agy 1.5.32, the opt-in `installed_antigravity_keeps_a_separate_login_apart` passed in 1.3 s, and the new opt-in `installed_antigravity_reads_its_usage_without_a_model_turn` read this computer's Gemini limits through `usage --json`, with no `rundll32` started and no folder left.
 - Also: the pull request's entry credited its report and computer to this computer's user, and CLAUDE.md read "reported 2026-12-16"; both now name the pull request. `a_codex_wait_codex_gave_up_ends_without_an_answer`, which failed once in a run of the whole Rust suite on the merged tree, now waits for its wait to register (39a529b).
-- Pipeline, on the merge, the test fix and this follow-up over `development` at b734d09: `cargo fmt --check`, Clippy with warnings denied and 1,029 Rust tests (80 opt-in ignored); `npm run check` found no problems in 5,638 files, 1,554 unit tests in 156 files, the production build, and 746 of 749 browser tests at the first run, while Unreal builds and another chat's browser tests ran beside them. The other three passed at the second: `appearance.spec.ts:429`, `performance.spec.ts:543` (its 25 ms budget) and `persistent-mode.spec.ts:139`, whose Folder picker had not answered.
+- Pipeline, on the merge, the test fix and this follow-up over `development` at b734d09: `cargo fmt --check`, Clippy with warnings denied and 1,029 Rust tests (80 opt-in ignored); `npm run check` found no problems in 5,638 files, 1,554 unit tests in 156 files, the production build, and 746 of 749 browser tests at the first run, while Unreal builds and another chat's browser tests ran beside them. The other three passed at the second: `appearance.spec.ts:429`, `performance.spec.ts:543` (its 25 ms budget) and `persistent-mode.spec.ts:139`, whose Folder picker had not answered. Then merged with `development` at 8a5b25b, which changed `reservations/tools.rs` and `providers.rs` too: `cargo fmt --check`, Clippy and 1,032 Rust tests (81 opt-in ignored) again.
 - Not exercised: a login Google refuses (none could be made here), agy 1.5.22 to 1.5.27, Add account with its sign-in in a built app, and Gemini titles and folder icons, which still ask `--print`, after their chat's check passed.
 
 ## A new Gemini account's sign-in no longer opens a page every five seconds — 2026-12-16
@@ -28,6 +28,24 @@ The author of pull request #8 reported: adding a Gemini account "triggers the lo
   - A Gemini usage reading asks it first too (`require_antigravity_login`).
 - Tests: `a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart` adds a new account whose sign-in waits; its fake agy marks a file wherever `--print` runs without a login, which it must not. On the old code it failed there; with the fix it passes. `gemini_preflight_uses_only_a_headless_account_query` now answers `login --status`. Both fake agents run with `-ExecutionPolicy Bypass`, since they could not start on a computer whose policy is Restricted, the author's included. There the extended opt-in test against agy 1.5.32 passed twice in 0.3 s with no `rundll32` started.
 - Not exercised: Add account and its sign-in in a built app (the window's check reaches `check_gemini_login` through `detect_connection` and `detect_one`, which the tests call); a usage reading of a signed-out account, judged from the code; a revoked login that `--status` still reports, which could open a page per check; agy's `--status` inside WSL.
+
+## Persistent is a reasoning level — 2026-12-16
+
+Asked after the entry below: "Since on chatgpt app it works like a reasoning level I think makes sense to keep as a reasoning level rather than creating a button just for this".
+
+- How the ChatGPT app (26.1212.5555) does it, read from its window's code: Persistent lies past the end of its reasoning slider under an ∞, and a drag has to be pulled past the end and held for a second to reach it. Choosing it is never saved as the default for new chats, its shortcuts for more or less reasoning never reach it, and it has a command, `/persistent`, that chooses it.
+- Change: the ∞ button beside Fast is gone. Persistent is the last stop of the Reasoning slider for a model that offers it, and the last level of a workflow's Agent step, which had a switch of its own. `/persistent` chooses it, where it turned a mode on and off. Notices and hints read Persistent reasoning. What a chat saves and what Codex receives are as before.
+- A drag that overshoots the levels stays at the highest one, and so does End. Resting on Persistent for half a second, a click, or one more arrow key chooses it (`apart` in `ChoiceSlider.svelte`).
+- Tests:
+  - `persistent-mode.spec.ts`: the stops and their order, a fling, End, a rest, clicks and arrow keys, a model without it, `/persistent` with and without a draft, and the level new chats start at; and on a phone, in WebKit too, eight names that fit without touching, marks for the levels alone and the ∞. `workflows.spec.ts` "a Codex step takes Persistent as the last of its model’s levels".
+  - `replies.test.ts` and `commands.test.ts` for the wording.
+  - Looked at in Edge, dark: the open slider on the desktop and on a phone.
+- Real Codex in the real app: `scripts/persistent-mode-native-smoke.mjs`, which now chooses the level in the slider, passed its five stages again, the last an ordinary reply once Low was chosen.
+- Pipeline, on `development` at b734d09 with the change, while other chats worked:
+  - `cargo fmt --check` and Clippy with warnings denied passed, and 1,029 Rust tests (79 opt-in ignored).
+  - `npm run check` found no problems in 5,639 files, the production build passed, and so did all 1,554 unit tests with four workers.
+  - 749 of 750 browser tests passed in 16.1 minutes. The other, `artifact-opens.spec.ts:276`, read whether its window covers the chat once, right after the page was resized, and passed eight times of eight when run alone.
+- Choice of mine, not confirmed: half a second rather than the app's second, with the name lighting up meanwhile rather than its ∞ being drawn.
 
 ## Codex's Persistent mode — 2026-12-16
 

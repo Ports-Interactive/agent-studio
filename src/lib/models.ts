@@ -97,9 +97,6 @@ export const fastModeBlock = (model: ModelInfo) =>
 export const fastModeTitle = (model: ModelInfo) =>
   fastModeBlock(model) ??
   `Fast mode · ${model.fastModeDetail ?? 'Faster replies at a higher cost'}`;
-// The Persistent mode toggle's hover, in the CLI's words.
-export const persistentTitle = (model: ModelInfo) =>
-  `Persistent mode · ${model.persistentDetail ?? 'Keep working on long-running tasks'}`;
 export const reasoningName = (level: Reasoning) =>
   ({
     '': 'Default',

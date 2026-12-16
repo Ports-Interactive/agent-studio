@@ -29,7 +29,7 @@ describe('composer commands', () => {
       expect(commandChoices(provider).find((c) => c.name === '/fast')?.kind).toBe('app');
     expect(commandChoices('gemini').some((c) => c.name === '/fast')).toBe(false);
   });
-  it('offers Persistent mode only where the chat can turn it on or off', () => {
+  it('offers Persistent reasoning only where the chat can take it', () => {
     const offered = (persistent?: boolean) =>
       commandChoices('codex', catalog, persistent).find((c) => c.name === '/persistent');
     expect(offered(true)?.kind).toBe('app');

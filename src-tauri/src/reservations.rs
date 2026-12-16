@@ -4219,17 +4219,22 @@ impl Broker {
     }
 
     /// Where `conversation` stands, for an agent that went on working beside its `pc_wait`
-    /// (`tools::CodexWait`), with what its own reservation does to the others meanwhile.
+    /// (`tools::CodexWait`), with what its own reservation does to the others meanwhile. An agent
+    /// that still waits for something hears not to end its turn instead, which a Claude chat's
+    /// `pc_wait`, holding its turn until it returns, never lets it do (requested 2026-12-16).
     fn went_on_status(&self, conversation: &str) -> String {
         let holds = self.lock().queue.first().is_some_and(|r| {
             r.conversation == conversation && r.holding.is_some() && r.opened.is_none()
         });
         let status = self.wait_status(conversation);
+        let mut text = status.to_string();
         if holds {
-            format!("{status} Meanwhile your reservation holds other chats' new commands and MCP tool calls: wait for your window now, or call pc_release and reserve again once you are ready to measure.")
-        } else {
-            status.into()
+            text.push_str(" Meanwhile your reservation holds other chats' new commands and MCP tool calls: wait for your window now, or call pc_release and reserve again once you are ready to measure.");
         }
+        if status.contains("call pc_wait again") {
+            text.push_str(" Do not end your turn while you still wait: once nothing else is left to do, call pc_wait and wait for its answer.");
+        }
+        text
     }
 
     /// Where `conversation` stands after reading its messages in `pc_wait`.

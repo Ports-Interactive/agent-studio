@@ -194,6 +194,10 @@ pub struct Process {
     /// Codex: the reasoning level Default means in this process, the profile's, or none when it
     /// names none, which every reply it serves at Default runs at.
     pub default_effort: Option<String>,
+    /// Codex: its app-server exposes Agent Studio's waits outside code mode, so a thread it
+    /// starts calls `pc_wait` directly and its turn waits for the answer
+    /// (`codex_gate::direct_waits`).
+    pub direct_waits: bool,
     pub next_id: u64,
     pub turns: u64,
     /// Claude's running cost total as this process last reported it, which its next reply counts
@@ -321,6 +325,7 @@ impl Process {
             thread: String::new(),
             reported_model: None,
             default_effort: None,
+            direct_waits: false,
             next_id: 1,
             turns: 0,
             cost_total: None,

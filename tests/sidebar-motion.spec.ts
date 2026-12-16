@@ -19,6 +19,12 @@ const emit = (page: Page, runId: string, event: unknown) =>
     runId,
     event,
   });
+// A chat's running reply compacts its context, from its first revision to its end.
+const compact = (page: Page, run: { runId: string }, revision: number, status: string) =>
+  emit(page, run.runId, {
+    kind: 'compaction',
+    compaction: { id: 'c1', revision, status, trigger: 'auto' },
+  });
 // This computer's reservations, with the messages chats sent each other and have not read.
 const messages = (page: Page, list: object[]) =>
   page.evaluate(
@@ -47,6 +53,18 @@ async function twoChats(page: Page) {
   await expect(row(page, 'Chunk benchmark')).toBeVisible();
   await expect(row(page, 'Fix inventory UI')).toBeVisible();
   return { bench, ui };
+}
+// More chats replying beside them, one for each title.
+async function moreChats(page: Page, titles: string[]) {
+  const before = (await heldRuns(page)).length;
+  for (const [i, title] of titles.entries()) {
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await chooseTestFolder(page);
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(title);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => heldRuns(page).then((runs) => runs.length)).toBe(before + i + 1);
+  }
+  return (await heldRuns(page)).slice(before);
 }
 
 // Where a wire's leading point is at its start and as it arrives, where its windows lie then and
@@ -271,13 +289,11 @@ test('at a larger text size the wire still joins mark and bar, and the marks gro
   await expect.poll(() => width(envelope)).toBeCloseTo(14 * grown, 0);
 
   // The marks of its own are as large as the icons beside them, here and in the footer.
-  await emit(page, bench.runId, {
-    kind: 'compaction',
-    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
-  });
+  await compact(page, bench, 1, 'running');
   const compacting = benchRow.locator('.conversation-compacting');
   await expect(compacting).toBeVisible();
   expect(await width(compacting)).toBeCloseTo(14 * grown, 0);
+  await compact(page, bench, 2, 'complete');
   await page.evaluate(
     ({ bench, ui }) =>
       (window as any).emitTauriEvent('studio-pc', {
@@ -320,13 +336,11 @@ test('with motion reduced a message shows its envelope at once, and the marks st
   await expect(reader.locator('.conversation-mail')).not.toHaveClass(/arriving/);
   await expect(page.locator('.message-flights > *')).toHaveCount(0);
 
-  await emit(page, bench.runId, {
-    kind: 'compaction',
-    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
-  });
+  await compact(page, bench, 1, 'running');
   const mark = row(page, 'Chunk benchmark').locator('.conversation-compacting');
   await expect(mark).toBeVisible();
   expect(await mark.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await compact(page, bench, 2, 'complete');
 
   // The computer's marks stand still too: the hourglass half run, the gauge low.
   await page.evaluate(
@@ -557,16 +571,21 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
   page,
   browserName,
 }) => {
+  test.setTimeout(120_000);
   const { bench, ui } = await twoChats(page);
-  const benchRow = row(page, 'Chunk benchmark');
   const uiRow = row(page, 'Fix inventory UI');
-  // A third chat's reply ended and left a monitor watching.
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  await chooseTestFolder(page);
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Watch CI');
-  await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  await expect.poll(() => heldRuns(page).then((runs) => runs.length)).toBe(3);
-  const [, , ci] = await heldRuns(page);
+  // A row shows one mark, so each has a chat of its own: the benchmark measures, the UI fix waits
+  // for the computer, and these do the rest.
+  const [compacts, asks, builds, tests, plays, lands, ci] = await moreChats(page, [
+    'Compacts it',
+    'Asks you',
+    'Builds it',
+    'Tests it',
+    'Plays it',
+    'Lands it',
+    'Watch CI',
+  ]);
+  // This one's reply ended and left a monitor watching.
   await page.evaluate(({ runId, conversationId }) => {
     const w = window as any;
     w.emitTauriEvent('studio-background-work', {
@@ -576,13 +595,8 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
     });
     w.capabilityRuns[runId].finish('complete');
   }, ci);
-  // The benchmark compacts its context as it measures, and the UI fix waits for the computer and
-  // for an answer.
-  await emit(page, bench.runId, {
-    kind: 'compaction',
-    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
-  });
-  await emit(page, ui.runId, {
+  await compact(page, compacts, 1, 'running');
+  await emit(page, asks.runId, {
     kind: 'question',
     question: {
       id: crypto.randomUUID(),
@@ -601,7 +615,7 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
   });
   const pc = (phase: 'draining' | 'open') =>
     page.evaluate(
-      ({ phase, bench, ui }) =>
+      ({ phase, bench, ui, builds, tests, plays, lands }) =>
         (window as any).emitTauriEvent('studio-pc', {
           reservations: [
             {
@@ -617,17 +631,11 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
           ],
           waiting: [ui],
           waits: [{ conversationId: ui, since: Date.now(), label: 'Run `npm test`' }],
-          // The UI fix runs everything there is a mark for, left running as it waits.
           works: [
-            { weight: 'build' },
-            { weight: 'run', run: 'tests' },
-            { weight: 'run', run: 'game' },
-          ].map((task) => ({
-            conversationId: ui,
-            label: '`run`',
-            since: Date.now() - 60_000,
-            ...task,
-          })),
+            { conversationId: builds, weight: 'build' },
+            { conversationId: tests, weight: 'run', run: 'tests' },
+            { conversationId: plays, weight: 'run', run: 'game' },
+          ].map((task) => ({ label: '`run`', since: Date.now() - 60_000, ...task })),
           trains: [
             {
               id: 'train:agent-studio',
@@ -636,7 +644,7 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
               cars: [
                 {
                   id: 'car-1',
-                  conversationId: ui,
+                  conversationId: lands,
                   purpose: 'Land the fix',
                   branch: 'fix',
                   sha: 'a'.repeat(40),
@@ -647,18 +655,28 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
             },
           ],
         }),
-      { phase, bench: bench.conversationId, ui: ui.conversationId },
+      {
+        phase,
+        bench: bench.conversationId,
+        ui: ui.conversationId,
+        builds: builds.conversationId,
+        tests: tests.conversationId,
+        plays: plays.conversationId,
+        lands: lands.conversationId,
+      },
     );
   const footer = page.locator('.pc-button .gauge');
+  const work = (title: string, kind: string) =>
+    row(page, title).locator(`.conversation-working[data-kind="${kind}"]`);
   const marks = {
-    compacting: benchRow.locator('.conversation-compacting'),
-    gauge: benchRow.locator('.conversation-reserving'),
+    compacting: row(page, 'Compacts it').locator('.conversation-compacting'),
+    gauge: row(page, 'Chunk benchmark').locator('.conversation-reserving'),
     hourglass: uiRow.locator('.conversation-held'),
-    hammer: uiRow.locator('.conversation-working[data-kind="build"]'),
-    flask: uiRow.locator('.conversation-working[data-kind="tests"]'),
-    gamepad: uiRow.locator('.conversation-working[data-kind="game"]'),
-    train: uiRow.locator('.conversation-working[data-kind="train"]'),
-    question: uiRow.locator('.conversation-waiting'),
+    hammer: work('Builds it', 'build'),
+    flask: work('Tests it', 'tests'),
+    gamepad: work('Plays it', 'game'),
+    train: work('Lands it', 'train'),
+    question: row(page, 'Asks you').locator('.conversation-waiting'),
     monitor: row(page, 'Watch CI').locator('.conversation-monitoring'),
     footer,
   };
@@ -672,12 +690,19 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
     for (const [name, mark] of Object.entries(marks)) looks[name] = await drawn(mark);
     return looks;
   };
+  // The system's choice, which WebKit takes in with its next frame.
+  const motion = async (reducedMotion: 'reduce' | 'no-preference') => {
+    await page.emulateMedia({ reducedMotion });
+    await expect
+      .poll(async () => (await drawn(marks.compacting)).moving > 0)
+      .toBe(reducedMotion === 'no-preference');
+  };
   // As a system that asks for less motion has them, each of them still.
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await motion('reduce');
   const still = { waiting: await look('draining'), measuring: await look('open') };
   for (const { moving } of Object.values({ ...still.waiting, ...still.measuring }))
     expect(moving).toBe(0);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await motion('no-preference');
   for (const [name, { moving }] of Object.entries(await look('open')))
     expect(moving, name).toBeGreaterThan(0);
   // They move without the window: the gauges once their needles swung up, then as they wait.
@@ -736,8 +761,9 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
 });
 
 // Requested 2026-12-07: "make the icon sit on the left of the todo list (2/5)", of an hourglass
-// that stood between the count and the running time.
-test("a row's marks come before its plan's count, which stays beside its time @webkit", async ({
+// that stood between the count and the running time, and 2026-12-16: "I'm not sure I like multiple
+// icons".
+test("a row shows one icon, before its plan's count, which stays beside its time @webkit", async ({
   page,
 }) => {
   const { bench, ui } = await twoChats(page);
@@ -745,7 +771,7 @@ test("a row's marks come before its plan's count, which stays beside its time @w
   // What the row shows after its title, as it is drawn from left to right.
   const shown = () =>
     uiRow.evaluate((el) =>
-      ['mail', 'held', 'reserving', 'turn', 'compacting', 'plan', 'running']
+      ['mail', 'held', 'reserving', 'turn', 'working', 'compacting', 'plan', 'waiting', 'running']
         .flatMap((mark) => {
           const found = el.querySelector(`:scope > .conversation-${mark}`);
           return found ? [{ mark, left: found.getBoundingClientRect().left }] : [];
@@ -790,27 +816,44 @@ test("a row's marks come before its plan's count, which stays beside its time @w
     waits: [{ conversationId: ui.conversationId, since: Date.now(), label: 'Run `npm test`' }],
   });
   await expect.poll(shown).toEqual(['held', 'plan', 'running']);
-  // It holds its repository's landing turn.
-  await pc({
-    turns: [
-      {
-        id: 'turn-1',
-        name: 'agent-studio',
-        landing: true,
-        conversationId: ui.conversationId,
-        purpose: 'Push the fix',
-        askedAt: Date.now(),
-        grantedAt: Date.now(),
-      },
-    ],
-  });
+  // It holds its repository's landing turn, builds under it and waits for another slot: what runs
+  // is the one that shows, then what it waits for, then the turn.
+  const turns = [
+    {
+      id: 'turn-1',
+      name: 'agent-studio',
+      landing: true,
+      conversationId: ui.conversationId,
+      purpose: 'Push the fix',
+      askedAt: Date.now(),
+      grantedAt: Date.now(),
+    },
+  ];
+  const slots = [
+    { conversationId: ui.conversationId, label: '`cargo test`', since: Date.now(), why: 'slots' },
+  ];
+  const works = [
+    {
+      conversationId: ui.conversationId,
+      weight: 'build',
+      label: '`cargo build`',
+      since: Date.now() - 60_000,
+    },
+  ];
+  await pc({ turns, slots, works });
+  await expect.poll(shown).toEqual(['working', 'plan', 'running']);
+  await expect(uiRow).toHaveAttribute(
+    'title',
+    /Building: .* · Waiting for a build slot: .* · Holding the landing turn/,
+  );
+  await pc({ turns, slots });
+  await expect.poll(shown).toEqual(['held', 'plan', 'running']);
+  await pc({ turns });
   await expect.poll(shown).toEqual(['turn', 'plan', 'running']);
-  // It measures, compacts its context and has a message from another chat, all at once.
-  await emit(page, ui.runId, {
-    kind: 'compaction',
-    compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
-  });
-  await pc({
+  // It compacts its context as it measures, which a message from another chat joins until its
+  // agent reads it.
+  await compact(page, ui, 1, 'running');
+  const measuring = {
     reservations: [reservation(ui.conversationId)],
     messages: [
       {
@@ -820,6 +863,23 @@ test("a row's marks come before its plan's count, which stays beside its time @w
         sentAt: Date.now() - 60_000,
       },
     ],
+  };
+  await pc(measuring);
+  await expect.poll(shown).toEqual(['mail', 'compacting', 'plan', 'running']);
+  await compact(page, ui, 2, 'complete');
+  await expect.poll(shown).toEqual(['mail', 'reserving', 'plan', 'running']);
+  // It asks its reader something: the question mark, in the time's place, is all there is to see.
+  await emit(page, ui.runId, {
+    kind: 'question',
+    question: {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        { id: 'grid', header: 'Grid', question: 'How many?', multiSelect: false, options: [] },
+      ],
+    },
   });
-  await expect.poll(shown).toEqual(['mail', 'reserving', 'compacting', 'plan', 'running']);
+  await pc({ turns, works });
+  await expect.poll(shown).toEqual(['plan', 'waiting']);
 });

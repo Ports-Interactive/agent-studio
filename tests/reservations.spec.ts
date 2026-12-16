@@ -801,6 +801,15 @@ test('once a wait ends, the row and the running reply show what runs until it en
   await expect(card.locator('li')).toHaveText([/9\.0 GB\s*\ds$/, /^\s*cargo clippy\s*1m \ds$/]);
   await expect(facts()).toHaveText(/^\s*Build slots\s*2 of 4 in use\s*$/);
 
+  // While it builds, another build of its own waits: what runs is the one icon of its row
+  // (requested 2026-12-16: "why it shows a hourglass together with other icons?"), whose hover and
+  // reply still say both.
+  await send({ works: [build], slots: [{ ...slot, why: 'slots' }] });
+  await expect(wait.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
+  await expect(heads).toHaveText(['Building']);
+  expect(await marks()).toEqual(['build']);
+  await expect(row).toHaveAttribute('title', /Building: .* · Waiting for a build slot: /);
+
   // It ended: nothing is left of it.
   await send({});
   await expect.poll(marks).toEqual([]);
@@ -814,25 +823,31 @@ test('once a wait ends, the row and the running reply show what runs until it en
   await expect(heads).toHaveText(['Building']);
   expect(Date.now() - at).toBeGreaterThanOrEqual(2000);
 
-  // Tests under the landing turn it holds: a mark and a part of the card for each.
+  // Tests under the landing turn it holds: a part of the card for each, and the tests' icon, which
+  // gives way to the turn's flag once they end.
   const landing = {
     name: 'the landing of github.com/simpx-tech/bluevox',
     landing: true,
     purpose: 'Final check and push',
     askedAt: at,
   };
+  const turns = [
+    { ...landing, id: 't1', conversationId: me.id, grantedAt: at - 70_000 },
+    { ...landing, id: 't2', conversationId: rivers.id },
+  ];
   await send({
     works: [{ ...build, weight: 'run', run: 'tests', label: 'Run the suite `Run-Tests.ps1`' }],
-    turns: [
-      { ...landing, id: 't1', conversationId: me.id, grantedAt: at - 70_000 },
-      { ...landing, id: 't2', conversationId: rivers.id },
-    ],
+    turns,
   });
-  await expect.poll(marks).toEqual(['tests', 'turn']);
+  await expect.poll(marks).toEqual(['tests']);
+  await expect(row).toHaveAttribute('title', /Running tests: .* · Holding the landing turn/);
   await expect(heads).toHaveText(['Running tests', 'Holding the landing turn']);
   await expect(facts(1)).toHaveText(
     /Lands on\s*github\.com\/simpx-tech\/bluevox\s*Waiting for it\s*Fed rivers/,
   );
+  await send({ turns });
+  await expect.poll(marks).toEqual(['turn']);
+  await expect(heads).toHaveText(['Holding the landing turn']);
 
   // Its branch rides the merge train while its agent waits with pc_wait: the card takes that call's
   // row, and nobody waits, so the footer's gauge stays quiet.

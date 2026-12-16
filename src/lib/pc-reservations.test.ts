@@ -311,11 +311,7 @@ describe('where each chat stands, for its row in the sidebar and its running rep
   it('marks the chat reserving, the chats waiting and the one holding a landing turn', () => {
     const marks = (id: string, of = snapshot) => pcMarks(of, [id], titles);
     expect(marks('bench')).toEqual([
-      {
-        kind: 'reserving',
-        measuring: false,
-        title: 'Reserving the computer: Benchmark of chunk meshing',
-      },
+      { kind: 'reserving', title: 'Reserving the computer: Benchmark of chunk meshing' },
     ]);
     expect(marks('bench', { ...snapshot, reservations: [reservation({ phase: 'open' })] })).toEqual(
       [{ kind: 'reserving', measuring: true, title: 'Measuring: Benchmark of chunk meshing' }],
@@ -750,27 +746,33 @@ describe('what a chat has under way once its wait ended', () => {
     expect(pcMarks(measuring, ['several'], titles)).toEqual([
       { kind: 'reserving', measuring: true, title: 'Measuring: Benchmark of chunk meshing' },
     ]);
-    // Before its window opens it may still build what it measures.
+    // Before its window opens it may still build what it measures, which comes first.
     const waiting = {
       ...measuring,
       reservations: [{ ...measuring.reservations[0], phase: 'lull' as const }],
     };
     expect(pcMarks(waiting, ['several'], titles).map((mark) => mark.kind)).toEqual([
-      'reserving',
       'build',
       'tests',
+      'reserving',
     ]);
   });
 
-  it('marks a comparison with what any of its runs waits for or has under way', () => {
+  it('marks a comparison with what any of its runs has under way, waits for or holds, in that order', () => {
     expect(pcMarks(running, ['builder', 'next', 'player'], titles)).toEqual([
+      { kind: 'build', title: 'Building: Build the merged candidate' },
+      { kind: 'game', title: 'Running a game: Run-Game.ps1' },
       {
         kind: 'waiting',
         title: 'Waiting for a build slot: First in line · b',
       },
-      { kind: 'build', title: 'Building: Build the merged candidate' },
       { kind: 'turn', title: 'Holding the landing turn' },
-      { kind: 'game', title: 'Running a game: Run-Game.ps1' },
+    ]);
+    // Of several things that run, what began first leads, whichever chat runs it.
+    expect(pcMarks(running, ['maker', 'several'], titles).map((mark) => mark.kind)).toEqual([
+      'build',
+      'tests',
+      'game',
     ]);
     expect(pcMarks(running, ['player', 'maker'], titles)).toEqual([
       { kind: 'game', title: 'Running a game: Run-Game.ps1 · Running an editor: Run-Editor.ps1' },
@@ -894,8 +896,8 @@ describe('merge trains', () => {
       trains: [{ ...snapshot.trains[0], cars: [...snapshot.trains[0].cars, car('rivers')] }],
     };
     expect(pcMarks(both, ['rivers'], titles).map((mark) => mark.kind)).toEqual([
-      'waiting',
       'train',
+      'waiting',
     ]);
     expect(pcWaitCard(snapshot, 'ui', titles)?.detail).toBe(
       'Next, after the train running now · worktree-ui · github.com/simpx-tech/bluevox',

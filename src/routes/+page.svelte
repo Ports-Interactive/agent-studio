@@ -456,6 +456,7 @@
     startedPlan,
     waitingPlan,
   } from '$lib/auto-continue';
+  import { rowIcon } from '$lib/row-icon';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
   import { accountColorIndex, accountColorValue, assignAccountColors } from '$lib/account-colors';
@@ -9813,8 +9814,13 @@
     ...(compacting ? ['Compacting context'] : []),
     ...(mailNote ? [mailNote] : []),
     ...standing.map((mark) => mark.title),
-  ]}{@const uses = rowUses(c, runningReply)}{@const current =
-    chatShown(c)}
+  ]}{@const asking = !!runningReply && awaitingAnswer(runningReply)}{@const icon = rowIcon({
+    marks: standing,
+    asking,
+    compacting,
+    snoozed: !runningReply && snoozed,
+    monitored: !!(monitors?.running || monitors?.acting),
+  })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}
   <div class="conversation-row" data-order={c.id}>
     <button
       class="conversation-item"
@@ -9873,38 +9879,39 @@
             class:arriving={mailArriving.has(c.id)}
             aria-hidden="true"
             out:mailRead><Mail size={14} /></i
-          >{/if}{/key}<!-- Where it stands with this computer, as the monitoring pulse marks a
-           monitor: reserving it, waiting for it (or a build slot, or its turn), building, running
-           tests or a game, riding a merge train, or holding a landing turn, each that holds. The
-           row's marks come before its plan's count, which stays beside its time (requested
-           2026-12-07).
-      -->{#each standing as mark (mark.kind)}{#if mark.kind === 'reserving'}<GaugeMark
-            class="conversation-reserving"
-            reading={mark.measuring ? 'measuring' : 'waiting'}
-          />{:else if mark.kind === 'waiting'}<HourglassMark
-            class="conversation-held"
-          />{:else if mark.kind === 'turn'}<Flag
-            size={14}
-            class="conversation-turn"
-            aria-hidden="true"
-          />{:else}<WorkMark kind={mark.kind} class="conversation-working" />{/if}{/each}{#if compacting}<CompactingMark
+          >{/if}{/key}<!-- One icon at most for what the chat does or waits for (`rowIcon`, requested
+           2026-12-16), which the row's hover says in full. It comes before the plan's count, which
+           stays beside the reply's time (requested 2026-12-07).
+      -->{#if icon?.kind === 'compacting'}<CompactingMark
           class="conversation-compacting"
-        />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
-          >{plan.count}/{plan.total}</small
-        >{/if}{#if runningReply && awaitingAnswer(runningReply)}<i
-          class="conversation-waiting"
-          aria-hidden="true"><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+        />{:else if icon?.kind === 'snoozed'}<AlarmClock
+          size={14}
+          class="conversation-snoozed"
+          aria-hidden="true"
+        />{:else if icon?.kind === 'monitor'}<MonitorMark
+          class="conversation-monitoring"
+        />{:else if icon?.kind === 'reserving'}<GaugeMark
+          class="conversation-reserving"
+          reading={icon.measuring ? 'measuring' : 'waiting'}
+        />{:else if icon?.kind === 'waiting'}<HourglassMark
+          class="conversation-held"
+        />{:else if icon?.kind === 'turn'}<Flag
+          size={14}
+          class="conversation-turn"
+          aria-hidden="true"
+        />{:else if icon}<WorkMark kind={icon.kind} class="conversation-working" />{/if}{#if plan}<small
+          class="conversation-plan"
+          aria-hidden="true">{plan.count}/{plan.total}</small
+        >{/if}{#if asking}<i class="conversation-waiting" aria-hidden="true"
+          ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
         >{:else if runningReply}{@const started = Date.parse(
           runningReply.createdAt,
         )}{#if Number.isFinite(started)}<span class="conversation-running" aria-hidden="true"
             >{toolElapsed(Math.max(0, clock.now - started))}</span
-          >{:else}<Spinner size={14} class="conversation-running" />{/if}{:else if monitors?.running || monitors?.acting}<MonitorMark
-          class="conversation-monitoring"
-        />{:else if snoozed}<AlarmClock
-          size={14}
-          class="conversation-snoozed"
+          >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished}<i
+          class="conversation-finished"
           aria-hidden="true"
-        />{/if}{#if finished}<i class="conversation-finished" aria-hidden="true"></i>{/if}</button
+        ></i>{/if}</button
     >{#if !c.archived && !conversationRunning(c)}<button
         class="conversation-archive"
         title="Move to history"

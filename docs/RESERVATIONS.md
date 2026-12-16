@@ -699,8 +699,7 @@ quiet too, and its hover counts them. The window follows reservations through `s
 
 Each chat's row in the sidebar marks where it stands with this computer, before its plan's count
 (requested 2026-12-07) and running time, as the monitoring pulse marks a monitor (`pcMarks`,
-requested 2026-11-26), a mark for each thing that holds, and the row of a comparison those of every
-run of it: the gauge while it reserves the computer, its needle idling low, then in the
+requested 2026-11-26): the gauge while it reserves the computer, its needle idling low, then in the
 accent once it measures, the needle swinging up to read, as the footer's does then
 (`GaugeMark.svelte`, requested 2026-12-06); an
 hourglass in the warning colour, its sand running and the glass turning over
@@ -711,7 +710,18 @@ cars); in the accent what it has under way once such a wait ended (`WorkMark.sve
 2026-12-16: "add both the icon and the info card while running the thing (not just while waiting)"),
 a hammer that strikes while it builds, a flask that bubbles while it runs tests, a gamepad that
 rocks while it runs a game or an editor, and a train that rolls while its branch lands on a merge
-train; a quiet flag while it holds a landing turn. Its hover and accessible name say which. With
+train; a quiet flag while it holds a landing turn.
+
+A row shows one icon at a time (`rowIcon` in `src/lib/row-icon.ts`, requested 2026-12-16: "I'm not
+sure I like multiple icons, why it shows a hourglass together with other icons?", after a chat that
+built while its branch waited for a train showed both, and one that tested under the landing turn a
+flask and a flag). What runs wins, its measurement included, and of several the one that began first,
+so the icon stays until that ends; the hourglass, or the gauge of a reservation whose window has not
+opened, shows only while nothing of the chat's runs, and the flag only beside neither. The marks of
+the chat's other states take part: a question that waits for your answer stands alone, in the running
+time's place, then come a compaction, a snooze, and, after what runs, a Monitor's pulse. Only the envelope of a message another chat sent joins them, until it is
+read. The row of a comparison shows the first of every run's. Its hover and accessible name say
+everything that holds, what runs first, as the cards of the chat's running reply do. With
 Sidebar animations off in Settings → Appearance (requested 2026-12-07) these marks stand still, and a
 message between chats shows its envelope without its wire.
 

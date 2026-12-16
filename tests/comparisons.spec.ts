@@ -92,8 +92,8 @@ test('the same task and model run twice side by side in worktrees of their own',
   await expect(rows.first().locator('.conversation-running')).toBeVisible();
 
   const [first, second] = await heldRuns(page);
-  // Where its runs stand with this computer shows in its row and in each run's column (requested
-  // 2026-12-16): the first waits for a build slot, the second builds.
+  // Where its runs stand with this computer shows in each run's column, and in its row by the icon
+  // of what runs (requested 2026-12-16): the first waits for a build slot, the second builds.
   await page.evaluate(
     ({ first, second }) =>
       (window as any).emitTauriEvent('studio-pc', {
@@ -111,8 +111,12 @@ test('the same task and model run twice side by side in worktrees of their own',
       }),
     { first: first.conversationId, second: second.conversationId },
   );
-  await expect(rows.first().locator('.conversation-held')).toBeVisible();
   await expect(rows.first().locator('.conversation-working')).toHaveAttribute('data-kind', 'build');
+  await expect(rows.first().locator('.conversation-held')).toHaveCount(0);
+  await expect(rows.first()).toHaveAttribute(
+    'title',
+    /Building: Build the parser · Waiting for a build slot: /,
+  );
   await expect(columns(page).nth(0).locator('.pc-hold-head strong')).toHaveText(
     'Waiting for a build slot',
   );

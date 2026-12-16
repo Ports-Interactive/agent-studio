@@ -1376,11 +1376,11 @@ pre {
   color: var(--text-muted);
 }
 /* Where a chat stands with this computer, before its plan's count and running time (requested
-   2026-11-26): the gauge of the sidebar's footer while it reserves the computer, in the accent
-   once it measures; an hourglass in the warning colour while it waits for the computer, a build
-   slot or its turn; in the accent what it has under way here, a build, tests, a game or its branch
-   on a merge train (WorkMark.svelte, requested 2026-12-16); a quiet flag while it holds a landing
-   turn. */
+   2026-11-26), by one icon (row-icon.ts): the gauge of the sidebar's footer while it reserves the
+   computer, in the accent once it measures; an hourglass in the warning colour while it waits for
+   the computer, a build slot or its turn; in the accent what it has under way here, a build, tests,
+   a game or its branch on a merge train (WorkMark.svelte, requested 2026-12-16); a quiet flag while
+   it holds a landing turn. */
 .conversation-item .conversation-reserving {
   flex: none;
   color: var(--warning);

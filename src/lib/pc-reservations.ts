@@ -219,7 +219,8 @@ export const pcName = (conversationId: string, title: (conversationId: string) =
  * window opened), waits, for the computer another chat reserved, a build slot, room for a game or
  * test run, or its turn, or has something under way (`pcActive`, requested 2026-12-16: "add both the
  * icon and the info card while running the thing (not just while waiting)"). A chat may do several
- * at once, such as build under the landing turn it holds, and shows a mark for each.
+ * at once, such as build under the landing turn it holds: its row shows the icon of one
+ * (`rowIcon`), and says them all on hover.
  */
 export type PcMark = {
   kind: 'reserving' | 'waiting' | Exclude<PcActiveKind, 'measuring'>;
@@ -244,7 +245,10 @@ const described = (label: string) => {
   return description.trim() || (command ?? '').trim();
 };
 
-/** The marks of a row that stands for `chats`: one chat, or every run of a comparison. */
+/**
+ * The marks of a row that stands for `chats`: one chat, or every run of a comparison. What runs
+ * comes first, what began first ahead, then what is waited for, then the turns held.
+ */
 export function pcMarks(
   snapshot: PcHoldSnapshot,
   chats: readonly string[],
@@ -256,33 +260,39 @@ export function pcMarks(
     if (same) same.title += ` · ${mark.title}`;
     else marks.push(mark);
   };
-  const [first] = snapshot.reservations;
-  if (first && chats.includes(first.conversationId))
+  const active = chats.flatMap((id) => pcActive(snapshot, id));
+  const running = active.filter((item) => item.kind !== 'turn');
+  for (const item of running.sort((a, b) => (a.since ?? 0) - (b.since ?? 0))) {
+    if (item.kind === 'measuring') {
+      add({ kind: 'reserving', measuring: true, title: `Measuring: ${item.purpose}` });
+      continue;
+    }
+    const about = [
+      item.purpose ?? described(item.tasks[0]?.label ?? ''),
+      item.tasks.length > 1 && `${item.tasks.length - 1} more`,
+    ];
+    const what = about.filter(Boolean).join(', ');
     add({
-      kind: 'reserving',
-      measuring: first.phase === 'open',
-      title: `${first.phase === 'open' ? 'Measuring' : 'Reserving the computer'}: ${first.purpose}`,
+      kind: item.kind as Exclude<PcActiveKind, 'measuring'>,
+      title: [item.heading, what].filter(Boolean).join(': '),
     });
+  }
+  const [first] = snapshot.reservations;
+  if (first && first.phase !== 'open' && chats.includes(first.conversationId))
+    add({ kind: 'reserving', title: `Reserving the computer: ${first.purpose}` });
   for (const id of chats) {
     const wait = pcWaitCard(snapshot, id, title);
     if (wait) add({ kind: 'waiting', title: [wait.heading, wait.detail].join(': ') });
   }
-  for (const item of chats.flatMap((id) => pcActive(snapshot, id))) {
-    if (item.kind === 'measuring') continue;
-    const held = item.turn;
-    const about = held
-      ? held.keptUntil != null
+  for (const { turn, heading } of active) {
+    if (!turn) continue;
+    const about =
+      turn.keptUntil != null
         ? 'its reply ended, and it waits a few minutes for the next'
-        : held.stalledAt != null
+        : turn.stalledAt != null
           ? 'the work it runs uses no CPU and may have stalled'
-          : undefined
-      : [
-          item.purpose ?? described(item.tasks[0]?.label ?? ''),
-          item.tasks.length > 1 && `${item.tasks.length - 1} more`,
-        ]
-          .filter(Boolean)
-          .join(', ');
-    add({ kind: item.kind, title: [item.heading, about].filter(Boolean).join(': ') });
+          : undefined;
+    add({ kind: 'turn', title: [heading, about].filter(Boolean).join(': ') });
   }
   return marks;
 }

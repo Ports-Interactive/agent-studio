@@ -118,6 +118,12 @@ Every account is framed there, and a chat whose account is gone keeps its print 
 same place, so the marks form one column under the folders' icons. The green dot of a reply that
 finished out of sight ends the row.
 
+What the chat does or waits for is one icon at the row's end, before a running reply's plan count and
+time (`rowIcon` in `src/lib/row-icon.ts`, requested 2026-12-16): in `--accent-strong` what is under
+way, in `--warning` what holds the chat up, in `--text-muted` a compaction and a landing turn held,
+and in `--text-faint` a snooze. A new state takes its place in that order rather than a place beside the
+others, and reads in the row's hover as the rest do.
+
 Charts take both identities. In the Cost report an account has its own color and a model its
 line's, `--chart-<line>`: a value per theme near the line's print, chosen so that lines side by
 side stay apart, also for color-blind readers. A color stays with its account or line whatever the

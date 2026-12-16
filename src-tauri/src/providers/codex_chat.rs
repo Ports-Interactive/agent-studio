@@ -74,7 +74,8 @@ const HELD_BACK: &[&str] = &[
     "call_mcp_tool",
     "pc_status",
     "pc_reserve",
-    // pc_wait stays loaded: a command the gate refuses names it (reservations/codex_gate.rs).
+    // pc_wait stays loaded, a command the gate refuses names it (reservations/codex_gate.rs), in
+    // a namespace of its own where its Codex offers it outside code mode (`WAITS_NAMESPACE`).
     "pc_release",
     "pc_land",
     "pc_stop",
@@ -95,19 +96,27 @@ const HELD_BACK_WORKFLOW: &[&str] = &[
 pub const NAMESPACE: &str = "agent_studio";
 const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
 
+/// The namespace of Agent Studio's waits, which a Codex that takes the flag offers outside code
+/// mode (`codex_gate::direct_waits_flag`): its model calls them as tools of their own, and its
+/// turn waits for the answer, as a Claude chat's does (requested 2026-12-16). A thread keeps the
+/// tools it started with, so a chat begun before calls `pc_wait` from a cell as it did.
+pub const WAITS_NAMESPACE: &str = "agent_studio_waits";
+const WAITS_DESCRIPTION: &str = "Agent Studio's wait for this computer, which returns once what it waits for comes, however long that takes.";
+
 /// Whether a dynamic tool call comes from a tool Agent Studio registered: one of its own, or one
-/// in `NAMESPACE`. A chat begun before 2026-11-19 keeps its tools outside the namespace.
+/// in `NAMESPACE` or `WAITS_NAMESPACE`. A chat begun before 2026-11-19 keeps its tools outside
+/// the namespaces.
 pub fn own_namespace(namespace: &Value) -> bool {
-    namespace.is_null() || namespace == NAMESPACE
+    namespace.is_null() || namespace == NAMESPACE || namespace == WAITS_NAMESPACE
 }
 
 /// What a Codex chat's guidance says of the tools it holds back. Code mode lets a script call a
 /// tool it found in `ALL_TOOLS` without reading its declaration, and a model that did so guessed a
 /// field name of save_screen and stopped at the refusal (2026-11-19).
 pub fn held_back_guidance(request: &RunRequest) -> String {
-    let names: Vec<String> = dynamic_tools(request)
+    let names: Vec<String> = dynamic_tools(request, false)
         .iter()
-        .filter(|tool| tool["type"] == "namespace")
+        .filter(|tool| tool["type"] == "namespace" && tool["name"] == NAMESPACE)
         .flat_map(|tool| tool["tools"].as_array().cloned().unwrap_or_default())
         .filter_map(|tool| tool["name"].as_str().map(String::from))
         .collect();
@@ -118,8 +127,9 @@ pub fn held_back_guidance(request: &RunRequest) -> String {
     }
 }
 
-/// The tools Agent Studio itself answers in a Codex chat.
-fn dynamic_tools(request: &RunRequest) -> Vec<Value> {
+/// The tools Agent Studio itself answers in a Codex chat. With `direct_waits`, its app-server
+/// offers `WAITS_NAMESPACE` outside code mode, where `pc_wait` goes.
+fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
     let mut tools = vec![
         plan_tool(),
         super::visualize::codex_tool(),
@@ -132,7 +142,14 @@ fn dynamic_tools(request: &RunRequest) -> Vec<Value> {
     tools.extend(crate::screens::tools::codex_tools());
     // A saved conversation can reserve this computer for a measurement (reservations.rs).
     if request.conversation_id.is_some() && request.tools_enabled() {
-        tools.extend(crate::reservations::tools::codex_tools());
+        let reservations = crate::reservations::tools::codex_tools(direct_waits);
+        let (waits, others): (Vec<Value>, Vec<Value>) = reservations
+            .into_iter()
+            .partition(|tool| direct_waits && tool["name"] == crate::reservations::tools::WAIT);
+        tools.extend(others);
+        if !waits.is_empty() {
+            tools.push(json!({"type":"namespace","name":WAITS_NAMESPACE,"description":WAITS_DESCRIPTION,"tools":waits}));
+        }
     }
     let orchestrator = request.mission.is_some();
     tools.extend(super::workflow_calls::codex_tools(
@@ -157,10 +174,12 @@ fn dynamic_tools(request: &RunRequest) -> Vec<Value> {
     }
     tools
 }
-fn start_params(request: &RunRequest) -> Value {
+/// The parameters of the thread a reply starts, resumes or forks. `direct_waits`: whether the
+/// process offers Agent Studio's waits outside code mode (`Process::direct_waits`).
+fn start_params(request: &RunRequest, direct_waits: bool) -> Value {
     // `never` also silently declines MCP user input inside Codex. Allow only
     // that interaction category, keeping ordinary execution approvals disabled.
-    let mut params = json!({"approvalPolicy":{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}},"sandbox":"danger-full-access","ephemeral":true,"dynamicTools":dynamic_tools(request)});
+    let mut params = json!({"approvalPolicy":{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}},"sandbox":"danger-full-access","ephemeral":true,"dynamicTools":dynamic_tools(request, direct_waits)});
     if !request.agent.model.is_empty() {
         params["model"] = json!(request.agent.model);
     }
@@ -416,7 +435,7 @@ async fn prepare_thread(
             pending,
             Kind::Thread,
             method,
-            start_params(request),
+            start_params(request, process.direct_waits),
         )
         .await
     }
@@ -461,6 +480,11 @@ pub async fn run(
     decoder.compactions.manual = request.compact;
     let mut thread = String::new();
     let mut turn = String::new();
+    // A thread this app-server offers Agent Studio's waits outside code mode calls pc_wait
+    // directly, and its turn waits for the answer (reservations/codex_gate.rs).
+    if let Some(pc) = &questions.pc {
+        pc.direct_waits(process.direct_waits);
+    }
     if reused {
         // The thread is already loaded; only this reply's turn is new.
         thread = process.thread.clone();
@@ -653,7 +677,7 @@ pub async fn run(
                                         let _ = channel.send(crate::protocol::RunEvent::Progress { id: "studio-session-rewound".into(), revision: 1, text: super::sessions::REWIND_REPLAYED.into() });
                                     }
                                 }
-                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request)).await?;
+                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request, process.direct_waits)).await?;
                                 continue;
                             }
                         }
@@ -686,12 +710,12 @@ pub async fn run(
                             if request.agent.model.is_empty() {
                                 send(process, &mut pending, Kind::Models, "model/list", json!({"limit":100,"includeHidden":true})).await?;
                             } else {
-                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request)).await?;
+                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request, process.direct_waits)).await?;
                             }
                         }
                         Kind::Models => {
                             if super::defaults::codex_models(request, value["result"]["data"].as_array().ok_or("Codex did not report model defaults")?) {
-                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request)).await?;
+                                send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request, process.direct_waits)).await?;
                             } else if let Some(cursor) = value["result"]["nextCursor"].as_str() {
                                 send(process, &mut pending, Kind::Models, "model/list", json!({"limit":100,"includeHidden":true,"cursor":cursor})).await?;
                             } else {
@@ -961,7 +985,7 @@ mod tests {
         let schema: Value =
             serde_json::from_str(request.agent.output_schema.as_ref().unwrap()).unwrap();
         assert_eq!(turn_params(&request, "root")["outputSchema"], schema);
-        assert!(start_params(&request).get("outputSchema").is_none());
+        assert!(start_params(&request, false).get("outputSchema").is_none());
         request.compact = true;
         assert!(turn_params(&request, "root").get("outputSchema").is_none());
         request.compact = false;
@@ -980,7 +1004,7 @@ mod tests {
             let turn = turn_params(&request, "thread");
             assert_eq!(turn["serviceTierForTurn"], tier);
             assert!(turn.get("serviceTier").is_none());
-            assert!(start_params(&request).get("serviceTier").is_none());
+            assert!(start_params(&request, false).get("serviceTier").is_none());
         }
     }
     #[test]
@@ -998,11 +1022,11 @@ mod tests {
         assert_eq!(efforts(&request), persistent);
         request.agent.plan_mode = true;
         assert_eq!(efforts(&request), persistent);
-        assert!(start_params(&request).get("effort").is_none());
+        assert!(start_params(&request, false).get("effort").is_none());
         // Its agent says what comes next before every rest, so a chat that begins in it has the
         // tool at hand, and any other finds it once the mode is turned on.
         let loaded = |request: &RunRequest| {
-            dynamic_tools(request)
+            dynamic_tools(request, false)
                 .iter()
                 .any(|tool| tool["name"] == UP_NEXT && tool["deferLoading"] == false)
         };
@@ -1022,7 +1046,10 @@ mod tests {
             params["collaborationMode"],
             json!({"mode":"plan","settings":{"model":"fixture","reasoning_effort":"low","developer_instructions":null}})
         );
-        assert_eq!(start_params(&request)["sandbox"], "danger-full-access");
+        assert_eq!(
+            start_params(&request, false)["sandbox"],
+            "danger-full-access"
+        );
         request.agent.plan_mode = false;
         assert_eq!(
             turn_params(&request, "thread")["collaborationMode"]["mode"],
@@ -1038,8 +1065,8 @@ mod tests {
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"Earlier request"}]})).unwrap();
         request.native_session =
             super::super::sessions::Session::prepare(root.path(), &request).unwrap();
-        assert_eq!(start_params(&request)["ephemeral"], false);
-        assert!(start_params(&request)["dynamicTools"].is_array());
+        assert_eq!(start_params(&request, false)["ephemeral"], false);
+        assert!(start_params(&request, false)["dynamicTools"].is_array());
         let session = request.native_session.take().unwrap();
         let id = session.id().to_string();
         session.bind(&id, true).unwrap();
@@ -1054,7 +1081,7 @@ mod tests {
         request.agent.reasoning = "high".into();
         request.native_session =
             super::super::sessions::Session::prepare(root.path(), &request).unwrap();
-        let params = start_params(&request);
+        let params = start_params(&request, false);
         assert_eq!(params["threadId"], id);
         assert_eq!(params["excludeTurns"], true);
         assert_eq!(params["model"], "new-model");
@@ -1081,7 +1108,7 @@ mod tests {
         });
         request.native_session = Some(session);
         assert_eq!(thread_method(&request), "thread/fork");
-        let params = start_params(&request);
+        let params = start_params(&request, false);
         assert_eq!(params["threadId"], "source-thread");
         assert_eq!(params["lastTurnId"], "kept-turn");
         assert_eq!(params["cwd"], "C:/work");
@@ -1093,7 +1120,7 @@ mod tests {
         let session = request.native_session.as_mut().unwrap();
         session.fork_refused();
         assert_eq!(thread_method(&request), "thread/start");
-        let params = start_params(&request);
+        let params = start_params(&request, false);
         assert!(params.get("lastTurnId").is_none() && params.get("threadId").is_none());
         assert!(params["dynamicTools"].is_array());
         let turn = turn_params(&request, "new-thread");
@@ -1210,13 +1237,13 @@ mod tests {
     fn server_requests_keep_full_access_ephemeral_state_and_prompt_as_data() {
         let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture-model","reasoning":"high","instructions":"Do not reinterpret quotes"},"messages":[{"role":"user","text":"'\" $(literal)\nhello"}]})).unwrap();
         assert_eq!(
-            start_params(&request),
-            json!({"approvalPolicy":{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}},"sandbox":"danger-full-access","ephemeral":true,"model":"fixture-model","dynamicTools":dynamic_tools(&request)})
+            start_params(&request, false),
+            json!({"approvalPolicy":{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}},"sandbox":"danger-full-access","ephemeral":true,"model":"fixture-model","dynamicTools":dynamic_tools(&request, false)})
         );
         let turn = turn_params(&request, "fixture-thread");
         assert_eq!(turn["effort"], "high");
         assert_eq!(turn["input"][0]["text"], request.prompt());
-        assert!(start_params(&request).get("cwd").is_none()); // Inherit validated process cwd, including WSL.
+        assert!(start_params(&request, false).get("cwd").is_none()); // Inherit validated process cwd, including WSL.
     }
     /// The tools a chat has, those in Agent Studio's namespace included.
     fn tool_names(tools: &[Value]) -> Vec<String> {
@@ -1233,7 +1260,7 @@ mod tests {
     }
     #[test]
     fn saved_chats_get_workflow_tools_and_orchestrators_dynamic_tools() {
-        let names = |request: &RunRequest| tool_names(&dynamic_tools(request));
+        let names = |request: &RunRequest| tool_names(&dynamic_tools(request, false));
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
         assert!(!names(&request).contains(&"workflow_save".to_string()));
         request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
@@ -1269,7 +1296,7 @@ mod tests {
             (tool_names(&held), tool_names(&loaded))
         };
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
-        let (held, loaded) = split(dynamic_tools(&request));
+        let (held, loaded) = split(dynamic_tools(&request, false));
         // Every tool held back is one the chat has, so a renamed tool fails here.
         assert_eq!(held, sorted(&[HELD_BACK, HELD_BACK_WORKFLOW]));
         // The ones replies use often stay loaded, the workflow assistant's two, and pc_wait,
@@ -1292,7 +1319,7 @@ mod tests {
             run_id: uuid::Uuid::new_v4().to_string(),
             role: "orchestrator".into(),
         });
-        let (held, loaded) = split(dynamic_tools(&request));
+        let (held, loaded) = split(dynamic_tools(&request, false));
         assert_eq!(held, sorted(&[HELD_BACK]));
         assert!(HELD_BACK_WORKFLOW
             .iter()
@@ -1301,6 +1328,52 @@ mod tests {
         // Calls from the namespace are Agent Studio's own, as are a chat's older top-level tools.
         assert!(own_namespace(&Value::Null) && own_namespace(&json!(NAMESPACE)));
         assert!(!own_namespace(&json!("mcp")));
+    }
+    #[test]
+    fn a_new_thread_calls_pc_wait_outside_code_mode_where_its_codex_offers_it() {
+        let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
+        let tools = dynamic_tools(&request, true);
+        let namespace = |name: &str| {
+            tools
+                .iter()
+                .find(|t| t["type"] == "namespace" && t["name"] == name)
+                .cloned()
+        };
+        // pc_wait alone, loaded, in the namespace its app-server offers outside code mode.
+        let waits = namespace(WAITS_NAMESPACE).expect("the waits' namespace");
+        assert_eq!(tool_names(waits["tools"].as_array().unwrap()), ["pc_wait"]);
+        let wait = &waits["tools"][0];
+        assert_eq!(wait["type"], "function");
+        assert_eq!(wait["deferLoading"], false);
+        // Its call waits as a Claude chat's does, and reads as Claude's tool reads.
+        let claude = crate::reservations::tools::tools()
+            .into_iter()
+            .find(|t| t["name"] == "pc_wait")
+            .unwrap();
+        assert_eq!(wait["description"], claude["description"]);
+        // Nowhere else: not among the tools loaded at the top, nor among those held back.
+        assert!(!tools.iter().any(|t| t["name"] == "pc_wait"));
+        let held = namespace(NAMESPACE).unwrap();
+        assert!(!tool_names(held["tools"].as_array().unwrap()).contains(&"pc_wait".to_string()));
+        assert!(!held_back_guidance(&request).contains("pc_wait"));
+        // Its calls are Agent Studio's own.
+        assert!(own_namespace(&json!(WAITS_NAMESPACE)));
+        // A new thread takes them; a process without the flag keeps pc_wait loaded at the top,
+        // as a code-mode tool, with what Codex reads of it besides.
+        assert_eq!(start_params(&request, true)["dynamicTools"], json!(tools));
+        let nested = dynamic_tools(&request, false);
+        let nested = nested.iter().find(|t| t["name"] == "pc_wait").unwrap();
+        assert_ne!(nested["description"], claude["description"]);
+        assert!(nested["description"]
+            .as_str()
+            .unwrap()
+            .starts_with(claude["description"].as_str().unwrap()));
+        // An unsaved chat reserves nothing, so it has no wait either.
+        let mut unsaved = request.clone();
+        unsaved.conversation_id = None;
+        assert!(!dynamic_tools(&unsaved, true)
+            .iter()
+            .any(|t| t["name"] == WAITS_NAMESPACE));
     }
     #[test]
     fn the_guidance_names_the_tools_held_back_and_asks_to_read_them_first() {

@@ -1092,3 +1092,149 @@ async fn installed_codex_rests_in_persistent_mode_until_a_message_wakes_it() {
     eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
     process.kill().await;
 }
+
+/// A Codex chat waits for the computer as a Claude chat does (requested 2026-12-16): the
+/// installed Codex takes the flag that offers Agent Studio's waits outside code mode, its model
+/// calls pc_wait directly, and its turn asks the model nothing more until the computer is free,
+/// longer than a code-mode cell waits before it yields (30 seconds).
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and holds a wait for 70 seconds."]
+async fn installed_codex_waits_for_the_computer_as_a_claude_chat_does() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let text = "This is an Agent Studio integration test. Another chat has reserved this computer for a measurement. Call pc_wait once and wait for its answer, then reply with the first sentence it returned. Run no other tool and no command.";
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"low","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let direct = crate::reservations::codex_gate::launches_direct_waits(command.as_std());
+    assert!(direct, "the installed Codex takes the flag");
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-wait-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    process.direct_waits = direct;
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.reserve("run-bench", "bench", "Probe measurement", None);
+    let channel = EventSink::new(|_| Ok(()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    // The other chat measures on for 70 seconds once the wait began.
+    let measuring = broker.clone();
+    let released = tokio::spawn(async move {
+        while measuring.snapshot().waiting.is_empty() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(70)).await;
+        measuring.release("bench").unwrap();
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(600),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    let thread = process.thread.clone();
+    process.kill().await;
+    let (status, answer) = result.expect("Installed CLI failed");
+    assert_eq!(status, "complete", "{answer}");
+    assert!(
+        released.is_finished(),
+        "the reply ended before the computer was free"
+    );
+    assert!(answer.contains("free"), "{answer}");
+    // Codex's own record of the thread.
+    fn find(dir: &std::path::Path, thread: &str) -> Option<std::path::PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find(&path, thread) {
+                    return Some(found);
+                }
+            } else if path.to_string_lossy().ends_with(&format!("{thread}.jsonl")) {
+                return Some(path);
+            }
+        }
+        None
+    }
+    let home = crate::context::native_profile_root("codex").await.unwrap();
+    let rollout = find(&home.join("sessions"), &thread).expect("Codex recorded no thread");
+    let lines: Vec<Value> = std::fs::read_to_string(&rollout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    // What the model was offered: the waits' namespace among its own tools, outside the cell.
+    let offered = lines
+        .iter()
+        .find(|line| line["payload"]["type"] == "additional_tools")
+        .map(|line| &line["payload"]["tools"])
+        .unwrap();
+    assert!(
+        offered
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["type"] == "namespace"
+                && tool["name"] == crate::providers::codex_chat::WAITS_NAMESPACE),
+        "{offered}"
+    );
+    // The model called it directly, and nothing of the model's came until its answer.
+    let items: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["type"] == "response_item")
+        .collect();
+    let call = items
+        .iter()
+        .position(|line| {
+            line["payload"]["type"] == "function_call" && line["payload"]["name"] == "pc_wait"
+        })
+        .unwrap_or_else(|| panic!("pc_wait was not called directly: {items:?}"));
+    let id = items[call]["payload"]["call_id"].clone();
+    let output = items
+        .iter()
+        .position(|line| {
+            line["payload"]["type"] == "function_call_output" && line["payload"]["call_id"] == id
+        })
+        .expect("the wait's answer");
+    assert_eq!(output, call + 1, "{:?}", &items[call..=output]);
+    let at = |line: &Value| {
+        chrono::DateTime::parse_from_rfc3339(line["timestamp"].as_str().unwrap()).unwrap()
+    };
+    let waited = at(items[output]) - at(items[call]);
+    assert!(waited.num_seconds() >= 60, "waited {waited}");
+    eprintln!(
+        "pc_wait in {} waited {}s with no model request; answer: {answer}; {}",
+        items[call]["payload"]["namespace"],
+        waited.num_seconds(),
+        rollout.display()
+    );
+}

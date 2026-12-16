@@ -53,6 +53,14 @@ const hostRunSchema = z.object({
   label: z.string(),
   elapsedMs: z.number().int().min(0).max(31_536_000_000),
 });
+// What the turns a chat's CLI began by itself since its last reply did, which no reply records
+// (`OwnTurns` in src-tauri/src/background_work.rs).
+const ownTurnsSchema = z.object({
+  running: z.boolean(),
+  requested: z.string().optional(),
+  ttl: z.number().int().positive().optional(),
+  compacted: z.boolean().optional(),
+});
 // The executing computer lists work its chat processes still run, including after the
 // reply that started it, and reports each later outcome for that saved reply. A reply that
 // handed its process to the next message also receives its sub-agents' and workflows' progress.
@@ -64,6 +72,7 @@ export const backgroundWorkEventSchema = z.discriminatedUnion('kind', [
     // Whether the chat goes on by itself once its reply ended: a Monitor runs, or the CLI is in a
     // turn it began for what one reported (src/lib/monitored-chats.ts).
     monitored: z.boolean().optional(),
+    own: ownTurnsSchema.optional(),
   }),
   z.object({
     kind: z.literal('tool'),
@@ -92,6 +101,37 @@ export function heardBackgroundWork(
 ): HostBackgroundWork | undefined {
   const monitored = event.monitored || event.runs.some((run) => run.kind === 'monitor');
   return event.runs.length || monitored ? { runs: event.runs, at, monitored } : undefined;
+}
+
+/**
+ * The turns a chat's CLI began by itself since its last reply, for a Monitor's event or a
+ * background command's end: each of their requests read and refreshed the prompt cache the reply
+ * left, as a reply's request does, and no reply records it (src/lib/idle-compact.ts).
+ */
+export type OwnTurns = {
+  /** One runs now: the CLI is at work by itself. */
+  running: boolean;
+  /** When the latest of their requests began, in milliseconds. */
+  requestedAt?: number;
+  /** The lifetime the latest of them that wrote to the cache gave it, in seconds. */
+  ttl?: number;
+  /** One compacted the conversation, which replaced what the reply left cached. */
+  compacted?: boolean;
+};
+
+/** What the host's list says of the turns the chat's CLI began by itself, once one began. */
+export function heardOwnTurns(
+  event: Extract<BackgroundWorkEvent, { kind: 'snapshot' }>,
+): OwnTurns | undefined {
+  const own = event.own;
+  if (!own) return undefined;
+  const requestedAt = Date.parse(own.requested ?? '');
+  return {
+    running: own.running,
+    ...(Number.isFinite(requestedAt) ? { requestedAt } : {}),
+    ...(own.ttl ? { ttl: own.ttl } : {}),
+    ...(own.compacted ? { compacted: true } : {}),
+  };
 }
 
 const none: BackgroundRun[] = [];

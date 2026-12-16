@@ -11,6 +11,7 @@
   import { contextPace, quotaPace, recommendation, recommendationTitle } from '$lib/pace';
   import { limitTotals, shareLabel, windowShare, type LimitUse } from '$lib/limit-use';
   import { cacheLabel, chatCache, clockTime, idleCompactPlan } from '$lib/idle-compact';
+  import type { OwnTurns } from '$lib/background-work';
   import {
     checkedLabel,
     compactTokens,
@@ -42,6 +43,7 @@
     changeAutoCompact = () => {},
     compactionSettingsDisabled = false,
     idleCompactTokens,
+    ownTurns,
   }: {
     conversation?: Conversation;
     settings: ChatSettings;
@@ -70,6 +72,8 @@
      * and that is on (src/lib/idle-compact.ts).
      */
     idleCompactTokens?: number;
+    /** What the turns the chat's CLI began by itself since its last reply did, where it runs. */
+    ownTurns?: OwnTurns;
   } = $props();
   let now = $state(Date.now());
   onMount(() => {
@@ -96,9 +100,11 @@
   const contextHealth = $derived(contextPace(conversation, settings, context));
   // How long the provider keeps the chat's prompt cache, and when this computer compacts the chat
   // before it lapses, should nothing else happen first.
-  const cache = $derived(chatCache(conversation));
+  const cache = $derived(chatCache(conversation, ownTurns));
   const idlePlan = $derived(
-    conversation && idleCompactTokens ? idleCompactPlan(conversation, idleCompactTokens) : undefined,
+    conversation && idleCompactTokens
+      ? idleCompactPlan(conversation, idleCompactTokens, ownTurns)
+      : undefined,
   );
   const showContextGuidance = $derived(
     contextHealth.tone === 'watch' ||

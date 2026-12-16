@@ -338,10 +338,12 @@
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
     heardBackgroundWork,
+    heardOwnTurns,
     latestReply,
     messageBackgroundWork,
     type BackgroundWorkEvent,
     type HostBackgroundWork,
+    type OwnTurns,
   } from '$lib/background-work';
   import { MonitorWatch } from '$lib/monitor-watch.svelte';
   import WindowTitlebar from '$lib/components/WindowTitlebar.svelte';
@@ -2877,6 +2879,9 @@
   const localRunning = $derived(Object.keys(runs).length > 0);
   // Background work this computer still runs for each chat, including after its reply.
   let hostBackground = $state<Record<string, HostBackgroundWork>>({});
+  // What the turns each chat's CLI here began by itself since its last reply did to the prompt
+  // cache, which idle compaction counts from (src/lib/idle-compact.ts).
+  let ownTurns = $state<Record<string, OwnTurns>>({});
   // Reservations of this computer for performance measurements (src/lib/pc-reservations.ts).
   let pcReservations = $state<PcReservation[]>([]);
   // Named reservations, such as a repository's landing turn, and builds waiting for a slot.
@@ -2959,6 +2964,9 @@
       const heard = heardBackgroundWork(event);
       if (heard) hostBackground[event.conversationId] = heard;
       else delete hostBackground[event.conversationId];
+      const own = heardOwnTurns(event);
+      if (own) ownTurns[event.conversationId] = own;
+      else delete ownTurns[event.conversationId];
       if (!event.runs.length) settleWork();
       return;
     }
@@ -9443,7 +9451,8 @@
   /**
    * Compacts each idle Claude chat this computer runs whose prompt cache is about to expire, once
    * its context reached the size Settings names (src/lib/idle-compact.ts): one with nothing queued
-   * whose account can answer, the way the chat's next message would go.
+   * whose account can answer, the way the chat's next message would go, and whose CLI is not at
+   * work in a turn of its own.
    */
   function compactIdleChats() {
     const tokens = workspace.preferences.idleCompactTokens;
@@ -9453,7 +9462,7 @@
       // Most chats wait in History, where nothing compacts.
       if (conversation.archived || conversation.settings.provider !== 'claude') continue;
       const id = conversation.id;
-      const plan = idleCompactPlan(conversation, tokens);
+      const plan = idleCompactPlan(conversation, tokens, ownTurns[id]);
       if (!plan || !idleCompactDue(plan, now) || idleCompacting.has(id)) continue;
       if (!compactsWhenIdle(conversation) || queued[id]?.length || takingOver[id]) continue;
       if (!canSendQueued(conversation)) continue;
@@ -11487,6 +11496,7 @@
               idleCompactTokens={active && compactsWhenIdle(active)
                 ? workspace.preferences.idleCompactTokens
                 : undefined}
+              ownTurns={active ? ownTurns[active.id] : undefined}
               bind:expanded={usageExpanded}
               conversation={active}
               settings={selectedSettings}

@@ -1,5 +1,29 @@
 # Verification — 2026-09-08
 
+## Idle compaction counts the turns a parked CLI begins by itself — 2026-12-16
+
+Asked to investigate and fix a chat that "had automatically compacted but lost its monitor": a screenshot of the user's chat APO-6740 (WSL), whose row had no monitor mark under its reply "Context compacted." at 10:24.
+
+- What the chat's transcript shows (Claude Code 2.1.346 in WSL):
+  - The screenshot is from 13:43:58Z: the running times of four other rows in it fit that second.
+  - The reply of 12:06Z ended at 12:30:24Z with its pull request watcher, a Monitor, armed. From 12:49:58Z its expiry, two of its events and a background command's end began four turns of the CLI's own, which no reply follows. In them the agent armed the Monitor again four times, fixed a reviewer's finding, committed and pushed the fix, replied to and resolved the thread, published its evidence page again, and at 13:17:53Z armed the Monitor to watch until the pull request was clean.
+  - Idle compaction sent /compact at 13:24:32Z, 54 minutes after the reply's last request but 7 minutes after the CLI's: it knew of the reply's requests alone. The compaction ran in the parked CLI and kept the Monitor: the CLI listed it as running after the summary, and the summary named it with the plan to arm it again.
+  - At 13:42:04Z the end of a background command watching the checks began a fifth turn. The pull request was approved, green and clean, where the plan said the watch ends, so the agent stopped the Monitor itself (TaskStop at 13:42:33Z) and reported that it was ready to merge. That turn ended at 13:43:41Z and the row's mark went three seconds later, as it should, 14 seconds before the screenshot. Agent Studio shows none of the five turns, so nothing in the chat said why the monitor went.
+- Fix (`src-tauri/src/background_work.rs`, `src/lib/idle-compact.ts`):
+  - The background watch dates the requests of a turn no reply follows from the conversation's own `message_start` and assistant lines, as the decoder dates a reply's (`prompt_cache::Follow`), never a sub-agent's lines or Claude Code's own messages, and notes a compaction there. Each list it sends tells of them (`own`: `running`, `requested`, `ttl`, `compacted`): at a turn's start and end, at its first request, then at most once a minute, until a reply follows the process again or the process ends.
+  - The window keeps that per chat (`ownTurns` in `+page.svelte`). The usage panel's prompt cache and idle compaction count from the later of the reply's request and theirs; a chat whose CLI is in such a turn, or one such a turn compacted, does not compact by itself.
+- Tests:
+  - Rust: "turns the CLI begins by itself tell when they last refreshed the prompt cache" and "a compaction in a turn of the CLI's own replaces what the reply left cached"; five tests that count the watch's lists now also hear such turns start and end.
+  - `idle-compact.test.ts` "the turns a chat's CLI began by itself" (on the chat's times: due at 101 minutes rather than 54, and nothing while such a turn runs or after one compacted) and `background-work.test.ts` for the list's new field.
+- Real CLI: `installed_claude_a_monitor_armed_again_while_parked_stays_listed` (opt-in, Claude Code 2.1.348, Haiku, 48 s). The parked CLI's two turns were each dated by their own requests, which wrote the hour's cache (`ttl` 3600), each turn's end carried its latest request, and the Monitor's listing and the chat's monitored state were as before. Run first with its old ending, it failed only on the last list, which releasing the process now sends to clear those turns.
+- Pipeline, on `development` at f38675b with the fix, beside another project's Rust tests:
+  - `npm run check` found no problems in 5,629 files, and the production build passed.
+  - 1,507 of 1,508 unit tests passed; `chat-snapshots.test.ts` "a thousand random events in Svelte state" ran past its 5 s limit again, and its file passed alone twice.
+  - All 735 browser tests passed in 14.0 minutes.
+  - `cargo fmt --check` and Clippy with warnings denied passed, and 997 Rust tests (76 opt-in ignored).
+- Not exercised: a real idle compaction in the app, which needs an hour.
+- Not changed: the turns a parked CLI begins by itself still show nowhere in the chat, which is why the stopped Monitor looked lost.
+
 ## A reply its computer interrupted no longer comes back as running — 2026-12-16
 
 Asked to investigate and fix chats that seemed to be running in History: a screenshot of "Shadow Map Benchmark Comparison on Main" at 28h 43m, and "Moving Research Table and Early-Game Items" and "Make G Universal Drop Behavior" at 4/4 with 18h 18m and 18h 26m, under "Today, 8:11".

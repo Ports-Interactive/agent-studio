@@ -69,6 +69,14 @@ impl Follow {
             ttl: self.ttl?,
         })
     }
+    /// When the latest request began, whether or not a request said the cache's lifetime yet.
+    pub fn at(&self) -> Option<&str> {
+        self.at.as_deref()
+    }
+    /// The lifetime the latest request that wrote to the cache gave it.
+    pub fn ttl(&self) -> Option<u64> {
+        self.ttl
+    }
 }
 
 /// This computer's time, as the page writes its own times.

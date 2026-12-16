@@ -694,7 +694,7 @@ async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
     // Release it before asserting. Without the job object a chat's CLI runs in, Windows can
     // leave a Monitor's command running, so the second one ends by itself.
     process.kill().await;
-    let late = reported.try_recv();
+    let late: Vec<_> = std::iter::from_fn(|| reported.try_recv().ok()).collect();
     eprintln!("Listed {:?}, then {lists:#?}", first.runs);
     assert!(finished.is_ok(), "The chat stayed monitored");
     assert_eq!(first.runs.len(), 1, "{first:?}");
@@ -703,13 +703,16 @@ async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
     // No reply records the second one's call, so its end only takes it off the list.
     let expired = (first.runs[0].id.clone(), "cancelled".to_string());
     assert_eq!(outcomes, [expired]);
-    let shown: Vec<_> = lists
+    let mut shown: Vec<_> = lists
         .iter()
         .map(|(_, list)| {
             let labels: Vec<_> = list.runs.iter().map(|run| run.label.as_str()).collect();
             (labels, list.monitored)
         })
         .collect();
+    // The lists also tell of the turns the CLI began by itself, as each starts, makes its
+    // requests and ends, which changes none of this.
+    shown.dedup();
     assert_eq!(
         shown,
         [
@@ -719,12 +722,31 @@ async fn installed_claude_a_monitor_armed_again_while_parked_stays_listed() {
             (vec![], false)
         ]
     );
-    let again = &lists[1].1.runs[0];
+    // Their requests dated the prompt cache, which idle compaction counts from.
+    let requested: Vec<_> = lists
+        .iter()
+        .filter_map(|(_, list)| list.own.as_ref()?.requested.clone())
+        .collect();
+    assert!(requested.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(!requested.is_empty(), "{lists:#?}");
+    assert!(lists
+        .iter()
+        .any(|(_, list)| list.own.as_ref().is_some_and(|own| own.running)));
+    let again = lists
+        .iter()
+        .flat_map(|(_, list)| &list.runs)
+        .find(|run| run.label == "probe watch again")
+        .unwrap();
     assert_eq!(
         (again.kind, again.run_id.as_str()),
         ("monitor", &*request.run_id)
     );
-    assert!(late.is_err(), "{late:?}");
+    // Released, it only lets the window forget what its own turns did.
+    assert!(
+        matches!(&late[..], [crate::background_work::Event::Snapshot(list)]
+            if list.runs.is_empty() && !list.monitored && list.own.is_none()),
+        "{late:?}"
+    );
     assert!(watch.snapshot().runs.is_empty());
 }
 

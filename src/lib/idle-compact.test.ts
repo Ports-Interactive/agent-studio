@@ -16,6 +16,7 @@ import {
   type Message,
 } from './domain';
 import { forkConversation } from './forks';
+import type { OwnTurns } from './background-work';
 
 const minute = 60_000;
 const at = Date.UTC(2026, 11, 6, 15, 0);
@@ -171,5 +172,56 @@ describe('compacting an idle chat', () => {
       createdAt: new Date(at + 54 * minute).toISOString(),
     });
     expect(idleCompactPlan(conversation, 200_000)).toBeUndefined();
+  });
+});
+
+describe('the turns a chat’s CLI began by itself', () => {
+  // 2026-12-14: a reply's request at 12:30 left a chat the hour's cache, its CLI's turns for its
+  // Monitor's events made requests until 13:17, and the chat compacted at 13:24, while its agent
+  // still watched a pull request.
+  const own = (change: Partial<OwnTurns> = {}): OwnTurns => ({
+    running: false,
+    requestedAt: at + 47 * minute,
+    ttl: 3600,
+    ...change,
+  });
+
+  it('refresh the cache with each of their requests', () => {
+    expect(chatCache(chat(), own())).toEqual({
+      at: at + 47 * minute,
+      ttl: 3600,
+      expiresAt: at + 107 * minute,
+    });
+    // A request that wrote nothing keeps the lifetime the reply's gave.
+    expect(chatCache(chat(), own({ ttl: undefined }))?.ttl).toBe(3600);
+    // Requests from before the reply's latest, or none yet, leave the reply's.
+    expect(chatCache(chat(), own({ requestedAt: at - minute }))?.at).toBe(at);
+    expect(chatCache(chat(), own({ requestedAt: undefined }))?.at).toBe(at);
+  });
+
+  it('leave only what their requests cached once one compacted the chat', () => {
+    expect(chatCache(chat(), own({ compacted: true, requestedAt: undefined }))).toBeUndefined();
+    expect(chatCache(chat(), own({ compacted: true }))?.at).toBe(at + 47 * minute);
+    // After a /compact reply, what they cached is the chat's.
+    expect(chatCache(chat(reply({ compact: true })), own())?.at).toBe(at + 47 * minute);
+    expect(chatCache(chat(reply({ compact: true })), own({ ttl: undefined }))).toBeUndefined();
+  });
+
+  it('put idle compaction off until 54 minutes after the latest of them', () => {
+    const plan = idleCompactPlan(chat(), 200_000, own())!;
+    expect(plan.due).toBe(at + (47 + 54) * minute);
+    expect(plan.until).toBe(at + (47 + 57) * minute);
+    // The time the reply's request alone made it compact.
+    expect(idleCompactDue(plan, at + 54 * minute)).toBe(false);
+    expect(idleCompactPlan(chat(), 200_000, own({ requestedAt: undefined }))?.due).toBe(
+      at + 54 * minute,
+    );
+  });
+
+  it('keep a chat from compacting while its CLI works by itself, or once one compacted it', () => {
+    expect(idleCompactPlan(chat(), 200_000, own({ running: true }))).toBeUndefined();
+    expect(idleCompactPlan(chat(), 200_000, own({ compacted: true }))).toBeUndefined();
+    // A request that kept the cache five minutes leaves none worth keeping.
+    expect(idleCompactPlan(chat(), 200_000, own({ ttl: 300 }))).toBeUndefined();
   });
 });

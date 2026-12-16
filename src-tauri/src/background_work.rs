@@ -12,8 +12,14 @@
 //! A chat whose Monitor runs has not finished (requested 2026-12-08), so each list also says
 //! whether the chat is monitored: while a Monitor runs, and through the turns the CLI begins for
 //! what one reported, in which its agent often arms it again.
+//! Each list also tells of those turns themselves (`OwnTurns`): whether one runs, and when the
+//! latest of their requests began, which read and refreshed the prompt cache the last reply left.
+//! Idle compaction counts from it (src/lib/idle-compact.ts), since it compacted a chat 7 minutes
+//! after such a request, 47 minutes before the cache was due to lapse, in the middle of its
+//! agent's watch of a pull request (2026-12-14).
 use crate::pool::OutputObserver;
 use crate::protocol::activity::{status, ToolActivity, ToolDecoder};
+use crate::protocol::prompt_cache;
 use crate::protocol::workflow::{Snapshot as Workflows, WorkflowDecoder};
 use serde::Serialize;
 use serde_json::Value;
@@ -34,6 +40,9 @@ const NEXT_TURN_GRACE: Duration = Duration::from_secs(3);
 /// An app still here this long after it let go of every chat's CLI to end did not end: an update
 /// could not be installed, or something kept the computer on.
 const STAYED: Duration = Duration::from_secs(120);
+/// How often the window hears of the requests of a turn the CLI began by itself: idle compaction
+/// counts in minutes, and a time a minute old only makes it compact a minute sooner.
+const REQUESTS_TOLD: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +63,27 @@ pub struct Snapshot {
     /// Whether the chat goes on by itself once its reply ended: a Monitor runs, or the CLI is in a
     /// turn it began for what one reported, or about to begin it.
     pub monitored: bool,
+    /// The turns the CLI began by itself since the last reply, once one began.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<OwnTurns>,
+}
+
+/// What the turns the CLI began by itself since the last reply did to the conversation, which no
+/// reply records: each of their requests read and refreshed the prompt cache, as a reply's does.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnTurns {
+    /// One runs now.
+    pub running: bool,
+    /// When the latest of their requests began, on this computer's clock (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested: Option<String>,
+    /// The lifetime the latest of them that wrote to the cache gave it, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<u64>,
+    /// One compacted the conversation, which replaced what the reply left cached.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compacted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -144,6 +174,17 @@ impl Tracked {
     }
 }
 
+/// What the turns the CLI began by itself since the last reply did that a reply would have
+/// recorded in its reading (`OwnTurns`).
+#[derive(Default)]
+struct Own {
+    /// The prompt cache their requests left.
+    cache: prompt_cache::Follow,
+    compacted: bool,
+    /// When the window last heard of a request of theirs (`REQUESTS_TOLD`).
+    told: Option<Instant>,
+}
+
 /// What the CLI does about what a Monitor reported while no reply follows.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Report {
@@ -181,6 +222,8 @@ struct State {
     /// Outcomes the CLI reported for calls of the reply that follows, by record: one that
     /// ended after the last line its reply read is settled when the reply ends.
     ended: HashMap<String, &'static str>,
+    /// The turns the CLI began by itself since the last reply, once one began.
+    own: Option<Own>,
 }
 
 impl State {
@@ -188,6 +231,35 @@ impl State {
         self.leaving
             || self.report != Report::None
             || self.tracked.iter().any(|t| t.tool.is_monitor())
+    }
+    fn own_turns(&self) -> Option<OwnTurns> {
+        let own = self.own.as_ref()?;
+        Some(OwnTurns {
+            running: self.turn && self.following.is_none(),
+            requested: own.cache.at().map(str::to_owned),
+            ttl: own.cache.ttl(),
+            compacted: own.compacted,
+        })
+    }
+    /// A request of a turn no reply follows, as its first line or a later one reports its
+    /// `message`. Returns whether the window hears of it now: of the first, and then once a
+    /// minute at most.
+    fn requested(&mut self, message: &Value) -> bool {
+        // Claude Code's own messages, such as its usage limit's line, ran no request.
+        if message["model"] == crate::protocol::usage_limit::SYNTHETIC_MODEL {
+            return false;
+        }
+        let own = self.own.get_or_insert_with(Own::default);
+        let before = own.cache.at().map(str::to_owned);
+        own.cache.request(message, prompt_cache::now);
+        if own.cache.at() == before.as_deref() {
+            return false;
+        }
+        let due = own.told.is_none_or(|told| told.elapsed() >= REQUESTS_TOLD);
+        if due {
+            own.told = Some(Instant::now());
+        }
+        due
     }
     /// The calls of a turn no reply follows that may go on in the background: a Monitor, or a
     /// shell run in the background. Its task's start says whether it did.
@@ -234,6 +306,7 @@ impl Watch {
             conversation_id: self.conversation.clone(),
             runs: state.tracked.iter().map(Tracked::run).collect(),
             monitored: state.monitored(),
+            own: state.own_turns(),
         }
     }
     fn list(&self, state: &State) -> Event {
@@ -303,17 +376,24 @@ impl Watch {
         }
     }
     /// The start or the end of a turn. One no reply follows, begun while the chat is monitored,
-    /// keeps it so until the turn's end, whatever the turn does with its Monitors.
-    fn turn_line(&self, state: &mut State, value: &Value) {
+    /// keeps it so until the turn's end, whatever the turn does with its Monitors. Returns whether
+    /// the window hears of it: one no reply follows began or ended.
+    fn turn_line(&self, state: &mut State, value: &Value) -> bool {
+        let before = state.own_turns();
         state.turn = value["type"] != "result";
+        if state.turn && state.following.is_none() {
+            state.own.get_or_insert_with(Own::default);
+        }
+        let changed = state.own_turns() != before;
         if state.following.is_some() || !state.monitored() {
-            return;
+            return changed;
         }
         if state.turn {
             state.report = Report::Turn;
         } else if state.report != Report::None {
             self.expect_turn(state, NEXT_TURN_GRACE);
         }
+        changed
     }
     /// A running reply reported this call. Background launches are listed while they run;
     /// an outcome the reply reports ends the listing, since its history already has it.
@@ -358,7 +438,9 @@ impl Watch {
             state.ended.clear();
             state.report = Report::None;
             state.report_left = false;
-            if state.monitored() != monitored {
+            // Its reading tells of the cache from now on.
+            let own = state.own.take().is_some();
+            if own || state.monitored() != monitored {
                 events.push(self.list(&state));
             }
         }
@@ -370,8 +452,13 @@ impl Watch {
     pub fn detach(&self, run_id: &str) {
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
+            let own = state.own_turns();
             if state.following.as_deref() == Some(run_id) {
                 state.following = None;
+            }
+            // A turn under way now is the CLI's own, begun after the reply's result.
+            if state.turn && state.following.is_none() {
+                state.own.get_or_insert_with(Own::default);
             }
             state.last = Some(run_id.into());
             let ended = std::mem::take(&mut state.ended);
@@ -407,7 +494,7 @@ impl Watch {
                     self.expect_turn(&mut state, NEXT_TURN_GRACE);
                 }
             }
-            if settled || state.monitored() != monitored {
+            if settled || state.monitored() != monitored || state.own_turns() != own {
                 events.push(self.list(&state));
             }
         }
@@ -421,10 +508,14 @@ impl Watch {
         // A Monitor, or a shell run in the background, that a turn no reply follows calls.
         let launch = line.contains("\"tool_use\"")
             && (line.contains("\"Monitor\"") || line.contains("\"run_in_background\""));
-        if !task && !turn && !launch {
+        // A request of such a turn, which reads and refreshes the prompt cache, or its compaction.
+        let own = line.contains("\"message_start\"")
+            || line.contains("\"type\":\"assistant\"")
+            || line.contains("\"compact_boundary\"");
+        if !task && !turn && !launch && !own {
             return;
         }
-        // A reply's decoder reads its own calls.
+        // A reply's decoder reads its own calls, requests and compactions.
         if !task && !turn && self.state.lock().map_or(true, |s| s.following.is_some()) {
             return;
         }
@@ -433,13 +524,40 @@ impl Watch {
         };
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
-            match (value["type"].as_str(), value["subtype"].as_str()) {
-                (Some("assistant"), _) if state.following.is_none() => state.note_launches(&value),
+            // The conversation's own lines, not a sub-agent's.
+            let parent = value["parent_tool_use_id"].is_null();
+            let tell = match (value["type"].as_str(), value["subtype"].as_str()) {
+                (Some("assistant"), _) if state.following.is_none() => {
+                    state.note_launches(&value);
+                    parent && state.requested(&value["message"])
+                }
+                // A request's response starts with its input, before its first block.
+                (Some("stream_event"), _)
+                    if state.following.is_none()
+                        && parent
+                        && value["event"]["type"] == "message_start" =>
+                {
+                    state.requested(&value["event"]["message"])
+                }
+                (Some("system"), Some("compact_boundary"))
+                    if state.following.is_none() && parent =>
+                {
+                    let own = state.own.get_or_insert_with(Own::default);
+                    own.cache.compacted();
+                    own.compacted = true;
+                    true
+                }
                 (Some("system"), Some("init")) | (Some("result"), _) => {
                     self.turn_line(&mut state, &value)
                 }
-                (Some("system"), _) => self.task_line(&mut state, &value, &mut events),
-                _ => {}
+                (Some("system"), _) => {
+                    self.task_line(&mut state, &value, &mut events);
+                    false
+                }
+                _ => false,
+            };
+            if tell {
+                events.push(self.list(&state));
             }
         }
         self.send(events);
@@ -592,10 +710,12 @@ impl Watch {
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
             let tracked = std::mem::take(&mut state.tracked);
-            // No turn begins any more for what a Monitor reported.
+            // No turn begins any more for what a Monitor reported, and none of its own runs.
             let report = std::mem::take(&mut state.report);
             state.report_left = false;
-            if !tracked.is_empty() || report != Report::None {
+            state.turn = false;
+            let own = state.own.take().is_some();
+            if !tracked.is_empty() || report != Report::None || own {
                 for item in tracked.into_iter().filter(|t| t.detached && !t.unseen) {
                     events.push(self.outcome(item, "cancelled"));
                 }
@@ -737,7 +857,9 @@ impl Registry {
             .values()
             .filter_map(Weak::upgrade)
             .map(|watch| watch.snapshot())
-            .filter(|snapshot| !snapshot.runs.is_empty() || snapshot.monitored)
+            .filter(|snapshot| {
+                !snapshot.runs.is_empty() || snapshot.monitored || snapshot.own.is_some()
+            })
             .collect()
     }
 }
@@ -1051,9 +1173,13 @@ mod tests {
             json!({"type":"system","subtype":"task_started","task_id":"b4","tool_use_id":"look","is_backgrounded":false,"task_type":"local_bash"}),
         ));
         let rearmed = taken(&events);
-        assert_eq!(rearmed.len(), 2);
+        // The turn's start and its first request, then each launch.
         assert_eq!(
-            runs(&rearmed[1]),
+            lists(rearmed.clone()),
+            [(0, true), (0, true), (1, true), (2, true)]
+        );
+        assert_eq!(
+            runs(rearmed.last().unwrap()),
             [
                 ("claude:watch-2", "monitor", "PR 5612 activity"),
                 ("claude:poll", "command", "Watch develop")
@@ -1146,12 +1272,12 @@ mod tests {
         let (watch, events) = watch();
         left_monitor(&watch);
         assert_eq!(lists(taken(&events)), [(1, true)]);
-        // An event's turn, while it runs on.
+        // An event's turn, while it runs on: the window hears of its start and its end alone.
         watch.observe(&init());
         pass(90.0).await;
         watch.observe(&result("task-notification"));
         pass(60.0).await;
-        assert!(taken(&events).is_empty());
+        assert_eq!(lists(taken(&events)), [(1, true), (1, true)]);
         assert!(watch.snapshot().monitored);
         // It expires, and the turn the CLI begins for that arms it again.
         for text in ended("b1", "watch-1", "stopped") {
@@ -1168,7 +1294,11 @@ mod tests {
         watch.observe(&started("b2", "watch-2", "CI"));
         watch.observe(&result("task-notification"));
         pass(60.0).await;
-        assert_eq!(lists(taken(&events)), [(1, true)]);
+        // The turn's start, its request, the Monitor it armed and its end.
+        assert_eq!(
+            lists(taken(&events)),
+            [(0, true), (0, true), (1, true), (1, true)]
+        );
         // That one exits by itself. Its report's turn is the last: none follows it.
         for text in ended("b2", "watch-2", "completed") {
             watch.observe(&text);
@@ -1181,10 +1311,14 @@ mod tests {
         pass(0.01).await;
         watch.observe(&init());
         pass(45.0).await;
-        assert_eq!(lists(taken(&events)), [(0, true)]);
+        assert_eq!(
+            lists(taken(&events)),
+            [(0, true), (0, true), (0, true), (0, true)]
+        );
         watch.observe(&result("task-notification"));
         pass(2.9).await;
-        assert!(watch.snapshot().monitored && taken(&events).is_empty());
+        assert!(watch.snapshot().monitored);
+        assert_eq!(lists(taken(&events)), [(0, true)]);
         pass(0.2).await;
         assert_eq!(lists(taken(&events)), [(0, false)]);
         assert!(!watch.snapshot().monitored);
@@ -1299,15 +1433,21 @@ mod tests {
             }
             watch.detach("run-1");
             assert_eq!(lists(taken(&events)), [(0, true)]);
+            assert_eq!(
+                watch.snapshot().own.map(|own| own.running),
+                began_first.then_some(true)
+            );
             if !began_first {
                 pass(0.01).await;
                 watch.observe(&init());
             }
             pass(120.0).await;
-            assert!(taken(&events).is_empty());
+            // The window hears of a turn that began after the reply left.
+            let begun = if began_first { vec![] } else { vec![(0, true)] };
+            assert_eq!(lists(taken(&events)), begun);
             watch.observe(&result("task-notification"));
             pass(3.1).await;
-            assert_eq!(lists(taken(&events)), [(0, false)]);
+            assert_eq!(lists(taken(&events)), [(0, true), (0, false)]);
         }
         // A reply that took the report is followed by none.
         let (watch, events) = watch();
@@ -1343,7 +1483,8 @@ mod tests {
             watch.observe(&text);
         }
         watch.observe(&init());
-        assert_eq!(lists(taken(&events)), [(1, false), (0, false)]);
+        // Its end, then the turn its report began.
+        assert_eq!(lists(taken(&events)), [(1, false), (0, false), (0, false)]);
         // Its turn arms a Monitor, which keeps the chat monitored from then on, and through that
         // turn when the Monitor ends before it does.
         watch.observe(&line(
@@ -1354,10 +1495,144 @@ mod tests {
             watch.observe(&text);
         }
         pass(60.0).await;
-        assert_eq!(lists(taken(&events)), [(1, true), (0, true)]);
+        assert_eq!(lists(taken(&events)), [(0, false), (1, true), (0, true)]);
         watch.observe(&result("task-notification"));
         pass(3.1).await;
-        assert_eq!(lists(taken(&events)), [(0, false)]);
+        assert_eq!(lists(taken(&events)), [(0, true), (0, false)]);
+    }
+
+    /// What each list the watch sent says of the turns the CLI began by itself.
+    fn own(events: &[Event]) -> Vec<Option<OwnTurns>> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Snapshot(snapshot) => Some(snapshot.own.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+    /// The first line of a request's response, of the conversation's own or of a sub-agent.
+    fn request(id: &str, parent: Option<&str>, hour: u64) -> String {
+        line(
+            json!({"type":"stream_event","parent_tool_use_id":parent,"event":{"type":"message_start","message":{"id":id,"model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_read_input_tokens":800000,"cache_creation":{"ephemeral_1h_input_tokens":hour,"ephemeral_5m_input_tokens":0}}}}}),
+        )
+    }
+
+    #[test]
+    fn turns_the_cli_begins_by_itself_tell_when_they_last_refreshed_the_prompt_cache() {
+        // 2026-12-14: a reply's request at 12:30:24 left a chat's cache for the hour, its Monitor's
+        // events began turns of the CLI's own until 13:17:53, and idle compaction, which knew of
+        // the reply's request alone, compacted the chat at 13:24.
+        let (watch, events) = watch();
+        let registry = Registry::default();
+        registry.register(&watch);
+        watch.follow("run-1");
+        watch.observe(&init());
+        // A reply's requests are its decoder's.
+        watch.observe(&request("reply", None, 900));
+        watch.observe(&result("human"));
+        watch.detach("run-1");
+        assert!(taken(&events).is_empty());
+        assert_eq!(watch.snapshot().own, None);
+        // A turn of the CLI's own begins.
+        watch.observe(&init());
+        let begun = taken(&events);
+        assert_eq!(
+            own(&begun),
+            [Some(OwnTurns {
+                running: true,
+                requested: None,
+                ttl: None,
+                compacted: false
+            })]
+        );
+        // Its first request dates the cache.
+        watch.observe(&request("m1", None, 120));
+        let first = own(&taken(&events)).pop().flatten().unwrap();
+        let at = first.requested.clone().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(&at).is_ok());
+        assert_eq!((first.running, first.ttl), (true, Some(prompt_cache::HOUR)));
+        // The same request's later lines change nothing, and neither do a sub-agent's requests
+        // or Claude Code's own messages, which ran none.
+        watch.observe(&line(
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"Re-arming it."}],"usage":{"input_tokens":3}}}),
+        ));
+        watch.observe(&request("child", Some("agent-call"), 50));
+        watch.observe(&line(
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"limit","model":"<synthetic>","content":[{"type":"text","text":"You've hit your session limit"}]}}),
+        ));
+        assert!(taken(&events).is_empty());
+        assert_eq!(watch.snapshot().own.unwrap().requested, Some(at.clone()));
+        // A later request within the minute moves the time without telling the window. Times
+        // are written to the millisecond.
+        std::thread::sleep(Duration::from_millis(5));
+        watch.observe(&request("m2", None, 0));
+        assert!(taken(&events).is_empty());
+        let later = watch.snapshot().own.unwrap().requested.unwrap();
+        assert!(later > at);
+        // A minute on, it does.
+        watch.state.lock().unwrap().own.as_mut().unwrap().told =
+            Instant::now().checked_sub(REQUESTS_TOLD);
+        std::thread::sleep(Duration::from_millis(5));
+        watch.observe(&request("m3", None, 0));
+        let told = own(&taken(&events)).pop().flatten().unwrap();
+        assert!(told.requested.unwrap() >= later);
+        assert_eq!(told.ttl, Some(prompt_cache::HOUR));
+        // Its end: what its requests left stays, also for a window that loads now.
+        watch.observe(&result("task-notification"));
+        let ended = own(&taken(&events)).pop().flatten().unwrap();
+        assert!(!ended.running && ended.requested.is_some());
+        let heard = registry.snapshots();
+        assert!(heard.len() == 1 && heard[0].runs.is_empty() && !heard[0].monitored);
+        assert_eq!(heard[0].own, Some(ended.clone()));
+        let sent = serde_json::to_value(&heard[0]).unwrap();
+        assert_eq!(sent["own"]["running"], false);
+        assert_eq!(sent["own"]["ttl"], prompt_cache::HOUR);
+        assert!(sent["own"].get("compacted").is_none());
+        // The next reply's reading tells of the cache from then on.
+        watch.follow("run-2");
+        assert_eq!(own(&taken(&events)), [None]);
+        watch.observe(&init());
+        watch.observe(&request("m4", None, 900));
+        assert!(taken(&events).is_empty() && watch.snapshot().own.is_none());
+        assert!(registry.snapshots().is_empty());
+        // A process that ends leaves nothing of them.
+        watch.observe(&result("human"));
+        watch.detach("run-2");
+        watch.observe(&init());
+        taken(&events);
+        watch.ended();
+        assert_eq!(own(&taken(&events)), [None]);
+        watch.ended();
+        assert!(taken(&events).is_empty());
+    }
+
+    #[test]
+    fn a_compaction_in_a_turn_of_the_clis_own_replaces_what_the_reply_left_cached() {
+        let (watch, events) = watch();
+        watch.observe(&init());
+        watch.observe(&request("m1", None, 900));
+        taken(&events);
+        // A sub-agent's compaction is its own.
+        watch.observe(&line(
+            json!({"type":"system","subtype":"compact_boundary","parent_tool_use_id":"agent-call","compact_metadata":{"trigger":"auto"}}),
+        ));
+        assert!(taken(&events).is_empty());
+        for _ in 0..2 {
+            watch.observe(&line(
+                json!({"type":"system","subtype":"compact_boundary","parent_tool_use_id":null,"compact_metadata":{"trigger":"auto","pre_tokens":967000,"post_tokens":20000}}),
+            ));
+            let compacted = own(&taken(&events)).pop().flatten().unwrap();
+            assert!(compacted.compacted && compacted.running);
+            assert_eq!(compacted.requested, None);
+        }
+        // The request after it dates the cache of the summary.
+        watch.state.lock().unwrap().own.as_mut().unwrap().told = None;
+        watch.observe(&request("m2", None, 20000));
+        let after = own(&taken(&events)).pop().flatten().unwrap();
+        assert!(after.compacted && after.requested.is_some());
+        let sent = serde_json::to_value(watch.snapshot()).unwrap();
+        assert_eq!(sent["own"]["compacted"], true);
     }
 
     #[test]

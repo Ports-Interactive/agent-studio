@@ -4,6 +4,7 @@ import type { Message } from './domain';
 import {
   backgroundWorkEventSchema,
   heardBackgroundWork,
+  heardOwnTurns,
   latestReply,
   messageBackgroundWork,
   replyBackgroundWork,
@@ -44,6 +45,43 @@ describe('background work', () => {
     expect(heard({ runs: [run('monitor')] })?.monitored).toBe(true);
     expect(heard({ runs: [], monitored: false })).toBeUndefined();
     expect(heard({ runs: [] })).toBeUndefined();
+  });
+
+  it('tells what the turns the CLI began by itself did, apart from the work it lists', () => {
+    const heard = (own?: object) => {
+      const event = backgroundWorkEventSchema.parse({
+        kind: 'snapshot',
+        conversationId: 'chat',
+        runs: [],
+        monitored: false,
+        ...(own ? { own } : {}),
+      });
+      return event.kind === 'snapshot'
+        ? { work: heardBackgroundWork(event), own: heardOwnTurns(event) }
+        : undefined;
+    };
+    const requested = '2026-12-14T13:17:53.126Z';
+    // A turn's request refreshed the cache: nothing runs in the background for all that.
+    expect(heard({ running: false, requested, ttl: 3600 })).toEqual({
+      work: undefined,
+      own: { running: false, requestedAt: Date.parse(requested), ttl: 3600 },
+    });
+    expect(heard({ running: true })?.own).toEqual({ running: true });
+    expect(heard({ running: false, compacted: true })?.own).toEqual({
+      running: false,
+      compacted: true,
+    });
+    // An app that does not tell of them, or a time it cannot read.
+    expect(heard()?.own).toBeUndefined();
+    expect(heard({ running: false, requested: 'later' })?.own).toEqual({ running: false });
+    expect(
+      backgroundWorkEventSchema.safeParse({
+        kind: 'snapshot',
+        conversationId: 'chat',
+        runs: [],
+        own: { requested },
+      }).success,
+    ).toBe(false);
   });
 
   it('lists running background commands and monitors in order with reported labels only', () => {

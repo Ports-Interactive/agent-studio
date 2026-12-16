@@ -1,3 +1,4 @@
+import type { OwnTurns } from './background-work';
 import type { ChatSettings, Conversation, TokenUsage } from './domain';
 import { jsonEqual } from './json-equal';
 
@@ -14,6 +15,12 @@ import { jsonEqual } from './json-equal';
  * The computer that runs a chat compacts it, while this device's preference names the context it
  * takes (`preferences.idleCompactTokens`), with a /compact of its own that raises no alert
  * (`idleCompact` on the message and its reply).
+ *
+ * A parked CLI also begins turns by itself, for a Monitor's event or a background command's end,
+ * and their requests refresh the cache as a reply's do, though no reply records them. That
+ * computer's app tells of them (`OwnTurns`): until 2026-12-14 idle compaction knew of the reply's
+ * requests alone, and compacted a chat 7 minutes after its CLI's last request, while its agent
+ * still watched a pull request by itself, 47 minutes before the cache was due to lapse.
  */
 
 /** The context sizes from which Settings offers to compact idle chats. */
@@ -46,15 +53,24 @@ export function cacheOf(usage: Pick<TokenUsage, 'cache'> | undefined): PromptCac
 }
 
 /**
- * The prompt cache of a chat as its last reply left it, running or ended. A compaction replaced
- * whatever was cached before it, so a /compact reply leaves none.
+ * The prompt cache of a chat as its last reply left it, running or ended, or as the turns its CLI
+ * began by itself since then left it, where the computer that runs it tells of them (`own`). A
+ * compaction replaced whatever was cached before it, so a /compact reply leaves none, and a turn
+ * of the CLI's own that compacted leaves what its later requests cached.
  */
 export function chatCache(
   conversation: Pick<Conversation, 'messages' | 'settings'> | undefined,
+  own?: OwnTurns,
 ): PromptCache | undefined {
   if (conversation?.settings.provider !== 'claude') return undefined;
   const reply = conversation.messages.findLast((m) => m.role === 'assistant');
-  return reply && !reply.compact ? cacheOf(reply.usage) : undefined;
+  if (!reply) return undefined;
+  const left = reply.compact || own?.compacted ? undefined : cacheOf(reply.usage);
+  const at = own?.requestedAt;
+  const ttl = own?.ttl ?? left?.ttl;
+  // Only a request after the reply's: its computer forgets those turns as a reply begins.
+  if (at == null || !ttl || !(at > (left?.at ?? Date.parse(reply.createdAt)))) return left;
+  return { at, ttl, expiresAt: at + ttl * 1000 };
 }
 
 /** When the prompt cache lapses, or that it did. */
@@ -75,14 +91,18 @@ export type IdleCompactPlan = { replyId: string; due: number; until: number };
  * Active Claude chat whose last message is a reply that ended, not a compaction, with at least
  * `tokens` of context and the hour's cache. Its next message must go out as that reply did, on
  * the same account, model and settings, since another process, model or thinking budget misses
- * the cache, and no rewind can be undone, which /compact waits for.
+ * the cache, and no rewind can be undone, which /compact waits for. The turns its CLI began by
+ * itself since that reply (`own`) count as its requests do; a chat whose CLI is in one is not
+ * idle, and one that compacted left a context smaller than the reply measured.
  */
 export function idleCompactPlan(
   conversation: Pick<Conversation, 'archived' | 'rewind' | 'settings' | 'messages'>,
   tokens: number,
+  own?: OwnTurns,
 ): IdleCompactPlan | undefined {
   if (conversation.archived || conversation.rewind || conversation.settings.provider !== 'claude')
     return undefined;
+  if (own?.running || own?.compacted) return undefined;
   const reply = conversation.messages.at(-1);
   if (
     reply?.role !== 'assistant' ||
@@ -93,7 +113,7 @@ export function idleCompactPlan(
     (reply.usage?.contextInput ?? 0) < tokens
   )
     return undefined;
-  const cache = cacheOf(reply.usage);
+  const cache = chatCache(conversation, own);
   if (!cache || cache.ttl < HOUR) return undefined;
   return {
     replyId: reply.id,

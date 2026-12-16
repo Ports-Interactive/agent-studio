@@ -2,6 +2,7 @@ import type { ChatSettings, Message } from './domain';
 import { reasoningName, type ModelInfo } from './models';
 import { persistentName, persists } from './persistent-mode.ts';
 import { syntheticModel } from './usage-limits';
+import { rerouteReason } from './reroutes';
 
 export type ReplyTimeTotal = { durationMs: number | null; missing: number };
 
@@ -69,8 +70,10 @@ export function selectedModelName(model: string, catalog: ModelInfo[]): string {
 
 // The model a reply reported. Replies saved before 2026-09-30 could report the one Claude Code
 // names its own messages with, such as its line about a usage limit, which ran no model.
+// A Codex reply that another model answered names that one, whatever its last reading said.
 const reportedModel = (message: Message) =>
-  message.usage?.model === syntheticModel ? undefined : message.usage?.model;
+  message.rerouted?.to ??
+  (message.usage?.model === syntheticModel ? undefined : message.usage?.model);
 
 export function replyModelName(message: Message): string {
   const reported = reportedModel(message);
@@ -84,7 +87,18 @@ const versionedClaudeName = /^[A-Z][a-z]+ \d+(?:\.\d+)*$/;
 /** A Claude reply that ran another model than the one the picker named when it was sent, such
  * as an older CLI resolving an alias to an older model or a fallback model answering. Replies
  * sent before the picker named versions have nothing to compare and stay quiet. */
-export function replyModelMismatch(message: Message): { picked: string; ran: string } | undefined {
+export function replyModelMismatch(
+  message: Message,
+): { picked: string; ran: string; reason?: string } | undefined {
+  // Codex says so itself when it routes a request to another model, which its heading then names.
+  const rerouted = message.settings?.provider === 'codex' ? message.rerouted : undefined;
+  if (rerouted) {
+    const asked = message.modelName && message.modelName !== 'CLI default' ? message.modelName : '';
+    const ran = formatModelName(rerouted.to);
+    const picked = asked || formatModelName(rerouted.from);
+    const reason = rerouteReason(rerouted.reason);
+    return picked === ran ? undefined : { picked, ran, ...(reason ? { reason } : {}) };
+  }
   const reported = reportedModel(message);
   const picked = message.modelName;
   if (message.settings?.provider !== 'claude' || !reported || !picked) return undefined;

@@ -140,6 +140,34 @@ describe('reply identities and model switches', () => {
     ])
       expect(replyModelMismatch(message)).toBeUndefined();
   });
+  it('names the model Codex routed a reply to, and the one it stood in for', () => {
+    const codex = (modelName: string | undefined, model = 'gpt-6.3-astra'): Message => ({
+      ...reply(model),
+      settings: { ...reply(model).settings!, provider: 'codex' },
+      modelName,
+      usage: { model: 'gpt-6.3-astra' },
+      rerouted: { from: 'gpt-6.3-astra', to: 'gpt-5.6-terra', reason: 'highRiskCyberActivity' },
+    });
+    // Its last reading can predate the reroute: the heading names the model that answered.
+    expect(replyModelName(codex('GPT-6.3 Astra'))).toBe('GPT-5.6-Terra');
+    expect(replyModelMismatch(codex('GPT-6.3 Astra'))).toEqual({
+      picked: 'GPT-6.3 Astra',
+      ran: 'GPT-5.6-Terra',
+      reason: 'Routed for possible cybersecurity risk',
+    });
+    // CLI default names the model Codex was asked for by its id.
+    expect(replyModelMismatch(codex('CLI default', ''))?.picked).toBe('GPT-6.3-Astra');
+    expect(replyModelMismatch(codex(undefined, ''))?.picked).toBe('GPT-6.3-Astra');
+    // A reason this release does not know says nothing on hover.
+    const other = codex('GPT-6.3 Astra');
+    other.rerouted = { ...other.rerouted!, reason: 'somethingNew' };
+    expect(replyModelMismatch(other)).toEqual({ picked: 'GPT-6.3 Astra', ran: 'GPT-5.6-Terra' });
+    // Without the reroute a Codex reply stays quiet, as before.
+    const quiet = codex('GPT-6.3 Astra');
+    delete quiet.rerouted;
+    expect(replyModelMismatch(quiet)).toBeUndefined();
+    expect(replyModelName(quiet)).toBe('GPT-6.3 Astra');
+  });
   it('announces model and reasoning changes only on the affected assistant reply', () => {
     const first = reply('gpt-6-astra');
     const second = reply('gpt-5.6-sol', 'high');

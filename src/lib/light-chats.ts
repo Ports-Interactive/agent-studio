@@ -112,13 +112,15 @@ export function restoreMessage(message: Message, source: Message | undefined): M
   const extraSentFiles = message.extraSentFiles ?? source.extraSentFiles;
   const laterSentFiles = message.laterSentFiles ?? source.laterSentFiles;
   const interim = message.interim ?? source.interim;
+  const rerouted = message.rerouted ?? source.rerouted;
   if (
     blocks === message.blocks &&
     fileChanges === message.fileChanges &&
     artifacts === message.artifacts &&
     extraSentFiles === message.extraSentFiles &&
     laterSentFiles === message.laterSentFiles &&
-    interim === message.interim
+    interim === message.interim &&
+    rerouted === message.rerouted
   )
     return message;
   return inSavedOrder({
@@ -129,6 +131,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
     ...(extraSentFiles ? { extraSentFiles } : {}),
     ...(laterSentFiles ? { laterSentFiles } : {}),
     ...(interim ? { interim } : {}),
+    ...(rerouted ? { rerouted } : {}),
   });
 }
 

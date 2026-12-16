@@ -35,6 +35,7 @@ import {
   type SteeringReceipt,
 } from './steering.ts';
 import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-limits.ts';
+import { reroutedSchema, type Rerouted } from './reroutes.ts';
 import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
 import { interimSchema, interimTexts, restingSchema } from './persistent-mode.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
@@ -270,6 +271,8 @@ export const messageSchema = z
     createdAt: z.string(),
     error: z.string().optional(),
     usage: tokenUsageSchema.optional(),
+    // Another model answered the reply than the one it asked for, as Codex tells it.
+    rerouted: reroutedSchema.optional(),
     accountUsage: accountUsageSchema.optional(),
     promptTokensEstimate: z.number().nonnegative().optional(),
     durationMs: z.number().optional(),
@@ -511,7 +514,8 @@ export type RunEvent = TokenUsage & {
     | 'backgroundwait'
     | 'takeover'
     | 'usagelimit'
-    | 'timespent';
+    | 'timespent'
+    | 'rerouted';
   id?: string;
   accountUsage?: AccountUsage;
   revision?: number;
@@ -548,6 +552,7 @@ export type RunEvent = TokenUsage & {
   nativeWorkflows?: NativeWorkflows;
   usageLimit?: UsageLimit;
   timeSpent?: TimeSpent;
+  rerouted?: Rerouted;
 };
 export type RunRequest = {
   compact?: boolean;

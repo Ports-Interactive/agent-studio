@@ -17,6 +17,7 @@ import { steeringReceiptSchema, mergeSteering, mergeSteeringPlaces } from './ste
 import { workflowProgressSchema, nativeWorkflowsSchema } from './workflows.ts';
 import { reasoningBlockSchema, mergeReasoningBlocks } from './reasoning.ts';
 import { usageLimitSchema, latestUsageLimit } from './usage-limits.ts';
+import { reroutedSchema } from './reroutes.ts';
 import { timeSpentSchema, latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, restOf } from './persistent-mode.ts';
 import { mergeImages, storedImageSchema } from './images.ts';
@@ -310,6 +311,11 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     const parsed = usageLimitSchema.safeParse(event.usageLimit);
     if (message.role === 'assistant' && parsed.success)
       message.usageLimit = latestUsageLimit(message.usageLimit, parsed.data);
+    return;
+  }
+  if (event.kind === 'rerouted') {
+    const parsed = reroutedSchema.safeParse(event.rerouted);
+    if (message.role === 'assistant' && parsed.success) message.rerouted = parsed.data;
     return;
   }
   if (event.kind === 'timespent') {

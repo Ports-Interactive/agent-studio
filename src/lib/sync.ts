@@ -227,6 +227,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.filesUndone &&
         !previous.accountUsage &&
         !previous.usageLimit &&
+        !previous.rerouted &&
         !previous.timeSpent &&
         !previous.autoContinue &&
         !previous.tookOver &&
@@ -277,6 +278,9 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         : {}),
       ...(message.usageLimit || previous.usageLimit
         ? { usageLimit: latestUsageLimit(message.usageLimit, previous.usageLimit) }
+        : {}),
+      ...(message.rerouted || previous.rerouted
+        ? { rerouted: message.rerouted ?? previous.rerouted }
         : {}),
       ...(message.timeSpent || previous.timeSpent
         ? { timeSpent: latestTimeSpent(message.timeSpent, previous.timeSpent) }
@@ -478,6 +482,9 @@ function sameRun(
         : {}),
       ...(a.usageLimit || b.usageLimit
         ? { usageLimit: latestUsageLimit(a.usageLimit, b.usageLimit) }
+        : {}),
+      ...(selected.rerouted || other.rerouted
+        ? { rerouted: selected.rerouted ?? other.rerouted }
         : {}),
       ...(a.timeSpent || b.timeSpent
         ? { timeSpent: latestTimeSpent(a.timeSpent, b.timeSpent) }

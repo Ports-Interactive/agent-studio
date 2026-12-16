@@ -1,5 +1,13 @@
 # Verification — 2026-09-08
 
+## A Codex reply routed to another model says so — 2026-12-16
+
+Asked by the user after a comparison of Codex's support with Claude's here, among nine gaps ("You can work from 1-9"): Codex's `model/rerouted` was ignored, so a reply Codex answered with another model, as it does for `highRiskCyberActivity`, named the model the turn asked for.
+
+- Protocol, from the installed Codex 0.178.0 (`codex app-server generate-ts`): `model/rerouted` carries `threadId`, `turnId`, `fromModel`, `toModel` and `reason` (`highRiskCyberActivity` alone so far); `model/safetyBuffering/updated` carries `showBufferingUi` and `fasterModel`; `model/verification` carries `verifications` (`trustedAccessForCyber`). The ChatGPT app's window (`webview.asar` of OpenAI.Codex 26.1212) says "Your request was routed to {toModel}.", "Giving this request a little extra thought" while it buffers, and "Your conversations have multiple flags for possible cybersecurity risk" with "Responses may take longer than usual because extra safety checks are on" for the verification.
+- Change: the root thread's reroute sets the reply's reported model, so its readings and heading name the model that answered, and records `rerouted` (`src/lib/reroutes.ts`), which gives Codex replies the line Claude replies have ("Ran GPT-5.6-Terra instead of GPT-6.3 Astra"), Codex's reason on hover. A sub-agent's reroute, one to the same model or one naming none changes nothing. The two safety notices are notes of the reply's work in Codex's words; Codex's offer to retry with a faster model is left out, since Retry and the Model picker do that here.
+- Tests: `protocol::tests::a_codex_reroute_names_the_model_that_answered_the_root_thread` and `codex_safety_checks_are_notes_of_the_reply`; `reroutes.test.ts` (applied, kept by a remote run's job, through save, export, a relay or app that drops it, two running copies and the relay's restore, never replayed) and `replies.test.ts`.
+
 ## Gemini's account query asks `agy usage --json` — 2026-12-16
 
 Pull request #8 (gabaeba, below) landed as it was, with this follow-up. Probed on this computer's agy 1.5.32 from Node, with a stand-in `rundll32.bat` first on PATH that logs what agy opens and opens nothing (agy finds `rundll32` on PATH, and the stand-in logged `--print`'s page, so its zeros are real), with Google out of reach through a proxy at 127.0.0.1:9, and with the probe folders under `~/.gemini/agent-studio` removed afterwards:

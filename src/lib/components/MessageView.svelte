@@ -795,7 +795,7 @@
             <strong>{replyModelName(message)}</strong>{#if began}<span>{began}</span
               >{/if}{#if last && message.status === 'running'}{@render liveLabel()}{/if}
           </div>
-          {#if mismatch && index === opening}<p class="model-mismatch">
+          {#if mismatch && index === opening}<p class="model-mismatch" title={mismatch.reason}>
               <CircleAlert size={13} aria-hidden="true" />Ran {mismatch.ran} instead of {mismatch.picked}
             </p>{/if}
           <ToolActivity

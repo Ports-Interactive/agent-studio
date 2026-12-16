@@ -237,7 +237,44 @@ pub enum RunEvent {
         #[serde(flatten)]
         usage: TokenUsage,
     },
+    /// Another model answered the reply than the one it asked for (`Reroute`).
+    Rerouted {
+        rerouted: Reroute,
+    },
 }
+/// Codex answered a request with another model than the one the turn named (`model/rerouted`),
+/// as its own app tells it ("Your request was routed to {toModel}."): the reply names the model
+/// that answered, and why, in Codex's words (`highRiskCyberActivity`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Reroute {
+    pub from: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+impl Reroute {
+    fn codex(params: &Value) -> Option<Self> {
+        let model = |key: &str| {
+            params[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(String::from)
+        };
+        let (from, to) = (model("fromModel")?, model("toModel")?);
+        (from != to).then(|| Self {
+            from,
+            to,
+            reason: params["reason"].as_str().map(String::from),
+        })
+    }
+}
+/// What Codex says while it reviews a request more closely before answering
+/// (`model/safetyBuffering/updated`), in the words of its own app.
+const SAFETY_BUFFERING: &str = "Giving this request a little extra thought";
+/// What Codex says once the account's conversations were flagged for possible cybersecurity risk
+/// (`model/verification` with `trustedAccessForCyber`), so its answers take longer.
+const CYBER_CHECKS: &str = "Extra cybersecurity checks are on, so responses may take longer";
 #[derive(Default)]
 pub struct Decoder {
     pub expect_structured_output: bool,
@@ -548,6 +585,27 @@ impl Decoder {
             "turn/started" => events.push(RunEvent::Activity {
                 text: "Thinking through your request".into(),
             }),
+            // The model that answers from here on, which the reply's readings name too.
+            "model/rerouted" => {
+                if let Some(rerouted) = Reroute::codex(params) {
+                    self.model = Some(rerouted.to.clone());
+                    events.push(RunEvent::Rerouted { rerouted });
+                }
+            }
+            "model/safetyBuffering/updated" if params["showBufferingUi"] == true => {
+                events.push(RunEvent::Activity {
+                    text: SAFETY_BUFFERING.into(),
+                })
+            }
+            "model/verification"
+                if params["verifications"]
+                    .as_array()
+                    .is_some_and(|all| all.iter().any(|v| v == "trustedAccessForCyber")) =>
+            {
+                events.push(RunEvent::Activity {
+                    text: CYBER_CHECKS.into(),
+                })
+            }
             _ => {}
         }
         events
@@ -1767,6 +1825,54 @@ mod tests {
         let other = serde_json::json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"t","status":"failed","error":{"message":"Too many requests","codexErrorInfo":"rateLimitExceeded"}}}});
         assert!(decode(&mut d, other).is_empty());
         assert!(d.usage_limit.is_none());
+    }
+    #[test]
+    fn a_codex_reroute_names_the_model_that_answered_the_root_thread() {
+        let mut d = Decoder::default();
+        let decode = |d: &mut Decoder, value: Value| d.decode_codex_server(&value, "root");
+        d.reported_model(Some("gpt-6.3-astra"));
+        let rerouted = |thread: &str| serde_json::json!({"method":"model/rerouted","params":{"threadId":thread,"turnId":"t","fromModel":"gpt-6.3-astra","toModel":"gpt-5.6-terra","reason":"highRiskCyberActivity"}});
+        // A sub-agent's request answered by another model leaves the reply's model alone.
+        assert!(decode(&mut d, rerouted("child")).is_empty());
+        let events = decode(&mut d, rerouted("root"));
+        assert_eq!(
+            serde_json::to_value(&events).unwrap(),
+            serde_json::json!([{"kind":"rerouted","rerouted":{"from":"gpt-6.3-astra","to":"gpt-5.6-terra","reason":"highRiskCyberActivity"}}])
+        );
+        let usage = decode(
+            &mut d,
+            serde_json::json!({"method":"thread/tokenUsage/updated","params":{"threadId":"root","tokenUsage":{"total":{"inputTokens":10},"last":{"inputTokens":10},"modelContextWindow":1000}}}),
+        );
+        assert_eq!(
+            serde_json::to_value(usage).unwrap()[0]["model"],
+            "gpt-5.6-terra"
+        );
+        // A reroute to the same model, or one naming no model, is nothing to tell.
+        let same = serde_json::json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"t","fromModel":"gpt-5.6-terra","toModel":"gpt-5.6-terra","reason":"highRiskCyberActivity"}});
+        assert!(decode(&mut d, same).is_empty());
+        let blank = serde_json::json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"t","fromModel":"","toModel":"gpt-5.6-terra"}});
+        assert!(decode(&mut d, blank).is_empty());
+    }
+    #[test]
+    fn codex_safety_checks_are_notes_of_the_reply() {
+        let mut d = Decoder::default();
+        let decode = |d: &mut Decoder, value: Value| d.decode_codex_server(&value, "root");
+        let note = |events: Vec<RunEvent>| match events.as_slice() {
+            [RunEvent::Activity { text }] => Some(text.clone()),
+            _ => None,
+        };
+        let buffering = |shown: bool| serde_json::json!({"method":"model/safetyBuffering/updated","params":{"threadId":"root","turnId":"t","model":"gpt-6.3-astra","useCases":[],"reasons":[],"showBufferingUi":shown,"fasterModel":null}});
+        assert_eq!(note(decode(&mut d, buffering(false))), None);
+        assert_eq!(
+            note(decode(&mut d, buffering(true))).as_deref(),
+            Some(SAFETY_BUFFERING)
+        );
+        let verified = |what: &str| serde_json::json!({"method":"model/verification","params":{"threadId":"root","turnId":"t","verifications":[what]}});
+        assert_eq!(note(decode(&mut d, verified("somethingElse"))), None);
+        assert_eq!(
+            note(decode(&mut d, verified("trustedAccessForCyber"))).as_deref(),
+            Some(CYBER_CHECKS)
+        );
     }
     #[test]
     fn gemini_non_success_results_are_failures_even_with_partial_text() {

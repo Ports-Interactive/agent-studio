@@ -1,5 +1,33 @@
 # Verification — 2026-09-08
 
+## Running work shows as its wait did — 2026-12-16
+
+Asked whether the app tracks anything once a wait for a build slot or a merge train ends, since no icon shows then, and answered that it does and never shows it: "Yes, work on a worktree, add both the icon and the info card while running the thing (not just while waiting), see if there any other chat I didn't mentioned".
+
+- What waits here and what it turned into, found in the code and in the user's live reservations:
+  - A build slot, room for a build of a few files, and room for a game or test run: nothing showed once the wait ended. The Reservations window listed them, from the grants.
+  - The merge train: the same hourglass and warning card while the branch waited and while it landed.
+  - A turn: a flag in the row, no card. A measurement: the gauge in the row, no card.
+  - A comparison: its row marked only its first run, and its columns had no card.
+  - A workflow's command or screen action names its wait on its step, which reads as running after. Unchanged.
+- What shows now: `pcMarks` and `pcActive` in `src/lib/pc-reservations.ts`, `WorkMark.svelte`, `PcActiveCard.svelte`, and `works` in `pc_state`. See RESERVATIONS.md, In the window.
+- Found on the way, each fixed in a commit of its own:
+  - Claude Code reports a command as started before it asks the gate, and a grant was tied only to a call reported after it. "Chest Opening Freeze Investigation" ran its test suite without a grant more than four minutes in. A run lost its memory after two minutes, and a short build kept its own for two minutes instead of half of one. The fix's two tests, `a_run_holds_its_grant_for_as_long_as_it_runs` and `a_build_s_grant_ends_soon_after_it_or_with_the_reply_that_reported_it`, failed on the code before.
+  - `sidebar-motion.spec.ts` "at a larger text size the wire still joins mark and bar…" failed now and then with parts of the wire started 4.2 ms apart, a frame of this display. In turns under the same load it failed 4 of 478 times on f38675b and 13 of 478 with this change. `MessageFlights.svelte` left each part's start to the browser, which starts some a frame later when its compositor answers late; with one start time for all it failed 0 of 288 times.
+- Tests:
+  - Rust, `reservations/tests.rs`: a build under way until it ends while its grant lasts longer, several side by side, one a measurement or a full slot refused, what the window hears with nothing reserved, and what a taken-over reply waited for. `builds.rs`: a run is tests, a game or an editor.
+  - `pc-reservations.test.ts`: the marks and the card of each kind, several at once, a comparison's, the two seconds before a build shows, and a command without the folder it goes to.
+  - `reservations.spec.ts` "once a wait ends, the row and the running reply show what runs until it ends", in Edge and WebKit. `sidebar-motion.spec.ts`: the new marks move by transforms and opacity alone, off the window's thread, and stand still when Settings says so. `comparisons.spec.ts`: a comparison's row and columns.
+  - The opt-in `installed_claude_shows_a_build_and_a_test_run_under_way_until_each_ends` passed in 46 s with Claude Code and Haiku. It reported each command about 1 ms before the gate took it, the window was told `build`, nothing, `tests`, nothing as each began and ended, and the last one's memory was free half a minute after it began.
+- Looked at in Edge at 150%, dark and light, with six chats in different states, in a window 780px wide, and frame by frame for the marks.
+- Pipeline, on `development` at 5b63697 with the three commits, beside other chats' builds, games and measurements:
+  - `cargo fmt --check`, Clippy with warnings denied, and 1,012 Rust tests (78 opt-in ignored).
+  - `npm run check` found no problems in 5,631 files, and the production build passed.
+  - All 1,519 unit tests passed. In the run before, on f6dbe1f, `chat-snapshots.test.ts` "a thousand random events in Svelte state" ran past its 5 s limit, and passed alone and in the next whole run.
+  - 738 of 739 browser tests passed in 15.2 minutes. `performance.spec.ts:543`, an open sub-agent panel streaming, took 26.4 ms an update against 25 and passed 4 of 4 times alone. On f6dbe1f all 737 had passed.
+- Not exercised: the native app with these changes, whose window the browser tests stand in for, and a real merge train.
+- Choices of mine, not confirmed: the four icons and their motion; the card's quiet look and its facts; two seconds before a build that did not wait shows; a game, an editor or tests left running mark nothing once their chat stops replying; the footer's gauge quiet while builds run or a branch lands with nobody waiting; the card for a turn and for a measurement, which were not asked for by name.
+
 ## The turns a parked CLI begins for its background work are replies — 2026-12-16
 
 The fix below explained why the Monitor of the user's chat APO-6740 looked lost: its agent stopped it itself in a turn its CLI began by itself, which nobody saw. Asked whether those turns should show, the user answered "Show them as replies".

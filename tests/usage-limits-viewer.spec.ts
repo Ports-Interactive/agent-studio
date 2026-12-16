@@ -86,7 +86,12 @@ test('the Viewer shows when a stopped chat goes on, and cancels it for its compu
       ],
     });
     await seedAndPairPwa(page, url, token, workspace);
-    await page.getByRole('button', { name: 'Widen the map', exact: true }).click();
+    // Its row shows the limit, and the pending count leaves it out (requested 2026-12-16).
+    const row = page.locator('.conversation-item', { hasText: 'Widen the map' });
+    await expect(row.locator('.conversation-limited')).toBeVisible();
+    await expect(row).toHaveAccessibleName(/^Widen the map, usage limit reached, continues /);
+    await expect(page.locator('.pending-chat-count')).toHaveCount(0);
+    await row.click();
     const card = page.locator(`[data-message-id="${reply.id}"] .usage-limit`);
     await expect(card).toContainText(line);
     // The time the computer planned, on the phone's own clock and in its language.

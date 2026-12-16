@@ -167,7 +167,9 @@ test('a reply stopped at a usage limit keeps its history open and shows the limi
   await page.reload();
   // It still waits to go on, so the app's start leaves it in Active.
   await expect(page.getByRole('tab', { name: /^Active/ })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('button', { name: 'Update the generator', exact: true }).click();
+  await page
+    .getByRole('button', { name: /^Update the generator, usage limit reached, continues at / })
+    .click();
   await expectStoppedAtLimit(page.locator('[data-testid="message"]').last());
 });
 
@@ -251,6 +253,83 @@ test('Cancel keeps a chat a usage limit stopped waiting for you', async ({ page 
   await page.waitForTimeout(500);
   expect(await runRequests(page)).toHaveLength(1);
   await expect(page.locator('.message.continued')).toHaveCount(0);
+});
+
+// Requested 2026-12-16: "show a icon when the chat had hit it's usage limit and don't count it as
+// "pending" (don't show the badge for it)".
+test('a chat a usage limit stopped says so in its row and is not pending until it waits for you again', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  const rows = page.locator('#conversation-panel-active .conversation-item');
+  const row = (title: string) => rows.filter({ hasText: title });
+  const icon = (title: string) => row(title).locator('.conversation-limited');
+  const dot = (title: string) => row(title).locator('.conversation-finished');
+  const pending = (count: number) =>
+    expect(page.getByRole('status', { name: `${count} pending chats`, exact: true })).toHaveCount(1);
+  const iconCount = () =>
+    page.evaluate(() => Number(localStorage.getItem('test-badge-count') ?? 'NaN'));
+  const send = async (text: string) => {
+    await page.getByLabel('Message', { exact: true }).fill(text);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  };
+  const away = async () => {
+    await page.evaluate(() => delete (window as any).emitCapability);
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  };
+
+  // Two chats end while their reader is in a third: one completes, one stops at its limit.
+  await send('Write the notes');
+  await away();
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(dot('Write the notes')).toBeVisible();
+  await pending(1);
+  await send('Update the generator');
+  const limit = await resettingIn(page, 10);
+  await page.evaluate(
+    (text) =>
+      (window as any).emitCapability({ kind: 'usagelimit', usageLimit: { revision: 1, text } }),
+    limit,
+  );
+  await away();
+  await page.evaluate((error) => (window as any).failCapabilities(error), limit);
+  await expect(icon('Update the generator')).toBeVisible();
+  // Its row says when it goes on, with no dot for a reply to read, and nothing counts it.
+  await expect(row('Update the generator')).toHaveAttribute(
+    'title',
+    /^Update the generator · Usage limit reached · Continues at [^·]+$/,
+  );
+  await expect(row('Update the generator')).toHaveAccessibleName(
+    /^Update the generator, usage limit reached, continues at /,
+  );
+  await expect(dot('Update the generator')).toHaveCount(0);
+  await expect(icon('Write the notes')).toHaveCount(0);
+  await pending(1);
+  await expect.poll(iconCount).toBe(1);
+  await page.screenshot({ path: 'artifacts/usage-limit-row.png' });
+
+  // Cancelled, it waits for its reader again, but only once the limit resets.
+  await row('Update the generator').click();
+  await expect(icon('Update the generator')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel continuing' }).click();
+  await expect(row('Update the generator')).toHaveAttribute(
+    'title',
+    'Update the generator · Usage limit reached',
+  );
+  await page.clock.fastForward(5 * 60_000);
+  await expect(icon('Update the generator')).toBeVisible();
+  await pending(1);
+  await page.clock.fastForward(6 * 60_000);
+  await expect(icon('Update the generator')).toHaveCount(0);
+  await expect(row('Update the generator')).toHaveAttribute('title', 'Update the generator');
+  await pending(2);
+  await expect.poll(iconCount).toBe(2);
+  expect(await runRequests(page)).toHaveLength(2);
 });
 
 test('a message of your own uses the plan up, so a rewind back to the limit waits for you', async ({

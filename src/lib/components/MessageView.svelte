@@ -14,6 +14,7 @@
     ExternalLink,
     FoldVertical,
     ShipWheel,
+    BatteryLow,
     TimerReset,
     Workflow,
     Activity,
@@ -469,7 +470,7 @@
     </div>{/if}
   {#if limit}<div class="usage-limit" role="status">
       <div class="usage-limit-line">
-        <Hourglass size={15} aria-hidden="true" />
+        <BatteryLow size={15} aria-hidden="true" />
         <div class="usage-limit-text">
           <p>{limit.text}</p>
           {#if continuation?.held}{#if Date.parse(continuation.at) <= ticks.now}<p

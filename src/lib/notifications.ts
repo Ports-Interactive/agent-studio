@@ -19,19 +19,20 @@ export const noticeBodyLimit = 180;
 
 // Pending means Active and not working: idle, or waiting for your answer to a question or an
 // MCP form. Reading/opening a chat is irrelevant. The relay may know that a run has ended, or
-// waits for an answer (`waiting`), before its workspace checkpoint says so. An idle chat that
-// Monitors keep at work (`monitored`, src/lib/monitored-chats.ts) is not pending either, while one
+// waits for an answer (`waiting`), before its workspace checkpoint says so. An idle chat that waits
+// for something other than you (`held`) is not pending either, kept at work by its Monitors
+// (src/lib/monitored-chats.ts) or held back by a usage limit (src/lib/limit-resets.ts), while one
 // that asks you something is.
 export function pendingChatCount<C extends Pick<Conversation, 'archived' | 'messages'>>(
   conversations: readonly C[],
   runStatuses?: ReadonlyMap<string, string>,
-  monitored: (conversation: C) => boolean = () => false,
+  held: (conversation: C) => boolean = () => false,
 ): number {
   return conversations.filter((c) => {
     if (c.archived) return false;
     const replies = c.messages.filter(running).map((m) => standing(m, runStatuses));
     if (replies.includes('running')) return false;
-    return !monitored(c) || replies.includes('waiting');
+    return !held(c) || replies.includes('waiting');
   }).length;
 }
 // A compaction Agent Studio runs while the chat is idle leaves it waiting for the user.

@@ -7,9 +7,6 @@ import {
   goesOnByItself,
   heldPlan,
   heldUntil,
-  limitedReply,
-  namedReset,
-  plannedReset,
   startedPlan,
   waitingPlan,
 } from './auto-continue';
@@ -22,6 +19,7 @@ import {
   type Message,
 } from './domain';
 import { forkConversation } from './forks';
+import { limitedReply, plannedReset } from './limit-resets';
 import { mergeShared, sharedWorkspace } from './sync';
 import type { UsageSnapshot } from './usage';
 import { autoContinueSchema, mergeAutoContinue, type AutoContinue } from './usage-limits';
@@ -88,81 +86,6 @@ const reading = (checkedAt: number, used: number, resetsAt: number): UsageSnapsh
 const iso = (time: number) => new Date(time).toISOString();
 // 13:50 in São Paulo, when the line says the limit resets.
 const reset = Date.UTC(2026, 9, 22, 16, 50);
-
-describe('reset times named by the provider', () => {
-  it('reads Claude Code’s reset in the time zone it names', () => {
-    expect(namedReset(line, 'claude', noon)).toBe(reset);
-    // A time of day already past is the next day's...
-    const later = Date.UTC(2026, 9, 22, 17, 0);
-    expect(namedReset(line, 'claude', later)).toBe(Date.UTC(2026, 9, 23, 16, 50));
-    // ...unless it passed a moment before the stop, which the provider had not counted yet.
-    expect(namedReset(line, 'claude', reset + 2 * minute)).toBe(reset);
-    expect(
-      namedReset("You've hit your session limit · resets 2pm (America/Sao_Paulo)", 'claude', noon),
-    ).toBe(Date.UTC(2026, 9, 22, 17, 0));
-    expect(
-      namedReset(
-        "You've hit your weekly limit · resets Oct 25, 3pm (America/Sao_Paulo) · progress saved",
-        'claude',
-        noon,
-      ),
-    ).toBe(Date.UTC(2026, 9, 25, 18, 0));
-    expect(namedReset('Your usage resets Jan 3, 2027, 1:30am (UTC)', 'claude', noon)).toBe(
-      Date.UTC(2027, 0, 3, 1, 30),
-    );
-    // A date of the next year names no year when it is less than a year away.
-    expect(
-      namedReset(
-        'You’re out of usage credits · resets Jan 3, 1pm (UTC)',
-        'claude',
-        Date.UTC(2026, 11, 30),
-      ),
-    ).toBe(Date.UTC(2027, 0, 3, 13, 0));
-    // A clock that moves forward in the night: 3:30 is the summer time's.
-    expect(
-      namedReset('resets Mar 8, 3:30am (America/New_York)', 'claude', Date.UTC(2026, 2, 1)),
-    ).toBe(Date.UTC(2026, 2, 8, 7, 30));
-    // Without a zone, this computer's clock.
-    expect(
-      namedReset(
-        "You've hit your weekly limit · resets Oct 7, 1pm",
-        'claude',
-        new Date(2026, 9, 1).getTime(),
-      ),
-    ).toBe(new Date(2026, 9, 7, 13, 0).getTime());
-  });
-
-  it('reads Codex’s reset on this computer’s clock', () => {
-    const morning = new Date(2026, 9, 22, 10, 0).getTime();
-    expect(
-      namedReset(
-        'You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:05 PM.',
-        'codex',
-        morning,
-      ),
-    ).toBe(new Date(2026, 9, 22, 15, 5).getTime());
-    expect(
-      namedReset(
-        "You've hit your usage limit. Try again at Oct 25th, 2026 3:05 PM.",
-        'codex',
-        morning,
-      ),
-    ).toBe(new Date(2026, 9, 25, 15, 5).getTime());
-  });
-
-  it('names nothing for lines without a reset, other providers and unknown zones', () => {
-    for (const [text, provider] of [
-      ["You've reached your Fable limit. Switch to another model to continue.", 'claude'],
-      ['Your org is out of usage · contact your admin', 'claude'],
-      ["You've hit your usage limit. Try again later.", 'codex'],
-      [line, 'codex'],
-      [line, 'gemini'],
-      ["You've hit your session limit · resets 1:50pm (Moon/Tranquility)", 'claude'],
-      ["You've hit your session limit · resets 13:50pm (UTC)", 'claude'],
-    ] as const)
-      expect(namedReset(text, provider, noon), text).toBeNull();
-  });
-});
 
 describe('going on after a usage limit', () => {
   it('waits only on a chat whose last message is a reply a limit stopped, with a plan', () => {

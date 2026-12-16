@@ -37,10 +37,12 @@ describe('the one icon of a chat’s row', () => {
       expect(rowIcon({ ...monitored, marks: [mark(kind)] }), kind).toEqual({ kind: 'monitor' });
   });
 
-  it('shows a compaction and a snooze alone, and a question in place of any', () => {
+  it('shows a compaction, a snooze and a usage limit alone, and a question in place of any', () => {
     const marks = [mark('build'), mark('waiting'), mark('turn')];
     expect(rowIcon({ marks, compacting: true })).toEqual({ kind: 'compacting' });
-    expect(rowIcon({ marks: [], snoozed: true })).toEqual({ kind: 'snoozed' });
+    // A build left running does not hide that its chat stopped at a limit.
+    expect(rowIcon({ marks, limited: true, monitored: true })).toEqual({ kind: 'limited' });
+    expect(rowIcon({ marks: [], snoozed: true, limited: true })).toEqual({ kind: 'snoozed' });
     // The question mark stands where the reply's time would.
     expect(rowIcon({ marks, asking: true, compacting: true })).toBeUndefined();
   });

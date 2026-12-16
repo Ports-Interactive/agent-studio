@@ -381,7 +381,8 @@ export function createRelay({
       sessionActive: (identity) => active() && sessions.active(identity),
       send: pushSender,
       // A workflow's chats stay out of the count, as they stay out of the chat lists, and so do
-      // the chats Monitors keep at work; a comparison counts once.
+      // the chats Monitors keep at work and those a usage limit holds back; a comparison counts
+      // once.
       pendingCount: () =>
         listedPendingCount(
           state.workspace.conversations,
@@ -393,6 +394,7 @@ export function createRelay({
               .map((job) => [job.id, jobAwaitsAnswer(job) ? 'waiting' : job.status]),
           ),
           monitors.chats(now()),
+          now(),
         ),
       conversationTitle: (id) => state.workspace.conversations.find((c) => c.id === id)?.title,
       conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),

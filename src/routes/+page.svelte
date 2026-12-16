@@ -106,6 +106,7 @@
     Flag,
     Columns3,
     TimerReset,
+    BatteryLow,
     Play,
     Mail,
   } from '@lucide/svelte';
@@ -452,10 +453,11 @@
     goesOnByItself,
     heldPlan,
     heldUntil,
-    limitedReply,
+    limitNotes,
     startedPlan,
     waitingPlan,
   } from '$lib/auto-continue';
+  import { atLimit, limitedReply, limitedUntil } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
@@ -2834,8 +2836,22 @@
       !runsHere(after.settings?.connectionId ?? incoming.settings.connectionId)
     );
   }
+  // When usage limits let go of the chats they hold back, where that is known (`limitedUntil`).
+  const limitEnds = $derived(
+    workspace.conversations.flatMap((c) => {
+      const until = limitedUntil(c);
+      return until && until !== Infinity ? [until] : [];
+    }),
+  );
+  // The latest of those times that has passed, by which rows and the pending count tell the chats
+  // still held back. The shared clock ticks for this only while one has yet to come.
+  const limitNow = $derived.by(() => {
+    const now = limitEnds.some((end) => end > Date.now()) ? clock.now : Date.now();
+    return Math.max(0, ...limitEnds.filter((end) => end <= now));
+  });
   // The app's icon counts the same (`setUnlistedChats`, `setMonitoredChats`), also as the workflows
-  // that leave chats out load or change between saves, and as Monitors begin and end.
+  // that leave chats out load or change between saves, as Monitors begin and end, and as a limit
+  // resets.
   const pendingChats = $derived(
     listedPendingCount(
       workspace.conversations,
@@ -2843,6 +2859,7 @@
       workflows.chats,
       undefined,
       monitored.chats,
+      limitNow,
     ),
   );
   $effect(() => {
@@ -9798,8 +9815,9 @@
 
 <!-- A chat's row in the sidebar. A pinned chat's row, atop its tab, shows its folder's icon. -->
 {#snippet conversationRow(c: Conversation, pinned?: PinnedChat)}{@const runningReply =
-    c.messages.find((m) => m.status === 'running')}{@const finished =
-    !runningReply && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const monitors =
+    c.messages.find((m) => m.status === 'running')}{@const limited =
+    !runningReply && atLimit(c, limitNow)}{@const finished =
+    !runningReply && !limited && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
     snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const compared = comparisonsByChat.get(
@@ -9811,6 +9829,7 @@
   )}{@const compacting = compactingNow(runningReply)}{@const mail = pcUnread.get(c.id)}{@const mailNote =
     mail && unreadNote(mail, pcChatTitle)}{@const notes = [
     ...rowNotes(finished, monitors, plan, snoozed),
+    ...(limited ? limitNotes(c, Date.now()) : []),
     ...(compacting ? ['Compacting context'] : []),
     ...(mailNote ? [mailNote] : []),
     ...standing.map((mark) => mark.title),
@@ -9819,6 +9838,7 @@
     asking,
     compacting,
     snoozed: !runningReply && snoozed,
+    limited,
     monitored: !!(monitors?.running || monitors?.acting),
   })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}
   <div class="conversation-row" data-order={c.id}>
@@ -9887,6 +9907,10 @@
         />{:else if icon?.kind === 'snoozed'}<AlarmClock
           size={14}
           class="conversation-snoozed"
+          aria-hidden="true"
+        />{:else if icon?.kind === 'limited'}<BatteryLow
+          size={14}
+          class="conversation-limited"
           aria-hidden="true"
         />{:else if icon?.kind === 'monitor'}<MonitorMark
           class="conversation-monitoring"

@@ -1,5 +1,5 @@
-import { limitedReply, plannedReset } from './auto-continue';
 import type { Conversation } from './domain';
+import { limitedReply, plannedReset } from './limit-resets';
 import type { AutoContinue } from './usage-limits';
 
 /**

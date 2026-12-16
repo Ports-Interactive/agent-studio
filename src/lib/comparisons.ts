@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
+import { atLimit, type LimitedChat } from './limit-resets.ts';
 import { failedLast, pendingChatCount } from './notifications.ts';
 
 /**
@@ -160,10 +161,13 @@ const asks = (message: Chat['messages'][number]) =>
   [...(message.questions ?? []), ...(message.elicitations ?? [])].some(
     (request) => (request as { status?: string }).status === 'pending',
   );
+/** Whether a usage limit holds a chat back (`atLimit`), which only whole conversations tell. */
+const limited = (chat: Chat, now?: number) => atLimit(chat as unknown as LimitedChat, now);
 /**
  * The chat a list shows for a comparison: its first run's, in the comparison's own folder, with
  * the messages of the run that needs the reader most, one asking for an answer, then one still
- * running, so its row and the pending count read the whole comparison.
+ * running, then one a usage limit holds back, so its row and the pending count read the whole
+ * comparison.
  */
 export function comparisonFace<C extends Chat>(
   chat: C,
@@ -180,6 +184,7 @@ export function comparisonFace<C extends Chat>(
       return !!m && asks(m);
     }) ??
     runs.find((c) => last(c)?.status === 'running') ??
+    runs.find((c) => limited(c)) ??
     chat;
   return {
     ...chat,
@@ -227,9 +232,9 @@ export function monitoredRows<C extends Chat>(
 }
 /**
  * The pending count (`pendingChatCount`) of the chats the chat lists show: each comparison once,
- * none of `hidden`, the chats of workflows, and none that Monitors keep at work (`monitored`). The
- * sidebar, the app's icon and phone pushes all show it (requested 2026-12-01, after the icon also
- * counted every chat a workflow had started).
+ * none of `hidden`, the chats of workflows, none that Monitors keep at work (`monitored`) and none
+ * a usage limit holds back at `now` (`limitedUntil`). The sidebar, the app's icon and phone pushes
+ * all show it (requested 2026-12-01, after the icon also counted every chat a workflow had started).
  */
 export function listedPendingCount<C extends Chat & Pick<Conversation, 'archived' | 'messages'>>(
   chats: readonly C[],
@@ -237,12 +242,13 @@ export function listedPendingCount<C extends Chat & Pick<Conversation, 'archived
   hidden: ReadonlySet<string>,
   runStatuses?: ReadonlyMap<string, string>,
   monitored = none,
+  now = Date.now(),
 ): number {
   const rows = monitoredRows(chats, list, monitored, runStatuses);
   return pendingChatCount(
     listedChats(hidden.size ? chats.filter((c) => !hidden.has(c.id)) : chats, list),
     runStatuses,
-    (c) => rows.has(c.id),
+    (c) => rows.has(c.id) || limited(c, now),
   );
 }
 /**

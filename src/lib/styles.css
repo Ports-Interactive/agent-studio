@@ -1375,6 +1375,12 @@ pre {
 .conversation-item.current .conversation-snoozed {
   color: var(--text-muted);
 }
+/* A chat whose usage limit holds it back shows a battery run low until it goes on or its limit
+   resets (requested 2026-12-16), as the card of the reply that stopped does. */
+.conversation-item .conversation-limited {
+  flex: none;
+  color: var(--warning);
+}
 /* Where a chat stands with this computer, before its plan's count and running time (requested
    2026-11-26), by one icon (row-icon.ts): the gauge of the sidebar's footer while it reserves the
    computer, in the accent once it measures; an hourglass in the warning colour while it waits for

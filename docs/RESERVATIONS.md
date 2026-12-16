@@ -719,7 +719,8 @@ flask and a flag). What runs wins, its measurement included, and of several the 
 so the icon stays until that ends; the hourglass, or the gauge of a reservation whose window has not
 opened, shows only while nothing of the chat's runs, and the flag only beside neither. The marks of
 the chat's other states take part: a question that waits for your answer stands alone, in the running
-time's place, then come a compaction, a snooze, and, after what runs, a Monitor's pulse. Only the envelope of a message another chat sent joins them, until it is
+time's place, then come a compaction, a snooze, a usage limit ([USAGE.md](USAGE.md)), and, after what
+runs, a Monitor's pulse. Only the envelope of a message another chat sent joins them, until it is
 read. The row of a comparison shows the first of every run's. Its hover and accessible name say
 everything that holds, what runs first, as the cards of the chat's running reply do. With
 Sidebar animations off in Settings → Appearance (requested 2026-12-07) these marks stand still, and a

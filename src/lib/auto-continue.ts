@@ -1,4 +1,5 @@
-import { messageText, type Conversation, type Message, type ProviderId } from './domain';
+import { messageText, type Conversation, type Message } from './domain';
+import { limitedReply, namedReset, settle } from './limit-resets';
 import type { UsageSnapshot } from './usage';
 import { replyUsageLimit, type AutoContinue } from './usage-limits';
 import { exhaustedUntil } from './workflow-usage';
@@ -18,20 +19,8 @@ import { exhaustedUntil } from './workflow-usage';
 /** What the chat is sent once its limit resets. */
 export const continueText = 'Continue where you left off.';
 
-/** How long after a reset the chat goes on, so the provider counts the new window by then. */
-const settle = 60_000;
-/** A reset the line names a moment before the reply stopped had not been counted yet. */
-const grace = 5 * 60_000;
 /** How long a plan waits for a reading of the account's usage when nothing else names a reset. */
 const readingWait = 10 * 60_000;
-
-/** The reply a chat waits to go on after: its last message, stopped by a usage limit. */
-export function limitedReply(conversation: Pick<Conversation, 'messages'>): Message | undefined {
-  const last = conversation.messages.at(-1);
-  return last?.role === 'assistant' && last.status === 'error' && replyUsageLimit(last)
-    ? last
-    : undefined;
-}
 
 /** The plan a reply that just stopped at a usage limit begins with, until its time is known. */
 export const startedPlan = (now: number): AutoContinue => ({
@@ -70,114 +59,6 @@ export function heldUntil(conversation: Pick<Conversation, 'messages'>) {
  */
 export function heldPlan(plan: AutoContinue): AutoContinue {
   return plan.off || plan.held ? plan : { ...plan, held: true };
-}
-
-/** When the limit a plan waits for resets, as it reckons it: a minute before its time. */
-export function plannedReset(plan: AutoContinue): number | undefined {
-  const at = Date.parse(plan.at ?? '');
-  return Number.isFinite(at) ? at - settle : undefined;
-}
-
-const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-/** The date and time `instant` shows on the clocks of `timeZone`, this computer's by default. */
-function wallClock(instant: number, timeZone?: string) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-  }).formatToParts(instant);
-  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  return {
-    year: part('year'),
-    month: part('month'),
-    day: part('day'),
-    hour: part('hour') % 24,
-    minute: part('minute'),
-    second: part('second'),
-  };
-}
-
-/** The instant the clocks of `timeZone` show this date and time; days past a month's end roll over. */
-function fromWallClock(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  timeZone?: string,
-) {
-  const wanted = Date.UTC(year, month - 1, day, hour, minute);
-  let instant = wanted;
-  // The zone's offset at a first guess, then again where that leads, which settles a guess that
-  // fell on the other side of a change of offset.
-  for (let i = 0; i < 2; i++) {
-    const shown = wallClock(instant, timeZone);
-    instant +=
-      wanted -
-      Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute, shown.second);
-  }
-  return instant;
-}
-
-function knownZone(timeZone: string) {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Claude Code names a reset in its own words: "resets 1:50pm (America/Sao_Paulo)" within a day,
-// "resets Oct 7, 1pm (America/Sao_Paulo)" further on, with the year when it is another one.
-const claudeReset =
-  /\bresets (?:at )?(?:([a-z]{3}) (\d{1,2})(?:, (\d{4}))?,? (?:at )?)?(\d{1,2})(?::(\d{2}))?\s?([ap]m)\b(?:\s*\(([\w+\-/]+)\))?/i;
-// Codex in the local time of the computer that runs it: "try again at 3:05 PM", or another day
-// as "try again at Oct 25th, 2026 3:05 PM".
-const codexReset =
-  /\btry again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2})\s?([ap]m)\b/i;
-
-/**
- * The reset the provider's line about a limit names, as the reply stopped at `stopped`: a time
- * of day is its next one, or one a moment before, which the provider had not counted yet.
- * Codex's times are read on this computer's clock, which runs its CLI.
- */
-export function namedReset(text: string, provider: ProviderId, stopped: number): number | null {
-  const match =
-    provider === 'claude'
-      ? claudeReset.exec(text)
-      : provider === 'codex'
-        ? codexReset.exec(text)
-        : null;
-  if (!match) return null;
-  const [, monthName, dayText, yearText, hourText, minuteText, meridiem, zone] = match;
-  const timeZone = provider === 'claude' ? zone : undefined;
-  if (timeZone && !knownZone(timeZone)) return null;
-  const twelve = Number(hourText);
-  const minute = minuteText ? Number(minuteText) : 0;
-  if (twelve < 1 || twelve > 12 || minute > 59) return null;
-  const hour = (twelve % 12) + (meridiem.toLowerCase() === 'pm' ? 12 : 0);
-  const today = wallClock(stopped, timeZone);
-  if (!monthName) {
-    const reset = fromWallClock(today.year, today.month, today.day, hour, minute, timeZone);
-    return reset >= stopped - grace
-      ? reset
-      : fromWallClock(today.year, today.month, today.day + 1, hour, minute, timeZone);
-  }
-  const month = months.indexOf(monthName.toLowerCase()) + 1;
-  const day = Number(dayText);
-  if (!month || day < 1 || day > 31) return null;
-  const year = yearText ? Number(yearText) : today.year;
-  const reset = fromWallClock(year, month, day, hour, minute, timeZone);
-  return yearText || reset >= stopped - grace
-    ? reset
-    : fromWallClock(year + 1, month, day, hour, minute, timeZone);
 }
 
 /** Whether a reply did anything before it stopped: reasoning, an answer, a comment or a call. */
@@ -269,6 +150,15 @@ export function continueStep(
   const until = exhaustedUntil(snapshot, chat, now);
   // A chat held for the user waits for them once its limit reset.
   return until ? after(until) : plan.held ? { kind: 'wait' } : { kind: 'send' };
+}
+
+/**
+ * What the row of a chat a usage limit holds back (`limitedUntil`) adds to its title, on hover and
+ * for assistive technology: the limit, and when the chat goes on by itself.
+ */
+export function limitNotes(conversation: Pick<Conversation, 'messages'>, now: number): string[] {
+  const at = waitingPlan(conversation);
+  return ['Usage limit reached', ...(at ? [continueLabel(at, now)] : [])];
 }
 
 /** What a reply's card says of its chat going on: when, or that the time has come. */

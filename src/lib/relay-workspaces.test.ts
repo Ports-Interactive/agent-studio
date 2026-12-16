@@ -788,6 +788,24 @@ describe('private relay workspaces over real HTTP', () => {
     expect(
       JSON.stringify(f.sent.filter((push) => push.endpoint === subscriptions[1].endpoint)),
     ).not.toContain('Alice');
+    // Her chat stopped at a usage limit instead, and goes on by itself once that resets: her
+    // phone's icon counts it no more (requested 2026-12-16).
+    const { revision } = (await f.call(f.alice.token, 'GET', 'state')).body;
+    const limited = structuredClone(done);
+    Object.assign(limited.conversations[0].messages[0], {
+      status: 'error',
+      usageLimit: { revision: 1, text: "You've hit your weekly limit" },
+      autoContinue: { changedAt: '2026-12-16T15:00:00.000Z' },
+    });
+    expect(
+      (await f.call(f.alice.token, 'PUT', 'state', { revision, workspace: limited })).status,
+    ).toBe(200);
+    expect((await f.request('POST', 'push/test', undefined, alice.headers)).status).toBe(202);
+    await vi.waitFor(() => expect(f.sent).toHaveLength(3));
+    expect(f.sent[2]).toMatchObject({
+      endpoint: subscriptions[0].endpoint,
+      payload: { kind: 'test', pendingCount: 0 },
+    });
     const rotated = rotateWorkspace({ directory: f.directory, id: f.alice.workspace.id });
     expect((await f.request('POST', 'push/test', undefined, alice.headers)).status).toBe(401);
     const reconnected = await f.pair(rotated.token);

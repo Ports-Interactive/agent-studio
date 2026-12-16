@@ -92,6 +92,82 @@ it('counts a comparison once none of its runs is kept at work by a monitor', () 
   expect(count('second')).toBe(0);
   expect(count('first')).toBe(1);
 });
+it('leaves out a chat its usage limit holds back, until that limit resets', () => {
+  // Requested 2026-12-16: "show a icon when the chat had hit it's usage limit and don't count it as
+  // "pending" (don't show the badge for it)".
+  const now = Date.parse('2026-12-16T15:00:00.000Z');
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  const limited = (id: string, autoContinue?: Message['autoContinue'], archived = false) => {
+    const stopped = { id, ...chat('error', archived) };
+    Object.assign(stopped.messages[0], {
+      createdAt: at(-60),
+      usageLimit: { revision: 1, text: "You've hit your weekly limit" },
+      autoContinue,
+    });
+    return stopped;
+  };
+  const chats = [
+    limited('going on', { at: at(31), changedAt: at(0) }),
+    limited('being planned', { changedAt: at(0) }),
+    // Cancelled: it waits for the reader again once the limit, a minute before its time, resets.
+    limited('cancelled', { at: at(31), off: true, changedAt: at(0) }),
+    limited('no reset named', { off: true, changedAt: at(0) }),
+    limited('in History', { at: at(31), held: true }, true),
+    { id: 'failed', ...chat('error') },
+    { id: 'idle', ...chat('complete') },
+  ];
+  const count = (minutes: number, monitored: string[] = []) =>
+    listedPendingCount(
+      chats,
+      [],
+      new Set(),
+      undefined,
+      new Set(monitored),
+      now + minutes * 60_000,
+    );
+  expect(count(0)).toBe(2);
+  expect(count(29)).toBe(2);
+  expect(count(30)).toBe(3);
+  // One that has not gone on five minutes past its time waits for a sign-in or its computer, and
+  // so for the reader too.
+  expect(count(35)).toBe(3);
+  expect(count(36)).toBe(4);
+  // A Monitor left running changes nothing.
+  expect(count(0, ['going on', 'cancelled'])).toBe(2);
+  // Sent on, it works again, and then waits as any other chat.
+  chats[0].messages.push({ role: 'assistant', status: 'running' } as Message);
+  expect(count(0)).toBe(2);
+  chats[0].messages[1].status = 'complete';
+  expect(count(0)).toBe(3);
+});
+it('counts a comparison once no run of it waits for a usage limit', () => {
+  const now = Date.parse('2026-12-16T15:00:00.000Z');
+  const stopped = { id: 'second', ...chat('error') };
+  Object.assign(stopped.messages[0], {
+    createdAt: new Date(now).toISOString(),
+    usageLimit: { revision: 1, text: "You've hit your weekly limit" },
+    autoContinue: { changedAt: new Date(now).toISOString() },
+  });
+  const chats = [{ id: 'first', ...chat('complete') }, stopped];
+  const comparison = {
+    id: '66666666-6666-4666-8666-666666666666',
+    createdAt: '2026-12-16T12:00:00.000Z',
+    isolation: 'standalone' as const,
+    runs: [{ conversationId: 'first' }, { conversationId: 'second' }],
+    at: '2026-12-16T12:00:00.000Z',
+  };
+  expect(listedPendingCount(chats, [comparison], new Set())).toBe(0);
+  // A run that asks you something counts whatever the others wait for.
+  chats[0].messages[0].status = 'running';
+  expect(listedPendingCount(chats, [comparison], new Set())).toBe(0);
+  chats[0].messages[0].questions = [
+    { status: 'pending' } as NonNullable<Message['questions']>[number],
+  ];
+  expect(listedPendingCount(chats, [comparison], new Set())).toBe(1);
+  chats[0].messages[0] = { ...chats[0].messages[0], status: 'complete', questions: undefined };
+  delete stopped.messages[0].usageLimit;
+  expect(listedPendingCount(chats, [comparison], new Set())).toBe(1);
+});
 it('uses a matching relay run result before its final checkpoint, never an unrelated job', () => {
   const chats = [chat('running'), chat('complete', true)];
   expect(pendingChatCount(chats, new Map([['other-run', 'complete']]))).toBe(0);

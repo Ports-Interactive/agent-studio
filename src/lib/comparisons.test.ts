@@ -119,10 +119,19 @@ describe('comparisons', () => {
     expect(listed[0].location).toEqual(location);
     expect(listed[0].title).toBe('Chat 11');
     expect(listed[0].messages).toBe(asking.messages);
-    // Without an asking run, a running one; with none running, its own.
+    // Without an asking run, a running one; with none of these, its own.
     expect(
       listedChats([chat(11, 'complete'), chat(12, 'running'), chat(13)], list)[0].messages,
     ).toEqual(chat(12, 'running').messages);
+    // With none running, one a usage limit holds back, which goes on by itself.
+    const limited = chat(13, 'error');
+    Object.assign(limited.messages[1], {
+      usageLimit: { revision: 1, text: "You've hit your session limit" },
+      autoContinue: { changedAt: '2026-12-16T15:00:00.000Z' },
+    });
+    expect(
+      listedChats([chat(11, 'complete'), chat(12, 'complete'), limited], list)[0].messages,
+    ).toBe(limited.messages);
     const done = [chat(11, 'complete'), chat(12, 'error'), chat(13, 'complete')];
     expect(listedChats(done, list)[0].messages).toBe(done[0].messages);
     // The chats themselves are never changed.

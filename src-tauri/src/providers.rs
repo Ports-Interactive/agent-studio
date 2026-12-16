@@ -468,7 +468,10 @@ const SEPARATION_CHECK: &str = ".separation-check";
 /// two switches that give it one are undocumented and `agy` updates itself: one that ignored them
 /// would answer with this computer's own login, so the account's replies and usage would be that
 /// login's, and its sign-in would replace that login. So a folder that holds no login must still
-/// be signed out (`login_status`), as agy 1.5.30's is. Asked once for each `agy` executable, and
+/// be signed out (`login_status`), as agy 1.5.30's is. `login --status` says so only of a folder
+/// without saved credentials, also offline, and fails on credentials it cannot verify, where the
+/// account query says Please sign in for those too while Google cannot be reached, which would
+/// pass an `agy` that ignored the switches (agy 1.5.32). Asked once for each `agy` executable, and
 /// again before each sign-in (`fresh`), the step that would replace this computer's login. This
 /// cannot tell while this computer has no Antigravity login of its own, when there is none to
 /// answer with.
@@ -589,10 +592,9 @@ async fn check_gemini_login(
     }
 }
 /// What `agy login --status` says of the profile's login: Ready only that it holds one, which
-/// `account_query` then verifies. It answers from the profile's files or this computer's credential
-/// store and opens nothing, where `--print` opens Google's sign-in in the browser each time it runs
-/// for a profile without a login (agy 1.5.32): the check every five seconds while a new account's
-/// sign-in waited opened a page each time (reported 2026-12-16). Added in agy 1.5.28.
+/// `account_query` then verifies. It opens nothing. It says not signed in for a profile without
+/// saved credentials, and checks saved ones with Google, failing when it cannot, which reads as
+/// unknown rather than signed out (agy 1.5.32). Added in agy 1.5.28.
 async fn login_status(
     mut command: Command,
     cancel: &tokio_util::sync::CancellationToken,
@@ -615,7 +617,7 @@ async fn login_status(
         _ => LoginCheck::Unknown,
     }
 }
-/// Refuses a `--print` query for a profile whose login `agy` does not report (`login_status`).
+/// Refuses a usage query for a profile whose login `agy` does not report (`login_status`).
 pub(crate) async fn require_antigravity_login(
     exe: &Executable,
     cancel: &tokio_util::sync::CancellationToken,
@@ -631,10 +633,15 @@ async fn account_query(
     mut command: Command,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> LoginCheck {
-    // /usage is a built-in account query, not a model prompt. Keep it headless;
-    // never infer authentication from credential files or a surviving terminal.
+    // `agy usage` is a built-in account query, not a model prompt, and answers as
+    // `--print /usage` does (agy 1.5.22 on). `--print` opens Google's sign-in in the browser
+    // whenever it cannot verify a login: without one, and for a signed-in profile while Google
+    // cannot be reached (agy 1.5.32), so the check every five seconds while a new account's
+    // sign-in waited opened a page each time (pull request #8). `usage` says Please sign in
+    // instead and opens nothing. Never infer authentication from credential files or a
+    // surviving terminal.
     let Ok(mut child) = command
-        .args(["--print", "/usage", "--output-format", "json"])
+        .args(["usage", "--json"])
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3105,7 +3112,7 @@ mod tests {
             });
             let (program, prefix) = if cfg!(windows) {
                 std::fs::write(&script, format!(
-                    "if (($args -join '|') -eq 'login|--status') {{ [Console]::Out.WriteLine('Signed in as someone@example.com (Google OAuth).'); exit 0 }}\nif (($args -join '|') -ne '--print|/usage|--output-format|json') {{ exit 9 }}\nif ([Console]::In.ReadToEnd().Length -ne 0) {{ exit 8 }}\n[Console]::Out.WriteLine('{result}')\n"
+                    "if (($args -join '|') -eq 'login|--status') {{ [Console]::Out.WriteLine('Signed in as someone@example.com (Google OAuth).'); exit 0 }}\nif (($args -join '|') -ne 'usage|--json') {{ exit 9 }}\nif ([Console]::In.ReadToEnd().Length -ne 0) {{ exit 8 }}\n[Console]::Out.WriteLine('{result}')\n"
                 )).unwrap();
                 (
                     "powershell.exe",
@@ -3119,7 +3126,7 @@ mod tests {
                     ],
                 )
             } else {
-                std::fs::write(&script, format!("[ \"$*\" = 'login --status' ] && {{ echo 'Signed in as someone@example.com (Google OAuth).'; exit 0; }}\n[ \"$*\" = '--print /usage --output-format json' ] || exit 9\n[ -z \"$(cat)\" ] || exit 8\nprintf '%s\\n' '{result}'\n")).unwrap();
+                std::fs::write(&script, format!("[ \"$*\" = 'login --status' ] && {{ echo 'Signed in as someone@example.com (Google OAuth).'; exit 0; }}\n[ \"$*\" = 'usage --json' ] || exit 9\n[ -z \"$(cat)\" ] || exit 8\nprintf '%s\\n' '{result}'\n")).unwrap();
                 ("/bin/sh", vec![script.to_string_lossy().into_owned()])
             };
             let exe = Executable {
@@ -3140,8 +3147,9 @@ mod tests {
     async fn a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart() {
         let directory = tempfile::tempdir().unwrap();
         // An `agy` that `keeps` a separate login reports an empty folder signed out, as 1.5.30
-        // does; one that `shares` answers with this computer's own login whatever its folder.
-        // `--print` in a folder without a login stands for Google's sign-in page it opens.
+        // does; one that `shares` answers with this computer's own login whatever its folder,
+        // and one that is `unverifiable` does so while Google cannot be reached, as 1.5.32 does.
+        // `--print` stands for the Google sign-in page it opens whenever it cannot verify a login.
         let browser = directory
             .path()
             .join("browser")
@@ -3153,7 +3161,7 @@ mod tests {
             let (program, prefix) = if cfg!(windows) {
                 let script = directory.path().join(format!("agy-{mode}.ps1"));
                 std::fs::write(&script, format!(
-                    "$folder = ''\n$rest = @()\nforeach ($a in $args) {{ if ($a -like '--app_data_dir=*') {{ $folder = $a.Substring(15) }} else {{ $rest += $a }} }}\nif ('{mode}' -eq 'fails') {{ exit 3 }}\n$out = '{mode}' -eq 'keeps' -and $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -eq '1' -and ($folder -eq 'agent-studio/.separation-check' -or $folder -eq 'agent-studio/new-account')\nif (($rest -join '|') -eq 'login|--status') {{\nif ($out) {{ [Console]::Error.WriteLine('Error: not signed in'); exit 1 }}\n[Console]::Out.WriteLine('Signed in as someone@example.com (Google OAuth).')\nexit 0\n}}\nif (($rest -join '|') -ne '--print|/usage|--output-format|json') {{ exit 9 }}\nif ($out) {{\nNew-Item -ItemType File -Force -Path '{browser}' | Out-Null\n[Console]::Error.WriteLine('Authentication required. Please visit the URL to log in:')\nexit 1\n}}\n[Console]::Out.WriteLine('{success}')\n"
+                    "$folder = ''\n$rest = @()\nforeach ($a in $args) {{ if ($a -like '--app_data_dir=*') {{ $folder = $a.Substring(15) }} else {{ $rest += $a }} }}\nif ($rest -contains '--print') {{ New-Item -ItemType File -Force -Path '{browser}' | Out-Null; exit 9 }}\nif ('{mode}' -eq 'unverifiable') {{\nif (($rest -join '|') -eq 'login|--status') {{ [Console]::Error.WriteLine('Error: could not verify saved credentials: dial tcp: lookup oauth2.googleapis.com: no such host'); exit 1 }}\n[Console]::Error.WriteLine('Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.')\nexit 1\n}}\nif ('{mode}' -eq 'fails') {{ exit 3 }}\n$out = '{mode}' -eq 'keeps' -and $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -eq '1' -and ($folder -eq 'agent-studio/.separation-check' -or $folder -eq 'agent-studio/new-account')\nif (($rest -join '|') -eq 'login|--status') {{\nif ($out) {{ [Console]::Error.WriteLine('Error: not signed in'); exit 1 }}\n[Console]::Out.WriteLine('Signed in as someone@example.com (Google OAuth).')\nexit 0\n}}\nif (($rest -join '|') -ne 'usage|--json') {{ exit 9 }}\nif ($out) {{\n[Console]::Error.WriteLine('Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.')\nexit 1\n}}\n[Console]::Out.WriteLine('{success}')\n"
                 )).unwrap();
                 (
                     "powershell.exe",
@@ -3169,7 +3177,7 @@ mod tests {
             } else {
                 let script = directory.path().join(format!("agy-{mode}.sh"));
                 std::fs::write(&script, format!(
-                    "folder=''; rest=''\nfor a in \"$@\"; do case \"$a\" in --app_data_dir=*) folder=\"${{a#--app_data_dir=}}\";; *) rest=\"$rest $a\";; esac; done\n[ '{mode}' = fails ] && exit 3\nout=''\nif [ '{mode}' = keeps ] && [ \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\" = 1 ]; then case \"$folder\" in agent-studio/.separation-check|agent-studio/new-account) out=1;; esac; fi\nif [ \"$rest\" = ' login --status' ]; then if [ -n \"$out\" ]; then echo 'Error: not signed in' >&2; exit 1; fi; echo 'Signed in as someone@example.com (Google OAuth).'; exit 0; fi\n[ \"$rest\" = ' --print /usage --output-format json' ] || exit 9\nif [ -n \"$out\" ]; then : > '{browser}'; echo 'Authentication required. Please visit the URL to log in:' >&2; exit 1; fi\nprintf '%s\\n' '{success}'\n"
+                    "folder=''; rest=''\nfor a in \"$@\"; do case \"$a\" in --app_data_dir=*) folder=\"${{a#--app_data_dir=}}\";; *) rest=\"$rest $a\";; esac; done\ncase \"$rest\" in *' --print'*) : > '{browser}'; exit 9;; esac\nif [ '{mode}' = unverifiable ]; then [ \"$rest\" = ' login --status' ] && {{ echo 'Error: could not verify saved credentials: dial tcp: lookup oauth2.googleapis.com: no such host' >&2; exit 1; }}; echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1; fi\n[ '{mode}' = fails ] && exit 3\nout=''\nif [ '{mode}' = keeps ] && [ \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\" = 1 ]; then case \"$folder\" in agent-studio/.separation-check|agent-studio/new-account) out=1;; esac; fi\nif [ \"$rest\" = ' login --status' ]; then if [ -n \"$out\" ]; then echo 'Error: not signed in' >&2; exit 1; fi; echo 'Signed in as someone@example.com (Google OAuth).'; exit 0; fi\n[ \"$rest\" = ' usage --json' ] || exit 9\nif [ -n \"$out\" ]; then echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1; fi\nprintf '%s\\n' '{success}'\n"
                 )).unwrap();
                 ("/bin/sh", vec![script.to_string_lossy().into_owned()])
             };
@@ -3211,10 +3219,6 @@ mod tests {
             );
         })
         .await;
-        assert!(
-            !directory.path().join("browser").exists(),
-            "a folder without a login was asked with --print, which opens a sign-in page"
-        );
         let shares = agy("shares");
         crate::profiles::scope(separate.clone(), async {
             assert_eq!(separation(&shares, &cancel, true).await, Separation::Shared);
@@ -3250,7 +3254,7 @@ mod tests {
         .await;
         // One that cannot be asked leaves the account unverified rather than used.
         let fails = agy("fails");
-        crate::profiles::scope(separate, async {
+        crate::profiles::scope(separate.clone(), async {
             assert_eq!(separation(&fails, &cancel, true).await, Separation::Unknown);
             assert_eq!(
                 check_gemini_login(&fails, &cancel).await,
@@ -3259,6 +3263,41 @@ mod tests {
             assert!(require_separate_login(&fails, &cancel).await.is_err());
         })
         .await;
+        // Its account query would say Please sign in, as for an empty folder of its own, and so
+        // pass it; `login --status` cannot verify this computer's login and says so.
+        let unverifiable = agy("unverifiable");
+        crate::profiles::scope(separate, async {
+            assert_eq!(
+                separation(&unverifiable, &cancel, true).await,
+                Separation::Unknown
+            );
+            assert!(require_separate_login(&unverifiable, &cancel)
+                .await
+                .is_err());
+        })
+        .await;
+        // This computer's own login then reads unverified, never signed out.
+        let own = crate::profiles::Profile {
+            provider: "gemini".into(),
+            ..Default::default()
+        };
+        crate::profiles::scope(own, async {
+            assert_eq!(
+                check_gemini_login(&unverifiable, &cancel).await,
+                LoginCheck::Unknown
+            );
+            assert_eq!(
+                require_antigravity_login(&unverifiable, &cancel)
+                    .await
+                    .unwrap_err(),
+                "Antigravity's login could not be checked. Try again."
+            );
+        })
+        .await;
+        assert!(
+            !directory.path().join("browser").exists(),
+            "agy was asked with --print, which opens a sign-in page whenever it cannot verify a login"
+        );
     }
     #[tokio::test]
     #[ignore = "Opt-in: asks the installed Antigravity for a login in an empty folder of its own; no model turn."]

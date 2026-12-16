@@ -236,7 +236,8 @@ pub async fn gemini_usage(directory: &Path, cancel: CancellationToken) -> Result
     let mut child = exe
         .command()
         .current_dir(directory)
-        .args(["--print", "/usage", "--output-format", "json"])
+        // As `providers::account_query` asks: `--print` would open a sign-in page.
+        .args(["usage", "--json"])
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -266,6 +267,15 @@ pub async fn gemini_usage(directory: &Path, cancel: CancellationToken) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "Opt-in: reads the installed Antigravity's usage with this computer's login; no model turn."]
+    async fn installed_antigravity_reads_its_usage_without_a_model_turn() {
+        let directory = tempfile::tempdir().unwrap();
+        let usage = gemini_usage(directory.path(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(!crate::usage::parse_gemini(&usage).is_empty(), "{usage}");
+    }
     #[tokio::test]
     async fn a_lent_login_signs_in_before_the_query_it_is_for() {
         let codex = crate::lending::fixture::Codex::new();

@@ -2043,6 +2043,54 @@ async fn work_holds_the_memory_it_was_granted_and_a_run_beside_it_needs_room() {
 }
 
 #[tokio::test]
+async fn a_run_holds_its_grant_for_as_long_as_it_runs() {
+    // Found 2026-12-16: a test suite of a Claude chat had let go of its memory while it still ran,
+    // two minutes after it began, as if it had never started.
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker.run_started("run-ui", "ui");
+    let suite = r#"& "D:\p\Tools\Run-Tests.ps1" -Name all"#;
+    let (tests, tested) = command("tests", suite);
+    broker.tool("run-ui", &tests);
+    assert!(broker
+        .gate("ui", suite, Some(&tests.id), "pc_wait")
+        .is_none());
+    let later = Instant::now() + GRANT + Duration::from_secs(3600);
+    assert!(!broker.settle_grants(&mut broker.lock(), None, None, later));
+    assert_eq!(broker.snapshot().grants[0].bytes, builds::RUN_FREE);
+    broker.tool("run-ui", &tested);
+    assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+    assert!(broker.snapshot().grants.is_empty());
+}
+
+#[tokio::test]
+async fn a_build_s_grant_ends_soon_after_it_or_with_the_reply_that_reported_it() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    let start = |run: &str| {
+        broker.lock().last_build = None;
+        broker.run_started(run, "ui");
+        // Claude Code reports a call as started before it asks the gate.
+        let (build, built) = command(run, "cargo build");
+        broker.tool(run, &build);
+        assert!(broker
+            .gate("ui", "cargo build", Some(&build.id), "pc_wait")
+            .is_none());
+        built
+    };
+    let built = start("run-1");
+    broker.tool("run-1", &built);
+    let later = Instant::now() + builds::RAMP;
+    assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+    // A message that takes a waiting reply over ends it while its chat goes on.
+    start("run-2");
+    broker.run_started("run-3", "ui");
+    broker.run_ended("run-2");
+    let later = Instant::now() + builds::RAMP;
+    assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+}
+
+#[tokio::test]
 async fn the_window_names_the_chats_waiting_for_the_computer() {
     let broker = broker_with(vec![], None);
     broker.run_started("run-bench", "bench");

@@ -334,7 +334,11 @@ memory, which the broker holds for it until it ends.
   A grant ends once its call ended (or never started within two minutes), the chat's compilers
   stopped, since a build left in the background goes on after its call, and 30 seconds passed since
   it was granted (`settle_grants`); its file goes with it, and the app's start clears them all. The
-  window shows the grants held (`grants` in `pc_state`).
+  window shows the grants held (`grants` in `pc_state`). Claude Code reports a command as started
+  before it asks the gate, so the gate ties the grant to that call (`name_grant`); Codex may report
+  it after, and the call takes its grant then. Until 2026-12-16 only the latter happened, so a Claude
+  chat's grant ended two minutes after it began, as one never started: up to a minute and a half
+  after a short build, and while a longer game or test run still ran.
 - **Waiting** is first come first served among builds; a run or a build of a few files behind a
   build that waits starts when there is room for it. A refused chat waits in `pc_wait`; when work
   ends, or the computer's two-second look finds room, a slot, or room for a run, is kept for the

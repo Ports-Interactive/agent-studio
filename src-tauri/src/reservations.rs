@@ -3274,9 +3274,10 @@ impl Broker {
         }
     }
 
-    /// Lets go of the grants whose work ended: its call ended, or never started within `GRANT`,
-    /// the chat's compilers stopped (a background build runs on after its call ended), and
-    /// `builds::RAMP` passed since it was granted. Returns whether any ended.
+    /// Lets go of the grants whose work ended: its call ended, or went with the reply that reported
+    /// it, or never started within `GRANT`, the chat's compilers stopped (a background build runs on
+    /// after its call ended), and `builds::RAMP` passed since it was granted. Returns whether any
+    /// ended.
     fn settle_grants(
         &self,
         state: &mut State,
@@ -3316,6 +3317,12 @@ impl Broker {
                 grant.peak = grant.peak.max(now_used.saturating_sub(base));
             }
         }
+        let calls: HashSet<&str> = state
+            .runs
+            .values()
+            .flat_map(|run| run.calls.keys())
+            .map(String::as_str)
+            .collect();
         let ended: Vec<String> = state
             .grants
             .iter()
@@ -3325,7 +3332,11 @@ impl Broker {
                 let done = if grant.train {
                     grant.ended || grant.compiled
                 } else {
-                    grant.ended || (grant.call.is_none() && age >= GRANT)
+                    grant.ended
+                        || match &grant.call {
+                            Some(call) => !calls.contains(call.as_str()),
+                            None => age >= GRANT,
+                        }
                 };
                 done && age >= builds::RAMP && !compiling.contains(*conversation)
             })
@@ -5945,15 +5956,24 @@ fn refused_call(state: &mut State, call: Option<&str>) -> Option<String> {
     label
 }
 
-/// Names the grant `conversation`'s work just took, for the window: by its call when Claude Code
-/// reported it before asking the gate, with its description, else by `command`.
+/// Gives the grant `conversation`'s work just took to the call that asked, whose end then ends it,
+/// when Claude Code reported that call before asking the gate, as it does; a call reported only
+/// later takes it then (`Broker::tool`). Until 2026-12-16 only the latter happened, so a Claude
+/// chat's grant outlived a short build and left a game or a test run, after `GRANT`. Names it for
+/// the window too: by that call, with its description, else by `command`.
 fn name_grant(state: &mut State, conversation: &str, call: Option<&str>, command: &str) {
-    let reported = call
-        .and_then(|call| state.runs.values().find_map(|run| run.calls.get(call)))
-        .map(|call| call.label.clone())
-        .filter(|label| label.contains('`'));
+    let reported = call.and_then(|id| {
+        let call = state.runs.values().find_map(|run| run.calls.get(id))?;
+        Some((id.to_string(), call.label.clone()))
+    });
     if let Some(grant) = state.grants.get_mut(conversation) {
-        grant.label = Some(reported.unwrap_or_else(|| command_label(command)));
+        let (call, label) = reported.unzip();
+        grant.call = call;
+        grant.label = Some(
+            label
+                .filter(|label| label.contains('`'))
+                .unwrap_or_else(|| command_label(command)),
+        );
     }
 }
 

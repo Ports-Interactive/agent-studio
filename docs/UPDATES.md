@@ -65,6 +65,15 @@ with, and with it the models it offers: Claude Code 2.1.278 runs Opus 5 for `opu
 Opus 5.5, and Codex 0.153.4 stayed installed while 0.157.1 was out. The desktop app therefore
 keeps both current itself (`src-tauri/src/cli_updates.rs`).
 
+Antigravity CLI (`agy`) does update itself headless: at most once every 15 minutes per profile, a
+run starts a background updater. On Windows that updater starts another agy without hiding its
+window, so a console flashed on screen as Windows Terminal each time, after a switch back into the
+app above all, since that runs agy for every Gemini account's check and usage (pull request #9,
+merged 2026-12-16; agy 1.5.32). So every agy this app starts on this computer, its sign-in console
+included, has `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`providers::AGY_NO_AUTO_UPDATE`; undocumented,
+and agy reads the value `1` as unset), and the desktop app keeps agy current with `agy update` like
+the other two. An agy inside WSL keeps its own updater, which opens no window there.
+
 - **What runs.** Each CLI's own updater; Agent Studio never downloads a CLI itself. `claude update`
   follows its release channel (`autoUpdatesChannel`) and any administrator version policy and
   verifies the signed build before swapping it in. `codex update` reruns whatever installed Codex:
@@ -72,24 +81,29 @@ keeps both current itself (`src-tauri/src/cli_updates.rs`).
   keeps every release in its own folder under `~/.codex/packages/standalone/releases/` and
   switches a `current` link, or npm, bun, pnpm or Homebrew. It runs even when nothing changed, so
   Agent Studio first compares `codex --version` with the latest `@openai/codex` on the npm
-  registry and runs it only for a newer release, or when the registry cannot be read. Both CLIs'
-  `--version` is read before and after, so an update is recognized by the version change rather
-  than by wording.
-- **When and where.** A minute after startup, then every six hours; a failure, or another Claude
-  Code update holding the install lock, retries after an hour. Checks cover this computer's CLIs on
-  PATH, which every account profile shares, and on Windows each WSL distribution's Linux CLIs only
-  while that distribution already runs, so an automatic check never starts one.
+  registry and runs it only for a newer release, or when the registry cannot be read. `agy update`
+  runs at every check, whatever that switch says, and leaves a current agy as it is. It renames the
+  agy in use and puts the new one in its place, so a Gemini chat running from it goes on and the
+  update never waits; the next check deletes the renamed copy. Each CLI's `--version` is read
+  before and after, so an update is recognized by the version change rather than by wording.
+- **When and where.** A minute after startup, then every six hours; a failure, or another update of
+  that CLI holding the install lock, retries after an hour. Checks cover this computer's CLIs on
+  PATH, which every account profile shares, and on Windows each WSL distribution's Linux Claude
+  Code and Codex only while that distribution already runs, so an automatic check never starts one.
 - **Codex in use.** A package manager replaces a Windows installation's files in place, which fails
   while a process runs them. So a newer Codex installed that way waits, shown as waiting and looked
   at again every half hour, until no reply runs on this computer and no Codex process is parked
   for a chat's next message; a parked process stays until its chat is moved to History or deleted,
   or the app quits. The standalone installer adds each release beside the running one and never
   waits, and Linux keeps running files open while they are replaced.
-- **Settings.** **Settings → CLI updates** has **Update Claude Code automatically** and **Update
-  Codex automatically** (both on by default, stored per device in `cli-updates.json` in app data),
-  each installation's last result, and **Check for updates**, which checks every installation at
-  once. `DISABLE_AUTOUPDATER` in the app's environment, Claude Code's own switch, also stops its
-  automatic checks. **Connections** shows the version on this computer's Claude and Codex cards.
+- **Settings.** **Settings → CLI updates** has **Update Claude Code automatically**, **Update
+  Codex automatically** and **Update Antigravity CLI automatically** (all on by default, stored per
+  device in `cli-updates.json` in app data, where a file saved before Antigravity CLI was added
+  reads it as on), each installation's last result, and **Check for updates**, which checks every
+  installation at once. `DISABLE_AUTOUPDATER` in the app's environment, Claude Code's own switch,
+  also stops its automatic checks. Turning Antigravity CLI's off leaves agy as it is when run
+  through Agent Studio; agy run from a terminal still updates itself. **Connections** shows the
+  version on this computer's Claude, Codex and Gemini cards.
 - **Results.** Up to date, or held by a channel or version policy with the CLI's reason; updated
   from one version to another; waiting for Codex to be free; another update running; managed (a
   Claude Code installed with Homebrew, winget or apk prints its own upgrade command, which Agent

@@ -20,7 +20,7 @@ if (process.argv.includes('--prepare')) {
   // Before the first launch: closing quits, and the QA app never updates the CLIs.
   mkdirSync(data, { recursive: true });
   writeFileSync(join(data, 'tray.json'), '{"closeToTray":false}');
-  writeFileSync(join(data, 'cli-updates.json'), '{"claude":false,"codex":false}');
+  writeFileSync(join(data, 'cli-updates.json'), '{"claude":false,"codex":false,"gemini":false}');
   console.log(`Prepared ${data}`);
   process.exit(0);
 }

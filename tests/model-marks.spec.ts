@@ -273,7 +273,7 @@ test('each Gemini line, Gemini 4 Neon, Carbon, Hydrogen and Argon among them, ha
   await page.screenshot({ path: `${output}/gemini-picker-${test.info().project.name}.png` });
 });
 
-test('Settings keeps Claude Code and Codex updated automatically and Connections shows their versions', async ({
+test('Settings keeps Claude Code, Codex and Antigravity CLI updated automatically and Connections shows their versions', async ({
   page,
 }) => {
   await mockDesktop(page);
@@ -283,7 +283,7 @@ test('Settings keeps Claude Code and Codex updated automatically and Connections
     localStorage.setItem(
       'test-cli-updates',
       JSON.stringify({
-        automatic: { claude: true, codex: true },
+        automatic: { claude: true, codex: true, gemini: true },
         statuses: [
           {
             provider: 'claude',
@@ -302,6 +302,7 @@ test('Settings keeps Claude Code and Codex updated automatically and Connections
             message:
               'Codex 0.157.1 is available. Agent Studio installs it once no Codex chat on this computer is replying or waiting for its next message.',
           },
+          { provider: 'gemini', environmentId, phase: 'current', version: '1.5.32', checkedAt },
         ],
       }),
     );
@@ -311,8 +312,12 @@ test('Settings keeps Claude Code and Codex updated automatically and Connections
   const section = page.getByRole('region', { name: 'CLI updates' });
   const claudeSwitch = section.getByRole('checkbox', { name: 'Update Claude Code automatically' });
   const codexSwitch = section.getByRole('checkbox', { name: 'Update Codex automatically' });
+  const agySwitch = section.getByRole('checkbox', {
+    name: 'Update Antigravity CLI automatically',
+  });
   await expect(claudeSwitch).toBeChecked();
   await expect(codexSwitch).toBeChecked();
+  await expect(agySwitch).toBeChecked();
   // The page formats times in the browser's locale.
   const clock = await page.evaluate(
     (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -326,14 +331,19 @@ test('Settings keeps Claude Code and Codex updated automatically and Connections
     'Codex 0.157.1 is available.',
   );
   await expect(rows.filter({ hasText: 'Codex' })).toContainText('0.153.4');
+  await expect(rows.filter({ hasText: 'Antigravity CLI' }).getByRole('status')).toHaveText(
+    `Up to date. Checked ${clock}.`,
+  );
   await section.screenshot({ path: `${output}/settings.png` });
   // Each CLI has its own switch.
   await codexSwitch.uncheck();
+  await agySwitch.uncheck();
   await expect(codexSwitch).not.toBeChecked();
+  await expect(agySwitch).not.toBeChecked();
   await expect(claudeSwitch).toBeChecked();
   expect(
     await page.evaluate(() => JSON.parse(localStorage.getItem('test-cli-updates')!).automatic),
-  ).toEqual({ claude: true, codex: false });
+  ).toEqual({ claude: true, codex: false, gemini: false });
   await section.getByRole('button', { name: 'Check for updates', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).cliUpdateChecks)).toBe(1);
 
@@ -347,6 +357,9 @@ test('Settings keeps Claude Code and Codex updated automatically and Connections
   );
   await expect(card('Codex').locator('.cli-location').filter({ hasText: 'Version' })).toHaveText(
     /Version\s*0\.153\.4\s*Update waiting/,
+  );
+  await expect(card('Gemini').locator('.cli-location').filter({ hasText: 'Version' })).toHaveText(
+    /Version\s*1\.5\.32\s*Up to date/,
   );
   await card('Codex').screenshot({ path: `${output}/connections-codex.png` });
 });

@@ -43,7 +43,7 @@ for (const folder of ['app', 'home/Documents', 'home/AppData/Roaming', data])
   await mkdir(resolve(root, folder), { recursive: true });
 await mkdir(output, { recursive: true });
 // The CLIs stay as they are.
-await writeFile(join(data, 'cli-updates.json'), '{"claude":false,"codex":false}');
+await writeFile(join(data, 'cli-updates.json'), '{"claude":false,"codex":false,"gemini":false}');
 await copyFile(built, at('app/agent-studio.exe'));
 // Windows looks beside the app first: a wsl.exe that knows no distribution.
 await copyFile(process.execPath, at('app/wsl.exe'));

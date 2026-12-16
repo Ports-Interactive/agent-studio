@@ -82,7 +82,7 @@ Object.assign(env, {
 });
 // The app checks its CLIs for updates a minute after it starts.
 await mkdir(data, { recursive: true });
-await writeFile(join(data, 'cli-updates.json'), '{"claude":false,"codex":false}');
+await writeFile(join(data, 'cli-updates.json'), '{"claude":false,"codex":false,"gemini":false}');
 
 const helper = (action, options = {}) =>
   execFileSync(

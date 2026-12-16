@@ -337,7 +337,7 @@ export const setCliAutoUpdate = async (
   automatic: boolean,
 ): Promise<CliUpdates> =>
   cliUpdatesSchema.parse(await invoke('set_cli_auto_update', { provider, automatic }));
-/** Checks every Claude Code and Codex installation on this computer for an update now. */
+/** Checks every CLI installation on this computer for an update now. */
 export const checkCliUpdates = async (): Promise<CliUpdates> =>
   cliUpdatesSchema.parse(await invoke('check_cli_updates'));
 /**

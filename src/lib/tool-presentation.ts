@@ -838,6 +838,13 @@ export function toolVisual(
   if (tool.category === 'agent') return { icon: 'agent', title: tool.name };
   if (tool.operation === 'viewImage' || ['View image', 'view_image'].includes(tool.name))
     return { icon: 'image', title: tool.name, detail: path, hint: tool.path };
+  // An image Codex drew, named by the prompt it drew it from.
+  if (tool.operation === 'generateImage')
+    return {
+      icon: 'image',
+      title: tool.name,
+      detail: tool.facts?.find((fact) => fact.label === 'Prompt')?.value,
+    };
   if (tool.category === 'skill')
     return { icon: 'skill', title: tool.name, detail: path ?? tool.detail, hint: tool.path };
   // A shell read Codex reported without a path is still shown by its command.

@@ -882,6 +882,10 @@ pub async fn run(
                 }
                 let outputs = decoder.take_tool_outputs();
                 if let Some(channel) = channel { channel.outputs(outputs); }
+                // An image Codex drew shows in the reply, from the result its row keeps.
+                if let Some(event) = sender.generated(&value, &thread, &staging).await {
+                    if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
+                }
                 if value["method"] == "turn/completed" && value["params"]["threadId"] == thread {
                     if value["params"]["turn"]["id"] != turn { continue; }
                     questions.close();

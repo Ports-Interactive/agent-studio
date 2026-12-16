@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Images Codex draws show in the reply — 2026-12-16
+
+The second of the user's nine Codex gaps: Codex 0.178 has image generation on by default (`codex features list`: `image_generation stable true`), and its `imageGeneration` items reached no Work history row and no picture here.
+
+- Protocol: `ImageGenerationItem` has `id`, `status`, `revisedPrompt`, `failure` (`usageLimitExceeded` with `limitId` and `resetsAt`), `savedPath`, `generationId`, and `fileId` or `result`. The ChatGPT app's window rebuilds the item from `savedPath`, giving it an empty `result`, so the saved file is what it shows.
+- Change: the decoder makes the item a call, **Generate image** (`generateImage`), with the prompt as a fact and the picture as its kept result (marked as a sent file, which keeps its place); `FileSender::generated` checks that file where the conversation runs (or the returned bytes) and shows a group, `generated-<item>`, naming the call's kept result, so the bytes are kept once. Groups count Generated N images, a running row reads Generating an image, and the time ledger counts the item as a call.
+- Tests: `protocol::activity::output::tests::codex_image_generation_is_a_call_whose_result_is_the_picture` (saved file, returned bytes, a data URL's prefix, a usage-limit failure); `providers::sent_files::tests::an_image_codex_drew_shows_in_the_reply_from_the_result_its_row_keeps` (parent thread and a kept run only, names, size, a missing file, a failure and bytes that are no image); `activity-groups.test.ts`.
+- Not tried against a real image generation, which spends the account's image usage.
+
 ## A Codex reply routed to another model says so — 2026-12-16
 
 Asked by the user after a comparison of Codex's support with Claude's here, among nine gaps ("You can work from 1-9"): Codex's `model/rerouted` was ignored, so a reply Codex answered with another model, as it does for `highRiskCyberActivity`, named the model the turn asked for.

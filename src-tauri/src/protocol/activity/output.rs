@@ -592,6 +592,52 @@ mod tests {
     }
 
     #[test]
+    fn codex_image_generation_is_a_call_whose_result_is_the_picture() {
+        let mut d = ToolDecoder::default();
+        let started = d.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"t","item":{"type":"imageGeneration","id":"ig","status":"inProgress","failure":null,"result":""}}}), "root");
+        assert_eq!(
+            (
+                started[0].name.as_str(),
+                started[0].status.as_str(),
+                started[0].operation.as_deref()
+            ),
+            ("Generate image", "running", Some("generateImage"))
+        );
+        let done = d.codex_server(&json!({"method":"item/completed","params":{"threadId":"root","turnId":"t","item":{"type":"imageGeneration","id":"ig","status":"completed","revisedPrompt":"A lighthouse at dusk","failure":null,"savedPath":"C:\\Users\\me\\.codex\\generated_images\\ig.png","result":""}}}), "root");
+        assert_eq!(done[0].status, "complete");
+        assert_eq!(
+            serde_json::to_value(&done[0].facts).unwrap(),
+            json!([{"label":"Prompt","value":"A lighthouse at dusk"}])
+        );
+        let outputs = d.take_outputs();
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].tool_id, "codex:root:ig");
+        assert!(outputs[0].sent);
+        assert_eq!(
+            outputs[0].images,
+            [ImageSource::File {
+                path: "C:\\Users\\me\\.codex\\generated_images\\ig.png".into()
+            }]
+        );
+        // Without a saved file, the bytes Codex returned; a failure keeps nothing.
+        d.codex_server(&json!({"method":"item/completed","params":{"threadId":"root","turnId":"t","item":{"type":"imageGeneration","id":"b64","status":"completed","failure":null,"result":"data:image/png;base64,iVBORw0K"}}}), "root");
+        let failed = d.codex_server(&json!({"method":"item/completed","params":{"threadId":"root","turnId":"t","item":{"type":"imageGeneration","id":"limit","status":"failed","failure":{"type":"usageLimitExceeded","limitId":"images","resetsAt":null},"result":""}}}), "root");
+        assert_eq!(failed[0].status, "error");
+        assert_eq!(
+            serde_json::to_value(&failed[0].facts).unwrap(),
+            json!([{"label":"Failure","value":"Image generation usage limit reached"}])
+        );
+        let outputs = d.take_outputs();
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0].images,
+            [ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: "iVBORw0K".into()
+            }]
+        );
+    }
+    #[test]
     fn codex_commands_image_views_and_tools_record_what_they_ran_and_returned() {
         let mut d = ToolDecoder::default();
         let command = "\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'node \"C:/hooks/context-hook.cjs\" --record-cwd abc\ngit --version'";

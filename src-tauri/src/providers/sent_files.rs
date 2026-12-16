@@ -486,6 +486,92 @@ impl FileSender {
     pub fn has_files(&self) -> bool {
         self.published
     }
+    /// An image Codex drew with its own image generation (`imageGeneration`), which the reply
+    /// shows as a file it sent, where Codex's own app shows it in the conversation. Its bytes
+    /// are the result its Work history row keeps (`codex:<thread>:<item>`), so they are kept once.
+    pub async fn generated(
+        &mut self,
+        value: &Value,
+        root: &str,
+        staging: &Staging,
+    ) -> Option<RunEvent> {
+        use crate::protocol::activity::{generated_image, generation_failure};
+        let p = &value["params"];
+        let item = &p["item"];
+        if value["method"] != "item/completed"
+            || item["type"] != "imageGeneration"
+            || root.is_empty()
+            || p["threadId"] != root
+            || item["status"] == "failed"
+            || generation_failure(item).is_some()
+        {
+            return None;
+        }
+        let id = item["id"].as_str().filter(|id| !id.is_empty())?;
+        staging.recorder.as_ref()?;
+        let (name, image) = match generated_image(item)? {
+            ImageSource::File { path } => {
+                let host = staging.host_path(&path).await.ok()?;
+                let image =
+                    tokio::task::spawn_blocking(move || crate::tool_output::inspect_image(&host))
+                        .await
+                        .ok()?
+                        .ok()?;
+                (file_name(&path), image)
+            }
+            ImageSource::Base64 { data, .. } => {
+                use base64::Engine as _;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data.as_bytes())
+                    .ok()?;
+                let (media_type, size) = crate::tool_output::sniff(&bytes)?;
+                let extension = media_type.rsplit('/').next().unwrap_or("png");
+                let image = crate::tool_output::ImageFile {
+                    media_type: media_type.into(),
+                    bytes: bytes.len() as u64,
+                    width: size.map(|s| s.0),
+                    height: size.map(|s| s.1),
+                };
+                (format!("Generated image.{extension}"), image)
+            }
+        };
+        // Codex's item ids, as a group's id takes them.
+        let group: String = id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let group = format!("generated-{group}");
+        let index = self.groups.iter().position(|g| g.id == group);
+        let record = SentFiles {
+            id: group,
+            revision: index.map_or(1, |i| self.groups[i].revision + 1),
+            run_id: staging.run_id.clone(),
+            tool_id: format!("codex:{root}:{id}"),
+            caption: None,
+            files: vec![SentFile {
+                index: 0,
+                name,
+                media_type: image.media_type,
+                bytes: image.bytes,
+                width: image.width,
+                height: image.height,
+                label: None,
+            }],
+            compare: false,
+        };
+        match index {
+            Some(i) => self.groups[i] = record.clone(),
+            None => self.groups.push(record.clone()),
+        }
+        self.published = true;
+        Some(RunEvent::SentFiles { sent_files: record })
+    }
     fn latest(&self, id: &str) -> Option<SentFiles> {
         self.groups.iter().find(|g| g.id == id).cloned()
     }
@@ -774,6 +860,76 @@ mod tests {
             renamed.contains("labels (one single-line label per file"),
             "{renamed}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_image_codex_drew_shows_in_the_reply_from_the_result_its_row_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = dir.path().join("ig_1.png");
+        png(&saved);
+        let item = |thread: &str, item: Value| json!({"method":"item/completed","params":{"threadId":thread,"turnId":"t","item":item}});
+        let drawn = json!({"type":"imageGeneration","id":"ig_1","status":"completed","revisedPrompt":"A lighthouse","failure":null,"generationId":null,"savedPath":saved.to_string_lossy(),"result":""});
+        let mut sender = FileSender::default();
+        // Only a kept run of the parent thread shows it.
+        assert!(sender
+            .generated(&item("root", drawn.clone()), "root", &stage(None))
+            .await
+            .is_none());
+        let staging = kept();
+        assert!(sender
+            .generated(&item("child", drawn.clone()), "root", &staging)
+            .await
+            .is_none());
+        let Some(RunEvent::SentFiles { sent_files }) = sender
+            .generated(&item("root", drawn.clone()), "root", &staging)
+            .await
+        else {
+            panic!("the drawn image was not shown");
+        };
+        assert_eq!(
+            (
+                sent_files.id.as_str(),
+                sent_files.tool_id.as_str(),
+                sent_files.revision
+            ),
+            ("generated-ig_1", "codex:root:ig_1", 1)
+        );
+        let file = &sent_files.files[0];
+        assert_eq!(
+            (
+                file.name.as_str(),
+                file.media_type.as_str(),
+                file.width,
+                file.height
+            ),
+            ("ig_1.png", "image/png", Some(4), Some(3))
+        );
+        assert!(sender.has_files());
+        // The bytes Codex returned show when it saved no file.
+        use base64::Engine as _;
+        let bytes = std::fs::read(&saved).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let returned = json!({"type":"imageGeneration","id":"ig 2","status":"completed","failure":null,"result":data});
+        let Some(RunEvent::SentFiles { sent_files }) = sender
+            .generated(&item("root", returned), "root", &staging)
+            .await
+        else {
+            panic!("the returned image was not shown");
+        };
+        assert_eq!(sent_files.id, "generated-ig-2");
+        assert_eq!(sent_files.files[0].name, "Generated image.png");
+        assert_eq!(sent_files.files[0].bytes, bytes.len() as u64);
+        // A failed generation, a missing file and bytes that are no picture show nothing.
+        for item_value in [
+            json!({"type":"imageGeneration","id":"ig_3","status":"failed","failure":{"type":"usageLimitExceeded","limitId":"images","resetsAt":null},"result":""}),
+            json!({"type":"imageGeneration","id":"ig_4","status":"completed","failure":null,"savedPath":dir.path().join("gone.png").to_string_lossy(),"result":""}),
+            json!({"type":"imageGeneration","id":"ig_5","status":"completed","failure":null,"result":"bm90IGFuIGltYWdl"}),
+        ] {
+            assert!(sender
+                .generated(&item("root", item_value), "root", &staging)
+                .await
+                .is_none());
+        }
     }
 
     #[tokio::test]

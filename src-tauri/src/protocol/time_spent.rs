@@ -503,6 +503,7 @@ impl Ledger {
                     | "dynamicToolCall"
                     | "webSearch"
                     | "imageView"
+                    | "imageGeneration"
                     | "collabAgentToolCall"
                     | "sleep"
             );

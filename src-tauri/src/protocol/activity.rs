@@ -234,6 +234,30 @@ fn clean(value: &str) -> String {
 fn field(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(clean).filter(|s| !s.is_empty())
 }
+/// Why Codex drew no image for an `imageGeneration` item, in a few words: so far only the usage
+/// limit of its image generation, which is apart from the chat's own.
+pub(crate) fn generation_failure(item: &Value) -> Option<String> {
+    match item["failure"]["type"].as_str()? {
+        "usageLimitExceeded" => Some("Image generation usage limit reached".into()),
+        other => Some(format!(
+            "Codex could not generate the image ({})",
+            clean(other)
+        )),
+    }
+}
+/// The picture Codex drew: the file it saved where the conversation runs, as its own app shows
+/// it, else the bytes it returned with the item.
+pub(crate) fn generated_image(item: &Value) -> Option<ImageSource> {
+    if let Some(path) = field(item, "savedPath") {
+        return Some(ImageSource::File { path });
+    }
+    let data = item["result"].as_str()?.trim();
+    let data = data.split_once("base64,").map_or(data, |(_, data)| data);
+    (!data.is_empty()).then(|| ImageSource::Base64 {
+        media_type: "image/png".into(),
+        data: data.into(),
+    })
+}
 pub(crate) fn status(value: &str) -> &'static str {
     match value {
         "in_progress" | "inProgress" | "running" | "started" | "pending_init" | "pendingInit" => {
@@ -654,6 +678,7 @@ impl ToolDecoder {
                 "collabAgentToolCall" => "collab_tool_call",
                 "webSearch" => "web_search",
                 "imageView" => "image_view",
+                "imageGeneration" => "image_generation",
                 _ => return out,
             };
             let mut item = item.clone();
@@ -1062,6 +1087,7 @@ impl ToolDecoder {
             "file_change" => ("tool", "Edit files"),
             "mcp_tool_call" => ("tool", "Connected tool"),
             "image_view" => ("tool", "View image"),
+            "image_generation" => ("tool", "Generate image"),
             _ => return,
         };
         let id = format!("codex:{id}");
@@ -1097,6 +1123,25 @@ impl ToolDecoder {
                 if let Some(path) = tool.path.clone() {
                     let mut output = CapturedOutput::new(&tool.id);
                     output.images = vec![ImageSource::File { path }];
+                    self.capture(&mut tool, output);
+                }
+            }
+        } else if kind == "image_generation" {
+            // Codex's own image generation: the picture it saved, or the bytes it returned, kept
+            // as this call's result, which the reply also shows as a file it sent.
+            tool.operation = Some("generateImage".into());
+            if let Some(prompt) = field(item, "revisedPrompt") {
+                fact(&mut tool, "Prompt", prompt);
+            }
+            if let Some(failure) = generation_failure(item) {
+                tool.status = "error".into();
+                fact(&mut tool, "Failure", failure);
+            } else if event == "item.completed" {
+                if let Some(image) = generated_image(item) {
+                    let mut output = CapturedOutput::new(&tool.id);
+                    output.images = vec![image];
+                    // The reply names the picture by its place, which it keeps as a sent file's.
+                    output.sent = true;
                     self.capture(&mut tool, output);
                 }
             }

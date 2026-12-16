@@ -236,6 +236,7 @@ const kindIcons: Record<keyof typeof phrases, ToolIconKey> = {
   directory: 'directory',
   skill: 'skill',
   image: 'image',
+  generated: 'image',
   artifact: 'artifact',
   rest: 'rest',
   tool: 'tool',
@@ -264,6 +265,8 @@ function action(tool: ToolActivity): keyof typeof phrases {
   if (tool.category === 'agent' && tool.agents.length && tool.agents.every((a) => a.background))
     return 'backgroundAgent';
   if (tool.operation === 'viewImage') return 'image';
+  // An image Codex drew with its own image generation.
+  if (tool.operation === 'generateImage') return 'generated';
   if (tool.operation === 'read' || ['Read', 'Read file', 'Read skill file'].includes(tool.name))
     return 'read';
   if (
@@ -322,6 +325,7 @@ const phrases = {
   directory: ['agent list', 'agent lists', 'checked #', 'checking #', '#'],
   skill: ['skill', 'skills', 'used #', 'using #', '#'],
   image: ['image', 'images', 'viewed #', 'viewing #', '#'],
+  generated: ['image', 'images', 'generated #', 'generating #', 'generations of #'],
   // Claude Code's own Artifact tool publishing to claude.ai.
   artifact: ['artifact', 'artifacts', 'published #', 'publishing #', 'publishes of #'],
   // An agent in Codex's Persistent mode between two of its checks.
@@ -617,6 +621,7 @@ const liveForms: Record<keyof typeof phrases, Forms> = {
   directory: ['Listing agents', 'Listed agents', 'Agent list'],
   skill: ['Using skill', 'Used skill', 'Skill'],
   image: ['Viewing', 'Viewed', 'Image'],
+  generated: ['Generating an image', 'Generated an image', 'Image generation'],
   artifact: ['Publishing', 'Published', 'Publish of'],
   rest: ['Resting', 'Rested', 'Rest'],
   tool: ['Using', 'Used', ''],
@@ -787,6 +792,8 @@ function liveTarget(
       return { target: tool.name };
     case 'hookContext':
       return { target: visual.detail, code: true };
+    case 'generated':
+      return { hint: visual.detail };
     case 'artifact':
       return { target: visual.detail };
     case 'rest':

@@ -523,6 +523,27 @@ describe('activity groups', () => {
     expect(groupIcon([])).toBe('tool');
   });
 
+  it('counts the images Codex drew apart from those it viewed, named by their prompt', () => {
+    const drawn = (id: string) =>
+      tool(id, {
+        name: 'Generate image',
+        operation: 'generateImage',
+        facts: [{ label: 'Prompt', value: 'A lighthouse at dusk' }],
+      });
+    const shot = tool('shot', { name: 'View image', operation: 'viewImage', path: '/tmp/a.png' });
+    expect(activityGroupSummary([drawn('a'), drawn('b'), shot], 'complete').label).toBe(
+      'Generated 2 images and viewed 1 image',
+    );
+    expect(groupIcon([drawn('a')])).toBe('image');
+    expect(liveAction(drawn('a'), 'running')).toEqual({
+      icon: 'image',
+      verb: 'Generating an image',
+      hint: 'A lighthouse at dusk',
+    });
+    expect(liveAction(drawn('a'), 'complete').verb).toBe('Generated an image');
+    expect(liveAction(drawn('a'), 'error').verb).toBe('Image generation');
+  });
+
   it('counts sub-agents by identity, apart from messages and directory checks', () => {
     const agents = tool('agents', {
       category: 'agent',

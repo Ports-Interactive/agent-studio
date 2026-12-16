@@ -261,7 +261,18 @@ began. A step is its thinking, a note or a request of its that ended; a call bef
 for beside the wait, in the same request. Either way the chat counts as waiting no more: its card
 and its row's hourglass go, and so does its place among the chats waiting and in the report's time
 waited. Codex's `pc_wait` says so, so that its agents call it once nothing is left to do but what
-waits.
+waits. One whose own reservation holds the others meanwhile hears that too, with the choice to wait
+for its window or to release (`went_on_status`).
+
+An agent may work on rather than wait, as long as it keeps no other chat waiting (the user,
+2026-12-16, for Codex chats beside Claude ones). So what comes for a chat reaches it whether or not
+it waits in `pc_wait`: its reservation's window opening, its turn at a name or landing coming, a
+build slot or room kept for it (`grant_news`). Until then only `pc_wait` told it, and a chat that
+worked on could hold the computer, a landing turn or a kept slot without knowing it while the
+others waited for nothing. A chat whose `pc_wait` runs hears it from that wait (`Listening`);
+another hears it as a message, with its next tool call, or at once while its reply only waits.
+Nothing is said twice: what a wait, a reservation's answer or a turn's answer already told, no
+message tells again, and a wait hears at once what came before it began.
 
 ## Build slots and memory grants
 

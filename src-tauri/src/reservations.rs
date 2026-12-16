@@ -440,6 +440,9 @@ struct State {
     /// Chats waiting in `pc_wait` for the computer to be free, kept until no reservation they
     /// overlap is left to report them.
     waits: Vec<Wait>,
+    /// How many `pc_wait` calls of each chat run now. They hear what comes for the chat
+    /// themselves; a chat that does not wait hears it as a message (`grant_news`).
+    listening: HashMap<String, usize>,
     /// Calls the gate refused, which Claude Code reports as started before it asks the gate:
     /// they never ran, so they count for nothing until they end.
     refused: HashSet<String>,
@@ -571,6 +574,8 @@ struct Turn {
     /// heard it may have stalled.
     quiet_since: Option<Instant>,
     warned: bool,
+    /// Its chat heard that it came (`grant_news`).
+    told: bool,
 }
 /// Whether `conversation` holds a landing turn now, so that Git's landing steps it runs are light
 /// (`light::is_landing_light`): a held turn holds up every chat waiting to land.
@@ -622,6 +627,8 @@ struct SlotWait {
     /// Why it waited when it was last refused, for the history: `line`, `slots`, `memory`, `ramp`,
     /// `compilers` (a build waiting for room for two) or `room` (a run's or a build of a few files').
     why: &'static str,
+    /// Its chat heard that a slot, or room, was kept for it (`grant_news`).
+    told: bool,
 }
 impl SlotWait {
     /// How long it waited: until a slot was kept for it, or until `now`.
@@ -803,6 +810,8 @@ struct Reservation {
     holding: Option<Instant>,
     opened: Option<Instant>,
     opened_at: Option<u64>,
+    /// The opening of its window its chat heard of (`grant_news`).
+    told: Option<Instant>,
     /// What kept the window closed, and for how long.
     blockers: Vec<Span>,
     /// Other chats' work that ran while the window was open.
@@ -1676,7 +1685,72 @@ impl Broker {
 
     /// Whether a message waits for `conversation` to read it.
     fn has_mail(&self, conversation: &str) -> bool {
-        self.lock().messages.iter().any(|m| m.to == conversation)
+        let mut state = self.lock();
+        self.grant_news(&mut state, conversation);
+        state.messages.iter().any(|m| m.to == conversation)
+    }
+
+    /// What came for `conversation` that no `pc_wait` of its own runs to hear: its window opened,
+    /// its turn came, a slot or room was kept for it. The chat hears it as a message, with its
+    /// next tool call or at once while its reply only waits (requested 2026-12-16: an agent may
+    /// work on rather than wait, as a Codex agent does beside a wait it left running, as long as
+    /// it keeps no other chat waiting; until then only `pc_wait` told it, and a chat that held the
+    /// computer, a turn or a kept slot without knowing it held the others up for nothing).
+    fn grant_news(&self, state: &mut State, conversation: &str) {
+        if state.listening.contains_key(conversation) {
+            return;
+        }
+        let mut news = vec![];
+        if let Some(mine) = state
+            .queue
+            .first_mut()
+            .filter(|r| r.conversation == conversation && r.opened.is_some() && r.told != r.opened)
+        {
+            mine.told = mine.opened;
+            news.push(format!(
+                "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.",
+                mine.purpose
+            ));
+        }
+        for turn in state
+            .turns
+            .iter_mut()
+            .filter(|t| t.conversation == conversation && t.granted.is_some() && !t.told)
+        {
+            turn.told = true;
+            news.push(format!(
+                "Your turn came: this chat holds {} now ({}). Release it with pc_release ({}) as soon as you are done.",
+                turn.name,
+                turn.purpose,
+                release_hint(turn)
+            ));
+        }
+        for wait in state
+            .slots
+            .iter_mut()
+            .filter(|w| w.conversation == conversation && !w.told)
+        {
+            let Some(at) = wait.granted else { continue };
+            wait.told = true;
+            let left = duration(GRANT.saturating_sub(at.elapsed()));
+            news.push(match wait.weight {
+                builds::Weight::Run => format!(
+                    "Room for a game or test run is free for this chat: run it now. The room waits {left} for it."
+                ),
+                _ => format!(
+                    "A build slot is free for this chat: run your build now. The slot waits {left} for it."
+                ),
+            });
+        }
+        for text in news {
+            state.messages.push(Message {
+                from: None,
+                to: conversation.into(),
+                text,
+                hand_over: false,
+                sent: None,
+            });
+        }
     }
 
     /// Takes the messages waiting for `conversation`, as text for its agent, and shows each in its
@@ -1684,6 +1758,7 @@ impl Broker {
     pub fn deliver(&self, conversation: &str) -> Option<String> {
         let (text, sink, shown, snapshot) = {
             let mut state = self.lock();
+            self.grant_news(&mut state, conversation);
             if !state.messages.iter().any(|m| m.to == conversation) {
                 return None;
             }
@@ -2342,6 +2417,7 @@ impl Broker {
                     holding: None,
                     opened: None,
                     opened_at: None,
+                    told: None,
                     blockers: vec![],
                     others: vec![],
                     refused: 0,
@@ -2356,6 +2432,14 @@ impl Broker {
             let items = items(&state, &(self.background)(), now);
             settle(&mut state, &items, now, self.settings().lull());
             let mut text = self.standing(&state, conversation, &items);
+            // Its answer says whether its window is open, which no message says again.
+            if let Some(mine) = state
+                .queue
+                .first_mut()
+                .filter(|r| r.conversation == conversation)
+            {
+                mine.told = mine.opened;
+            }
             if let Some(since) = again {
                 text.push_str(&format!(
                     "\nThis reply released the computer {} ago: keep one reservation for a whole series of measured runs, and release it after the last, so the wait for other chats' work is paid once.",
@@ -2615,14 +2699,18 @@ impl Broker {
                         orphaned: None,
                         quiet_since: None,
                         warned: false,
+                        told: false,
                     });
                 }
             }
             grant_turns(&mut state.turns, now);
-            (
-                self.turn_standing(&state, conversation, key),
-                self.view(&state),
-            )
+            let text = self.turn_standing(&state, conversation, key);
+            // Its answer says whether it holds the turn, which no message says again.
+            for turn in &mut state.turns {
+                turn.told |=
+                    turn.conversation == conversation && turn.key == key && turn.granted.is_some();
+            }
+            (text, self.view(&state))
         };
         self.publish(snapshot);
         // Its holder is watched, and a turn its reply left ends after a while.
@@ -3314,6 +3402,7 @@ impl Broker {
                     signature: signature.clone(),
                     sized: sized.is_some(),
                     why: code,
+                    told: false,
                 }),
             }
             note_builds(&mut state, &running, cores, available);
@@ -3848,6 +3937,9 @@ impl Broker {
     ) -> Result<String, String> {
         let mut changes = self.version.subscribe();
         let began = Instant::now();
+        // What comes for the chat once this wait began, the wait tells it (`grant_news`); what
+        // came before, it hears as a message at once.
+        let mut listening = None;
         let (own, slot, turns, cars) = {
             let mut state = self.lock();
             let cars = has_car(&state, conversation);
@@ -3893,6 +3985,7 @@ impl Broker {
                 self.lock().outcomes.remove(conversation);
                 break Ok(format!("{messages}\n\n{status}"));
             }
+            listening.get_or_insert_with(|| Listening::new(self, conversation));
             let step = {
                 let mut state = self.lock();
                 let asked = state
@@ -3923,6 +4016,7 @@ impl Broker {
                     {
                         None => Step::Ended,
                         Some(0) if state.queue[0].opened.is_some() => {
+                            state.queue[0].told = state.queue[0].opened;
                             Step::Opened(self.opened_text(&state.queue[0], began.elapsed()))
                         }
                         // Holding other chats' new work with its window closed, it says what the
@@ -3968,14 +4062,17 @@ impl Broker {
                     } else {
                         Step::Wait("held", false)
                     }
-                } else if let Some(wait) =
-                    state.slots.iter().find(|w| w.conversation == conversation)
+                } else if let Some(wait) = state
+                    .slots
+                    .iter_mut()
+                    .find(|w| w.conversation == conversation)
                 {
                     let after = if slot {
                         format!(" after {}", duration(began.elapsed()))
                     } else {
                         String::new()
                     };
+                    wait.told |= wait.granted.is_some();
                     match (wait.granted, wait.weight) {
                         (Some(at), builds::Weight::Run) => Step::Done(format!(
                             "Room for a game or test run is free for this chat{after}: run it now. The room waits {} for it.",
@@ -3988,11 +4085,14 @@ impl Broker {
                         (None, _) => Step::Wait("slot", false),
                     }
                 } else {
-                    let came: Vec<&str> = state
+                    let came: Vec<String> = state
                         .turns
-                        .iter()
+                        .iter_mut()
                         .filter(|t| t.conversation == conversation && turns.contains(&t.key))
-                        .map(|t| t.name.as_str())
+                        .map(|t| {
+                            t.told = true;
+                            t.name.clone()
+                        })
                         .collect();
                     Step::Done(if !came.is_empty() {
                         format!(
@@ -4093,6 +4193,20 @@ impl Broker {
                 )
             })
             .collect()
+    }
+
+    /// Where `conversation` stands, for an agent that went on working beside its `pc_wait`
+    /// (`tools::CodexWait`), with what its own reservation does to the others meanwhile.
+    fn went_on_status(&self, conversation: &str) -> String {
+        let holds = self.lock().queue.first().is_some_and(|r| {
+            r.conversation == conversation && r.holding.is_some() && r.opened.is_none()
+        });
+        let status = self.wait_status(conversation);
+        if holds {
+            format!("{status} Meanwhile your reservation holds other chats' new commands and MCP tool calls: wait for your window now, or call pc_release and reserve again once you are ready to measure.")
+        } else {
+            status.into()
+        }
     }
 
     /// Where `conversation` stands after reading its messages in `pc_wait`.
@@ -5410,6 +5524,7 @@ impl Broker {
                         orphaned: None,
                         quiet_since: None,
                         warned: false,
+                        told: false,
                     });
                     grant_turns(&mut state.turns, now);
                     if let Some(line) = state.lines.get_mut(&id) {
@@ -5441,6 +5556,7 @@ impl Broker {
                     signature: None,
                     sized: false,
                     why: "slots",
+                    told: false,
                 });
                 changed = true;
             }
@@ -5964,6 +6080,37 @@ impl Drop for Ticket {
 }
 
 /// Ends a chat's wait when `pc_wait` returns, is stopped or its reply goes.
+/// A `pc_wait` of `conversation` under way, which tells its chat what comes for it, so that no
+/// message does (`grant_news`). It counts until the wait ends, whatever ends it.
+struct Listening<'a> {
+    broker: &'a Broker,
+    conversation: String,
+}
+impl<'a> Listening<'a> {
+    fn new(broker: &'a Broker, conversation: &str) -> Self {
+        *broker
+            .lock()
+            .listening
+            .entry(conversation.into())
+            .or_default() += 1;
+        Self {
+            broker,
+            conversation: conversation.into(),
+        }
+    }
+}
+impl Drop for Listening<'_> {
+    fn drop(&mut self) {
+        let mut state = self.broker.lock();
+        if let Some(count) = state.listening.get_mut(&self.conversation) {
+            *count -= 1;
+            if *count == 0 {
+                state.listening.remove(&self.conversation);
+            }
+        }
+    }
+}
+
 struct WaitGuard<'a> {
     broker: &'a Broker,
     id: u64,

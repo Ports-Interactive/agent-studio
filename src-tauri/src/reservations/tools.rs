@@ -51,7 +51,8 @@ const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. Whe
 /// yields while the agent goes on working, which ends the wait (`CodexWait`).
 const CODEX_WAIT: &str = " It waits only while you do nothing else: another call or an answer of yours while it runs ends it, saying where this chat stands, so call it once nothing is left to do but what waits, and wait for its answer.";
 /// What a Codex agent that went on working beside its `pc_wait` hears, before where its chat
-/// stands (`Broker::wait_status`).
+/// stands (`Broker::went_on_status`). What comes for it later it hears as a message with its next
+/// tool call (`Broker::grant_news`).
 const WENT_ON: &str =
     "This wait ended: you went on working beside it, and pc_wait waits only while you do nothing else.";
 const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio closes the programs this chat left running, and its commands and MCP tool calls wait until that measurement ends.";
@@ -541,7 +542,7 @@ impl Session {
                     Early::WentOn => with_messages(
                         &broker,
                         &conversation,
-                        Ok(format!("{WENT_ON} {}", broker.wait_status(&conversation))),
+                        Ok(format!("{WENT_ON} {}", broker.went_on_status(&conversation))),
                     ),
                 },
             };

@@ -427,6 +427,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         holding: Some(t0),
         opened: Some(at(6)),
         opened_at: None,
+        told: None,
         blockers: vec![span("build", 0, 4), span("cook", 2, 6)],
         others: vec![],
         refused: 0,
@@ -594,9 +595,18 @@ async fn an_ask_ends_with_the_reply_and_a_message_it_never_read_goes_back() {
     broker.run_ended("run-ui");
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
     let notice = broker.deliver("bench").unwrap();
-    assert_eq!(
-        notice,
-        "Agent Studio: Your message to the chat \"Fix inventory UI\" (id ui) was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops."
+    assert!(
+        notice.starts_with(
+            "Agent Studio: Your message to the chat \"Fix inventory UI\" (id ui) was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops.\n\n"
+        ),
+        "{notice}"
+    );
+    // Its window opened meanwhile, which its agent, not waiting in pc_wait, hears with it.
+    assert!(
+        notice.ends_with(
+            "Agent Studio: The window of your reservation (Benchmark) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once."
+        ),
+        "{notice}"
     );
     let report = broker.release("bench").unwrap();
     assert!(
@@ -3876,4 +3886,129 @@ async fn the_status_names_the_chats_replying_now() {
         status.contains("\nOther chats replying now, which chat_message reaches: another chat (id art), the chat \"Fix inventory UI\" (id ui)."),
         "{status}"
     );
+}
+
+/// The messages `conversation` reads with its next tool call, once something comes for it.
+async fn next_messages(broker: &Broker, conversation: &str) -> String {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(text) = broker.deliver(conversation) {
+                break text;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a message within five seconds")
+}
+
+#[tokio::test]
+async fn a_chat_that_does_not_wait_hears_its_window_and_its_turn_with_its_next_call() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-ui", "ui");
+    broker.run_started("run-bench", "bench");
+    // Its window opens once another chat's build ends, while its agent works on rather than wait,
+    // as a Codex agent does beside a wait it left running.
+    let (build, built) = command("build", "Build.bat BluevoxEditor Win64 Development");
+    broker.tool("run-ui", &build);
+    let reserved = broker.reserve("run-bench", "bench", "Benchmark of chunk meshing", None);
+    assert!(reserved.starts_with("Reserved: from now on"), "{reserved}");
+    let away = broker.went_on_status("bench");
+    assert!(
+        away.starts_with("Your window has not opened yet: call pc_wait again to wait for it. Meanwhile your reservation holds other chats' new commands and MCP tool calls"),
+        "{away}"
+    );
+    assert!(broker.deliver("bench").is_none());
+    broker.tool("run-ui", &built);
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    let opened = next_messages(&broker, "bench").await;
+    assert!(
+        opened.starts_with("Agent Studio: The window of your reservation (Benchmark of chunk meshing) is open: no other chat runs busy work now"),
+        "{opened}"
+    );
+    // Once.
+    assert!(broker.deliver("bench").is_none());
+    broker.release("bench").unwrap();
+    // Its turn comes while it works on. The turn its holder took at once, its answer told it.
+    let key = named::key(r"D:\bluevox-server-build");
+    let folder = r"D:\bluevox-server-build";
+    broker.take_turn("run-bench", "bench", &key, folder, false, "Server build");
+    let asked = broker.take_turn("run-ui", "ui", &key, folder, false, "Mirror sources");
+    assert!(asked.starts_with("Asked for"), "{asked}");
+    assert!(broker.deliver("bench").is_none());
+    assert!(broker.deliver("ui").is_none());
+    broker.release_turns("bench", Some(&key)).unwrap();
+    let came = next_messages(&broker, "ui").await;
+    assert!(
+        came.starts_with(r#"Agent Studio: Your turn came: this chat holds D:\bluevox-server-build now (Mirror sources). Release it with pc_release (name: "D:\bluevox-server-build") as soon as you are done."#),
+        "{came}"
+    );
+    assert!(broker.deliver("ui").is_none());
+    // A chat that waits in pc_wait hears it from its wait, and no message says it again.
+    broker.take_turn(
+        "run-bench",
+        "bench",
+        &key,
+        folder,
+        false,
+        "Server build again",
+    );
+    let waiting = {
+        let broker = broker.clone();
+        tokio::spawn(async move {
+            broker
+                .wait("bench", &CancellationToken::new(), &quiet)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiting.is_finished());
+    broker.release_turns("ui", Some(&key)).unwrap();
+    let came = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(came.starts_with("Your turn came after"), "{came}");
+    assert!(broker.deliver("bench").is_none());
+    // What came before its wait began, a wait hears at once.
+    broker.take_turn("run-ui", "ui", &key, folder, false, "Mirror again");
+    broker.release_turns("bench", Some(&key)).unwrap();
+    let came = broker
+        .wait("ui", &CancellationToken::new(), &quiet)
+        .await
+        .unwrap();
+    assert!(
+        came.starts_with("Agent Studio: Your turn came: this chat holds"),
+        "{came}"
+    );
+    assert!(broker.deliver("ui").is_none());
+}
+
+#[tokio::test]
+async fn a_chat_that_does_not_wait_hears_a_slot_kept_for_it_with_its_next_call() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate(
+            "art",
+            "pwsh -File Tools/Build.ps1 -Target Bluevox",
+            Some("claude:art-build"),
+            "pc_wait",
+        )
+        .is_some());
+    assert!(broker.deliver("art").is_none());
+    broker.tool("run-ui", &built);
+    let kept = next_messages(&broker, "art").await;
+    assert!(
+        kept.starts_with(
+            "Agent Studio: A build slot is free for this chat: run your build now. The slot waits"
+        ),
+        "{kept}"
+    );
+    assert!(broker.deliver("art").is_none());
 }

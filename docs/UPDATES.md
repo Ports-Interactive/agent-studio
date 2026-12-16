@@ -67,12 +67,12 @@ keeps both current itself (`src-tauri/src/cli_updates.rs`).
 
 Antigravity CLI (`agy`) does update itself headless: at most once every 15 minutes per profile, a
 run starts a background updater. On Windows that updater starts another agy without hiding its
-window, so a console flashed on screen as Windows Terminal each time, after a switch back into
-the app above all, since that runs agy for every Gemini account's check and usage (found
-2026-12-16, agy 1.5.32). So every agy this app starts on this computer, its sign-in console
-included, has `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`providers::AGY_NO_AUTO_UPDATE`; agy reads the
-value `1` as unset), and the desktop app keeps agy current with `agy update` like the other two.
-An agy inside WSL keeps its own updater, which opens no window there.
+window, so a console flashed on screen as Windows Terminal each time, after a switch back into the
+app above all, since that runs agy for every Gemini account's check and usage (pull request #9,
+merged 2026-12-16; agy 1.5.32). So every agy this app starts on this computer, its sign-in console
+included, has `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`providers::AGY_NO_AUTO_UPDATE`; undocumented,
+and agy reads the value `1` as unset), and the desktop app keeps agy current with `agy update` like
+the other two. An agy inside WSL keeps its own updater, which opens no window there.
 
 - **What runs.** Each CLI's own updater; Agent Studio never downloads a CLI itself. `claude update`
   follows its release channel (`autoUpdatesChannel`) and any administrator version policy and
@@ -82,10 +82,12 @@ An agy inside WSL keeps its own updater, which opens no window there.
   switches a `current` link, or npm, bun, pnpm or Homebrew. It runs even when nothing changed, so
   Agent Studio first compares `codex --version` with the latest `@openai/codex` on the npm
   registry and runs it only for a newer release, or when the registry cannot be read. `agy update`
-  runs at every check and leaves a current agy as it is. Each CLI's `--version` is read before
-  and after, so an update is recognized by the version change rather than by wording.
-- **When and where.** A minute after startup, then every six hours; a failure, or another Claude
-  Code update holding the install lock, retries after an hour. Checks cover this computer's CLIs on
+  runs at every check, whatever that switch says, and leaves a current agy as it is. It renames the
+  agy in use and puts the new one in its place, so a Gemini chat running from it goes on and the
+  update never waits; the next check deletes the renamed copy. Each CLI's `--version` is read
+  before and after, so an update is recognized by the version change rather than by wording.
+- **When and where.** A minute after startup, then every six hours; a failure, or another update of
+  that CLI holding the install lock, retries after an hour. Checks cover this computer's CLIs on
   PATH, which every account profile shares, and on Windows each WSL distribution's Linux Claude
   Code and Codex only while that distribution already runs, so an automatic check never starts one.
 - **Codex in use.** A package manager replaces a Windows installation's files in place, which fails

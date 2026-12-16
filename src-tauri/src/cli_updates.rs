@@ -1,18 +1,19 @@
 //! Keep the Claude Code, Codex and Antigravity CLIs current on this computer. See docs/UPDATES.md.
 //!
-//! Both CLIs update themselves only from their interactive terminals, and Agent Studio always runs
-//! them headless, so a CLI used through Agent Studio alone kept the version it was installed with,
-//! and with it the models it offers: Claude Code 2.1.278 runs Opus 5 for `opus` where 2.1.281 runs
-//! Opus 5.5. This runs each CLI's own updater a minute after the app starts and every six hours,
-//! for this computer's CLIs and, on Windows, a WSL distribution's only while it already runs, so an
-//! automatic check never starts one. `claude update` follows its release channel and any version
-//! policy and verifies the signed build before swapping it in. `codex update` reruns whatever
-//! installed Codex: its checksum-verifying standalone installer, npm, bun, pnpm or Homebrew. So it
-//! runs only when a newer Codex is published, and a Windows package-manager installation, whose
-//! files are replaced in place, waits until no Codex process of this app runs them. Antigravity
-//! CLI updates itself, but its updater opens a console window on Windows each time it runs, so
-//! every agy this app starts has it off (`providers::AGY_NO_AUTO_UPDATE`) and `agy update` runs
-//! here instead, for this computer's agy only: an agy inside WSL keeps its own updater.
+//! Claude Code and Codex update themselves only from their interactive terminals, and Agent Studio
+//! always runs them headless, so one used through Agent Studio alone kept the version it was
+//! installed with, and with it the models it offers: Claude Code 2.1.278 runs Opus 5 for `opus`
+//! where 2.1.281 runs Opus 5.5. This runs each CLI's own updater a minute after the app starts and
+//! every six hours, for this computer's CLIs and, on Windows, a WSL distribution's only while it
+//! already runs, so an automatic check never starts one. `claude update` follows its release
+//! channel and any version policy and verifies the signed build before swapping it in. `codex
+//! update` reruns whatever installed Codex: its checksum-verifying standalone installer, npm, bun,
+//! pnpm or Homebrew. So it runs only when a newer Codex is published, and a Windows
+//! package-manager installation, whose files are replaced in place, waits until no Codex process
+//! of this app runs them. Antigravity CLI updates itself, but its updater opens a console window
+//! on Windows each time it runs, so every agy this app starts has it off
+//! (`providers::AGY_NO_AUTO_UPDATE`) and `agy update` runs here instead, for this computer's agy
+//! only: an agy inside WSL keeps its own updater.
 use crate::providers::Executable;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -56,7 +57,7 @@ pub enum Phase {
     Updated,
     /// A newer Codex waits until no process of this app runs the files its installer replaces.
     Waiting,
-    /// Another Claude Code update held the install lock; the next check retries.
+    /// Another update of this CLI held the install lock; the next check retries.
     Busy,
     /// A package manager owns this installation, or the CLI cannot tell how it was installed.
     Managed,
@@ -568,7 +569,8 @@ fn line_with<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
 }
 
 /// Why an update failed: the error and its reason, not the warnings printed before them, with
-/// Codex's echo of the whole installer command shortened.
+/// Codex's echo of the whole installer command shortened and without Antigravity CLI's log line,
+/// which says what its error says.
 fn failure(text: &str, name: &str) -> String {
     let lines: Vec<String> = text
         .lines()
@@ -579,6 +581,7 @@ fn failure(text: &str, name: &str) -> String {
                 && !line.starts_with("Checking for updates")
                 && !line.starts_with("Try running")
                 && !line.starts_with("Updating Codex via")
+                && !line.starts_with("ERROR: logging before ")
                 && !line.starts_with("At line:")
                 && !line.starts_with('+')
         })
@@ -604,7 +607,7 @@ fn failure(text: &str, name: &str) -> String {
 }
 
 /// Read one update from the versions before and after it and from the CLI's own messages
-/// (Claude Code 2.1.278, Codex 0.153.4).
+/// (Claude Code 2.1.278, Codex 0.153.4, Antigravity CLI 1.5.32).
 fn outcome(
     provider: &'static str,
     environment_id: String,
@@ -657,7 +660,9 @@ fn outcome(
     } else if text.contains("disabled by your administrator") {
         status.phase = Phase::Blocked;
         status.message = Some(format!("Your administrator turned {name} updates off."));
-    } else if text.contains("is currently running. Please try again") {
+    } else if text.contains("is currently running. Please try again")
+        || text.contains("update already in progress")
+    {
         status.phase = Phase::Busy;
         status.message = Some(format!(
             "Another {name} update was running. Agent Studio tries again in an hour."
@@ -1065,6 +1070,24 @@ mod tests {
         assert_eq!(
             installer.message.as_deref(),
             Some("Downloaded Codex archive checksum did not match expected digest. The installer failed with status exit code: 1.")
+        );
+        let agy = |text: &str| {
+            let version = || Some("1.5.31".to_string());
+            let run = ok(false, text);
+            outcome("gemini", "env".into(), version(), version(), run, 7)
+        };
+        let busy = agy("⟳ Checking for updates... (current version 1.5.31)\nError: update already in progress\n");
+        assert_eq!(busy.phase, Phase::Busy);
+        assert!(busy
+            .message
+            .unwrap()
+            .starts_with("Another Antigravity CLI update"));
+        // Offline, agy logs the reason its error then repeats.
+        let offline = agy("⟳ Checking for updates... (current version 1.5.31)\nERROR: logging before google.Init: E1216 19:57:28.597530       1 auto_updater.go:546] Failed to check for updates: failed to fetch manifest: no such host\nError: failed to check for updates: failed to fetch manifest: no such host\n");
+        assert_eq!(offline.phase, Phase::Failed);
+        assert_eq!(
+            offline.message.as_deref(),
+            Some("Error: failed to check for updates: failed to fetch manifest: no such host")
         );
         let silent = read_out(None, None, ok(false, ""));
         assert_eq!(

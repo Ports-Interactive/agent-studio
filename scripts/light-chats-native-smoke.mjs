@@ -228,7 +228,10 @@ await copyFile(process.execPath, at('app/wsl.exe'));
 writeFileSync(join(data, 'workspace.json'), source.workspace);
 writeFileSync(join(data, 'sync-state.json'), source.checkpoint);
 writeFileSync(join(data, 'tray.json'), JSON.stringify({ closeToTray: false }));
-writeFileSync(join(data, 'cli-updates.json'), JSON.stringify({ claude: false, codex: false }));
+writeFileSync(
+  join(data, 'cli-updates.json'),
+  JSON.stringify({ claude: false, codex: false, gemini: false }),
+);
 log(
   `seeded ${before.length} conversations with ${recorded} recorded calls, notes and edits: workspace ${mb(source.workspace.length)}, checkpoint ${mb(source.checkpoint.length)}`,
 );

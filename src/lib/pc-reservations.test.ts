@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  pcActive,
   pcBesideText,
   pcBusy,
-  pcChatState,
   pcHold,
+  pcMarks,
   pcName,
   pcJob,
   pcSlotReason,
@@ -12,7 +13,9 @@ import {
   pcQueueTitle,
   pcRecords,
   pcReservationTitle,
+  pcShortLabel,
   pcSnapshotSchema,
+  pcTaskShown,
   pcTotals,
   pcTurnEnd,
   pcTurnGroups,
@@ -74,8 +77,8 @@ describe('lulls, turns, build slots and what ran beside a measurement', () => {
     expect(pcBusy(snapshot)).toBe(true);
     // A turn held with nobody waiting, and nothing else, is no reason to show the indicator.
     expect(pcBusy({ reservations: [], turns: [snapshot.turns[0]], slots: [] })).toBe(false);
-    // A host older than turns and slots sends neither, nor the chats waiting, the grants, the
-    // merge trains and the messages chats sent each other.
+    // A host older than turns and slots sends neither, nor the chats waiting, the grants, what is
+    // under way, the merge trains and the messages chats sent each other.
     expect(pcSnapshotSchema.parse({ reservations: [] })).toEqual({
       revision: 0,
       reservations: [],
@@ -84,6 +87,7 @@ describe('lulls, turns, build slots and what ran beside a measurement', () => {
       waiting: [],
       waits: [],
       grants: [],
+      works: [],
       trains: [],
       messages: [],
     });
@@ -305,33 +309,35 @@ describe('where each chat stands, for its row in the sidebar and its running rep
     ({ bench: 'Chunk benchmark', lander: 'Square pin' })[id] ?? 'Another chat';
 
   it('marks the chat reserving, the chats waiting and the one holding a landing turn', () => {
-    expect(pcChatState(snapshot, 'bench', titles)).toEqual({
-      kind: 'reserving',
-      measuring: false,
-      title: 'Reserving the computer: Benchmark of chunk meshing',
-    });
-    expect(
-      pcChatState({ ...snapshot, reservations: [reservation({ phase: 'open' })] }, 'bench', titles),
-    ).toMatchObject({ kind: 'reserving', measuring: true });
-    expect(pcChatState(snapshot, 'held', titles)).toEqual({
-      kind: 'waiting',
-      title: 'Waiting for the computer: Chunk benchmark reserved it: Benchmark of chunk meshing',
-    });
-    expect(pcChatState(snapshot, 'next', titles)?.kind).toBe('waiting');
-    expect(pcChatState(snapshot, 'builder', titles)?.title).toBe(
+    const marks = (id: string, of = snapshot) => pcMarks(of, [id], titles);
+    expect(marks('bench')).toEqual([
+      {
+        kind: 'reserving',
+        measuring: false,
+        title: 'Reserving the computer: Benchmark of chunk meshing',
+      },
+    ]);
+    expect(marks('bench', { ...snapshot, reservations: [reservation({ phase: 'open' })] })).toEqual(
+      [{ kind: 'reserving', measuring: true, title: 'Measuring: Benchmark of chunk meshing' }],
+    );
+    expect(marks('held')).toEqual([
+      {
+        kind: 'waiting',
+        title: 'Waiting for the computer: Chunk benchmark reserved it: Benchmark of chunk meshing',
+      },
+    ]);
+    expect(marks('next').map((mark) => mark.kind)).toEqual(['waiting']);
+    expect(marks('builder')[0].title).toBe(
       'Waiting for a build slot: First in line · Tools\\Build.ps1 -Candidate',
     );
-    expect(pcChatState(snapshot, 'gamer', titles)?.title).toBe(
+    expect(marks('gamer')[0].title).toBe(
       'Waiting for room for a game or test run: 1 ahead in line · Run-Game.ps1',
     );
-    expect(pcChatState(snapshot, 'queued', titles)?.title).toBe(
+    expect(marks('queued')[0].title).toBe(
       'Waiting for its turn: Square pin holds the landing turn: Final pipeline and push',
     );
-    expect(pcChatState(snapshot, 'lander', titles)).toEqual({
-      kind: 'turn',
-      title: 'Holding the landing turn',
-    });
-    expect(pcChatState(snapshot, 'idle', titles)).toBeUndefined();
+    expect(marks('lander')).toEqual([{ kind: 'turn', title: 'Holding the landing turn' }]);
+    expect(marks('idle')).toEqual([]);
   });
 
   it("gives a waiting chat's reply its card, with when its wait began where known", () => {
@@ -363,10 +369,10 @@ describe('where each chat stands, for its row in the sidebar and its running rep
     expect(pcTurnNote(held, now)).toBeUndefined();
     expect(pcTurnNote(kept, now)).toBe('its reply ended: kept for its next reply, 4 min left');
     expect(pcTurnNote(stalled, now)).toBe('its work used no CPU for 12 min');
-    expect(pcChatState({ ...snapshot, turns: [kept] }, 'lander', titles)?.title).toBe(
+    expect(pcMarks({ ...snapshot, turns: [kept] }, ['lander'], titles)[0].title).toBe(
       'Holding the landing turn: its reply ended, and it waits a few minutes for the next',
     );
-    expect(pcChatState({ ...snapshot, turns: [stalled] }, 'lander', titles)?.title).toBe(
+    expect(pcMarks({ ...snapshot, turns: [stalled] }, ['lander'], titles)[0].title).toBe(
       'Holding the landing turn: the work it runs uses no CPU and may have stalled',
     );
     const record = (endedBy: string) =>
@@ -453,7 +459,7 @@ describe('where each chat stands, for its row in the sidebar and its running rep
       )?.heading,
     ).toBe('Waiting for a lull to measure');
     expect(pcWaitCard(holding, 'bench', titles)).toBeUndefined();
-    expect(pcChatState(holding, 'bench', titles)?.kind).toBe('reserving');
+    expect(pcMarks(holding, ['bench'], titles).map((mark) => mark.kind)).toEqual(['reserving']);
     // One in line names the reservation ahead of it and what that one waits for.
     expect(pcHold(snapshot, 'next', titles)).toMatchObject({
       kind: 'line',
@@ -561,9 +567,241 @@ describe('where each chat stands, for its row in the sidebar and its running rep
     });
     expect(old.waiting).toEqual([]);
     expect(old.grants).toEqual([]);
+    expect(old.works).toEqual([]);
+    expect(old.buildSlots).toBeUndefined();
     expect(old.trains).toEqual([]);
     expect(old.slots[0].weight).toBe('build');
     expect(old.reservations[0].scope).toBe('computer');
+  });
+});
+
+// Requested 2026-12-16: "add both the icon and the info card while running the thing (not just
+// while waiting)".
+describe('what a chat has under way once its wait ended', () => {
+  const titles = (id: string) =>
+    ({ builder: 'Square pin', next: 'Fed rivers' })[id] ?? 'Another chat';
+  const landing = 'the landing of github.com/simpx-tech/bluevox';
+  const turn = (id: string, conversationId: string, grantedAt?: number) => ({
+    id,
+    name: landing,
+    landing: true,
+    conversationId,
+    purpose: 'Final check and push',
+    askedAt: 1,
+    grantedAt,
+  });
+  const running = pcSnapshotSchema.parse({
+    reservations: [],
+    buildSlots: 4,
+    works: [
+      {
+        conversationId: 'builder',
+        weight: 'build',
+        label: 'Build the merged candidate `Tools/Build.ps1 -Candidate`',
+        since: 100,
+        bytes: 9 * GB,
+        waitedMs: 21_400,
+      },
+      {
+        conversationId: 'several',
+        weight: 'build',
+        label: '`cd "C:\\My games\\next" && cargo check`',
+        since: 200,
+      },
+      { conversationId: 'several', weight: 'light', label: '`Tools/Build.ps1 -Check`', since: 150 },
+      {
+        conversationId: 'several',
+        weight: 'run',
+        run: 'tests',
+        label: 'Run the suite `Tools/Run-Tests.ps1`',
+        since: 300,
+        bytes: 8 * GB,
+      },
+      { conversationId: 'player', weight: 'run', run: 'game', label: '`Run-Game.ps1`', since: 400 },
+      {
+        conversationId: 'maker',
+        weight: 'run',
+        run: 'editor',
+        label: '`Run-Editor.ps1`',
+        since: 500,
+      },
+    ],
+    slots: [
+      { conversationId: 'next', label: 'b', since: 1, why: 'slots' },
+      { conversationId: 'short', label: 'r', weight: 'run', since: 1, why: 'room' },
+      { conversationId: 'ready', label: 'k', since: 1, granted: true },
+    ],
+    turns: [turn('t1', 'builder', 50), turn('t2', 'next')],
+  });
+
+  it('says what a build runs, the memory and the slots it takes, how long it waited and who waits', () => {
+    const [build, held, ...rest] = pcActive(running, 'builder');
+    expect(rest).toEqual([]);
+    expect(build).toMatchObject({ kind: 'build', heading: 'Building', since: 100 });
+    expect(build.tasks.map((task) => task.label)).toEqual([
+      'Build the merged candidate `Tools/Build.ps1 -Candidate`',
+    ]);
+    expect(build.facts).toEqual([
+      { label: 'Memory', value: '9.0 GB set aside' },
+      { label: 'Build slots', value: '2 of 4 in use' },
+      { label: 'Waited', value: '21s' },
+      // A slot kept for a chat is no wait any more.
+      { label: 'Waiting for room', chats: ['next', 'short'] },
+    ]);
+    // Under the landing turn it holds, which another chat waits for.
+    expect(held).toMatchObject({
+      kind: 'turn',
+      heading: 'Holding the landing turn',
+      purpose: 'Final check and push',
+      since: 50,
+      turn: { id: 't1' },
+      facts: [
+        { label: 'Lands on', value: 'github.com/simpx-tech/bluevox' },
+        { label: 'Waiting for it', chats: ['next'] },
+      ],
+    });
+    expect(pcMarks(running, ['builder'], titles)).toEqual([
+      { kind: 'build', title: 'Building: Build the merged candidate' },
+      { kind: 'turn', title: 'Holding the landing turn' },
+    ]);
+  });
+
+  it('gathers what a chat runs side by side by kind, and names a run by what it is', () => {
+    const [builds, tests, ...rest] = pcActive(running, 'several');
+    expect(rest).toEqual([]);
+    expect(builds).toMatchObject({ kind: 'build', heading: 'Building', since: 150 });
+    expect(builds.tasks).toHaveLength(2);
+    // Each of several says its own memory beside it, rather than one of them for all.
+    expect(builds.facts.map((fact) => fact.label)).toEqual(['Build slots', 'Waiting for room']);
+    expect(tests).toMatchObject({ kind: 'tests', heading: 'Running tests', since: 300 });
+    // Only what waits for memory waits on a run, which takes no slot.
+    expect(tests.facts).toEqual([
+      { label: 'Memory', value: '8.0 GB set aside' },
+      { label: 'Waiting for room', chats: ['short'] },
+    ]);
+    expect(pcMarks(running, ['several'], titles).map((mark) => mark.title)).toEqual([
+      'Building: cargo check, 1 more',
+      'Running tests: Run the suite',
+    ]);
+    expect(pcActive(running, 'player')[0]).toMatchObject({
+      kind: 'game',
+      heading: 'Running a game',
+    });
+    expect(pcActive(running, 'maker')[0]).toMatchObject({
+      kind: 'game',
+      heading: 'Running an editor',
+    });
+    expect(
+      pcActive(
+        { ...running, works: running.works.filter((task) => task.weight === 'light') },
+        'several',
+      )[0],
+    ).toMatchObject({ heading: 'Building a few files' });
+    expect(pcActive(running, 'idle')).toEqual([]);
+  });
+
+  it('counts builds outside Agent Studio among the slots in use, never more than there are', () => {
+    const outside = { label: 'A build of yours: cl.exe with 6 compilers' };
+    const slots = (running_: object[]) =>
+      pcActive(
+        {
+          ...running,
+          builds: pcSnapshotSchema.parse({
+            reservations: [],
+            builds: { running: running_, slots: 4 },
+          }).builds,
+        },
+        'builder',
+      )[0].facts.find((fact) => fact.label === 'Build slots')?.value;
+    expect(slots([{ conversationId: 'builder', label: 'x' }, outside])).toBe('3 of 4 in use');
+    expect(slots([outside, outside, outside])).toBe('4 of 4 in use');
+  });
+
+  it('takes what a chat runs while it measures as its measurement', () => {
+    const measuring = {
+      ...running,
+      reservations: [
+        reservation({
+          conversationId: 'several',
+          phase: 'open',
+          openedAt: 90,
+          minutes: 5,
+          scope: 'gpu',
+        }),
+        reservation({ id: 'pc-2', conversationId: 'next' }),
+      ],
+      waiting: ['held'],
+    };
+    const items = pcActive(measuring, 'several');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'measuring',
+      heading: 'Measuring',
+      purpose: 'Benchmark of chunk meshing',
+      since: 90,
+      facts: [
+        { label: 'Takes about', value: '5 min' },
+        { label: 'Holds', value: 'GPU work only' },
+        { label: 'Waiting for it', chats: ['held'] },
+        { label: 'In line after it', chats: ['next'] },
+      ],
+    });
+    expect(items[0].tasks).toHaveLength(3);
+    expect(pcMarks(measuring, ['several'], titles)).toEqual([
+      { kind: 'reserving', measuring: true, title: 'Measuring: Benchmark of chunk meshing' },
+    ]);
+    // Before its window opens it may still build what it measures.
+    const waiting = {
+      ...measuring,
+      reservations: [{ ...measuring.reservations[0], phase: 'lull' as const }],
+    };
+    expect(pcMarks(waiting, ['several'], titles).map((mark) => mark.kind)).toEqual([
+      'reserving',
+      'build',
+      'tests',
+    ]);
+  });
+
+  it('marks a comparison with what any of its runs waits for or has under way', () => {
+    expect(pcMarks(running, ['builder', 'next', 'player'], titles)).toEqual([
+      {
+        kind: 'waiting',
+        title: 'Waiting for a build slot: First in line · b',
+      },
+      { kind: 'build', title: 'Building: Build the merged candidate' },
+      { kind: 'turn', title: 'Holding the landing turn' },
+      { kind: 'game', title: 'Running a game: Run-Game.ps1' },
+    ]);
+    expect(pcMarks(running, ['player', 'maker'], titles)).toEqual([
+      { kind: 'game', title: 'Running a game: Run-Game.ps1 · Running an editor: Run-Editor.ps1' },
+    ]);
+  });
+
+  it('shows a build once it has run a moment, or at once when it waited for its slot', () => {
+    const [waited, , , tests] = running.works;
+    expect(pcTaskShown(waited, 100)).toBe(true);
+    expect(pcTaskShown(tests, 300 + 1999)).toBe(false);
+    expect(pcTaskShown(tests, 300 + 2000)).toBe(true);
+  });
+
+  it('leaves the folder a command first goes to out of a single line', () => {
+    expect(pcShortLabel('Lint `cd /c/Users/me/next && cargo clippy`')).toBe('Lint `cargo clippy`');
+    expect(pcShortLabel('`Set-Location "D:\\My games"; Tools\\Build.ps1`')).toBe(
+      '`Tools\\Build.ps1`',
+    );
+    expect(pcShortLabel("`cd '/home/me/a b' && make`")).toBe('`make`');
+    // Going there is all it does, or not what comes first.
+    expect(pcShortLabel('`cd /c/Users/me/next`')).toBe('`cd /c/Users/me/next`');
+    expect(pcShortLabel('`cd /c/Users/me/next && `')).toBe('`cd /c/Users/me/next && `');
+    expect(pcShortLabel('`make && cd out`')).toBe('`make && cd out`');
+    expect(pcShortLabel('Go to cd x && y')).toBe('Go to cd x && y');
+  });
+
+  it('says in the footer what runs, which alone leaves the gauge quiet', () => {
+    const alone = { ...running, slots: [], turns: [] };
+    expect(pcBusy(alone)).toBe(false);
+    expect(pcQueueTitle(alone)).toBe('3 builds run · 3 game or test runs');
+    expect(pcQueueTitle({ ...alone, works: alone.works.slice(0, 1) })).toBe('1 build runs');
   });
 });
 
@@ -626,11 +864,39 @@ describe('merge trains', () => {
   });
 
   it('gives a chat whose branch rides or waits its card, and a lander waiting behind the train its holder', () => {
-    expect(pcWaitCard(snapshot, 'rivers', titles)).toEqual({
-      heading: 'Landing on the merge train',
-      detail: '1 on the train · worktree-rivers · github.com/simpx-tech/bluevox',
-      since: 10,
-    });
+    expect(pcWaitCard(snapshot, 'rivers', titles)).toBeUndefined();
+    const works = pcSnapshotSchema.parse({
+      reservations: [],
+      works: [{ conversationId: train, weight: 'build', label: 'x', since: 10, bytes: 28 * GB }],
+    }).works;
+    expect(pcActive({ ...snapshot, works }, 'rivers')).toEqual([
+      {
+        id: train,
+        kind: 'train',
+        heading: 'Landing on the merge train',
+        purpose: 'Work of rivers',
+        since: 10,
+        tasks: [],
+        facts: [
+          { label: 'Branch', value: '`worktree-rivers`' },
+          { label: 'Lands on', value: 'github.com/simpx-tech/bluevox' },
+          { label: 'Memory', value: '28 GB set aside' },
+          { label: 'Waiting for the next', chats: ['ui', 'art'] },
+        ],
+      },
+    ]);
+    expect(pcMarks(snapshot, ['rivers'], titles)).toEqual([
+      { kind: 'train', title: 'Landing on the merge train: Work of rivers' },
+    ]);
+    // With a newer commit queued behind the one on its way, it lands and waits.
+    const both = {
+      ...snapshot,
+      trains: [{ ...snapshot.trains[0], cars: [...snapshot.trains[0].cars, car('rivers')] }],
+    };
+    expect(pcMarks(both, ['rivers'], titles).map((mark) => mark.kind)).toEqual([
+      'waiting',
+      'train',
+    ]);
     expect(pcWaitCard(snapshot, 'ui', titles)?.detail).toBe(
       'Next, after the train running now · worktree-ui · github.com/simpx-tech/bluevox',
     );
@@ -638,8 +904,16 @@ describe('merge trains', () => {
     expect(pcWaitCard(snapshot, 'lander', titles)?.detail).toBe(
       'Merge train of github.com/simpx-tech/bluevox holds the landing turn: merge train of 1 branch',
     );
-    expect(pcChatState(snapshot, 'ui', titles)?.kind).toBe('waiting');
+    expect(pcMarks(snapshot, ['ui'], titles).map((mark) => mark.kind)).toEqual(['waiting']);
     expect(pcBusy(snapshot)).toBe(true);
+    // Nobody waits for a train whose cars all ride.
+    expect(
+      pcBusy({
+        ...snapshot,
+        turns: [],
+        trains: [{ ...snapshot.trains[0], cars: [car('rivers', true)] }],
+      }),
+    ).toBe(false);
     expect(pcQueueTitle(snapshot)).toBe(
       '1 chat waits for a turn · 1 branch lands on a merge train · 2 branches wait for a merge train',
     );

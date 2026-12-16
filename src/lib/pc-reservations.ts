@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toolElapsed } from './activity';
 import { formatBytes } from './tool-output';
 
 /**
@@ -90,6 +91,24 @@ export const pcGrantSchema = z.object({
   label: z.string().optional(),
 });
 export type PcGrant = z.infer<typeof pcGrantSchema>;
+/**
+ * A build or a run under way, from its start to its end (requested 2026-12-16): a chat's, a
+ * workflow's job's or a merge train's, with the memory set aside for it and how long it waited for
+ * its slot or for room. Its grant says less: one outlives a short build by half a minute, and a
+ * chat holds one, whatever it runs side by side.
+ */
+export const pcTaskSchema = z.object({
+  conversationId: z.string(),
+  weight: pcWeightSchema,
+  /** What a run is: tests of an engine, a game or an editor. */
+  run: z.enum(['tests', 'game', 'editor']).optional().catch(undefined),
+  /** Its description and its command in backticks. */
+  label: z.string(),
+  since: z.number(),
+  bytes: z.number().optional(),
+  waitedMs: z.number().optional(),
+});
+export type PcTask = z.infer<typeof pcTaskSchema>;
 /** A chat waiting in pc_wait for a reservation of the computer, since when, and what it asked to run. */
 export const pcWaitSchema = z.object({
   conversationId: z.string(),
@@ -156,6 +175,10 @@ export const pcSnapshotSchema = z.object({
   /** The same waits, with since when and what each chat asked to run. */
   waits: z.array(pcWaitSchema).catch([]),
   grants: z.array(pcGrantSchema).catch([]),
+  /** The builds and runs under way, earliest first. */
+  works: z.array(pcTaskSchema).catch([]),
+  /** How many builds run at once here. */
+  buildSlots: z.number().optional().catch(undefined),
   trains: z.array(pcTrainSchema).catch([]),
   builds: pcBuildsSchema.optional().catch(undefined),
   /** Messages chats sent each other that their readers have not read yet, oldest first. */
@@ -182,55 +205,86 @@ export function pcJob(id: string): { kind: 'workflow' | 'screen'; owner: string 
     }
   return undefined;
 }
+/** Whether an id stands for a repository's merge train, whose name then says what it runs. */
+export const pcTrain = (conversationId: string) => conversationId.startsWith(TRAIN);
 /** The name of a chat, or of a repository's merge train where its id stands for one. */
 export const pcName = (conversationId: string, title: (conversationId: string) => string) =>
-  conversationId.startsWith(TRAIN)
+  pcTrain(conversationId)
     ? `Merge train of ${conversationId.slice(TRAIN.length)}`
     : title(conversationId);
 
 /**
  * Where a chat stands with this computer, which its row in the sidebar marks before its plan's
  * count and running time (requested 2026-11-26): it reserves the computer (`measuring` once its
- * window opened), or holds a named reservation such as a landing turn, or waits, for the computer
- * another chat reserved, a build slot, room for a game or test run, or its turn. Waiting shows
- * before holding.
+ * window opened), waits, for the computer another chat reserved, a build slot, room for a game or
+ * test run, or its turn, or has something under way (`pcActive`, requested 2026-12-16: "add both the
+ * icon and the info card while running the thing (not just while waiting)"). A chat may do several
+ * at once, such as build under the landing turn it holds, and shows a mark for each.
  */
-export type PcChatState =
-  | { kind: 'reserving'; measuring: boolean; title: string }
-  | { kind: 'waiting'; title: string }
-  | { kind: 'turn'; title: string };
+export type PcMark = {
+  kind: 'reserving' | 'waiting' | Exclude<PcActiveKind, 'measuring'>;
+  /** Its reservation's window opened. */
+  measuring?: boolean;
+  title: string;
+};
 
 const turnName = (turn: PcTurn) => (turn.landing ? 'the landing turn' : turn.name);
+/**
+ * A label on a single line: its command without the folder it first goes to, which would take the
+ * room of what it runs.
+ */
+export const pcShortLabel = (label: string) =>
+  label.replace(
+    /`(?:cd|pushd|set-location)\s+(?:"[^"]*"|'[^']*'|[^\s;&]+)\s*(?:&&|;)\s*(?=[^\s`])/i,
+    '`',
+  );
+/** A command's description, or the command itself where it has none. */
+const described = (label: string) => {
+  const [description, command] = pcShortLabel(label).split('`');
+  return description.trim() || (command ?? '').trim();
+};
 
-export function pcChatState(
+/** The marks of a row that stands for `chats`: one chat, or every run of a comparison. */
+export function pcMarks(
   snapshot: PcHoldSnapshot,
-  conversationId: string,
+  chats: readonly string[],
   title: (conversationId: string) => string,
-): PcChatState | undefined {
-  const reserved = snapshot.reservations.findIndex((r) => r.conversationId === conversationId);
-  if (reserved === 0) {
-    const first = snapshot.reservations[0];
-    return {
+): PcMark[] {
+  const marks: PcMark[] = [];
+  const add = (mark: PcMark) => {
+    const same = marks.find((m) => m.kind === mark.kind);
+    if (same) same.title += ` · ${mark.title}`;
+    else marks.push(mark);
+  };
+  const [first] = snapshot.reservations;
+  if (first && chats.includes(first.conversationId))
+    add({
       kind: 'reserving',
       measuring: first.phase === 'open',
-      title: `Reserving the computer: ${first.purpose}`,
-    };
+      title: `${first.phase === 'open' ? 'Measuring' : 'Reserving the computer'}: ${first.purpose}`,
+    });
+  for (const id of chats) {
+    const wait = pcWaitCard(snapshot, id, title);
+    if (wait) add({ kind: 'waiting', title: [wait.heading, wait.detail].join(': ') });
   }
-  const wait = pcWaitCard(snapshot, conversationId, title);
-  if (wait) return { kind: 'waiting', title: [wait.heading, wait.detail].join(': ') };
-  const held = snapshot.turns.find(
-    (turn) => turn.conversationId === conversationId && turn.grantedAt != null,
-  );
-  if (held) {
-    const note =
-      held.keptUntil != null
-        ? ': its reply ended, and it waits a few minutes for the next'
+  for (const item of chats.flatMap((id) => pcActive(snapshot, id))) {
+    if (item.kind === 'measuring') continue;
+    const held = item.turn;
+    const about = held
+      ? held.keptUntil != null
+        ? 'its reply ended, and it waits a few minutes for the next'
         : held.stalledAt != null
-          ? ': the work it runs uses no CPU and may have stalled'
-          : '';
-    return { kind: 'turn', title: `Holding ${turnName(held)}${note}` };
+          ? 'the work it runs uses no CPU and may have stalled'
+          : undefined
+      : [
+          item.purpose ?? described(item.tasks[0]?.label ?? ''),
+          item.tasks.length > 1 && `${item.tasks.length - 1} more`,
+        ]
+          .filter(Boolean)
+          .join(', ');
+    add({ kind: item.kind, title: [item.heading, about].filter(Boolean).join(': ') });
   }
-  return undefined;
+  return marks;
 }
 
 /**
@@ -252,7 +306,7 @@ export function pcWaitCard(
 
 /** What `pcHold` reads of a snapshot; what a page from before a field existed lacks is empty. */
 export type PcHoldSnapshot = Pick<PcSnapshot, 'reservations' | 'turns' | 'slots' | 'waiting'> &
-  Partial<Pick<PcSnapshot, 'trains' | 'waits' | 'grants' | 'builds'>>;
+  Partial<Pick<PcSnapshot, 'trains' | 'waits' | 'grants' | 'builds' | 'works' | 'buildSlots'>>;
 
 /** Work that holds a wait up: another chat's command or tool call, a build, a chat handing over. */
 export type PcWork = {
@@ -278,7 +332,8 @@ export type PcWork = {
  * - `slot`: its build waits for a build slot;
  * - `room`: its game or test run, or its build of a few files, waits for free memory;
  * - `turn`: it waits for its turn at a named reservation, such as a repository's landing turn;
- * - `train`: its branch waits for, or rides, a repository's merge train.
+ * - `train`: its branch waits for a repository's merge train.
+ * Once a wait ends, what it waited for is under way (`pcActive`).
  */
 export type PcHold = {
   kind: 'computer' | 'window' | 'line' | 'slot' | 'room' | 'turn' | 'train';
@@ -308,6 +363,8 @@ export type PcHold = {
 };
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** What the turns at one name share. */
+const turnKey = (turn: PcTurn) => (turn.landing ? `landing:${turn.name}` : turn.name.toLowerCase());
 /** A turn's name as a fact: the repository a landing turn lands on, or the name. */
 const turnFact = (turn: PcTurn) =>
   turn.landing
@@ -520,8 +577,7 @@ export function pcHold(
     (t) => t.conversationId === conversationId && t.grantedAt == null,
   );
   if (turn) {
-    const key = (t: PcTurn) => (t.landing ? `landing:${t.name}` : t.name.toLowerCase());
-    const same = snapshot.turns.filter((t) => key(t) === key(turn));
+    const same = snapshot.turns.filter((t) => turnKey(t) === turnKey(turn));
     const holder = same.find((t) => t.grantedAt != null);
     const ahead = same.filter((t) => t.grantedAt == null).indexOf(turn);
     return {
@@ -547,35 +603,31 @@ export function pcHold(
     };
   }
   for (const train of snapshot.trains ?? []) {
-    const car = train.cars.find((c) => c.conversationId === conversationId);
+    const car = train.cars.find((c) => c.conversationId === conversationId && !c.riding);
     if (!car) continue;
     const riding = train.cars.filter((c) => c.riding);
     const ahead = train.cars.filter((c) => !c.riding).indexOf(car);
-    const place = car.riding
-      ? `${riding.length} on the train`
-      : ahead > 0
+    const place =
+      ahead > 0
         ? `${ahead} ahead in line`
         : train.startedAt != null
           ? 'Next, after the train running now'
           : 'Next';
     return {
       kind: 'train',
-      heading: car.riding ? 'Landing on the merge train' : 'Waiting for the merge train',
+      heading: 'Waiting for the merge train',
       detail: [place, car.branch, train.repository].join(' · '),
-      since: car.riding ? (train.startedAt ?? car.queuedAt) : car.queuedAt,
-      reason: car.riding
-        ? "The repository's own script merges, checks and pushes the branches on the train"
-        : train.startedAt != null
+      since: car.queuedAt,
+      reason:
+        train.startedAt != null
           ? 'A train is landing other branches now'
           : 'The train waits for the landing turn and a build slot',
-      work: car.riding
-        ? []
-        : riding.map((other) => ({
-            conversationId: other.conversationId,
-            label: `\`${other.branch}\` · ${other.purpose}`,
-            since: train.startedAt,
-          })),
-      workHeading: !car.riding && riding.length ? 'On the train now' : undefined,
+      work: riding.map((other) => ({
+        conversationId: other.conversationId,
+        label: `\`${other.branch}\` · ${other.purpose}`,
+        since: train.startedAt,
+      })),
+      workHeading: riding.length ? 'On the train now' : undefined,
       facts: facts(
         { label: 'Branch', value: `\`${car.branch}\`` },
         { label: 'Repository', value: train.repository },
@@ -586,19 +638,175 @@ export function pcHold(
   return undefined;
 }
 
+/**
+ * What a chat has under way on this computer, each with its own icon: its measurement, builds, test
+ * runs, a game or an editor, its branch on a merge train, or a turn it holds.
+ */
+export type PcActiveKind = 'measuring' | 'build' | 'tests' | 'game' | 'train' | 'turn';
+export type PcActive = {
+  /** Tells it from the others its chat has. */
+  id: string;
+  kind: PcActiveKind;
+  heading: string;
+  /** What a measurement, a turn or a branch is for. */
+  purpose?: string;
+  since?: number;
+  /** The builds and runs it is. */
+  tasks: PcTask[];
+  /** The turn it holds, whose note says when it may end (`pcTurnNote`). */
+  turn?: PcTurn;
+  /** Short facts, a command or a branch in backticks, or the chats a fact names. */
+  facts: { label: string; value?: string; chats?: string[] }[];
+};
+
+/**
+ * How long a build or a run goes on before it shows, so that one that ends at once never flickers.
+ * One that waited for its slot shows as it starts, in the place of its wait.
+ */
+export const PC_TASK_SHOWN_AFTER = 2000;
+export const pcTaskShown = (task: PcTask, now: number) =>
+  task.waitedMs != null || now - task.since >= PC_TASK_SHOWN_AFTER;
+
+/** The icon of a build or a run: a hammer, a flask for tests, or a gamepad. */
+export const pcTaskKind = (task: PcTask) =>
+  task.weight !== 'run' ? 'build' : task.run === 'tests' ? 'tests' : 'game';
+const taskHeading = (kind: 'build' | 'tests' | 'game', tasks: PcTask[]) =>
+  kind === 'build'
+    ? tasks.every((task) => task.weight === 'light')
+      ? 'Building a few files'
+      : 'Building'
+    : kind === 'tests'
+      ? 'Running tests'
+      : tasks.every((task) => task.run === 'editor')
+        ? 'Running an editor'
+        : 'Running a game';
+
+/**
+ * What `conversationId` has under way here now, which its row marks and its running reply's card
+ * says, with who waits for it. What it runs while it measures is its measurement.
+ */
+export function pcActive(snapshot: PcHoldSnapshot, conversationId: string): PcActive[] {
+  type Fact = PcActive['facts'][number];
+  const facts = (...list: (Fact | false | undefined)[]) =>
+    list.filter((fact): fact is Fact => !!fact && (!fact.chats || fact.chats.length > 0));
+  const others = (ids: string[]) => [...new Set(ids)].filter((id) => id !== conversationId);
+  const works = snapshot.works ?? [];
+  const tasks = works.filter((task) => task.conversationId === conversationId);
+  const active: PcActive[] = [];
+
+  const [first, ...queued] = snapshot.reservations;
+  if (first?.conversationId === conversationId && first.phase === 'open')
+    active.push({
+      id: first.id,
+      kind: 'measuring',
+      heading: 'Measuring',
+      purpose: first.purpose,
+      since: first.openedAt ?? first.askedAt,
+      tasks,
+      facts: facts(
+        !!first.minutes && { label: 'Takes about', value: `${Math.round(first.minutes)} min` },
+        first.scope === 'gpu' && { label: 'Holds', value: 'GPU work only' },
+        { label: 'Waiting for it', chats: others(snapshot.waiting) },
+        { label: 'In line after it', chats: others(queued.map((r) => r.conversationId)) },
+      ),
+    });
+  else
+    for (const kind of ['build', 'tests', 'game'] as const) {
+      const run = tasks.filter((task) => pcTaskKind(task) === kind);
+      if (!run.length) continue;
+      const only = run.length === 1 ? run[0] : undefined;
+      // A build takes one of the slots; a build of a few files and a run take memory alone.
+      const slotted = run.some((task) => task.weight === 'build');
+      const slots = snapshot.buildSlots;
+      const building =
+        works.filter((task) => task.weight === 'build').length +
+        (snapshot.builds?.running.filter((build) => !build.conversationId).length ?? 0);
+      const waiting = snapshot.slots.filter(
+        (slot) =>
+          !slot.granted && (slotted || ['memory', 'compilers', 'room'].includes(slot.why ?? '')),
+      );
+      active.push({
+        id: kind,
+        kind,
+        heading: taskHeading(kind, run),
+        since: Math.min(...run.map((task) => task.since)),
+        tasks: run,
+        facts: facts(
+          only?.bytes != null && { label: 'Memory', value: `${formatBytes(only.bytes)} set aside` },
+          slotted &&
+            !!slots && {
+              label: 'Build slots',
+              value: `${Math.min(building, slots)} of ${slots} in use`,
+            },
+          only?.waitedMs != null && { label: 'Waited', value: toolElapsed(only.waitedMs) },
+          { label: 'Waiting for room', chats: others(waiting.map((slot) => slot.conversationId)) },
+        ),
+      });
+    }
+
+  for (const train of snapshot.trains ?? []) {
+    const car = train.cars.find((c) => c.riding && c.conversationId === conversationId);
+    if (!car) continue;
+    const building = works.find((task) => task.conversationId === train.id);
+    active.push({
+      id: train.id,
+      kind: 'train',
+      heading: 'Landing on the merge train',
+      purpose: car.purpose,
+      since: train.startedAt ?? car.queuedAt,
+      tasks: [],
+      facts: facts(
+        { label: 'Branch', value: `\`${car.branch}\`` },
+        { label: 'Lands on', value: train.repository },
+        building?.bytes != null && {
+          label: 'Memory',
+          value: `${formatBytes(building.bytes)} set aside`,
+        },
+        {
+          label: 'On the train with it',
+          chats: others(train.cars.filter((c) => c.riding).map((c) => c.conversationId)),
+        },
+        {
+          label: 'Waiting for the next',
+          chats: others(train.cars.filter((c) => !c.riding).map((c) => c.conversationId)),
+        },
+      ),
+    });
+  }
+
+  for (const turn of snapshot.turns) {
+    if (turn.conversationId !== conversationId || turn.grantedAt == null) continue;
+    active.push({
+      id: turn.id,
+      kind: 'turn',
+      heading: `Holding ${turnName(turn)}`,
+      purpose: turn.purpose,
+      since: turn.grantedAt,
+      tasks: [],
+      turn,
+      facts: facts(turn.landing && turnFact(turn), {
+        label: 'Waiting for it',
+        chats: others(
+          snapshot.turns
+            .filter((t) => t.grantedAt == null && turnKey(t) === turnKey(turn))
+            .map((t) => t.conversationId),
+        ),
+      }),
+    });
+  }
+  return active;
+}
+
 /** Named reservations by name, each with its holder first, in the order they were asked for. */
 export function pcTurnGroups(turns: readonly PcTurn[]): { name: string; turns: PcTurn[] }[] {
   const groups = new Map<string, PcTurn[]>();
-  for (const turn of turns) {
-    const key = turn.landing ? `landing:${turn.name}` : turn.name.toLowerCase();
-    groups.set(key, [...(groups.get(key) ?? []), turn]);
-  }
+  for (const turn of turns) groups.set(turnKey(turn), [...(groups.get(turnKey(turn)) ?? []), turn]);
   return [...groups.values()].map((list) => ({ name: list[0].name, turns: list }));
 }
 
 /**
- * Whether anything waits or lands on this computer: a reservation, a build for a slot, a turn, or
- * a merge train.
+ * Whether the computer is reserved or anything waits on it: a build for a slot, a chat for its
+ * turn, or a branch for a merge train. What is only under way leaves the indicator quiet.
  */
 export const pcBusy = (
   snapshot: Pick<PcSnapshot, 'reservations' | 'turns' | 'slots'> &
@@ -607,7 +815,7 @@ export const pcBusy = (
   snapshot.reservations.length > 0 ||
   snapshot.slots.length > 0 ||
   snapshot.turns.some((turn) => turn.grantedAt == null) ||
-  (snapshot.trains ?? []).some((train) => train.cars.length > 0);
+  (snapshot.trains ?? []).some((train) => train.cars.some((car) => !car.riding));
 
 /** The hover text of the indicator: who holds the computer, what for, and where it stands. */
 export function pcReservationTitle(
@@ -633,14 +841,21 @@ export function pcReservationTitle(
   return parts.join(' · ');
 }
 
-/** The hover text of the indicator while builds wait for a slot, chats for a turn or branches land. */
+/**
+ * The hover text of the indicator while builds and runs go on or wait for a slot, chats wait for a
+ * turn or branches land.
+ */
 export function pcQueueTitle(
-  snapshot: Pick<PcSnapshot, 'turns' | 'slots'> & Partial<Pick<PcSnapshot, 'trains'>>,
+  snapshot: Pick<PcSnapshot, 'turns' | 'slots'> & Partial<Pick<PcSnapshot, 'trains' | 'works'>>,
 ): string {
   const waiting = snapshot.turns.filter((turn) => turn.grantedAt == null).length;
   const cars = (snapshot.trains ?? []).flatMap((train) => train.cars);
   const riding = cars.filter((car) => car.riding).length;
+  const works = snapshot.works ?? [];
+  const runs = works.filter((task) => task.weight === 'run').length;
   return [
+    works.length - runs && plural(works.length - runs, 'build runs', 'builds run'),
+    runs && plural(runs, 'game or test run', 'game or test runs'),
     snapshot.slots.length &&
       `${snapshot.slots.length} ${snapshot.slots.length === 1 ? 'build waits' : 'builds wait'} for a slot`,
     waiting && `${waiting} ${waiting === 1 ? 'chat waits' : 'chats wait'} for a turn`,

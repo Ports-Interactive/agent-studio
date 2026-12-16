@@ -458,6 +458,126 @@ async fn installed_claude_reads_another_chats_message_while_it_waits() {
     assert!(parkable, "the CLI stays for the next reply");
 }
 
+/// Claude Code reports a command before it asks the gate, so the memory a build or a run is granted
+/// is its call's: the window shows each under way from its start to its end (requested 2026-12-16),
+/// and the last one's memory is free half a minute after it began, not two minutes.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_shows_a_build_and_a_test_run_under_way_until_each_ends() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let script = |name: &str, seconds: u32, says: &str| {
+        let path = root.path().join(name);
+        std::fs::write(&path, format!("sleep {seconds}\necho {says}\n")).unwrap();
+        path.to_string_lossy().replace('\\', "/")
+    };
+    let (build, tests) = (
+        script("build.sh", 8, "BUILT_OK"),
+        script("run-tests.sh", 6, "TESTS_OK"),
+    );
+    let text = format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly these two commands, the second once the first ended, each in the foreground and nothing else: bash '{build}' then bash '{tests}' . Answer with what both printed.");
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = crate::pool::Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-under-way-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+    )
+    .unwrap();
+    // What the window is told runs, each time it changes: a run by its kind, then whether it holds
+    // the memory it was granted.
+    let told: Arc<Mutex<Vec<(Instant, String)>>> = Arc::default();
+    let record = told.clone();
+    let broker = crate::reservations::Broker::new(
+        Box::new(move |snapshot| {
+            let works: Vec<String> = snapshot
+                .works
+                .iter()
+                .map(|work| {
+                    let held = if work.bytes.is_some() { " held" } else { "" };
+                    format!("{}{held}", work.run.unwrap_or(work.weight))
+                })
+                .collect();
+            let mut told = record.lock().unwrap();
+            let works = works.join(", ");
+            if told.last().is_none_or(|(_, last)| *last != works) {
+                told.push((Instant::now(), works));
+            }
+        }),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started(&request.run_id, &conversation);
+    // Calls reach the broker as the production runner hands them over.
+    let (follower, run) = (broker.clone(), request.run_id.clone());
+    let channel = EventSink::new(move |event| {
+        if let RunEvent::Tool { tool } = &event {
+            follower.tool(&run, tool);
+        }
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let result = tokio::time::timeout(
+        Duration::from_secs(180),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await;
+    process.kill().await;
+    let held = broker.snapshot().grants;
+    let told = told.lock().unwrap().clone();
+    eprintln!("{result:?}: {told:#?}, still held: {held:#?}");
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    assert!(
+        text.contains("BUILT_OK") && text.contains("TESTS_OK"),
+        "{text}"
+    );
+    let lasted = |work: &str| {
+        let began = told.iter().position(|(_, works)| works == work).unwrap();
+        told[began + 1].0.duration_since(told[began].0)
+    };
+    assert!(lasted("build held") >= Duration::from_secs(7));
+    assert!(lasted("tests held") >= Duration::from_secs(5));
+    assert_eq!(told.last().unwrap().1, "", "nothing is left under way");
+    // Its reply still counts as running here, so only the end of its call frees the memory.
+    let ended = Instant::now();
+    while !broker.snapshot().grants.is_empty() {
+        assert!(
+            ended.elapsed() < Duration::from_secs(45),
+            "the test run's memory is still held"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_reports_its_context_before_the_turn_ends() {

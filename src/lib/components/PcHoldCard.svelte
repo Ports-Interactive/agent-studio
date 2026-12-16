@@ -4,6 +4,7 @@
   import { clock } from '$lib/clock';
   import { pcTurnNote, type PcHold } from '$lib/pc-reservations';
   import { formatBytes } from '$lib/tool-output';
+  import PcLabel from './PcLabel.svelte';
   let {
     hold,
     self,
@@ -27,9 +28,6 @@
   const time = (at: number) =>
     new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const name = (id: string) => (id === self ? 'This chat' : title(id));
-  // A label names a call by its description, then its command in backticks.
-  const parts = (label: string) =>
-    label.split('`').map((text, index) => ({ text, code: index % 2 === 1 }));
   const plain = (label: string) => label.replace(/`/g, '');
   // Where the measurement it waits for stands, which time moves on.
   const measured = $derived.by(() => {
@@ -58,11 +56,6 @@
     !!hold.turn && hold.turn.stalledAt != null && hold.turn.keptUntil == null,
   );
 </script>
-
-{#snippet label(text: string)}
-  {#each parts(text) as part, index (index)}{#if part.code}<code>{part.text}</code
-      >{:else}{part.text}{/if}{/each}
-{/snippet}
 
 {#snippet chat(id: string)}
   {#if open && id !== self && opens?.(id) !== false}<button
@@ -116,9 +109,10 @@
             {#if item.conversationId}<span class="pc-who">{@render chat(item.conversationId)}</span
               >{/if}
             <span class="pc-what" title={item.handOver ? undefined : plain(item.label)}
-              >{#if item.handOver}Asked to hand over what it holds{:else}{@render label(
-                  item.label,
-                )}{/if}</span
+              >{#if item.handOver}Asked to hand over what it holds{:else}<PcLabel
+                  text={item.label}
+                  short
+                />{/if}</span
             >
             {#if item.bytes}<span class="pc-meta">{formatBytes(item.bytes)}</span>{/if}
             {#if item.since != null}<span class="pc-meta">{since(item.since)}</span>{/if}
@@ -132,7 +126,7 @@
       {#each hold.facts as fact (fact.label)}
         <div class:wide={fact.wide}>
           <dt>{fact.label}</dt>
-          <dd title={plain(fact.value)}>{@render label(fact.value)}</dd>
+          <dd title={plain(fact.value)}><PcLabel text={fact.value} /></dd>
         </div>
       {/each}
     </dl>
@@ -312,10 +306,6 @@
   .pc-facts .wide dd {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
   }
   .pc-actions {
     display: flex;

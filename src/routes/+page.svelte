@@ -112,18 +112,21 @@
   import Spinner from '$lib/components/Spinner.svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
+    pcActive,
     pcBusy,
-    pcChatState,
     pcHold,
+    pcMarks,
     pcName,
     pcJob,
     pcQueueTitle,
     pcReservationTitle,
+    pcTaskShown,
     type PcBuilds,
     type PcGrant,
     type PcMessage,
     type PcReservation,
     type PcSlot,
+    type PcTask,
     type PcTrain,
     type PcTurn,
     type PcWait,
@@ -139,6 +142,7 @@
   import CompactingMark from '$lib/components/CompactingMark.svelte';
   import GaugeMark from '$lib/components/GaugeMark.svelte';
   import HourglassMark from '$lib/components/HourglassMark.svelte';
+  import WorkMark from '$lib/components/WorkMark.svelte';
   import MonitorMark from '$lib/components/MonitorMark.svelte';
   import {
     abandonedReplyError,
@@ -2895,6 +2899,16 @@
   // The memory builds and runs hold, and the builds running while others wait for room.
   let pcGrants = $state<PcGrant[]>([]);
   let pcBuilds = $state<PcBuilds>();
+  // The builds and runs under way, and how many builds run at once here.
+  let pcWorks = $state<PcTask[]>([]);
+  let pcBuildSlots = $state<number>();
+  // Those that show: one that ends as it starts never does. The same list while none is that young,
+  // so that the rows reading it stay as they are from one second to the next.
+  const pcTasks = $derived(
+    pcWorks.every((task) => pcTaskShown(task, clock.now))
+      ? pcWorks
+      : pcWorks.filter((task) => pcTaskShown(task, clock.now)),
+  );
   // Messages chats sent each other that their agents have not read yet: each travels from its
   // sender's row in the sidebar to its reader's, which shows an envelope until it is read
   // (src/lib/sidebar-motion.ts). `flownMessages` holds those whose envelope may show: landed, or
@@ -2927,10 +2941,14 @@
     trains: pcTrains,
     grants: pcGrants,
     builds: pcBuilds,
+    works: pcTasks,
+    buildSlots: pcBuildSlots,
   });
-  // What the open chat waits for on this computer, a card in its running reply.
+  // What the open chat waits for on this computer, a card in its running reply, and what it has
+  // under way here once a wait ended, a card of its own.
   const activeHold = $derived(active ? pcHold(pcNow, active.id, pcChatTitle) : undefined);
-  // The chats that card names, which open from it.
+  const activeWork = $derived(active ? pcActive(pcNow, active.id) : undefined);
+  // The chats those cards name, which open from them.
   const holdChats = $derived(
     active
       ? {
@@ -2951,7 +2969,7 @@
   const pcTitle = $derived(
     [
       pcReservationTitle(pcReservations, pcChatTitle),
-      pcQueueTitle({ turns: pcTurns, slots: pcSlots, trains: pcTrains }),
+      pcQueueTitle({ turns: pcTurns, slots: pcSlots, trains: pcTrains, works: pcTasks }),
     ]
       .filter(Boolean)
       .join(' · ') || 'Reservations',
@@ -4342,6 +4360,8 @@
       pcTrains = snapshot.trains;
       pcGrants = snapshot.grants;
       pcBuilds = snapshot.builds;
+      pcWorks = snapshot.works;
+      pcBuildSlots = snapshot.buildSlots;
       pcMessages = snapshot.messages;
     });
     const stopUsageRefresh = watchUsageRefresh(refreshUsageConnection);
@@ -9781,17 +9801,19 @@
     !runningReply && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
-    snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const pc = pcChatState(
-    pcNow,
+    snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const compared = comparisonsByChat.get(
     c.id,
+  )}{@const standing = pcMarks(
+    pcNow,
+    compared ? compared.runs.map((run) => run.conversationId) : [c.id],
     pcChatTitle,
   )}{@const compacting = compactingNow(runningReply)}{@const mail = pcUnread.get(c.id)}{@const mailNote =
     mail && unreadNote(mail, pcChatTitle)}{@const notes = [
     ...rowNotes(finished, monitors, plan, snoozed),
     ...(compacting ? ['Compacting context'] : []),
     ...(mailNote ? [mailNote] : []),
-    ...(pc ? [pc.title] : []),
-  ]}{@const uses = rowUses(c, runningReply)}{@const compared = comparisonsByChat.get(c.id)}{@const current =
+    ...standing.map((mark) => mark.title),
+  ]}{@const uses = rowUses(c, runningReply)}{@const current =
     chatShown(c)}
   <div class="conversation-row" data-order={c.id}>
     <button
@@ -9852,19 +9874,20 @@
             aria-hidden="true"
             out:mailRead><Mail size={14} /></i
           >{/if}{/key}<!-- Where it stands with this computer, as the monitoring pulse marks a
-           monitor: reserving it, waiting for it (or a build slot, or its turn), or holding a landing
-           turn. The row's marks come before its plan's count, which stays beside its time (requested
+           monitor: reserving it, waiting for it (or a build slot, or its turn), building, running
+           tests or a game, riding a merge train, or holding a landing turn, each that holds. The
+           row's marks come before its plan's count, which stays beside its time (requested
            2026-12-07).
-      -->{#if pc?.kind === 'reserving'}<GaugeMark
-          class="conversation-reserving"
-          reading={pc.measuring ? 'measuring' : 'waiting'}
-        />{:else if pc?.kind === 'waiting'}<HourglassMark
-          class="conversation-held"
-        />{:else if pc?.kind === 'turn'}<Flag
-          size={14}
-          class="conversation-turn"
-          aria-hidden="true"
-        />{/if}{#if compacting}<CompactingMark
+      -->{#each standing as mark (mark.kind)}{#if mark.kind === 'reserving'}<GaugeMark
+            class="conversation-reserving"
+            reading={mark.measuring ? 'measuring' : 'waiting'}
+          />{:else if mark.kind === 'waiting'}<HourglassMark
+            class="conversation-held"
+          />{:else if mark.kind === 'turn'}<Flag
+            size={14}
+            class="conversation-turn"
+            aria-hidden="true"
+          />{:else}<WorkMark kind={mark.kind} class="conversation-working" />{/if}{/each}{#if compacting}<CompactingMark
           class="conversation-compacting"
         />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
           >{plan.count}/{plan.total}</small
@@ -9893,6 +9916,9 @@
 
 {#snippet comparedMessage(chat: Conversation, m: Message)}<MessageView
     message={m}
+    onHold={m.status === 'running' ? pcHold(pcNow, chat.id, pcChatTitle) : undefined}
+    underWay={m.status === 'running' ? pcActive(pcNow, chat.id) : undefined}
+    holdChats={holdChats && { ...holdChats, self: chat.id }}
     questionDrafts={m.runId ? questionDrafts[m.runId] : undefined}
     idle={waitsForWork(m)}
     background={messageBackgroundWork(m, hostBackground[chat.id], {
@@ -10979,6 +11005,7 @@
                     questionDrafts={m.runId ? questionDrafts[m.runId] : undefined}
                     idle={waitsForWork(m)}
                     onHold={m.status === 'running' ? activeHold : undefined}
+                    underWay={m.status === 'running' ? activeWork : undefined}
                     {holdChats}
                     background={messageBackgroundWork(m, hostBackground[active.id], {
                       earlier: carriedWork?.earlier.get(m.id),
@@ -11753,7 +11780,8 @@
     trains={pcTrains}
     waiting={pcWaiting}
     waits={pcWaits}
-    grants={pcGrants}
+    works={pcTasks}
+    buildSlots={pcBuildSlots}
     builds={pcBuilds}
     title={pcChatTitle}
     opens={(id) => workspace.conversations.some((c) => c.id === id)}

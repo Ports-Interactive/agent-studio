@@ -334,7 +334,13 @@ memory, which the broker holds for it until it ends.
   A grant ends once its call ended (or never started within two minutes), the chat's compilers
   stopped, since a build left in the background goes on after its call, and 30 seconds passed since
   it was granted (`settle_grants`); its file goes with it, and the app's start clears them all. The
-  window shows the grants held (`grants` in `pc_state`).
+  window shows the grants held (`grants` in `pc_state`). Claude Code reports a command as started
+  before it asks the gate, so the gate ties the grant to that call (`name_grant`); Codex may report
+  it after, and the call takes its grant then. Until 2026-12-16 only the latter happened, so a Claude
+  chat's grant ended two minutes after it began, as one never started: up to a minute and a half
+  after a short build, and while a longer game or test run still ran. A call that goes with the
+  reply that reported it, as one does when a message takes over a reply that waits for background
+  work, holds its grant while its chat's CLI still lists it.
 - **Waiting** is first come first served among builds; a run or a build of a few files behind a
   build that waits starts when there is room for it. A refused chat waits in `pc_wait`; when work
   ends, or the computer's two-second look finds room, a slot, or room for a run, is kept for the
@@ -672,19 +678,25 @@ the computer is reserved, or chats' builds wait for a slot or chats for a turn, 
 its purpose on hover with where it stands (waiting for a lull, for commands or for chats to hand
 over, measuring, chats waiting, reservations in line, builds and turns waiting), in the warning
 colour while other chats' work finishes and in the accent while the measurement runs; otherwise it
-is quiet and says Reservations. The window follows reservations through `studio-pc` events and
+is quiet and says Reservations. Builds, runs and branches landing that keep nobody waiting leave it
+quiet too, and its hover counts them. The window follows reservations through `studio-pc` events and
 `pc_state`; nothing about them is saved or synced.
 
 Each chat's row in the sidebar marks where it stands with this computer, before its plan's count
-(requested 2026-12-07) and running time, as the monitoring pulse marks a monitor (`pcChatState`,
-requested 2026-11-26): the gauge while it reserves the computer, its needle idling low, then in the
+(requested 2026-12-07) and running time, as the monitoring pulse marks a monitor (`pcMarks`,
+requested 2026-11-26), a mark for each thing that holds, and the row of a comparison those of every
+run of it: the gauge while it reserves the computer, its needle idling low, then in the
 accent once it measures, the needle swinging up to read, as the footer's does then
 (`GaugeMark.svelte`, requested 2026-12-06); an
 hourglass in the warning colour, its sand running and the glass turning over
 (`HourglassMark.svelte`), while it waits for the computer another chat reserved, a place in line to reserve it, a build slot, room for
-a game or test run, its turn, or its branch's merge train, waiting or on its way (`waiting` in
+a game or test run, its turn, or its branch's merge train (`waiting` in
 `pc_state` names the chats waiting in `pc_wait` for the computer, `trains` the trains and their
-cars); a quiet flag while it holds a landing turn. Its hover and accessible name say which. With
+cars); in the accent what it has under way once such a wait ended (`WorkMark.svelte`, requested
+2026-12-16: "add both the icon and the info card while running the thing (not just while waiting)"),
+a hammer that strikes while it builds, a flask that bubbles while it runs tests, a gamepad that
+rocks while it runs a game or an editor, and a train that rolls while its branch lands on a merge
+train; a quiet flag while it holds a landing turn. Its hover and accessible name say which. With
 Sidebar animations off in Settings → Appearance (requested 2026-12-07) these marks stand still, and a
 message between chats shows its envelope without its wire.
 
@@ -707,6 +719,29 @@ what this needs: `waits` (each chat waiting for the computer, since when and wha
 `label`, and, while builds or runs wait for room, `builds` (the builds running, chats' and others',
 how many run at once here and the memory free for new work, `note_builds`).
 
+What a chat has under way is in `works` of `pc_state` (`WorkView`, `works` in
+`reservations.rs`), earliest first: each call of a running reply that builds or runs an engine, a
+workflow's job and a merge train's build, with its label, since when, the memory its grant sets
+aside and how long it waited for its slot or for room, and for a run whether it is tests, a game or
+an editor (`builds::run_kind`). It tells more than the grants: a chat holds one grant, whatever it
+runs side by side, and a grant outlives a short build by up to half a minute. A build a reply left in
+the background stays its chat's until the CLI no longer lists it; a game, an editor or tests do while
+the chat still replies (a message that took the reply over), and left running after that they mark no
+row, as a server does not. The window is told as work begins and ends, whether or not anything is
+reserved, and shows a build or a run once it has gone on for two seconds, so that one that ends at
+once never flickers, or at once when it waited, in the place of its wait (`pcTaskShown`).
+
+The running reply of a chat with something under way shows it in a quiet card at the end of its live
+work, above a wait's (`pcActive`, `PcActiveCard.svelte`, `MessageView`'s `underWay`), a part for
+each: its builds, its tests, its game or editor, with each command, the memory set aside, the build
+slots in use, how long it waited and the chats waiting for room; its measurement, with what it runs
+and who waits for the computer; its branch on a merge train, with the repository and who rides with
+it or waits for the next; and each turn it holds, with who waits for it and whether it may have
+stalled. The chats it names open from it, and its gauge opens the Reservations window. While its
+agent waits with `pc_wait` for its branch to land, the card takes that call's row and the heading
+says Landing on the merge train. On a single line a command leaves out the folder it first goes to
+(`pcShortLabel`), which its hover keeps. A comparison's columns show both cards in each run's reply.
+
 The Reservations window and the Time report close on a click on their backdrop as they do on Escape
 and their close button, through the page's own close: until 2026-11-26 the backdrop closed the
 `<dialog>` alone, the page went on holding it open, and the next click opened nothing.
@@ -717,8 +752,8 @@ on whom reads at a glance (requested 2026-11-28: "I can't know what they're wait
 waiting"): The computer (the chat that reserved it and where its measurement stands, its scope when
 it holds GPU work alone, what it means for other chats, the work in progress its window waits for,
 the chats waiting for it with what each asked to run, and the reservations next in line); Builds and
-runs (how many build at once and the memory free, the builds and runs running with their memory,
-then those waiting with why); each named reservation (its holder, how long it has held it and
+runs (how many build at once and the memory free, the builds and runs under way with their memory
+and the icon their chats' rows have for them, then those waiting with why); each named reservation (its holder, how long it has held it and
 whether its reply ended or its work may have stalled, and the chats waiting for it); and each merge
 train (the branches on it and those waiting for the next). Each row names its chat, what it runs or
 waits to run, and for how long, and opens the chat; rows that wait are in the warning colour. Then

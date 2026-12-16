@@ -176,7 +176,7 @@ test('the reservations window shows the computer now and each past measurement w
       },
     ],
     // A build runs on its grant beside one outside Agent Studio, and leaves no slot.
-    grants: [
+    works: [
       {
         conversationId: bench,
         weight: 'build',
@@ -260,7 +260,7 @@ test('the reservations window shows the computer now and each past measurement w
   const gauge = page.locator('.pc-reserved');
   await expect(gauge).toHaveAttribute(
     'title',
-    'Computer reserved: Benchmark again · Chunk benchmark · Waiting for 1 command and 1 chat to hand over · 1 chat waits · 1 build waits for a slot · 1 chat waits for a turn',
+    'Computer reserved: Benchmark again · Chunk benchmark · Waiting for 1 command and 1 chat to hand over · 1 chat waits · 1 build runs · 1 build waits for a slot · 1 chat waits for a turn',
     // Named once the workspace loaded.
     { timeout: 15_000 },
   );
@@ -635,6 +635,9 @@ test('rows and the running reply show who reserves and who waits, and the gauge 
   await expect(row.locator('.conversation-reserving.measuring')).toBeVisible();
   await expect(row.locator('.conversation-held')).toHaveCount(0);
   await expect(card).toHaveCount(0);
+  // What it measures is under way: the quiet card says so, with nothing left to wait for.
+  await expect(page.locator('.pc-active-head strong')).toHaveText('Measuring');
+  await expect(page.locator('.pc-active-what')).toHaveText('Frame timing');
 
   // Nothing reserved: no mark, and the gauge stays, quiet.
   await send({});
@@ -657,4 +660,242 @@ test('rows and the running reply show who reserves and who waits, and the gauge 
     const run = (Object.values((window as any).capabilityRuns) as any[]).at(-1);
     run.finish('complete');
   });
+});
+
+// Requested 2026-12-16, after a chat whose wait for a build slot had ended showed nothing while its
+// build ran: "add both the icon and the info card while running the thing (not just while waiting)".
+test('once a wait ends, the row and the running reply show what runs until it ends @webkit', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.locator('.pc-button')).toBeVisible({ timeout: 15_000 });
+  // Two chats replying side by side, the second one open.
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const sent = async (title: string, count: number) => {
+    await chooseTestFolder(page);
+    await composer.fill(title);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => Object.keys((window as any).capabilityRuns ?? {}).length))
+      .toBe(count);
+  };
+  await sent('Fed rivers', 1);
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await sent('Square pin', 2);
+  const [rivers, me] = await page.evaluate(() =>
+    Object.entries((window as any).capabilityRuns).map(([runId, run]: [string, any]) => ({
+      runId,
+      id: run.conversationId as string,
+    })),
+  );
+  const call = (tool: object) =>
+    page.evaluate(
+      ({ runId, tool }) => (window as any).capabilityRuns[runId].emit({ kind: 'tool', tool }),
+      {
+        runId: me.runId,
+        tool: {
+          category: 'tool',
+          revision: 1,
+          status: 'running',
+          facts: [],
+          sources: [],
+          agents: [],
+          ...tool,
+        },
+      },
+    );
+  const send = (snapshot: object) =>
+    page.evaluate(
+      (snapshot) => (window as any).emitTauriEvent('studio-pc', snapshot),
+      { reservations: [], buildSlots: 4, ...snapshot },
+    );
+  const gb = 2 ** 30;
+  const row = page.locator('.conversation-item', { hasText: 'Square pin' });
+  const marks = () =>
+    row
+      .locator(':scope > :is(.conversation-held, .conversation-turn, .conversation-working)')
+      .evaluateAll((found) =>
+        found.map((mark) =>
+          mark.classList.contains('conversation-held')
+            ? 'waiting'
+            : ((mark as HTMLElement).dataset.kind ?? 'turn'),
+        ),
+      );
+  const reply = page.getByTestId('message').last();
+  const wait = reply.locator('.pc-hold');
+  const card = reply.locator('.pc-active');
+  const heads = card.locator('.pc-active-head strong');
+  const facts = (index = 0) => card.locator('.pc-active-item').nth(index).locator('dl');
+
+  // Its build waits for a slot, as its agent does with pc_wait.
+  const waiting = { id: 'claude:wait', name: 'Wait for the computer', operation: 'pcWait' };
+  await call(waiting);
+  const label = 'Build the candidate `cd "C:\\My games\\pin" && Tools/Build.ps1 -Candidate`';
+  const slot = { conversationId: me.id, label, weight: 'build', since: Date.now() - 21_000 };
+  await send({ slots: [{ ...slot, why: 'slots' }] });
+  await expect.poll(marks).toEqual(['waiting']);
+  await expect(wait.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
+  await expect(card).toHaveCount(0);
+
+  // It starts: the hammer takes the hourglass's place at once, and the card says what it runs, the
+  // memory and the slots it takes, how long it waited and who waits for room now.
+  await call({ ...waiting, status: 'complete', revision: 2 });
+  const building = {
+    id: 'claude:build',
+    name: 'Run command',
+    operation: 'command',
+    commandRun: true,
+    command: 'Tools/Build.ps1 -Candidate',
+  };
+  await call(building);
+  const build = {
+    conversationId: me.id,
+    weight: 'build',
+    label,
+    since: Date.now(),
+    bytes: 9 * gb,
+    waitedMs: 21_400,
+  };
+  const riversWait = {
+    conversationId: rivers.id,
+    label: '`Tools/Build.ps1`',
+    since: Date.now(),
+    why: 'memory',
+    need: 10 * gb,
+  };
+  await send({ works: [build], slots: [riversWait] });
+  await expect.poll(marks).toEqual(['build']);
+  await expect(row).toHaveAttribute('title', /Building: Build the candidate/);
+  await expect(wait).toHaveCount(0);
+  await expect(heads).toHaveText(['Building']);
+  await expect(card.locator('.pc-active-time')).toHaveText(/^\ds$/);
+  // On one line, without the folder the command first goes to, which its hover keeps.
+  await expect(card.locator('li .pc-active-what')).toHaveText(
+    'Build the candidate Tools/Build.ps1 -Candidate',
+  );
+  await expect(card.locator('li .pc-active-what')).toHaveAttribute('title', /cd "C:\\My games/);
+  await expect(facts()).toHaveText(
+    /Memory\s*9\.0 GB set aside\s*Build slots\s*1 of 4 in use\s*Waited\s*21s\s*Waiting for room\s*Fed rivers/,
+  );
+  // It ends the reply's live work, whose reader it finds at the end.
+  expect(
+    await reply.evaluate((message) => {
+      const work = message.querySelector('.live-row')!;
+      const card = message.querySelector('.pc-active')!;
+      return !!(work.compareDocumentPosition(card) & 4);
+    }),
+  ).toBe(true);
+  await expect
+    .poll(() =>
+      page
+        .locator('.chat-scroll')
+        .evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+    )
+    .toBeLessThan(2);
+
+  // Two builds side by side each say their own memory and time.
+  await send({
+    works: [build, { ...build, label: '`cargo clippy`', bytes: undefined, waitedMs: undefined, since: Date.now() - 60_000 }],
+  });
+  await expect(card.locator('li')).toHaveText([/9\.0 GB\s*\ds$/, /^\s*cargo clippy\s*1m \ds$/]);
+  await expect(facts()).toHaveText(/^\s*Build slots\s*2 of 4 in use\s*$/);
+
+  // It ended: nothing is left of it.
+  await send({});
+  await expect.poll(marks).toEqual([]);
+  await expect(card).toHaveCount(0);
+
+  // One that did not wait shows once it has run a moment, so a check that ends at once never does.
+  const at = Date.now();
+  await send({ works: [{ ...build, waitedMs: undefined, since: at }] });
+  await page.waitForTimeout(300);
+  expect(await marks()).toEqual([]);
+  await expect(heads).toHaveText(['Building']);
+  expect(Date.now() - at).toBeGreaterThanOrEqual(2000);
+
+  // Tests under the landing turn it holds: a mark and a part of the card for each.
+  const landing = {
+    name: 'the landing of github.com/simpx-tech/bluevox',
+    landing: true,
+    purpose: 'Final check and push',
+    askedAt: at,
+  };
+  await send({
+    works: [{ ...build, weight: 'run', run: 'tests', label: 'Run the suite `Run-Tests.ps1`' }],
+    turns: [
+      { ...landing, id: 't1', conversationId: me.id, grantedAt: at - 70_000 },
+      { ...landing, id: 't2', conversationId: rivers.id },
+    ],
+  });
+  await expect.poll(marks).toEqual(['tests', 'turn']);
+  await expect(heads).toHaveText(['Running tests', 'Holding the landing turn']);
+  await expect(facts(1)).toHaveText(
+    /Lands on\s*github\.com\/simpx-tech\/bluevox\s*Waiting for it\s*Fed rivers/,
+  );
+
+  // Its branch rides the merge train while its agent waits with pc_wait: the card takes that call's
+  // row, and nobody waits, so the footer's gauge stays quiet.
+  await call({ ...building, status: 'complete', revision: 2 });
+  await call({ ...waiting, id: 'claude:ride' });
+  const train = 'train:github.com/simpx-tech/bluevox';
+  const car = {
+    id: 'car-1',
+    conversationId: me.id,
+    purpose: 'The square pin holds',
+    branch: 'worktree-square-pin',
+    sha: 'a'.repeat(40),
+    queuedAt: at,
+    riding: true,
+  };
+  const riding = {
+    trains: [
+      { id: train, repository: 'github.com/simpx-tech/bluevox', startedAt: at - 600_000, cars: [car] },
+    ],
+    works: [{ ...build, conversationId: train, label: 'the merge train', bytes: 28 * gb }],
+  };
+  await send(riding);
+  await expect.poll(marks).toEqual(['train']);
+  await expect(reply.locator('.live-item .pc-active')).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await expect(reply.locator('.live-row')).toHaveCount(0);
+  await expect(heads).toHaveText(['Landing on the merge train']);
+  await expect(facts()).toHaveText(/Branch\s*worktree-square-pin\s*Lands on.*Memory\s*28 GB set aside/s);
+  await expect(page.locator('.live-label')).toHaveText(/Landing on the merge train/);
+  const gauge = page.locator('.sidebar-tools .pc-button');
+  await expect(gauge).not.toHaveClass(/pc-reserved/);
+  await expect(gauge).toHaveAttribute(
+    'title',
+    '1 build runs · 1 branch lands on a merge train',
+  );
+
+  // The Reservations window, from the card, lists the same work under the same icons.
+  await send({ ...riding, works: [...riding.works, { ...build, conversationId: rivers.id }] });
+  await card.getByRole('button', { name: 'Reservations', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Reservations' });
+  const running = dialog.getByRole('region', { name: /Builds and runs/ });
+  await expect(running).toContainText('4 builds at once');
+  await expect(running.locator('.entry .work[data-kind="build"]')).toHaveCount(2);
+  await expect(running.locator('.entry').first()).toHaveText(
+    /^\s*Merge train of github\.com\/simpx-tech\/bluevox\s*28 GB\s*\d+s\s*$/,
+  );
+  await expect(running.locator('.entry').nth(1)).toContainText(
+    'Build the candidate Tools/Build.ps1 -Candidate',
+  );
+  await expect(
+    dialog.getByRole('region', { name: /Merge train of/ }).locator('.work[data-kind="train"]'),
+  ).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  // A chat it names opens from it.
+  await send({ works: [build], slots: [riversWait] });
+  await card.getByRole('button', { name: 'Fed rivers', exact: true }).click();
+  await expect(page.locator('.conversation-item.current')).toContainText('Fed rivers');
+  await expect(reply.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
+
+  // What it had under way goes with its reply.
+  await page.locator('.conversation-item', { hasText: 'Square pin' }).click();
+  await expect(heads).toHaveText(['Building']);
+  await page.evaluate((runId) => (window as any).capabilityRuns[runId].finish('complete'), me.runId);
+  await expect(card).toHaveCount(0);
 });

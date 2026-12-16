@@ -28,7 +28,8 @@ named colors, so every surface follows the selected theme.
   they are reused in place as chats reorder, so what they show of agents at work moves apart from
   them: a message one chat sends another is drawn as a wire in a layer above the list
   (`MessageFlights.svelte`), and a live mark loops only while its state lasts, as a compaction's, a
-  monitor's, a waiting hourglass's and a measuring gauge's do (`src/lib/sidebar-motion.ts`). Both
+  monitor's, a waiting hourglass's, a measuring gauge's and a build's hammer do
+  (`src/lib/sidebar-motion.ts`). Both
   move only while the root element has the `sidebar-motion` class, which Sidebar animations in
   Settings → Appearance takes off (requested 2026-12-07); the marks then stand as they do with
   motion reduced, and a message's envelope shows without its wire. What loops is an HTML box with
@@ -361,7 +362,13 @@ mark in the script and `BrandMark.svelte` together.
   working through a plan counts its steps just before that time in `--text-muted`, a step from its
   start (2/3 while the second runs, 5/5 on the last), as the footer's Plan toggle counts them; the
   row's other marks, such as the hourglass of a chat that waits, come before the count, so count and
-  time stay together at the row's end. After the reply ends, a chat whose Monitor watches
+  time stay together at the row's end. What a chat has under way on the computer has a mark in the
+  accent, and one for each when it has several (`WorkMark`): a hammer that strikes while it builds, a
+  flask that bubbles while it runs tests, a gamepad that rocks while it runs a game or an editor and
+  a train that rolls while its branch lands on a merge train. Its running reply shows the same marks,
+  still, in a quiet card (`PcActiveCard`: `--surface-1`, a hairline border, facts on one wrapping
+  line), where a wait's card is full and in the warning colour (`PcHoldCard`), and so do the
+  Reservations window's entries. After the reply ends, a chat whose Monitor watches
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
   a pulse running along it (`MonitorMark`), until they report their outcome and its agent is done
   with it; the unread dot comes after that, at once only for a reply that failed. A reply compacting its context adds `CompactingMark` to its row while the compaction

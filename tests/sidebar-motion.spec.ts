@@ -476,6 +476,52 @@ test('the computer marks move while their state lasts: the hourglass turns and t
   await pc({ reservations: [] });
   await expect(gauge).toHaveCount(0);
   expect(await onlyMoves(footer)).toEqual([]);
+
+  // What each has under way: a build and tests, then a game and a branch on the merge train.
+  const task = (conversationId: string, rest: object) => ({
+    conversationId,
+    label: '`run`',
+    since: Date.now() - 60_000,
+    ...rest,
+  });
+  const work = (row: Locator) => row.locator('.conversation-working');
+  await pc({
+    reservations: [],
+    works: [
+      task(bench.conversationId, { weight: 'build' }),
+      task(ui.conversationId, { weight: 'run', run: 'tests' }),
+    ],
+  });
+  await expect(work(benchRow)).toHaveAttribute('data-kind', 'build');
+  expect(await onlyMoves(work(benchRow))).toEqual(['transform']);
+  await expect(work(uiRow)).toHaveAttribute('data-kind', 'tests');
+  expect((await onlyMoves(work(uiRow))).sort()).toEqual(['opacity,transform', 'transform']);
+  await pc({
+    reservations: [],
+    works: [task(bench.conversationId, { weight: 'run', run: 'game' })],
+    trains: [
+      {
+        id: 'train:agent-studio',
+        repository: 'agent-studio',
+        startedAt: Date.now(),
+        cars: [
+          {
+            id: 'car-1',
+            conversationId: ui.conversationId,
+            purpose: 'Land the fix',
+            branch: 'fix',
+            sha: 'a'.repeat(40),
+            queuedAt: Date.now(),
+            riding: true,
+          },
+        ],
+      },
+    ],
+  });
+  await expect(work(benchRow)).toHaveAttribute('data-kind', 'game');
+  expect(await onlyMoves(work(benchRow))).toEqual(['transform']);
+  await expect(work(uiRow)).toHaveAttribute('data-kind', 'train');
+  expect(await onlyMoves(work(uiRow))).toEqual(['transform']);
 });
 
 // How many times the window works out its styles in a second. What moves on the window's own
@@ -571,6 +617,35 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
           ],
           waiting: [ui],
           waits: [{ conversationId: ui, since: Date.now(), label: 'Run `npm test`' }],
+          // The UI fix runs everything there is a mark for, left running as it waits.
+          works: [
+            { weight: 'build' },
+            { weight: 'run', run: 'tests' },
+            { weight: 'run', run: 'game' },
+          ].map((task) => ({
+            conversationId: ui,
+            label: '`run`',
+            since: Date.now() - 60_000,
+            ...task,
+          })),
+          trains: [
+            {
+              id: 'train:agent-studio',
+              repository: 'agent-studio',
+              startedAt: Date.now(),
+              cars: [
+                {
+                  id: 'car-1',
+                  conversationId: ui,
+                  purpose: 'Land the fix',
+                  branch: 'fix',
+                  sha: 'a'.repeat(40),
+                  queuedAt: Date.now(),
+                  riding: true,
+                },
+              ],
+            },
+          ],
         }),
       { phase, bench: bench.conversationId, ui: ui.conversationId },
     );
@@ -579,6 +654,10 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
     compacting: benchRow.locator('.conversation-compacting'),
     gauge: benchRow.locator('.conversation-reserving'),
     hourglass: uiRow.locator('.conversation-held'),
+    hammer: uiRow.locator('.conversation-working[data-kind="build"]'),
+    flask: uiRow.locator('.conversation-working[data-kind="tests"]'),
+    gamepad: uiRow.locator('.conversation-working[data-kind="game"]'),
+    train: uiRow.locator('.conversation-working[data-kind="train"]'),
     question: uiRow.locator('.conversation-waiting'),
     monitor: row(page, 'Watch CI').locator('.conversation-monitoring'),
     footer,

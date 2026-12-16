@@ -92,6 +92,35 @@ test('the same task and model run twice side by side in worktrees of their own',
   await expect(rows.first().locator('.conversation-running')).toBeVisible();
 
   const [first, second] = await heldRuns(page);
+  // Where its runs stand with this computer shows in its row and in each run's column (requested
+  // 2026-12-16): the first waits for a build slot, the second builds.
+  await page.evaluate(
+    ({ first, second }) =>
+      (window as any).emitTauriEvent('studio-pc', {
+        reservations: [],
+        buildSlots: 1,
+        slots: [{ conversationId: first, label: '`cargo build`', since: Date.now(), why: 'slots' }],
+        works: [
+          {
+            conversationId: second,
+            weight: 'build',
+            label: 'Build the parser `cargo build`',
+            since: Date.now() - 60_000,
+          },
+        ],
+      }),
+    { first: first.conversationId, second: second.conversationId },
+  );
+  await expect(rows.first().locator('.conversation-held')).toBeVisible();
+  await expect(rows.first().locator('.conversation-working')).toHaveAttribute('data-kind', 'build');
+  await expect(columns(page).nth(0).locator('.pc-hold-head strong')).toHaveText(
+    'Waiting for a build slot',
+  );
+  await expect(columns(page).nth(1).locator('.pc-active-head strong')).toHaveText('Building');
+  await page.evaluate(() =>
+    (window as any).emitTauriEvent('studio-pc', { reservations: [] }),
+  );
+  await expect(rows.first().locator('.conversation-working')).toHaveCount(0);
   await finish(page, first.runId, 'First answer');
   await expect(columns(page).nth(0)).toContainText('First answer');
   await expect(columns(page).nth(0).locator('.run-status')).toHaveText('Done');

@@ -116,6 +116,10 @@
       easing: 'linear',
       fill: 'both',
     });
+    // Every part of a wire starts at the moment it is drawn. Left to choose, the browser starts
+    // some a frame after the others when its compositor answers late.
+    const now = document.timeline.currentTime;
+    if (now != null) animation.startTime = now;
     if (options.done) animation.finished.then(options.done, () => {});
     return { destroy: () => animation.cancel() };
   }

@@ -22,6 +22,15 @@ async function finish(page: Page, compact = false) {
   }, compact);
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
 }
+// What a design token's colour computes to on the page.
+const tokenColor = (page: Page, token: string) =>
+  page.evaluate((token) => {
+    const probe = document.body.appendChild(document.createElement('span'));
+    probe.style.color = `var(${token})`;
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
 test('manual compaction preserves the draft, shows progress, and survives reload on desktop and mobile', async ({
   page,
 }) => {
@@ -37,6 +46,8 @@ test('manual compaction preserves the draft, shows progress, and survives reload
   await page.getByRole('button', { name: 'Compact context', exact: true }).click();
   await expect(input).toHaveValue('Keep my draft');
   await expect(page.locator('.message').last()).toContainText('Compacting context');
+  const compacting = await tokenColor(page, '--compacting');
+  await expect(page.locator('.live-label')).toHaveCSS('color', compacting);
   const request = await page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request')!));
   expect(request.compact).toBe(true);
   expect(request.messages.at(-1).text).toBe('/compact');
@@ -153,12 +164,19 @@ for (const mobile of [false, true])
     await expect(marker).toHaveText('Compacting context…');
     await expect(marker.locator('.spinning')).toHaveCount(1);
     await expect(page.locator('.live-label')).toHaveText('Compacting context');
+    // It reads in the compaction colour, apart from the accent of a reply that responds
+    // (requested 2026-12-16: "a different color for automatic compaction rather than green").
+    const compacting = await tokenColor(page, '--compacting');
+    const accent = await tokenColor(page, '--accent-text');
+    expect(compacting).not.toBe(accent);
+    await expect(page.locator('.live-label')).toHaveCSS('color', compacting);
     await expect(page.locator('.activity-group > summary')).toHaveText('Read 2 files');
     await expect(page.locator('.live-row')).toHaveCount(0);
     await emit(compaction(2, 'complete', { preTokens: 967265, postTokens: 8081 }));
     await expect(marker).toHaveText(compacted);
     await expect(marker.locator('.spinning')).toHaveCount(0);
     await expect(page.locator('.live-label')).toHaveText('Responding');
+    await expect(page.locator('.live-label')).toHaveCSS('color', accent);
     await emit(tool('edit', 'edit', 'Edit', { path: '/fixture/importer.ts' }));
     await emit(tool('run', 'command', 'Run command', { commandRun: true, command: 'npm test' }));
     // The calls after it start a group of their own below it.

@@ -313,6 +313,10 @@
   );
   const jsonHighlight = $derived(structured ? highlightCode(text, 'json') : null);
   const waiting = $derived(awaitingAnswer(message));
+  // A /compact reply, or one whose latest compaction runs, compacts its context now.
+  const compacting = $derived(
+    !!message.compact || message.compactions?.at(-1)?.status === 'running',
+  );
   function linkClick(event: MouseEvent) {
     const link = (event.target as Element).closest('a');
     if (link) {
@@ -327,6 +331,7 @@
     class="live-label"
     class:waiting={waiting || (!!hold && !hold.ready)}
     class:idle={!waiting && !hold && idle}
+    class:compacting={!waiting && !hold && !idle && compacting}
     title={!waiting && !hold && idle ? 'A message sent now goes at once.' : undefined}
     >{#if waiting}<MessageCircleQuestionMark size={13} aria-hidden="true" />Waiting for you{:else if hold}<Hourglass
         size={13}
@@ -334,8 +339,7 @@
       />{hold.heading}{:else if idle}<Hourglass
         size={13}
         aria-hidden="true"
-      />Waiting for background work{:else}<Spinner size={13} />{message.compact ||
-      message.compactions?.at(-1)?.status === 'running'
+      />Waiting for background work{:else}<Spinner size={13} />{compacting
         ? 'Compacting context'
         : 'Responding'}{/if}</span
   >

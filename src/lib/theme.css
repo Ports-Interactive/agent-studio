@@ -117,6 +117,9 @@
   --info: #8ebdf5;
   --info-soft: rgb(142 189 245 / 0.12);
   --notification: #e5484d;
+  /* A chat compacting its context, apart from the accent of replies at work (requested
+     2026-12-16): the info blue, which a theme whose info reads as its accent replaces (themeLook) */
+  --compacting: var(--info);
 
   /* Usage and pace */
   --pace-good: #9bdc86;

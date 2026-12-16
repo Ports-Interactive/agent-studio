@@ -550,6 +550,17 @@ export const baseColors = {
 const rgb = (color: string) => parseColor(color)!;
 const isDark = (colors: Pick<ThemeColors, 'background' | 'text'>) =>
   luminance(rgb(colors.background)) < 0.179;
+/** How far apart two colours' hues are, in degrees. */
+function hueApart(one: Rgb, other: Rgb) {
+  const turn = Math.abs(toOklch(one).h - toOklch(other).h);
+  return Math.min(turn, 360 - turn);
+}
+/** Whether two colours read as the same colour: both grey, or hues within 45° of each other. */
+function sameColor(one: Rgb, other: Rgb) {
+  const grey = (color: Rgb) => toOklch(color).c < 0.04;
+  if (grey(one) || grey(other)) return grey(one) && grey(other);
+  return hueApart(one, other) < 45;
+}
 
 export type ThemeLook = {
   /** Which of theme.css's two looks the theme writes over. */
@@ -711,6 +722,17 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
     set('--diff-hunk-text', readable(mix(info.color, text, 0.3), [code], 4.5));
     set('--pace-steady', info.color);
   }
+  // A chat compacting its context shows in the info colour, apart from the accent of replies at
+  // work (requested 2026-12-16: "a different color for automatic compaction rather than green").
+  // Where a theme's info reads as its accent, theme.css's info or violet does instead, the first
+  // that reads as another colour, else the one whose hue stands furthest from the accent's.
+  const apart = [info.color, rgb(defaults['--info']), rgb(defaults['--viz-4'])].map((color) =>
+    readable(color, [background], 4.2),
+  );
+  const furthest = (best: Rgb, color: Rgb) =>
+    hueApart(color, strong) > hueApart(best, strong) ? color : best;
+  const compacting = apart.find((color) => !sameColor(color, strong)) ?? apart.reduce(furthest);
+  if (toHex(compacting) !== toHex(info.color)) set('--compacting', compacting);
 
   set('--pace-muted', readable(over(level(step.paceMuted)), [background], 3));
   tokens['--meter-track'] = wash(step.track);

@@ -8,6 +8,21 @@
 use crate::protocol::OwnTokens;
 use serde_json::Value;
 
+/// The share of its window a Codex model's requests may use, which Codex reports as the window
+/// (`modelContextWindow`): every model of Codex 0.178's catalog has 95, its default
+/// (`effective_context_window_percent`).
+const USABLE_PERCENT: u64 = 95;
+
+/// Where Codex compacts its thread by itself: at the chat's own auto-compaction size, never past
+/// 90% of the model's window, which is where it compacts when the chat leaves it to Codex
+/// (`ModelInfo::auto_compact_token_limit` in Codex 0.178). Codex reports the part of that window
+/// its requests may use (`usable`), so the model's window is worked back from it.
+pub fn compacts_at(usable: u64, configured: Option<u64>) -> u64 {
+    let window = usable.saturating_mul(100).div_ceil(USABLE_PERCENT);
+    let most = window.saturating_mul(9) / 10;
+    configured.map_or(most, |limit| limit.min(most))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Totals {
     pub input: u64,
@@ -131,6 +146,19 @@ mod tests {
         output: 400,
         reasoning: 100,
     };
+
+    #[test]
+    fn codex_compacts_at_the_chats_size_never_past_ninety_percent_of_the_window() {
+        // A 272K model, whose requests may use 95% of it, compacts at 244.8K by itself.
+        assert_eq!(compacts_at(258_400, None), 244_800);
+        assert_eq!(compacts_at(258_400, Some(150_000)), 150_000);
+        assert_eq!(compacts_at(258_400, Some(300_000)), 244_800);
+        // A 500K one at 450K.
+        assert_eq!(compacts_at(475_000, None), 450_000);
+        // A window that 95% does not divide evenly rounds as Codex's own did.
+        assert_eq!(compacts_at(950, None), 900);
+        assert_eq!(compacts_at(951, None), 901);
+    }
 
     #[test]
     fn a_new_thread_counts_from_nothing() {

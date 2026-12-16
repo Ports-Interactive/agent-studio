@@ -312,6 +312,7 @@ export function contextPace(
             : 'room';
   // Past that point the CLI compacts before its next request, rather than running out of room.
   const compacts = context.compactAt != null;
+  const agent = settings.provider === 'codex' ? 'Codex' : 'Claude';
   return {
     state,
     label: {
@@ -334,10 +335,10 @@ export function contextPace(
     advice:
       state === 'full'
         ? compacts
-          ? 'Claude compacts this chat at its next request.'
+          ? `${agent} compacts this chat at its next request.`
           : 'Start a new chat with a summary before continuing.'
         : compacts && state !== 'room'
-          ? 'Claude compacts this chat soon.'
+          ? `${agent} compacts this chat soon.`
           : state === 'near'
             ? 'Start a new chat soon; carry over a short summary.'
             : state === 'watch' || state === 'growing'

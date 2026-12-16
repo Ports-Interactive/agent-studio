@@ -876,6 +876,11 @@ pub async fn run(
                                 process.codex_tokens = Some(total);
                             }
                         }
+                        // The meter counts to where Codex compacts by itself, as Claude's does.
+                        if let Some(usable) = usage.context_window {
+                            usage.compact_window = Some(usable);
+                            usage.compact_at = Some(super::codex_usage::compacts_at(usable, request.agent.auto_compact_tokens));
+                        }
                         last_usage = usage.clone();
                     }
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }

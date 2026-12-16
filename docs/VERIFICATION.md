@@ -1,5 +1,13 @@
 # Verification — 2026-09-08
 
+## A Codex chat's meter counts to where Codex compacts — 2026-12-16
+
+The third of the user's nine Codex gaps: a Codex chat's meter counted against the window Codex reports, with no compaction point, even with an auto-compaction size of the chat's own.
+
+- Source, Codex at `rust-v0.178.0` (`codex-rs/protocol/src/openai_models.rs`): `auto_compact_token_limit()` is 90% of the model's `context_window`, or the configured `model_auto_compact_token_limit` when lower; `usable_context_window()` is `context_window × effective_context_window_percent / 100`, 95 by default, which every model of this computer's `models_cache.json` has (272K and 500K windows). The user's 30 saved Codex compactions agree: each reply's window reads 258,400 (95% of 272K), and the highest reading before one was 244,264, under 244,800.
+- Change: `compacts_at` works the model's window back from the reported one and gives each Codex reading `compactWindow` (the reported window) and `compactAt`; the meter's advice names the agent (Codex compacts this chat soon).
+- Tests: `providers::codex_usage::tests::codex_compacts_at_the_chats_size_never_past_ninety_percent_of_the_window`; `pace.test.ts` (Nearly full, the room to 244,800, Compacts next).
+
 ## Images Codex draws show in the reply — 2026-12-16
 
 The second of the user's nine Codex gaps: Codex 0.178 has image generation on by default (`codex features list`: `image_generation stable true`), and its `imageGeneration` items reached no Work history row and no picture here.

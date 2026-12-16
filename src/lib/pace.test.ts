@@ -295,6 +295,28 @@ describe('context capacity and measured growth', () => {
       repliesToWarning: 4,
     });
   });
+  it('measures room until Codex compacts by itself, named as Codex', () => {
+    const codex = { ...settings, provider: 'codex' as const, model: 'gpt-6.3-astra' };
+    const c = chat([230000]);
+    c.settings = codex;
+    for (const m of c.messages) {
+      m.settings = codex;
+      // Codex reports the part of its window requests may use, and compacts at 90% of it all.
+      m.usage = { ...m.usage, contextWindow: 258400, compactWindow: 258400, compactAt: 244800 };
+    }
+    const context = contextFor(c, codex, '', automaticModel);
+    expect([context.capacity, context.compactAt]).toEqual([258400, 244800]);
+    expect(contextPace(c, codex, context)).toMatchObject({
+      label: 'Nearly full',
+      remainingTokens: 14800,
+      advice: 'Codex compacts this chat soon.',
+    });
+    c.messages[0].usage = { ...c.messages[0].usage, contextInput: 250000 };
+    expect(contextPace(c, codex, contextFor(c, codex, '', automaticModel))).toMatchObject({
+      label: 'Compacts next',
+      advice: 'Codex compacts this chat at its next request.',
+    });
+  });
   it('keeps draft forecasts separate from measured status and preserves pending-reply trends', () => {
     const c = chat([20000, 30000, 40000]);
     const initial = health(c);

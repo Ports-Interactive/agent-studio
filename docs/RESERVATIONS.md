@@ -248,6 +248,21 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
 tools, goes back to the CLI through the run's own channel (`Session::rx`), so a long wait never
 holds up the reply's loop, and Stop ends it.
 
+A Codex chat's wait also ends once its agent no longer waits in it (requested 2026-12-16, after a
+Codex chat read Waiting for the computer for eight minutes while it worked; `CodexWait` in
+`reservations/tools.rs`). Codex's code mode runs calls in cells that yield while they run: that
+chat called `pc_wait` in a cell that yielded after a second, went on searching files and writing
+its answer, and ended the cell, which Agent Studio never heard of. So a wait Codex gives up ends
+without an answer: its request resolved (`serverRequest/resolved`, as when its turn ends) or its
+call's item ended before its answer went back. A wait its agent goes on working beside ends with
+where the chat stands (`wait_status`), told that `pc_wait` waits only while it does nothing else:
+going on is a call, or an answer to the user, after a step of the agent's own since the wait
+began. A step is its thinking, a note or a request of its that ended; a call before one was asked
+for beside the wait, in the same request. Either way the chat counts as waiting no more: its card
+and its row's hourglass go, and so does its place among the chats waiting and in the report's time
+waited. Codex's `pc_wait` says so, so that its agents call it once nothing is left to do but what
+waits.
+
 ## Build slots and memory grants
 
 Several heavy builds at once compete for memory before they compete for the cores: with three or

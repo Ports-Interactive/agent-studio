@@ -13,11 +13,12 @@ The [Desktop builds workflow](../.github/workflows/desktop-build.yml) only
 packages releases: a push to `main` or `beta`, or a manual run on either,
 builds and signs every platform for a version without a release, then publishes
 it, as a beta from `beta`; a push to `main` holding a beta's files makes that
-beta the stable release without building. It runs no tests, so the local
+beta the stable release without building. It runs no tests, so the full local
 pipeline (frontend checks, unit tests, production build, browser tests, Rust
 formatting, Clippy, and Rust tests) is the only verification before a release
-is published; run it on the final commit candidate before every push. Pushes to
-`development` start no hosted run.
+is published; run it on the commit a release publishes. Pushes to `development`
+start no hosted run and run only the checks their change can affect
+([checks before a push](#checks-before-a-push)).
 
 The shell scripts under `src-tauri/src/*.sh` are compiled into the desktop
 binary with `include_str!` and executed by bash inside WSL, so they must keep
@@ -40,20 +41,20 @@ Browser tests run in Edge, whose engine WebView2 shares. Tests tagged `@webkit`
 also run in Playwright's WebKit, the engine of the macOS and Linux apps and of
 the Viewer on an iPhone; install it once with `npx playwright install webkit`.
 
-Run the browser suite whole (`npx playwright test`, about nine minutes), with no
-pause before or between runs. Each test's browser context closes the five or so
-connections it opened to the test server, which Windows keeps in TIME_WAIT for
-two minutes, so a run leaves a thousand or two against about 15,000 ephemeral
-ports (measured 2026-11-25: 873 at most for a third of the suite, 1,149 for
-three thirds back to back, 1,347 for a whole run, nearly all of them
-connections to the test server; the production build left as many). Waiting
-for them to drain, as agents did between shards until then, cost about seven
-hours and prevented nothing: the rare page that stays blank lost one request to
-`ERR_NO_BUFFER_SPACE` with 903 sockets waiting, far from any limit, and others
-before to `ERR_NETWORK_CHANGED` as a WSL virtual machine started. A blank page
-says so in its trace (`*.network` entries with `_failureText`); read it, then
-run the failures again alone with `npx playwright test --last-failed`, as for
-a timing test that failed while other jobs loaded the computer.
+The whole browser suite (`npx playwright test`, about nine minutes) runs in one
+go, with no pause before or between runs. Each test's browser context closes the
+five or so connections it opened to the test server, which Windows keeps in
+TIME_WAIT for two minutes, so a run leaves a thousand or two against about
+15,000 ephemeral ports (measured 2026-11-25: 873 at most for a third of the
+suite, 1,149 for three thirds back to back, 1,347 for a whole run, nearly all
+of them connections to the test server; the production build left as many).
+Waiting for them to drain, as agents did between shards until then, cost about
+seven hours and prevented nothing: the rare page that stays blank lost one
+request to `ERR_NO_BUFFER_SPACE` with 903 sockets waiting, far from any limit,
+and others before to `ERR_NETWORK_CHANGED` as a WSL virtual machine started. A
+blank page says so in its trace (`*.network` entries with `_failureText`); read
+it, then run the failures again alone with `npx playwright test --last-failed`,
+as for a timing test that failed while other jobs loaded the computer.
 
 Every run that publishes a new version builds these downloadable artifacts:
 
@@ -102,7 +103,39 @@ sandbox, and rolls back on a failed health check while preserving private
 workspaces, pairing keys, and browser sessions. See
 [automatic updates](DEPLOYMENT.md#automatic-updates).
 
-Before pushing changes, run the full local verification in `CLAUDE.md`; no
-hosted job repeats it. Native packaging for other operating systems is verified
-on its corresponding hosted runner. Do not treat an unrun or failed job as a
+Before a release, run the full local verification in `CLAUDE.md`; no hosted job
+repeats it. Native packaging for other operating systems is verified on its
+corresponding hosted runner. Do not treat an unrun or failed job as a
 successful build.
+
+## Checks before a push
+
+A push to `development` runs the checks its change can affect, on the final
+commit candidate merged with a freshly fetched `origin/development`, and does
+not go out while one fails or cannot run (requested 2026-12-16, after a colour
+change took 1 h 23 min, most of it the whole suite on a busy computer: "run
+only the affected tests and run only the full tests before the
+publish/release"):
+
+- TypeScript or Svelte changed: `npm run check`.
+- Unit tests: `npx vitest related --run <changed files>`, which runs the changed
+  tests and those that import a changed file; the tests that read a changed
+  file from disk, which `grep -l <file name> src/lib/*.test.ts` lists (several
+  read `theme.css` or Rust files); and `src/lib/performance-guards.test.ts` and
+  `src/lib/style-selectors.test.ts`, which read the whole source.
+- Browser tests: the specs that exercise what changed, those naming its
+  component, module, class or label (`grep -l` in `tests/`), with
+  `npx playwright test <specs>`. Run `npm run build` first when one of them
+  serves the Viewer from the build (`grep -l webDirectory tests/*.ts`).
+- Rust changed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+  and the changed modules' tests, such as
+  `cargo test --manifest-path src-tauri/Cargo.toml reservations::`.
+- Documentation alone: only the tests that read the changed files, by the same
+  grep, such as `src/lib/changelog.test.ts` for `CHANGELOG.md`.
+- Dependencies, build, test or TypeScript configuration, or a change whose
+  reach is unclear: the full pipeline.
+
+The full pipeline runs on the commit a release publishes, before it is pushed
+to `beta` or a new version is merged into `main`, and nothing is published
+while it fails. A beta pushed to `main` as it is runs nothing again, since its
+tree passed before the beta was published.

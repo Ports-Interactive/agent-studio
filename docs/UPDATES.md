@@ -194,8 +194,9 @@ betas between, from 1.5.6 to 1.6.10 for instance.
    `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security` groups, and `- ` items, newest
    first. Unit tests reject any other format and require the newest section to match the app
    version.
-3. Run the local pipeline and commit. The workflow runs no tests, so this is the only
-   verification before the release is published.
+3. Run the full local pipeline and commit. The workflow runs no tests, and pushes to
+   `development` run only the checks their change can affect, so this is the only time
+   everything is checked before the release is published.
 4. To try the version as a beta first, push it to `beta` (`git push origin development:beta`).
    The [Desktop builds workflow](../.github/workflows/desktop-build.yml) builds and signs every
    platform, then the **Publish release** job checks signatures and versions and creates the

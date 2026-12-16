@@ -40,6 +40,7 @@ import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
 import { interimSchema, interimTexts, restingSchema } from './persistent-mode.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
 import { claudeInstructionsSchema } from './claude-instructions.ts';
+import { codexInstructionsSchema } from './codex-instructions.ts';
 import {
   autoCompactDefaultsSchema,
   withStartingSize,
@@ -449,6 +450,8 @@ export const workspaceSchema = z.object({
   workflows: z.array(workflowSchema).optional(),
   inputTemplates: inputTemplatesSchema.optional(),
   claudeInstructions: claudeInstructionsSchema.optional(),
+  // Workspace-wide developer instructions for Codex chats; none adds nothing.
+  codexInstructions: codexInstructionsSchema.optional(),
   // The auto-compaction size new Claude and Codex chats start with; none is Automatic.
   autoCompactDefaults: autoCompactDefaultsSchema.optional(),
   // Starts of the desktop app, which History groups chats by.
@@ -575,6 +578,8 @@ export type RunRequest = {
   agent: ChatSettings;
   // Workspace-wide Claude chat instructions, appended to the CLI's system prompt.
   claudeInstructions?: string;
+  // Workspace-wide Codex chat instructions, which Codex takes as developer instructions.
+  codexInstructions?: string;
   // The mission this conversation orchestrates (docs/WORKFLOWS.md), which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };

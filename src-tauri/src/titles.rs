@@ -66,6 +66,8 @@ pub(crate) fn background_request(
         location: None,
         run_id: uuid::Uuid::new_v4().to_string(),
         claude_instructions: None,
+        codex_instructions: None,
+        codex_developer: None,
         take_over: None,
         agent: Agent {
             fast_mode: None,

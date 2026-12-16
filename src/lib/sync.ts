@@ -27,6 +27,7 @@ import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
 import { latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
+import { mergeCodexInstructions } from './codex-instructions.ts';
 import { mergeAutoCompactDefaults, sameAutoCompactDefaults } from './auto-compact-defaults.ts';
 import { mergeAppSessions } from './app-sessions.ts';
 import { mergeFolderIcons, sameFolderIcons } from './folder-icons.ts';
@@ -45,6 +46,7 @@ export type SharedWorkspace = Pick<
   | 'workflows'
   | 'inputTemplates'
   | 'claudeInstructions'
+  | 'codexInstructions'
   | 'autoCompactDefaults'
   | 'appSessions'
   | 'folderIcons'
@@ -61,6 +63,7 @@ export const sharedSchema = workspaceSchema.pick({
   workflows: true,
   inputTemplates: true,
   claudeInstructions: true,
+  codexInstructions: true,
   autoCompactDefaults: true,
   appSessions: true,
   folderIcons: true,
@@ -152,6 +155,7 @@ export function sameShared(a: SharedWorkspace, b: SharedWorkspace): boolean {
     same(a.workflows, b.workflows) &&
     same(a.inputTemplates, b.inputTemplates) &&
     a.claudeInstructions === b.claudeInstructions &&
+    a.codexInstructions === b.codexInstructions &&
     (!a.autoCompactDefaults ||
       sameAutoCompactDefaults(a.autoCompactDefaults, b.autoCompactDefaults)) &&
     (!a.appSessions || same(a.appSessions, b.appSessions)) &&
@@ -180,6 +184,7 @@ export function sameMeta(a: SharedMeta, b: SharedMeta): boolean {
     same(a.workflows, b.workflows) &&
     same(a.inputTemplates, b.inputTemplates) &&
     a.claudeInstructions === b.claudeInstructions &&
+    a.codexInstructions === b.codexInstructions &&
     sameAutoCompactDefaults(a.autoCompactDefaults, b.autoCompactDefaults) &&
     same(a.appSessions, b.appSessions) &&
     sameFolderIcons(a.folderIcons, b.folderIcons) &&
@@ -827,6 +832,13 @@ export function mergeShared(
         remote.claudeInstructions,
       ),
     ),
+    ...codexInstructionsField(
+      mergeCodexInstructions(
+        base.codexInstructions,
+        local.codexInstructions,
+        remote.codexInstructions,
+      ),
+    ),
     ...autoCompactDefaultsField(
       mergeAutoCompactDefaults(
         base.autoCompactDefaults,
@@ -854,6 +866,8 @@ export function mergeShared(
 // An absent value follows the default text, so it stays absent rather than undefined.
 const claudeInstructionsField = (value: string | undefined) =>
   value === undefined ? {} : { claudeInstructions: value };
+const codexInstructionsField = (value: string | undefined) =>
+  value === undefined ? {} : { codexInstructions: value };
 const autoCompactDefaultsField = (value: SharedWorkspace['autoCompactDefaults']) =>
   value === undefined ? {} : { autoCompactDefaults: value };
 const appSessionsField = (value: SharedWorkspace['appSessions']) =>

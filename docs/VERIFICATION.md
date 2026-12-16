@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Codex chat instructions in Settings — 2026-12-16
+
+The fourth of the user's nine Codex gaps: Settings had workspace-wide instructions for Claude chats alone.
+
+- Protocol: `thread/start`, `thread/resume` and `thread/fork` of Codex 0.178 take `developerInstructions`, and `config/read` returns the profile's `developer_instructions`. In Codex's source (`rust-v0.178.0`, `codex-rs/core/src/config/mod.rs`) a thread's value replaces the configured one, and each step renders it into the context it diffs (`build_initial_context_with_world_state`), so passing it again on resume records a change, not a copy.
+- Change: **Settings → Codex chat instructions** (no default, **Clear**), the synced `codexInstructions`, a validated `codexInstructions` on Codex run requests, the profile's own read first and sent before the workspace's (`codex_developer`), and the text in the parked-process identity.
+- Tests: `providers::tests::codex_chat_instructions_belong_to_codex_chats_and_their_process`, `providers::defaults::tests::codex_developer_instructions_follow_the_profiles_own`, `providers::codex_chat::tests::a_thread_takes_the_developer_instructions_its_reply_worked_out`; `codex-instructions.test.ts`; `tests/codex-instructions.spec.ts` (empty start, save across a reload, Codex requests only, Clear), beside `tests/claude-instructions.spec.ts`.
+- Not tried against a real Codex reply.
+
 ## A Codex chat's meter counts to where Codex compacts — 2026-12-16
 
 The third of the user's nine Codex gaps: a Codex chat's meter counted against the window Codex reports, with no compaction point, even with an auto-compaction size of the chat's own.

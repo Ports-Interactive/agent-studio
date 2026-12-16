@@ -842,6 +842,13 @@ pub struct RunRequest {
     // Workspace-wide instructions appended to the system prompt of Claude chats.
     #[serde(default)]
     pub claude_instructions: Option<String>,
+    // Workspace-wide instructions Codex chats take as developer instructions.
+    #[serde(default)]
+    pub codex_instructions: Option<String>,
+    // What a Codex thread starts, resumes or forks with as its developer instructions: the
+    // profile's own, from its config, then the workspace's (`codex_instructions::developer`).
+    #[serde(skip)]
+    pub codex_developer: Option<String>,
     // The next message of a Claude chat whose reply only waits for background work.
     #[serde(default)]
     pub take_over: Option<take_over::Target>,
@@ -1029,6 +1036,14 @@ impl RunRequest {
             // A command-line argument cannot carry a null character.
             if text.contains('\0') {
                 return Err("Claude chat instructions cannot contain a null character.".into());
+            }
+        }
+        if let Some(text) = &self.codex_instructions {
+            if self.conversation_only || self.agent.provider != "codex" {
+                return Err("Codex chat instructions apply only to Codex chats.".into());
+            }
+            if text.contains('\0') {
+                return Err("Codex chat instructions cannot contain a null character.".into());
             }
         }
         let allowed: &[&str] = match self.agent.provider.as_str() {
@@ -2074,6 +2089,8 @@ mod tests {
             location: None,
             run_id: uuid::Uuid::new_v4().to_string(),
             claude_instructions: None,
+            codex_instructions: None,
+            codex_developer: None,
             take_over: None,
             agent: Agent {
                 fast_mode: None,
@@ -2263,6 +2280,34 @@ mod tests {
         assert!(!c.as_std().get_args().any(|a| a == "--append-system-prompt"));
         r.conversation_only = false;
         for provider in ["codex", "gemini"] {
+            r.agent.provider = provider.into();
+            assert!(r.validate().is_err());
+        }
+    }
+    #[test]
+    fn codex_chat_instructions_belong_to_codex_chats_and_their_process() {
+        let mut r = request();
+        r.agent.provider = "codex".into();
+        let exe = Executable {
+            provider: "codex".into(),
+            program: "fixture".into(),
+            prefix: vec![],
+            wsl: None,
+        };
+        let baseline = crate::pool::fingerprint(&r, &exe).unwrap();
+        r.codex_instructions = Some("Run tests to the end before you answer.".into());
+        r.validate().unwrap();
+        // A parked process keeps the developer instructions its thread began with.
+        assert_ne!(baseline, crate::pool::fingerprint(&r, &exe).unwrap());
+        // They are developer instructions, never the conversation's text.
+        assert!(!r.stdin_payload().contains("Run tests to the end"));
+        r.codex_instructions = Some("null\0".into());
+        assert!(r.validate().is_err());
+        r.codex_instructions = Some("Fine.".into());
+        r.conversation_only = true;
+        assert!(r.validate().is_err());
+        r.conversation_only = false;
+        for provider in ["claude", "gemini"] {
             r.agent.provider = provider.into();
             assert!(r.validate().is_err());
         }

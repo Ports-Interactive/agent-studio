@@ -123,6 +123,16 @@ pub fn codex_config(request: &mut RunRequest, config: &Value) {
         }
     }
 }
+/// The developer instructions a Codex thread takes: the profile's own (`developer_instructions` in
+/// its config), which a thread's would replace, then the workspace's Codex chat instructions.
+/// None when the workspace adds nothing, so the profile's stand as Codex reads them.
+pub fn codex_developer(profile: Option<&str>, workspace: Option<&str>) -> Option<String> {
+    let workspace = workspace.filter(|text| !text.trim().is_empty())?;
+    match profile.filter(|text| !text.trim().is_empty()) {
+        Some(own) => Some(format!("{own}\n\n{workspace}")),
+        None => Some(workspace.into()),
+    }
+}
 /// The default model, for a resumed thread whose profile names none. A reasoning level the
 /// profile leaves out stays out (the model's own), as on a new thread.
 pub fn codex_models(request: &mut RunRequest, models: &[Value]) -> bool {
@@ -137,6 +147,25 @@ pub fn codex_models(request: &mut RunRequest, models: &[Value]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_developer_instructions_follow_the_profiles_own() {
+        assert_eq!(
+            codex_developer(None, Some("Test to the end.")).as_deref(),
+            Some("Test to the end.")
+        );
+        assert_eq!(
+            codex_developer(Some("Answer in French."), Some("Test to the end.")).as_deref(),
+            Some("Answer in French.\n\nTest to the end.")
+        );
+        assert_eq!(
+            codex_developer(Some("  "), Some("Test to the end.")).as_deref(),
+            Some("Test to the end.")
+        );
+        // Without the workspace's, the profile's stand as Codex reads them.
+        for workspace in [None, Some(""), Some(" \n ")] {
+            assert_eq!(codex_developer(Some("Answer in French."), workspace), None);
+        }
+    }
     #[test]
     fn claude_default_inspection_preserves_wsl_working_folder() {
         let root = tempfile::tempdir().unwrap();

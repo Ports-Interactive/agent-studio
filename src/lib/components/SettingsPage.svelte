@@ -6,6 +6,7 @@
   import AutoCompactSettings from './AutoCompactSettings.svelte';
   import BackgroundSettings from './BackgroundSettings.svelte';
   import ClaudeInstructions from './ClaudeInstructions.svelte';
+  import CodexInstructions from './CodexInstructions.svelte';
   import CliUpdates from './CliUpdates.svelte';
   import DesktopNotifications from './DesktopNotifications.svelte';
   import IdleCompactSettings from './IdleCompactSettings.svelte';
@@ -32,6 +33,8 @@
     setBalanceIncluded,
     claudeInstructions,
     saveClaudeInstructions,
+    codexInstructions,
+    saveCodexInstructions,
     autoCompactDefaults,
     saveAutoCompactDefault,
     idleCompactTokens,
@@ -54,6 +57,11 @@
     setBalanceIncluded: (connectionId: string, included: boolean) => Promise<void>;
     claudeInstructions?: string;
     saveClaudeInstructions: (
+      value: string | undefined,
+      previous: string | undefined,
+    ) => Promise<void>;
+    codexInstructions?: string;
+    saveCodexInstructions: (
       value: string | undefined,
       previous: string | undefined,
     ) => Promise<void>;
@@ -105,7 +113,7 @@
       {#key workspaceSession}<ClaudeInstructions
           value={claudeInstructions}
           save={saveClaudeInstructions}
-        />{/key}
+        /><CodexInstructions value={codexInstructions} save={saveCodexInstructions} />{/key}
       <AutoCompactSettings defaults={autoCompactDefaults} save={saveAutoCompactDefault} />
       {#if desktop()}<IdleCompactSettings
           tokens={idleCompactTokens}

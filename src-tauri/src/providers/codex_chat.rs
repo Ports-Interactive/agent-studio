@@ -183,6 +183,10 @@ fn start_params(request: &RunRequest, direct_waits: bool) -> Value {
     if !request.agent.model.is_empty() {
         params["model"] = json!(request.agent.model);
     }
+    // A thread started, resumed or forked takes them again; Codex keeps the change, not copies.
+    if let Some(text) = &request.codex_developer {
+        params["developerInstructions"] = json!(text);
+    }
     if let Some(session) = &request.native_session {
         params["ephemeral"] = json!(false);
         if session.resumed {
@@ -407,7 +411,7 @@ async fn prepare_thread(
     process: &mut Process,
     pending: &mut HashMap<u64, Kind>,
     request: &RunRequest,
-    resolve_defaults: bool,
+    read_config: bool,
     config_cwd: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
@@ -419,7 +423,7 @@ async fn prepare_thread(
             _ = cancel.cancelled() => return Ok(()),
         };
     }
-    if resolve_defaults {
+    if read_config {
         send(
             process,
             pending,
@@ -458,6 +462,13 @@ pub async fn run(
     let resolve_defaults = !reused
         && effective.native_session.as_ref().is_some_and(|s| s.resumed)
         && (effective.agent.model.is_empty() || leaves_reasoning);
+    // The workspace's instructions follow the profile's own, which its config holds.
+    let read_config = resolve_defaults
+        || (!reused
+            && effective
+                .codex_instructions
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty()));
     let request = &mut effective;
     let mut pending: HashMap<u64, Kind> = HashMap::new();
     let mut steering = HashMap::new();
@@ -700,14 +711,16 @@ pub async fn run(
                                 let login = crate::lending::codex_login(&lender, false).await.inspect_err(|_| process.healthy = false)?;
                                 send(process, &mut pending, Kind::Login, "account/login/start", login).await?;
                             } else {
-                                prepare_thread(process, &mut pending, request, resolve_defaults, config_cwd, &cancel).await?;
+                                prepare_thread(process, &mut pending, request, read_config, config_cwd, &cancel).await?;
                             }
                         }
-                        Kind::Login => prepare_thread(process, &mut pending, request, resolve_defaults, config_cwd, &cancel).await?,
+                        Kind::Login => prepare_thread(process, &mut pending, request, read_config, config_cwd, &cancel).await?,
                         Kind::Config => {
-                            super::defaults::codex_config(request, &value["result"]["config"]);
+                            let config = &value["result"]["config"];
+                            if resolve_defaults { super::defaults::codex_config(request, config); }
+                            request.codex_developer = super::defaults::codex_developer(config["developer_instructions"].as_str(), request.codex_instructions.as_deref());
                             // A level the profile leaves out stays out, as on a new thread.
-                            if request.agent.model.is_empty() {
+                            if resolve_defaults && request.agent.model.is_empty() {
                                 send(process, &mut pending, Kind::Models, "model/list", json!({"limit":100,"includeHidden":true})).await?;
                             } else {
                                 send(process, &mut pending, Kind::Thread, thread_method(request), start_params(request, process.direct_waits)).await?;
@@ -1067,6 +1080,19 @@ mod tests {
         let mut d = Decoder::default();
         assert!(d.decode_codex_server(&json!({"method":"item/plan/delta","params":{"threadId":"child","itemId":"p","delta":"Foreign"}}),"thread").is_empty());
         assert!(!d.proposed_plans.completed());
+    }
+    #[test]
+    fn a_thread_takes_the_developer_instructions_its_reply_worked_out() {
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"codexInstructions":"Test to the end.","messages":[{"role":"user","text":"Hi"}]})).unwrap();
+        // Until its config is read, nothing replaces the profile's own.
+        assert!(start_params(&request, false)
+            .get("developerInstructions")
+            .is_none());
+        request.codex_developer = Some("Answer in French.\n\nTest to the end.".into());
+        assert_eq!(
+            start_params(&request, false)["developerInstructions"],
+            "Answer in French.\n\nTest to the end."
+        );
     }
     #[test]
     fn persistent_turns_resume_exact_thread_and_only_send_new_input() {

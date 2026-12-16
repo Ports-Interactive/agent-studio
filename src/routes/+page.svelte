@@ -324,6 +324,7 @@
     type InputTemplate,
   } from '$lib/input-templates';
   import { claudeInstructions } from '$lib/claude-instructions';
+  import { codexInstructions } from '$lib/codex-instructions';
   import {
     withAutoCompactDefault,
     withStartingSize,
@@ -5739,6 +5740,25 @@
       throw new Error('The instructions could not be saved. Your text is still here; try again.');
     }
   }
+  async function saveCodexInstructions(value: string | undefined, previous: string | undefined) {
+    const session = workspaceSession;
+    const before = workspace.codexInstructions;
+    if (before !== previous)
+      throw new Error(
+        'These instructions changed on another device. Save again to replace them with your text.',
+      );
+    if (value === undefined) delete workspace.codexInstructions;
+    else workspace.codexInstructions = value;
+    try {
+      await persistSettings();
+    } catch {
+      if (session === workspaceSession && workspace.codexInstructions === value) {
+        if (before === undefined) delete workspace.codexInstructions;
+        else workspace.codexInstructions = before;
+      }
+      throw new Error('The instructions could not be saved. Your text is still here; try again.');
+    }
+  }
   /**
    * Sets the auto-compaction size new chats of `agent` start with, on every device of the
    * workspace (src/lib/auto-compact-defaults.ts). Chats that exist keep theirs; new chats not sent
@@ -9271,6 +9291,7 @@
         );
       const instructions =
         responseSettings.provider === 'claude' ? claudeInstructions(workspace) : '';
+      const codexText = responseSettings.provider === 'codex' ? codexInstructions(workspace) : '';
       const receive = (event: RunEvent) => {
         if (joined) return apply(event);
         if (event.kind !== 'takeover') return void early.push(event);
@@ -9292,6 +9313,7 @@
                 ...(compact ? { compact: true } : {}),
                 agent: responseSettings,
                 ...(instructions.trim() ? { claudeInstructions: instructions } : {}),
+                ...(codexText.trim() ? { codexInstructions: codexText } : {}),
                 messages: history,
                 conversationId: conversation.id,
                 historyRevision: conversation.historyRevision,
@@ -11877,6 +11899,8 @@
           {setBalanceIncluded}
           claudeInstructions={workspace.claudeInstructions}
           {saveClaudeInstructions}
+          codexInstructions={workspace.codexInstructions}
+          {saveCodexInstructions}
           autoCompactDefaults={workspace.autoCompactDefaults}
           {saveAutoCompactDefault}
           idleCompactTokens={workspace.preferences.idleCompactTokens}

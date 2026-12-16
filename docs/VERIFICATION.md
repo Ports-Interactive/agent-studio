@@ -1,5 +1,27 @@
 # Verification — 2026-09-08
 
+## One icon per chat row, and a usage limit's own — 2026-12-16
+
+Shown the icons of running work (below), the user asked: "What is the gray flag? Also I'm not sure I like multiple icons, why it shows a hourglass together with other icons? Also what is the "experiment" icon and the gamepad icon for?" Proposed one icon per row, what runs before what is waited for and the flag only beside neither, the hover and the cards still saying everything: "Yes, also include: show a icon when the chat had hit it's usage limit and don't count it as "pending" (don't show the badge for it)".
+
+- One icon (`rowIcon` in `src/lib/row-icon.ts`; RESERVATIONS.md, In the window): until d71d95c a row showed one of the computer's marks, from then one for each thing that held. `pcMarks` still lists them all for the hover, now what runs first. The marks of a compaction, a snooze, a Monitor and a question take part in the same order.
+- A usage limit's battery, and the pending count (`limitedUntil` in `src/lib/limit-resets.ts`; USAGE.md, Going on once the limit resets; NOTIFICATIONS.md): the count beside Agent, the app icon's and a phone push's are one function, `listedPendingCount`, which the relay runs too. The parsing of the provider's reset moved from `auto-continue.ts` into the new module unchanged, since the relay's image holds only modules it can load.
+- Looked at, dark and light, at 150% and 300%: ten candidate icons in the real row at its 14px; the same eight sample chats before and after; the battery on hover beside Move to history, in History after the chat was put away, and in a phone's drawer.
+- Found while reading the finished change again: a chat waiting for its reset was left out of the count until it went on, however long that took, so one whose account had been signed out meanwhile, or whose computer was off, would have waited unseen. It counts again five minutes past its time.
+- Tests:
+  - `row-icon.test.ts`: the order, with each state against the ones after it. `pc-reservations.test.ts`: what runs leads, what began first ahead.
+  - `limit-resets.test.ts`: a chat that goes on, is late, is cancelled, forked, stopped in a `/compact`, put away, compacted while idle, or names no reset, and what its hover says. `pending-chats.test.ts`: the count through each of these, and a comparison's. `relay-workspaces.test.ts`: a phone's push counts it no more.
+  - `usage-limits.spec.ts` "a chat a usage limit stopped says so in its row and is not pending until it waits for you again": the battery in place of the dot, the hover, the count beside Agent and on the app's icon, and both as a cancelled chat's limit resets. `usage-limits-viewer.spec.ts`: the Viewer's row and count.
+  - `sidebar-motion.spec.ts`, `reservations.spec.ts` and `comparisons.spec.ts` expected several marks in a row and now expect one. "Sidebar animations off…" gives each mark a chat of its own. With nine rows WebKit failed it in 2 of 6 runs, because it takes the test's reduced-motion switch in with its next frame; waiting for that, it passed 16 of 16 in both browsers.
+- Pipeline, on `development` at a3429e4 with the two commits:
+  - `npm run check` found no problems in 5,635 files, and the production build passed.
+  - All 1,531 unit tests passed with four workers. With one per core, beside other chats' games and builds at 100% CPU, `chat-snapshots.test.ts` "a thousand random events in Svelte state" ran past its 5 s limit, as it did under load earlier that day, and passed alone.
+  - 737 of 740 browser tests passed in 20.8 minutes, beside another chat's whole browser suite, games and builds. `performance.spec.ts:543`, an open sub-agent panel streaming, took 28.4 ms an update against 25, as it did under load on the day's other runs; in WebKit, `appearance.spec.ts:583` and `workflows.spec.ts:1134` waited 5 s for the app to show. Run alone, each passed 4 of 4 times in each browser it runs in.
+  - No Rust changed, nor either file of `src/` that Rust embeds, so its checks were not run again.
+  - Merged with the grey of compaction (8f0f388), which landed meanwhile and colours the same row: `npm run check`, all 1,530 unit tests, and the 49 browser tests of compaction, sidebar motion, reservations, comparisons, usage limits, Monitors and background work passed.
+- Not exercised: the native app with these changes, a real account at its limit, and the relay in production, which counts the new way once the release reaches it.
+- Choices of mine, not confirmed: the battery, also on the limit's card in the chat, where an hourglass stood; that it takes the green dot's place; the order of the states the user did not name; the envelope of a message between chats beside the icon; the five minutes; that a chat whose limit names no reset stays uncounted until the user goes on with it; alerts for the stopped reply as before.
+
 ## Compaction shows in grey — 2026-12-16
 
 Asked after the entry below: "Can you actually show it as gray?"

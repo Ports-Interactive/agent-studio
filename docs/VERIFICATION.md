@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## Compaction shows in a colour of its own — 2026-12-16
+
+Asked "Can you show a different color for automatic compaction rather than green?": while a reply compacted its context, its heading's Compacting context and its sidebar row's `CompactingMark` were in the lime accent, as Responding and the row's running time are.
+
+- Change:
+  - `theme.css` gains `--compacting: var(--info)`, the info blue (#8ebdf5 in Graphite, #2764c9 in Paper). `themeLook` writes it only where a theme's info reads as its accent (both grey, or hues within 45°). theme.css's info or violet takes its place then, the first that reads as another colour, else the one whose hue stands furthest from the accent's.
+  - The heading's live label takes `compacting` while it reads Compacting context: a reply's automatic compaction, a /compact and an idle compaction alike. The sidebar mark takes `--compacting` (`styles.css`). Work history's compaction rows stay as quiet as before.
+- What each theme shows:
+  - Blue in Graphite, Black, Paper and Sepia. On Graphite and Paper with another starting accent: violet beside Blue, and blue beside the rest, Violet included.
+  - Violet in Midnight, GitHub Dark, One Dark, Tokyo Night, Nord, GitHub Light, One Light and Solarized Light. Blue beside the violet accents of Catppuccin Mocha, Rosé Pine and Catppuccin Latte. The theme's own info elsewhere.
+  - The closest pair is One Light's violet beside its royal blue accent, 30° apart.
+- Tests:
+  - `themes.test.ts` "show a chat compacting in a colour of its own, apart from the accent": every built-in theme and every starting accent on Graphite and Paper, readable on its background, and no token for theme.css's own looks.
+  - `compaction.spec.ts`: the heading reads in `--compacting`, apart from the accent, while an automatic compaction or a /compact runs, and in the accent again once it responds. `sidebar-motion.spec.ts`: the row's mark is in `--compacting` and its running time in the accent, in Edge and WebKit.
+  - Looked at in the browser in dark and light, 3× close up: the mark blue beside the lime running time, and the heading blue.
+- Merged with `origin/development` at a74eb77, the work of the entry below, whose heading label gained a branch for a branch arriving on a merge train; the compaction class leaves that branch alone.
+- Pipeline, on that merge (37c3f64), beside Unreal builds and editors and another chat's whole browser suite (CPU at 98%):
+  - `cargo fmt --check` and Clippy with warnings denied passed, and 1,012 Rust tests (78 opt-in ignored).
+  - `npm run check` found no problems in 5,632 files, and the production build passed.
+  - All 1,520 unit tests passed.
+  - 733 of 739 browser tests passed in 19.9 minutes, and four of the six that failed passed when run again.
+  - `chat-card.spec.ts`'s two WebKit tests then failed their first two runs each, the page not shown within 5 s, and passed the third. With this change's four source files put back as `origin/development` has them, they did exactly the same.
+  - `performance.spec.ts:543`, the open sub-agent conversation's 25 ms budget, measured 30.8 ms in the suite. In six pairs run alternately with `origin/development`'s files, as the load fell, this change averaged 21, 22, 27, 39, 35 and 20 ms an update, and `origin/development` 18, 23, 23, 49, 39 and 28.
+- Not exercised: a real compaction in the desktop app.
+- Choices of mine, not confirmed: blue rather than another colour, the same colour for a /compact and an idle compaction as for an automatic one, and Work history's rows left quiet.
+
 ## Running work shows as its wait did — 2026-12-16
 
 Asked whether the app tracks anything once a wait for a build slot or a merge train ends, since no icon shows then, and answered that it does and never shows it: "Yes, work on a worktree, add both the icon and the info card while running the thing (not just while waiting), see if there any other chat I didn't mentioned".

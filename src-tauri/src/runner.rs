@@ -477,22 +477,24 @@ async fn run_reply(
     {
         broker.run_started(&request.run_id, conversation);
     }
+    // Boxed: the turn is the largest part of a reply, which every future around this one would hold
+    // and move on the stack (`profiles::scope`).
     let result = match adopted {
         Some(process) => {
-            execute_adopted(
+            Box::pin(execute_adopted(
                 app.clone(),
                 request,
                 output.clone(),
                 cancel.clone(),
                 questions,
                 process,
-            )
+            ))
             .await
         }
         None => {
             crate::wsl::waiting(
                 note,
-                execute(
+                Box::pin(execute(
                     app.clone(),
                     request,
                     Some(output.clone()),
@@ -500,7 +502,7 @@ async fn run_reply(
                     "chat-runtime",
                     Some(questions),
                     adopter,
-                ),
+                )),
             )
             .await
         }

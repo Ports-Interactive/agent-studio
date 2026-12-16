@@ -22,9 +22,9 @@ pub type Note = Arc<dyn Fn(&str) + Send + Sync>;
 tokio::task_local! { static NOTE: Note; }
 
 /// Runs `future`, a reply's work, telling `note` the name of a distribution that keeps it
-/// waiting (`answered`).
-pub async fn waiting<T>(note: Note, future: impl Future<Output = T>) -> T {
-    NOTE.scope(note, future).await
+/// waiting (`answered`). No async function, as `profiles::scope`.
+pub fn waiting<T>(note: Note, future: impl Future<Output = T>) -> impl Future<Output = T> {
+    NOTE.scope(note, future)
 }
 
 /// Why nothing ran in `distribution`: WSL started nothing there within `ANSWER_WITHIN`.

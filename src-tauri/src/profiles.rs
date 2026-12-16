@@ -451,8 +451,11 @@ pub fn separate_antigravity(command: &mut tokio::process::Command, name: &str) {
         command.env_remove(key);
     }
 }
-pub async fn scope<T>(profile: Profile, future: impl Future<Output = T>) -> T {
-    CURRENT.scope(profile, future).await
+/// Runs `future` under `profile`. No async function: one would hold what it runs twice, as its
+/// argument and in the scope, and so would each it nests in. A debug build's reply came to 2.3 MB
+/// of its worker's 2 MB stack that way and ended the app (2026-12-16).
+pub fn scope<T>(profile: Profile, future: impl Future<Output = T>) -> impl Future<Output = T> {
+    CURRENT.scope(profile, future)
 }
 pub fn configure(command: &mut tokio::process::Command, provider: &str) {
     let profile = current();

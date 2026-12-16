@@ -1065,9 +1065,8 @@ mod tests {
         assert!(opened.starts_with("The window is open"), "{opened}");
         // Another chat's wait ends once the holder releases.
         other.claude(&call(WAIT, json!({}))).unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        holds(|| broker.snapshot().reservations[0].held, 1).await;
         assert!(other.rx.try_recv().is_err());
-        assert_eq!(broker.snapshot().reservations[0].held, 1);
         bench.claude(&call(RELEASE, json!({}))).unwrap();
         let (_, report) = text(&bench.rx.recv().await.unwrap());
         assert!(
@@ -1110,11 +1109,9 @@ mod tests {
         broker.reserve("run-bench", "bench", "Profile", None);
         let request = json!({"id":12,"method":"item/tool/call","params":{"threadId":"t","tool":WAIT,"namespace":"agent_studio","arguments":{}}});
         codex.codex(&request).unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert_eq!(broker.snapshot().reservations[0].held, 1);
+        holds(|| broker.snapshot().reservations[0].held, 1).await;
         drop(codex);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert_eq!(broker.snapshot().reservations[0].held, 0);
+        holds(|| broker.snapshot().reservations[0].held, 0).await;
         let mut codex = Session::new(broker.clone(), "other", "run-other-2");
         codex.codex(&json!({"id":13,"method":"item/tool/call","params":{"threadId":"t","tool":STATUS,"arguments":{}}})).unwrap();
         let answer = codex.rx.recv().await.unwrap();
@@ -1144,6 +1141,19 @@ mod tests {
     async fn settle() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    /// Waits until the reservation holds `count` waits: a session runs each call in a task of its
+    /// own, which a loaded computer starts late, so a wait asked for registers in its own time.
+    async fn holds(held: impl Fn() -> usize, count: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while held() != count {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} waits held rather than {count}",
+                held()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
     /// The next answer `session` sends, which must come.
     async fn answered(session: &mut Session) -> Value {
         tokio::time::timeout(std::time::Duration::from_secs(5), session.rx.recv())
@@ -1160,16 +1170,14 @@ mod tests {
         let held = || broker.snapshot().reservations[0].held;
         // Its code-mode cell ended: Codex ends the call's item itself.
         codex.codex(&codex_wait(12, "exec-1")).unwrap();
-        settle().await;
-        assert_eq!(held(), 1);
+        holds(held, 1).await;
         codex.codex_seen(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"dynamicToolCall","id":"exec-1","tool":WAIT,"status":"failed","success":false}}}));
+        holds(held, 0).await;
         settle().await;
-        assert_eq!(held(), 0);
         assert!(codex.rx.try_recv().is_err());
         // Codex withdrew its request, as when its turn ends.
         codex.codex(&codex_wait(13, "exec-2")).unwrap();
-        settle().await;
-        assert_eq!(held(), 1);
+        holds(held, 1).await;
         // Another thread's request of the same id is another request.
         codex.codex_seen(
             &json!({"method":"serverRequest/resolved","params":{"threadId":"sub","requestId":13}}),
@@ -1179,12 +1187,13 @@ mod tests {
         codex.codex_seen(
             &json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":13}}),
         );
+        holds(held, 0).await;
         settle().await;
-        assert_eq!(held(), 0);
         assert!(codex.rx.try_recv().is_err());
         // A wait answered goes as before, and what Codex says of it afterwards changes nothing.
+        // Released before the wait registered, it would find the computer free and say so.
         codex.codex(&codex_wait(14, "exec-3")).unwrap();
-        settle().await;
+        holds(held, 1).await;
         broker.release("bench").unwrap();
         let answer = answered(&mut codex).await;
         assert_eq!(answer["id"], 14);
@@ -1207,8 +1216,7 @@ mod tests {
         let held = || broker.snapshot().reservations[0].held;
         let command = json!({"type":"commandExecution","id":"exec-9","command":"rg -n wait CLAUDE.md","status":"inProgress"});
         codex.codex(&codex_wait(20, "exec-1")).unwrap();
-        settle().await;
-        assert_eq!(held(), 1);
+        holds(held, 1).await;
         // A call of the request that asked for the wait runs beside it, and the wait goes on, as
         // it does through a note while it waits, another thread's or turn's work and its own item.
         for seen in [
@@ -1250,8 +1258,7 @@ mod tests {
             )),
             "{text}"
         );
-        settle().await;
-        assert_eq!(held(), 0);
+        holds(held, 0).await;
         // A step its agent takes is its thinking or a request that ended, before a call.
         for step in [
             started(
@@ -1280,8 +1287,7 @@ mod tests {
             json!({"type":"agentMessage","id":"m2","text":"","phase":"final_answer"}),
         ));
         assert_eq!(answered(&mut codex).await["id"], 22);
-        settle().await;
-        assert_eq!(held(), 0);
+        holds(held, 0).await;
         assert!(codex.waits().is_empty());
         // Only Codex reads how its waits end.
         assert!(codex_tools()[2]["description"]

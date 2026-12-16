@@ -702,6 +702,8 @@ pub async fn run(
                 }
                 questions.resolved_codex(&value, &thread);
                 questions.elicitation.observe(&value, Some(&thread));
+                // A wait Codex gave up, or one its agent went on working beside, ends.
+                if let Some(pc) = &questions.pc { pc.codex_seen(&value); }
                 // This turn's lines alone tell what the reply's model does.
                 if value["params"]["turnId"].as_str().is_none_or(|id| id == turn) {
                     if let Some(channel) = channel { channel.time(|ledger| ledger.codex(&value, &thread)); }

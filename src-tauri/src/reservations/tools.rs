@@ -9,8 +9,9 @@
 //! holds up the loop meanwhile.
 use super::Broker;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub const STATUS: &str = "pc_status";
@@ -46,6 +47,13 @@ pub fn guidance_added() -> String {
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
 const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU, such as frame times or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new commands and MCP tool calls wait, except light commands such as git status, while what they already run finishes first. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
 const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once no other chat holds the computer: call it when a command or MCP tool call of yours was refused because another chat reserved the computer, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
+/// What Codex reads of `pc_wait` besides: its code mode can leave a call running in a cell that
+/// yields while the agent goes on working, which ends the wait (`CodexWait`).
+const CODEX_WAIT: &str = " It waits only while you do nothing else: another call or an answer of yours while it runs ends it, saying where this chat stands, so call it once nothing is left to do but what waits, and wait for its answer.";
+/// What a Codex agent that went on working beside its `pc_wait` hears, before where its chat
+/// stands (`Broker::wait_status`).
+const WENT_ON: &str =
+    "This wait ended: you went on working beside it, and pc_wait waits only while you do nothing else.";
 const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio closes the programs this chat left running, and its commands and MCP tool calls wait until that measurement ends.";
 const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The branch is the one checked out where this chat works now, a worktree it entered included, when that is in this chat's repository, else in its folder; path names another checkout or worktree. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
 const STOP_DESCRIPTION: &str = "Stop programs a chat left running on this computer outside its CLI, such as an editor, a game or a server, by the program numbers pc_status lists for it, and with background: true the background work its CLI keeps. Only for a chat that is not replying now, or this chat's own programs: ask a replying chat to hand over instead, with chat_message and hand_over: true. A program with a window is asked to close as its close button asks, so it may still ask about unsaved work; one without a window is ended. Programs the user started are never a chat's: ask the user about those.";
@@ -127,11 +135,85 @@ pub fn codex_tools() -> Vec<Value> {
             if let Some(fields) = tool.as_object_mut() {
                 fields.remove("_meta");
             }
+            if tool["name"] == WAIT {
+                tool["description"] = json!(format!("{WAIT_DESCRIPTION}{CODEX_WAIT}"));
+            }
             tool["type"] = json!("function");
             tool["deferLoading"] = json!(false);
             tool
         })
         .collect()
+}
+
+/// A Codex `pc_wait` whose answer has not gone back yet (`Session::codex`). Codex's code mode runs
+/// calls in cells that yield while they run, so its agent can leave a wait running and go on
+/// working (found 2026-12-16: a chat ran pc_wait in a cell that yielded after a second, went on
+/// searching files and writing its answer, and ended the cell eight minutes later, while its card
+/// said it waited for the computer all along). Such a wait ends: once Codex gives it up, without
+/// an answer, and once its agent goes on working, with where the chat stands.
+struct CodexWait {
+    /// The id of the request that asked for it.
+    request: Value,
+    /// The call's own id, which its item goes by, and the thread and turn it was made in.
+    call: String,
+    thread: String,
+    turn: String,
+    /// Its agent took a step of its own since it began: it thought, wrote or ended a request. A
+    /// call that starts before then was asked for beside it, in the same request.
+    stepped: bool,
+    end: Option<oneshot::Sender<Early>>,
+}
+
+/// Why a Codex `pc_wait` ends before what it waits for comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Early {
+    /// Codex no longer waits for its answer: the cell that made it, or its turn, ended.
+    GivenUp,
+    /// Its agent went on working beside it.
+    WentOn,
+}
+
+/// What a Codex notification says of `wait`: that it ends now, and whether its agent took a step
+/// of its own.
+fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
+    let params = &value["params"];
+    if params["threadId"].as_str() != Some(wait.thread.as_str()) {
+        return (None, false);
+    }
+    let item = &params["item"];
+    let kind = item["type"].as_str().unwrap_or_default();
+    let own = kind == "dynamicToolCall" && item["id"].as_str() == Some(wait.call.as_str());
+    match value["method"].as_str().unwrap_or_default() {
+        "serverRequest/resolved" if params["requestId"] == wait.request => {
+            (Some(Early::GivenUp), false)
+        }
+        // Its item ends before its answer went back only when Codex gave it up.
+        "item/completed" if own => (Some(Early::GivenUp), false),
+        _ if params["turnId"].as_str() != Some(wait.turn.as_str()) => (None, false),
+        "thread/tokenUsage/updated" => (None, true),
+        "item/started" => match kind {
+            "reasoning" => (None, true),
+            // An answer to the user is work; a note may only say that it waits.
+            "agentMessage" => match item["phase"].as_str() {
+                Some("final_answer" | "partial_answer") => (Some(Early::WentOn), true),
+                _ => (None, true),
+            },
+            "commandExecution"
+            | "fileChange"
+            | "mcpToolCall"
+            | "dynamicToolCall"
+            | "collabAgentToolCall"
+            | "webSearch"
+            | "imageView"
+            | "imageGeneration"
+                if !own && wait.stepped =>
+            {
+                (Some(Early::WentOn), false)
+            }
+            _ => (None, false),
+        },
+        _ => (None, false),
+    }
 }
 
 /// The tools the gate is asked about: commands, monitors and every MCP server's tools. A matcher
@@ -167,6 +249,8 @@ pub struct Session {
     /// Answers to the reply's calls, to write to its CLI as they come.
     pub rx: mpsc::UnboundedReceiver<Value>,
     cancel: CancellationToken,
+    /// Codex's waits not answered yet, by the id of their request as JSON text.
+    codex_waits: Arc<std::sync::Mutex<HashMap<String, CodexWait>>>,
 }
 
 impl Drop for Session {
@@ -191,6 +275,7 @@ impl Session {
             tx,
             rx,
             cancel: CancellationToken::new(),
+            codex_waits: Arc::default(),
         }
     }
 
@@ -337,11 +422,16 @@ impl Session {
         }
         let name = m["params"]["name"].as_str().filter(|n| NAMES.contains(n))?;
         let (request_id, id) = (value["request_id"].clone(), m["id"].clone());
-        self.spawn(name, m["params"]["arguments"].clone(), move |text, error| {
-            json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":{"mcp_response":{
-                "jsonrpc":"2.0","id":id,"result":{"isError":error,"content":[{"type":"text","text":text}]}
-            }}}})
-        });
+        self.spawn(
+            name,
+            m["params"]["arguments"].clone(),
+            None,
+            move |text, error| {
+                json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":{"mcp_response":{
+                    "jsonrpc":"2.0","id":id,"result":{"isError":error,"content":[{"type":"text","text":text}]}
+                }}}})
+            },
+        );
         Some(())
     }
 
@@ -356,16 +446,63 @@ impl Session {
         }
         let name = p["tool"].as_str().filter(|n| NAMES.contains(n))?;
         let id = value["id"].clone();
-        self.spawn(name, p["arguments"].clone(), move |text, error| {
+        // A wait Codex may give up, or leave running while its agent works on (`CodexWait`).
+        let early = (name == WAIT).then(|| {
+            let (end, ends) = oneshot::channel();
+            let request = id.to_string();
+            let text = |field: &str| p[field].as_str().unwrap_or_default().to_string();
+            self.waits().insert(
+                request.clone(),
+                CodexWait {
+                    request: id.clone(),
+                    call: text("callId"),
+                    thread: text("threadId"),
+                    turn: text("turnId"),
+                    stepped: false,
+                    end: Some(end),
+                },
+            );
+            (request, ends)
+        });
+        self.spawn(name, p["arguments"].clone(), early, move |text, error| {
             json!({"id":id,"result":{"success":!error,"contentItems":[{"type":"inputText","text":text}]}})
         });
         Some(())
     }
 
+    /// Reads a notification of this reply's Codex app-server for its waits (`CodexWait`): one that
+    /// Codex gave up ends without an answer, and one whose agent went on working beside it ends
+    /// with where the chat stands, so the chat no longer counts as waiting for the computer.
+    pub fn codex_seen(&self, value: &Value) {
+        let mut waits = self.waits();
+        let mut ended = vec![];
+        for (request, wait) in waits.iter_mut() {
+            let (early, stepped) = codex_wait_seen(value, wait);
+            wait.stepped |= stepped;
+            if let Some(early) = early {
+                ended.push((request.clone(), early));
+            }
+        }
+        for (request, early) in ended {
+            if let Some(end) = waits.remove(&request).and_then(|wait| wait.end) {
+                let _ = end.send(early);
+            }
+        }
+    }
+
+    fn waits(&self) -> std::sync::MutexGuard<'_, HashMap<String, CodexWait>> {
+        self.codex_waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs a call of one of these tools, sending its answer through `rx`. `early`, a Codex wait's
+    /// request id and what ends it before what it waits for comes, may end it first.
     fn spawn(
         &self,
         name: &str,
         args: Value,
+        early: Option<(String, oneshot::Receiver<Early>)>,
         answer: impl FnOnce(String, bool) -> Value + Send + 'static,
     ) {
         let (broker, conversation, run_id) = (
@@ -383,11 +520,37 @@ impl Session {
                 .clone(),
             held: self.held.clone(),
         };
+        let waits = self.codex_waits.clone();
         tauri::async_runtime::spawn(async move {
+            let (request, ends) = early.unzip();
+            let ends = async move {
+                match ends {
+                    Some(ends) => match ends.await {
+                        Ok(early) => early,
+                        Err(_) => std::future::pending().await,
+                    },
+                    None => std::future::pending().await,
+                }
+            };
             let result = tokio::select! {
                 result = act(&broker, &name, &args, &conversation, &run_id, &cancel, &context) => result,
                 _ = cancel.cancelled() => return,
+                // Dropping the wait ends it, and the chat waits no more.
+                early = ends => match early {
+                    Early::GivenUp => return,
+                    Early::WentOn => with_messages(
+                        &broker,
+                        &conversation,
+                        Ok(format!("{WENT_ON} {}", broker.wait_status(&conversation))),
+                    ),
+                },
             };
+            if let Some(request) = request {
+                waits
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&request);
+            }
             let (text, error) = match result {
                 Ok(text) => (text, false),
                 Err(error) => (error, true),
@@ -958,5 +1121,161 @@ mod tests {
         );
         // A tool of another namespace is not this one.
         assert!(codex.codex(&json!({"id":14,"method":"item/tool/call","params":{"tool":WAIT,"namespace":"linear","arguments":{}}})).is_none());
+    }
+
+    /// A Codex pc_wait asked for in request `id`, as call `call` of thread `t`'s turn `u`.
+    fn codex_wait(id: u64, call: &str) -> Value {
+        json!({"id":id,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","callId":call,"tool":WAIT,"namespace":"agent_studio","arguments":{}}})
+    }
+    /// An item that thread `thread`'s turn `turn` began.
+    fn started(thread: &str, turn: &str, item: Value) -> Value {
+        json!({"method":"item/started","params":{"threadId":thread,"turnId":turn,"item":item,"startedAtMs":1}})
+    }
+    async fn settle() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    /// The next answer `session` sends, which must come.
+    async fn answered(session: &mut Session) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(5), session.rx.recv())
+            .await
+            .expect("an answer within five seconds")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_codex_wait_codex_gave_up_ends_without_an_answer() {
+        let broker = broker();
+        let mut codex = Session::new(broker.clone(), "other", "run-other");
+        broker.reserve("run-bench", "bench", "Profile", None);
+        let held = || broker.snapshot().reservations[0].held;
+        // Its code-mode cell ended: Codex ends the call's item itself.
+        codex.codex(&codex_wait(12, "exec-1")).unwrap();
+        settle().await;
+        assert_eq!(held(), 1);
+        codex.codex_seen(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"dynamicToolCall","id":"exec-1","tool":WAIT,"status":"failed","success":false}}}));
+        settle().await;
+        assert_eq!(held(), 0);
+        assert!(codex.rx.try_recv().is_err());
+        // Codex withdrew its request, as when its turn ends.
+        codex.codex(&codex_wait(13, "exec-2")).unwrap();
+        settle().await;
+        assert_eq!(held(), 1);
+        // Another thread's request of the same id is another request.
+        codex.codex_seen(
+            &json!({"method":"serverRequest/resolved","params":{"threadId":"sub","requestId":13}}),
+        );
+        settle().await;
+        assert_eq!(held(), 1);
+        codex.codex_seen(
+            &json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":13}}),
+        );
+        settle().await;
+        assert_eq!(held(), 0);
+        assert!(codex.rx.try_recv().is_err());
+        // A wait answered goes as before, and what Codex says of it afterwards changes nothing.
+        codex.codex(&codex_wait(14, "exec-3")).unwrap();
+        settle().await;
+        broker.release("bench").unwrap();
+        let answer = answered(&mut codex).await;
+        assert_eq!(answer["id"], 14);
+        let text = answer["result"]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.starts_with("The computer is free again after"),
+            "{text}"
+        );
+        codex.codex_seen(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"dynamicToolCall","id":"exec-3","tool":WAIT,"status":"completed","success":true}}}));
+        assert!(codex.waits().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_codex_wait_its_agent_works_beside_ends_with_where_the_chat_stands() {
+        let broker = broker();
+        let mut codex = Session::new(broker.clone(), "other", "run-other");
+        broker.reserve("run-bench", "bench", "Profile", None);
+        let held = || broker.snapshot().reservations[0].held;
+        let command = json!({"type":"commandExecution","id":"exec-9","command":"rg -n wait CLAUDE.md","status":"inProgress"});
+        codex.codex(&codex_wait(20, "exec-1")).unwrap();
+        settle().await;
+        assert_eq!(held(), 1);
+        // A call of the request that asked for the wait runs beside it, and the wait goes on, as
+        // it does through a note while it waits, another thread's or turn's work and its own item.
+        for seen in [
+            started("t", "u", command.clone()),
+            started(
+                "t",
+                "u",
+                json!({"type":"dynamicToolCall","id":"exec-1","tool":WAIT}),
+            ),
+            started(
+                "t",
+                "u",
+                json!({"type":"agentMessage","id":"m1","text":"","phase":"commentary"}),
+            ),
+            started("sub", "s", command.clone()),
+            started("t", "v", command.clone()),
+        ] {
+            codex.codex_seen(&seen);
+        }
+        settle().await;
+        assert_eq!(held(), 1);
+        assert!(codex.rx.try_recv().is_err());
+        // After the note, a call of its agent's own is work beside the wait, which ends it.
+        codex.codex_seen(&started("t", "u", command.clone()));
+        let answer = answered(&mut codex).await;
+        assert_eq!(answer["id"], 20);
+        assert_eq!(answer["result"]["success"], true);
+        let text = answer["result"]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.starts_with(&format!(
+                "{WENT_ON} The computer is still reserved: call pc_wait again"
+            )),
+            "{text}"
+        );
+        settle().await;
+        assert_eq!(held(), 0);
+        // A step its agent takes is its thinking or a request that ended, before a call.
+        for step in [
+            started(
+                "t",
+                "u",
+                json!({"type":"reasoning","id":"r1","summary":[],"content":[]}),
+            ),
+            json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{}}}),
+        ] {
+            codex.codex(&codex_wait(21, "exec-2")).unwrap();
+            settle().await;
+            codex.codex_seen(&step);
+            codex.codex_seen(&started(
+                "t",
+                "u",
+                json!({"type":"fileChange","id":"p1","changes":[],"status":"inProgress"}),
+            ));
+            assert_eq!(answered(&mut codex).await["id"], 21);
+        }
+        // An answer to the user ends it at once.
+        codex.codex(&codex_wait(22, "exec-3")).unwrap();
+        settle().await;
+        codex.codex_seen(&started(
+            "t",
+            "u",
+            json!({"type":"agentMessage","id":"m2","text":"","phase":"final_answer"}),
+        ));
+        assert_eq!(answered(&mut codex).await["id"], 22);
+        settle().await;
+        assert_eq!(held(), 0);
+        assert!(codex.waits().is_empty());
+        // Only Codex reads how its waits end.
+        assert!(codex_tools()[2]["description"]
+            .as_str()
+            .unwrap()
+            .ends_with(CODEX_WAIT));
+        assert!(!tools()[2]["description"]
+            .as_str()
+            .unwrap()
+            .contains(CODEX_WAIT));
     }
 }

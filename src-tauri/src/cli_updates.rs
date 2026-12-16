@@ -1,4 +1,4 @@
-//! Keep the Claude Code and Codex CLIs current on this computer. See docs/UPDATES.md.
+//! Keep the Claude Code, Codex and Antigravity CLIs current on this computer. See docs/UPDATES.md.
 //!
 //! Both CLIs update themselves only from their interactive terminals, and Agent Studio always runs
 //! them headless, so a CLI used through Agent Studio alone kept the version it was installed with,
@@ -9,7 +9,10 @@
 //! policy and verifies the signed build before swapping it in. `codex update` reruns whatever
 //! installed Codex: its checksum-verifying standalone installer, npm, bun, pnpm or Homebrew. So it
 //! runs only when a newer Codex is published, and a Windows package-manager installation, whose
-//! files are replaced in place, waits until no Codex process of this app runs them.
+//! files are replaced in place, waits until no Codex process of this app runs them. Antigravity
+//! CLI updates itself, but its updater opens a console window on Windows each time it runs, so
+//! every agy this app starts has it off (`providers::AGY_NO_AUTO_UPDATE`) and `agy update` runs
+//! here instead, for this computer's agy only: an agy inside WSL keeps its own updater.
 use crate::providers::Executable;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +35,11 @@ const SETTINGS_FILE: &str = "cli-updates.json";
 const CODEX_LATEST: &str = "https://registry.npmjs.org/@openai/codex/latest";
 
 /// The CLIs kept current, by provider.
-const CLIS: [(&str, &str); 2] = [("claude", "Claude Code"), ("codex", "Codex")];
+const CLIS: [(&str, &str); 3] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("gemini", "Antigravity CLI"),
+];
 
 fn cli_name(provider: &str) -> &'static str {
     CLIS.iter()
@@ -94,12 +101,14 @@ impl Status {
 pub struct Automatic {
     claude: bool,
     codex: bool,
+    gemini: bool,
 }
 impl Default for Automatic {
     fn default() -> Self {
         Self {
             claude: true,
             codex: true,
+            gemini: true,
         }
     }
 }
@@ -108,6 +117,7 @@ impl Automatic {
         match provider {
             "claude" => self.claude,
             "codex" => self.codex,
+            "gemini" => self.gemini,
             _ => false,
         }
     }
@@ -115,6 +125,7 @@ impl Automatic {
         match provider {
             "claude" => self.claude = automatic,
             "codex" => self.codex = automatic,
+            "gemini" => self.gemini = automatic,
             _ => {}
         }
     }
@@ -291,7 +302,8 @@ async fn installations(app: &AppHandle, providers: &[&'static str]) -> Vec<Insta
             if distribution.running != Some(true) {
                 continue;
             }
-            for &provider in providers {
+            // An agy inside WSL keeps its own updater, which opens no window there.
+            for &provider in providers.iter().filter(|provider| **provider != "gemini") {
                 let Ok(profile) = crate::profiles::resolve(app, provider, None) else {
                     continue;
                 };
@@ -677,7 +689,7 @@ pub async fn set_cli_auto_update(
     automatic: bool,
 ) -> Result<Snapshot, String> {
     if !CLIS.iter().any(|(id, _)| *id == provider) {
-        return Err("Agent Studio updates only Claude Code and Codex.".into());
+        return Err("Agent Studio updates only Claude Code, Codex and Antigravity CLI.".into());
     }
     let mut settings = load_settings(&app).await?;
     settings.set(&provider, automatic);
@@ -734,7 +746,7 @@ async fn install(
     provider: String,
     environment_id: String,
 ) -> Result<String, String> {
-    let Some(provider) = CLIS.iter().map(|(id, _)| *id).find(|id| *id == provider) else {
+    let Some(provider) = ["claude", "codex"].into_iter().find(|id| *id == provider) else {
         return Err("Agent Studio installs only Claude Code and Codex.".into());
     };
     let name = cli_name(provider);
@@ -1149,7 +1161,16 @@ mod tests {
         let defaults = Automatic {
             claude: true,
             codex: true,
+            gemini: true,
         };
+        // Settings saved before Antigravity CLI was updated here keep it on.
+        assert_eq!(
+            serde_json::from_str::<Automatic>("{\"claude\":true,\"codex\":false}").unwrap(),
+            Automatic {
+                codex: false,
+                ..defaults
+            }
+        );
         assert_eq!(serde_json::from_str::<Automatic>("{}").unwrap(), defaults);
         // A development build's single switch reads as both on.
         assert_eq!(
@@ -1158,11 +1179,12 @@ mod tests {
         );
         let mut settings = defaults;
         settings.set("codex", false);
-        settings.set("gemini", false);
-        assert!(settings.get("claude") && !settings.get("codex") && !settings.get("gemini"));
+        settings.set("other", false);
+        assert!(settings.get("claude") && !settings.get("codex") && settings.get("gemini"));
+        assert!(!settings.get("other"));
         assert_eq!(
             serde_json::to_value(settings).unwrap(),
-            serde_json::json!({"claude": true, "codex": false})
+            serde_json::json!({"claude": true, "codex": false, "gemini": true})
         );
         let status = read_codex(Some("1.0.0"), Some("1.1.0"), ok(true, ""));
         assert_eq!(
@@ -1185,6 +1207,8 @@ mod tests {
                 "codex-cli $v",
                 "Update ran successfully! Please restart Codex.",
             ),
+            // agy 1.5.32 prints its bare version; the change of version tells the update.
+            ("gemini", "$v", "Updated."),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("version.txt"), "1.0.0").unwrap();

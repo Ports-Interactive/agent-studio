@@ -4,6 +4,7 @@ import { z } from 'zod';
 export const updatedClis = [
   { provider: 'claude', name: 'Claude Code' },
   { provider: 'codex', name: 'Codex' },
+  { provider: 'gemini', name: 'Antigravity CLI' },
 ] as const;
 export type UpdatedCli = (typeof updatedClis)[number]['provider'];
 export const cliName = (provider: UpdatedCli) =>
@@ -12,7 +13,7 @@ export const cliName = (provider: UpdatedCli) =>
 const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 /** One installation's last update check, reported by the desktop host. See docs/UPDATES.md. */
 export const cliUpdateStatusSchema = z.object({
-  provider: z.enum(['claude', 'codex']),
+  provider: z.enum(['claude', 'codex', 'gemini']),
   environmentId: z.string(),
   phase: z.enum([
     'checking',
@@ -31,7 +32,7 @@ export const cliUpdateStatusSchema = z.object({
 });
 export type CliUpdateStatus = z.infer<typeof cliUpdateStatusSchema>;
 export const cliUpdatesSchema = z.object({
-  automatic: z.object({ claude: z.boolean(), codex: z.boolean() }),
+  automatic: z.object({ claude: z.boolean(), codex: z.boolean(), gemini: z.boolean() }),
   notice: z.string().optional(),
   statuses: z.array(cliUpdateStatusSchema),
 });

@@ -9,7 +9,7 @@ import {
 
 const at = new Date(2026, 8, 27, 12, 40).getTime();
 const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const automatic = { claude: true, codex: true };
+const automatic = { claude: true, codex: true, gemini: true };
 
 describe('CLI updates', () => {
   it('describes each installation’s last check', () => {
@@ -63,6 +63,10 @@ describe('CLI updates', () => {
         }),
       ).toBe('Codex 0.157.1 is available.');
     expect(cliName('claude')).toBe('Claude Code');
+    expect(cliName('gemini')).toBe('Antigravity CLI');
+    expect(
+      cliUpdateSummary({ provider: 'gemini', environmentId: 'windows', phase: 'checking' }),
+    ).toBe('Checking for a newer Antigravity CLI…');
   });
   it('reports each finished update once, by CLI', () => {
     const reading = (
@@ -94,9 +98,15 @@ describe('CLI updates', () => {
       })),
     };
     expect(cliUpdatesSchema.parse(long)).toEqual(long);
+    expect(
+      cliUpdatesSchema.safeParse({
+        automatic,
+        statuses: [{ provider: 'gemini', environmentId: 'windows', phase: 'current' }],
+      }).success,
+    ).toBe(true);
     for (const statuses of [
       [{ provider: 'claude', environmentId: 'windows', phase: 'unknown' }],
-      [{ provider: 'gemini', environmentId: 'windows', phase: 'current' }],
+      [{ provider: 'other', environmentId: 'windows', phase: 'current' }],
       [{ ...failed, checkedAt: -1 }],
     ])
       expect(cliUpdatesSchema.safeParse({ automatic, statuses }).success).toBe(false);

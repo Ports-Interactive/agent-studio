@@ -37,12 +37,19 @@ pub struct Executable {
     pub prefix: Vec<String>,
     pub wsl: Option<crate::wsl::Launch>,
 }
+/// Antigravity CLI's switch for its own updater, which agy 1.5.32 reads only as `true`. On Windows
+/// that updater starts an agy that opens a console window, a flash on screen each time it runs, so
+/// every agy this app starts on this computer has it off and `cli_updates` runs `agy update`.
+pub const AGY_NO_AUTO_UPDATE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
 impl Executable {
     pub fn command(&self) -> Command {
         let mut c = Command::new(&self.program);
         c.args(&self.prefix);
         if self.wsl.is_none() {
             crate::profiles::configure(&mut c, &self.provider);
+            if self.provider == "gemini" {
+                c.env(AGY_NO_AUTO_UPDATE, "true");
+            }
         }
         #[cfg(windows)]
         c.creation_flags(0x08000000);
@@ -1790,7 +1797,7 @@ fn login_script(exe: &Executable, directory: &Path) -> String {
         )
     };
     format!(
-        "$Host.UI.RawUI.WindowTitle = 'Agent Studio - Antigravity sign-in'\n$env:CLAUDECODE = $null\n{setup}try {{\nSet-Location -LiteralPath {} -ErrorAction Stop\nWrite-Host 'Complete sign-in here, then return to Agent Studio.'\n& {} {}\n}} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}\nWrite-Host 'Return to Agent Studio. Your account will update automatically. This window can now be closed.'\n",
+        "$Host.UI.RawUI.WindowTitle = 'Agent Studio - Antigravity sign-in'\n$env:CLAUDECODE = $null\n$env:{AGY_NO_AUTO_UPDATE} = 'true'\n{setup}try {{\nSet-Location -LiteralPath {} -ErrorAction Stop\nWrite-Host 'Complete sign-in here, then return to Agent Studio.'\n& {} {}\n}} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red }}\nWrite-Host 'Return to Agent Studio. Your account will update automatically. This window can now be closed.'\n",
         ps_literal(&directory.to_string_lossy()), ps_literal(&exe.program.to_string_lossy()),
         exe.prefix.iter().chain(&separate).map(|a| ps_literal(a)).collect::<Vec<_>>().join(" ")
     )
@@ -1844,7 +1851,7 @@ pub async fn terminal_sign_in(directory: &Path) -> Result<(), String> {
             )
         };
         let script = format!(
-            "#!/bin/sh\ncd {} || exit 1\nunset CLAUDECODE\n{setup}{} {}\nprintf '\\nReturn to Agent Studio. Press Enter to close.\\n'\nread answer\n",
+            "#!/bin/sh\ncd {} || exit 1\nunset CLAUDECODE\nexport {AGY_NO_AUTO_UPDATE}=true\n{setup}{} {}\nprintf '\\nReturn to Agent Studio. Press Enter to close.\\n'\nread answer\n",
             quote(&directory.to_string_lossy()),
             quote(&exe.program.to_string_lossy()),
             exe.prefix.iter().chain(&separate).map(|a| quote(a)).collect::<Vec<_>>().join(" ")
@@ -2907,6 +2914,24 @@ mod tests {
         assert!(!background.iter().any(|a| a == "acp"));
     }
     #[test]
+    fn agy_never_runs_its_own_updater_from_this_app() {
+        let switch = |provider: &str| {
+            Executable {
+                provider: provider.into(),
+                program: "synthetic-cli".into(),
+                prefix: vec![],
+                wsl: None,
+            }
+            .command()
+            .as_std()
+            .get_envs()
+            .find(|(name, _)| *name == AGY_NO_AUTO_UPDATE)
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(switch("gemini").as_deref(), Some("true"));
+        assert_eq!(switch("claude"), None);
+    }
+    #[test]
     fn claude_login_reports_only_a_signed_in_account_email() {
         let signed_in =
             serde_json::json!({"loggedIn": true, "email": " person@example.com ", "orgId": "org"});
@@ -3310,6 +3335,7 @@ mod tests {
         assert!(script.contains("& 'C:/Program Files/Node/node.exe' 'C:/O''Brien/$data/cli.js'\n"));
         assert!(script.contains("Set-Location -LiteralPath 'C:/App Data/login'"));
         assert!(!script.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"));
+        assert!(script.contains("$env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'\n"));
     }
     #[tokio::test]
     async fn a_separate_antigravity_profile_signs_in_to_its_own_folder() {

@@ -3258,3 +3258,45 @@ async fn installed_claude_records_what_its_sub_agents_run_on() {
     );
     assert_eq!(inherited["reasoning"], "high", "{inherited}");
 }
+
+/// A sub-agent that the reply's sub-agent started keeps its report as its result, not the text
+/// its parent's model read around it: Claude Code reports the calls a sub-agent makes without a
+/// `tool_use_result`.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_keeps_the_report_of_a_sub_agent_another_started() {
+    let text = "This is an Agent Studio integration test in a disposable folder. Do exactly this and nothing else. Call the Agent tool once, with subagent_type general-purpose, description 'Outer', run_in_background false, and this prompt: Call the Agent tool once, with subagent_type general-purpose, description 'Inner', run_in_background false, and the prompt: Reply with exactly these two lines and nothing else: first line ALPHA, second line BETWEEN. When Inner returns, reply with just the word done. Then, when Outer returns, reply with just the word OK.";
+    let (result, events, _) = run(text, false).await;
+    let (status, _) = result.expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    let group = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            RunEvent::Tool { tool } if tool.category == "agent" => {
+                Some(serde_json::to_value(&**tool).unwrap())
+            }
+            _ => None,
+        })
+        .expect("No sub-agent was recorded");
+    eprintln!("{:#}", group["agents"]);
+    let inner = group["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "Inner")
+        .unwrap_or_else(|| panic!("No sub-agent Inner: {group}"));
+    let report = inner["result"].as_str().expect("Inner reported nothing");
+    assert!(
+        report.contains("ALPHA") && report.contains("BETWEEN"),
+        "{inner}"
+    );
+    assert!(
+        !report.contains("[Subagent hand-back]") && !report.contains("agentId:"),
+        "{inner}"
+    );
+    assert!(
+        !report.lines().any(|line| line.starts_with("  ")),
+        "{inner}"
+    );
+}

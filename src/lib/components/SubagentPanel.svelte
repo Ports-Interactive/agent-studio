@@ -17,6 +17,7 @@
     nestedSubagents,
     replyTools,
     subagentReplyStatus,
+    subagentResult,
     subagentRuns,
     subagentTimeline,
   } from '$lib/subagents';
@@ -76,7 +77,7 @@
       ? tools.filter((tool) => nested.agents.some((child) => child.id === tool.parentId))
       : [],
   );
-  const result = $derived(live ? undefined : agent?.result?.trim());
+  const result = $derived(live || !agent ? undefined : subagentResult(agent));
   const blocks = $derived(agent ? subagentTimeline(agent, calls, { nested, result }) : []);
   const shownTools = $derived([...calls, ...(nested ? [nested, ...nestedCalls] : [])]);
   let viewportWidth = $state(0);

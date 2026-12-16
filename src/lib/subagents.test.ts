@@ -10,6 +10,7 @@ import {
   replyTools,
   runningSubagents,
   subagentReplyStatus,
+  subagentResult,
   subagentRuns,
   subagentTimeline,
   type Subagent,
@@ -305,5 +306,43 @@ describe('sub-agents', () => {
     });
     expect(saved.agents[0]).toMatchObject({ model: 'claude-haiku-5-5', reasoning: 'low' });
     expect(toolActivitySchema.safeParse({ ...claude, agents: [agent({})] }).success).toBe(true);
+  });
+
+  it('shows the report a sub-agent another started kept as what its parent’s model read', () => {
+    const agent = (result: string, texts: string[] = []): Subagent => ({
+      id: 'inner',
+      name: 'Inner',
+      status: 'complete',
+      result,
+      messages: texts.map((text, i) => message(`m${i}`, text)),
+    });
+    // Claude Code 2.1.348: notes for the model and a header, each line of the report indented,
+    // then the agent and its usage at column zero.
+    const report = '## Found\n\n- one\n    - nested';
+    const framed = [
+      '  <tools-used-before-summary>Read</tools-used-before-summary>',
+      '  ',
+      '[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:',
+      ...report.split('\n').map((line) => (line ? `  ${line}` : '')),
+      "agentId: a2 (use SendMessage with to: 'a2', summary: '<5-10 word recap>' to continue this agent)",
+      '<usage>subagent_tokens: 100',
+      'tool_uses: 1',
+      'duration_ms: 900</usage>',
+    ].join('\n');
+    expect(subagentResult(agent(framed))).toBe(report);
+    // A report too large for that model is the sub-agent's own last message, shown once.
+    const placeholder =
+      '<persisted-output>\nOutput too large (60.9KB). Full output saved to: C:\\results\\toolu_1.json\n\nPreview (first 2KB):\n[\n  {\n    "type": "text",\n</persisted-output>';
+    const large = agent(placeholder, ['Looking', 'The whole report', ' ']);
+    expect(subagentResult(large)).toBe('The whole report');
+    expect(shape(subagentTimeline(large, [], { result: subagentResult(large) }))).toEqual([
+      'Looking',
+    ]);
+    expect(subagentResult(agent(placeholder))).toBeUndefined();
+    // A report that quotes a frame, which names no agent after it, stays as it is.
+    const quoted = 'It wraps reports:\n[Subagent hand-back] The report follows:\n  line\nThat is all.';
+    expect(subagentResult(agent(quoted))).toBe(quoted);
+    expect(subagentResult(agent('  Done  '))).toBe('Done');
+    expect(subagentResult(agent(' '))).toBeUndefined();
   });
 });

@@ -386,3 +386,45 @@ test('sub-agents in Work history open their saved conversation', async ({ page }
   await expect(writer).toContainText('Summarize the flow.');
   await expect(page.getByRole('dialog')).toHaveCount(1);
 });
+
+test('a sub-agent another started shows the report its saved placeholder stood for', async ({
+  page,
+}) => {
+  const emit = await start(page, false);
+  // Replies saved before 2026-12-16 kept, for such a sub-agent, what its parent's model read
+  // of a report too large for it: Claude Code's placeholder with a preview of its start.
+  const report = 'All four files read in full.\n\n## Legend\n\n- **tol** = the default tolerance';
+  const placeholder =
+    '<persisted-output>\nOutput too large (60.9KB). Full output saved to: C:\\profile\\tool-results\\toolu_vectors.json\n\nPreview (first 2KB):\n[\n  {\n    "type": "text",\n    "text": "[Subagent hand-back] The text below is the final report of a subagent\n...\n</persisted-output>';
+  await emit(
+    agents(1, { status: 'complete', result: 'Collected them.', messages: early.slice(0, 1) }, [
+      {
+        id: 'vectors',
+        name: 'Extract test vectors',
+        status: 'complete',
+        parentId: 'reader',
+        task: 'Extract the test vectors.',
+        result: placeholder,
+        messages: [message('v1', report, 0)],
+      },
+    ]),
+  );
+  await emit({ kind: 'text', text: 'Collected the vectors.' });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await page.getByLabel('Work history', { exact: true }).click();
+  const group = page.locator('.activity-group').first();
+  await group.locator(':scope > summary').click();
+  // The second row names the sub-agent that delegated it.
+  await group.locator('.subagent-row', { hasText: 'Explore the auth flow' }).first().click();
+  const panel = page.getByRole('dialog', { name: 'Explore the auth flow' });
+  await panel.locator('.activity-group > summary', { hasText: /worked with 1 sub-agent/i }).click();
+  await panel.getByRole('button', { name: /Extract test vectors/ }).click();
+  const nested = page.getByRole('dialog', { name: 'Extract test vectors' });
+  const answer = nested.getByRole('region', { name: 'Result' });
+  await expect(answer).toContainText('All four files read in full.');
+  await expect(answer.getByRole('heading', { name: 'Legend' })).toBeVisible();
+  await expect(nested).not.toContainText('Output too large');
+  await expect(nested).not.toContainText('Subagent hand-back');
+  // Its closing message is the report, and appears once, as the result.
+  await expect(nested.getByText('All four files read in full.')).toHaveCount(1);
+});

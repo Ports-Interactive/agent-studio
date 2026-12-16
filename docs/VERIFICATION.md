@@ -1,5 +1,29 @@
 # Verification — 2026-09-08
 
+## A sub-agent another started shows its report — 2026-12-16
+
+Asked to investigate and fix a sub-agent panel whose result read "Output too large (60.9KB). Full output saved to: …\tool-results\toolu_01GK8NwRay4FS86cbQwfHUod.json", then a preview of JSON beginning "[Subagent hand-back]".
+
+- Cause, from the session's transcripts and the saved reply:
+  - The sub-agent "Extract cel/fog test vectors" was started by another sub-agent (`spawnDepth` 2 in its `.meta.json`). The calls a sub-agent makes carry no `tool_use_result`, so the decoder took the result from the call's `tool_result` content: what the parent sub-agent's model read.
+  - Claude Code 2.1.348 hands a report back to a model inside a frame. First come its notes (`<tools-used-before-summary>`), then a `[Subagent hand-back] … The report follows:` header line. Each line of the report is indented by two spaces, and `agentId: … (use SendMessage …)` and `<usage>…</usage>` follow at column zero.
+  - A report over its limit becomes `<persisted-output>`, the file's path and a 2 KB preview of the content's JSON. The reply saved that placeholder as the result (2,356 characters), beside the sub-agent's own last message, the whole report (59,770 characters).
+  - Top-level sub-agents were never affected: their `tool_use_result.content` holds the report alone.
+  - In 238 saved chats with sub-agents, 975 results were clean, 8 nested ones kept the frame and this one kept the placeholder. In each of the 8, the report inside the frame equals the sub-agent's last message.
+- Fix:
+  - Where a call has no `tool_use_result.content`, `subagents::handed_back` takes the frame off. For `<persisted-output>` or `<truncated-output>` it keeps the result the sub-agent's own last message gave its record. The placeholder's file is never read.
+  - `subagentResult` shows results saved before the same way, only where the frame ends with its `agentId:` line, so a report that only quotes a frame stays whole.
+- Tests:
+  - Rust: `a_sub_agent_another_started_shows_its_report_rather_than_what_its_parent_read` (a frame with notes, an unindented empty line and nested indentation; a placeholder; an older unframed report; a top-level result that still comes from `tool_use_result`).
+  - `subagents.test.ts` "shows the report a sub-agent another started kept as what its parent's model read".
+  - `subagent-panel.spec.ts` "a sub-agent another started shows the report its saved placeholder stood for", which failed with the panel's old line.
+  - The opt-in `installed_claude_keeps_the_report_of_a_sub_agent_another_started` passed in 6.2 s. Claude Code sent the inner sub-agent's result framed (its transcript, removed afterwards), and the record kept `ALPHA\nBETWEEN`.
+- Pipeline, on `development` at 925aa42 with the fix:
+  - Rust: `cargo fmt --check`, Clippy with warnings denied, and 995 Rust tests (76 opt-in ignored).
+  - `npm run check` found no problems in 5,629 files, all 1,500 unit tests passed, and the production build passed.
+  - 732 of 734 browser tests passed at the first run, beside other chats' Unreal builds. WebKit's `reorder.spec.ts:82` passed when run again.
+  - `performance.spec.ts:543` (an open sub-agent panel streaming) took 26.9 ms an update against 25 for the second time today, so it was measured in turn against 5c069e2, before both of today's changes, from a `git archive` copy on its own port. Over six runs each, the base averaged 23 to 26 ms and this code 18 to 24 ms, so the misses were the computer's load.
+
 ## The sub-agent panel names the model and the reasoning effort — 2026-12-16
 
 Asked "Show on the subagents panel what is the model and the reasoning level of it".

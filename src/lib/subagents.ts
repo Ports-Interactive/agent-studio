@@ -262,3 +262,35 @@ export function subagentTimeline(
 export function interruptedMessage(agent: Subagent): boolean {
   return agent.status !== 'running' && !!agent.messages?.some((m) => !m.complete);
 }
+
+/**
+ * A sub-agent's result as its panel shows it. Until 2026-12-16 a sub-agent that another one
+ * started kept what its parent's model read instead of its report (`subagents::handed_back` in
+ * the decoder): the report inside Claude Code's frame, or the placeholder of a report too large
+ * for that model, whose report is the sub-agent's own last message.
+ */
+export function subagentResult(agent: Subagent): string | undefined {
+  const result = agent.result?.trim();
+  if (!result) return undefined;
+  if (/^<(persisted|truncated)-output>/.test(result))
+    return (agent.messages ?? [])
+      .map((message) => message.text.trim())
+      .filter(Boolean)
+      .at(-1);
+  return framedReport(result) ?? result;
+}
+
+// The frame: notes for the model, a header line, each line of the report indented by two
+// spaces, then the agent's id and its usage at column zero. A report that only quotes a frame
+// has its own lines indented and names no agent after them.
+function framedReport(text: string): string | undefined {
+  const lines = text.split('\n');
+  const header = lines.findIndex((line) => line.startsWith('[Subagent hand-back]'));
+  if (header < 0) return undefined;
+  const report: string[] = [];
+  for (const line of lines.slice(header + 1)) {
+    if (line.startsWith('  ')) report.push(line.slice(2));
+    else if (!line.trim()) report.push('');
+    else return line.startsWith('agentId: ') ? report.join('\n').trim() : undefined;
+  }
+}

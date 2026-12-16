@@ -1526,11 +1526,20 @@ impl ToolDecoder {
                             }
                             if !background {
                                 let result = text_content(&v["tool_use_result"]["content"]);
-                                agent.result = Some(if result.is_empty() {
-                                    text_content(&block["content"])
+                                if !result.is_empty() {
+                                    agent.result = Some(result);
                                 } else {
-                                    result
-                                });
+                                    // The calls a sub-agent makes carry no `tool_use_result`:
+                                    // what their model read stands in, unframed. A report too
+                                    // large for it is the sub-agent's own last message, which
+                                    // its record holds already.
+                                    match subagents::handed_back(&text_content(&block["content"])) {
+                                        subagents::HandBack::Report(report) => {
+                                            agent.result = Some(report)
+                                        }
+                                        subagents::HandBack::Placeholder => {}
+                                    }
+                                }
                             }
                             self.publish_group(group, out);
                         } else if let Some(mut tool) = self.existing(&format!("claude:{id}")) {

@@ -31,6 +31,39 @@ pub(super) fn reported_model(value: &Value) -> Option<String> {
         .filter(|model| !model.is_empty() && model != crate::protocol::usage_limit::SYNTHETIC_MODEL)
 }
 
+/// What the model of a sub-agent's parent read of its report, which stands in for the result
+/// where the call carries no `tool_use_result`, as the calls a sub-agent makes do.
+pub(super) enum HandBack {
+    Report(String),
+    /// Claude Code's placeholder for a report too large for that model, which reads it from a
+    /// file instead (`<persisted-output>`, `<truncated-output>`), with a preview of its start.
+    Placeholder,
+}
+
+/// The report inside what a parent's model read. Claude Code 2.1.348 puts its notes for the
+/// model and a `[Subagent hand-back]` header line before the report, indents each of its lines
+/// by two spaces, and names the agent and its usage after it at column zero; earlier versions
+/// handed the report back as it was.
+pub(super) fn handed_back(text: &str) -> HandBack {
+    let start = text.trim_start();
+    if start.starts_with("<persisted-output>") || start.starts_with("<truncated-output>") {
+        return HandBack::Placeholder;
+    }
+    let mut lines = text.lines();
+    if !lines.any(|line| line.starts_with("[Subagent hand-back]")) {
+        return HandBack::Report(text.into());
+    }
+    let mut report = vec![];
+    for line in lines {
+        match line.strip_prefix("  ") {
+            Some(line) => report.push(line),
+            None if line.trim().is_empty() => report.push(""),
+            None => break,
+        }
+    }
+    HandBack::Report(report.join("\n").trim_matches('\n').into())
+}
+
 /// A sub-agent an earlier reply started, which a SendMessage call of this reply resumed. Claude
 /// Code starts its task under that call, while the sub-agent's own lines answer the call that
 /// started it, which this reply never saw: the first of them names that call.
@@ -831,5 +864,68 @@ mod tests {
             "root",
         );
         assert_eq!(runs(&d, "codex"), resolved);
+    }
+
+    /// A sub-agent that the reply's sub-agent started, whose last message is `report`, and the
+    /// result of its call as Claude Code 2.1.348 reports it: the calls a sub-agent makes carry
+    /// no `tool_use_result`, so only what their model read, `read`.
+    fn nested(d: &mut ToolDecoder, id: &str, report: &str, read: &str) -> AgentActivity {
+        d.decode("claude", &json!({"type":"assistant","uuid":format!("{id}-call"),"parent_tool_use_id":"child",
+            "message":{"content":[{"type":"tool_use","id":id,"name":"Agent","input":{"description":id,"prompt":"Look"}}]}}));
+        d.decode(
+            "claude",
+            &json!({"type":"assistant","uuid":format!("{id}-report"),"parent_tool_use_id":id,
+            "message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":report}]}}),
+        );
+        d.decode(
+            "claude",
+            &json!({"type":"user","parent_tool_use_id":"child","message":{"content":[
+            {"type":"tool_result","tool_use_id":id,"content":[{"type":"text","text":read}]}]}}),
+        );
+        let agent = d.group("claude").agents.into_iter().find(|a| a.id == id);
+        agent.unwrap()
+    }
+
+    #[test]
+    fn a_sub_agent_another_started_shows_its_report_rather_than_what_its_parent_read() {
+        let mut d = ToolDecoder::default();
+        spawn(&mut d);
+        // Notes for the model and a header, then each line of the report indented, an empty
+        // one too, then the agent and its usage at column zero.
+        let report = "## Found\n\n- one\n    - nested\n\n```\ncode\n```";
+        let indented = report
+            .lines()
+            .enumerate()
+            .map(|(n, line)| match n {
+                1 => String::new(),
+                _ => format!("  {line}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let framed = format!(
+            "  <tools-used-before-summary>Read</tools-used-before-summary>\n  \n[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:\n{indented}\nagentId: a2 (use SendMessage with to: 'a2', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 100\ntool_uses: 1\nduration_ms: 900</usage>"
+        );
+        let framed = nested(&mut d, "framed", report, &framed);
+        assert_eq!(framed.status, "complete");
+        assert_eq!(framed.result.as_deref(), Some(report));
+        // A report too large for that model is a file it reads, which its record does not
+        // need: the report is its own last message.
+        let large = "Every test vector, in full.";
+        let placeholder = "<persisted-output>\nOutput too large (60.9KB). Full output saved to: C:\\profile\\tool-results\\toolu_large.json\n\nPreview (first 2KB):\n[\n  {\n    \"type\": \"text\",\n    \"text\": \"[Subagent hand-back] The text below is the final report of a subagent\n...\n</persisted-output>";
+        let large_agent = nested(&mut d, "large", large, placeholder);
+        assert_eq!(large_agent.result.as_deref(), Some(large));
+        // Claude Code before the frame handed a report back as it was.
+        let plain = nested(&mut d, "plain", "Done", "Done, in its own words.");
+        assert_eq!(plain.result.as_deref(), Some("Done, in its own words."));
+        // The reply's own sub-agent keeps its result as its call's structured result names it.
+        d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"child",
+            "content":[{"type":"text","text":"[Subagent hand-back] The report follows:\n  Read it"}]}]},
+            "tool_use_result":{"status":"completed","content":[{"type":"text","text":"Read it"}]}}));
+        let outer = d
+            .group("claude")
+            .agents
+            .into_iter()
+            .find(|a| a.id == "child");
+        assert_eq!(outer.unwrap().result.as_deref(), Some("Read it"));
     }
 }

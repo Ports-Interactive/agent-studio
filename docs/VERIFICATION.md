@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Compaction shows in grey — 2026-12-16
+
+Asked after the entry below: "Can you actually show it as gray?"
+
+- Change: the heading's Compacting context and the sidebar row's `CompactingMark` are in `--text-muted`, as Waiting for background work is. `--compacting` and the colour `themeLook` worked out for it in each theme are gone, since grey stands apart from any accent.
+- Tests: `compaction.spec.ts` and `sidebar-motion.spec.ts` check `--text-muted` against the accent; their 18 tests passed in Edge and WebKit. Looked at in Edge, dark and light.
+- Pipeline, on `development` at a3429e4 with the change, under the same load as below:
+  - `npm run check` found no problems in 5,632 files, and the production build passed.
+  - 1,511 of 1,519 unit tests passed. The eight that failed ran past their 5 s limit, and their seven files passed alone (98 tests).
+  - 729 of 739 browser tests passed in 21.4 minutes, and six of the ten that failed passed when run again. The other four are those the entry below compared with `origin/development`: run three times each, `chat-card.spec.ts:24` and `appearance.spec.ts:583` in WebKit passed once, `chat-card.spec.ts:94` twice, and `performance.spec.ts:543` once, missing at 25.2 and 25.9 ms.
+  - Rust not run: no Rust changed.
+
 ## Compaction shows in a colour of its own — 2026-12-16
 
 Asked "Can you show a different color for automatic compaction rather than green?": while a reply compacted its context, its heading's Compacting context and its sidebar row's `CompactingMark` were in the lime accent, as Responding and the row's running time are.

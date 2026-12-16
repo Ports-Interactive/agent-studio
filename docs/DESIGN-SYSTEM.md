@@ -60,7 +60,6 @@ named colors, so every surface follows the selected theme.
 | Text         | `--text`, `--text-prose`, `--text-secondary`, `--text-muted`, `--text-faint`                                                     | Headings, chat prose, body, metadata, placeholders          |
 | Accent       | `--accent`, `--accent-hover`, `--accent-fg`, `--accent-text`, `--accent-soft`, `--accent-border`, `--focus-ring`, `--focus-glow` | Primary buttons, links, selection, focus                    |
 | Status       | `--success`, `--warning`, `--danger`, `--info` with `-soft`/`-border` variants, `--danger-solid`                                 | Meaningful states and destructive actions                   |
-| Compaction   | `--compacting`                                                                                                                   | A chat compacting its context, apart from the accent        |
 | Usage        | `--pace-*`, `--meter-*`, `--quota-guide`, `--quota-guide-over`, `--quota-excess`                                                 | Limit bars and pace indicators                              |
 | Accounts     | `--account-red`, `-orange`, `-yellow`, `-green`, `-teal`, `-blue`, `-violet`, `-pink`, `-brown`, `-gray`                         | The color that marks each account                           |
 | Time report  | `--time-model`, `--time-work`, `--time-hold`, `--time-overhead`, `--time-unknown`                                                | Who spent a reply’s time, in its report                     |
@@ -352,10 +351,9 @@ mark in the script and `BrandMark.svelte` together.
   (`.message-day`), with more room above it than below, so it reads as the start of that day's
   messages.
 - **Live state:** a running reply shows the accent spinner (`Spinner.svelte`), like running calls and
-  plan steps, beside Responding in its heading, or Compacting context in `--compacting` while it
+  plan steps, beside Responding in its heading, or Compacting context in `--text-muted` while it
   compacts its context, so a compaction stands apart from a reply at work (requested 2026-12-16:
-  "a different color for automatic compaction rather than green"): the info blue, which `themeLook`
-  replaces with theme.css's blue or violet where a theme's info reads as its accent. Its sidebar
+  "a different color for automatic compaction rather than green", then grey). Its sidebar
   row ends with its elapsed time instead, in `--accent-text` and the compact form running calls use (12s,
   1m 12s, 1h 7m), counted from the shared clock in `src/lib/clock.ts` that the reply footer's
   elapsed time also reads; a reply whose start cannot be read keeps the spinner there. A reply
@@ -372,7 +370,7 @@ mark in the script and `BrandMark.svelte` together.
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
   a pulse running along it (`MonitorMark`), until they report their outcome and its agent is done
   with it; the unread dot comes after that, at once only for a reply that failed. A reply compacting its context adds `CompactingMark` to its row while the compaction
-  runs: two chevrons pressing a line flat, in `--compacting`. A message another chat sent that the
+  runs: two chevrons pressing a line flat, in `--text-muted`. A message another chat sent that the
   chat's agent has not read yet (`chat_message`) waits in an accent `Mail` envelope after the
   row's title: a hairline wire led by a glowing point, one stroke with rounded corners, is drawn
   from its sender's mark along a rail 6px left of the rows, clear of the open chat's bar, which an

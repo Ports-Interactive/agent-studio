@@ -368,10 +368,10 @@ test('a chat compacting its context presses a line flat in its row until the com
     compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
   });
   await expect(mark).toBeVisible();
-  // It shows in the compaction colour, apart from the accent its reply's running time shows in
-  // (requested 2026-12-16: "a different color for automatic compaction rather than green").
+  // It shows in muted grey, apart from the accent its reply's running time shows in (requested
+  // 2026-12-16: "a different color for automatic compaction rather than green", then grey).
   const [compacting, accent] = await page.evaluate(() =>
-    ['--compacting', '--accent-text'].map((token) => {
+    ['--text-muted', '--accent-text'].map((token) => {
       const probe = document.body.appendChild(document.createElement('span'));
       probe.style.color = `var(${token})`;
       const color = getComputedStyle(probe).color;

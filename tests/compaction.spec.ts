@@ -46,7 +46,7 @@ test('manual compaction preserves the draft, shows progress, and survives reload
   await page.getByRole('button', { name: 'Compact context', exact: true }).click();
   await expect(input).toHaveValue('Keep my draft');
   await expect(page.locator('.message').last()).toContainText('Compacting context');
-  const compacting = await tokenColor(page, '--compacting');
+  const compacting = await tokenColor(page, '--text-muted');
   await expect(page.locator('.live-label')).toHaveCSS('color', compacting);
   const request = await page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request')!));
   expect(request.compact).toBe(true);
@@ -164,9 +164,9 @@ for (const mobile of [false, true])
     await expect(marker).toHaveText('Compacting context…');
     await expect(marker.locator('.spinning')).toHaveCount(1);
     await expect(page.locator('.live-label')).toHaveText('Compacting context');
-    // It reads in the compaction colour, apart from the accent of a reply that responds
-    // (requested 2026-12-16: "a different color for automatic compaction rather than green").
-    const compacting = await tokenColor(page, '--compacting');
+    // It reads in muted grey, apart from the accent of a reply that responds (requested
+    // 2026-12-16: "a different color for automatic compaction rather than green", then grey).
+    const compacting = await tokenColor(page, '--text-muted');
     const accent = await tokenColor(page, '--accent-text');
     expect(compacting).not.toBe(accent);
     await expect(page.locator('.live-label')).toHaveCSS('color', compacting);

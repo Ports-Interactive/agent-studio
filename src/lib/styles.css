@@ -1402,8 +1402,8 @@ pre {
 /* What agents do to each other and to their context, as they work (requested 2026-12-06): an
    envelope in the accent while a message another chat sent waits for this chat's agent, hidden
    while that message still travels to it (MessageFlights.svelte) and fading in as it arrives, and
-   two arrows pressing a line flat while the running reply compacts its context, in the compaction
-   colour rather than the accent its running time shows in (requested 2026-12-16). */
+   two arrows pressing a line flat while the running reply compacts its context, in muted grey
+   rather than the accent its running time shows in (requested 2026-12-16). */
 .conversation-item .conversation-mail {
   display: grid;
   flex: none;
@@ -1419,7 +1419,7 @@ pre {
   scale: 0.75;
 }
 .conversation-item .conversation-compacting {
-  color: var(--compacting);
+  color: var(--text-muted);
 }
 /* Screens sit under their computer, each marked by a page in the gutter; one whose jobs run
    ends with a spinner in the accent. */
@@ -2153,9 +2153,10 @@ pre {
 .message-heading > .live-label.waiting {
   color: var(--warning);
 }
-/* One compacting its context reads so in the compaction colour (requested 2026-12-16). */
+/* One compacting its context reads so in muted grey, as does one that only waits (requested
+   2026-12-16). */
 .message-heading > .live-label.compacting {
-  color: var(--compacting);
+  color: var(--text-muted);
 }
 /* One that only waits for background work is idle, and quiet. */
 .message-heading > .live-label.idle {

@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { contrast, difference, fromHsv, mix, parseColor, toHex, toOklch, type Rgb } from './colors';
+import { contrast, difference, fromHsv, mix, parseColor, toHex, type Rgb } from './colors';
 import {
-  accents,
   baseColors,
   defaultTheme,
   lookOf,
@@ -203,38 +202,6 @@ describe('a theme’s tokens', () => {
       );
       expect(new Set(series).size, `${each.name} ${series}`).toBe(6);
     }
-  });
-
-  it('show a chat compacting in a colour of its own, apart from the accent', () => {
-    const own = (mode: ThemeMode) => presetTheme(defaultTheme[mode])!;
-    const looks = [
-      ...presets,
-      ...(['dark', 'light'] as const).flatMap((mode) =>
-        accents[mode].map(({ name, color }) => ({
-          ...own(mode),
-          name: `${own(mode).name} with ${name}`,
-          colors: { ...own(mode).colors, accent: color },
-        })),
-      ),
-    ];
-    for (const each of looks) {
-      const { tokens, shown } = themeLook(each);
-      // A theme writes it only where its info reads as its accent, and follows its info otherwise.
-      const compacting = tokens['--compacting'] ?? shown.info;
-      const accent = tokens['--accent-strong'];
-      const name = `${each.name}: ${compacting} beside ${accent}`;
-      const [one, other] = [toOklch(rgb(compacting)), toOklch(rgb(accent))];
-      const turn = Math.abs(one.h - other.h);
-      // Beside a grey accent any colour stands apart; beside a colour, another hue (30° and more
-      // for these, the closest violet beside One Light's royal blue).
-      if (other.c < 0.04) expect(one.c, name).toBeGreaterThanOrEqual(0.04);
-      else expect(Math.min(turn, 360 - turn), name).toBeGreaterThanOrEqual(25);
-      expect(contrast(rgb(compacting), rgb(shown.background)), name).toBeGreaterThanOrEqual(4.1);
-    }
-    // theme.css's own looks show it in their info blue, as theme.css says.
-    for (const mode of ['dark', 'light'] as const)
-      expect(themeLook(own(mode)).tokens['--compacting']).toBeUndefined();
-    expect(sheet.dark['--compacting']).toBe('var(--info)');
   });
 });
 

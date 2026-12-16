@@ -732,6 +732,182 @@ describe('workspace replication', () => {
     expect(finished.conversations[0].messages[0].status).toBe('complete');
     expect(finished.conversations[0].messages[0].error).toBeUndefined();
   });
+  it('never brings back a reply its computer interrupted once the chat went on past it', () => {
+    // Reported 2026-12-16: three chats in History read as running for days. Each had a reply the
+    // desktop interrupted as it started again, and a later reply the user had sent at once. A
+    // device that still held the reply as running kept its copy over the interruption, which
+    // ranks below any running copy, and sent it to the relay; the desktop then took it in whole,
+    // and nothing ended it, since a later reply followed it.
+    const user = (text: string): Message => ({
+      id: crypto.randomUUID(),
+      role: 'user',
+      createdAt: '',
+      status: 'complete',
+      blocks: [{ type: 'markdown', text }],
+    });
+    const c = chat();
+    const first = user('Move the research table');
+    const reply: Message = {
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      role: 'assistant',
+      createdAt: '',
+      status: 'running',
+      settings: { ...c.settings },
+      blocks: [
+        { type: 'activity', text: 'Reading the book' },
+        { type: 'markdown', text: 'Working on it' },
+      ],
+    };
+    const stale = { ...emptyShared(), conversations: [{ ...c, messages: [first, reply] }] };
+    // A step later than the stale copy, as a device that took in one more checkpoint holds it.
+    const later = structuredClone(stale);
+    later.conversations[0].messages[1].blocks.splice(1, 0, { type: 'activity', text: 'Moving' });
+    // Its computer started again, interrupted it, and the user went on.
+    const relay = structuredClone(stale);
+    relay.conversations[0].archived = true;
+    relay.conversations[0].messages[1] = {
+      ...relay.conversations[0].messages[1],
+      status: 'cancelled',
+      error: interruptedReplyError,
+    };
+    relay.conversations[0].messages.push(user('Go on'), {
+      ...reply,
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      status: 'complete',
+      blocks: [{ type: 'markdown', text: 'Done.' }],
+    });
+    const settled = (merged: ReturnType<typeof mergeShared>) => {
+      expect(merged.conversations).toHaveLength(1);
+      expect(merged.conversations[0].messages.map((m) => m.status)).toEqual([
+        'complete',
+        'cancelled',
+        'complete',
+        'complete',
+      ]);
+      expect(merged.conversations[0].messages[1].error).toBe(interruptedReplyError);
+    };
+    // A Viewer that only received the chat, and a computer whose copy moved on since its baseline.
+    const viewer = mergeShared(stale, stale, relay, { received: () => true });
+    settled(viewer);
+    // It keeps the relay's copy of the reply, so it has nothing of it to send.
+    expect(viewer.conversations[0].messages[1]).toEqual(relay.conversations[0].messages[1]);
+    settled(mergeShared(stale, later, relay, { deadRun: () => false }));
+    settled(mergeShared(stale, later, relay));
+    // Without a baseline, the copy still running is the earlier one: no conflict copy.
+    settled(mergeShared(emptyShared(), stale, relay));
+    // A copy that came back running from a release without this is ended where it arrives, on the
+    // computer that ran it as on any other device.
+    const back = structuredClone(relay);
+    back.conversations[0].messages[1] = { ...reply };
+    for (const options of [{ deadRun: () => true }, { deadRun: () => false }, undefined]) {
+      settled(mergeShared(relay, relay, back, options));
+      settled(mergeShared(back, back, relay, options));
+      settled(mergeShared(back, back, back, options));
+    }
+    settled(mergeShared(back, back, back, { received: () => true }));
+  });
+  it('keeps a reply running while the reply that takes it over joins', () => {
+    // The message that takes over a reply waiting for background work joins with its own reply
+    // before the first one ends with the hand-over: both run for that moment.
+    const c = chat();
+    const waiting: Message = {
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      role: 'assistant',
+      createdAt: '',
+      status: 'running',
+      backgroundWait: 1,
+      blocks: [{ type: 'markdown', text: 'Waiting for the build' }],
+    };
+    const next: Message = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      createdAt: '',
+      status: 'complete',
+      blocks: [{ type: 'markdown', text: 'And the tests' }],
+    };
+    const taking: Message = {
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      role: 'assistant',
+      createdAt: '',
+      status: 'running',
+      tookOver: waiting.id,
+      blocks: [],
+    };
+    const base = { ...emptyShared(), conversations: [{ ...c, messages: [waiting] }] };
+    const joined = structuredClone(base);
+    joined.conversations[0].messages.push(next, taking);
+    const merged = mergeShared(base, joined, base);
+    expect(merged.conversations[0].messages.map((m) => m.status)).toEqual([
+      'running',
+      'complete',
+      'running',
+    ]);
+    // Once the reply that took it over ends, the first one cannot still be running.
+    const ended = structuredClone(joined);
+    ended.conversations[0].messages[2].status = 'complete';
+    expect(mergeShared(base, ended, base).conversations[0].messages[0]).toMatchObject({
+      status: 'cancelled',
+      error: interruptedReplyError,
+    });
+    // Nor once a reply that took over another one follows it.
+    const again = structuredClone(joined);
+    again.conversations[0].messages.push(
+      { ...next, id: crypto.randomUUID() },
+      { ...taking, id: crypto.randomUUID(), runId: crypto.randomUUID(), tookOver: taking.id },
+    );
+    expect(mergeShared(base, again, base).conversations[0].messages.map((m) => m.status)).toEqual([
+      'cancelled',
+      'complete',
+      'running',
+      'complete',
+      'running',
+    ]);
+  });
+  it('restores a reply that a later reply follows as interrupted on every device', () => {
+    const workspace = initialWorkspace();
+    const c = chat();
+    const reply = (status: Message['status']): Message => ({
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      role: 'assistant',
+      createdAt: '',
+      status,
+      blocks: [{ type: 'markdown', text: 'Hi' }],
+    });
+    const user: Message = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      createdAt: '',
+      status: 'complete',
+      blocks: [{ type: 'markdown', text: 'Go on' }],
+    };
+    c.messages.push(
+      reply('running'),
+      user,
+      reply('complete'),
+      { ...user, id: crypto.randomUUID() },
+      reply('running'),
+    );
+    workspace.conversations.push(c);
+    const changed = new Set<string>();
+    // The Viewer follows the runs its computers report, and a server only interrupts its own.
+    for (const options of [{ followsRuns: true, changed }, { runsHere: () => false }]) {
+      const restored = restoreWorkspace(structuredClone(workspace), options);
+      expect(restored.conversations[0].messages.map((m) => m.status)).toEqual([
+        'cancelled',
+        'complete',
+        'complete',
+        'complete',
+        'running',
+      ]);
+      expect(restored.conversations[0].messages[0].error).toBe(interruptedReplyError);
+    }
+    expect(changed).toEqual(new Set([c.id]));
+  });
   it('preserves archive and restore changes alongside a concurrent response checkpoint', () => {
     for (const archived of [true, false]) {
       const base = emptyShared();

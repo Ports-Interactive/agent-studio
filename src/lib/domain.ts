@@ -642,6 +642,22 @@ export function lastReplyOf(conversation: Pick<Conversation, 'messages'>) {
 }
 // Loading a saved workspace cannot regain a run that was live when the app stopped.
 export const interruptedReplyError = 'This response was interrupted when the app closed.';
+/**
+ * Whether a later reply follows the reply at `index` that could not have started while it ran, so
+ * that it ran no longer: a conversation runs one reply at a time, and only a reply that takes over
+ * one waiting for background work joins while that one still runs, ending it as it hands over. A
+ * later reply that ended, or that took over another, came after its end. A copy that still holds
+ * such a reply as running is stale, and nothing would ever end it (reported 2026-12-16).
+ */
+export function followedPast(messages: readonly Message[], index: number): boolean {
+  const reply = messages[index];
+  for (let at = index + 1; at < messages.length; at++) {
+    const later = messages[at];
+    if (later.role === 'assistant' && (later.status !== 'running' || later.tookOver !== reply.id))
+      return true;
+  }
+  return false;
+}
 /** A conflict copy's reply, whose run went on in the chat it was copied from. */
 export const copiedReplyError = 'This response went on in the original chat.';
 /** A reply saved as running that its computer holds no run for, which nothing else would end. */
@@ -661,8 +677,10 @@ export const endedWithoutRun = (message: Pick<Message, 'error'>) =>
  * A saved workspace, ready to use. Replies saved as running stopped with the app that ran them,
  * so they read as interrupted, unless this device follows runs other computers report (the
  * Viewer), or names the replies that stopped (`runsHere`: a server's restart leaves the replies
- * of other computers running, and a reload of the window those its computer still runs).
- * `changed` receives the id of each conversation this changes over what a version 3 file holds.
+ * of other computers running, and a reload of the window those its computer still runs). A reply
+ * a later reply follows ran no longer on any device (`followedPast`), and reads as interrupted
+ * everywhere. `changed` receives the id of each conversation this changes over what a version 3
+ * file holds.
  */
 export function restoreWorkspace(
   value: unknown,
@@ -722,14 +740,17 @@ export function restoreWorkspace(
       c.titleStatus = 'fallback';
       changed?.add(c.id);
     }
-    if (!followsRuns)
-      for (const m of c.messages)
-        if (m.status === 'running' && (!runsHere || runsHere(c, m, data.fleet))) {
-          m.status = 'cancelled';
-          m.error = interruptedReplyError;
-          delete m.backgroundWait;
-          changed?.add(c.id);
-        }
+    for (const [index, m] of c.messages.entries())
+      if (
+        m.status === 'running' &&
+        ((!followsRuns && (!runsHere || runsHere(c, m, data.fleet))) ||
+          followedPast(c.messages, index))
+      ) {
+        m.status = 'cancelled';
+        m.error = interruptedReplyError;
+        delete m.backgroundWait;
+        changed?.add(c.id);
+      }
   }
   return data;
 }

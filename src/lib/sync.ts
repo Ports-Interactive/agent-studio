@@ -3,6 +3,7 @@ import {
   messageText,
   interruptedReplyError,
   copiedReplyError,
+  followedPast,
   type Conversation,
   type Message,
   type Workspace,
@@ -316,6 +317,43 @@ function laterReply(left: Message, right: Message): Message {
   if (emptied(left) !== emptied(right)) return emptied(left) ? left : right;
   return messageText(left).startsWith(messageText(right)) ? left : right;
 }
+/**
+ * The later of the two copies of the reply at `index`, as `laterReply` tells, unless that is a copy
+ * still running and the other one interrupted while either conversation went on past the reply
+ * (`followedPast`). The interruption is then its computer's own, made as it started again, and the
+ * running copy a device's stale one: kept, it brought the reply back on every device, where it
+ * read as running in History for days and nothing ended it (reported 2026-12-16).
+ */
+function laterStep(left: Conversation, right: Conversation, index: number): Message {
+  const a = left.messages[index],
+    b = right.messages[index];
+  const chosen = laterReply(a, b);
+  const other = chosen === a ? b : a;
+  return chosen.status === 'running' &&
+    interrupted(other) &&
+    (followedPast(left.messages, index) || followedPast(right.messages, index))
+    ? other
+    : chosen;
+}
+/**
+ * A conversation without a reply still running that a later reply follows (`followedPast`), which
+ * no run would ever end: the merge ends it as interrupted, whichever copy brought it, so a device
+ * that published it before this rule cannot bring it back. The conversation itself when it holds
+ * none.
+ */
+function settledReplies(conversation: Conversation): Conversation {
+  let messages: Message[] | undefined;
+  conversation.messages.forEach((message, index) => {
+    if (message.status !== 'running' || !followedPast(conversation.messages, index)) return;
+    const { backgroundWait: _wait, ...ended } = message;
+    (messages ??= [...conversation.messages])[index] = {
+      ...ended,
+      status: 'cancelled',
+      error: interruptedReplyError,
+    };
+  });
+  return messages ? { ...conversation, messages } : conversation;
+}
 
 /**
  * Whether `copy` holds nothing `other` lacks: its messages begin `other`'s, each the same or an
@@ -334,7 +372,7 @@ function earlierCopy(copy: Conversation, other: Conversation): boolean {
           !!message.runId &&
           message.runId === later.runId &&
           equal(message.settings, later.settings) &&
-          laterReply(later, message) === later)
+          laterStep(other, copy, index) === later)
       );
     })
   );
@@ -401,7 +439,7 @@ function sameRun(
     }
     if (!a.runId || a.runId !== b.runId) return;
     if (!equal(a.settings, b.settings)) return;
-    const chosen = laterReply(a, b);
+    const chosen = laterStep(left, right, i);
     const other = chosen === a ? b : a;
     // Unless the execution host itself restarted without this run: keep the newest checkpoint
     // content, but nothing will finish it, so its interruption outranks the stale running copy.
@@ -716,7 +754,10 @@ export function mergeShared(
           'Computer or account settings changed on both devices. Export this workspace before resolving the conflicting settings.',
         );
     }
-    return result;
+    // Whichever side a conversation came from, a reply that ran no longer reads as ended.
+    return chats === true
+      ? result.map((item) => settledReplies(item as unknown as Conversation) as unknown as T)
+      : result;
   };
   const accounts = merge(base.fleet.accounts, local.fleet.accounts, remote.fleet.accounts);
   const connections = merge(

@@ -587,21 +587,24 @@ it('keeps running the replies a reloaded window follows again, and interrupts th
     settings: settingsFor(workspace.preferences),
     blocks: [{ type: 'markdown' as const, text: 'Saving the updated screen now' }],
   });
-  workspace.conversations.push({
-    id: crypto.randomUUID(),
-    title: 'Edvisor PR Tracking',
-    titleStatus: 'generated',
-    createdAt: '2026-10-19T12:25:27.485Z',
-    updatedAt: '2026-10-19T12:25:27.485Z',
-    settings: settingsFor(workspace.preferences),
-    messages: [reply(stillRunning), reply(crypto.randomUUID())],
-  });
+  // A chat runs one reply at a time, so each reply is another chat's.
+  for (const runId of [stillRunning, crypto.randomUUID()])
+    workspace.conversations.push({
+      id: crypto.randomUUID(),
+      title: 'Edvisor PR Tracking',
+      titleStatus: 'generated',
+      createdAt: '2026-10-19T12:25:27.485Z',
+      updatedAt: '2026-10-19T12:25:27.485Z',
+      settings: settingsFor(workspace.preferences),
+      messages: [reply(runId)],
+    });
   native.invoke.mockImplementation(async (command) =>
     command === 'load_workspace' ? structuredClone(workspace) : null,
   );
   const live = [{ runId: stillRunning, job: false, ended: false }];
-  const [following, gone] = (await transport.loadWorkspace(undefined, live)).conversations[0]
-    .messages;
+  const [following, gone] = (await transport.loadWorkspace(undefined, live)).conversations.map(
+    (c) => c.messages[0],
+  );
   expect(following).toMatchObject({ status: 'running' });
   expect(following.error).toBeUndefined();
   expect(gone).toMatchObject({ status: 'cancelled', error: interruptedReplyError });

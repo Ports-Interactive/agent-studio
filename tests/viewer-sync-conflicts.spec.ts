@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
 import { emptyShared, type SharedWorkspace } from '../src/lib/sync';
-import type { Conversation, Message } from '../src/lib/domain';
+import { interruptedReplyError, type Conversation, type Message } from '../src/lib/domain';
 
 // A phone closes the Viewer at any moment and opens it later from what it saved. What it took in
 // after its sync checkpoint must not count as edited there: merged with a rewind on the computer,
@@ -485,6 +485,52 @@ test('a change the Viewer could not publish before it closed goes out when it op
     await expect
       .poll(async () => (await relay.saved()).index?.unpublished)
       .toEqual({ chats: [], meta: false });
+    expect(relay.errors).toEqual([]);
+  } finally {
+    await relay.close();
+  }
+});
+
+// The computer that ran a reply interrupts it as it starts again, and the chat goes on. A phone
+// that held the reply as running kept its copy over that interruption and sent it back, so the
+// reply read as running in History on every device for days, behind the replies after it
+// (reported 2026-12-16).
+test('a reopened Viewer never brings back a reply its computer interrupted', async ({ page }) => {
+  test.setTimeout(120_000);
+  const relay = await viewerRelay(page, 'interrupted');
+  try {
+    const { shared, user, reply } = workspace();
+    const [, restarted] = shared.conversations;
+    await relay.open(shared);
+    await relay.cached('The fourth round');
+    // The phone closes the Viewer while the reply runs.
+    await page.goto('about:blank');
+    // The computer starts again and interrupts it; the user goes on in the chat, now in History.
+    await relay.elsewhere((s) => {
+      const chat = s.conversations.find((c) => c.id === restarted.id)!;
+      chat.messages[1].status = 'cancelled';
+      chat.messages[1].error = interruptedReplyError;
+      chat.messages.push(user('Go on from there'), reply('complete', 'Round 4 is done.'));
+      chat.archived = true;
+    });
+
+    await page.goto(relay.url);
+    await expect(page.locator('.app-shell')).toBeVisible();
+    await relay.cached('Round 4 is done.');
+    await page.waitForTimeout(6_000);
+    const { workspace: after } = await relay.read();
+    const chat = after.conversations.find((c) => c.id === restarted.id)!;
+    expect(chat.messages.map((m) => m.status)).toEqual([
+      'complete',
+      'cancelled',
+      'complete',
+      'complete',
+    ]);
+    expect(chat.messages[1].error).toBe(interruptedReplyError);
+    await page.getByRole('tab', { name: /History/ }).click();
+    const row = page.locator('.conversation-item').filter({ hasText: 'Answer started over' });
+    await expect(row).toBeVisible();
+    await expect(row.locator('.conversation-running')).toHaveCount(0);
     expect(relay.errors).toEqual([]);
   } finally {
     await relay.close();

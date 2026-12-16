@@ -1,5 +1,37 @@
 # Verification — 2026-09-08
 
+## A reply its computer interrupted no longer comes back as running — 2026-12-16
+
+Asked to investigate and fix chats that seemed to be running in History: a screenshot of "Shadow Map Benchmark Comparison on Main" at 28h 43m, and "Moving Research Table and Early-Game Items" and "Make G Universal Drop Behavior" at 4/4 with 18h 18m and 18h 26m, under "Today, 8:11".
+
+- What the saved data shows:
+  - The screenshot is from December 12, about 18:50. Its three times fit replies started at 17:07Z on December 11 and at 03:24Z and 03:32Z on December 12 against a clock of about 21:50Z. "Today, 8:11" is that morning's app start, and every other chat in it was last used that day.
+  - The app's start on December 11 at 16:19 interrupted the first reply, and its start on December 12 at 08:11 the other two. Each time the user went on in the chat within a minute, and the later reply ended.
+  - The interrupted replies came back as running and stayed saved so until the start of December 15 at 20:23. Its first save, six seconds later, interrupted them again, with four other chats of the same kind, and the relay's copies of all seven are from that minute.
+  - No copy holds such a reply now: the desktop's chat files, the relay's and the VPS host's.
+  - The sidebar marks a chat running when any of its messages is, and times it from that message, so a reply with finished replies after it still showed.
+- Cause:
+  - `laterReply` (`src/lib/sync.ts`) ranks an interruption below a running copy, because a device that restarted only saw its own copy stop. Only the execution host kept its own interruption over the relay's running copy (`deadRun`).
+  - A device with a stale running copy of the reply kept it over the host's interruption, and the sync then sent it, since every merged chat that differs from the relay's goes out. The Viewer does that for a chat it only received (`receivedChat`); a computer does it for a chat it changed since its baseline.
+  - The desktop took the relay's copy in whole, since its own matched its baseline. `abandonedReplies` looks only at the replies that end a chat, so it never saw these.
+  - Which device sent the stale copies on December 12 is no longer on record: the relay keeps no request log, and every copy was rewritten on December 15. The VPS host ran without a reload from December 11, 02:07Z, to December 12, 22:00Z, after the screenshot, so the phone's Viewer is the likely one.
+- Fix:
+  - `followedPast` (`src/lib/domain.ts`): a reply that a later reply follows ran no longer if that later reply ended or took over another one. Only a reply that takes over one waiting for background work joins while that one still runs.
+  - `laterStep` takes the interrupted copy of such a reply over a running one, in `sameRun` and in `earlierCopy`, so a merge without a baseline makes no conflict copy of it either.
+  - `settledReplies` ends as interrupted, in every chat a merge brings out, any running reply that a later reply follows, whichever copy it came from. One that a device on an earlier release sends back is ended where it arrives.
+  - `restoreWorkspace` restores such a reply as interrupted on every device, the Viewer and a server included, which otherwise keep other computers' replies running.
+- Tests:
+  - `sync.test.ts`: "never brings back a reply its computer interrupted once the chat went on past it" (the Viewer, a computer whose copy moved on, no baseline, and copies sent back running from either side), "keeps a reply running while the reply that takes it over joins", and "restores a reply that a later reply follows as interrupted on every device". All three failed on the previous code.
+  - `transport.test.ts` "keeps running the replies a reloaded window follows again" put a live reply and a stopped one in one chat, which no chat can hold; each now has a chat of its own.
+  - `viewer-sync-conflicts.spec.ts` "a reopened Viewer never brings back a reply its computer interrupted": the phone closes the Viewer while a reply runs, the computer interrupts it and the chat goes on in History, and the Viewer opens again. Built from 1.5.7's code, it left the relay holding `complete, running, complete, complete`. With the fix the reply stays interrupted and its History row shows no running time.
+- Pipeline, on `development` at 3d4ebf8 with the fix, beside other chats' Unreal and Rust test runs (CPU at 98% at times):
+  - `npm run check` found no problems in 5,629 files, and the production build passed.
+  - 1,502 of 1,503 unit tests passed; `chat-snapshots.test.ts` "a thousand random events in Svelte state" ran past its 5 s limit, and its file passed alone twice.
+  - 734 of 735 browser tests passed in 15.3 minutes; WebKit's `motion.spec.ts:115`, whose first page did not show within 5 s, passed when run again.
+  - `cargo fmt --check` passed. No Rust changed, so Clippy and the Rust tests were not run again.
+- Not exercised: the phone itself, and a real restart of the native app.
+- Choices of mine, not confirmed: such a reply ends with the restart's text, "This response was interrupted when the app closed."; `abandonedReplies` still looks only at the replies that end a chat.
+
 ## A sub-agent another started shows its report — 2026-12-16
 
 Asked to investigate and fix a sub-agent panel whose result read "Output too large (60.9KB). Full output saved to: …\tool-results\toolu_01GK8NwRay4FS86cbQwfHUod.json", then a preview of JSON beginning "[Subagent hand-back]".

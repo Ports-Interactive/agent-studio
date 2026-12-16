@@ -1,5 +1,20 @@
 # Verification — 2026-09-08
 
+## A new Gemini account's sign-in no longer opens a page every five seconds — 2026-12-16
+
+Reported by the user: adding a Gemini account "triggers the login via google without stopping, forever", opening pages until the sign-in finished.
+
+- Cause, on this computer's agy 1.5.32:
+  - `agy --print /usage` in a folder without a login prints "Authentication required" and opens Google's sign-in page itself, through `rundll32 url.dll,FileProtocolHandler`. Agent Studio's account check runs that query and ends agy at that line, after the page has opened.
+  - While a sign-in waits, the window checks that account every five seconds for ten minutes (`loginPoll` in `+page.svelte`), so each check opened a page. The separation probe (`separation`) opened one more before each sign-in, and a usage reading of a signed-out account would open one and wait agy's 60 seconds.
+  - Reproduced through the app's own code: the opt-in `installed_antigravity_keeps_a_separate_login_apart`, extended with the account check the poll runs, made 2 new `rundll32` processes in 2.6 s.
+- Fix: `agy login --status` (agy 1.5.28 on) answers from the profile's files or the credential store and opens nothing. Exit 1 with "not signed in" reads as signed out, exit 0 as holding a login, anything else as unknown (`login_status` in providers.rs).
+  - The account check runs `--print /usage` only after exit 0, so Ready still means the account query answered.
+  - The separation probe asks `--status` alone: signed out keeps the profile apart, signed in means agy answered with the computer's login. Checked by hand: an empty folder without the variable answers "Signed in as" the computer's account, and the user's new profile folder with it answers its own account. It no longer runs the `--print` path chats take, so an agy that kept the login apart for `login` alone would pass it; asking `--print` there is what opened a page before every sign-in.
+  - A Gemini usage reading asks it first too (`require_antigravity_login`).
+- Tests: `a_separate_antigravity_profile_is_used_only_while_its_login_stays_apart` adds a new account whose sign-in waits; its fake agy marks a file wherever `--print` runs without a login, which it must not. On the old code it failed there; with the fix it passes. `gemini_preflight_uses_only_a_headless_account_query` now answers `login --status`. Both fake agents run with `-ExecutionPolicy Bypass`, since they could not start on a computer whose policy is Restricted, this one included. The extended opt-in test against agy 1.5.32 passed twice in 0.3 s with no `rundll32` started.
+- Not exercised: Add account and its sign-in in a built app (the window's check reaches `check_gemini_login` through `detect_connection` and `detect_one`, which the tests call); a usage reading of a signed-out account, judged from the code; a revoked login that `--status` still reports, which could open a page per check; agy's `--status` inside WSL.
+
 ## Codex's Persistent mode — 2026-12-16
 
 The user asked: "Add full support for the new Codex Persistence mode". How it works is in NATIVE-SESSIONS.md, Codex's Persistent mode.

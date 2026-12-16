@@ -100,6 +100,11 @@ export const toolActivitySchema = z.object({
         // When the sub-agent began, in milliseconds into its reply, and how long it ran.
         startMs: z.number().int().min(0).max(31_536_000_000).optional(),
         elapsedMs: z.number().int().min(0).max(31_536_000_000).optional(),
+        // The model it runs, as its CLI reported it (claude-sonnet-5-5), and the reasoning
+        // effort it runs at, or the one its call asked for until it reported its own. Replies
+        // saved before 2026-12-16 have neither.
+        model: z.string().optional(),
+        reasoning: z.string().optional(),
       }),
     )
     .default([]),

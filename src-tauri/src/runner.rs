@@ -1506,6 +1506,15 @@ async fn take_turn(
                             for event in screen_tools.observe_claude(&value) { if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } } }
                             if let Some(q) = &mut questions { q.workflow.observe_claude(&value); }
                             if value["type"] == "control_request" {
+                                // A hook of a sub-agent's call tells the reasoning effort and the
+                                // model it runs at, which its record shows.
+                                if value["request"]["subtype"] == "hook_callback" {
+                                    if let Some(watch) = &process.background { watch.hook(&value); }
+                                    for event in decoder.claude_hook(&value) {
+                                        if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
+                                        if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
+                                    }
+                                }
                                 // Before a command: another chat may hold this computer for a measurement.
                                 if let Some(answer) = questions.as_ref().and_then(|q| q.pc.as_ref()).and_then(|pc| pc.gate(&value)) {
                                     process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?;

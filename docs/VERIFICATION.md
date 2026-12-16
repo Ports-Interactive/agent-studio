@@ -1,5 +1,33 @@
 # Verification — 2026-09-08
 
+## The sub-agent panel names the model and the reasoning effort — 2026-12-16
+
+Asked "Show on the subagents panel what is the model and the reasoning level of it".
+
+- Where the CLIs report them, read from Claude Code 2.1.348 and Codex 0.178.0 before writing anything:
+  - Three Claude probes in a scratch folder: a Haiku parent with hooks that logged their input for PreToolUse, PostToolUse, SubagentStart and SubagentStop, no MCP servers and no publishing tools.
+  - The model is on each of the sub-agent's assistant lines (`message.model`, `claude-sonnet-5-5`) and in its Agent call's result (`resolvedModel`), which arrives at the end in the foreground and at once for a launch in the background.
+  - The effort is on no stream line and no `task_*` event. Only the hook inputs of the sub-agent's calls carry it, as `effort: {"level": "low"}`, beside `agent_id`, `agent_type` and `model` (with `[1m]` where the model has one). SubagentStart carries neither.
+  - A call that asked for `effort: "max"` ran at max. One that asked for no model and no effort inherited the chat's model and `--effort high`.
+  - Codex's generated app-server schema: a `subAgentActivity` item carries the `model` and `reasoningEffort` resolved as the sub-agent was created, and a `collabAgentToolCall` carries what its spawn asked for.
+- Change:
+  - Each sub-agent record has the optional `model` and `reasoning`.
+  - Claude: the model from its messages and `resolvedModel`. The effort its Agent call asked for stands until a hook of one of its calls reports the level it runs at (`ToolDecoder::claude_hook_input`). The runner reads every hook callback before the gate's and the messages' callbacks answer it, and the background watch does the same for the sub-agents of a reply that handed its process over (`Watch::hook`). The hooks' model counts only while its messages have named none.
+  - Codex: the spawn call's request, then what `subAgentActivity` resolved.
+  - The panel's header shows the model's mark in place of the bot icon, the model's name and the level beside the brain icon (`subagentRuns`). Nothing is taken from the chat's own settings.
+- Tests:
+  - Rust: three decoder tests for Claude's messages and hooks, a launch in the background, and Codex's request and resolution.
+  - `subagents.test.ts` "names the model a sub-agent runs and its reasoning effort as a reply's".
+  - `subagent-panel.spec.ts`: the header as an effort is asked for, then reported with a model, on a desktop and on a phone. The screenshots are in `artifacts/subagent-panel/runs-*.png`.
+  - The opt-in `installed_claude_records_what_its_sub_agents_run_on` passed in 9.7 s through the production runner with the reservation hooks a chat registers: Chosen ran `claude-sonnet-5-5` at low, and Inherited ran `claude-haiku-5-5` at high. The CLI's own record of Inherited's call shows no effort, so the high came from the hooks.
+  - The opt-in `installed_codex_records_what_its_sub_agent_runs_on` passed in 19 s: `gpt-6-astra` at low.
+  - Their transcripts were removed from the profile's `projects/` afterwards.
+- Pipeline, on `development` at 5c069e2 with the change:
+  - Rust: `cargo fmt --check`, Clippy with warnings denied, and 994 Rust tests (75 opt-in ignored).
+  - `npm run check` found no problems in 5,629 files. Of 1,499 unit tests, `chat-snapshots.test.ts` "a thousand random events in Svelte state" ran out of its 5 s in the whole run, beside other chats' work, and passed alone. The production build passed.
+  - 731 of 733 browser tests passed at the first run. `notifications.spec.ts:376` and `performance.spec.ts:543` passed when run again. The latter, which streams into an open sub-agent panel, took 26.8 ms an update against 25 in the whole run, and 15 to 21 ms in five runs alone.
+- Not exercised: a real reply's panel in a built app, and another device. The released relay strips the two fields from what it syncs until a release carries them.
+
 ## Find in page ends a send glide in the frame a reply adds a row — 2026-12-14
 
 Asked "Look into the webkit failure" after WebKit's `artifact-opens.spec.ts:565` failed every run in the pipeline of pull request #7, and on unchanged `development` (62f27fd) as well.

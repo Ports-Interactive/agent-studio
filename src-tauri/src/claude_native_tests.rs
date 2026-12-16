@@ -3158,3 +3158,103 @@ async fn installed_claude_times_its_plan_steps_and_its_sub_agent() {
         spent.steps
     );
 }
+
+/// The sub-agent panel shows the model each sub-agent runs and its reasoning effort: one whose
+/// call chose both, and one that inherits them from the chat, whose effort only the hooks of its
+/// calls tell, as a chat that can reserve this computer registers them.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_records_what_its_sub_agents_run_on() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let text = "This is an Agent Studio integration test in a disposable folder. Do exactly this, in order, and nothing else. 1. Call the Agent tool with subagent_type general-purpose, description 'Chosen', model 'sonnet', effort 'low', run_in_background false, and the prompt: Run the command `echo one` with the Bash tool, then answer with its output only. Wait for its answer. 2. Call the Agent tool with only subagent_type general-purpose, description 'Inherited', run_in_background false, and the prompt: Run the command `echo two` with the Bash tool, then answer with its output only. Pass it no model and no effort. Wait for its answer. 3. Reply with just the word OK.";
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","reasoning":"high","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = crate::pool::Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-subagent-settings-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+    )
+    .unwrap();
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started(&request.run_id, &conversation);
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        let _ = tx.send(event);
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    process.kill().await;
+    drop(channel);
+    let mut group = None;
+    while let Ok(event) = received.try_recv() {
+        if let RunEvent::Tool { tool } = event {
+            let record = serde_json::to_value(&*tool).unwrap();
+            if record["category"] == "agent" {
+                group = Some(record);
+            }
+        }
+    }
+    let (status, _) = result.expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    let group = group.expect("No sub-agent was recorded");
+    eprintln!("{:#}", group["agents"]);
+    let agent = |name: &str| {
+        group["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["name"] == name)
+            .unwrap_or_else(|| panic!("No sub-agent {name}: {group}"))
+            .clone()
+    };
+    let (chosen, inherited) = (agent("Chosen"), agent("Inherited"));
+    assert!(
+        chosen["model"]
+            .as_str()
+            .is_some_and(|model| model.starts_with("claude-sonnet")),
+        "{chosen}"
+    );
+    assert_eq!(chosen["reasoning"], "low", "{chosen}");
+    assert!(
+        inherited["model"]
+            .as_str()
+            .is_some_and(|model| model.starts_with("claude-haiku")),
+        "{inherited}"
+    );
+    assert_eq!(inherited["reasoning"], "high", "{inherited}");
+}

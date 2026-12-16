@@ -10,6 +10,7 @@ import {
   replyTools,
   runningSubagents,
   subagentReplyStatus,
+  subagentRuns,
   subagentTimeline,
   type Subagent,
 } from './subagents';
@@ -266,5 +267,43 @@ describe('sub-agents', () => {
     expect(parse(undefined).success).toBe(true);
     expect(parse(-1).success).toBe(false);
     expect(parse(1.5).success).toBe(false);
+  });
+
+  it('names the model a sub-agent runs and its reasoning effort as a reply’s', () => {
+    const agent = (extra: Partial<Subagent>): Subagent => ({
+      id: 'reader',
+      name: 'Reader',
+      status: 'running',
+      ...extra,
+    });
+    const claude = holder([]);
+    const codex = tool('codex:agents', { category: 'agent', name: 'Sub-agents' });
+    const runs = subagentRuns(claude, agent({ model: 'claude-sonnet-5-5', reasoning: 'xhigh' }));
+    expect(runs.model?.name).toBe('Sonnet 5.5');
+    expect(runs.model?.mark).toMatchObject({ line: 'sonnet', version: '5.5' });
+    expect(runs.reasoning).toBe('Extra high');
+    // A hook's context suffix and a snapshot date never show.
+    expect(subagentRuns(claude, agent({ model: 'claude-opus-5-5[1m]' })).model?.name).toBe(
+      'Opus 5.5',
+    );
+    // A Codex sub-agent is marked as a Codex reply is.
+    const sol = subagentRuns(codex, agent({ model: 'gpt-5.6-sol', reasoning: 'minimal' }));
+    expect(sol.model).toMatchObject({
+      name: 'GPT-5.6-Sol',
+      mark: { line: 'sol', version: '5.6' },
+    });
+    expect(sol.reasoning).toBe('Minimal');
+    // A level the picker does not know reads as its CLI wrote it.
+    expect(subagentRuns(codex, agent({ reasoning: 'turbo' })).reasoning).toBe('Turbo');
+    // Older records, and blank values, show neither.
+    expect(subagentRuns(claude, agent({}))).toEqual({});
+    expect(subagentRuns(claude, agent({ model: ' ', reasoning: '' }))).toEqual({});
+    // Saved history keeps both, and an older record without them still reads.
+    const saved = toolActivitySchema.parse({
+      ...claude,
+      agents: [agent({ model: 'claude-haiku-5-5', reasoning: 'low' })],
+    });
+    expect(saved.agents[0]).toMatchObject({ model: 'claude-haiku-5-5', reasoning: 'low' });
+    expect(toolActivitySchema.safeParse({ ...claude, agents: [agent({})] }).success).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { Bot, Check, CircleAlert, Layers, X } from '@lucide/svelte';
+  import { Bot, Brain, Check, CircleAlert, Layers, X } from '@lucide/svelte';
+  import ModelMark from './ModelMark.svelte';
   import Spinner from './Spinner.svelte';
   import { activityDisplayStatus, type ActivityDisplayStatus } from '$lib/activity';
   import { recalled, shownRecall } from '$lib/chat-recall';
@@ -16,6 +17,7 @@
     nestedSubagents,
     replyTools,
     subagentReplyStatus,
+    subagentRuns,
     subagentTimeline,
   } from '$lib/subagents';
   import PanelResize from './PanelResize.svelte';
@@ -64,6 +66,8 @@
   const live = $derived(agent?.status === 'running' && replyStatus === 'running');
   const status = $derived(agent ? activityDisplayStatus(agent, replyStatus) : 'unknown');
   const parent = $derived(found && delegatingSubagent(found.holder, found.agent));
+  // Its model and reasoning effort, as its CLI reported them.
+  const runs = $derived(found ? subagentRuns(found.holder, found.agent) : {});
   const calls = $derived(tools.filter((tool) => tool.parentId === agentId));
   const nested = $derived(found && nestedSubagents(found.holder, found.agent));
   // The calls of the sub-agents it started say what they are doing in its live rows.
@@ -213,7 +217,11 @@
   }}
 >
   <header>
-    <span class="agent-mark" aria-hidden="true"><Bot size={18} /></span>
+    <!-- Its model's mark, as a reply's avatar shows the model that ran it. -->
+    {#if runs.model}<span class="agent-mark model"
+        ><ModelMark mark={runs.model.mark} variant="tile" /></span
+      >
+    {:else}<span class="agent-mark" aria-hidden="true"><Bot size={18} /></span>{/if}
     <div class="heading">
       <h2 id="subagent-title">{agent?.name ?? 'Sub-agent'}</h2>
       <p class="meta">
@@ -223,6 +231,11 @@
           {:else if status === 'left'}<Layers size={13} aria-hidden="true" />
           {:else}<CircleAlert size={13} aria-hidden="true" />{/if}{labels[status]}</span
         >
+        {#if runs.model}<span>{runs.model.name}</span>{/if}
+        {#if runs.reasoning}<span class="reasoning" title="Reasoning"
+            ><Brain size={13} aria-hidden="true" /><span class="hidden">{'Reasoning '}</span
+            >{runs.reasoning}</span
+          >{/if}
         <span>{parent ? `Delegated by ${parent.name}` : 'Sub-agent'}</span>
         <span>{calls.length === 1 ? '1 call' : `${calls.length} calls`}</span>
       </p>
@@ -332,6 +345,13 @@
     background: var(--surface-2);
     color: var(--text-secondary);
   }
+  /* A model's mark draws its own tile, which grows to hold the version beneath the print. */
+  .agent-mark.model {
+    display: flex;
+    height: auto;
+    min-height: 32px;
+    background: none;
+  }
   .heading {
     flex: 1;
     min-width: 0;
@@ -360,6 +380,21 @@
   }
   .status.failed {
     color: var(--danger);
+  }
+  .reasoning {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  /* What its icon stands for stays for assistive technology. */
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .panel-scroll {
     flex: 1;

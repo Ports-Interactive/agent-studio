@@ -825,3 +825,79 @@ async fn installed_codex_reports_where_its_time_went() {
     assert!(timeline.kinds.contains(&"commands"), "{timeline:?}");
     process.kill().await;
 }
+
+/// The sub-agent panel shows the model a Codex sub-agent runs and its reasoning effort, which
+/// Codex resolves as it creates the sub-agent.
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_codex_records_what_its_sub_agent_runs_on() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let text = "This is an Agent Studio integration test in a disposable folder. Spawn exactly one sub-agent with your agent tools, whose whole task is to run the shell command `echo one` and answer with its output. Wait for it to finish, then reply with just the word OK.";
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"low","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-subagent-settings-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        let _ = tx.send(event);
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    process.kill().await;
+    drop(channel);
+    let mut group = None;
+    while let Ok(event) = received.try_recv() {
+        if let RunEvent::Tool { tool } = event {
+            let record = serde_json::to_value(&*tool).unwrap();
+            if record["category"] == "agent" {
+                group = Some(record);
+            }
+        }
+    }
+    let (status, _) = result.expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    let group = group.expect("No sub-agent was recorded");
+    eprintln!("{:#}", group["agents"]);
+    let agent = &group["agents"][0];
+    assert!(
+        agent["model"]
+            .as_str()
+            .is_some_and(|model| !model.is_empty()),
+        "{agent}"
+    );
+    assert!(
+        agent["reasoning"]
+            .as_str()
+            .is_some_and(|level| !level.is_empty()),
+        "{agent}"
+    );
+}

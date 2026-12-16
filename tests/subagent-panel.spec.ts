@@ -204,6 +204,50 @@ for (const mobile of [false, true])
     await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Keep my draft');
   });
 
+for (const mobile of [false, true])
+  test(`a sub-agent's panel names the model it runs and its reasoning effort ${mobile ? 'mobile' : 'desktop'}`, async ({
+    page,
+  }) => {
+    const emit = await start(page, mobile);
+    // Its call asked for an effort, and no model has written to it yet.
+    await emit(agents(1, { reasoning: 'max' }));
+    await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+    await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+    const panel = page.getByRole('dialog', { name: 'Explore the auth flow' });
+    const header = panel.locator('header');
+    await expect(header).toContainText(/Running\s*Reasoning Max\s*Sub-agent\s*0 calls/);
+    await expect(header.locator('.model-mark')).toHaveCount(0);
+    await expect(header.locator('.reasoning')).toHaveAttribute('title', 'Reasoning');
+
+    // Its first message names its model, which marks it as a reply's avatar does, and its calls
+    // tell the effort it runs at.
+    await emit(agents(2, { model: 'claude-sonnet-5-5', reasoning: 'high', messages: early }));
+    await expect(header).toContainText(/Running\s*Sonnet 5\.5\s*Reasoning High\s*Sub-agent/);
+    const mark = header.locator('.model-mark.tile');
+    await expect(mark).toHaveAttribute('data-line', 'sonnet');
+    await expect(mark.locator('.version')).toHaveText('5.5');
+    // Nothing in the header runs past the panel's edge, and Close keeps its place.
+    expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const close = await panel.getByRole('button', { name: 'Close sub-agent' }).boundingBox();
+    const edge = await header.boundingBox();
+    expect(close!.x + close!.width).toBeLessThanOrEqual(edge!.x + edge!.width);
+    await page.screenshot({
+      path: `artifacts/subagent-panel/runs-${mobile ? 'mobile' : 'desktop'}.png`,
+    });
+
+    // Once it has finished, its record keeps both.
+    await emit(
+      agents(3, {
+        model: 'claude-sonnet-5-5',
+        reasoning: 'high',
+        status: 'complete',
+        result,
+        messages: early,
+      }),
+    );
+    await expect(header).toContainText(/Completed\s*Sonnet 5\.5\s*Reasoning High\s*Sub-agent/);
+  });
+
 test('a sub-agent that carried on past failed calls reads as done, with its failures counted', async ({
   page,
 }) => {

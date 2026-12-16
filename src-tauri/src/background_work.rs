@@ -687,6 +687,21 @@ impl Watch {
         self.send(events);
         true
     }
+    /// A hook the running reply answers for a call of a sub-agent of a reply that handed it
+    /// the process, which tells what that sub-agent runs at (`ToolDecoder::claude_hook_input`).
+    pub fn hook(&self, value: &Value) {
+        let mut events = vec![];
+        if let Ok(mut state) = self.state.lock() {
+            for handed in state.handed.iter_mut() {
+                let tools = handed.tools.claude_hook_input(value);
+                if !tools.is_empty() {
+                    events.extend(self.reports(&handed.run_id, tools, None));
+                    break;
+                }
+            }
+        }
+        self.send(events);
+    }
     /// Sends the streamed sub-agent text that handed-over records held back.
     pub fn tick(&self) {
         let mut events = vec![];

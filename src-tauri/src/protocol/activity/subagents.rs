@@ -22,6 +22,15 @@ fn identity(value: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
 }
 
+/// A model a CLI reports a sub-agent runs, such as `claude-sonnet-5-5`; never the one Claude
+/// Code names its own messages with, which ran no model.
+pub(super) fn reported_model(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(clean)
+        .filter(|model| !model.is_empty() && model != crate::protocol::usage_limit::SYNTHETIC_MODEL)
+}
+
 /// A sub-agent an earlier reply started, which a SendMessage call of this reply resumed. Claude
 /// Code starts its task under that call, while the sub-agent's own lines answer the call that
 /// started it, which this reply never saw: the first of them names that call.
@@ -73,38 +82,81 @@ impl ToolDecoder {
         let Some(parent) = identity(&v["parent_tool_use_id"]) else {
             return;
         };
+        if v["type"] != "assistant" {
+            return;
+        }
         // Text comes before the calls of its own line, which are decoded after it.
         let calls = self.child_calls(parent);
         let mut group = self.group("claude");
         let Some(agent) = group.agents.iter_mut().find(|a| a.id == parent) else {
             return;
         };
-        if v["type"] == "assistant" {
-            // Claude delivers individual completed blocks under the same API
-            // message ID with distinct SDK UUIDs. Prefer the UUID so later blocks
-            // survive; ignore partial echoes, tool inputs and thinking.
-            let text = v["message"]["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|b| b["type"] == "text")
-                .filter_map(|b| b["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !text.is_empty() {
-                if let Some(id) = identity(&v["uuid"]).or_else(|| identity(&v["message"]["id"])) {
-                    if agent.messages.iter().any(|m| m.id == id) {
-                        return;
-                    }
-                    agent.message(id, &text, false, true, calls);
-                }
-                // Compatibility with CLI versions that omit message identities.
-                agent.result = Some(clean(&text));
+        // Each of its messages names the model that wrote it.
+        if let Some(model) = reported_model(&v["message"]["model"]) {
+            agent.model = Some(model);
+        }
+        // Claude delivers individual completed blocks under the same API
+        // message ID with distinct SDK UUIDs. Prefer the UUID so later blocks
+        // survive; ignore partial echoes, tool inputs and thinking.
+        let text = v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let id = identity(&v["uuid"]).or_else(|| identity(&v["message"]["id"]));
+        // A block seen before changes neither its messages nor its result.
+        if !text.is_empty() && !id.is_some_and(|id| agent.messages.iter().any(|m| m.id == id)) {
+            if let Some(id) = id {
+                agent.message(id, &text, false, true, calls);
             }
-        } else {
-            return;
+            // Compatibility with CLI versions that omit message identities.
+            agent.result = Some(clean(&text));
         }
         self.publish_group(group, out);
+    }
+
+    /// What a hook of this app's, answered for a call of a sub-agent, tells of it: the
+    /// reasoning effort its turn runs at, which Claude Code reports nowhere else, and its model.
+    /// Each call it makes runs the hooks (`reservations::tools::hooks`), which name it by the
+    /// id of its task.
+    pub fn claude_hook_input(&mut self, value: &Value) -> Vec<ToolActivity> {
+        let request = &value["request"];
+        if value["type"] != "control_request" || request["subtype"] != "hook_callback" {
+            return vec![];
+        }
+        let input = &request["input"];
+        let Some(task) = identity(&input["agent_id"]) else {
+            return vec![];
+        };
+        let effort = field(&input["effort"], "level").or_else(|| field(input, "effort"));
+        let model = reported_model(&input["model"]);
+        if effort.is_none() && model.is_none() {
+            return vec![];
+        }
+        let mut group = self.group("claude");
+        let id = group
+            .agents
+            .iter()
+            .find(|a| a.agent_id.as_deref() == Some(task))
+            .map(|a| a.id.clone())
+            .or_else(|| self.tasks.get(task).cloned());
+        let Some(agent) = id.and_then(|id| group.agents.iter_mut().find(|a| a.id == id)) else {
+            return vec![];
+        };
+        if effort.is_some() {
+            agent.reasoning = effort;
+        }
+        // Its own messages name its model already, without the context suffix ([1m]) a hook
+        // adds.
+        if agent.model.is_none() {
+            agent.model = model;
+        }
+        let mut out = vec![];
+        self.publish_group(group, &mut out);
+        out
     }
 
     /// Notes a sub-agent this reply does not hold, whose task a SendMessage call started again.
@@ -192,6 +244,13 @@ impl ToolDecoder {
             if let Some(agent) = Self::agent(&mut group, id) {
                 if let Some(name) = field(item, "agentPath") {
                     agent.name = name;
+                }
+                // What it runs, as Codex resolved it creating the sub-agent.
+                if let Some(model) = reported_model(&item["model"]) {
+                    agent.model = Some(model);
+                }
+                if let Some(effort) = field(item, "reasoningEffort") {
+                    agent.reasoning = Some(effort);
                 }
                 // Interactions can come from siblings; only creation establishes ancestry.
                 if agent.parent_id.is_none() {
@@ -645,5 +704,132 @@ mod tests {
             .any(|f| f.label == "Agents listed" && f.value == "1"));
         assert!(d.group("claude").agents.is_empty());
         assert!(!serde_json::to_string(&d.tools).unwrap().contains("PRIVATE"));
+    }
+
+    /// A hook this app answers for a call, as Claude Code 2.1.348 asks it: a sub-agent's names
+    /// the sub-agent by its task, with the effort and the model its turn runs at.
+    fn hook(agent: Option<&str>, effort: Value, model: &str) -> Value {
+        let mut input = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","effort":effort,
+            "model":model,"context_window":{"context_window_size":1000000}});
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+            input["agent_type"] = json!("general-purpose");
+        }
+        json!({"type":"control_request","request_id":"hook-1","request":{"subtype":"hook_callback",
+            "callback_id":"studio-pc-messages","input":input,"tool_use_id":"toolu_1"}})
+    }
+
+    fn runs(d: &ToolDecoder, provider: &str) -> (Option<String>, Option<String>) {
+        let agent = d.group(provider).agents[0].clone();
+        (agent.model, agent.reasoning)
+    }
+
+    #[test]
+    fn a_claude_sub_agent_shows_the_model_it_runs_and_the_effort_its_calls_report() {
+        let mut d = ToolDecoder::default();
+        let call = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"child","name":"Agent",
+            "input":{"description":"Reader","prompt":"Read","model":"haiku","effort":"max"}}]}});
+        d.decode("claude", &call);
+        // Until it reports its own, the effort its call asked for stands, and no model ran yet.
+        assert_eq!(runs(&d, "claude"), (None, Some("max".into())));
+        d.decode(
+            "claude",
+            &json!({"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"child",
+            "task_type":"local_agent","description":"Reader"}),
+        );
+        // Each of its messages names its model, but Claude Code's own messages ran none.
+        d.decode(
+            "claude",
+            &json!({"type":"assistant","uuid":"m0","parent_tool_use_id":"child","agent_id":"a1",
+            "message":{"model":"<synthetic>","content":[{"type":"text","text":"Limit"}]}}),
+        );
+        assert_eq!(runs(&d, "claude").0, None);
+        d.decode("claude", &json!({"type":"assistant","uuid":"m1","parent_tool_use_id":"child","agent_id":"a1",
+            "message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"run","name":"Bash","input":{"command":"ls"}}]}}));
+        assert_eq!(runs(&d, "claude").0.as_deref(), Some("claude-haiku-5-5"));
+        // The hooks of its calls, which its task names, tell the effort it runs at.
+        let told = d.claude_hook_input(&hook(
+            Some("a1"),
+            json!({"level":"high"}),
+            "claude-haiku-5-5[1m]",
+        ));
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].agents[0].reasoning.as_deref(), Some("high"));
+        // Its messages named its model already, without the context suffix a hook adds.
+        assert_eq!(told[0].agents[0].model.as_deref(), Some("claude-haiku-5-5"));
+        // The same report changes nothing, nor does the call's request seen once more.
+        assert!(d
+            .claude_hook_input(&hook(
+                Some("a1"),
+                json!({"level":"high"}),
+                "claude-haiku-5-5"
+            ))
+            .is_empty());
+        d.decode("claude", &call);
+        assert_eq!(
+            runs(&d, "claude"),
+            (Some("claude-haiku-5-5".into()), Some("high".into()))
+        );
+        // The chat's own agent, an agent this reply does not hold and other requests tell
+        // nothing about it.
+        for other in [
+            hook(None, json!({"level":"low"}), "claude-opus-5-5"),
+            hook(Some("elsewhere"), json!({"level":"low"}), "claude-opus-5-5"),
+            json!({"type":"control_request","request_id":"tool-1","request":{"subtype":"can_use_tool",
+                "input":{"agent_id":"a1","effort":{"level":"low"}}}}),
+        ] {
+            assert!(d.claude_hook_input(&other).is_empty());
+        }
+        assert_eq!(runs(&d, "claude").1.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn a_claude_sub_agent_launched_in_the_background_names_its_model_as_it_launches() {
+        let mut d = ToolDecoder::default();
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"launch","name":"Agent",
+            "input":{"description":"Builder","prompt":"Build","run_in_background":true}}]}}));
+        d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"launch","content":"Launched"}]},
+            "tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a1","resolvedModel":"claude-sonnet-5-5"}}));
+        assert_eq!(runs(&d, "claude"), (Some("claude-sonnet-5-5".into()), None));
+        // Its launch named its task, which its hooks name: an effort of an older form is a word.
+        let told = d.claude_hook_input(&hook(Some("a1"), json!("medium"), "claude-sonnet-5-5"));
+        assert_eq!(told[0].agents[0].reasoning.as_deref(), Some("medium"));
+        // A hook without either tells nothing.
+        assert!(d
+            .claude_hook_input(&hook(Some("a1"), Value::Null, ""))
+            .is_empty());
+    }
+
+    #[test]
+    fn a_codex_sub_agent_shows_the_model_and_effort_codex_resolved_for_it() {
+        let mut d = ToolDecoder::default();
+        let spawn = |method: &str, status: &str| {
+            json!({"method":method,"params":{"threadId":"root","item":{
+            "id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","status":status,"senderThreadId":"root",
+            "receiverThreadIds":["child"],"prompt":"Read","model":"gpt-5.5","reasoningEffort":"low","agentsStates":{}}}})
+        };
+        d.codex_server(&spawn("item/started", "inProgress"), "root");
+        // What the call asked for, until Codex reports what it resolved.
+        assert_eq!(
+            runs(&d, "codex"),
+            (Some("gpt-5.5".into()), Some("low".into()))
+        );
+        let activity = |id: &str, kind: &str, model: Value, effort: Value| {
+            json!({"method":"item/started","params":{"threadId":"root","item":{
+            "id":id,"type":"subAgentActivity","kind":kind,"agentThreadId":"child","agentPath":"/root/reader","model":model,"reasoningEffort":effort}}})
+        };
+        d.codex_server(
+            &activity("created", "started", json!("gpt-5.6-sol"), json!("medium")),
+            "root",
+        );
+        let resolved = (Some("gpt-5.6-sol".into()), Some("medium".into()));
+        assert_eq!(runs(&d, "codex"), resolved);
+        // Neither the call's completion nor a lifecycle item without them takes them back.
+        d.codex_server(&spawn("item/completed", "completed"), "root");
+        d.codex_server(
+            &activity("ended", "completed", Value::Null, Value::Null),
+            "root",
+        );
+        assert_eq!(runs(&d, "codex"), resolved);
     }
 }

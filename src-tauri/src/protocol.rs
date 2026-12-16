@@ -522,6 +522,17 @@ impl Decoder {
             })
             .collect()
     }
+    /// A hook Claude Code asks this app to answer, which tells the reasoning effort and the
+    /// model a sub-agent of this reply runs at, for one of its calls.
+    pub fn claude_hook(&mut self, value: &Value) -> Vec<RunEvent> {
+        self.tools
+            .claude_hook_input(value)
+            .into_iter()
+            .map(|tool| RunEvent::Tool {
+                tool: Box::new(tool),
+            })
+            .collect()
+    }
     pub fn decode(&mut self, provider: &str, line: &str) -> Vec<RunEvent> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];

@@ -45,6 +45,12 @@ pub struct AgentActivity {
     start_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     elapsed_ms: Option<u64>,
+    /// The model the sub-agent runs, as its CLI reports it (`subagents::reported_model`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    /// The reasoning effort it runs at as its CLI reports it, else the one its call asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -865,6 +871,8 @@ impl ToolDecoder {
             background: false,
             start_ms: None,
             elapsed_ms: None,
+            model: None,
+            reasoning: None,
         });
         group.agents.last_mut()
     }
@@ -915,6 +923,15 @@ impl ToolDecoder {
                             agent.task = Some(task);
                         }
                         agent.parent_id = field(item, "sender_thread_id");
+                        // What the call asked for, until Codex reports what it resolved as it
+                        // created the sub-agent (`codex_subagent`).
+                        if agent.model.is_none() {
+                            agent.model = field(item, "model");
+                        }
+                        if agent.reasoning.is_none() {
+                            agent.reasoning = field(item, "reasoningEffort")
+                                .or_else(|| field(item, "reasoning_effort"));
+                        }
                     }
                     let state = &item["agents_states"][&id];
                     if let Some(reported) = state["status"].as_str() {
@@ -1113,6 +1130,11 @@ impl ToolDecoder {
                 }
                 if let Some(task) = field(input, "prompt") {
                     agent.task = Some(task);
+                }
+                // The effort its call asked for, until the sub-agent's own calls report the
+                // one it runs at (`claude_hook_input`).
+                if agent.reasoning.is_none() {
+                    agent.reasoning = field(input, "effort");
                 }
                 agent.parent_id = parent;
             }
@@ -1486,6 +1508,12 @@ impl ToolDecoder {
                             }
                             if let Some(agent_id) = field(&v["tool_use_result"], "agentId") {
                                 agent.agent_id = Some(agent_id);
+                            }
+                            // The model it ran, or runs in the background, on.
+                            if let Some(model) =
+                                subagents::reported_model(&v["tool_use_result"]["resolvedModel"])
+                            {
+                                agent.model = Some(model);
                             }
                             let failed = block["is_error"] == true;
                             let background = !failed && v["tool_use_result"]["isAsync"] == true;

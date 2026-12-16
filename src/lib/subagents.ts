@@ -1,9 +1,47 @@
 import type { ToolActivity } from './activity';
 import type { ActivitySource } from './activity-groups';
-import type { Message } from './domain';
+import { providerIds, reasoningSchema, type Message } from './domain';
+import { modelMark, type ModelMark } from './model-marks';
+import { reasoningName } from './models';
+import { formatModelName } from './replies';
 
 /** One sub-agent of a reply, as the call that started it records it. */
 export type Subagent = ToolActivity['agents'][number];
+
+export type SubagentRuns = {
+  /** Its model, named and marked as a reply's (Sonnet 5.5). */
+  model?: { name: string; mark: ModelMark };
+  /** Its reasoning effort, by the name the Reasoning picker gives it (Extra high). */
+  reasoning?: string;
+};
+
+/**
+ * What a sub-agent runs on, as its CLI reported it: its model (Claude Code names it on each of
+ * the sub-agent's messages, Codex as it creates the sub-agent) and its reasoning effort (Claude
+ * Code tells it to the hooks of the sub-agent's calls, until which its call's request stands).
+ * Replies saved before either was recorded have none, and a level the picker does not know
+ * reads as its CLI wrote it.
+ */
+export function subagentRuns(holder: ToolActivity, agent: Subagent): SubagentRuns {
+  const runs: SubagentRuns = {};
+  // Its group is its provider's: claude:agents, codex:agents.
+  const prefix = holder.id.split(':')[0];
+  const provider = providerIds.find((id) => id === prefix) ?? 'claude';
+  const model = agent.model?.trim();
+  if (model) {
+    const name = formatModelName(model);
+    runs.model = { name, mark: modelMark(provider, name) };
+  }
+  const level = agent.reasoning?.trim();
+  if (level) {
+    const known = reasoningSchema.safeParse(level);
+    runs.reasoning =
+      known.success && known.data
+        ? reasoningName(known.data)
+        : `${level[0].toUpperCase()}${level.slice(1)}`;
+  }
+  return runs;
+}
 
 /** A reply's recorded calls, in order. */
 export function replyTools(message: Message): ToolActivity[] {

@@ -350,7 +350,7 @@ impl Follow {
                 None => {
                     if let Some(folder) = self.sessions.clone() {
                         let (broker, from) = (self.broker.clone(), self.conversation.clone());
-                        tauri::async_runtime::spawn_blocking(move || {
+                        crate::panics::spawn_blocking(move || {
                             broker.native_sent(&from, &message, &lookup(&folder, &to));
                         });
                     }

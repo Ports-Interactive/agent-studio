@@ -536,7 +536,7 @@ async fn separation(
     .await;
     if let Some(folder) = crate::profiles::antigravity_folder(SEPARATION_CHECK) {
         // What the `agy` just ended still holds is let go of a moment later.
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::panics::spawn_blocking_tokio(move || {
             for _ in 0..5 {
                 if !folder.exists() || std::fs::remove_dir_all(&folder).is_ok() {
                     return;
@@ -2003,7 +2003,7 @@ pub async fn terminal_sign_in(directory: &Path) -> Result<(), String> {
     {
         std::fs::create_dir_all(directory).map_err(|_| "Cannot prepare the sign-in directory")?;
         let script = login_script(&exe, directory);
-        tokio::task::spawn_blocking(move || login_console::open(&script).map(|_| ()))
+        crate::panics::spawn_blocking_tokio(move || login_console::open(&script).map(|_| ()))
             .await
             .map_err(|_| "Could not start the sign-in launcher".to_string())?
     }

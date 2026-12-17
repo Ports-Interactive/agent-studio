@@ -194,7 +194,7 @@ impl Context {
     /// connection replies with this computer's own CLI login and does without them.
     async fn fleet(&self) -> Result<Value, String> {
         let root = self.data.clone();
-        let fleet = tauri::async_runtime::spawn_blocking(move || {
+        let fleet = crate::panics::spawn_blocking(move || {
             crate::saved::fleet(
                 &root,
                 "Save the workspace before saving a screen",

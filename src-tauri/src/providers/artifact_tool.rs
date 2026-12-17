@@ -142,7 +142,7 @@ fn language(path: &str, text: &str) -> Result<&'static str, String> {
 async fn read(staging: &Staging, path: &str) -> Result<(String, &'static str), String> {
     let host = staging.host_path(path).await?;
     let reported = path.to_string();
-    tokio::task::spawn_blocking(move || {
+    crate::panics::spawn_blocking_tokio(move || {
         let metadata = std::fs::metadata(&host).map_err(|_| "cannot be read".to_string())?;
         if !metadata.is_file() {
             return Err("is not a file".into());

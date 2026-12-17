@@ -54,7 +54,7 @@ pub async fn prepare() {
     {
         return;
     }
-    let _ = tauri::async_runtime::spawn_blocking(move || keep(&directory)).await;
+    let _ = crate::panics::spawn_blocking(move || keep(&directory)).await;
 }
 
 /// Adds the period to `settings.json` in `directory` when the file sets none, leaving the rest

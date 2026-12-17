@@ -32,19 +32,22 @@ fn readings() -> &'static Mutex<Readings> {
 /// The icon `origin` serves for itself as a data URL, or `None` when it serves none.
 #[tauri::command]
 pub async fn site_icon(origin: String) -> Result<Option<String>, String> {
-    let origin = site_origin(&origin).ok_or("A site icon needs an http or https address")?;
-    if let Some(reading) = readings()
-        .lock()
-        .ok()
-        .and_then(|readings| remembered(&readings, &origin, Instant::now()))
-    {
-        return Ok(reading);
-    }
-    let icon = fetch(&origin).await;
-    if let Ok(mut readings) = readings().lock() {
-        remember(&mut readings, &origin, icon.clone(), Instant::now());
-    }
-    Ok(icon)
+    crate::panics::caught(async move {
+        let origin = site_origin(&origin).ok_or("A site icon needs an http or https address")?;
+        if let Some(reading) = readings()
+            .lock()
+            .ok()
+            .and_then(|readings| remembered(&readings, &origin, Instant::now()))
+        {
+            return Ok(reading);
+        }
+        let icon = fetch(&origin).await;
+        if let Ok(mut readings) = readings().lock() {
+            remember(&mut readings, &origin, icon.clone(), Instant::now());
+        }
+        Ok(icon)
+    })
+    .await
 }
 
 /// The scheme, host and port of a link, without its path, query or credentials.

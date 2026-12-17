@@ -868,7 +868,7 @@ impl Worker {
         }
         let root = self.root.clone();
         let pending = self.pending.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || sweep(&root, &pending)).await;
+        let _ = crate::panics::spawn_blocking(move || sweep(&root, &pending)).await;
     }
     /// A reported image path on this computer; Linux paths reach Windows through the
     /// distribution's own translation.
@@ -901,7 +901,7 @@ impl Worker {
         let conversation_id = self.conversation_id.clone();
         let created_at = self.created_at;
         let previous = self.bytes;
-        let written = tauri::async_runtime::spawn_blocking(move || {
+        let written = crate::panics::spawn_blocking(move || {
             let bytes = write_call(&directory, &output, &files, &models, &others)?;
             write_json(
                 &run.join("run.json"),
@@ -973,7 +973,7 @@ pub async fn read(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let meta = read_meta(&directory, &tool_id)?;
         Ok(View {
             version: meta.version,
@@ -1016,7 +1016,7 @@ pub async fn read_image(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (bytes, media_type, image) = kept_image(&directory, &tool_id, index)?;
         Ok(ImageData {
             media_type: media_type.into(),
@@ -1076,7 +1076,7 @@ pub async fn read_model(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (model, path) = kept_model(&directory, &tool_id, index)?;
         let bytes = std::fs::read(&path).map_err(|_| NOT_KEPT)?;
         Ok(ModelData {
@@ -1101,7 +1101,7 @@ pub async fn read_model_file(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (_, path) = kept_model(&directory, &tool_id, index)?;
         std::fs::read(&path).map_err(|_| NOT_KEPT.to_string())
     })
@@ -1143,7 +1143,7 @@ pub async fn read_table(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (other, path) = kept_other(&directory, &tool_id, index)?;
         let (format, _, kind) = files::format(&other.file).ok_or(NOT_KEPT)?;
         if kind != files::Kind::Table {
@@ -1169,7 +1169,7 @@ pub async fn read_document(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (other, path) = kept_other(&directory, &tool_id, index)?;
         if files::format(&other.file).map(|(_, _, kind)| kind) != Some(files::Kind::Document) {
             return Err("This file is not a document.".to_string());
@@ -1199,7 +1199,7 @@ pub async fn read_other(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (other, path) = kept_other(&directory, &tool_id, index)?;
         let bytes = std::fs::read(&path).map_err(|_| NOT_KEPT)?;
         Ok(FileData {
@@ -1281,7 +1281,7 @@ async fn stream_other(
     }
     let directory = root.join(run_id).join(key(tool_id));
     let tool_id = tool_id.to_string();
-    let answer = tauri::async_runtime::spawn_blocking(move || {
+    let answer = crate::panics::spawn_blocking(move || {
         let (other, path) = kept_other(&directory, &tool_id, index)?;
         let mut file = std::fs::File::open(&path).map_err(|_| NOT_KEPT.to_string())?;
         let size = file.metadata().map_err(|_| NOT_KEPT.to_string())?.len();
@@ -1345,7 +1345,7 @@ async fn stream_image(
     let directory = root.join(run_id).join(key(tool_id));
     let tool_id = tool_id.to_string();
     let answer =
-        tauri::async_runtime::spawn_blocking(move || kept_image(&directory, &tool_id, index)).await;
+        crate::panics::spawn_blocking(move || kept_image(&directory, &tool_id, index)).await;
     match answer {
         // A call's kept image never changes, so the window keeps what it loaded.
         Ok(Ok((bytes, media_type, _))) => tauri::http::Response::builder()
@@ -1404,7 +1404,7 @@ pub async fn read_model_views(
     valid_request(&run_id, &tool_id)?;
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let (model, path) = kept_model(&directory, &tool_id, index)?;
         let bytes = std::fs::metadata(&path).map_err(|_| NOT_KEPT)?.len();
         let (renderer, views) = kept_views(&directory, index).unzip();
@@ -1438,7 +1438,7 @@ pub async fn store_model_views(
     }
     written(&pending, &run_id, &tool_id).await;
     let directory = root.join(&run_id).join(key(&tool_id));
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         kept_model(&directory, &tool_id, index)?;
         let mut decoded = vec![];
         for data in &views {

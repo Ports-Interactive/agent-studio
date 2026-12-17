@@ -140,11 +140,14 @@ pub async fn window_heartbeat(
     health: Option<PageHealth>,
     chat: Option<String>,
 ) -> Result<(), String> {
-    watchdog.visible.store(visible, Ordering::SeqCst);
-    watchdog.beats.fetch_add(1, Ordering::SeqCst);
-    set_open_chat(chat);
-    watchdog.sample(&app, health.map(|health| PageSample::new(visible, health)));
-    Ok(())
+    crate::panics::caught(async move {
+        watchdog.visible.store(visible, Ordering::SeqCst);
+        watchdog.beats.fetch_add(1, Ordering::SeqCst);
+        set_open_chat(chat);
+        watchdog.sample(&app, health.map(|health| PageSample::new(visible, health)));
+        Ok(())
+    })
+    .await
 }
 
 /// A call the page was still waiting for when it found this process not answering.
@@ -180,29 +183,32 @@ impl WindowStall {
 
 #[tauri::command]
 pub async fn record_window_stall(app: AppHandle, stall: WindowStall) -> Result<(), String> {
-    stall.validate()?;
-    let folder = folder(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let report = Report {
-            kind: "windowCalls",
-            detected_at: rfc3339(stall.noticed_at),
-            after_ms: stall.unanswered_ms,
-            version: version(),
-            process_id: std::process::id(),
-            visible: true,
-            dump: None,
-            dump_error: None,
-            recovered_after_ms: stall.answered_after_ms,
-            calls: stall.calls,
-            error: None,
-            process: None,
-            memory: None,
-            repair: None,
-        };
-        report.write(&folder, &stamp(stall.noticed_at))
+    crate::panics::caught(async move {
+        stall.validate()?;
+        let folder = folder(&app)?;
+        crate::panics::spawn_blocking(move || {
+            let report = Report {
+                kind: "windowCalls",
+                detected_at: rfc3339(stall.noticed_at),
+                after_ms: stall.unanswered_ms,
+                version: version(),
+                process_id: std::process::id(),
+                visible: true,
+                dump: None,
+                dump_error: None,
+                recovered_after_ms: stall.answered_after_ms,
+                calls: stall.calls,
+                error: None,
+                process: None,
+                memory: None,
+                repair: None,
+            };
+            report.write(&folder, &stamp(stall.noticed_at))
+        })
+        .await
+        .map_err(|_| "Cannot keep the stall record".to_string())?
     })
     .await
-    .map_err(|_| "Cannot keep the stall record".to_string())?
 }
 
 /// The page's record of the moment Tauri moved its calls from its IPC protocol to `postMessage`
@@ -222,36 +228,39 @@ pub async fn record_ipc_fallback(
     watchdog: State<'_, Watchdog>,
     fallback: IpcFallback,
 ) -> Result<(), String> {
-    WindowStall {
-        noticed_at: fallback.noticed_at,
-        unanswered_ms: 0,
-        answered_after_ms: None,
-        calls: fallback.calls.clone(),
-    }
-    .validate()?;
-    let folder = folder(&app)?;
-    let visible = watchdog.visible.load(Ordering::SeqCst);
-    tauri::async_runtime::spawn_blocking(move || {
-        let report = Report {
-            kind: "ipcFallback",
-            detected_at: rfc3339(fallback.noticed_at),
-            after_ms: 0,
-            version: version(),
-            process_id: std::process::id(),
-            visible,
-            dump: None,
-            dump_error: None,
-            recovered_after_ms: None,
-            calls: fallback.calls,
-            error: Some(fallback.error.chars().take(500).collect()),
-            process: None,
-            memory: None,
-            repair: None,
-        };
-        report.write(&folder, &stamp(fallback.noticed_at))
+    crate::panics::caught(async move {
+        WindowStall {
+            noticed_at: fallback.noticed_at,
+            unanswered_ms: 0,
+            answered_after_ms: None,
+            calls: fallback.calls.clone(),
+        }
+        .validate()?;
+        let folder = folder(&app)?;
+        let visible = watchdog.visible.load(Ordering::SeqCst);
+        crate::panics::spawn_blocking(move || {
+            let report = Report {
+                kind: "ipcFallback",
+                detected_at: rfc3339(fallback.noticed_at),
+                after_ms: 0,
+                version: version(),
+                process_id: std::process::id(),
+                visible,
+                dump: None,
+                dump_error: None,
+                recovered_after_ms: None,
+                calls: fallback.calls,
+                error: Some(fallback.error.chars().take(500).collect()),
+                process: None,
+                memory: None,
+                repair: None,
+            };
+            report.write(&folder, &stamp(fallback.noticed_at))
+        })
+        .await
+        .map_err(|_| "Cannot keep the fallback record".to_string())?
     })
     .await
-    .map_err(|_| "Cannot keep the fallback record".to_string())?
 }
 
 /// A WebView2 process that failed, as WebView2 tells this app (`ProcessFailed`).

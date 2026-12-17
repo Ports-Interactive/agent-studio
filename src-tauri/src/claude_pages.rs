@@ -144,17 +144,20 @@ pub async fn claude_page(
     call: crate::calls::Call,
     request: Request,
 ) -> Result<(), String> {
-    call.once(async move {
-        #[cfg(windows)]
-        {
-            let request = request.checked()?;
-            native::on_window(&app, move |app| native::apply(app, request)).await
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = (app, request);
-            Err(UNSUPPORTED.into())
-        }
+    crate::panics::caught(async move {
+        call.once(async move {
+            #[cfg(windows)]
+            {
+                let request = request.checked()?;
+                native::on_window(&app, move |app| native::apply(app, request)).await
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (app, request);
+                Err(UNSUPPORTED.into())
+            }
+        })
+        .await
     })
     .await
 }
@@ -166,25 +169,28 @@ pub async fn close_claude_pages(
     call: crate::calls::Call,
     keep: Vec<String>,
 ) -> Result<(), String> {
-    call.once(async move {
-        let keep = keep
-            .iter()
-            .map(|id| account_id(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        #[cfg(windows)]
-        {
-            native::on_window(&app, move |app| {
-                native::journal::open(app);
-                native::close_except(&keep);
+    crate::panics::caught(async move {
+        call.once(async move {
+            let keep = keep
+                .iter()
+                .map(|id| account_id(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            #[cfg(windows)]
+            {
+                native::on_window(&app, move |app| {
+                    native::journal::open(app);
+                    native::close_except(&keep);
+                    Ok(())
+                })
+                .await
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (app, keep);
                 Ok(())
-            })
-            .await
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = (app, keep);
-            Ok(())
-        }
+            }
+        })
+        .await
     })
     .await
 }
@@ -1077,7 +1083,7 @@ mod native {
     fn open_outside(app: &AppHandle, url: &str) {
         use tauri_plugin_opener::OpenerExt;
         let (app, url) = (app.clone(), url.to_owned());
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             let _ = app.opener().open_url(url, None::<&str>);
         });
     }

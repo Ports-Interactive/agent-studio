@@ -229,17 +229,20 @@ fn write(app: &tauri::AppHandle, saved: &Saved) -> Result<(), String> {
 }
 #[tauri::command]
 pub async fn desktop_notification_settings(app: tauri::AppHandle) -> Result<Settings, String> {
-    // A delivery may be waiting for macOS authorization; never block the UI thread.
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Notifications>();
-        let mut lock = state
-            .0
-            .lock()
-            .map_err(|_| "Notification settings unavailable")?;
-        Ok(read(&app, &mut lock)?.settings)
+    crate::panics::caught(async move {
+        // A delivery may be waiting for macOS authorization; never block the UI thread.
+        crate::panics::spawn_blocking(move || {
+            let state = app.state::<Notifications>();
+            let mut lock = state
+                .0
+                .lock()
+                .map_err(|_| "Notification settings unavailable")?;
+            Ok(read(&app, &mut lock)?.settings)
+        })
+        .await
+        .map_err(|_| "Notification settings unavailable")?
     })
     .await
-    .map_err(|_| "Notification settings unavailable")?
 }
 #[tauri::command]
 pub async fn set_desktop_notifications(
@@ -247,25 +250,28 @@ pub async fn set_desktop_notifications(
     enabled: bool,
     sound: bool,
 ) -> Result<Settings, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if enabled {
-            prepare(&app)?;
-        }
-        let state = app.state::<Notifications>();
-        let mut lock = state
-            .0
-            .lock()
-            .map_err(|_| "Notification settings unavailable")?;
-        let mut saved = read(&app, &mut lock)?;
-        saved.settings.enabled = enabled;
-        saved.settings.sound = sound;
-        saved.settings.last_error = None;
-        write(&app, &saved)?;
-        *lock = Some(saved.clone());
-        Ok(saved.settings)
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            if enabled {
+                prepare(&app)?;
+            }
+            let state = app.state::<Notifications>();
+            let mut lock = state
+                .0
+                .lock()
+                .map_err(|_| "Notification settings unavailable")?;
+            let mut saved = read(&app, &mut lock)?;
+            saved.settings.enabled = enabled;
+            saved.settings.sound = sound;
+            saved.settings.last_error = None;
+            write(&app, &saved)?;
+            *lock = Some(saved.clone());
+            Ok(saved.settings)
+        })
+        .await
+        .map_err(|_| "Notification settings unavailable")?
     })
     .await
-    .map_err(|_| "Notification settings unavailable")?
 }
 
 // Windows requires an application identity even in an unpackaged/dev build.
@@ -390,46 +396,49 @@ fn open(app: &tauri::AppHandle, id: Option<&str>) {
 
 #[tauri::command]
 pub async fn desktop_notification(app: tauri::AppHandle, notice: Notice) -> Result<(), String> {
-    notice.validate()?;
-    // No one sits at a server's screen; its replies reach phones through the relay instead.
-    if crate::server::active() {
-        return Ok(());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Notifications>();
-        // Serialize delivery/settings changes: disabling wins over queued work.
-        let mut lock = state
-            .0
-            .lock()
-            .map_err(|_| "Notification settings unavailable")?;
-        let mut saved = read(&app, &mut lock)?;
-        if !saved.settings.enabled || saved.receipts.contains(&notice.tag) {
+    crate::panics::caught(async move {
+        notice.validate()?;
+        // No one sits at a server's screen; its replies reach phones through the relay instead.
+        if crate::server::active() {
             return Ok(());
         }
-        saved.receipts.push_back(notice.tag.clone());
-        while saved.receipts.len() > 512 {
-            saved.receipts.pop_front();
-        }
-        write(&app, &saved)?;
-        let result = show(&app, &notice).and_then(|()| {
-            saved.settings.last_sent = Some(
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64,
-            );
-            if saved.settings.sound {
-                chime()?;
+        crate::panics::spawn_blocking(move || {
+            let state = app.state::<Notifications>();
+            // Serialize delivery/settings changes: disabling wins over queued work.
+            let mut lock = state
+                .0
+                .lock()
+                .map_err(|_| "Notification settings unavailable")?;
+            let mut saved = read(&app, &mut lock)?;
+            if !saved.settings.enabled || saved.receipts.contains(&notice.tag) {
+                return Ok(());
             }
-            Ok(())
-        });
-        saved.settings.last_error = result.as_ref().err().cloned();
-        *lock = Some(saved.clone());
-        write(&app, &saved)?;
-        result
+            saved.receipts.push_back(notice.tag.clone());
+            while saved.receipts.len() > 512 {
+                saved.receipts.pop_front();
+            }
+            write(&app, &saved)?;
+            let result = show(&app, &notice).and_then(|()| {
+                saved.settings.last_sent = Some(
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64,
+                );
+                if saved.settings.sound {
+                    chime()?;
+                }
+                Ok(())
+            });
+            saved.settings.last_error = result.as_ref().err().cloned();
+            *lock = Some(saved.clone());
+            write(&app, &saved)?;
+            result
+        })
+        .await
+        .map_err(|_| "Desktop notification could not finish")?
     })
     .await
-    .map_err(|_| "Desktop notification could not finish")?
 }
 
 #[cfg(test)]

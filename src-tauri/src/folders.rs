@@ -365,7 +365,7 @@ pub async fn list(
     } else {
         PathBuf::from(path)
     };
-    tokio::task::spawn_blocking(move || native_listing(path))
+    crate::panics::spawn_blocking_tokio(move || native_listing(path))
         .await
         .map_err(|_| "Folder browsing failed")?
 }

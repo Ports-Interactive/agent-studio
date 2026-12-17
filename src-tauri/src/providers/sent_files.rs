@@ -291,7 +291,7 @@ enum Checked {
 /// can read like an OBJ model. The explanation follows the kind the name suggests.
 async fn inspect(host: PathBuf, reported: &str) -> Result<Checked, String> {
     let reported = reported.to_string();
-    tokio::task::spawn_blocking(move || {
+    crate::panics::spawn_blocking_tokio(move || {
         let image = crate::tool_output::inspect_image(&host);
         if let Ok(image) = image.as_ref() {
             return Ok(Checked::Image(image.clone()));
@@ -517,11 +517,12 @@ impl FileSender {
         let (name, image) = match generated_image(item)? {
             ImageSource::File { path } => {
                 let host = staging.host_path(&path).await.ok()?;
-                let image =
-                    tokio::task::spawn_blocking(move || crate::tool_output::inspect_image(&host))
-                        .await
-                        .ok()?
-                        .ok()?;
+                let image = crate::panics::spawn_blocking_tokio(move || {
+                    crate::tool_output::inspect_image(&host)
+                })
+                .await
+                .ok()?
+                .ok()?;
                 (file_name(&path), image)
             }
             ImageSource::Base64 { data, .. } => {

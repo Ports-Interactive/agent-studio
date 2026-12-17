@@ -141,32 +141,35 @@ pub async fn set_window_look(
     call: crate::calls::Call,
     look: Look,
 ) -> Result<(), String> {
-    call.once(async move {
-        let look = look.checked()?;
-        let appearance = app.state::<Appearance>();
-        let mut saved = appearance.saved.lock().await;
-        let shown = appearance.look().replace(look.clone());
-        let clear = appearance.clear.swap(false, Ordering::SeqCst);
-        if clear || shown.as_ref() != Some(&look) {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_background_color(look.color());
-                let _ = window.set_zoom(look.zoom);
-                // On Linux none would be light, whatever the system is.
-                #[cfg(not(target_os = "linux"))]
-                let _ = window.set_theme(look.theme);
+    crate::panics::caught(async move {
+        call.once(async move {
+            let look = look.checked()?;
+            let appearance = app.state::<Appearance>();
+            let mut saved = appearance.saved.lock().await;
+            let shown = appearance.look().replace(look.clone());
+            let clear = appearance.clear.swap(false, Ordering::SeqCst);
+            if clear || shown.as_ref() != Some(&look) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_background_color(look.color());
+                    let _ = window.set_zoom(look.zoom);
+                    // On Linux none would be light, whatever the system is.
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = window.set_theme(look.theme);
+                }
+                crate::claude_pages::restyle(&app);
             }
-            crate::claude_pages::restyle(&app);
-        }
-        if saved.as_ref() == Some(&look) {
-            return Ok(());
-        }
-        let folder = folder(&app.config().identifier).ok_or(UNSAVED)?;
-        let kept = look.clone();
-        tauri::async_runtime::spawn_blocking(move || write(&folder, &kept))
-            .await
-            .map_err(|_| UNSAVED)??;
-        *saved = Some(look);
-        Ok(())
+            if saved.as_ref() == Some(&look) {
+                return Ok(());
+            }
+            let folder = folder(&app.config().identifier).ok_or(UNSAVED)?;
+            let kept = look.clone();
+            crate::panics::spawn_blocking(move || write(&folder, &kept))
+                .await
+                .map_err(|_| UNSAVED)??;
+            *saved = Some(look);
+            Ok(())
+        })
+        .await
     })
     .await
 }
@@ -182,9 +185,12 @@ pub struct Font {
 /// The fonts of this computer that have Latin letters, by family.
 #[tauri::command]
 pub async fn installed_fonts() -> Result<Vec<Font>, String> {
-    tauri::async_runtime::spawn_blocking(|| installed().map(listed))
-        .await
-        .map_err(|_| UNREADABLE)?
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(|| installed().map(listed))
+            .await
+            .map_err(|_| UNREADABLE)?
+    })
+    .await
 }
 
 /// Each family once, by name, without those a system keeps to itself: macOS names them with a

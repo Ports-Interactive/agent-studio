@@ -339,7 +339,7 @@ async fn remove_folder(place: &Place, base: &str, path: &str) -> bool {
     match place {
         Place::Here => {
             let path = PathBuf::from(path);
-            tokio::task::spawn_blocking(move || std::fs::remove_dir_all(path).is_ok())
+            crate::panics::spawn_blocking_tokio(move || std::fs::remove_dir_all(path).is_ok())
                 .await
                 .unwrap_or(false)
         }
@@ -456,7 +456,7 @@ async fn include(place: &Place, top: &str, roots: Vec<String>) -> Result<(), Str
     match place {
         Place::Here => {
             let top = PathBuf::from(top);
-            tokio::task::spawn_blocking(move || copy_included(&top, &roots, &files))
+            crate::panics::spawn_blocking_tokio(move || copy_included(&top, &roots, &files))
                 .await
                 .map_err(|_| "Cannot copy the files .worktreeinclude names.")?
         }
@@ -638,7 +638,7 @@ async fn set_folder_at(data: &Path, folder: Option<String>) -> Result<(), String
     if let Some(folder) = &folder {
         crate::folders::validate_path(folder, !cfg!(windows))?;
         let path = PathBuf::from(folder);
-        if !tokio::task::spawn_blocking(move || path.is_dir())
+        if !crate::panics::spawn_blocking_tokio(move || path.is_dir())
             .await
             .unwrap_or(false)
         {

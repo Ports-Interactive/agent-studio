@@ -101,7 +101,7 @@ pub fn windows() -> HashSet<u32> {
 
 /// The programs each chat left running now, from one reading of the computer.
 pub async fn now(members: Members) -> HashMap<String, Vec<Program>> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         super::machine::read()
             .map(|reading| left_running(&reading, &members, None, &windows()))
             .unwrap_or_default()
@@ -176,7 +176,7 @@ pub async fn stop(programs: Vec<Program>) -> Vec<Stopped> {
 
 async fn stop_windows(programs: Vec<Program>) -> Vec<Stopped> {
     let blocking = |f: Box<dyn FnOnce() -> Outcome + Send>| async move {
-        tauri::async_runtime::spawn_blocking(f)
+        crate::panics::spawn_blocking(f)
             .await
             .unwrap_or(Outcome::Failed)
     };
@@ -218,7 +218,7 @@ async fn stop_windows(programs: Vec<Program>) -> Vec<Stopped> {
         let mut still = vec![];
         for mut entry in closing {
             let processes = entry.program.processes.clone();
-            let (alive, windowed, cpu) = tauri::async_runtime::spawn_blocking(move || {
+            let (alive, windowed, cpu) = crate::panics::spawn_blocking(move || {
                 let alive = platform::alive(&processes);
                 let windowed = platform::with_windows(&alive);
                 let cpu = platform::cpu_ms(&alive);
@@ -231,7 +231,7 @@ async fn stop_windows(programs: Vec<Program>) -> Vec<Stopped> {
                 Some(Outcome::Closed)
             } else if windowed.is_empty() {
                 // Its windows closed: what it leaves running without one ends with it.
-                let ended = tauri::async_runtime::spawn_blocking(move || platform::end(&alive))
+                let ended = crate::panics::spawn_blocking(move || platform::end(&alive))
                     .await
                     .unwrap_or(false);
                 Some(if ended {

@@ -484,7 +484,7 @@ fn linked_profile(fleet: &Value, connection: &Value, local: &str, data: &Path) -
 /// The sources of this computer and its WSL distributions, read off the async runtime.
 async fn current_sources(fleet: &Value, local: &str, data: &Path) -> Result<Vec<Source>, String> {
     let (fleet, local, data) = (fleet.clone(), local.to_string(), data.to_path_buf());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         sources_in(&fleet, &local, &default_exists, &|connection| {
             linked_profile(&fleet, connection, &local, &data)
         })
@@ -935,7 +935,7 @@ pub async fn chats(
     }
     let root = source_root(app, &source).await?;
     let data = app_root(app)?;
-    let known = tauri::async_runtime::spawn_blocking(move || Known::read(&data))
+    let known = crate::panics::spawn_blocking(move || Known::read(&data))
         .await
         .map_err(|_| "Cannot read this workspace's chats")?;
     // The desktop app's chats are in an environment's default directory: this computer's, or a
@@ -948,7 +948,7 @@ pub async fn chats(
             .map(|s| s.clone())
             .unwrap_or_default();
         let scan_root = root.clone();
-        let summaries = tauri::async_runtime::spawn_blocking(move || {
+        let summaries = crate::panics::spawn_blocking(move || {
             claude::sessions(&scan_root)
                 .into_iter()
                 .filter_map(|(path, bytes, modified)| {
@@ -971,7 +971,7 @@ pub async fn chats(
             }
         }
         let desktop = if desktop_store {
-            tauri::async_runtime::spawn_blocking(claude::desktop_index)
+            crate::panics::spawn_blocking(claude::desktop_index)
                 .await
                 .unwrap_or_default()
         } else {
@@ -1019,7 +1019,7 @@ pub async fn chats(
     } else {
         // A profile without threads lists none, even where Codex is not installed.
         let store = root.clone();
-        let empty = tauri::async_runtime::spawn_blocking(move || {
+        let empty = crate::panics::spawn_blocking(move || {
             !store.join("sessions").is_dir() && !store.join("archived_sessions").is_dir()
         })
         .await
@@ -1061,7 +1061,7 @@ pub async fn chats(
             .iter()
             .map(|s| (s.cwd.clone(), s.recorded.clone()))
             .collect();
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             let mut places = Places::new(&fleet, &local);
             chats
                 .iter()
@@ -1344,7 +1344,7 @@ pub async fn import(
         let (found, relative) = {
             let root = root.clone();
             let session = session.clone();
-            tauri::async_runtime::spawn_blocking(move || {
+            crate::panics::spawn_blocking(move || {
                 let found = transcript_in(&root, &path, &session)?;
                 let relative = found.strip_prefix(root.canonicalize().ok()?).ok()?;
                 Some((found.clone(), relative.to_string_lossy().into_owned()))
@@ -1354,7 +1354,7 @@ pub async fn import(
             .ok_or("This chat is no longer in its CLI profile")?
         };
         transcript = Some(relative);
-        tauri::async_runtime::spawn_blocking(move || claude::convert(&found))
+        crate::panics::spawn_blocking(move || claude::convert(&found))
             .await
             .map_err(|_| "Cannot read this chat")??
     } else {
@@ -1362,7 +1362,7 @@ pub async fn import(
         if thread["id"] != session.as_str() {
             return Err("Codex returned another chat".into());
         }
-        tauri::async_runtime::spawn_blocking(move || codex::convert(&thread, &turns))
+        crate::panics::spawn_blocking(move || codex::convert(&thread, &turns))
             .await
             .map_err(|_| "Cannot read this chat")?
     };
@@ -1379,7 +1379,7 @@ pub async fn import(
         let local = local.id.clone();
         let environment = source.environment_id.clone();
         let cwd = cwd.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             Places::new(&fleet, &local).place(&environment, &cwd, recorded.as_deref())
         })
         .await

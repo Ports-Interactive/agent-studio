@@ -371,8 +371,11 @@ whose crashing thread held a pointer to the panic's location, a constant of the 
 The reply that takes such a turn over makes no prompt now, and the release build unwinds. A panic
 in a reply's work ends that reply with `Agent Studio hit an internal error:` followed by the
 panic's message and place. Its reservations end, and its time and file changes are kept, as after
-any failed turn. A panic anywhere else still ends the app (`src-tauri/src/panics.rs`). Each panic
-writes a `panic` report (below).
+any failed turn. A panic in a window's request answers its call with the same error, and blocking
+work a reply or request started answers its handle with the panic, which the caller already turns
+into its error. A panic in the work the app keeps running, such as the watchdog or the
+reservations gate, still ends the app (`src-tauri/src/panics.rs`). Each panic writes a `panic`
+report (below).
 
 ## Reports and dumps
 
@@ -478,8 +481,11 @@ thread waits in.
 - `src-tauri/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
   and a reply's work inside another's ends with its error while the outer goes on. In a process
   of its own with the app's hook, a panic in a reply's work ends that reply with its message and
-  place and the process goes on, a panic outside a reply ends the process, and each leaves its
-  `panic` report. `runner_claude_tests.rs` takes over a parked CLI's turns with the request the
+  place and the process goes on, and so does a panic in blocking work the reply started, whose
+  handle answers with an error; blocking work no reply started ends the process with its panic;
+  each leaves its `panic` report. Every command's body is caught and no blocking work starts
+  outside `panics.rs`. `calls.rs` tests: a call whose work panics answers with its error, and so
+  do its copies. `runner_claude_tests.rs` takes over a parked CLI's turns with the request the
   app makes (`peer_replies::template`), which holds none of the chat's messages.
 - `workspace_file.rs` (in `lib.rs` until 2026-12-07): conversations stay the text they came as
   through later saves, a refused or failed save leaves what is saved, a version 2 file is backed up

@@ -462,11 +462,14 @@ fn let_page_save(app: &AppHandle) {
 /// which the new page opens.
 #[tauri::command]
 pub async fn window_reload_ready(app: AppHandle, chat: Option<String>) -> Result<(), String> {
-    crate::watchdog::set_open_chat(chat);
-    if let Some(done) = app.state::<Recovery>().saving().take() {
-        let _ = done.send(());
-    }
-    Ok(())
+    crate::panics::caught(async move {
+        crate::watchdog::set_open_chat(chat);
+        if let Some(done) = app.state::<Recovery>().saving().take() {
+            let _ = done.send(());
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Ends window `number`'s WebView2 browser process and waits for it to go.

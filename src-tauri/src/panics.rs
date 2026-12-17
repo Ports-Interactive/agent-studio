@@ -1,10 +1,14 @@
 //! A panic in a reply ends that reply with an error naming it, rather than the app and every
 //! other chat's reply with it (requested 2026-12-17, after a panic in the turn a parked CLI began
-//! by itself closed the app: "couldn't we show an error on the reply so we know it paniced?").
-//! Only what a reply runs itself is caught: its turn, and the work around it (`runner.rs`). A panic
-//! anywhere else, such as sync, the watchdog or a task a reply spawned, still ends the app as the
-//! release build did before it unwound, since whatever it ended would otherwise be gone without a
-//! word. Each panic leaves a `panic` report in the diagnostics (docs/DIAGNOSTICS.md).
+//! by itself closed the app: "couldn't we show an error on the reply so we know it paniced?"), and
+//! so does one in a window's request (asked the same day): its call answers with the error. What is
+//! caught is what a reply runs itself, its turn and the work around it (`runner.rs`), every
+//! command's body and `Call::once`'s work, and the blocking work either starts through
+//! `spawn_blocking` here, whose handle then answers with the panic. A panic anywhere else, in the
+//! work the app keeps running (the watchdog, the reservations gate, update checks, a parked CLI's
+//! reader) or in a task a reply or request spawned, still ends the app as the release build did
+//! before it unwound, since whatever it ended would otherwise be gone without a word. Each panic
+//! leaves a `panic` report in the diagnostics (docs/DIAGNOSTICS.md).
 
 use serde::Serialize;
 use std::{
@@ -81,6 +85,62 @@ where
                 Poll::Ready(Err(error))
             }
         }
+    }
+}
+
+/// Runs blocking work as `tauri::async_runtime::spawn_blocking` does. Started by a reply's or a
+/// window request's work, it is part of that work: its panic becomes the error its handle answers
+/// with, which the caller already turns into its own, rather than ending the app.
+pub fn spawn_blocking<F, R>(work: F) -> tauri::async_runtime::JoinHandle<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let part = Part::of_caller();
+    tauri::async_runtime::spawn_blocking(move || part.run(work))
+}
+
+/// `spawn_blocking` for work started as `tokio::task::spawn_blocking` starts it.
+pub fn spawn_blocking_tokio<F, R>(work: F) -> tokio::task::JoinHandle<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let part = Part::of_caller();
+    tokio::task::spawn_blocking(move || part.run(work))
+}
+
+/// Whether blocking work is part of the reply's or request's work that started it.
+#[derive(Clone, Copy)]
+struct Part(bool);
+
+impl Part {
+    fn of_caller() -> Self {
+        Part(CATCHING.with(Cell::get) > 0)
+    }
+
+    fn run<R>(self, work: impl FnOnce() -> R) -> R {
+        let _inside = self.0.then(Inside::enter);
+        work()
+    }
+}
+
+/// This thread runs part of a reply's or request's work while it lives, also while a panic
+/// unwinds past it to the handle of the blocking work.
+struct Inside;
+
+impl Inside {
+    fn enter() -> Self {
+        CATCHING.with(|depth| depth.set(depth.get() + 1));
+        Inside
+    }
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        CATCHING.with(|depth| depth.set(depth.get() - 1));
+        // The handle's error carries the panic: nothing here takes what the hook kept.
+        CAUGHT.with(|last| last.borrow_mut().take());
     }
 }
 
@@ -185,6 +245,64 @@ mod tests {
         assert_eq!(outer, Ok("after the turn"));
     }
 
+    /// Every command answers its window with a panic's error, and blocking work belongs to what
+    /// started it, in the commands and blocking work added later too.
+    #[test]
+    fn every_command_is_caught_and_blocking_work_starts_here() {
+        fn files(folder: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = vec![];
+        files(&source, &mut found);
+        let (mut uncaught, mut blocking, mut commands) = (vec![], vec![], 0);
+        for path in found {
+            let name = path.strip_prefix(&source).unwrap().display().to_string();
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            if file == "panics.rs" || file == "tests.rs" || file.ends_with("_tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                if line.trim_start().starts_with("#[tauri::command") {
+                    commands += 1;
+                    // The body's first line, after the signature that ends with its brace.
+                    let body = lines[at..]
+                        .iter()
+                        .position(|line| line.trim_end().ends_with('{'))
+                        .and_then(|open| lines.get(at + open + 1));
+                    if !body
+                        .is_some_and(|line| line.trim_start().starts_with("crate::panics::caught("))
+                    {
+                        uncaught.push(format!("{name}:{}", at + 1));
+                    }
+                }
+                if line.contains("tauri::async_runtime::spawn_blocking(")
+                    || line.contains("tokio::task::spawn_blocking(")
+                {
+                    blocking.push(format!("{name}:{}", at + 1));
+                }
+            }
+        }
+        assert!(commands > 100, "found {commands} commands");
+        assert!(
+            uncaught.is_empty(),
+            "wrap these commands' bodies in crate::panics::caught: {uncaught:?}"
+        );
+        assert!(
+            blocking.is_empty(),
+            "start blocking work with crate::panics::spawn_blocking: {blocking:?}"
+        );
+    }
+
     /// Where the app's hook runs, in a process of its own: it ends that process the test's way.
     const CHILD: &str = "AGENT_STUDIO_PANICS_TEST_FOLDER";
     const ENDED: i32 = 86;
@@ -193,68 +311,117 @@ mod tests {
         std::process::exit(ENDED)
     }
 
+    /// Runs the test `name` again in a process of its own, which the hook ends: what it printed,
+    /// and the panic reports it left, oldest first.
+    fn in_child(name: &str) -> (String, Vec<serde_json::Value>) {
+        let folder = tempfile::tempdir().unwrap();
+        let test = format!("panics::tests::{name}");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture", "--test-threads=1"])
+            .env(CHILD, folder.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(ENDED), "{stdout}\n{stderr}");
+        let mut paths: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        let reports = paths
+            .iter()
+            .map(|path| {
+                assert!(path.to_string_lossy().ends_with("-panic.json"));
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+            })
+            .collect();
+        (stdout, reports)
+    }
+
+    /// What the child printed after `label`: the harness writes the test's name on the same line
+    /// first.
+    fn printed<'a>(stdout: &'a str, label: &str) -> &'a str {
+        stdout
+            .lines()
+            .find_map(|line| line.split_once(label).map(|(_, rest)| rest))
+            .unwrap_or_else(|| panic!("nothing after {label}: {stdout}"))
+    }
+
     #[test]
-    fn a_panic_in_a_reply_ends_the_reply_and_one_elsewhere_the_app_each_after_its_report() {
+    fn a_panic_in_a_reply_or_its_blocking_work_ends_that_work_and_one_elsewhere_the_app() {
         if let Some(folder) = std::env::var_os(CHILD) {
             install_ending(PathBuf::from(folder), end_for_test);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .build()
-                .unwrap();
+            let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
             let reply = runtime.block_on(caught(async {
                 std::hint::black_box(None::<u8>).expect("validated conversation");
                 Ok::<_, String>(())
             }));
             // The app goes on after the reply's panic: the test reads what the reply ended with.
             println!("REPLY ENDED WITH: {}", reply.unwrap_err());
-            panic!("outside a reply");
+            // Blocking work a reply started is part of it: its handle answers with the panic.
+            let blocking = runtime.block_on(caught(async {
+                let tauri =
+                    spawn_blocking(|| std::hint::black_box(None::<u8>).expect("in blocking work"))
+                        .await;
+                let tokio = spawn_blocking_tokio(|| {
+                    std::hint::black_box(None::<u8>).expect("in blocking work too")
+                })
+                .await;
+                Ok::<_, String>((tauri.is_err(), tokio.is_err()))
+            }));
+            println!("BLOCKING ENDED WITH: {blocking:?}");
+            // Blocking work no reply started is not: its panic ends the app.
+            let _ = runtime.block_on(async {
+                spawn_blocking_tokio(|| {
+                    std::hint::black_box(None::<u8>).expect("blocking work outside a reply")
+                })
+                .await
+            });
+            println!("THE APP WENT ON");
+            return;
         }
-        let folder = tempfile::tempdir().unwrap();
-        let name = "panics::tests::a_panic_in_a_reply_ends_the_reply_and_one_elsewhere_the_app_each_after_its_report";
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture", "--test-threads=1"])
-            .env(CHILD, folder.path())
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(ENDED), "{stdout}\n{stderr}");
-        // The harness writes the test's name on the same line first.
-        let line = stdout
-            .lines()
-            .find_map(|line| {
-                line.split_once("REPLY ENDED WITH: ")
-                    .map(|(_, ended)| ended)
-            })
-            .unwrap_or_else(|| panic!("the reply never ended: {stdout}\n{stderr}"));
-        assert!(
-            line.starts_with("Agent Studio hit an internal error: validated conversation (src")
-                && line.contains("panics.rs:"),
-            "{line}"
+        let (stdout, reports) = in_child(
+            "a_panic_in_a_reply_or_its_blocking_work_ends_that_work_and_one_elsewhere_the_app",
         );
-        let mut reports: Vec<serde_json::Value> = std::fs::read_dir(folder.path())
-            .unwrap()
-            .map(|entry| {
-                let entry = entry.unwrap();
-                assert!(entry.file_name().to_string_lossy().ends_with("-panic.json"));
-                serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap()
+        let reply = printed(&stdout, "REPLY ENDED WITH: ");
+        assert!(
+            reply.starts_with("Agent Studio hit an internal error: validated conversation (src")
+                && reply.contains("panics.rs:"),
+            "{reply}"
+        );
+        assert_eq!(
+            printed(&stdout, "BLOCKING ENDED WITH: "),
+            "Ok((true, true))"
+        );
+        assert!(!stdout.contains("THE APP WENT ON"), "{stdout}");
+        let panics: Vec<_> = reports
+            .iter()
+            .map(|report| {
+                assert_eq!(report["kind"], "panic");
+                assert_eq!(report["processId"], reports[0]["processId"]);
+                let place = report["panic"].as_str().unwrap();
+                (
+                    place.split(" (src").next().unwrap(),
+                    report["endedApp"].as_bool(),
+                )
             })
             .collect();
-        reports.sort_by_key(|report| report["endedApp"].as_bool());
-        assert_eq!(reports.len(), 2, "{reports:?}");
-        assert_eq!(reports[0]["kind"], "panic");
-        assert_eq!(reports[0]["endedApp"], false);
+        assert_eq!(
+            panics,
+            [
+                ("validated conversation", Some(false)),
+                ("in blocking work", Some(false)),
+                ("in blocking work too", Some(false)),
+                ("blocking work outside a reply", Some(true)),
+            ]
+        );
         assert_eq!(
             format!(
                 "Agent Studio hit an internal error: {}",
                 reports[0]["panic"].as_str().unwrap()
             ),
-            line
+            reply
         );
-        assert_eq!(reports[1]["endedApp"], true);
-        assert!(reports[1]["panic"]
-            .as_str()
-            .unwrap()
-            .starts_with("outside a reply (src"));
-        assert_eq!(reports[1]["processId"], reports[0]["processId"]);
     }
 }

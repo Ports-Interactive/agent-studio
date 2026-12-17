@@ -287,7 +287,7 @@ fn parse_settings(bytes: &[u8]) -> Settings {
 
 async fn save_settings(app: &AppHandle, settings: Settings) -> Result<(), String> {
     let path = settings_path(app)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    crate::panics::spawn_blocking(move || -> Result<(), String> {
         let root = path.parent().ok_or("Cannot locate the update settings")?;
         std::fs::create_dir_all(root).map_err(|_| "Cannot save the update settings")?;
         let mut file =
@@ -554,92 +554,98 @@ fn switch_channel(inner: &mut Inner, channel: Channel) {
 }
 
 #[tauri::command]
-pub async fn app_update_status(app: AppHandle) -> Status {
-    snapshot(&app)
+pub async fn app_update_status(app: AppHandle) -> Result<Status, String> {
+    crate::panics::caught(async move { Ok(snapshot(&app)) }).await
 }
 
 #[tauri::command]
-pub async fn check_app_update(app: AppHandle) -> Status {
-    check(&app).await
+pub async fn check_app_update(app: AppHandle) -> Result<Status, String> {
+    crate::panics::caught(async move { Ok(check(&app).await) }).await
 }
 
 #[tauri::command]
 pub async fn set_app_update_channel(app: AppHandle, channel: Channel) -> Result<Status, String> {
-    {
-        let updates = app.state::<Updates>();
-        let inner = updates.lock();
-        if inner.status.channel == channel {
-            drop(inner);
-            return Ok(snapshot(&app));
-        }
-        match inner.status.phase {
-            Phase::Unavailable => {
-                return Err(inner.status.message.unwrap_or(NOT_READY).to_string())
+    crate::panics::caught(async move {
+        {
+            let updates = app.state::<Updates>();
+            let inner = updates.lock();
+            if inner.status.channel == channel {
+                drop(inner);
+                return Ok(snapshot(&app));
             }
-            Phase::Installing => return Err(INSTALLING.into()),
-            _ => {}
+            match inner.status.phase {
+                Phase::Unavailable => {
+                    return Err(inner.status.message.unwrap_or(NOT_READY).to_string())
+                }
+                Phase::Installing => return Err(INSTALLING.into()),
+                _ => {}
+            }
         }
-    }
-    if channel == Channel::Beta && beta_endpoints(&app).is_empty() {
-        return Err(NO_BETA.into());
-    }
-    save_settings(&app, Settings { channel }).await?;
-    let updates = app.state::<Updates>();
-    {
-        let mut inner = updates.lock();
-        // Restart to update began meanwhile: it installs what it took, and the next start
-        // follows the channel saved.
-        if inner.status.phase == Phase::Installing {
-            inner.status.channel = channel;
-            drop(inner);
-            return Ok(snapshot(&app));
+        if channel == Channel::Beta && beta_endpoints(&app).is_empty() {
+            return Err(NO_BETA.into());
         }
-        switch_channel(&mut inner, channel);
-    }
-    updates.stop.notify_waiters();
-    let _ = app.emit(EVENT, snapshot(&app));
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let updates = handle.state::<Updates>();
-        // Waits for a check of the channel before to end, then checks this one.
-        let _checking = updates.checking.lock().await;
-        check_now(&handle).await;
-    });
-    Ok(snapshot(&app))
+        save_settings(&app, Settings { channel }).await?;
+        let updates = app.state::<Updates>();
+        {
+            let mut inner = updates.lock();
+            // Restart to update began meanwhile: it installs what it took, and the next start
+            // follows the channel saved.
+            if inner.status.phase == Phase::Installing {
+                inner.status.channel = channel;
+                drop(inner);
+                return Ok(snapshot(&app));
+            }
+            switch_channel(&mut inner, channel);
+        }
+        updates.stop.notify_waiters();
+        let _ = app.emit(EVENT, snapshot(&app));
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let updates = handle.state::<Updates>();
+            // Waits for a check of the channel before to end, then checks this one.
+            let _checking = updates.checking.lock().await;
+            check_now(&handle).await;
+        });
+        Ok(snapshot(&app))
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
-    let running = replies_running(&app);
-    let package = {
-        let updates = app.state::<Updates>();
-        let mut inner = updates.lock();
-        install_gate(inner.status.phase, running)?;
-        let package = inner.package.take().ok_or(NOT_READY)?;
-        inner.status.phase = Phase::Installing;
-        inner.status.message = None;
-        package
-    };
-    let _ = app.emit(EVENT, snapshot(&app));
-    // The window's last minutes, as for any quit (window_health.rs).
-    crate::watchdog::keep_minutes(&app, crate::window_health::Reason::Update);
-    crate::release_owned_work(&app).await;
-    // A reply may have started while background work stopped; keep the update for later.
-    if replies_running(&app) {
-        set(&app, |inner| {
-            inner.status.phase = Phase::Ready;
-            inner.package = Some(package);
-        });
-        return Err(REPLY_RUNNING.into());
-    }
-    apply(&app, package, true).map_err(|package| {
-        set(&app, |inner| {
-            inner.status.phase = Phase::Ready;
-            inner.status.message = Some(INSTALL_FAILED);
-            inner.package = Some(package);
-        });
-        INSTALL_FAILED.to_string()
+    crate::panics::caught(async move {
+        let running = replies_running(&app);
+        let package = {
+            let updates = app.state::<Updates>();
+            let mut inner = updates.lock();
+            install_gate(inner.status.phase, running)?;
+            let package = inner.package.take().ok_or(NOT_READY)?;
+            inner.status.phase = Phase::Installing;
+            inner.status.message = None;
+            package
+        };
+        let _ = app.emit(EVENT, snapshot(&app));
+        // The window's last minutes, as for any quit (window_health.rs).
+        crate::watchdog::keep_minutes(&app, crate::window_health::Reason::Update);
+        crate::release_owned_work(&app).await;
+        // A reply may have started while background work stopped; keep the update for later.
+        if replies_running(&app) {
+            set(&app, |inner| {
+                inner.status.phase = Phase::Ready;
+                inner.package = Some(package);
+            });
+            return Err(REPLY_RUNNING.into());
+        }
+        apply(&app, package, true).map_err(|package| {
+            set(&app, |inner| {
+                inner.status.phase = Phase::Ready;
+                inner.status.message = Some(INSTALL_FAILED);
+                inner.package = Some(package);
+            });
+            INSTALL_FAILED.to_string()
+        })
     })
+    .await
 }
 
 #[cfg(test)]

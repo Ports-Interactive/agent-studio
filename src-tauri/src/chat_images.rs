@@ -118,8 +118,7 @@ pub async fn ensure(app: &tauri::AppHandle, hash: &str) -> Result<Vec<u8>, Strin
     let root = root(app)?;
     let local = root.clone();
     let wanted = hash.to_string();
-    if let Ok(Ok(bytes)) = tauri::async_runtime::spawn_blocking(move || read(&local, &wanted)).await
-    {
+    if let Ok(Ok(bytes)) = crate::panics::spawn_blocking(move || read(&local, &wanted)).await {
         return Ok(bytes);
     }
     let bytes = crate::relay::download_image(&app.state::<crate::relay::Relay>(), hash)
@@ -129,7 +128,7 @@ pub async fn ensure(app: &tauri::AppHandle, hash: &str) -> Result<Vec<u8>, Strin
         return Err("The relay sent a different image. It was not kept.".into());
     }
     let kept = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || store(&root, &kept))
+    crate::panics::spawn_blocking(move || store(&root, &kept))
         .await
         .map_err(|_| "Cannot save an image")??;
     Ok(bytes)
@@ -150,7 +149,7 @@ pub async fn upload(app: &tauri::AppHandle, hashes: Vec<String>) -> Result<Vec<S
         for hash in crate::relay::missing_images(&relay, chunk).await? {
             let local = root.clone();
             let wanted = hash.clone();
-            match tauri::async_runtime::spawn_blocking(move || read(&local, &wanted)).await {
+            match crate::panics::spawn_blocking(move || read(&local, &wanted)).await {
                 Ok(Ok(bytes)) => crate::relay::upload_image(&relay, &hash, bytes).await?,
                 _ => unavailable.push(hash),
             }

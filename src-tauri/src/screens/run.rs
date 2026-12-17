@@ -303,7 +303,7 @@ async fn native(
     let file = {
         let (root, folder) = (root.to_path_buf(), folder.clone());
         let (shell, text) = (script.shell, script.text.to_string());
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             if !folder.is_dir() {
                 return Err(format!(
                     "This screen's folder is unavailable: {}",

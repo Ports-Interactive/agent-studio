@@ -1100,7 +1100,7 @@ async fn start(app: tauri::AppHandle, site: Site, account: Account) -> Result<Se
     // A folder of a WSL distribution reached from Windows can take its distribution's start.
     let folder = site.folder.clone();
     let present = site.distribution.is_some()
-        || tauri::async_runtime::spawn_blocking(move || Path::new(&folder).is_dir())
+        || crate::panics::spawn_blocking(move || Path::new(&folder).is_dir())
             .await
             .unwrap_or(false);
     if !present {

@@ -916,7 +916,7 @@ mod tests {
         accepting.await.unwrap();
         let ask_in = |chat: &'static str, command: &'static str, thread: &'static str| {
             let name = name.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::panics::spawn_blocking_tokio(move || {
                 let question = Question {
                     tool: "Bash",
                     command,
@@ -966,7 +966,7 @@ mod tests {
         // An MCP call that drives a program here waits like a command.
         let mcp = {
             let name = name.clone();
-            tokio::task::spawn_blocking(move || {
+            crate::panics::spawn_blocking_tokio(move || {
                 let question = Question {
                     tool: "mcp__unreal-mcp__execute_python",
                     command: "",

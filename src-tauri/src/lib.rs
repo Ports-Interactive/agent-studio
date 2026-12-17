@@ -92,14 +92,17 @@ async fn manage_plugins(
     location: Option<folders::ChatLocation>,
     action: plugins::Action,
 ) -> Result<plugins::ResultView, String> {
-    call.once(plugins::manage(
-        app,
-        provider,
-        connection_id,
-        conversation_id,
-        location,
-        action,
-    ))
+    crate::panics::caught(async move {
+        call.once(plugins::manage(
+            app,
+            provider,
+            connection_id,
+            conversation_id,
+            location,
+            action,
+        ))
+        .await
+    })
     .await
 }
 
@@ -113,14 +116,17 @@ async fn manage_mcp(
     location: Option<folders::ChatLocation>,
     action: mcp::Action,
 ) -> Result<mcp::ResultView, String> {
-    call.once(mcp::manage(
-        app,
-        provider,
-        connection_id,
-        conversation_id,
-        location,
-        action,
-    ))
+    crate::panics::caught(async move {
+        call.once(mcp::manage(
+            app,
+            provider,
+            connection_id,
+            conversation_id,
+            location,
+            action,
+        ))
+        .await
+    })
     .await
 }
 
@@ -131,14 +137,17 @@ async fn read_native_instructions(
     provider: String,
     connection_id: Option<String>,
 ) -> Result<native_instructions::NativeInstructions, String> {
-    native_instructions::read(app, conversation_id, provider, connection_id).await
+    crate::panics::caught(async move {
+        native_instructions::read(app, conversation_id, provider, connection_id).await
+    })
+    .await
 }
 
 /// The CLI session stores of this computer and its WSL distributions: each separate account
 /// profile and each environment's default CLI directory, for importing their chats.
 #[tauri::command]
 async fn list_import_sources(app: tauri::AppHandle) -> Result<Vec<imports::SourceView>, String> {
-    imports::sources(&app).await
+    crate::panics::caught(async move { imports::sources(&app).await }).await
 }
 /// One source's chats, newest first, each with an opaque key to import it by.
 #[tauri::command]
@@ -147,7 +156,7 @@ async fn list_importable_chats(
     catalog: State<'_, imports::Catalog>,
     source: String,
 ) -> Result<imports::SourceChats, String> {
-    imports::chats(&app, &catalog, &source).await
+    crate::panics::caught(async move { imports::chats(&app, &catalog, &source).await }).await
 }
 /// Reads one listed chat whole into a new conversation's messages; its first reply forks the
 /// chat's own session.
@@ -159,7 +168,10 @@ async fn import_chat(
     conversation_id: String,
     connection_id: Option<String>,
 ) -> Result<imports::Imported, String> {
-    imports::import(&app, &catalog, &key, &conversation_id, connection_id).await
+    crate::panics::caught(async move {
+        imports::import(&app, &catalog, &key, &conversation_id, connection_id).await
+    })
+    .await
 }
 /// A finished tool call's result, kept on this computer by the run that made it, with each
 /// stream whole. `full`, which windows of earlier releases send, changes nothing.
@@ -171,9 +183,12 @@ async fn read_tool_output(
     tool_id: String,
     full: Option<bool>,
 ) -> Result<tool_output::View, String> {
-    let _ = full;
-    let root = tool_output::root(&app)?;
-    tool_output::read(root, pending.inner().clone(), run_id, tool_id).await
+    crate::panics::caught(async move {
+        let _ = full;
+        let root = tool_output::root(&app)?;
+        tool_output::read(root, pending.inner().clone(), run_id, tool_id).await
+    })
+    .await
 }
 /// One 3D model a finished tool call kept, whole and however large, for a viewer on another
 /// device: as base64.
@@ -185,8 +200,11 @@ async fn read_tool_output_model(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::ModelData, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_model(root, pending.inner().clone(), run_id, tool_id, index).await
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_model(root, pending.inner().clone(), run_id, tool_id, index).await
+    })
+    .await
 }
 /// One 3D model a finished tool call kept, whole and however large, as raw bytes for this
 /// computer's window.
@@ -198,10 +216,13 @@ async fn read_tool_output_model_file(
     tool_id: String,
     index: usize,
 ) -> Result<tauri::ipc::Response, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_model_file(root, pending.inner().clone(), run_id, tool_id, index)
-        .await
-        .map(tauri::ipc::Response::new)
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_model_file(root, pending.inner().clone(), run_id, tool_id, index)
+            .await
+            .map(tauri::ipc::Response::new)
+    })
+    .await
 }
 /// The views this computer keeps of one of its models for other devices, with the model's
 /// format and size for rendering them when none are kept.
@@ -213,8 +234,11 @@ async fn read_tool_output_model_views(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::ModelViews, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_model_views(root, pending.inner().clone(), run_id, tool_id, index).await
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_model_views(root, pending.inner().clone(), run_id, tool_id, index).await
+    })
+    .await
 }
 /// Keeps the views this computer's window rendered of one of its models.
 #[tauri::command]
@@ -227,16 +251,19 @@ async fn store_tool_output_model_views(
     renderer: u32,
     views: Vec<String>,
 ) -> Result<(), String> {
-    let root = tool_output::root(&app)?;
-    tool_output::store_model_views(
-        root,
-        pending.inner().clone(),
-        run_id,
-        tool_id,
-        index,
-        renderer,
-        views,
-    )
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::store_model_views(
+            root,
+            pending.inner().clone(),
+            run_id,
+            tool_id,
+            index,
+            renderer,
+            views,
+        )
+        .await
+    })
     .await
 }
 /// Rows of a table a finished tool call kept, a page at a time, with every sheet's size.
@@ -253,18 +280,21 @@ async fn read_tool_output_table(
     start: usize,
     count: usize,
 ) -> Result<tool_output::files::TablePage, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_table(
-        root,
-        pending.inner().clone(),
-        tables.inner().clone(),
-        run_id,
-        tool_id,
-        index,
-        sheet,
-        start,
-        count,
-    )
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_table(
+            root,
+            pending.inner().clone(),
+            tables.inner().clone(),
+            run_id,
+            tool_id,
+            index,
+            sheet,
+            start,
+            count,
+        )
+        .await
+    })
     .await
 }
 /// The text of a document a finished tool call kept: whole, or its beginning for a card.
@@ -277,8 +307,12 @@ async fn read_tool_output_document(
     index: usize,
     head: Option<u64>,
 ) -> Result<tool_output::files::DocumentText, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_document(root, pending.inner().clone(), run_id, tool_id, index, head).await
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_document(root, pending.inner().clone(), run_id, tool_id, index, head)
+            .await
+    })
+    .await
 }
 /// A table, document or video a finished tool call kept, whole and however large, as base64 for
 /// a viewer on another device.
@@ -290,8 +324,11 @@ async fn read_tool_output_file(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::FileData, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_other(root, pending.inner().clone(), run_id, tool_id, index).await
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_other(root, pending.inner().clone(), run_id, tool_id, index).await
+    })
+    .await
 }
 /// One image of a finished tool call's result.
 #[tauri::command]
@@ -302,8 +339,11 @@ async fn read_tool_output_image(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::ImageData, String> {
-    let root = tool_output::root(&app)?;
-    tool_output::read_image(root, pending.inner().clone(), run_id, tool_id, index).await
+    crate::panics::caught(async move {
+        let root = tool_output::root(&app)?;
+        tool_output::read_image(root, pending.inner().clone(), run_id, tool_id, index).await
+    })
+    .await
 }
 #[tauri::command]
 async fn search_mentions(
@@ -315,17 +355,20 @@ async fn search_mentions(
     kind: String,
     query: String,
 ) -> Result<mentions::Results, String> {
-    folders::validate_chat(&app, location.as_ref(), Some(&connection_id))?;
-    let mut profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
-    profile.folder_distribution = location
-        .as_ref()
-        .map(|l| folders::environment_distribution(&app, &l.environment_id))
-        .transpose()?
-        .flatten();
-    profiles::scope(
-        profile,
-        mentions::read(app, provider, location, conversation_id, kind, query),
-    )
+    crate::panics::caught(async move {
+        folders::validate_chat(&app, location.as_ref(), Some(&connection_id))?;
+        let mut profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
+        profile.folder_distribution = location
+            .as_ref()
+            .map(|l| folders::environment_distribution(&app, &l.environment_id))
+            .transpose()?
+            .flatten();
+        profiles::scope(
+            profile,
+            mentions::read(app, provider, location, conversation_id, kind, query),
+        )
+        .await
+    })
     .await
 }
 
@@ -339,16 +382,19 @@ async fn read_context(
     conversation_id: Option<String>,
     forked: Option<bool>,
 ) -> Result<context::ContextSnapshot, String> {
-    inspect_context(
-        app,
-        provider,
-        model,
-        location,
-        connection_id,
-        conversation_id,
-        forked,
-        false,
-    )
+    crate::panics::caught(async move {
+        inspect_context(
+            app,
+            provider,
+            model,
+            location,
+            connection_id,
+            conversation_id,
+            forked,
+            false,
+        )
+        .await
+    })
     .await
 }
 
@@ -364,16 +410,19 @@ async fn read_instruction_files(
     conversation_id: Option<String>,
     forked: Option<bool>,
 ) -> Result<context::ContextSnapshot, String> {
-    inspect_context(
-        app,
-        provider,
-        model,
-        location,
-        connection_id,
-        conversation_id,
-        forked,
-        true,
-    )
+    crate::panics::caught(async move {
+        inspect_context(
+            app,
+            provider,
+            model,
+            location,
+            connection_id,
+            conversation_id,
+            forked,
+            true,
+        )
+        .await
+    })
     .await
 }
 
@@ -419,31 +468,37 @@ async fn read_usage(
     force: bool,
     connection_id: Option<String>,
 ) -> Result<usage::UsageSnapshot, String> {
-    let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-    profiles::scope(profile, usage::read(app, &state, &provider, &model, force)).await
+    crate::panics::caught(async move {
+        let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
+        profiles::scope(profile, usage::read(app, &state, &provider, &model, force)).await
+    })
+    .await
 }
 
 #[tauri::command]
 async fn live_account_updates(
     state: State<'_, live_usage::LiveUsage>,
 ) -> Result<Vec<live_usage::Update>, String> {
-    Ok(state.snapshots())
+    crate::panics::caught(async move { Ok(state.snapshots()) }).await
 }
 
 #[tauri::command]
 async fn background_work(
     state: State<'_, background_work::Registry>,
 ) -> Result<Vec<background_work::Snapshot>, String> {
-    Ok(state.snapshots())
+    crate::panics::caught(async move { Ok(state.snapshots()) }).await
 }
 
 /// The reservations of this computer for performance measurements (reservations.rs).
 #[tauri::command]
 async fn pc_state(app: tauri::AppHandle) -> Result<reservations::Snapshot, String> {
-    Ok(app
-        .try_state::<std::sync::Arc<reservations::Broker>>()
-        .map(|broker| broker.snapshot())
-        .unwrap_or_default())
+    crate::panics::caught(async move {
+        Ok(app
+            .try_state::<std::sync::Arc<reservations::Broker>>()
+            .map(|broker| broker.snapshot())
+            .unwrap_or_default())
+    })
+    .await
 }
 
 /// What this computer's CPU, memory and GPU do now and how much of it is Agent Studio's, for the
@@ -456,53 +511,62 @@ async fn resource_usage(
     history: bool,
     details: bool,
 ) -> Result<Option<resources::Answer>, String> {
-    let tracker = tracker.inner().clone();
-    let broker = app
-        .try_state::<std::sync::Arc<reservations::Broker>>()
-        .map(|broker| broker.inner().clone());
-    // A window hidden in the tray tells its page it shows: nothing is read for nobody.
-    let seen = window_recovery::shown(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(broker) = broker.as_ref().filter(|_| seen) {
-            tracker.read_wsl(broker.jobs.wsl());
-        }
-        tracker.answer(
-            || {
-                broker
-                    .as_ref()
-                    .map(|b| b.jobs.members())
-                    .unwrap_or_default()
-            },
-            seen,
-            history,
-            details,
-        )
+    crate::panics::caught(async move {
+        let tracker = tracker.inner().clone();
+        let broker = app
+            .try_state::<std::sync::Arc<reservations::Broker>>()
+            .map(|broker| broker.inner().clone());
+        // A window hidden in the tray tells its page it shows: nothing is read for nobody.
+        let seen = window_recovery::shown(&app);
+        crate::panics::spawn_blocking(move || {
+            if let Some(broker) = broker.as_ref().filter(|_| seen) {
+                tracker.read_wsl(broker.jobs.wsl());
+            }
+            tracker.answer(
+                || {
+                    broker
+                        .as_ref()
+                        .map(|b| b.jobs.members())
+                        .unwrap_or_default()
+                },
+                seen,
+                history,
+                details,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// The reservations this computer kept, oldest first, as its history records them.
 #[tauri::command]
 async fn pc_history(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
-    let Some(broker) = app
-        .try_state::<std::sync::Arc<reservations::Broker>>()
-        .map(|broker| broker.inner().clone())
-    else {
-        return Ok(vec![]);
-    };
-    tauri::async_runtime::spawn_blocking(move || broker.history())
-        .await
-        .map_err(|error| error.to_string())
+    crate::panics::caught(async move {
+        let Some(broker) = app
+            .try_state::<std::sync::Arc<reservations::Broker>>()
+            .map(|broker| broker.inner().clone())
+        else {
+            return Ok(vec![]);
+        };
+        crate::panics::spawn_blocking(move || broker.history())
+            .await
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// This computer's settings of reservations (Settings → Reservations).
 #[tauri::command]
 async fn pc_settings(app: tauri::AppHandle) -> Result<reservations::Settings, String> {
-    Ok(app
-        .try_state::<std::sync::Arc<reservations::Broker>>()
-        .map(|broker| broker.settings())
-        .unwrap_or_default())
+    crate::panics::caught(async move {
+        Ok(app
+            .try_state::<std::sync::Arc<reservations::Broker>>()
+            .map(|broker| broker.settings())
+            .unwrap_or_default())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -510,13 +574,16 @@ async fn set_pc_settings(
     app: tauri::AppHandle,
     settings: reservations::Settings,
 ) -> Result<reservations::Settings, String> {
-    let broker = app
-        .try_state::<std::sync::Arc<reservations::Broker>>()
-        .map(|broker| broker.inner().clone())
-        .ok_or("Reservations are not available here")?;
-    tauri::async_runtime::spawn_blocking(move || broker.set_settings(settings))
-        .await
-        .map_err(|error| error.to_string())?
+    crate::panics::caught(async move {
+        let broker = app
+            .try_state::<std::sync::Arc<reservations::Broker>>()
+            .map(|broker| broker.inner().clone())
+            .ok_or("Reservations are not available here")?;
+        crate::panics::spawn_blocking(move || broker.set_settings(settings))
+            .await
+            .map_err(|error| error.to_string())?
+    })
+    .await
 }
 
 /// Reservations of this computer, which name chats by the titles of the workspace this app last
@@ -573,9 +640,12 @@ async fn manage_account(
     connection_id: String,
     input: live_usage::Action,
 ) -> Result<serde_json::Value, String> {
-    call.once(async move {
-        let profile = profiles::resolve(&app, "codex", Some(&connection_id))?;
-        profiles::scope(profile, live_usage::manage(&app, input)).await
+    crate::panics::caught(async move {
+        call.once(async move {
+            let profile = profiles::resolve(&app, "codex", Some(&connection_id))?;
+            profiles::scope(profile, live_usage::manage(&app, input)).await
+        })
+        .await
     })
     .await
 }
@@ -590,14 +660,17 @@ async fn generate_title(
     first_message: String,
     connection_id: Option<String>,
 ) -> Result<titles::GeneratedTitle, String> {
-    call.once(title(
-        app,
-        &titles,
-        conversation_id,
-        provider,
-        first_message,
-        connection_id,
-    ))
+    crate::panics::caught(async move {
+        call.once(title(
+            app,
+            &titles,
+            conversation_id,
+            provider,
+            first_message,
+            connection_id,
+        ))
+        .await
+    })
     .await
 }
 async fn title(
@@ -646,15 +719,18 @@ async fn generate_folder_icon(
     first_message: String,
     connection_id: Option<String>,
 ) -> Result<folder_icons::ChosenIcon, String> {
-    call.once(folder_icon(
-        app,
-        &icons,
-        conversation_id,
-        provider,
-        folder,
-        first_message,
-        connection_id,
-    ))
+    crate::panics::caught(async move {
+        call.once(folder_icon(
+            app,
+            &icons,
+            conversation_id,
+            provider,
+            folder,
+            first_message,
+            connection_id,
+        ))
+        .await
+    })
     .await
 }
 async fn folder_icon(
@@ -700,12 +776,15 @@ async fn cancel_title(
     titles: State<'_, titles::Titles>,
     conversation_id: String,
 ) -> Result<(), String> {
-    if let Ok(active) = titles.0.lock() {
-        if let Some(cancel) = active.get(&conversation_id) {
-            cancel.cancel();
+    crate::panics::caught(async move {
+        if let Ok(active) = titles.0.lock() {
+            if let Some(cancel) = active.get(&conversation_id) {
+                cancel.cancel();
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -714,22 +793,25 @@ async fn list_models(
     provider: Option<String>,
     connection_id: Option<String>,
 ) -> Result<std::collections::BTreeMap<String, Vec<models::ModelInfo>>, String> {
-    let profile = profiles::resolve(
-        &app,
-        provider.as_deref().unwrap_or("codex"),
-        connection_id.as_deref(),
-    )?;
-    // Claude names its aliases from a query in the same neutral folder as usage readings.
-    let runtime = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|root| root.join("usage-runtime"));
-    Ok(profiles::scope(
-        profile,
-        models::catalog(provider.as_deref().unwrap_or("codex"), runtime.as_deref()),
-    )
-    .await)
+    crate::panics::caught(async move {
+        let profile = profiles::resolve(
+            &app,
+            provider.as_deref().unwrap_or("codex"),
+            connection_id.as_deref(),
+        )?;
+        // Claude names its aliases from a query in the same neutral folder as usage readings.
+        let runtime = app
+            .path()
+            .app_local_data_dir()
+            .ok()
+            .map(|root| root.join("usage-runtime"));
+        Ok(profiles::scope(
+            profile,
+            models::catalog(provider.as_deref().unwrap_or("codex"), runtime.as_deref()),
+        )
+        .await)
+    })
+    .await
 }
 
 /// The app session this process opened: History groups the chats used until the next start of
@@ -761,36 +843,45 @@ fn app_session_started() -> &'static AppSession {
     })
 }
 #[tauri::command]
-async fn app_session() -> AppSession {
-    let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
-    AppSession {
-        reloaded,
-        chat: reloaded.then(watchdog::reopen_chat).flatten(),
-        ..app_session_started().clone()
-    }
+async fn app_session() -> Result<AppSession, String> {
+    crate::panics::caught(async move {
+        let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(AppSession {
+            reloaded,
+            chat: reloaded.then(watchdog::reopen_chat).flatten(),
+            ..app_session_started().clone()
+        })
+    })
+    .await
 }
 #[tauri::command]
 async fn get_installation(app: tauri::AppHandle) -> Result<profiles::Installation, String> {
-    let mut installation =
-        tauri::async_runtime::spawn_blocking(move || profiles::installation(&app))
+    crate::panics::caught(async move {
+        let mut installation = crate::panics::spawn_blocking(move || profiles::installation(&app))
             .await
             .map_err(|_| "Cannot read the installation identity")??;
-    installation.server = server::active();
-    Ok(installation)
+        installation.server = server::active();
+        Ok(installation)
+    })
+    .await
 }
 #[tauri::command]
 async fn discover_wsl(app: tauri::AppHandle) -> Result<wsl::Discovery, String> {
-    wsl::discover(&profiles::installation(&app)?.id).await
+    crate::panics::caught(async move { wsl::discover(&profiles::installation(&app)?.id).await })
+        .await
 }
 #[tauri::command]
 async fn inspect_environment_clis(
     app: tauri::AppHandle,
     environment_id: String,
 ) -> Result<Vec<providers::CliInstallation>, String> {
-    match folders::environment_distribution(&app, &environment_id)? {
-        Some(distribution) => wsl::installations(&distribution).await,
-        None => Ok(providers::native_installations()),
-    }
+    crate::panics::caught(async move {
+        match folders::environment_distribution(&app, &environment_id)? {
+            Some(distribution) => wsl::installations(&distribution).await,
+            None => Ok(providers::native_installations()),
+        }
+    })
+    .await
 }
 #[tauri::command]
 async fn list_folders(
@@ -798,19 +889,19 @@ async fn list_folders(
     environment_id: String,
     path: String,
 ) -> Result<folders::FolderListing, String> {
-    folders::list(app, environment_id, path).await
+    crate::panics::caught(async move { folders::list(app, environment_id, path).await }).await
 }
 /// Where this computer keeps new worktrees (Settings → Worktrees, worktrees.rs).
 #[tauri::command]
 async fn worktree_folder(app: tauri::AppHandle) -> Result<worktrees::Folder, String> {
-    worktrees::folder(&app).await
+    crate::panics::caught(async move { worktrees::folder(&app).await }).await
 }
 #[tauri::command]
 async fn set_worktree_folder(
     app: tauri::AppHandle,
     folder: Option<String>,
 ) -> Result<worktrees::Folder, String> {
-    worktrees::set_folder(app, folder).await
+    crate::panics::caught(async move { worktrees::set_folder(app, folder).await }).await
 }
 /// The git worktrees that keep a comparison's runs apart (worktrees.rs, docs/COMPARISONS.md).
 #[tauri::command]
@@ -822,13 +913,16 @@ async fn create_comparison_worktrees(
     comparison_id: String,
     count: u32,
 ) -> Result<worktrees::Created, String> {
-    call.once(worktrees::create(
-        app,
-        environment_id,
-        path,
-        comparison_id,
-        count,
-    ))
+    crate::panics::caught(async move {
+        call.once(worktrees::create(
+            app,
+            environment_id,
+            path,
+            comparison_id,
+            count,
+        ))
+        .await
+    })
     .await
 }
 #[tauri::command]
@@ -839,8 +933,11 @@ async fn comparison_changes(
     run: u32,
     apply: bool,
 ) -> Result<Vec<worktrees::Change>, String> {
-    call.once(worktrees::changes(app, comparison_id, run as usize, apply))
-        .await
+    crate::panics::caught(async move {
+        call.once(worktrees::changes(app, comparison_id, run as usize, apply))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 async fn remove_comparison_worktrees(
@@ -848,7 +945,8 @@ async fn remove_comparison_worktrees(
     call: calls::Call,
     comparison_id: String,
 ) -> Result<(), String> {
-    call.once(worktrees::remove(app, comparison_id)).await
+    crate::panics::caught(async move { call.once(worktrees::remove(app, comparison_id)).await })
+        .await
 }
 /// The branches of a folder's repository, and the worktree a chat starts in (worktrees/chats.rs,
 /// docs/WORKTREES.md).
@@ -859,8 +957,11 @@ async fn manage_repository(
     environment_id: String,
     request: worktrees::chats::Request,
 ) -> Result<serde_json::Value, String> {
-    call.once(worktrees::chats::manage(app, environment_id, request))
-        .await
+    crate::panics::caught(async move {
+        call.once(worktrees::chats::manage(app, environment_id, request))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 async fn detect_connection(
@@ -868,38 +969,41 @@ async fn detect_connection(
     provider: String,
     connection_id: String,
 ) -> Result<providers::ProviderStatus, String> {
-    let profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
-    let lender = profile.lender.clone();
-    let shares = profile
-        .links_directory()
-        .filter(|_| profile.distribution.is_none());
-    let root = profile.root.clone();
-    let mut status = profiles::scope(profile, providers::detect_one(&provider)).await;
-    // The check linked the profile to this computer's directory of its agent, as far as Windows
-    // let it.
-    if let Some(kind) = shares {
-        match root.as_deref().and_then(linking::last) {
-            Some(linking::State::NeedsPermission) => {
-                status.sharing = Some(kind.needs_permission.into());
-                status.sharing_permission = cfg!(windows);
+    crate::panics::caught(async move {
+        let profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
+        let lender = profile.lender.clone();
+        let shares = profile
+            .links_directory()
+            .filter(|_| profile.distribution.is_none());
+        let root = profile.root.clone();
+        let mut status = profiles::scope(profile, providers::detect_one(&provider)).await;
+        // The check linked the profile to this computer's directory of its agent, as far as Windows
+        // let it.
+        if let Some(kind) = shares {
+            match root.as_deref().and_then(linking::last) {
+                Some(linking::State::NeedsPermission) => {
+                    status.sharing = Some(kind.needs_permission.into());
+                    status.sharing_permission = cfg!(windows);
+                }
+                Some(linking::State::Unlinked(reason)) => status.sharing = Some(reason),
+                _ => {}
             }
-            Some(linking::State::Unlinked(reason)) => status.sharing = Some(reason),
-            _ => {}
         }
-    }
-    // A borrowed Codex login is the Windows login: its state and identity are that login's,
-    // while the installation stays this distribution's own.
-    if let Some(lender) = lender.filter(|_| status.installed) {
-        let source = profiles::scope(*lender, providers::detect_one(&provider)).await;
-        status.account = source.account;
-        status.detail = if source.auth == "ready" {
-            "Uses this account's Windows login.".into()
-        } else {
-            "Uses this account's Windows login, which needs signing in. Open sign-in signs in on Windows.".into()
-        };
-        status.auth = source.auth;
-    }
-    Ok(status)
+        // A borrowed Codex login is the Windows login: its state and identity are that login's,
+        // while the installation stays this distribution's own.
+        if let Some(lender) = lender.filter(|_| status.installed) {
+            let source = profiles::scope(*lender, providers::detect_one(&provider)).await;
+            status.account = source.account;
+            status.detail = if source.auth == "ready" {
+                "Uses this account's Windows login.".into()
+            } else {
+                "Uses this account's Windows login, which needs signing in. Open sign-in signs in on Windows.".into()
+            };
+            status.auth = source.auth;
+        }
+        Ok(status)
+    })
+    .await
 }
 /// Asks Windows once to link the two shared files of every separate profile on this computer that
 /// shares its directory of its agent and still lacks them (`linking`): Claude's settings.json and
@@ -941,11 +1045,10 @@ async fn share_files(app: &tauri::AppHandle, explicit: bool) -> Result<(), Strin
             .and_then(|window| window.hwnd().ok())
             .map(|hwnd| hwnd.0 as isize)
             .unwrap_or(0);
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            linking::request_permission(&pending, owner)
-        })
-        .await
-        .map_err(|_| "Could not ask Windows for permission")?;
+        let result =
+            crate::panics::spawn_blocking(move || linking::request_permission(&pending, owner))
+                .await
+                .map_err(|_| "Could not ask Windows for permission")?;
         // Whatever Windows allowed is each profile's state for this run from now on.
         for (kind, _, root) in profiles::directory_sharing(app)? {
             if let Some(source) = context::native_default_root(kind.provider) {
@@ -962,7 +1065,7 @@ async fn share_files(app: &tauri::AppHandle, explicit: bool) -> Result<(), Strin
 }
 #[tauri::command]
 async fn share_claude_files(app: tauri::AppHandle, call: calls::Call) -> Result<(), String> {
-    call.once(share_files(&app, true)).await
+    crate::panics::caught(async move { call.once(share_files(&app, true)).await }).await
 }
 // Read-only check of one environment's existing CLI login, used before a connection exists so
 // the app can tell whether that login is already connected through another profile.
@@ -972,8 +1075,11 @@ async fn detect_environment_login(
     provider: String,
     environment_id: String,
 ) -> Result<providers::ProviderStatus, String> {
-    let profile = profiles::environment_profile(&app, &provider, &environment_id)?;
-    Ok(profiles::scope(profile, providers::detect_one(&provider)).await)
+    crate::panics::caught(async move {
+        let profile = profiles::environment_profile(&app, &provider, &environment_id)?;
+        Ok(profiles::scope(profile, providers::detect_one(&provider)).await)
+    })
+    .await
 }
 #[tauri::command]
 async fn relay_connect(
@@ -982,16 +1088,19 @@ async fn relay_connect(
     url: String,
     token: String,
 ) -> Result<(), String> {
-    relay::connect(
-        &state,
-        &app.config().identifier,
-        url,
-        token,
-        profiles::installation(&app)?.id,
-        &app.path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?,
-    )
+    crate::panics::caught(async move {
+        relay::connect(
+            &state,
+            &app.config().identifier,
+            url,
+            token,
+            profiles::installation(&app)?.id,
+            &app.path()
+                .app_local_data_dir()
+                .map_err(|_| "Cannot locate app data")?,
+        )
+        .await
+    })
     .await
 }
 #[tauri::command]
@@ -999,14 +1108,17 @@ async fn relay_resume(
     app: tauri::AppHandle,
     state: State<'_, relay::Relay>,
 ) -> Result<Option<String>, String> {
-    relay::resume(
-        &state,
-        &app.config().identifier,
-        profiles::installation(&app)?.id,
-        &app.path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?,
-    )
+    crate::panics::caught(async move {
+        relay::resume(
+            &state,
+            &app.config().identifier,
+            profiles::installation(&app)?.id,
+            &app.path()
+                .app_local_data_dir()
+                .map_err(|_| "Cannot locate app data")?,
+        )
+        .await
+    })
     .await
 }
 #[tauri::command]
@@ -1014,11 +1126,14 @@ async fn relay_disconnect(
     app: tauri::AppHandle,
     state: State<'_, relay::Relay>,
 ) -> Result<(), String> {
-    relay::disconnect(
-        &state,
-        &app.config().identifier,
-        &profiles::installation(&app)?.id,
-    )
+    crate::panics::caught(async move {
+        relay::disconnect(
+            &state,
+            &app.config().identifier,
+            &profiles::installation(&app)?.id,
+        )
+        .await
+    })
     .await
 }
 /// A relay request from the window: `method`, `path` and an optional `body`. One that carries
@@ -1028,32 +1143,41 @@ async fn relay_request(
     state: State<'_, relay::Relay>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<serde_json::Value, String> {
-    let sent = sent::Sent::of(request.body());
-    let sent = tauri::async_runtime::spawn_blocking(move || relay::Sent::read(sent))
-        .await
-        .map_err(|_| "Invalid request")??;
-    relay::request(&state, &sent.method, &sent.path, sent.body).await
+    crate::panics::caught(async move {
+        let sent = sent::Sent::of(request.body());
+        let sent = crate::panics::spawn_blocking(move || relay::Sent::read(sent))
+            .await
+            .map_err(|_| "Invalid request")??;
+        relay::request(&state, &sent.method, &sent.path, sent.body).await
+    })
+    .await
 }
 // File commands read and write megabytes. Keep them off the UI thread: it also handles window
 // input, so a blocked save made text selection and typing stall. performance-guards.test.ts
 // fails when a new command runs synchronously; see docs/PERFORMANCE.md.
 #[tauri::command]
 async fn load_sync_state(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || read_sync_state(&app))
-        .await
-        .map_err(|_| "Cannot read sync checkpoint")?
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || read_sync_state(&app))
+            .await
+            .map_err(|_| "Cannot read sync checkpoint")?
+    })
+    .await
 }
 /// Opens the sync checkpoint for the window to read: everything but its conversations, which
 /// the window then reads a few at a time (parts.rs), or the whole file where it cannot be taken
 /// apart.
 #[tauri::command]
 async fn open_sync_state(app: tauri::AppHandle) -> Result<parts::Opened, String> {
-    tauri::async_runtime::spawn_blocking(move || match with_sync_state(&app, sync_state::open)? {
-        Some(opened) => Ok(opened),
-        None => read_sync_state(&app).map(parts::Opened::Whole),
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || match with_sync_state(&app, sync_state::open)? {
+            Some(opened) => Ok(opened),
+            None => read_sync_state(&app).map(parts::Opened::Whole),
+        })
+        .await
+        .map_err(|_| "Cannot read sync checkpoint")?
     })
     .await
-    .map_err(|_| "Cannot read sync checkpoint")?
 }
 /// Some of the conversations of the checkpoint a window opened, as the bytes of their JSON list.
 #[tauri::command]
@@ -1064,15 +1188,18 @@ async fn read_sync_state_chats(
     // Each without the work of its replies (light.rs).
     light: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |root, held| match light {
-            Some(true) => held.read_light(root, read, &ids),
-            _ => held.read(root, read, &ids),
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_sync_state(&app, |root, held| match light {
+                Some(true) => held.read_light(root, read, &ids),
+                _ => held.read(root, read, &ids),
+            })
         })
+        .await
+        .map_err(|_| "Cannot read sync checkpoint")?
+        .map(tauri::ipc::Response::new)
     })
     .await
-    .map_err(|_| "Cannot read sync checkpoint")?
-    .map(tauri::ipc::Response::new)
 }
 /// The checkpoint's copies of these conversations, whole, as the bytes of a JSON list holding each
 /// or `null`: what a sync of a window that holds its baseline light merges against.
@@ -1081,24 +1208,30 @@ async fn read_checkpoint_chats(
     app: tauri::AppHandle,
     ids: Vec<String>,
 ) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |root, _| sync_state::read_copies(root, &ids))
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_sync_state(&app, |root, _| sync_state::read_copies(root, &ids))
+        })
+        .await
+        .map_err(|_| "Cannot read sync checkpoint")?
+        .map(tauri::ipc::Response::new)
     })
     .await
-    .map_err(|_| "Cannot read sync checkpoint")?
-    .map(tauri::ipc::Response::new)
 }
 /// The window read what it needed of the checkpoint it opened.
 #[tauri::command]
 async fn close_sync_state(app: tauri::AppHandle, read: u64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |_, held| {
-            held.close(read);
-            Ok(())
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_sync_state(&app, |_, held| {
+                held.close(read);
+                Ok(())
+            })
         })
+        .await
+        .map_err(|_| "Cannot read sync checkpoint")?
     })
     .await
-    .map_err(|_| "Cannot read sync checkpoint")?
 }
 /// Conversations of a checkpoint write, sent ahead of the `save_sync_state` that names them.
 #[tauri::command]
@@ -1106,17 +1239,20 @@ async fn stage_sync_state_chats(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
-    let sent = sent::Sent::of(request.body());
-    tauri::async_runtime::spawn_blocking(move || {
-        let ahead = sent.read().map_err(|_| "Invalid sync checkpoint")?;
-        with_sync_state(&app, |_, held| {
-            held.staged
-                .add(ahead)
-                .map_err(|()| "Invalid sync checkpoint".into())
+    crate::panics::caught(async move {
+        let sent = sent::Sent::of(request.body());
+        crate::panics::spawn_blocking(move || {
+            let ahead = sent.read().map_err(|_| "Invalid sync checkpoint")?;
+            with_sync_state(&app, |_, held| {
+                held.staged
+                    .add(ahead)
+                    .map_err(|()| "Invalid sync checkpoint".into())
+            })
         })
+        .await
+        .map_err(|_| "Cannot save sync checkpoint")?
     })
     .await
-    .map_err(|_| "Cannot save sync checkpoint")?
 }
 fn read_sync_state(app: &tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
     with_sync_state(app, |root, held| sync_state::read_whole(root, held))
@@ -1129,12 +1265,15 @@ async fn save_sync_state(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
-    let sent = sent::Sent::of(request.body());
-    tauri::async_runtime::spawn_blocking(move || {
-        with_sync_state(&app, |root, held| sync_state::save(root, sent, held))
+    crate::panics::caught(async move {
+        let sent = sent::Sent::of(request.body());
+        crate::panics::spawn_blocking(move || {
+            with_sync_state(&app, |root, held| sync_state::save(root, sent, held))
+        })
+        .await
+        .map_err(|_| "Cannot save sync checkpoint")?
     })
     .await
-    .map_err(|_| "Cannot save sync checkpoint")?
 }
 /// Reads or writes the checkpoint under the storage lock, in this app's data folder.
 fn with_sync_state<T>(
@@ -1164,34 +1303,43 @@ fn with_storage<T>(
 }
 
 #[tauri::command]
-async fn detect_providers() -> Vec<providers::ProviderStatus> {
-    let (a, b, c) = tokio::join!(
-        providers::detect_one("codex"),
-        providers::detect_one("claude"),
-        providers::detect_one("gemini")
-    );
-    vec![a, b, c]
+async fn detect_providers() -> Result<Vec<providers::ProviderStatus>, String> {
+    crate::panics::caught(async move {
+        let (a, b, c) = tokio::join!(
+            providers::detect_one("codex"),
+            providers::detect_one("claude"),
+            providers::detect_one("gemini")
+        );
+        Ok(vec![a, b, c])
+    })
+    .await
 }
 const CANNOT_READ_WORKSPACE: &str =
     "Cannot read the saved workspace. Check your app data permissions.";
 #[tauri::command]
 async fn load_workspace(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || with_workspace(&app, workspace_file::read_whole))
-        .await
-        .map_err(|_| CANNOT_READ_WORKSPACE)?
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || with_workspace(&app, workspace_file::read_whole))
+            .await
+            .map_err(|_| CANNOT_READ_WORKSPACE)?
+    })
+    .await
 }
 /// Opens the saved workspace for the window to read: everything but its conversations, which the
 /// window then reads a few at a time (parts.rs), or all of it where it cannot be taken apart.
 #[tauri::command]
 async fn open_workspace(app: tauri::AppHandle) -> Result<parts::Opened, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(&app, |root, held| match workspace_file::open(root, held)? {
-            Some(opened) => Ok(opened),
-            None => workspace_file::read_whole(root, held).map(parts::Opened::Whole),
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_workspace(&app, |root, held| match workspace_file::open(root, held)? {
+                Some(opened) => Ok(opened),
+                None => workspace_file::read_whole(root, held).map(parts::Opened::Whole),
+            })
         })
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
     })
     .await
-    .map_err(|_| CANNOT_READ_WORKSPACE)?
 }
 /// Some of the conversations of the workspace a window opened, as the bytes of their JSON list.
 /// Fails with `parts::MOVED` once the workspace was saved since, so the window opens it again.
@@ -1204,15 +1352,18 @@ async fn read_workspace_chats(
     // (light.rs).
     light: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(&app, |root, held| match light {
-            Some(true) => workspace_file::read_light(root, held, read, &ids),
-            _ => workspace_file::read_chats(root, held, read, &ids),
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_workspace(&app, |root, held| match light {
+                Some(true) => workspace_file::read_light(root, held, read, &ids),
+                _ => workspace_file::read_chats(root, held, read, &ids),
+            })
         })
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
+        .map(tauri::ipc::Response::new)
     })
     .await
-    .map_err(|_| CANNOT_READ_WORKSPACE)?
-    .map(tauri::ipc::Response::new)
 }
 /// These conversations whole, as they are saved now, as the bytes of a JSON list holding each or
 /// `null`. A window that holds its conversations light reads one so to show it.
@@ -1221,29 +1372,35 @@ async fn read_saved_chats(
     app: tauri::AppHandle,
     ids: Vec<String>,
 ) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(&app, |root, held| {
-            workspace_file::read_saved(root, held, &ids)
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_workspace(&app, |root, held| {
+                workspace_file::read_saved(root, held, &ids)
+            })
         })
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
+        .map(tauri::ipc::Response::new)
     })
     .await
-    .map_err(|_| CANNOT_READ_WORKSPACE)?
-    .map(tauri::ipc::Response::new)
 }
 
 /// The conversations saved otherwise than the sync checkpoint holds them, or `null` when the files
 /// cannot tell.
 #[tauri::command]
 async fn unsynced_chats(app: tauri::AppHandle) -> Result<Option<Vec<String>>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        // Compared outside the storage lock, so no save waits while the files are read.
-        let listed = with_workspace(&app, |root, held| {
-            Ok(workspace_file::listed(root, held)?.map(|lists| (root.to_owned(), lists)))
-        })?;
-        Ok(listed.map(|(root, (here, there))| workspace_file::unsynced(&root, &here, &there)))
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            // Compared outside the storage lock, so no save waits while the files are read.
+            let listed = with_workspace(&app, |root, held| {
+                Ok(workspace_file::listed(root, held)?.map(|lists| (root.to_owned(), lists)))
+            })?;
+            Ok(listed.map(|(root, (here, there))| workspace_file::unsynced(&root, &here, &there)))
+        })
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
     })
     .await
-    .map_err(|_| CANNOT_READ_WORKSPACE)?
 }
 /// Conversations of a save, sent ahead of the `save_workspace_patch` that names them.
 #[tauri::command]
@@ -1251,30 +1408,36 @@ async fn stage_workspace_chats(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
-    let sent = sent::Sent::of(request.body());
-    tauri::async_runtime::spawn_blocking(move || {
-        let ahead: parts::Ahead = sent.read().map_err(|_| "Invalid workspace")?;
-        for conversation in &ahead.upsert {
-            workspace_file::readable(conversation)?;
-        }
-        with_workspace(&app, |_, held| {
-            held.staged
-                .add(ahead)
-                .map_err(|()| "Invalid workspace".into())
+    crate::panics::caught(async move {
+        let sent = sent::Sent::of(request.body());
+        crate::panics::spawn_blocking(move || {
+            let ahead: parts::Ahead = sent.read().map_err(|_| "Invalid workspace")?;
+            for conversation in &ahead.upsert {
+                workspace_file::readable(conversation)?;
+            }
+            with_workspace(&app, |_, held| {
+                held.staged
+                    .add(ahead)
+                    .map_err(|()| "Invalid workspace".into())
+            })
         })
+        .await
+        .map_err(|_| "Cannot save the workspace")?
     })
     .await
-    .map_err(|_| "Cannot save the workspace")?
 }
 #[tauri::command]
 async fn save_workspace(app: tauri::AppHandle, workspace: serde_json::Value) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(&app, |root, held| {
-            workspace_file::save_whole(root, held, workspace)
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            with_workspace(&app, |root, held| {
+                workspace_file::save_whole(root, held, workspace)
+            })
         })
+        .await
+        .map_err(|_| "Cannot save the workspace")?
     })
     .await
-    .map_err(|_| "Cannot save the workspace")?
 }
 /// Saves the conversations that changed, with the `index`, everything else the workspace holds, and
 /// the `order` of every conversation in it. A save of many conversations sends them ahead, a few
@@ -1286,43 +1449,46 @@ async fn save_workspace_patch(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<u64, String> {
-    #[derive(serde::Deserialize)]
-    struct Patch {
-        index: serde_json::Value,
-        upsert: Vec<Box<serde_json::value::RawValue>>,
-        order: Vec<String>,
-        #[serde(default)]
-        staged: Option<String>,
-        // The messages sent light, by conversation, whose work the files keep (light.rs).
-        #[serde(default)]
-        restore: std::collections::HashMap<String, Vec<String>>,
-    }
-    let sent = sent::Sent::of(request.body());
-    tauri::async_runtime::spawn_blocking(move || {
-        let Patch {
-            index,
-            upsert,
-            order,
-            staged,
-            restore,
-        } = sent.read().map_err(|_| "Invalid workspace")?;
-        for conversation in &upsert {
-            workspace_file::readable(conversation)?;
+    crate::panics::caught(async move {
+        #[derive(serde::Deserialize)]
+        struct Patch {
+            index: serde_json::Value,
+            upsert: Vec<Box<serde_json::value::RawValue>>,
+            order: Vec<String>,
+            #[serde(default)]
+            staged: Option<String>,
+            // The messages sent light, by conversation, whose work the files keep (light.rs).
+            #[serde(default)]
+            restore: std::collections::HashMap<String, Vec<String>>,
         }
-        with_workspace(&app, |root, held| {
-            workspace_file::save_restoring(
-                root,
-                held,
+        let sent = sent::Sent::of(request.body());
+        crate::panics::spawn_blocking(move || {
+            let Patch {
                 index,
                 upsert,
-                &order,
-                staged.as_deref(),
-                &restore,
-            )
+                order,
+                staged,
+                restore,
+            } = sent.read().map_err(|_| "Invalid workspace")?;
+            for conversation in &upsert {
+                workspace_file::readable(conversation)?;
+            }
+            with_workspace(&app, |root, held| {
+                workspace_file::save_restoring(
+                    root,
+                    held,
+                    index,
+                    upsert,
+                    &order,
+                    staged.as_deref(),
+                    &restore,
+                )
+            })
         })
+        .await
+        .map_err(|_| "Cannot save the workspace")?
     })
     .await
-    .map_err(|_| "Cannot save the workspace")?
 }
 #[tauri::command]
 async fn run_agent(
@@ -1334,27 +1500,30 @@ async fn run_agent(
     connection_id: Option<String>,
     job: Option<bool>,
 ) -> Result<String, String> {
-    // A second copy of this call (calls.rs) holds its own handle on the window's channel, which
-    // ends the channel in the window when it goes: keep each until the reply has answered.
-    let channel = on_event.clone();
-    let answer = call
-        .once(reply(
-            app,
-            &runs,
-            request,
-            on_event,
-            connection_id,
-            job.unwrap_or(false),
-        ))
-        .await;
-    drop(channel);
-    answer
+    crate::panics::caught(async move {
+        // A second copy of this call (calls.rs) holds its own handle on the window's channel, which
+        // ends the channel in the window when it goes: keep each until the reply has answered.
+        let channel = on_event.clone();
+        let answer = call
+            .once(reply(
+                app,
+                &runs,
+                request,
+                on_event,
+                connection_id,
+                job.unwrap_or(false),
+            ))
+            .await;
+        drop(channel);
+        answer
+    })
+    .await
 }
 /// A conversation as it was last saved.
 async fn saved_conversation(app: &tauri::AppHandle, id: &str) -> Option<saved::Conversation> {
     let root = app.path().app_local_data_dir().ok()?;
     let id = id.to_string();
-    tauri::async_runtime::spawn_blocking(move || saved::conversation(&root, &id))
+    crate::panics::spawn_blocking(move || saved::conversation(&root, &id))
         .await
         .ok()?
 }
@@ -1383,7 +1552,7 @@ async fn reply(
         .any(|image| image.data.is_some())
     {
         let root = chat_images::root(&app)?;
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             let mut request = request;
             chat_images::store_request(&root, &mut request).map(|_| request)
         })
@@ -1449,7 +1618,7 @@ async fn reply(
 /// up each one its document saved as running.
 #[tauri::command]
 async fn live_runs(runs: State<'_, runner::Runs>) -> Result<Vec<reply_feed::LiveRun>, String> {
-    Ok(runs.2.live())
+    crate::panics::caught(async move { Ok(runs.2.live()) }).await
 }
 /// Follows a reply this app runs from a window that reloaded since it began: what the reply
 /// reported comes again, then the rest as it comes, and the answer is the reply's end.
@@ -1460,21 +1629,24 @@ async fn follow_run(
     run_id: String,
     on_event: Channel<protocol::RunEvent>,
 ) -> Result<String, String> {
-    let feeds = runs.2.clone();
-    let channel = on_event.clone();
-    let answer = call
-        .once(async move {
-            let feed = feeds
-                .get(&run_id)
-                .ok_or("This response is no longer running.")?;
-            let window = follower(on_event);
-            let end = feed.follow(window.clone()).await;
-            feeds.release(&feed, &window);
-            end
-        })
-        .await;
-    drop(channel);
-    answer
+    crate::panics::caught(async move {
+        let feeds = runs.2.clone();
+        let channel = on_event.clone();
+        let answer = call
+            .once(async move {
+                let feed = feeds
+                    .get(&run_id)
+                    .ok_or("This response is no longer running.")?;
+                let window = follower(on_event);
+                let end = feed.follow(window.clone()).await;
+                feeds.release(&feed, &window);
+                end
+            })
+            .await;
+        drop(channel);
+        answer
+    })
+    .await
 }
 /// Removes stored chat images no saved chat names any more, off the UI thread.
 fn prune_chat_images(app: &tauri::AppHandle) {
@@ -1483,7 +1655,7 @@ fn prune_chat_images(app: &tauri::AppHandle) {
         return;
     }
     if let Ok(root) = chat_images::root(app) {
-        tauri::async_runtime::spawn_blocking(move || chat_images::prune(&root));
+        crate::panics::spawn_blocking(move || chat_images::prune(&root));
     }
 }
 /// Keeps an attached image, sent as the request body, in the image store.
@@ -1492,11 +1664,14 @@ async fn store_chat_image(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<chat_images::Stored, String> {
-    let bytes = chat_images::sent_bytes(request.body())?;
-    let root = chat_images::root(&app)?;
-    tauri::async_runtime::spawn_blocking(move || chat_images::store(&root, &bytes))
-        .await
-        .map_err(|_| "Cannot keep the image")?
+    crate::panics::caught(async move {
+        let bytes = chat_images::sent_bytes(request.body())?;
+        let root = chat_images::root(&app)?;
+        crate::panics::spawn_blocking(move || chat_images::store(&root, &bytes))
+            .await
+            .map_err(|_| "Cannot keep the image")?
+    })
+    .await
 }
 /// A kept image's bytes, from this computer or the relay, for a window that attaches a sent
 /// message's images again, as a rewind returning the message to the composer does.
@@ -1505,9 +1680,12 @@ async fn read_chat_image(
     app: tauri::AppHandle,
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
-    chat_images::ensure(&app, &hash)
-        .await
-        .map(tauri::ipc::Response::new)
+    crate::panics::caught(async move {
+        chat_images::ensure(&app, &hash)
+            .await
+            .map(tauri::ipc::Response::new)
+    })
+    .await
 }
 /// Uploads the images of `hashes` the relay lacks from this computer, returning those it still
 /// lacks because this computer does not hold them either.
@@ -1516,7 +1694,7 @@ async fn upload_chat_images(
     app: tauri::AppHandle,
     hashes: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    chat_images::upload(&app, hashes).await
+    crate::panics::caught(async move { chat_images::upload(&app, hashes).await }).await
 }
 #[tauri::command]
 async fn cancel_run(
@@ -1524,27 +1702,30 @@ async fn cancel_run(
     run_id: String,
     wait_for_completion: Option<bool>,
 ) -> Result<(), String> {
-    {
-        let active = runs.0.lock().map_err(|_| "Run registry lock failed")?;
-        if let Some(run) = active.get(&run_id) {
-            run.cancel.cancel();
-        }
-    }
-    if wait_for_completion.unwrap_or(false) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while runs
-            .0
-            .lock()
-            .map_err(|_| "Run registry lock failed")?
-            .contains_key(&run_id)
+    crate::panics::caught(async move {
         {
-            if std::time::Instant::now() >= deadline {
-                return Err("The response has not stopped yet. Try deleting again.".into());
+            let active = runs.0.lock().map_err(|_| "Run registry lock failed")?;
+            if let Some(run) = active.get(&run_id) {
+                run.cancel.cancel();
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-    }
-    Ok(())
+        if wait_for_completion.unwrap_or(false) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while runs
+                .0
+                .lock()
+                .map_err(|_| "Run registry lock failed")?
+                .contains_key(&run_id)
+            {
+                if std::time::Instant::now() >= deadline {
+                    return Err("The response has not stopped yet. Try deleting again.".into());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 #[tauri::command]
 async fn release_conversation(
@@ -1553,28 +1734,34 @@ async fn release_conversation(
     conversation_id: String,
     closed: Option<bool>,
 ) -> Result<(), String> {
-    uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
-    pool.release(&conversation_id).await;
-    // A chat closed, moved to History or deleted, lets go of what its work held (`leases`), and
-    // of the turns it held or waited for, which its next reply would otherwise have taken on.
-    if closed == Some(true) {
-        if let Ok(data) = app.path().app_local_data_dir() {
-            leases::close(&data, &conversation_id);
+    crate::panics::caught(async move {
+        uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
+        pool.release(&conversation_id).await;
+        // A chat closed, moved to History or deleted, lets go of what its work held (`leases`), and
+        // of the turns it held or waited for, which its next reply would otherwise have taken on.
+        if closed == Some(true) {
+            if let Ok(data) = app.path().app_local_data_dir() {
+                leases::close(&data, &conversation_id);
+            }
+            if let Some(broker) = app.try_state::<std::sync::Arc<reservations::Broker>>() {
+                broker.chat_closed(&conversation_id);
+            }
         }
-        if let Some(broker) = app.try_state::<std::sync::Arc<reservations::Broker>>() {
-            broker.chat_closed(&conversation_id);
-        }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 /// Lets go of what chats no longer open held on this computer, as the window starts (`leases`).
 #[tauri::command]
 async fn prune_leases(app: tauri::AppHandle, open: Vec<String>) -> Result<usize, String> {
-    let data = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| format!("Cannot locate app data: {e}"))?;
-    Ok(leases::prune(&data, &open.into_iter().collect()))
+    crate::panics::caught(async move {
+        let data = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| format!("Cannot locate app data: {e}"))?;
+        Ok(leases::prune(&data, &open.into_iter().collect()))
+    })
+    .await
 }
 /// Removes the worktrees no chat works in any more, as the window starts (`worktrees::chats`):
 /// `open` holds the folders of the chats there are.
@@ -1584,9 +1771,12 @@ async fn prune_worktrees(
     call: calls::Call,
     open: Vec<folders::ChatLocation>,
 ) -> Result<(), String> {
-    call.once(async {
-        worktrees::chats::prune(app, open).await;
-        Ok(())
+    crate::panics::caught(async move {
+        call.once(async {
+            worktrees::chats::prune(app, open).await;
+            Ok(())
+        })
+        .await
     })
     .await
 }
@@ -1602,15 +1792,18 @@ async fn undo_files(
     connection_id: Option<String>,
     commit: bool,
 ) -> Result<undo::Preview, String> {
-    call.once(undo(
-        app,
-        &runs,
-        &storage,
-        conversation_id,
-        run_id,
-        connection_id,
-        commit,
-    ))
+    crate::panics::caught(async move {
+        call.once(undo(
+            app,
+            &runs,
+            &storage,
+            conversation_id,
+            run_id,
+            connection_id,
+            commit,
+        ))
+        .await
+    })
     .await
 }
 async fn undo(
@@ -1739,8 +1932,11 @@ async fn answer_question(
     connection_id: Option<String>,
     answer: providers::questions::Answer,
 ) -> Result<(), String> {
-    call.once(questions.answer(&run_id, connection_id.as_deref(), answer))
-        .await
+    crate::panics::caught(async move {
+        call.once(questions.answer(&run_id, connection_id.as_deref(), answer))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 async fn manage_elicitation(
@@ -1750,8 +1946,11 @@ async fn manage_elicitation(
     connection_id: Option<String>,
     input: providers::elicitation::Input,
 ) -> Result<Option<providers::elicitation::Request>, String> {
-    call.once(questions.2.manage(&run_id, connection_id.as_deref(), input))
-        .await
+    crate::panics::caught(async move {
+        call.once(questions.2.manage(&run_id, connection_id.as_deref(), input))
+            .await
+    })
+    .await
 }
 /// This window's answer to a workflow tool call of a reply this computer runs.
 #[tauri::command]
@@ -1764,11 +1963,14 @@ async fn answer_workflow_call(
     text: String,
     error: bool,
 ) -> Result<(), String> {
-    call.once(
-        questions
-            .4
-            .answer(&run_id, connection_id.as_deref(), &id, text, error),
-    )
+    crate::panics::caught(async move {
+        call.once(
+            questions
+                .4
+                .answer(&run_id, connection_id.as_deref(), &id, text, error),
+        )
+        .await
+    })
     .await
 }
 /// Workflow tool calls still waiting for this computer's window, which a reloaded window takes.
@@ -1776,7 +1978,7 @@ async fn answer_workflow_call(
 async fn pending_workflow_calls(
     questions: State<'_, providers::questions::Questions>,
 ) -> Result<Vec<providers::workflow_calls::Call>, String> {
-    Ok(questions.4.pending())
+    crate::panics::caught(async move { Ok(questions.4.pending()) }).await
 }
 #[tauri::command]
 async fn steer_run(
@@ -1787,12 +1989,15 @@ async fn steer_run(
     connection_id: Option<String>,
     input: providers::steering::Message,
 ) -> Result<(), String> {
-    let hub = questions.1.clone();
-    call.once(async move {
-        let (input, mut carried) = input.split()?;
-        chat_images::fill(&app, &mut carried.images).await?;
-        hub.deliver(&run_id, connection_id.as_deref(), input, carried)
-            .await
+    crate::panics::caught(async move {
+        let hub = questions.1.clone();
+        call.once(async move {
+            let (input, mut carried) = input.split()?;
+            chat_images::fill(&app, &mut carried.images).await?;
+            hub.deliver(&run_id, connection_id.as_deref(), input, carried)
+                .await
+        })
+        .await
     })
     .await
 }
@@ -1809,9 +2014,12 @@ async fn sign_in(
     connection_id: Option<String>,
     remote: Option<bool>,
 ) -> Result<Option<sign_in::View>, String> {
-    let sign_ins = sign_ins.inner().clone();
-    call.once(open_sign_in(app, sign_ins, provider, connection_id, remote))
-        .await
+    crate::panics::caught(async move {
+        let sign_ins = sign_ins.inner().clone();
+        call.once(open_sign_in(app, sign_ins, provider, connection_id, remote))
+            .await
+    })
+    .await
 }
 async fn open_sign_in(
     app: tauri::AppHandle,
@@ -1869,7 +2077,7 @@ async fn open_sign_in(
 /// The sign-ins waiting for the browser, for a window that opens or reloads.
 #[tauri::command]
 async fn sign_ins(sign_ins: State<'_, sign_in::SignIns>) -> Result<Vec<sign_in::View>, String> {
-    Ok(sign_ins.list())
+    crate::panics::caught(async move { Ok(sign_ins.list()) }).await
 }
 /// Sends the code a Claude sign-in page showed to the CLI waiting for it.
 #[tauri::command]
@@ -1880,13 +2088,19 @@ async fn sign_in_code(
     id: String,
     code: String,
 ) -> Result<sign_in::View, String> {
-    call.once(sign_ins.code(&id, &code, &sign_in::notifier(&app)))
-        .await
+    crate::panics::caught(async move {
+        call.once(sign_ins.code(&id, &code, &sign_in::notifier(&app)))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 async fn cancel_sign_in(sign_ins: State<'_, sign_in::SignIns>, id: String) -> Result<(), String> {
-    sign_ins.cancel(&id);
-    Ok(())
+    crate::panics::caught(async move {
+        sign_ins.cancel(&id);
+        Ok(())
+    })
+    .await
 }
 /// Opens a console window on this computer, in a chat's working folder, and runs the code of
 /// one block of a reply there. The chat's own connection names the computer, as for a reply.
@@ -1902,18 +2116,21 @@ async fn run_in_console(
     shell: console::Shell,
     code: String,
 ) -> Result<console::Opened, String> {
-    call.once(async move {
-        folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
-        let mut profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-        profile.folder_distribution = location
-            .as_ref()
-            .map(|l| folders::environment_distribution(&app, &l.environment_id))
-            .transpose()?
-            .flatten();
-        profiles::scope(
-            profile,
-            console::open(app, provider, location, conversation_id, shell, code),
-        )
+    crate::panics::caught(async move {
+        call.once(async move {
+            folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
+            let mut profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
+            profile.folder_distribution = location
+                .as_ref()
+                .map(|l| folders::environment_distribution(&app, &l.environment_id))
+                .transpose()?
+                .flatten();
+            profiles::scope(
+                profile,
+                console::open(app, provider, location, conversation_id, shell, code),
+            )
+            .await
+        })
         .await
     })
     .await
@@ -1934,39 +2151,42 @@ async fn export_workspace(
     // The window holds its conversations light (light.rs): each is exported as it is saved.
     saved: Option<bool>,
 ) -> Result<Export, String> {
-    call.once(async move {
-        if saved == Some(true) {
-            let stored = app.clone();
-            workspace = tauri::async_runtime::spawn_blocking(move || {
-                with_workspace(&stored, |root, held| {
-                    workspace_file::with_saved(root, held, &mut workspace)
+    crate::panics::caught(async move {
+        call.once(async move {
+            if saved == Some(true) {
+                let stored = app.clone();
+                workspace = crate::panics::spawn_blocking(move || {
+                    with_workspace(&stored, |root, held| {
+                        workspace_file::with_saved(root, held, &mut workspace)
+                    })
+                    .map(|()| workspace)
                 })
-                .map(|()| workspace)
+                .await
+                .map_err(|_| "Cannot write workspace export")??;
+            }
+            // An export stands on its own: its images carry their bytes. Those this computer does
+            // not hold are read from the relay first.
+            if let Some(conversations) = workspace.get_mut("conversations") {
+                for hash in chat_images::hashes(conversations) {
+                    let _ = chat_images::ensure(&app, &hash).await;
+                }
+            }
+            crate::panics::spawn_blocking(move || {
+                let root = chat_images::root(&app)?;
+                let missing_images = workspace
+                    .get_mut("conversations")
+                    .map_or(0, |conversations| {
+                        chat_images::inline_all(&root, conversations)
+                    });
+                Ok(Export {
+                    path: write_export(&app, &workspace)?,
+                    missing_images,
+                })
             })
             .await
-            .map_err(|_| "Cannot write workspace export")??;
-        }
-        // An export stands on its own: its images carry their bytes. Those this computer does
-        // not hold are read from the relay first.
-        if let Some(conversations) = workspace.get_mut("conversations") {
-            for hash in chat_images::hashes(conversations) {
-                let _ = chat_images::ensure(&app, &hash).await;
-            }
-        }
-        tauri::async_runtime::spawn_blocking(move || {
-            let root = chat_images::root(&app)?;
-            let missing_images = workspace
-                .get_mut("conversations")
-                .map_or(0, |conversations| {
-                    chat_images::inline_all(&root, conversations)
-                });
-            Ok(Export {
-                path: write_export(&app, &workspace)?,
-                missing_images,
-            })
+            .map_err(|_| "Cannot write workspace export")?
         })
         .await
-        .map_err(|_| "Cannot write workspace export")?
     })
     .await
 }
@@ -2290,10 +2510,9 @@ pub fn run() {
                     .inner()
                     .clone();
                 if let Ok(root) = tool_output::root(&handle) {
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        tool_output::sweep(&root, &pending)
-                    })
-                    .await;
+                    let _ =
+                        crate::panics::spawn_blocking(move || tool_output::sweep(&root, &pending))
+                            .await;
                 }
                 prune_chat_images(&handle);
                 // Worktrees of deleted chats that something still used when they were to go.
@@ -2547,8 +2766,8 @@ mod app_session_tests {
     }
     #[tokio::test]
     async fn a_later_page_of_the_same_process_reloaded() {
-        let first = super::app_session().await;
-        let second = super::app_session().await;
+        let first = super::app_session().await.unwrap();
+        let second = super::app_session().await.unwrap();
         assert_eq!(first.id, second.id);
         assert!(!first.reloaded && second.reloaded);
         assert_eq!(serde_json::to_value(second).unwrap()["reloaded"], true);

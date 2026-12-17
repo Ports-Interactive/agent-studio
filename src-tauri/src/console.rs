@@ -157,7 +157,7 @@ pub async fn open(
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?
         .join("console");
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         native_console(&root, Path::new(&folder), &title, shell, &code)
     })
     .await
@@ -514,7 +514,7 @@ async fn launch_distribution(
     {
         return Err(unavailable());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let wsl = window::system_directory()
             .ok_or("Cannot locate the Windows shells")?
             .join("wsl.exe");

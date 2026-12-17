@@ -124,7 +124,7 @@ pub(super) async fn free(place: &Place, folder: &str) -> Option<u64> {
     match place {
         Place::Here => {
             let folder = std::path::PathBuf::from(folder);
-            tokio::task::spawn_blocking(move || {
+            crate::panics::spawn_blocking_tokio(move || {
                 let existing = folder.ancestors().find(|path| path.is_dir())?;
                 available(existing)
             })
@@ -210,7 +210,7 @@ fn df_available(text: &str) -> Option<u64> {
 /// registered it in.
 #[cfg(windows)]
 async fn wsl_host_free(distribution: String) -> Option<u64> {
-    tokio::task::spawn_blocking(move || {
+    crate::panics::spawn_blocking_tokio(move || {
         let lxss = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
             .ok()?;

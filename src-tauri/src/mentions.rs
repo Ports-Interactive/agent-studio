@@ -326,7 +326,7 @@ pub async fn read(
     } else {
         PathBuf::from(&folder)
     };
-    tokio::task::spawn_blocking(move || claude_files(physical, folder, query))
+    crate::panics::spawn_blocking_tokio(move || claude_files(physical, folder, query))
         .await
         .map_err(|_| "File search failed".into())
 }

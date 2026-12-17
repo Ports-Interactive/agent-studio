@@ -1377,10 +1377,7 @@ impl Broker {
         };
         tauri::async_runtime::spawn(async move {
             let read = *broker.read.lock().unwrap_or_else(|e| e.into_inner());
-            let reading = tauri::async_runtime::spawn_blocking(read)
-                .await
-                .ok()
-                .flatten();
+            let reading = crate::panics::spawn_blocking(read).await.ok().flatten();
             let members = reading.as_ref().map(|_| broker.jobs.members());
             let owners = reading
                 .as_ref()
@@ -2523,10 +2520,7 @@ impl Broker {
         };
         let reading = if measuring || waiting || slots || stalls {
             let read = *self.read.lock().unwrap_or_else(|e| e.into_inner());
-            tauri::async_runtime::spawn_blocking(read)
-                .await
-                .ok()
-                .flatten()
+            crate::panics::spawn_blocking(read).await.ok().flatten()
         } else {
             None
         };

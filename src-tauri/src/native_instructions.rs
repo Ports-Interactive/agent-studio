@@ -73,7 +73,7 @@ pub async fn read(
             return Ok(result);
         };
         let config = crate::context::native_profile_root(&provider).await?;
-        tokio::task::spawn_blocking(move || {
+        crate::panics::spawn_blocking_tokio(move || {
             let Some(path) = find_record(&config, &provider, &id)? else {
                 result.notice = "The native session record is unavailable.".into();
                 return Ok(result);

@@ -14,19 +14,22 @@ use tauri::Manager;
 
 #[tauri::command]
 pub async fn set_pending_chat_badge(app: tauri::AppHandle, count: u32) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        app.state::<Arc<Overlay>>().inner().show(count)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let window = app
-            .get_webview_window("main")
-            .ok_or("Application window unavailable")?;
-        window
-            .set_badge_count((count > 0).then_some(i64::from(count)))
-            .map_err(|_| "Could not update the pending chat badge".into())
-    }
+    crate::panics::caught(async move {
+        #[cfg(target_os = "windows")]
+        {
+            app.state::<Arc<Overlay>>().inner().show(count)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let window = app
+                .get_webview_window("main")
+                .ok_or("Application window unavailable")?;
+            window
+                .set_badge_count((count > 0).then_some(i64::from(count)))
+                .map_err(|_| "Could not update the pending chat badge".into())
+        }
+    })
+    .await
 }
 
 /// The main window's taskbar overlay, set by a thread of its own.

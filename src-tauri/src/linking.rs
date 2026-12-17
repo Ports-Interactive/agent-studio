@@ -198,7 +198,7 @@ pub async fn ensure_of(kind: &'static Shared, root: PathBuf, source: PathBuf) ->
         let (root, source) = (root.clone(), source.clone());
         // One migration at a time across profiles: two may move folders into the same place.
         static MIGRATING: OnceLock<Mutex<()>> = OnceLock::new();
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::panics::spawn_blocking(move || {
             if linked_of(kind, &root, &source) {
                 return State::Linked;
             }

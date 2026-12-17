@@ -834,7 +834,7 @@ impl Session {
             // A transcript Claude Code's cleanup deleted leaves the saved messages to continue.
             let (config, id) = (source.clone(), previous.id.clone());
             let present =
-                tokio::task::spawn_blocking(move || claude_transcript(&config, &id, None))
+                crate::panics::spawn_blocking_tokio(move || claude_transcript(&config, &id, None))
                     .await
                     .ok()
                     .flatten();
@@ -956,7 +956,7 @@ impl Session {
         } else {
             let (sessions, reply) = (record.lineage(), cut.reply.clone());
             let reports = record.reports.clone();
-            let snapshot = tokio::task::spawn_blocking(move || {
+            let snapshot = crate::panics::spawn_blocking_tokio(move || {
                 cut_snapshot(&source, &target, &sessions, &reply, &reports)
             })
             .await;
@@ -1055,7 +1055,7 @@ impl Session {
         let found = {
             let (source, provider, id) = (source.clone(), provider.clone(), import.session.clone());
             let path = import.path.clone();
-            tokio::task::spawn_blocking(move || match path {
+            crate::panics::spawn_blocking_tokio(move || match path {
                 // The very transcript the chat was imported from.
                 Some(relative) => Ok(crate::imports::transcript_in(
                     &source,
@@ -1106,11 +1106,12 @@ impl Session {
             return false;
         };
         let id = self.id().to_string();
-        let present =
-            tokio::task::spawn_blocking(move || claude_transcript(&config, &id, cwd.as_deref()))
-                .await
-                .ok()
-                .flatten();
+        let present = crate::panics::spawn_blocking_tokio(move || {
+            claude_transcript(&config, &id, cwd.as_deref())
+        })
+        .await
+        .ok()
+        .flatten();
         if present != Some(false) {
             return false;
         }
@@ -1598,9 +1599,11 @@ async fn snapshot_off_thread(
     path: Option<PathBuf>,
 ) -> Result<tempfile::TempPath, String> {
     let (provider, id) = (provider.to_string(), id.to_string());
-    tokio::task::spawn_blocking(move || transcript_snapshot(&source, &target, &provider, &id, path))
-        .await
-        .map_err(|_| "Cannot copy the native transcript".to_string())?
+    crate::panics::spawn_blocking_tokio(move || {
+        transcript_snapshot(&source, &target, &provider, &id, path)
+    })
+    .await
+    .map_err(|_| "Cannot copy the native transcript".to_string())?
 }
 
 /// Whether the Claude profile at `config` holds the transcript of session `id`, kept as

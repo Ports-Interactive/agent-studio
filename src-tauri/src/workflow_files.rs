@@ -95,7 +95,7 @@ async fn blocking<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(&std::path::Path) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::panics::spawn_blocking(move || {
         let state = app.state::<WorkflowFiles>();
         let _lock = state.0.lock().map_err(|_| "Workflow storage lock failed")?;
         work(&root(&app)?)
@@ -109,7 +109,7 @@ pub async fn workflow_file_read(
     app: tauri::AppHandle,
     name: String,
 ) -> Result<Option<String>, String> {
-    blocking(app, move |root| read(root, &name)).await
+    crate::panics::caught(async move { blocking(app, move |root| read(root, &name)).await }).await
 }
 #[tauri::command]
 pub async fn workflow_file_write(
@@ -118,8 +118,11 @@ pub async fn workflow_file_write(
     name: String,
     text: String,
 ) -> Result<(), String> {
-    call.once(blocking(app, move |root| write(root, &name, &text)))
-        .await
+    crate::panics::caught(async move {
+        call.once(blocking(app, move |root| write(root, &name, &text)))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 pub async fn workflow_file_remove(
@@ -127,12 +130,15 @@ pub async fn workflow_file_remove(
     call: crate::calls::Call,
     name: String,
 ) -> Result<(), String> {
-    call.once(blocking(app, move |root| remove(root, &name)))
-        .await
+    crate::panics::caught(async move {
+        call.once(blocking(app, move |root| remove(root, &name)))
+            .await
+    })
+    .await
 }
 #[tauri::command]
 pub async fn workflow_file_names(app: tauri::AppHandle) -> Result<Vec<String>, String> {
-    blocking(app, names).await
+    crate::panics::caught(async move { blocking(app, names).await }).await
 }
 
 #[cfg(test)]

@@ -1178,7 +1178,7 @@ pub enum Request {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::panics::spawn_blocking(work)
         .await
         .map_err(|_| "Could not finish this screen request".to_string())?
 }
@@ -1748,24 +1748,27 @@ pub async fn manage_screen(
     call: crate::calls::Call,
     request: Request,
 ) -> Result<Value, String> {
-    let root = root(&app)?;
-    let namespace = app.config().identifier.clone();
-    let launch = mcp::Host(app.clone());
-    // What runs a command, calls a tool or asks a model runs once, however many copies of its
-    // call the window sends (calls.rs).
-    if matches!(
-        request,
-        Request::Run { .. }
-            | Request::Start { .. }
-            | Request::Command { .. }
-            | Request::Mcp { .. }
-            | Request::Ask { .. }
-    ) {
-        return call
-            .once(screens.handle(root, namespace, &launch, request))
-            .await;
-    }
-    screens.handle(root, namespace, &launch, request).await
+    crate::panics::caught(async move {
+        let root = root(&app)?;
+        let namespace = app.config().identifier.clone();
+        let launch = mcp::Host(app.clone());
+        // What runs a command, calls a tool or asks a model runs once, however many copies of its
+        // call the window sends (calls.rs).
+        if matches!(
+            request,
+            Request::Run { .. }
+                | Request::Start { .. }
+                | Request::Command { .. }
+                | Request::Mcp { .. }
+                | Request::Ask { .. }
+        ) {
+            return call
+                .once(screens.handle(root, namespace, &launch, request))
+                .await;
+        }
+        screens.handle(root, namespace, &launch, request).await
+    })
+    .await
 }
 
 /// The screens a chat's tools read, with how they are grouped, or one screen whole with its

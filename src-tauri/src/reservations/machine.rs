@@ -667,12 +667,11 @@ pub struct Now {
 
 /// Reads the computer twice, a second apart.
 pub async fn now(members: Members) -> Option<Now> {
-    let first = tauri::async_runtime::spawn_blocking(read).await.ok()??;
+    let first = crate::panics::spawn_blocking(read).await.ok()??;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let (second, windows) =
-        tauri::async_runtime::spawn_blocking(|| (read(), super::programs::windows()))
-            .await
-            .ok()?;
+    let (second, windows) = crate::panics::spawn_blocking(|| (read(), super::programs::windows()))
+        .await
+        .ok()?;
     Some(now_from(
         &first,
         &second?,

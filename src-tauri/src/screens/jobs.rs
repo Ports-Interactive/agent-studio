@@ -401,7 +401,7 @@ fn remove(root: &Path, screen: &str, job: &str) {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::panics::spawn_blocking(work)
         .await
         .map_err(|_| "Could not finish this job request".to_string())?
 }

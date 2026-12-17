@@ -351,7 +351,7 @@ mod tests {
         .join("\n");
         let written = Written::default();
         let (output, token) = (written.clone(), server.token.clone());
-        let relaying = tokio::task::spawn_blocking(move || {
+        let relaying = crate::panics::spawn_blocking_tokio(move || {
             relay(std::io::Cursor::new(input), output, &address, &token)
         });
         let call = server.calls.recv().await.unwrap();
@@ -371,7 +371,7 @@ mod tests {
         drop(server);
         let written = Written::default();
         let output = written.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::panics::spawn_blocking_tokio(move || {
             relay(
                 std::io::Cursor::new(json!({"jsonrpc":"2.0","id":3,"method":"ping"}).to_string()),
                 output,

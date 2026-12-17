@@ -277,7 +277,7 @@ async fn dry_run(app: &AppHandle) -> Result<(), String> {
         .unwrap_or_default()
         .as_millis()
         .to_string();
-    tauri::async_runtime::spawn_blocking(move || std::fs::write(path, at))
+    crate::panics::spawn_blocking(move || std::fs::write(path, at))
         .await
         .map_err(|_| refused)?
         .map_err(|_| refused.into())
@@ -314,8 +314,8 @@ async fn shut_down(app: AppHandle) -> Result<Outcome, String> {
 }
 
 #[tauri::command]
-pub async fn shutdown_watch(app: AppHandle) -> Status {
-    status(&app)
+pub async fn shutdown_watch(app: AppHandle) -> Result<Status, String> {
+    crate::panics::caught(async move { Ok(status(&app)) }).await
 }
 
 #[tauri::command]
@@ -324,16 +324,19 @@ pub async fn set_shutdown_watch(
     call: crate::calls::Call,
     armed: bool,
 ) -> Result<Status, String> {
-    call.once(async move {
-        if armed && crate::server::active() {
-            return Err(SERVER.into());
-        }
-        // Holding the computer awake starts a thread or a helper process.
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || set_armed(&handle, armed))
-            .await
-            .map_err(|_| "Cannot change Shut down when chats finish.")?;
-        Ok(status(&app))
+    crate::panics::caught(async move {
+        call.once(async move {
+            if armed && crate::server::active() {
+                return Err(SERVER.into());
+            }
+            // Holding the computer awake starts a thread or a helper process.
+            let handle = app.clone();
+            crate::panics::spawn_blocking(move || set_armed(&handle, armed))
+                .await
+                .map_err(|_| "Cannot change Shut down when chats finish.")?;
+            Ok(status(&app))
+        })
+        .await
     })
     .await
 }
@@ -343,7 +346,7 @@ pub async fn shut_down_computer(
     app: AppHandle,
     call: crate::calls::Call,
 ) -> Result<Outcome, String> {
-    call.once(shut_down(app)).await
+    crate::panics::caught(async move { call.once(shut_down(app)).await }).await
 }
 
 #[cfg(test)]

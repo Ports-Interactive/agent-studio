@@ -175,7 +175,8 @@ impl Call {
     ///
     /// The work and its wait stay on the heap, so the command's own future stays small: a debug
     /// build copies a command's future on the window thread's stack, and one that held a reply
-    /// inline twice overflowed it.
+    /// inline twice overflowed it. A panic in the work is its answer's error, which copies get
+    /// too, rather than ending the app (panics.rs).
     pub fn once<'a, T, F>(
         self,
         work: F,
@@ -184,7 +185,7 @@ impl Call {
         T: Clone + Send + Sync + 'static,
         F: Future<Output = Result<T, String>> + Send + 'a,
     {
-        let work = Box::pin(work);
+        let work = crate::panics::caught(work);
         Box::pin(async move {
             let Some(id) = self.id else {
                 return work.await;
@@ -220,6 +221,26 @@ mod tests {
             id: Some(id.into()),
             calls: calls.clone(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_work_panics_answers_with_its_error_and_so_do_its_copies() {
+        let calls = Calls::default();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let first = tokio::spawn(named(&calls, "p").once(async move {
+            let _ = released.await;
+            Ok::<u8, String>(std::hint::black_box(None::<u8>).expect("in the call"))
+        }));
+        tokio::task::yield_now().await;
+        let copy = tokio::spawn(named(&calls, "p").once(async { Ok::<u8, String>(1) }));
+        tokio::task::yield_now().await;
+        release.send(()).unwrap();
+        let error = first.await.unwrap().unwrap_err();
+        assert!(
+            error.starts_with("Agent Studio hit an internal error: in the call"),
+            "{error}"
+        );
+        assert_eq!(copy.await.unwrap(), Err(error));
     }
 
     #[tokio::test]

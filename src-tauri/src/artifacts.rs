@@ -69,11 +69,14 @@ pub async fn save_artifact(
     filename: String,
     language: String,
 ) -> Result<String, String> {
-    // File work stays off the UI thread, which also handles the window's input.
-    call.once(async move {
-        tauri::async_runtime::spawn_blocking(move || write(&app, &source, &filename, &language))
-            .await
-            .map_err(|_| "Could not finish saving the artifact")?
+    crate::panics::caught(async move {
+        // File work stays off the UI thread, which also handles the window's input.
+        call.once(async move {
+            crate::panics::spawn_blocking(move || write(&app, &source, &filename, &language))
+                .await
+                .map_err(|_| "Could not finish saving the artifact")?
+        })
+        .await
     })
     .await
 }

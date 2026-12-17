@@ -44,20 +44,26 @@ fn root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
 // Drafts save several times a second while typing; keep file work off the UI thread.
 #[tauri::command]
 pub async fn load_drafts(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || read(&root(&app)?))
-        .await
-        .map_err(|_| "Cannot read saved drafts.")?
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || read(&root(&app)?))
+            .await
+            .map_err(|_| "Cannot read saved drafts.")?
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn save_drafts(app: tauri::AppHandle, drafts: serde_json::Value) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let storage = app.state::<DraftStorage>();
-        let _lock = storage.0.lock().map_err(|_| "Draft storage lock failed")?;
-        write(&root(&app)?, &drafts)
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            let storage = app.state::<DraftStorage>();
+            let _lock = storage.0.lock().map_err(|_| "Draft storage lock failed")?;
+            write(&root(&app)?, &drafts)
+        })
+        .await
+        .map_err(|_| "Cannot save drafts.")?
     })
     .await
-    .map_err(|_| "Cannot save drafts.")?
 }
 
 #[cfg(test)]

@@ -264,7 +264,7 @@ fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 
 async fn save(app: &AppHandle, settings: Settings) -> Result<(), String> {
     let path = path(app)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    crate::panics::spawn_blocking(move || -> Result<(), String> {
         let root = path.parent().ok_or("Cannot locate the tray setting")?;
         std::fs::create_dir_all(root).map_err(|_| "Cannot save the tray setting")?;
         let mut file =
@@ -285,28 +285,31 @@ async fn save(app: &AppHandle, settings: Settings) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn window_behavior(app: AppHandle) -> Status {
-    status(&app)
+pub async fn window_behavior(app: AppHandle) -> Result<Status, String> {
+    crate::panics::caught(async move { Ok(status(&app)) }).await
 }
 
 #[tauri::command]
 pub async fn set_close_to_tray(app: AppHandle, enabled: bool) -> Result<Status, String> {
-    let tray = app.state::<Tray>();
-    let _changing = tray.changing.lock().await;
-    let settings = Settings {
-        close_to_tray: enabled,
-    };
-    save(&app, settings).await?;
-    tray.lock().settings = settings;
-    let (done, shown) = tokio::sync::oneshot::channel();
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        show_icon(&handle, enabled);
-        let _ = done.send(());
+    crate::panics::caught(async move {
+        let tray = app.state::<Tray>();
+        let _changing = tray.changing.lock().await;
+        let settings = Settings {
+            close_to_tray: enabled,
+        };
+        save(&app, settings).await?;
+        tray.lock().settings = settings;
+        let (done, shown) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            show_icon(&handle, enabled);
+            let _ = done.send(());
+        })
+        .map_err(|_| "Cannot change the tray icon")?;
+        shown.await.map_err(|_| "Cannot change the tray icon")?;
+        Ok(status(&app))
     })
-    .map_err(|_| "Cannot change the tray icon")?;
-    shown.await.map_err(|_| "Cannot change the tray icon")?;
-    Ok(status(&app))
+    .await
 }
 
 #[cfg(test)]

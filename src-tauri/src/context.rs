@@ -1126,11 +1126,11 @@ pub async fn read(
     if has_location && !scan.physical(Path::new(&folder)).is_dir() {
         return Err("The selected folder is unavailable. Context was not inspected.".into());
     }
-    let mut scan = tokio::task::spawn_blocking(move || inventory(scan, home, config))
+    let mut scan = crate::panics::spawn_blocking_tokio(move || inventory(scan, home, config))
         .await
         .map_err(|_| "Context inspection failed")?;
     if quick {
-        return tokio::task::spawn_blocking(move || {
+        return crate::panics::spawn_blocking_tokio(move || {
             scan.measure();
             scan.snapshot
         })
@@ -1174,7 +1174,7 @@ pub async fn read(
     if let Some(report) = report {
         match report {
             Ok(report) => {
-                scan = tokio::task::spawn_blocking(move || {
+                scan = crate::panics::spawn_blocking_tokio(move || {
                     merge_report(&mut scan, &report);
                     scan
                 })
@@ -1193,7 +1193,7 @@ pub async fn read(
             _ => {}
         }
     }
-    let mut scan = tokio::task::spawn_blocking(move || {
+    let mut scan = crate::panics::spawn_blocking_tokio(move || {
         scan.measure();
         scan
     })

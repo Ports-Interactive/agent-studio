@@ -277,7 +277,7 @@ fn begin(
         // The chat's session received the message, however the chat's copies keep it, and a
         // report's turn begins a reply of the chat's in its transcript.
         if let Ok(root) = app.path().app_local_data_dir() {
-            let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = crate::panics::spawn_blocking(move || {
                 crate::providers::sessions::note_own_turn(
                     &root,
                     &conversation,

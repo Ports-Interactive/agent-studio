@@ -216,7 +216,7 @@ async fn load_settings(app: &AppHandle) -> Result<Automatic, String> {
         return Ok(automatic);
     }
     let path = settings_path(app)?;
-    let automatic = tauri::async_runtime::spawn_blocking(move || match std::fs::read(path) {
+    let automatic = crate::panics::spawn_blocking(move || match std::fs::read(path) {
         Ok(bytes) if bytes.len() <= 10_000 => serde_json::from_slice::<Automatic>(&bytes)
             .map_err(|_| "Cannot read CLI update settings".to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Automatic::default()),
@@ -230,7 +230,7 @@ async fn load_settings(app: &AppHandle) -> Result<Automatic, String> {
 
 async fn save_settings(app: &AppHandle, automatic: Automatic) -> Result<(), String> {
     let path = settings_path(app)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    crate::panics::spawn_blocking(move || -> Result<(), String> {
         let root = path.parent().ok_or("Cannot locate CLI update settings")?;
         std::fs::create_dir_all(root).map_err(|_| "Cannot save CLI update settings")?;
         let mut file =
@@ -683,8 +683,11 @@ fn outcome(
 
 #[tauri::command]
 pub async fn cli_update_status(app: AppHandle) -> Result<Snapshot, String> {
-    load_settings(&app).await?;
-    Ok(snapshot(&app))
+    crate::panics::caught(async move {
+        load_settings(&app).await?;
+        Ok(snapshot(&app))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -693,20 +696,23 @@ pub async fn set_cli_auto_update(
     provider: String,
     automatic: bool,
 ) -> Result<Snapshot, String> {
-    if !CLIS.iter().any(|(id, _)| *id == provider) {
-        return Err("Agent Studio updates only Claude Code, Codex and Antigravity CLI.".into());
-    }
-    let mut settings = load_settings(&app).await?;
-    settings.set(&provider, automatic);
-    save_settings(&app, settings).await?;
-    let _ = app.emit(EVENT, snapshot(&app));
-    if automatic {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            check(&app, false).await;
-        });
-    }
-    Ok(snapshot(&app))
+    crate::panics::caught(async move {
+        if !CLIS.iter().any(|(id, _)| *id == provider) {
+            return Err("Agent Studio updates only Claude Code, Codex and Antigravity CLI.".into());
+        }
+        let mut settings = load_settings(&app).await?;
+        settings.set(&provider, automatic);
+        save_settings(&app, settings).await?;
+        let _ = app.emit(EVENT, snapshot(&app));
+        if automatic {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                check(&app, false).await;
+            });
+        }
+        Ok(snapshot(&app))
+    })
+    .await
 }
 
 /// Check every installation now, including a WSL distribution the automatic check skipped
@@ -716,9 +722,12 @@ pub async fn check_cli_updates(
     app: AppHandle,
     call: crate::calls::Call,
 ) -> Result<Snapshot, String> {
-    call.once(async move {
-        load_settings(&app).await?;
-        Ok(check(&app, true).await)
+    crate::panics::caught(async move {
+        call.once(async move {
+            load_settings(&app).await?;
+            Ok(check(&app, true).await)
+        })
+        .await
     })
     .await
 }
@@ -743,7 +752,8 @@ pub async fn install_cli(
     provider: String,
     environment_id: String,
 ) -> Result<String, String> {
-    call.once(install(app, provider, environment_id)).await
+    crate::panics::caught(async move { call.once(install(app, provider, environment_id)).await })
+        .await
 }
 
 async fn install(

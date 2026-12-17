@@ -1146,10 +1146,15 @@ async fn take_turn(
     let claude_visualizer = request.uses_claude_visualizer();
     // A turn the CLI began by itself runs in a chat's process, which a reply binds to its session.
     let persistent = claude_visualizer && (request.native_session.is_some() || adopted);
-    let prompt = request.stdin_payload();
+    // A turn the CLI began by itself has its message: nothing is sent to begin it, and its request
+    // holds the parked reply's settings without their messages (`peer_replies::template`).
+    let prompt = if adopted {
+        String::new()
+    } else {
+        request.stdin_payload()
+    };
     let mut stdin_open = true;
     let mut initialized = reused;
-    // A turn the CLI began by itself has its message: nothing is sent to begin it.
     let mut prompt_sent = adopted;
     let mut settings = crate::providers::claude_settings::Update::new(
         &request.agent,

@@ -115,7 +115,7 @@ fn published_lines(text: &str) -> String {
 /// The request a reply that takes over such a turn runs with: the one whose reply parked the
 /// process, without what only that reply's message needed. Of the history it keeps the lines that
 /// name the claude.ai artifacts earlier replies published, which tell a new card from theirs.
-fn template(request: &RunRequest) -> RunRequest {
+pub(crate) fn template(request: &RunRequest) -> RunRequest {
     let mut template = request.clone();
     template.native_session = None;
     template.compact = false;

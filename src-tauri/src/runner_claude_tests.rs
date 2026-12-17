@@ -852,10 +852,10 @@ async fn a_turn_a_parked_process_begins_for_another_session_s_message_becomes_a_
             .expect("the turn was never offered")
             .unwrap();
         assert_eq!((serial, id.as_str()), (process.serial, peer.as_str()));
-        // The reply that takes it over runs with the parked reply's settings, under the message's
-        // id, and writes nothing to begin it.
-        let mut adopted = first.clone();
-        adopted.native_session = None;
+        // The reply that takes it over runs with the parked reply's settings, without its
+        // messages, under the message's id, and writes nothing to begin it.
+        let mut adopted = crate::peer_replies::template(&first);
+        assert!(adopted.messages.is_empty());
         adopted.run_id = peer.clone();
         process.adopted().await;
         let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -973,8 +973,10 @@ async fn a_turn_a_parked_process_begins_for_its_background_work_becomes_a_reply(
         .expect("the turn was never offered")
         .unwrap();
     assert_eq!((serial, id.as_str()), (process.serial, report.as_str()));
-    let mut adopted = first.clone();
-    adopted.native_session = None;
+    // As the app takes it over: the parked reply's settings without its messages, which once
+    // ended the app as the reply made a prompt it never sends (2026-12-17).
+    let mut adopted = crate::peer_replies::template(&first);
+    assert!(adopted.messages.is_empty());
     adopted.run_id = report.clone();
     process.adopted().await;
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();

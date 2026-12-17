@@ -1047,9 +1047,9 @@ async fn installed_claude_a_monitor_s_event_becomes_a_reply_of_its_chat() {
         (reported.kind, reported.text.as_str()),
         ("monitor", "Monitor event: \"probe watch\"")
     );
-    // The reply that takes it over reads the turn from its start and ends at its result.
-    let mut adopted = request.clone();
-    adopted.native_session = None;
+    // The reply that takes it over, with the request the app gives it, reads the turn from its
+    // start and ends at its result.
+    let mut adopted = crate::peer_replies::template(&request);
     adopted.run_id = run.clone();
     process.adopted().await;
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();

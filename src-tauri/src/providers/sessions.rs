@@ -1846,6 +1846,22 @@ mod tests {
         assert_eq!(source_variants(terminal).len(), 1);
     }
     #[test]
+    fn a_session_s_request_without_messages_makes_its_input_without_ending_the_app() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let mut session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        r.messages.clear();
+        for resumed in [false, true] {
+            session.resumed = resumed;
+            r.native_session = Some(session);
+            let input = r.stdin_payload();
+            let last: serde_json::Value =
+                serde_json::from_str(input.lines().last().unwrap()).unwrap();
+            assert_eq!(last["message"]["content"][0]["text"], "");
+            session = r.native_session.take().unwrap();
+        }
+    }
+    #[test]
     fn a_binding_from_before_the_image_store_continues_once_its_images_are_references() {
         let root = tempfile::tempdir().unwrap();
         let png = STANDARD

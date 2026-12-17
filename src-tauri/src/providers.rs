@@ -1483,7 +1483,7 @@ impl RunRequest {
                             .messages
                             .iter()
                             .enumerate()
-                            .take(self.messages.len() - 1)
+                            .take(self.messages.len().saturating_sub(1))
                             .filter(|(i, _)| self.native_image_message(*i))
                         {
                             for (image_index, image) in message.images.iter().enumerate() {
@@ -1496,8 +1496,12 @@ impl RunRequest {
                 }
                 let mut content =
                     vec![serde_json::json!({"type":"text","text":self.native_user_text()})];
-                if self.native_image_message(self.messages.len() - 1) {
-                    for image in &self.messages.last().expect("validated conversation").images {
+                if let Some(last) = self
+                    .messages
+                    .last()
+                    .filter(|_| self.native_image_message(self.messages.len() - 1))
+                {
+                    for image in &last.images {
                         content.push(serde_json::json!({"type":"image","source":{"type":"base64","media_type":image.media_type,"data":image.base64()}}));
                     }
                 }
@@ -1507,7 +1511,13 @@ impl RunRequest {
             // Only the current user submission is human input. History and app
             // instructions must not opt a new turn into ultracode accidentally.
             let mut history = self.clone();
-            let current = history.messages.pop().expect("validated conversation");
+            // A request without messages, which `validate` refuses, makes an empty one rather
+            // than ending the app, as the release build ends at any panic (2026-12-17).
+            let (text, images) = history
+                .messages
+                .pop()
+                .map(|current| (current.text, current.images))
+                .unwrap_or_default();
             let mut content = vec![
                 serde_json::json!({"type":"text","text":format!("{}\nThis is earlier context only. Answer the NEXT user message, not the history above.", history.prompt())}),
             ];
@@ -1518,8 +1528,8 @@ impl RunRequest {
                 }
             }
             let context = serde_json::json!({"type":"user","shouldQuery":false,"message":{"role":"user","content":content}});
-            let mut content = vec![serde_json::json!({"type":"text","text":current.text})];
-            for image in current.images {
+            let mut content = vec![serde_json::json!({"type":"text","text":text})];
+            for image in images {
                 content.push(serde_json::json!({"type":"image","source":{"type":"base64","media_type":image.media_type,"data":image.base64()}}));
             }
             let input = serde_json::json!({"type":"user","uuid":self.run_id,"origin":{"kind":"human"},"message":{"role":"user","content":content}});
@@ -2185,6 +2195,26 @@ mod tests {
                 artifacts: vec![],
                 interim: vec![],
             }],
+        }
+    }
+    #[test]
+    fn a_request_without_messages_makes_its_input_without_ending_the_app() {
+        // The release build ends at any panic, as it did on 2026-12-17 when the turn a parked
+        // CLI began by itself made its input from a request without messages.
+        for provider in ["claude", "codex", "gemini"] {
+            for conversation_only in [false, true] {
+                let mut r = request();
+                r.agent.provider = provider.into();
+                r.conversation_only = conversation_only;
+                r.messages.clear();
+                assert!(r.validate().is_err());
+                let input = r.stdin_payload();
+                if provider == "claude" && !conversation_only {
+                    let last: serde_json::Value =
+                        serde_json::from_str(input.lines().last().unwrap()).unwrap();
+                    assert_eq!(last["message"]["content"][0]["text"], "");
+                }
+            }
         }
     }
     #[tokio::test]

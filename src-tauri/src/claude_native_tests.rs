@@ -578,6 +578,108 @@ async fn installed_claude_shows_a_build_and_a_test_run_under_way_until_each_ends
     }
 }
 
+/// What the installed Claude Code runs with its Bash tool through a script of Git Bash, as npx is
+/// one, is its chat's work while it runs, and what a command there left running its chat's program
+/// (`reservations::jobs`, requested 2026-12-16).
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_s_commands_in_git_bash_are_its_chat_s() {
+    use crate::reservations::{jobs::Jobs, machine, programs};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let script = |name: &str, node: &str, says: &str| {
+        let path = root.path().join(name);
+        let text = format!("#!/usr/bin/env bash\nnode -e '{node}'\necho {says}\n");
+        std::fs::write(&path, text).unwrap();
+        path.to_string_lossy().replace('\\', "/")
+    };
+    let suite = script(
+        "suite.sh",
+        "const end = Date.now() + 8000; while (Date.now() < end);",
+        "SUITE_OK",
+    );
+    let server = script("server.sh", "setTimeout(() => {}, 45000);", "SERVED");
+    let text = format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly these two commands, the second once the first ended, each in the foreground and nothing else: '{suite}' | tail -1 then '{server}' > /dev/null 2>&1 & echo STARTED_OK . Answer with what both printed.");
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let child = command.spawn().unwrap();
+    let jobs = Arc::new(Jobs::default());
+    jobs.watch(|_| {});
+    jobs.adopt(&conversation, &child, None);
+    let mut process = crate::pool::Process::new(
+        exe,
+        child,
+        "real-git-bash-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+    )
+    .unwrap();
+    // How busy the chat's work was while its suite's node ran, twice a second.
+    let done = Arc::new(AtomicBool::new(false));
+    let (reader, ended, chat) = (jobs.clone(), done.clone(), conversation.clone());
+    let watched = std::thread::spawn(move || {
+        let read = || (machine::read().unwrap(), reader.members());
+        let mut before = read();
+        let mut cores = vec![];
+        while !ended.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = read();
+            let runs_node = now.0.processes.iter().any(|p| {
+                p.name.eq_ignore_ascii_case("node.exe") && now.1.chats.get(&p.pid) == Some(&chat)
+            });
+            let work = machine::work((&before.0, &before.1), (&now.0, &now.1));
+            if runs_node {
+                cores.push(work.get(&chat).copied().unwrap_or_default());
+            }
+            before = now;
+        }
+        cores
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(180),
+        stream_turn(
+            &mut process,
+            &request,
+            None,
+            CancellationToken::new(),
+            None,
+            false,
+        ),
+    )
+    .await;
+    done.store(true, Ordering::Relaxed);
+    let cores = watched.join().unwrap();
+    let left = programs::now(jobs.members()).await;
+    process.kill().await;
+    eprintln!("{result:?}: busy {cores:.2?}, left running {left:#?}");
+    programs::stop(left.values().flatten().cloned().collect()).await;
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    assert!(
+        text.contains("SUITE_OK") && text.contains("STARTED_OK"),
+        "{text}"
+    );
+    let busy = cores.iter().filter(|c| **c >= machine::IDLE_CORE).count();
+    assert!(busy >= 6, "its suite read as idle: {cores:.2?}");
+    let left = left.get(&conversation).map_or(&[][..], Vec::as_slice);
+    assert_eq!(left.len(), 1, "{left:#?}");
+    assert!(left[0].name.eq_ignore_ascii_case("bash.exe"), "{left:#?}");
+}
+
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_reports_its_context_before_the_turn_ends() {

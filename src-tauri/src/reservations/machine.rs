@@ -3,7 +3,7 @@
 //! process is the chat's that started it (`jobs`), Agent Studio's own, the system's (Windows'
 //! services, outside the signed-in session; Linux's kernel threads) or the user's. Readings stay
 //! in memory; only a report's totals are kept.
-use super::jobs::Members;
+use super::jobs::{Ancestor, Members};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -95,21 +95,86 @@ pub fn read() -> Option<Reading> {
 }
 
 /// Whose each process of a reading is.
-pub struct Owners(HashMap<u32, Owner>);
+pub struct Owners {
+    of: HashMap<u32, Owner>,
+    above: HashMap<u32, Vec<Ancestor>>,
+}
 impl Owners {
     pub fn new(reading: &Reading, members: &Members, app: u32) -> Self {
         let index: HashMap<u32, &Process> = reading.processes.iter().map(|p| (p.pid, p)).collect();
-        Self(
-            reading
+        Self {
+            of: reading
                 .processes
                 .iter()
                 .map(|process| (process.pid, owner(process, &index, members, app)))
                 .collect(),
-        )
+            above: members.above.clone(),
+        }
     }
     pub fn of(&self, pid: u32) -> Owner {
-        self.0.get(&pid).cloned().unwrap_or(Owner::Yours)
+        self.of.get(&pid).cloned().unwrap_or(Owner::Yours)
     }
+    /// What started `process`, or what stands for it once that became another program
+    /// (`Ancestor::standing`).
+    pub fn parent<'a>(
+        &self,
+        process: &Process,
+        index: &HashMap<u32, &'a Process>,
+    ) -> Option<&'a Process> {
+        parent(process, index).or_else(|| {
+            let above = self.above.get(&process.pid)?;
+            standing(above, index).first().copied()
+        })
+    }
+}
+
+/// What started `process`, while it runs: not a later process that took its id.
+fn parent<'a>(process: &Process, index: &HashMap<u32, &'a Process>) -> Option<&'a Process> {
+    index
+        .get(&process.parent)
+        .copied()
+        .filter(|parent| parent.pid != process.pid && parent.began <= process.began)
+}
+
+/// The processes of `above` a reading found running, as far as one that let go of the rest.
+fn standing<'a>(above: &[Ancestor], index: &HashMap<u32, &'a Process>) -> Vec<&'a Process> {
+    Ancestor::standing(above, |one| {
+        index
+            .get(&one.pid)
+            .copied()
+            .filter(|process| process.began == one.began)
+    })
+}
+
+/// The processes of a chat's from `process` up that run, nearest first: as far as its CLI when it
+/// is part of what that runs now, else as far as the topmost of the program it is of, which a
+/// command left running (`programs`). Empty when it is no chat's.
+pub fn line<'a>(
+    process: &'a Process,
+    index: &HashMap<u32, &'a Process>,
+    members: &Members,
+) -> Vec<&'a Process> {
+    let Some(chat) = members.chats.get(&process.pid) else {
+        return vec![];
+    };
+    let is_cli = |p: &Process| members.roots.get(&p.pid) == Some(chat);
+    let mut line = vec![process];
+    for _ in 0..256 {
+        let last = line[line.len() - 1];
+        if is_cli(last) {
+            break;
+        }
+        if let Some(above) = members.above.get(&last.pid) {
+            line.extend(standing(above, index));
+            break;
+        }
+        // One its job has not told of yet, whose parent it has.
+        match parent(last, index).filter(|p| members.chats.get(&p.pid) == Some(chat)) {
+            Some(next) => line.push(next),
+            None => break,
+        }
+    }
+    line
 }
 
 fn owner(process: &Process, index: &HashMap<u32, &Process>, members: &Members, app: u32) -> Owner {
@@ -128,12 +193,12 @@ fn owner(process: &Process, index: &HashMap<u32, &Process>, members: &Members, a
         if current.pid == app {
             return Owner::App;
         }
-        match index.get(&current.parent) {
-            Some(parent) if parent.pid != current.pid && parent.began <= current.began => {
+        match parent(current, index) {
+            Some(parent) => {
                 current = parent;
                 chain.push(parent);
             }
-            _ => break,
+            None => break,
         }
     }
     if let Some(session) = session(&chain) {
@@ -270,10 +335,12 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
             continue;
         }
         let mut ms = job.cpu_ms.saturating_sub(last.cpu_ms) as f64;
-        let members: HashSet<u32> = job.pids.iter().copied().collect();
         let cli = !now.commands.contains(root);
         for process in job.pids.iter().filter_map(|pid| index.get(pid)) {
-            if (cli && process.pid == *root) || !under(process, *root, &index, &members) {
+            let in_progress = line(process, &index, now)
+                .last()
+                .is_some_and(|top| top.pid == *root);
+            if (cli && process.pid == *root) || !in_progress {
                 if let Some(used) = earlier.get(&(process.pid, process.began)) {
                     ms -= process.cpu_ms.saturating_sub(*used) as f64;
                 }
@@ -282,28 +349,6 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
         *work.entry(conversation.clone()).or_insert(0.0) += ms.max(0.0) / 1000.0 / seconds;
     }
     work
-}
-
-/// Whether `process` descends from the CLI `root` through processes of its job, unless an id on
-/// the way belongs to a process that began after its child.
-fn under(process: &Process, root: u32, index: &HashMap<u32, &Process>, job: &HashSet<u32>) -> bool {
-    let mut current = process;
-    for _ in 0..256 {
-        if current.pid == root {
-            return true;
-        }
-        match index.get(&current.parent) {
-            Some(next)
-                if next.pid != current.pid
-                    && next.began <= current.began
-                    && job.contains(&next.pid) =>
-            {
-                current = next
-            }
-            _ => return false,
-        }
-    }
-    false
 }
 
 /// How much of a core WSL's virtual machine kept busy between two readings (`wsl_machine`): all
@@ -1175,6 +1220,15 @@ mod tests {
             pids: pids.to_vec(),
             cpu_ms,
         };
+        let ancestor = |pid: u32, msys: bool| Ancestor {
+            pid,
+            began: u64::from(pid),
+            msys,
+        };
+        let above = HashMap::from([(
+            73,
+            vec![ancestor(72, true), ancestor(71, true), ancestor(70, false)],
+        )]);
         let before = reading(
             start,
             0,
@@ -1193,6 +1247,10 @@ mod tests {
                 process(40, 10, "claude.exe", 0, 0, 40),
                 // A workflow's command, whose shell itself works.
                 process(60, 10, "pwsh.exe", 1_000, 0, 60),
+                // A chat's script in Git Bash, whose program's own parent ended as it began.
+                process(70, 10, "claude.exe", 0, 0, 70),
+                process(71, 70, "bash.exe", 0, 0, 71),
+                process(73, 72, "node.exe", 500, 0, 73),
             ],
         );
         let then = Members {
@@ -1205,15 +1263,20 @@ mod tests {
                 (31, "b"),
                 (40, "c"),
                 (60, "w"),
+                (70, "g"),
+                (71, "g"),
+                (73, "g"),
             ]),
-            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (60, "w")]),
+            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (60, "w"), (70, "g")]),
             jobs: HashMap::from([
                 (11, job(&[11, 12, 13, 20], 10_000)),
                 (30, job(&[30, 31], 410)),
                 (40, job(&[40], 0)),
                 (60, job(&[60], 1_000)),
+                (70, job(&[70, 71, 73], 500)),
             ]),
             commands: HashSet::from([60]),
+            above: above.clone(),
         };
         let after = reading(
             start + Duration::from_secs(2),
@@ -1229,6 +1292,9 @@ mod tests {
                 process(40, 10, "claude.exe", 0, 0, 41),
                 process(50, 10, "claude.exe", 0, 0, 50),
                 process(60, 10, "pwsh.exe", 1_600, 0, 60),
+                process(70, 10, "claude.exe", 0, 0, 70),
+                process(71, 70, "bash.exe", 0, 0, 71),
+                process(73, 72, "node.exe", 1_500, 0, 73),
             ],
         );
         let now = Members {
@@ -1242,8 +1308,18 @@ mod tests {
                 (40, "c"),
                 (50, "d"),
                 (60, "w"),
+                (70, "g"),
+                (71, "g"),
+                (73, "g"),
             ]),
-            roots: chat(&[(11, "a"), (30, "b"), (40, "c"), (50, "d"), (60, "w")]),
+            roots: chat(&[
+                (11, "a"),
+                (30, "b"),
+                (40, "c"),
+                (50, "d"),
+                (60, "w"),
+                (70, "g"),
+            ]),
             jobs: HashMap::from([
                 // 200 ms of the CLI, 300 of the command, 1,000 of the editor, and 500 of short
                 // processes that began and ended between the readings.
@@ -1252,8 +1328,10 @@ mod tests {
                 (40, job(&[40], 900)),
                 (50, job(&[50], 900)),
                 (60, job(&[60], 1_600)),
+                (70, job(&[70, 71, 73], 1_500)),
             ]),
             commands: HashSet::from([60]),
+            above,
         };
         let work = work((&before, &then), (&after, &now));
         // The command and the short processes, 800 ms over two seconds.
@@ -1264,8 +1342,12 @@ mod tests {
         assert!(work["b"] < IDLE_CORE);
         // The shell of a workflow's command works itself: 600 ms over two seconds.
         assert!((work["w"] - 0.3).abs() < 1e-9, "{work:?}");
+        // A second of what the script runs, whose own parent ended and whose shell runs.
+        assert!((work["g"] - 0.5).abs() < 1e-9, "{work:?}");
         // A CLI a later process replaced, and one the last reading did not see.
-        assert_eq!(work.len(), 3, "{work:?}");
+        assert_eq!(work.len(), 4, "{work:?}");
+        let owners = Owners::new(&after, &now, 10);
+        assert_eq!(owners.of(73), Owner::Chat("g".into()));
     }
 
     /// A chat whose command waits is idle, and one whose command starts short processes one after

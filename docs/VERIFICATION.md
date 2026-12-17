@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Codex goals and reviews — 2026-12-16
+
+The sixth and seventh of the user's nine Codex gaps: Codex's own `/review` and goals (`goals stable true` in `codex features list`) could not be reached, and a goal's state showed nowhere.
+
+- Source, Codex at `rust-v0.178.0`: the goal extension (`codex-rs/ext/goal/src/runtime.rs`) begins a turn of its own toward an active goal whenever its thread is idle (`continue_if_idle`, `turn_trigger` goal), and after an interrupted turn stops the goal (`on_turn_abort`, `on_thread_idle`); `thread/goal/set` takes `origin` (a change without the user's provenance is no authorization of theirs). `review/start` returns its turn, and `exitedReviewMode.review` is Codex's rendered review (`review_output_text` in `app-server-protocol`). The ChatGPT app shows the goal in the composer (Pursuing goal, Paused goal, Goal achieved, Goal stalled, `{used} / {budget}`, Pause, Resume and Clear goal) and its terminal takes `/goal <objective>`, `/goal resume` and `/goal clear`.
+- Change: the commands, a reply that follows the turns Codex begins while the goal is active and ends once it is not (30 s without a turn ends it too, and Stop pauses the goal), the reply's `goal`, the goal bar above the composer, and `/review` as a review turn whose findings are the answer.
+- Tests: `providers::codex_goals::tests` (requests, review targets, reports); `providers::codex_chat::deadline_tests::a_goal_reply_follows_the_turns_codex_begins_until_the_goal_is_achieved` and `a_goal_cleared_and_a_review_end_as_codex_answers_them` against a fixture playing Codex; `codex-goals.test.ts`, `commands.test.ts`; `tests/codex-goals.spec.ts` (the `/goal` choice, the request, the bar's states, Resume goal and Clear goal keeping the draft, `/review` with instructions).
+- Not tried against a real Codex goal, which would spend the account's usage for as long as Codex pursues it.
+
 ## A finished Codex plan can be implemented — 2026-12-16
 
 The fifth of the user's nine Codex gaps: a Claude plan has Approve and implement, and a Codex plan had no way on but choosing Build and writing a request.

@@ -50,9 +50,10 @@ describe('composer commands', () => {
     expect(
       commandChoices('claude', catalog).every((c) => c.kind === 'app' || c.kind === 'compact'),
     ).toBe(true);
+    // Codex's own goal and review need no catalog; its skills do.
     expect(
-      commandChoices('codex', { ...catalog, commands: undefined }).every(
-        (c) => c.kind === 'app' || c.kind === 'compact',
+      commandChoices('codex', { ...catalog, commands: undefined }).every((c) =>
+        ['app', 'compact', 'goal', 'review'].includes(c.kind),
       ),
     ).toBe(true);
     const duplicate = {

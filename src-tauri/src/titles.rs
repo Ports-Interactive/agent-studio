@@ -69,6 +69,8 @@ pub(crate) fn background_request(
         codex_instructions: None,
         codex_developer: None,
         take_over: None,
+        goal: None,
+        review: None,
         agent: Agent {
             fast_mode: None,
             fallback_model: None,

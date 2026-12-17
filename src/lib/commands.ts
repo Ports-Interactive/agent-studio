@@ -6,7 +6,7 @@ export type ComposerCommand = {
   name: string;
   detail: string;
   title?: string;
-  kind: 'app' | 'native' | 'skill' | 'compact';
+  kind: 'app' | 'native' | 'skill' | 'compact' | 'goal' | 'review';
   skill?: SkillReference;
 };
 // Only commands whose name alone could mislead say more.
@@ -93,6 +93,12 @@ export function commandChoices(
         kind: 'compact',
         detail: 'Compact context',
       },
+    );
+  // Codex's own, as its terminal and app offer them (src/lib/codex-goals.ts).
+  if (provider === 'codex')
+    choices.push(
+      { id: 'goal', name: '/goal', kind: 'goal', detail: 'Set a goal to keep pursuing' },
+      { id: 'review', name: '/review', kind: 'review', detail: 'Review current changes' },
     );
   // The command catalog was introduced with native skill-input support. Older
   // hosts omit it and must not silently accept then discard a skill reference.

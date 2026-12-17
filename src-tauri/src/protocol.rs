@@ -241,6 +241,10 @@ pub enum RunEvent {
     Rerouted {
         rerouted: Reroute,
     },
+    /// The chat's Codex goal as Codex last reported it (`providers::codex_goals`).
+    Goal {
+        goal: crate::providers::codex_goals::GoalSnapshot,
+    },
 }
 /// Codex answered a request with another model than the one the turn named (`model/rerouted`),
 /// as its own app tells it ("Your request was routed to {toModel}."): the reply names the model
@@ -294,6 +298,8 @@ pub struct Decoder {
     /// that resumed its session and has not said yet (`follow_cost`).
     pub cost_baseline: Option<f64>,
     model: Option<String>,
+    /// How many goal reports this reply made, which numbers the next.
+    goal_reports: u64,
     /// Where Claude Code compacts the conversation by itself, which the reply asks the CLI.
     compact_window: compact_window::Questions,
     /// The conversation's prompt cache after the reply's latest request of its own.
@@ -410,6 +416,13 @@ impl Decoder {
     }
     pub fn reported_model(&mut self, model: Option<&str>) {
         self.model = model.map(String::from);
+    }
+    /// The chat's Codex goal as Codex reported it, `null` once it has none: in a notification,
+    /// or in the answer to a request of the reply's (`thread/goal/get`, `thread/goal/set`).
+    pub fn goal(&mut self, goal: &Value) -> Option<RunEvent> {
+        let goal = crate::providers::codex_goals::GoalSnapshot::read(goal, self.goal_reports + 1)?;
+        self.goal_reports += 1;
+        Some(RunEvent::Goal { goal })
     }
     /// Claude began another turn of this reply: background work it waited for reported, or the
     /// user steered it while it waited. The turn before ended with its answer, which the
@@ -534,6 +547,28 @@ impl Decoder {
             {
                 events.extend(self.interim_event(&params["item"]));
             }
+            // Codex's own review (`review/start`): what it reviews, then its findings, rendered by
+            // Codex, which are the reply's answer.
+            "item/started" if params["item"]["type"] == "enteredReviewMode" => {
+                let what = string(&params["item"], "/review");
+                events.push(RunEvent::Activity {
+                    text: if what.trim().is_empty() {
+                        "Reviewing".into()
+                    } else {
+                        format!("Reviewing {}", what.trim())
+                    },
+                });
+            }
+            "item/completed" if params["item"]["type"] == "exitedReviewMode" => {
+                let review = string(&params["item"], "/review");
+                if !review.trim().is_empty() {
+                    self.text = review;
+                    self.codex_final = true;
+                    events.push(RunEvent::Text {
+                        text: self.text.clone(),
+                    });
+                }
+            }
             "item/completed" if params["item"]["type"] == "agentMessage" => {
                 let item = &params["item"];
                 let text = string(item, "/text");
@@ -585,6 +620,9 @@ impl Decoder {
             "turn/started" => events.push(RunEvent::Activity {
                 text: "Thinking through your request".into(),
             }),
+            // The goal Codex pursues by itself, or its end.
+            "thread/goal/updated" => events.extend(self.goal(&params["goal"])),
+            "thread/goal/cleared" => events.extend(self.goal(&Value::Null)),
             // The model that answers from here on, which the reply's readings name too.
             "model/rerouted" => {
                 if let Some(rerouted) = Reroute::codex(params) {

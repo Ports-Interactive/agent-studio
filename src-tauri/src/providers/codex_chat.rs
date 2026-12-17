@@ -306,6 +306,12 @@ enum Kind {
     Note,
     /// A call the agent left running has its answer, which ends its rest.
     Wake,
+    /// The chat's goal set, resumed or cleared (`codex_goals`), in place of a turn.
+    Goal,
+    /// The goal of the thread as it opened, which a reply follows while it is active.
+    GoalState,
+    /// The goal paused as the reply stops between two of its turns.
+    Pause,
 }
 
 async fn send(
@@ -371,6 +377,20 @@ async fn start_turn(
     request: &RunRequest,
     thread: &str,
 ) -> Result<(), String> {
+    if let Some(goal) = &request.goal {
+        let (method, params) = goal.request(thread);
+        return send(process, pending, Kind::Goal, method, params).await;
+    }
+    if let Some(review) = &request.review {
+        return send(
+            process,
+            pending,
+            Kind::Turn,
+            "review/start",
+            review.params(thread),
+        )
+        .await;
+    }
     if request.compact {
         send(
             process,
@@ -539,6 +559,12 @@ pub async fn run(
     );
     let mut tool_tick = tokio::time::interval(Duration::from_secs(1));
     tool_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // While the thread's goal is active, Codex begins a turn toward it by itself once the thread is
+    // idle: the reply waits that long for it after each turn (`codex_goals`), and counts the turns
+    // it followed so, the goal's last report saying where it stands.
+    let mut goal_wait: Option<tokio::time::Instant> = None;
+    let mut goal_turns = 0u64;
+    let mut last_goal: Option<super::codex_goals::GoalSnapshot> = None;
     // What other chats write to this one, which ends its wait for a workflow run's end.
     let mut mail = questions.pc.as_ref().map(|pc| pc.mail());
     loop {
@@ -558,6 +584,11 @@ pub async fn run(
                 questions.elicitation.close();
                 questions.workflow.close();
                 questions.steering.ready(false);
+                // No turn runs between two of a goal's: the goal pauses, so Codex begins no other.
+                if goal_wait.is_some() {
+                    let _ = send(process, &mut pending, Kind::Pause, "thread/goal/set", json!({"threadId":thread,"origin":"user","status":"paused"})).await;
+                    return Ok(("cancelled".into(), decoder.text));
+                }
                 if thread.is_empty() || turn.is_empty() {
                     process.healthy = false;
                     return Ok(("cancelled".into(), decoder.text));
@@ -569,6 +600,13 @@ pub async fn run(
                 }
                 cancellation_deadline.as_mut().reset(tokio::time::Instant::now() + INTERRUPT_GRACE);
             },
+            // Codex began no other turn toward the goal: the reply ends with what it has.
+            _ = async { match goal_wait { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } }, if goal_wait.is_some() && !cancelling => {
+                if request.goal.is_some() && goal_turns == 0 {
+                    return Err("Codex began no work on the goal. Check that goals are on for this account and its Codex version.".into());
+                }
+                break;
+            }
             _ = &mut cancellation_deadline, if cancelling => {
                 // The interrupt was never confirmed; the process state is unknown.
                 process.healthy = false;
@@ -676,7 +714,14 @@ pub async fn run(
                         }
                         continue;
                     }
-                    if matches!(kind, Kind::Interrupt | Kind::Wake) { continue; }
+                    if matches!(kind, Kind::Interrupt | Kind::Wake | Kind::Pause) { continue; }
+                    // A Codex without goals answers nothing about them.
+                    // A thread without a goal says nothing of one.
+                    if kind == Kind::GoalState { if value["error"].is_null() && !value["result"]["goal"].is_null() { report_goal(&mut decoder, &value["result"]["goal"], process, &mut last_goal, channel, &cancel); } continue; }
+                    if kind == Kind::Goal && value["error"].is_object() {
+                        let reason = value["error"]["message"].as_str().unwrap_or("Codex refused it").trim().to_string();
+                        return Err(format!("Codex could not change this chat's goal: {reason}"));
+                    }
                     if value["error"].is_object() {
                         // A thread or turn the fork names may be gone: the reply goes on from the
                         // saved messages in a thread of its own.
@@ -765,6 +810,8 @@ pub async fn run(
                                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                                 }
                             }
+                            // Answered before the turn's own request, which may change it.
+                            send(process, &mut pending, Kind::GoalState, "thread/goal/get", json!({"threadId":thread})).await?;
                             start_turn(process, &mut pending, request, &thread).await?;
                         }
                         Kind::Turn => {
@@ -775,7 +822,20 @@ pub async fn run(
                             }
                             questions.steering.ready(!request.compact && !turn.is_empty() && !cancelling);
                         }
-                        Kind::Interrupt | Kind::Steer | Kind::Answer | Kind::Note | Kind::Wake => {}
+                        Kind::Goal => {
+                            let cleared = !request.goal.as_ref().is_some_and(super::codex_goals::GoalAction::continues);
+                            let goal = if cleared { Value::Null } else { value["result"]["goal"].clone() };
+                            report_goal(&mut decoder, &goal, process, &mut last_goal, channel, &cancel);
+                            if let Some(session) = &request.native_session { session.bind(&thread, true)?; }
+                            if cleared {
+                                decoder.text = "Goal cleared.".into();
+                                if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Text { text: decoder.text.clone() }); }
+                                return Ok(("complete".into(), decoder.text));
+                            }
+                            // Codex begins its turn toward the goal by itself once the thread is idle.
+                            goal_wait = Some(tokio::time::Instant::now() + super::codex_goals::NEXT_TURN);
+                        }
+                        Kind::Interrupt | Kind::Steer | Kind::Answer | Kind::Note | Kind::Wake | Kind::GoalState | Kind::Pause => {}
                     }
                     continue;
                 }
@@ -847,6 +907,10 @@ pub async fn run(
                     continue;
                 }
                 if value["method"] == "turn/started" && value["params"]["threadId"] == thread {
+                    if goal_wait.take().is_some() {
+                        goal_turns += 1;
+                        questions.steering.ready(!cancelling);
+                    }
                     turn = value["params"]["turn"]["id"].as_str().unwrap_or_default().into();
                     // A compaction's turn is known only from here.
                     if let (Some(session), false) = (&request.native_session, turn.is_empty()) {
@@ -876,6 +940,10 @@ pub async fn run(
                 // Questions the agent does not wait for show as questions, never as its words.
                 if questions.codex_message(&value, &thread) { asked = true; continue; }
                 for mut event in decoder.decode_codex_server(&value, &thread) {
+                    if let crate::protocol::RunEvent::Goal { goal } = &event {
+                        process.goal_active = goal.active();
+                        last_goal = Some(goal.clone());
+                    }
                     if let crate::protocol::RunEvent::Compaction { compaction } = &event {
                         if compaction.status == "complete" { last_usage.context_input = None; }
                     }
@@ -912,8 +980,12 @@ pub async fn run(
                     // Never leave unacknowledged input running invisibly in a parked process.
                     if !steering.is_empty() || !answers.is_empty() { process.healthy = false; }
                     let status = value["params"]["turn"]["status"].as_str().unwrap_or_default();
-                    // An interrupted turn leaves the thread loaded for the next reply.
-                    if status == "interrupted" { return Ok(("cancelled".into(), decoder.text)); }
+                    // An interrupted turn leaves the thread loaded for the next reply, and its goal
+                    // paused, which Codex would also stop by itself.
+                    if status == "interrupted" {
+                        if process.goal_active { let _ = send(process, &mut pending, Kind::Pause, "thread/goal/set", json!({"threadId":thread,"origin":"user","status":"paused"})).await; }
+                        return Ok(("cancelled".into(), decoder.text));
+                    }
                     if status != "completed" {
                         // A turn refused at the usage limit leaves the thread loaded and the
                         // server waiting, for the reply that continues after the reset.
@@ -929,41 +1001,12 @@ pub async fn run(
                         if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Text { text: "Context compacted.".into() }); }
                         return Ok(("complete".into(), "Context compacted.".into()));
                     }
-                    if decoder.text.trim().is_empty() && !visualizer.has_visuals() && !sender.has_files() && !shower.has_artifacts() && !screen_tools.has_screens() && !decoder.proposed_plans.completed() && !decoder.sent_interim() && !asked { process.healthy = false; return Err("The CLI finished without a text response. Check Connections or try another model.".into()); }
-                    if request.agent.output_schema.is_some() {
-                        let value = serde_json::from_str(&decoder.text).unwrap_or(Value::Null);
-                        decoder.text = crate::structured_output::result(&value)?;
-                        if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Text { text: decoder.text.clone() }); }
+                    // Codex goes on with an active goal by itself: the reply follows its next turn.
+                    if status == "completed" && process.goal_active && !cancelling {
+                        goal_wait = Some(tokio::time::Instant::now() + super::codex_goals::NEXT_TURN);
+                        continue;
                     }
-                    // The billing route may only be available while this exact thread is loaded.
-                    // Optional read failure must never turn a successful reply into an error.
-                    let usage_id = process.next_id;
-                    process.next_id += 1;
-                    let estimate = async {
-                        process.stdin.write_all(format!("{}\n", json!({"id":usage_id,"method":"account/usage/read","params":{"threadId":thread}})).as_bytes()).await.ok()?;
-                        while let Some(line) = process.lines.recv().await {
-                            let Line::Out(line) = line else { continue; };
-                            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
-                            if v["id"] == usage_id {
-                                let usage = &v["result"]["threadUsage"];
-                                return (usage["threadId"] == thread).then(|| usage.clone());
-                            }
-                        }
-                        None
-                    };
-                    let reading = tokio::select! {
-                        _ = cancel.cancelled() => None,
-                        result = tokio::time::timeout(Duration::from_secs(5), estimate) => result.ok().flatten(),
-                    };
-                    let credits = reading.as_ref().and_then(|reading| crate::spend::micros(&reading["estimatedUsageCreditsMicros"]));
-                    process.codex_credits = credits;
-                    if let Some(reading) = reading {
-                        last_usage.session_credits = credits;
-                        last_usage.session_cost_usd = crate::spend::micros(&reading["estimatedUsageUsdMicros"]);
-                        last_usage.reply_credits = super::codex_usage::reply_credits(credits_before, credits);
-                        if let Some(channel) = channel { let _ = channel.send(crate::protocol::RunEvent::Usage { usage: last_usage }); }
-                    }
-                    return Ok(("complete".into(), decoder.text));
+                    break;
                 }
             }
         }
@@ -984,6 +1027,101 @@ pub async fn run(
             {
                 process.healthy = false;
                 return Err("Could not tell Codex that a call of it was answered.".into());
+            }
+        }
+    }
+    // A reply that only worked on its goal says where the goal stands.
+    if decoder.text.trim().is_empty() {
+        if let Some(goal) = &last_goal {
+            decoder.text = goal.summary().into();
+            if let Some(channel) = channel {
+                let _ = channel.send(crate::protocol::RunEvent::Text {
+                    text: decoder.text.clone(),
+                });
+            }
+        }
+    }
+    if decoder.text.trim().is_empty()
+        && !visualizer.has_visuals()
+        && !sender.has_files()
+        && !shower.has_artifacts()
+        && !screen_tools.has_screens()
+        && !decoder.proposed_plans.completed()
+        && !decoder.sent_interim()
+        && !asked
+    {
+        process.healthy = false;
+        return Err(
+            "The CLI finished without a text response. Check Connections or try another model."
+                .into(),
+        );
+    }
+    if request.agent.output_schema.is_some() {
+        let value = serde_json::from_str(&decoder.text).unwrap_or(Value::Null);
+        decoder.text = crate::structured_output::result(&value)?;
+        if let Some(channel) = channel {
+            let _ = channel.send(crate::protocol::RunEvent::Text {
+                text: decoder.text.clone(),
+            });
+        }
+    }
+    // The billing route may only be available while this exact thread is loaded.
+    // Optional read failure must never turn a successful reply into an error.
+    let usage_id = process.next_id;
+    process.next_id += 1;
+    let estimate = async {
+        process.stdin.write_all(format!("{}\n", json!({"id":usage_id,"method":"account/usage/read","params":{"threadId":thread}})).as_bytes()).await.ok()?;
+        while let Some(line) = process.lines.recv().await {
+            let Line::Out(line) = line else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if v["id"] == usage_id {
+                let usage = &v["result"]["threadUsage"];
+                return (usage["threadId"] == thread).then(|| usage.clone());
+            }
+        }
+        None
+    };
+    let reading = tokio::select! {
+        _ = cancel.cancelled() => None,
+        result = tokio::time::timeout(Duration::from_secs(5), estimate) => result.ok().flatten(),
+    };
+    let credits = reading
+        .as_ref()
+        .and_then(|reading| crate::spend::micros(&reading["estimatedUsageCreditsMicros"]));
+    process.codex_credits = credits;
+    if let Some(reading) = reading {
+        last_usage.session_credits = credits;
+        last_usage.session_cost_usd = crate::spend::micros(&reading["estimatedUsageUsdMicros"]);
+        last_usage.reply_credits = super::codex_usage::reply_credits(credits_before, credits);
+        if let Some(channel) = channel {
+            let _ = channel.send(crate::protocol::RunEvent::Usage { usage: last_usage });
+        }
+    }
+    Ok(("complete".into(), decoder.text))
+}
+
+/// Keeps what Codex reported of the chat's goal, which the reply's next turns follow while it is
+/// active, and shows it.
+fn report_goal(
+    decoder: &mut Decoder,
+    goal: &Value,
+    process: &mut Process,
+    last: &mut Option<super::codex_goals::GoalSnapshot>,
+    channel: Option<&EventSink>,
+    cancel: &CancellationToken,
+) {
+    if let Some(event) = decoder.goal(goal) {
+        if let crate::protocol::RunEvent::Goal { goal } = &event {
+            process.goal_active = goal.active();
+            *last = Some(goal.clone());
+        }
+        if let Some(channel) = channel {
+            if channel.send(event).is_err() {
+                cancel.cancel();
             }
         }
     }

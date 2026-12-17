@@ -28,6 +28,7 @@ import { latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
 import { mergeCodexInstructions } from './codex-instructions.ts';
+import { latestGoal } from './codex-goals.ts';
 import { mergeAutoCompactDefaults, sameAutoCompactDefaults } from './auto-compact-defaults.ts';
 import { mergeAppSessions } from './app-sessions.ts';
 import { mergeFolderIcons, sameFolderIcons } from './folder-icons.ts';
@@ -233,6 +234,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.accountUsage &&
         !previous.usageLimit &&
         !previous.rerouted &&
+        !previous.goal &&
         !previous.timeSpent &&
         !previous.autoContinue &&
         !previous.tookOver &&
@@ -286,6 +288,9 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         : {}),
       ...(message.rerouted || previous.rerouted
         ? { rerouted: message.rerouted ?? previous.rerouted }
+        : {}),
+      ...(message.goal || previous.goal
+        ? { goal: latestGoal(message.goal, previous.goal) }
         : {}),
       ...(message.timeSpent || previous.timeSpent
         ? { timeSpent: latestTimeSpent(message.timeSpent, previous.timeSpent) }
@@ -491,6 +496,7 @@ function sameRun(
       ...(selected.rerouted || other.rerouted
         ? { rerouted: selected.rerouted ?? other.rerouted }
         : {}),
+      ...(a.goal || b.goal ? { goal: latestGoal(a.goal, b.goal) } : {}),
       ...(a.timeSpent || b.timeSpent
         ? { timeSpent: latestTimeSpent(a.timeSpent, b.timeSpent) }
         : {}),

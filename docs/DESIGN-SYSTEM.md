@@ -395,12 +395,13 @@ mark in the script and `BrandMark.svelte` together.
   `MessageCircleQuestionMark` instead, the row's tilting now and then, the heading reads Waiting for you, and the waiting
   question, plan approval or MCP form card has an orange border. Choices inside the card and its
   primary action keep the accent.
-- **Resource meters:** the CPU, RAM and GPU bars at the foot of the sidebar
-  (`ResourceTracker.svelte`) draw the whole computer's use in `--chart-rest` on `--meter-track`, with
-  Agent Studio's part over it in `--accent-strong`, both from the left through transforms alone; the
-  details' charts stack the same two colors, Agent Studio's under the rest ([RESOURCES.md](RESOURCES.md)).
-  Settings → Appearance may put them among the footer's buttons instead, as three 4px level meters
-  16px high filling upwards (bars stacked there read as a menu), or leave a `Cpu` button alone.
+- **Resource meters:** CPU, memory and GPU are three 4px level meters 16px high among the sidebar
+  footer's buttons (`ResourceTracker.svelte`; bars stacked there read as a menu), each the whole
+  computer's use in `--chart-rest` on `--meter-track` with Agent Studio's part over it in
+  `--accent-strong`, filling upwards through transforms alone. Settings → Appearance may give them a
+  row of their own above the buttons, as bars filling from the left with their names and values, or
+  leave a `Cpu` button alone. The details' charts stack the same two colors, Agent Studio's under the
+  rest ([RESOURCES.md](RESOURCES.md)).
 - **Overlays:** `.modal` and `ConnectionDialog` for dialogs, `--surface-overlay` with
   `--shadow-lg`/`--shadow-xl` for popovers and menus.
 - **Disclosures:** quiet rows with a leading icon, a rotating chevron and a hover layer; expanded

@@ -42,8 +42,10 @@ export type AppearanceSettings = {
 };
 
 /**
- * The sidebar's CPU, memory and GPU: a row of bars of their own above its buttons, smaller bars
- * among the buttons, a button alone that opens their details, or nothing, which reads nothing.
+ * The sidebar's CPU, memory and GPU: a row of bars of their own above its buttons, three level
+ * meters among the buttons, as it shows them unless told otherwise (requested 2026-12-16: "Show the
+ * compacted version by default"), a button alone that opens their details, or nothing, which reads
+ * nothing.
  */
 export const resourceMeterStyles = ['bars', 'compact', 'button', 'off'] as const;
 export type ResourceMeters = (typeof resourceMeterStyles)[number];
@@ -73,7 +75,7 @@ export const defaultAppearance: AppearanceSettings = {
   corners: 1,
   zoom: 1,
   sidebarMotion: true,
-  resourceMeters: 'bars',
+  resourceMeters: 'compact',
 };
 
 const number = (least: number, most: number) =>

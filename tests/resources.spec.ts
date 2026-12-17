@@ -114,7 +114,12 @@ function reading(art: string, at = Date.now()) {
   };
 }
 
-async function open(page: Page, resources: ((art: string) => unknown) | null) {
+/** Opens the app on a reading, its meters in `style` where one is given, else as they show unless told otherwise. */
+async function open(
+  page: Page,
+  resources: ((art: string) => unknown) | null,
+  style?: 'bars' | 'compact' | 'button' | 'off',
+) {
   const workspace = initialWorkspace();
   const art = crypto.randomUUID();
   const at = '2026-12-16T10:00:00.000Z';
@@ -129,14 +134,19 @@ async function open(page: Page, resources: ((art: string) => unknown) | null) {
   });
   await mockDesktop(page);
   await page.addInitScript(
-    ({ w, r }) => {
+    ({ w, r, style }) => {
       localStorage.setItem('test-workspace', JSON.stringify(w));
       if (!sessionStorage.getItem('resources-seeded')) {
         sessionStorage.setItem('resources-seeded', '1');
         localStorage.setItem('test-resources', JSON.stringify(r));
+        if (style)
+          localStorage.setItem(
+            'agent-studio.appearance',
+            JSON.stringify({ version: 1, resourceMeters: style }),
+          );
       }
     },
-    { w: workspace, r: resources ? resources(art) : null },
+    { w: workspace, r: resources ? resources(art) : null, style },
   );
   await page.goto('/');
   return art;
@@ -145,7 +155,7 @@ async function open(page: Page, resources: ((art: string) => unknown) | null) {
 test('the sidebar shows the CPU, memory and GPU with Agent Studio’s part, and opens who uses what @webkit', async ({
   page,
 }) => {
-  await open(page, (art: string) => reading(art));
+  await open(page, (art: string) => reading(art), 'bars');
   const tracker = page.locator('.resource-tracker');
   await expect(tracker).toBeVisible({ timeout: 15_000 });
   await expect(tracker).toHaveAccessibleName(
@@ -246,7 +256,7 @@ test('the sidebar shows the CPU, memory and GPU with Agent Studio’s part, and 
 test('the tracker asks only while the window shows, details only while they are open, and shows nothing it cannot read', async ({
   page,
 }) => {
-  await open(page, null);
+  await open(page, null, 'bars');
   const asks = () => page.evaluate(() => ((window as any).resourceAsks ?? []) as unknown[]);
   // Asked, but nothing was read: no meters.
   await expect.poll(async () => (await asks()).length, { timeout: 15_000 }).toBeGreaterThan(0);
@@ -291,12 +301,14 @@ test('the tracker asks only while the window shows, details only while they are 
   );
 });
 
-test('Settings → Appearance shows them among the footer’s buttons, as a button alone, or not at all @webkit', async ({
+test('they show among the footer’s buttons unless Settings → Appearance gives them a row of their own, a button alone or nothing @webkit', async ({
   page,
 }) => {
   await open(page, (art: string) => reading(art));
   const bars = page.locator('.resource-tracker');
-  await expect(bars).toBeVisible({ timeout: 15_000 });
+  const compact = page.locator('.resource-compact');
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? '{}'));
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
   const style = page.getByRole('radiogroup', { name: 'Resources', exact: true });
   const choose = async (name: string) => {
@@ -307,10 +319,9 @@ test('Settings → Appearance shows them among the footer’s buttons, as a butt
   const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
   const dialog = page.getByRole('dialog', { name: 'Resources' });
 
-  // The same bars, smaller, on the row of the footer's buttons.
-  await choose('Compact');
-  const compact = page.locator('.resource-compact');
-  await expect(compact).toBeVisible();
+  // At first three level meters, on the row of the footer's buttons (requested 2026-12-16: "Show
+  // the compacted version by default").
+  await expect(compact).toBeVisible({ timeout: 15_000 });
   await expect(bars).toHaveCount(0);
   await expect(compact).toHaveAccessibleName(/^Resources: CPU 23% · Agent Studio 9\.1%; Memory/);
   await expect(compact.locator('.meter-track')).toHaveCount(3);
@@ -327,13 +338,20 @@ test('Settings → Appearance shows them among the footer’s buttons, as a butt
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  expect(await saved()).not.toHaveProperty('resourceMeters');
+
+  // A row of their own, with their names and values.
+  await choose('Full');
+  await expect(bars).toBeVisible();
+  await expect(bars.locator('.meter-head')).toHaveText(['CPU 23%', 'RAM 41%', 'GPU 12%']);
+  await expect(compact).toHaveCount(0);
 
   // A button alone, which still tells the numbers on hover.
   await choose('Button');
   const button = page.locator('.resource-button');
   await expect(button).toHaveAccessibleName('Resources');
   await expect(button).toHaveAttribute('title', /^CPU 23% · Agent Studio 9\.1%\nMemory/);
-  await expect(compact).toHaveCount(0);
+  await expect(bars).toHaveCount(0);
   expect(Math.abs((await top('.resource-button')) - (await top('.settings-button')))).toBeLessThan(
     1,
   );
@@ -350,15 +368,16 @@ test('Settings → Appearance shows them among the footer’s buttons, as a butt
   await page.waitForTimeout(4_500);
   expect(await page.evaluate(() => (window as any).resourceAsks.length)).toBe(asked);
   // Kept on this device, and read again after a reload.
-  expect(
-    await page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? '{}')),
-  ).toMatchObject({ resourceMeters: 'off' });
+  await expect.poll(saved).toMatchObject({ resourceMeters: 'off' });
   await page.reload();
   await settings.click();
   await expect(style.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
   await expect(page.locator('.resource-tracker, .resource-compact, .resource-button')).toHaveCount(
     0,
   );
-  await choose('Full');
-  await expect(bars).toBeVisible();
+  // Back as they show unless told otherwise, which leaves nothing saved.
+  await choose('Compact');
+  await expect(compact).toBeVisible();
+  // Saved a moment after the choice.
+  await expect.poll(saved).not.toHaveProperty('resourceMeters');
 });

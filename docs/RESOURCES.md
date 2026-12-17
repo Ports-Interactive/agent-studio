@@ -6,17 +6,18 @@ clicking on it you can get full details".
 
 ## What it shows
 
-The desktop sidebar's footer starts with three meters, CPU, RAM and GPU
-(`src/lib/components/ResourceTracker.svelte`): each bar is the whole computer's use in gray, with
-Agent Studio's part of it over it in the accent, and its value is the whole computer's. Its hover and
-its accessible name give both, in full. A computer whose GPU cannot be read shows the first two.
+The desktop sidebar's footer shows three meters, CPU, memory and GPU from the left
+(`src/lib/components/ResourceTracker.svelte`): each is the whole computer's use in gray, with Agent
+Studio's part of it over it in the accent. Its hover and its accessible name give both, in full. A
+computer whose GPU cannot be read shows the first two.
 
 Settings → Appearance chooses how they show, on each device (requested 2026-12-16: "a smaller
 version of it which shows on the same row as the bottom side menu button, and a version where it's
-just a button"): Full, the row above; Compact, three slim level meters filling upwards among the
-footer's buttons, CPU, memory and GPU from the left, since bars stacked there read as a menu; Button,
-a button alone, whose hover still tells the numbers; or Off, which shows nothing and reads nothing.
-The choice is `resourceMeters` in `agent-studio.appearance`, kept only when it is not Full.
+just a button", then "Show the compacted version by default"): Compact, the default, three slim level
+meters filling upwards among the footer's buttons, since bars stacked there read as a menu; Full, a
+row of their own above the buttons, with their names and the computer's values; Button, a button
+alone, whose hover still tells the numbers; or Off, which shows nothing and reads nothing. The choice
+is `resourceMeters` in `agent-studio.appearance`, kept only when it is not Compact.
 
 A press opens Resources (`ResourcesDialog.svelte`):
 

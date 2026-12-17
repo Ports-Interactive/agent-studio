@@ -47,7 +47,7 @@ describe('saved appearance', () => {
         ligatures: false,
         zoom: 1.25,
         sidebarMotion: false,
-        resourceMeters: 'compact',
+        resourceMeters: 'button',
       }),
       'light',
       { color: ['accent', '#aa3355'], contrast: 0.5 },
@@ -65,7 +65,7 @@ describe('saved appearance', () => {
       corners: 0,
       zoom: 1.25,
       sidebarMotion: false,
-      resourceMeters: 'compact',
+      resourceMeters: 'button',
     });
     expect(again(settings)).toEqual(settings);
   });

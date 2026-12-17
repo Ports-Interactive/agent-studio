@@ -287,6 +287,27 @@ pub fn in_front(app: &AppHandle) -> bool {
         && on_input_desktop()
 }
 
+/// Whether the window can be seen: shown, not minimized and on the desktop the keyboard and pointer
+/// use. A window hidden in the tray tells its page it is still visible (WebView2 keeps it so), so
+/// what reads only for someone to see, as the sidebar's CPU, memory and GPU meters do
+/// (resources.rs), asks here.
+#[cfg(windows)]
+pub fn shown(app: &AppHandle) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let Some(recovery) = app.try_state::<Recovery>() else {
+        return false;
+    };
+    let hwnd = recovery.hwnd.load(Ordering::SeqCst);
+    // SAFETY: reads whether this window shows; a handle that closed meanwhile shows nothing.
+    hwnd != 0
+        && unsafe { IsWindowVisible(hwnd as _) != 0 && IsIconic(hwnd as _) == 0 }
+        && on_input_desktop()
+}
+#[cfg(not(windows))]
+pub fn shown(_: &AppHandle) -> bool {
+    true
+}
+
 /// Whether this app's desktop is the one the keyboard and pointer use: not while the screen is
 /// locked, nor for a copy of the app on a desktop of its own, as native checks run one. A window
 /// in front there is in front of nobody, and a hotkey it held would hold the key for every

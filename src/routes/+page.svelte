@@ -337,6 +337,9 @@
   import CostReport from '$lib/components/CostReport.svelte';
   import { costChoices, type CostSource } from '$lib/cost-report';
   import ReservationsDialog from '$lib/components/ReservationsDialog.svelte';
+  import ResourceTracker from '$lib/components/ResourceTracker.svelte';
+  import ResourcesDialog from '$lib/components/ResourcesDialog.svelte';
+  import { ResourceWatch } from '$lib/resource-watch.svelte';
   import ModelMark from '$lib/components/ModelMark.svelte';
   import ReasoningLevel from '$lib/components/ReasoningLevel.svelte';
   import { applyRunEvent, savesAtOnce, toolElapsed } from '$lib/activity';
@@ -5481,6 +5484,15 @@
   // A watch left on before the window reloaded goes on once the chats are read.
   $effect(() => {
     if (loaded && desktop() && !installation?.server) untrack(() => void shutdown.start());
+  });
+  // This computer's CPU, memory and GPU at the foot of the sidebar, Agent Studio's part of each
+  // apart (src/lib/resource-watch.svelte.ts), read while the window shows; a server host's window
+  // is never seen.
+  const resources = new ResourceWatch();
+  let resourcesOpen = $state(false);
+  $effect(() => {
+    if (loaded && desktop() && installation && !installation.server)
+      return untrack(() => resources.start());
   });
   function openRewind(messageId?: string) {
     if (!active?.messages.some((m) => m.role === 'user' && !m.fromChat && !m.fromWork)) {
@@ -10746,6 +10758,10 @@
     </div>
     </div>{/if}
     <div class="sidebar-tools">
+      {#if desktop() && resources.current}<ResourceTracker
+          usage={resources.current}
+          open={() => (resourcesOpen = true)}
+        />{/if}
       {#if appUpdate?.phase === 'ready' || appUpdate?.phase === 'installing'}<button
           class="update-button"
           disabled={restartingForUpdate || !!restartBlocked(appUpdate)}
@@ -11998,6 +12014,16 @@
     folder={active.location?.path}
     initial={timeReportOpen.reply}
     close={() => (timeReportOpen = null)}
+  />{/if}
+{#if resourcesOpen}<ResourcesDialog
+    {resources}
+    title={pcChatTitle}
+    open={(id) => {
+      const conversation = workspace.conversations.find((c) => c.id === id);
+      resourcesOpen = false;
+      if (conversation) openConversation(conversation);
+    }}
+    close={() => (resourcesOpen = false)}
   />{/if}
 {#if reservationsOpen}<ReservationsDialog
     reservations={pcReservations}

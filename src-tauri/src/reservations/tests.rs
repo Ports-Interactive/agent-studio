@@ -1119,6 +1119,7 @@ async fn a_measurement_beside_other_heavy_work_says_so_and_whose() {
                 name: "chrome.exe".into(),
                 cpu_ms: chrome,
                 memory: 1 << 30,
+                private: 1 << 30,
                 began: 20,
                 system: false,
             }];
@@ -2962,6 +2963,7 @@ async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_
             name: "claude.exe".into(),
             cpu_ms: 0,
             memory,
+            private: memory,
             began: 10,
             system: false,
         };

@@ -720,6 +720,9 @@ chat's own processes, since other chats' commands wait meanwhile. A WSL chat's o
 Windows is the `wsl.exe` that runs its CLI, whose job keeps its launch followed while it runs.
 Linux server hosts tell processes apart by their parent chain.
 
+The CPU, memory and GPU meters at the foot of the sidebar tell Agent Studio's part of the computer
+by the same owners ([RESOURCES.md](RESOURCES.md)).
+
 ## The report
 
 `pc_release` returns, and `reservations/history.jsonl` in app data keeps one JSON line per

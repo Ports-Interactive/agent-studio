@@ -17,6 +17,10 @@ pub struct Process {
     pub cpu_ms: u64,
     /// Its memory in use, in bytes.
     pub memory: u64,
+    /// The part of it no other process shares, in bytes, which Task Manager shows as a process's
+    /// memory: its private working set on Windows, its resident memory less what it shares on
+    /// Linux. Zero where the reading does not tell it (`read` on Windows; `read_all` does).
+    pub private: u64,
     /// When it began, comparable between the processes of a reading only, which tells a parent
     /// from a later process that took its id. Zero when its times could not be read, as its CPU
     /// time then.
@@ -92,6 +96,13 @@ const TERMINALS: &[&str] = &[
 /// A reading of this computer, or None where it cannot be read.
 pub fn read() -> Option<Reading> {
     platform::read()
+}
+
+/// A reading of this computer with every process's private memory (`Process::private`), read in
+/// one call on Windows, protected processes included, for the tracker in the sidebar
+/// (resources.rs), which reads the computer every two seconds. None where it cannot be read.
+pub fn read_all() -> Option<Reading> {
+    platform::read_all()
 }
 
 /// Whose each process of a reading is.
@@ -759,7 +770,7 @@ pub(super) fn session_name(key: &str) -> &'static str {
         .find(|(k, _)| *k == key)
         .map_or("a session outside Agent Studio", |(_, name)| name)
 }
-pub(super) fn owner_key(owner: &Owner) -> Value {
+pub(crate) fn owner_key(owner: &Owner) -> Value {
     match owner {
         Owner::Chat(conversation) => json!({"chat": conversation}),
         Owner::App => json!("app"),
@@ -818,8 +829,8 @@ mod platform {
         (u64::from(value.dwHighDateTime) << 32) | u64::from(value.dwLowDateTime)
     }
 
-    pub fn read() -> Option<Reading> {
-        let at = Instant::now();
+    /// The computer's cores and memory: a reading without its processes.
+    fn computer(at: Instant, processes: Vec<Process>) -> Option<Reading> {
         unsafe {
             let (mut idle, mut kernel, mut user) = (
                 std::mem::zeroed::<FILETIME>(),
@@ -837,6 +848,57 @@ mod platform {
             if GlobalMemoryStatusEx(&mut memory) == 0 {
                 return None;
             }
+            Some(Reading {
+                at,
+                busy_ms,
+                total_ms,
+                memory_total: memory.ullTotalPhys,
+                memory_available: memory.ullAvailPhys,
+                commit_available: Some(memory.ullAvailPageFile),
+                cores: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+                processes,
+            })
+        }
+    }
+
+    /// Every process as one call reads it (`entries`): what `read` reads by opening each, with
+    /// its private working set, for protected processes too.
+    pub fn read_all() -> Option<Reading> {
+        let at = Instant::now();
+        let mut processes = vec![];
+        let read = entries(|entry, name| {
+            let pid = entry.unique_process_id as u32;
+            // The idle process stands for the cores' idle time, which the computer's reading has.
+            if pid == 0 {
+                return;
+            }
+            processes.push(Process {
+                pid,
+                parent: entry.inherited_from_unique_process_id as u32,
+                // The kernel's own process has no image name.
+                name: if name.is_empty() && pid == 4 {
+                    "System".into()
+                } else {
+                    name
+                },
+                cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
+                    .unwrap_or(0)
+                    / 10_000,
+                memory: entry.working_set_size as u64,
+                private: u64::try_from(entry.working_set_private_size).unwrap_or(0),
+                began: u64::try_from(entry.create_time).unwrap_or(0),
+                system: entry.session_id == 0,
+            });
+        });
+        if !read {
+            return None;
+        }
+        computer(at, processes)
+    }
+
+    pub fn read() -> Option<Reading> {
+        let at = Instant::now();
+        unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
                 return None;
@@ -877,16 +939,7 @@ mod platform {
                     }
                 }
             }
-            Some(Reading {
-                at,
-                busy_ms,
-                total_ms,
-                memory_total: memory.ullTotalPhys,
-                memory_available: memory.ullAvailPhys,
-                commit_available: Some(memory.ullAvailPageFile),
-                cores: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
-                processes,
-            })
+            computer(at, processes)
         }
     }
 
@@ -903,6 +956,7 @@ mod platform {
             name: String::from_utf16_lossy(&entry.szExeFile[..length]),
             cpu_ms: 0,
             memory: 0,
+            private: 0,
             began: 0,
             system: true,
         };
@@ -994,6 +1048,31 @@ mod platform {
     /// Empty when Windows does not give it.
     pub fn every_process(wanted: &HashSet<u32>) -> HashMap<u32, Times> {
         let mut found = HashMap::new();
+        if wanted.is_empty() {
+            return found;
+        }
+        entries(|entry, _| {
+            let pid = entry.unique_process_id as u32;
+            if wanted.contains(&pid) {
+                found.insert(
+                    pid,
+                    Times {
+                        parent: entry.inherited_from_unique_process_id as u32,
+                        cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
+                            .unwrap_or(0)
+                            / 10_000,
+                        began: u64::try_from(entry.create_time).unwrap_or(0),
+                        memory: entry.working_set_size as u64,
+                    },
+                );
+            }
+        });
+        found
+    }
+
+    /// Calls `each` with every process's entry and image name, from one reading of every
+    /// process. False when Windows does not give it.
+    fn entries(mut each: impl FnMut(&Entry, String)) -> bool {
         // Room for a few hundred processes and their threads, grown when Windows asks for more.
         let mut buffer: Vec<u64> = vec![0; 128 * 1024];
         let mut read = false;
@@ -1020,34 +1099,37 @@ mod platform {
             break;
         }
         if !read {
-            return found;
+            return false;
         }
         let bytes = buffer.len() * 8;
         let base = buffer.as_ptr().cast::<u8>();
+        let range = base as usize..base as usize + bytes;
         let mut offset = 0usize;
         while offset + std::mem::size_of::<Entry>() <= bytes {
             // SAFETY: a whole entry lies within the buffer, at an offset Windows chained.
             let entry = unsafe { std::ptr::read_unaligned(base.add(offset).cast::<Entry>()) };
-            let pid = entry.unique_process_id as u32;
-            if wanted.contains(&pid) {
-                found.insert(
-                    pid,
-                    Times {
-                        parent: entry.inherited_from_unique_process_id as u32,
-                        cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
-                            .unwrap_or(0)
-                            / 10_000,
-                        began: u64::try_from(entry.create_time).unwrap_or(0),
-                        memory: entry.working_set_size as u64,
-                    },
-                );
-            }
+            // The name lies in the same buffer, after the entries.
+            let start = entry.image_name as usize;
+            let length = usize::from(entry.image_name_length) / 2;
+            let name = if !entry.image_name.is_null()
+                && start.is_multiple_of(2)
+                && range.contains(&start)
+                && start + length * 2 <= range.end
+            {
+                // SAFETY: `length` UTF-16 units inside the buffer, aligned for them.
+                String::from_utf16_lossy(unsafe {
+                    std::slice::from_raw_parts(entry.image_name, length)
+                })
+            } else {
+                String::new()
+            };
+            each(&entry, name);
             if entry.next_entry_offset == 0 {
                 break;
             }
             offset += entry.next_entry_offset as usize;
         }
-        found
+        true
     }
 }
 
@@ -1105,20 +1187,25 @@ mod platform {
                     .unwrap_or_default()
             };
             let parent = number(1) as u32;
-            let rss = std::fs::read_to_string(entry.path().join("statm"))
+            // Pages: its whole size, those resident, and those it shares with other processes.
+            let statm: Vec<u64> = std::fs::read_to_string(entry.path().join("statm"))
                 .ok()
-                .and_then(|s| {
+                .map(|s| {
                     s.split_whitespace()
-                        .nth(1)
-                        .and_then(|v| v.parse::<u64>().ok())
+                        .take(3)
+                        .map(|v| v.parse::<u64>().unwrap_or_default())
+                        .collect()
                 })
                 .unwrap_or_default();
+            let rss = statm.get(1).copied().unwrap_or_default();
+            let shared = statm.get(2).copied().unwrap_or_default();
             processes.push(Process {
                 pid,
                 parent,
                 name,
                 cpu_ms: ((number(11) + number(12)) as f64 * tick_ms) as u64,
                 memory: rss * page,
+                private: rss.saturating_sub(shared) * page,
                 began: number(19),
                 // Kernel threads.
                 system: pid == 2 || parent == 2,
@@ -1135,11 +1222,19 @@ mod platform {
             processes,
         })
     }
+
+    /// `read` already reads each process's private memory here.
+    pub fn read_all() -> Option<Reading> {
+        read()
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
     pub fn read() -> Option<super::Reading> {
+        None
+    }
+    pub fn read_all() -> Option<super::Reading> {
         None
     }
 }
@@ -1155,6 +1250,7 @@ mod tests {
             name: name.into(),
             cpu_ms,
             memory,
+            private: memory,
             began,
             system: false,
         }
@@ -1749,6 +1845,43 @@ mod tests {
             text.contains("- Code.exe (yours): 0.0% CPU, 512 MB"),
             "{text}"
         );
+    }
+
+    /// The reading the tracker in the sidebar takes tells each process as `read` does, with its
+    /// private memory, and reads the processes `read` cannot open.
+    #[test]
+    fn every_process_is_read_in_one_call_with_its_private_memory() {
+        if !cfg!(any(windows, target_os = "linux")) {
+            return;
+        }
+        let all = read_all().expect("a reading");
+        let opened = read().expect("a reading");
+        let pid = std::process::id();
+        let find = |reading: &Reading| {
+            reading
+                .processes
+                .iter()
+                .find(|p| p.pid == pid)
+                .cloned()
+                .expect("this test's own process")
+        };
+        let (mine, own) = (find(&all), find(&opened));
+        assert_eq!(mine.began, own.began);
+        assert_eq!(mine.parent, own.parent);
+        assert!(mine.name.eq_ignore_ascii_case(&own.name), "{}", mine.name);
+        assert!(mine.private > 0 && mine.private <= mine.memory, "{mine:?}");
+        assert!(all.total_ms >= all.busy_ms);
+        assert!(all.memory_total >= all.memory_available);
+        if cfg!(windows) {
+            // The kernel's own process, which no program may open.
+            assert!(
+                all.processes
+                    .iter()
+                    .any(|p| p.pid == 4 && p.name == "System" && p.cpu_ms > 0 && p.system),
+                "{:?}",
+                all.processes.iter().find(|p| p.pid == 4)
+            );
+        }
     }
 
     #[test]

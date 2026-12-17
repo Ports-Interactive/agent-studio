@@ -39,6 +39,7 @@ mod relay;
 mod reload_key;
 mod reply_feed;
 mod reservations;
+mod resources;
 mod retention;
 mod runner;
 mod saved;
@@ -392,6 +393,42 @@ async fn pc_state(app: tauri::AppHandle) -> Result<reservations::Snapshot, Strin
         .try_state::<std::sync::Arc<reservations::Broker>>()
         .map(|broker| broker.snapshot())
         .unwrap_or_default())
+}
+
+/// What this computer's CPU, memory and GPU do now and how much of it is Agent Studio's, for the
+/// tracker in the sidebar (resources.rs), with the totals of the last minutes (`history`) and who
+/// uses what (`details`) when asked; none where the computer cannot be read.
+#[tauri::command]
+async fn resource_usage(
+    app: tauri::AppHandle,
+    tracker: State<'_, std::sync::Arc<resources::Tracker>>,
+    history: bool,
+    details: bool,
+) -> Result<Option<resources::Answer>, String> {
+    let tracker = tracker.inner().clone();
+    let broker = app
+        .try_state::<std::sync::Arc<reservations::Broker>>()
+        .map(|broker| broker.inner().clone());
+    // A window hidden in the tray tells its page it shows: nothing is read for nobody.
+    let seen = window_recovery::shown(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(broker) = broker.as_ref().filter(|_| seen) {
+            tracker.read_wsl(broker.jobs.wsl());
+        }
+        tracker.answer(
+            || {
+                broker
+                    .as_ref()
+                    .map(|b| b.jobs.members())
+                    .unwrap_or_default()
+            },
+            seen,
+            history,
+            details,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// The reservations this computer kept, oldest first, as its history records them.
@@ -2121,6 +2158,7 @@ pub fn run() {
         .manage(usage::UsageState::default())
         .manage(live_usage::LiveUsage::default())
         .manage(background_work::Registry::default())
+        .manage(std::sync::Arc::new(resources::Tracker::default()))
         .manage(std::sync::Arc::new(tool_output::Pending::default()))
         .manage(std::sync::Arc::new(tool_output::files::Tables::default()))
         .manage(tray::Tray::default())
@@ -2321,6 +2359,7 @@ pub fn run() {
             background_work,
             pc_state,
             pc_history,
+            resource_usage,
             pc_settings,
             set_pc_settings,
             manage_account,

@@ -1521,8 +1521,9 @@ pre {
   max-width: calc(34px * var(--control-scale));
   height: calc(34px * var(--control-scale));
 }
-/* A ready update takes its own row above the footer icons, even in a narrow sidebar. */
-.sidebar-tools:has(.update-button) {
+/* A ready update takes its own row above the footer icons, even in a narrow sidebar, and so do
+   the CPU, memory and GPU meters (ResourceTracker.svelte). */
+.sidebar-tools:has(:is(.update-button, .resource-tracker)) {
   flex-wrap: wrap;
 }
 .update-button {

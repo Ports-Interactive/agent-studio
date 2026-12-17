@@ -1041,6 +1041,7 @@ mod tests {
             name: name.into(),
             cpu_ms: 0,
             memory: 0,
+            private: 0,
             began: u64::from(pid),
             system: false,
         }

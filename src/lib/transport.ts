@@ -51,6 +51,7 @@ import {
   type AccountAction,
 } from './live-usage';
 import { retainRunEvent } from './activity';
+import { resourceUsage, type ResourceUsage } from './resource-usage';
 import {
   blobBase64,
   imageByteLength,
@@ -1287,6 +1288,19 @@ export async function readPcHistory(): Promise<{
   if (!desktop()) return { reservations: [], turns: [] };
   const history = await invoke<unknown>('pc_history');
   return { reservations: pcRecords(history), turns: pcTurnRecords(history) };
+}
+
+/**
+ * This computer's CPU, memory and GPU now and how much of each is Agent Studio's
+ * (src-tauri/src/resources.rs), with the totals of the last minutes and who uses what when asked;
+ * desktop only, and nothing where the app cannot read its computer.
+ */
+export async function readResourceUsage(
+  history: boolean,
+  details: boolean,
+): Promise<ResourceUsage | undefined> {
+  if (!desktop()) return undefined;
+  return resourceUsage(await invoke<unknown>('resource_usage', { history, details }));
 }
 
 /** This computer's settings of reservations (Settings → Reservations), desktop only. */

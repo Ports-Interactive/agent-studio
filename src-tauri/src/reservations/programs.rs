@@ -586,7 +586,7 @@ async fn stop_wsl(programs: Vec<Program>) -> Vec<Stopped> {
 /// Runs one of these fixed scripts inside a WSL distribution, its values as arguments, never in
 /// its text. None when the distribution cannot answer.
 #[cfg(windows)]
-async fn in_wsl(distribution: &str, script: &str, args: &[String]) -> Option<String> {
+pub(crate) async fn in_wsl(distribution: &str, script: &str, args: &[String]) -> Option<String> {
     let mut command = tokio::process::Command::new("wsl.exe");
     command
         .args([
@@ -613,7 +613,7 @@ async fn in_wsl(distribution: &str, script: &str, args: &[String]) -> Option<Str
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 #[cfg(not(windows))]
-async fn in_wsl(_: &str, _: &str, _: &[String]) -> Option<String> {
+pub(crate) async fn in_wsl(_: &str, _: &str, _: &[String]) -> Option<String> {
     None
 }
 
@@ -824,6 +824,7 @@ mod tests {
             name: name.into(),
             cpu_ms: 0,
             memory,
+            private: memory,
             began,
             system: false,
         }

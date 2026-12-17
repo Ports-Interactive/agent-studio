@@ -184,6 +184,19 @@ export async function mockDesktop(page: Page, mode = 'success') {
             return JSON.parse(localStorage.getItem('test-pc-history') ?? '[]');
           if (command === 'pc_settings')
             return JSON.parse(localStorage.getItem('test-pc-settings') ?? '{"lullMinutes":3}');
+          // This computer's CPU, memory and GPU (src-tauri/src/resources.rs): the reading a test
+          // sets, with its history and details only when asked; none where it sets none.
+          if (command === 'resource_usage') {
+            (held.resourceAsks ??= []).push(args);
+            const usage = JSON.parse(localStorage.getItem('test-resources') ?? 'null');
+            if (!usage) return null;
+            const { history, details, ...reading } = usage;
+            return {
+              ...reading,
+              ...(args.history ? { history } : {}),
+              ...(args.details ? { details } : {}),
+            };
+          }
           // What chats no longer open held here goes as the app starts (src-tauri/src/leases.rs).
           if (command === 'prune_leases') {
             (held.prunedLeases ??= []).push(args.open);

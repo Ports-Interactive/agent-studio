@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+## Git Bash's programs are their chat's, and a pause for a usage limit — 2026-12-16
+
+Told that browser suites a chat starts from Git Bash read as the user's programs, the user asked: "fix the "browser tests that chats start are counted as your own programs"", and: "Also I don't like the hit limit icon".
+
+- The cause, read on the user's computer from a chat's own commands: everything started from PowerShell was in the chat's job, nothing started from Git Bash was, and what a script there started had a parent that was gone. MSYS's programs start theirs with `CREATE_BREAKAWAY_FROM_JOB` whenever their job allows it, and one that becomes another program ends at once. At that moment another chat's `cargo clippy` under `timeout` read as the user's and its command as idle. How a chat's processes are followed now is in RESERVATIONS.md, Whose a process is.
+- Three arrangements of job objects were tried with real processes first. One that lets processes leave, as before, saw 5 of a Git Bash script's 12 processes and 0.05 of its 1.7 s of CPU. One that lets none leave saw them all, but Windows refused ("Access is denied") a program that asks to leave, from PowerShell and Git Bash alike; with a job inside it that does, from Git Bash alone. Putting what left the inner job back in it saw them all and refused none.
+- A real suite, `npx playwright test` with five spec files from Git Bash in both browsers, read as the app reads the computer, about three times a second: all of its processes were the chat's, up to 32 of Edge, 16 of WebKit and 8 of Node, its work took up to 14.4 cores, and 2 of 399 readings found it under the quarter of a core that counts as idle. One reading found four Edge processes left running, which outlived their closing browser by a moment, and after the suites nothing was.
+- Each process that left was back in the inner job 0.05 ms after it began (median of 522; 0.15 ms at most), and with 40 busy loops on 32 threads 0.07 ms after (99% within 0.18 ms, 4.7 ms at most). Before that thread took no lock another holds, a program that asks to leave was refused once in eight runs under that load; since, never in eight.
+- Real Claude Code in those jobs, with Haiku: `installed_claude_s_commands_in_git_bash_are_its_chat_s` (opt-in, 16 s) has it run a script that keeps a core busy for eight seconds and one that leaves a server. The chat's work read as one core while the first ran, and the server as one program left running. It also found the console host of a command that ended listed as a program of its own, which it is not any more.
+- Found while reading the finished change again: it counted as in progress whatever came from a process the CLI itself had started, as long as that one ran. A CLI of npm's is a script that runs the program itself, so nothing its commands left running would have been listed. Only a copy of a shell of Git Bash's is passed over now.
+- Tests:
+  - `lineage.rs`: what a script of Git Bash's runs while and after its shell does, what any other process that ended let go of, a CLI behind a wrapper, ids taken again, ends nothing told of, and what leaves on purpose.
+  - With real processes: `what_git_bash_runs_is_its_chat_s` and `a_program_may_still_leave_its_job_on_purpose`, which both fail with the job as it was and with what ended forgotten, and the second with nothing put back; and `what_a_replying_chat_runs_in_git_bash_goes_on_while_another_measures`.
+  - `machine.rs`, `programs.rs` and `builds.rs`: a chat's work, what it left running and its make with such processes among them.
+- The icon: fourteen candidates in the real row, then five sturdier ones, dark and light, at 300% and at the 150% of the user's screen. The pause is cut out of a disc, so it reads as a state beside the green dot whose place it takes, and its bars are whole pixels at 14px.
+- Checks, on `development` at a9e4369 with the two commits: `cargo fmt --check`, Clippy with warnings denied and all 1,050 Rust tests (83 opt-in ignored) passed, `npm run check` found no problems in 5,645 files, the 98 unit tests that read what changed passed, the production build passed, and so did 43 browser tests of usage limits, the Viewer's too, sidebar motion, reservations, comparisons and snoozes. The whole suite runs before a release.
+- Not exercised: the native app with these changes, a reservation or a landing turn held across a real suite in it, Cygwin's own programs, and Windows on ARM.
+- Choices of mine, not confirmed: the pause rather than an outlined one, a pie of the time left, a stop sign, a hand or a lock, which the user was shown; that a program which leaves on purpose stays the user's, as before.
+
 ## Codex chat instructions in Settings — 2026-12-16
 
 The fourth of the user's nine Codex gaps: Settings had workspace-wide instructions for Claude chats alone.

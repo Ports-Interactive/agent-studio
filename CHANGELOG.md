@@ -5,6 +5,52 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.8 - 2026-12-16
+
+### Added
+
+- The sidebar shows this computer's CPU, memory and GPU, with Agent Studio's part apart from
+  everything else, as three level meters among its footer's buttons; Settings → Appearance can give
+  them a row of their own, leave a button alone or hide them. A press opens who uses what: each
+  chat, the app, your programs, the system, WSL, sessions outside Agent Studio and each GPU
+- Codex chats catch up with Codex's own app: /goal and /review, Implement this plan? on a finished
+  plan, the pictures its image generation draws, the model it routed a reply to, commands it leaves
+  running under Background work, and a context meter that counts to where Codex compacts
+- Codex's Persistent mode, the last stop of the Reasoning slider for a model that offers it: the
+  agent works on by itself for hours or days, tells you what it finds, asks without waiting and
+  rests between its checks, and what you send reaches it at once
+- Settings has workspace-wide Codex chat instructions beside Claude's, and a separate Codex profile
+  that shares this computer's context uses its config.toml, AGENTS.md, skills, rules and hooks
+  while keeping its own login, threads and memories
+- A turn a chat's CLI begins by itself, for a Monitor's event or a background command's end, shows
+  as a reply under a line naming what began it
+- The sub-agent panel shows the model each sub-agent runs and its reasoning effort
+
+### Changed
+
+- A chat's row in the sidebar shows one icon for what it does or waits for, and once a wait ends
+  it shows what the chat has under way, a build, tests, a game or a merge train, as its running
+  reply does
+- A chat stopped at its usage limit shows how much of the wait is left, in its row and on its card,
+  and no pending count counts it until it goes on or waits for you
+- A chat compacting its context says so in muted grey rather than in the colour of a reply at work
+
+### Fixed
+
+- What a chat runs through Git Bash, its browser tests included, counts as that chat's work and
+  programs instead of yours
+- A Codex chat waits for the computer as a Claude chat does, and a chat that works on rather than
+  waits hears that its window opened, its turn came or a slot was kept for it, instead of holding
+  other chats up without knowing
+- A chat's game or test run keeps its memory set aside for as long as it runs, and a build lets go
+  of its own sooner
+- Gemini no longer opens Google sign-in pages by itself or flashes a console window, and its CLI
+  updates from Settings like Claude Code and Codex, saying once why an update failed
+- Idle compaction no longer compacts a chat whose CLI is still at work in a turn of its own
+- A reply its computer interrupted no longer comes back as running from another device's old copy
+- A sub-agent started by another sub-agent shows its report as its result
+- The wire a message between chats travels draws as one line again on a busy computer
+
 ## 1.5.7 - 2026-12-14
 
 ### Added

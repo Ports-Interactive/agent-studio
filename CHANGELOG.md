@@ -5,6 +5,26 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.9 - 2026-12-17
+
+### Added
+
+- Model context warns about instruction files large enough to fill a model's context, or that an
+  agent reads only part of: its toolbar button carries a dot until you dismiss the warning, and a
+  file an agent cuts keeps it red and listed until it fits
+
+### Changed
+
+- An internal error ends only the reply or the window's request it happened in, which then shows
+  what failed and where, instead of closing the app with every chat's reply. Each one is kept in
+  the diagnostics folder
+- Agent Studio's guidance to chat agents is less than half as long: it says when to use each of its
+  tools and leaves how to the tools' own descriptions
+
+### Fixed
+
+- The app no longer closes when a chat's background work, such as a Monitor or a command left
+  running, ends after its reply did, or when another chat writes to it then
 ## 1.5.8 - 2026-12-16
 
 ### Added

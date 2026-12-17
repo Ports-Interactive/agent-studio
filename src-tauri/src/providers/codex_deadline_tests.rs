@@ -31,6 +31,13 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         'thread/goal/get' {
             [Console]::WriteLine('{"id":' + $id + ',"result":{"goal":null}}')
         }
+        'thread/backgroundTerminals/list' {
+            if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'server')) {
+                [Console]::WriteLine('{"id":' + $id + ',"result":{"data":[{"itemId":"srv","processId":"p1","command":"npm run dev","cwd":"C:\\work","osPid":4242,"cpuPercent":0.5,"rssKb":2048}],"nextCursor":null}}')
+            } else {
+                [Console]::WriteLine('{"id":' + $id + ',"result":{"data":[],"nextCursor":null}}')
+            }
+        }
         'thread/goal/set' {
             if ($request.params.origin -ne 'user') { exit 8 }
             # Codex goes on with an active goal by itself, a turn at a time, until it is achieved.
@@ -78,6 +85,13 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 $refusal = '{"message":"You''ve hit your usage limit. Try again at 3:05 PM.","codexErrorInfo":"usageLimitExceeded"}'
                 [Console]::WriteLine('{"method":"error","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","willRetry":false,"error":' + $refusal + '}}')
                 [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '","status":"failed","error":' + $refusal + '}}}')
+                continue
+            }
+            if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'server')) {
+                # A dev server the agent leaves running: its process outlives the turn.
+                [Console]::WriteLine('{"method":"item/started","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","item":{"type":"commandExecution","id":"srv","command":"npm run dev","processId":"p1","status":"inProgress"}}}')
+                [Console]::WriteLine('{"method":"item/completed","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","item":{"type":"agentMessage","id":"done","text":"The server runs.","phase":"final_answer"}}}')
+                [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '","status":"completed"}}}')
                 continue
             }
             if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'tool-progress')) {
@@ -325,6 +339,49 @@ async fn fixture_reply(
     process.kill().await;
     assert!(!active, "the goal is no longer active");
     (result, reported, healthy)
+}
+
+#[tokio::test]
+async fn a_command_codex_keeps_running_after_the_turn_is_left_running_in_the_background() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("server"), "").unwrap();
+    let mut process = fixture(root.path(), &root.path().join("unused"), false);
+    let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"Start the server"}]})).unwrap();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result.unwrap(),
+        ("complete".into(), "The server runs.".into())
+    );
+    let mut last = None;
+    while let Ok(event) = received.try_recv() {
+        if let RunEvent::Tool { tool } = event {
+            if tool.id == "codex:fixture:srv" {
+                last = Some(tool);
+            }
+        }
+    }
+    let server = last.expect("the server's call");
+    assert!(server.background && server.status == "running");
+    assert!(process.alive() && process.healthy);
+    process.kill().await;
 }
 
 #[tokio::test]

@@ -648,6 +648,12 @@ impl Decoder {
         }
         events
     }
+    /// A Codex command left running in the background as its turn ended (`ToolDecoder::left_running`).
+    pub fn left_running(&mut self, id: &str) -> Option<RunEvent> {
+        self.tools.left_running(id).map(|tool| RunEvent::Tool {
+            tool: Box::new(tool),
+        })
+    }
     /// Tool results decoded since the last call, for the executing computer's store.
     pub fn take_tool_outputs(&mut self) -> Vec<activity::CapturedOutput> {
         self.tools.take_outputs()

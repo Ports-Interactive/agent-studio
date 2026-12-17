@@ -503,6 +503,10 @@ pub async fn run(
         .then(|| crate::shutdown::stay_awake("A chat works in Persistent mode"))
         .flatten();
     questions.steering.carries();
+    // This reply reads the process's output from now on (`background_work`).
+    if let Some(watch) = &process.background {
+        watch.follow(&request.run_id);
+    }
     let mut decoder = Decoder::default();
     if let Some(began) = channel.and_then(EventSink::began) {
         decoder.time_from(began);
@@ -964,6 +968,7 @@ pub async fn run(
                         }
                         last_usage = usage.clone();
                     }
+                    if let (Some(watch), crate::protocol::RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
                 let outputs = decoder.take_tool_outputs();
@@ -1065,6 +1070,20 @@ pub async fn run(
             });
         }
     }
+    // Commands whose processes Codex keeps going after their calls returned are the chat's
+    // background work from now on, which the process's output tells the end of.
+    for item in background_terminals(process, &thread, &cancel).await {
+        if let Some(event) = decoder.left_running(&format!("codex:{thread}:{item}")) {
+            if let (Some(watch), crate::protocol::RunEvent::Tool { tool }) =
+                (&process.background, &event)
+            {
+                watch.tool(&request.run_id, tool);
+            }
+            if let Some(channel) = channel {
+                let _ = channel.send(event);
+            }
+        }
+    }
     // The billing route may only be available while this exact thread is loaded.
     // Optional read failure must never turn a successful reply into an error.
     let usage_id = process.next_id;
@@ -1102,6 +1121,62 @@ pub async fn run(
         }
     }
     Ok(("complete".into(), decoder.text))
+}
+
+/// The items of the commands Codex keeps running in the thread's background terminals
+/// (`thread/backgroundTerminals/list`, experimental in Codex 0.178), page by page. A Codex without
+/// it answers nothing of them.
+async fn background_terminals(
+    process: &mut Process,
+    thread: &str,
+    cancel: &CancellationToken,
+) -> Vec<String> {
+    let mut items = vec![];
+    let mut cursor: Option<String> = None;
+    loop {
+        let id = process.next_id;
+        process.next_id += 1;
+        let mut params = json!({"threadId":thread});
+        if let Some(cursor) = &cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let page = async {
+            let request =
+                json!({"id":id,"method":"thread/backgroundTerminals/list","params":params});
+            process
+                .stdin
+                .write_all(format!("{request}\n").as_bytes())
+                .await
+                .ok()?;
+            while let Some(line) = process.lines.recv().await {
+                let Line::Out(line) = line else { continue };
+                let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if value["id"] == id {
+                    return value.get("result").cloned();
+                }
+            }
+            None
+        };
+        let result = tokio::select! {
+            _ = cancel.cancelled() => None,
+            result = tokio::time::timeout(Duration::from_secs(5), page) => result.ok().flatten(),
+        };
+        let Some(result) = result else { break };
+        items.extend(
+            result["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|terminal| terminal["itemId"].as_str().map(String::from)),
+        );
+        cursor = result["nextCursor"].as_str().map(String::from);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    items
 }
 
 /// Keeps what Codex reported of the chat's goal, which the reply's next turns follow while it is

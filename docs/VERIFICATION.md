@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Commands a Codex chat leaves running show as background work — 2026-12-16
+
+The eighth of the user's nine Codex gaps: a dev server or watcher a Codex chat left running showed nowhere once its reply ended, and its call read unconfirmed.
+
+- Source and protocol, Codex at `rust-v0.178.0` and its `generate-ts --experimental`: unified exec keeps a command's process after its call returns (`codex-rs/core/src/unified_exec/async_watcher.rs`, whose `exit_watcher` sends one `ExecCommandEnd` for the turn that began it once the process exits), `commandExecution` items carry its `processId`, and the thread lists such processes (`thread/backgroundTerminals/list`: `itemId`, `processId`, `command`, `cwd`, `osPid`, `cpuPercent`, `rssKb`).
+- Change: Codex chats get the background watch Claude chats have; a Codex reply asks for the terminals as it ends, marks each call `background` and lists it, and the watch ends an entry at the command's `item/completed` on the parked process, recording its outcome in the saved reply.
+- Tests: `background_work::tests::a_codex_command_left_running_is_listed_until_codex_reports_its_end` (another thread's item and a following reply's call left alone, the failed outcome and its time); `providers::codex_chat::deadline_tests::a_command_codex_keeps_running_after_the_turn_is_left_running_in_the_background` against the fixture playing Codex.
+- Not tried against a real Codex chat leaving a server running.
+
 ## Codex goals and reviews — 2026-12-16
 
 The sixth and seventh of the user's nine Codex gaps: Codex's own `/review` and goals (`goals stable true` in `codex features list`) could not be reached, and a goal's state showed nowhere.

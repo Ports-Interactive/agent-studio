@@ -787,6 +787,18 @@ impl ToolDecoder {
     fn existing(&self, id: &str) -> Option<ToolActivity> {
         self.tools.iter().find(|t| t.id == id).cloned()
     }
+    /// A Codex command whose process went on after its turn ended, which Codex lists among the
+    /// thread's background terminals: it runs in the background, as a Claude command run so does.
+    pub fn left_running(&mut self, id: &str) -> Option<ToolActivity> {
+        let mut tool = self.existing(id)?;
+        if tool.status != "running" || tool.background {
+            return None;
+        }
+        tool.background = true;
+        let mut out = vec![];
+        self.publish(tool, &mut out);
+        out.pop()
+    }
     fn publish(&mut self, tool: ToolActivity, out: &mut Vec<ToolActivity>) {
         self.record(tool, out, false);
     }

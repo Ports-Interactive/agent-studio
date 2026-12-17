@@ -1,5 +1,12 @@
 # Verification — 2026-09-08
 
+## CLAUDE.md split into rule files by area — 2026-12-17
+
+- Before: CLAUDE.md held 174 rules in 400,978 bytes (about 100K tokens), all loaded at the start of every Claude chat in this repository, of which Codex read the first 32 KB; and a resumed Claude session attaches the whole file again whenever it changed, as most commits change it ([NATIVE-SESSIONS.md](NATIVE-SESSIONS.md)).
+- Change: CLAUDE.md keeps the 14 rules every change needs, the commit rules and an index of the areas (18,226 characters). The other 160 rules, word for word, and the new Model context rule are in 38 files of `.claude/rules/`, from 2.7K to 19.7K characters, all below the 40,000 characters from which Claude Code warns, each scoped with `paths` to its area's files. The script that moved them checked that each of the old file's 177 blocks appears exactly once.
+- Loading: Claude Code loads a file with `paths` when it reads, writes or edits a matching file ([its memory documentation](https://code.claude.com/docs/en/memory)); in this session it loaded `model-context.md` as `docs/CONTEXT.md` was edited. Codex on this computer gets them through the user's `~/.codex/hooks/claude-context` hook, whose `discover` returned CLAUDE.md at session start, and also `model-context.md` for `ModelContext.svelte`, both reservation files for `reservations/builds.rs`, `workflows.md` for a patch of `workflow-engine.ts` and `connections.md` for `providers.rs`, nothing more for `package.json`, and no warnings.
+- Branches that edit the old CLAUDE.md conflict with this commit when they merge: their rule goes to its area's file.
+
 ## Separate Codex profiles link to this computer's Codex home — 2026-12-16
 
 The last of the user's nine Codex gaps: a separate Claude profile is linked into `~/.claude`, and a separate Codex profile only had references to `AGENTS.md`, its memory summary and skills, and its MCP definitions as `-c` overrides.

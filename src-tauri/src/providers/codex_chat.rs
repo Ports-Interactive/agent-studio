@@ -67,6 +67,8 @@ fn plan_response(
 /// dynamic tool only in a namespace (`NAMESPACE`), whose calls name it.
 const HELD_BACK: &[&str] = &[
     "compare_files",
+    // A page now and then, whose description says how to make one (`artifacts::page_guidance`).
+    "show_artifact",
     "save_screen",
     "list_screens",
     "read_screen",
@@ -83,18 +85,20 @@ const HELD_BACK: &[&str] = &[
     // Loaded in a chat that begins in Persistent mode, whose agent calls it before every rest.
     UP_NEXT,
 ];
-/// The workflow tools held back too, except for an orchestrator, whose work they are. A static
-/// workflow's assistant reads and saves its workflow before every change, so workflow_read and
-/// workflow_save stay loaded.
+/// The workflow tools held back too, except for an orchestrator, whose work they are.
 const HELD_BACK_WORKFLOW: &[&str] = &[
     "workflow_list",
     "workflow_run",
     "workflow_status",
     "dynamic_start",
 ];
+/// The two a static workflow's assistant uses before every change, held back from every other
+/// chat but an orchestrator (requested 2026-12-17: "Defer more tools, especially workflow creation
+/// outside workflow conversations"): workflow_save's schema alone is some 7,000 characters.
+const HELD_BACK_UNLESS_ASSISTANT: &[&str] = &["workflow_read", "workflow_save"];
 /// The namespace of the tools held back, as Claude Code names Agent Studio's MCP server.
 pub const NAMESPACE: &str = "agent_studio";
-const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
+const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for showing the user a page as an artifact, comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
 
 /// The namespace of Agent Studio's waits, which a Codex that takes the flag offers outside code
 /// mode (`codex_gate::direct_waits_flag`): its model calls them as tools of their own, and its
@@ -156,11 +160,13 @@ fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
         request.workflow_tools(),
         orchestrator,
     ));
+    let assistant = request.workflow_assistant || orchestrator;
     let (held, mut tools): (Vec<Value>, Vec<Value>) = tools.into_iter().partition(|tool| {
         let name = tool["name"].as_str().unwrap_or_default();
         let used_often = name == UP_NEXT && request.agent.persists();
         (HELD_BACK.contains(&name) && !used_often)
             || (!orchestrator && HELD_BACK_WORKFLOW.contains(&name))
+            || (!assistant && HELD_BACK_UNLESS_ASSISTANT.contains(&name))
     });
     let held: Vec<Value> = held
         .into_iter()
@@ -1546,22 +1552,30 @@ mod tests {
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
         let (held, loaded) = split(dynamic_tools(&request, false));
         // Every tool held back is one the chat has, so a renamed tool fails here.
-        assert_eq!(held, sorted(&[HELD_BACK, HELD_BACK_WORKFLOW]));
-        // The ones replies use often stay loaded, the workflow assistant's two, and pc_wait,
-        // which a command the gate refuses names.
+        assert_eq!(
+            held,
+            sorted(&[HELD_BACK, HELD_BACK_WORKFLOW, HELD_BACK_UNLESS_ASSISTANT])
+        );
+        // The ones replies use often stay loaded, and pc_wait, which a command the gate refuses
+        // names.
         assert_eq!(
             loaded,
             [
                 "pc_wait",
                 "send_files",
-                "show_artifact",
                 "studio_ask_user",
                 "studio_update_plan",
-                "visualize",
-                "workflow_read",
-                "workflow_save"
+                "visualize"
             ]
         );
+        // A static workflow's assistant keeps the two it uses before every change.
+        let mut assistant = request.clone();
+        assistant.workflow_assistant = true;
+        let (held, loaded) = split(dynamic_tools(&assistant, false));
+        assert_eq!(held, sorted(&[HELD_BACK, HELD_BACK_WORKFLOW]));
+        assert!(HELD_BACK_UNLESS_ASSISTANT
+            .iter()
+            .all(|name| loaded.contains(&name.to_string())));
         // An orchestrator keeps the workflow tools loaded beside its own.
         request.mission = Some(super::super::workflow_calls::Binding {
             run_id: uuid::Uuid::new_v4().to_string(),
@@ -1571,6 +1585,7 @@ mod tests {
         assert_eq!(held, sorted(&[HELD_BACK]));
         assert!(HELD_BACK_WORKFLOW
             .iter()
+            .chain(HELD_BACK_UNLESS_ASSISTANT)
             .chain(&["dynamic_spawn", "dynamic_complete"])
             .all(|name| loaded.contains(&name.to_string())));
         // Calls from the namespace are Agent Studio's own, as are a chat's older top-level tools.
@@ -1628,10 +1643,11 @@ mod tests {
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
         let held = held_back_guidance(&request);
         assert!(
-            held.starts_with("compare_files, update_up_next, save_screen, "),
+            held.starts_with("compare_files, show_artifact, update_up_next, save_screen, "),
             "{held}"
         );
         assert!(held.contains(" and dynamic_start wait in your tool search, under agent_studio"));
+        assert!(held.contains("workflow_read, workflow_save, "));
         assert!(held.contains("read the description of the one you need"));
         assert!(request.guidance().contains(&held));
         // An unsaved chat has no workflow tools to hold back.

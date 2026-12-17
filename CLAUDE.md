@@ -24,6 +24,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `connections.md`: Connections, CLI detection, adding accounts, sign-in, account names and colors.
 - `shared-context.md`: one account's or the computer's instructions, memories, skills and MCP servers shared with other accounts; profiles linked to ~/.claude and ~/.codex.
 - `wsl.md`: WSL distributions as computers, their CLIs, launches and stops.
+- `agent-guidance.md`: what Agent Studio's guidance tells chat agents, and what it leaves to its tools' descriptions.
 - `native-sessions.md`: parked CLI processes, native sessions, account switches, tool access, Fast mode, structured output, chat instructions, transcript retention, reloads.
 - `codex-chats.md`: Codex's app-server threads, Persistent mode, goals and reviews.
 - `gemini-chats.md`: Gemini chats over Antigravity's Agent Client Protocol.

@@ -57,6 +57,7 @@ pub(crate) fn background_request(
         worktree: None,
         workflow: None,
         mission: None,
+        workflow_assistant: false,
         conversation_only: true,
         account_switch: false,
         forked: false,

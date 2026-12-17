@@ -9073,6 +9073,7 @@
       created: isNewConversation,
       remember: !bound,
       ...(bound?.mission ? { mission: bound.mission } : {}),
+      ...(bound?.assistant ? { assistant: true } : {}),
     });
   }
   /**
@@ -9120,6 +9121,7 @@
         runId,
         instructions: ORCHESTRATOR_INSTRUCTIONS,
         mission: { runId, role: 'orchestrator' as const },
+        assistant: false,
       };
     }
     rememberWorkflowMode('workflow');
@@ -9142,6 +9144,7 @@
       runId: undefined,
       instructions: assistantInstructions(workflowId),
       mission: undefined,
+      assistant: true,
     };
   }
   function addUserMessage(
@@ -9279,6 +9282,9 @@
       takeOver?: { reply: Message; wait: number; user: Message; itemId: string };
       // The mission a workflow's orchestrator chat drives, which gives it the mission tools.
       mission?: { runId: string; role: 'orchestrator' };
+      // A static workflow's assistant whose workflow was saved just now, before the workflow
+      // list names its chat.
+      assistant?: boolean;
       resume?: Message;
       // A compaction this computer runs while the chat is idle, which leaves the chat where
       // its list had it (src/lib/idle-compact.ts).
@@ -9290,6 +9296,8 @@
   ) {
     const { now, compact, takeOver, resume } = options;
     const mission = options.mission ?? workflows.missionOf(conversation.id);
+    const assistant =
+      options.assistant || workflows.workflowOf(conversation.id)?.kind === 'definition';
     const session = workspaceSession;
     // The reply taken over ends as it hands over, with the text it has now.
     const history = resume
@@ -9434,6 +9442,7 @@
                 ...(lastReply ? { lastReply } : {}),
                 ...(rewound ? { rewound: true } : {}),
                 ...(mission ? { mission } : {}),
+                ...(assistant ? { workflowAssistant: true } : {}),
                 ...(takeOver
                   ? {
                       takeOver: {

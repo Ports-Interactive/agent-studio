@@ -13,6 +13,11 @@ use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 pub const NAME: &str = "send_files";
+/// What a Claude chat's guidance says of send_files and compare_files, and a Codex chat's of
+/// compare_files, which it holds back: their descriptions (`GUIDANCE`, `COMPARE_GUIDANCE`) say
+/// the rest (requested 2026-12-17: "Reduce Agent Studio's injected instructions, removing duplication and loading specialized guidance when relevant").
+pub const POINTER: &str = "To show the user an image, a 3D model, a table, a document, a video or audio that exists on the computer running this conversation, call send_files (Claude: mcp__agent_studio__send_files).";
+pub const COMPARE_POINTER: &str = "To compare images or 3D models side by side, call compare_files (Claude: mcp__agent_studio__compare_files).";
 /// The comparison variant: two or more files side by side, which the reader turns, pans and
 /// zooms one at a time or all together.
 pub const COMPARE_NAME: &str = "compare_files";

@@ -821,6 +821,10 @@ pub struct RunRequest {
     pub worktree: Option<String>,
     #[serde(default)]
     pub workflow: Option<serde_json::Value>,
+    /// The chat is a static workflow's assistant, which reads and saves its workflow before every
+    /// change, so a Codex chat keeps workflow_read and workflow_save loaded (`codex_chat`).
+    #[serde(default)]
+    pub workflow_assistant: bool,
     // The mission this conversation orchestrates, which gives it the mission tools.
     #[serde(default)]
     pub mission: Option<workflow_calls::Binding>,
@@ -939,6 +943,25 @@ pub struct ChatMessage {
 }
 mod images;
 pub use images::ChatImage;
+/// A guidance text as an agent other than Claude reads it: without the parenthesized names Claude
+/// Code gives Agent Studio's tools, ` (Claude: mcp__agent_studio__visualize)`.
+fn without_claude_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(" (Claude: ") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find(')') {
+            Some(end) => rest = &rest[start + end + 1..],
+            None => {
+                rest = &rest[start..];
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 impl RunRequest {
     pub fn validate(&self) -> Result<(), String> {
         if self.agent.fast_mode.is_some()
@@ -1260,9 +1283,25 @@ impl RunRequest {
         let [tools, visuals, files, questions, screens, reservations, workflows] =
             self.capability_sections(studio_tools);
         if studio_tools {
-            let text = format!(
-                "{tools} {visuals} {files} {questions} {screens} {reservations} {workflows}"
-            );
+            let text = [
+                tools,
+                visuals,
+                files,
+                questions,
+                screens,
+                reservations,
+                workflows,
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+            // The names Claude Code gives Agent Studio's tools mean nothing to another agent.
+            let text = if self.uses_claude_visualizer() {
+                text
+            } else {
+                without_claude_names(&text)
+            };
             // Codex holds some of these tools back until the agent looks them up.
             let held = if self.uses_codex_server() {
                 codex_chat::held_back_guidance(self)
@@ -1303,20 +1342,18 @@ impl RunRequest {
         } else {
             "Do not use tools, inspect files, execute commands, or delegate.".to_string()
         };
-        let visuals = if self.uses_codex_server() || self.uses_claude_visualizer() {
-            visualize::GUIDANCE
-        } else {
-            ""
-        };
-        let questions = if self.uses_codex_server() || self.uses_claude_visualizer() {
-            questions::GUIDANCE
-        } else {
-            ""
-        };
-        let files = if self.tools_enabled()
-            && (self.uses_codex_server() || self.uses_claude_visualizer())
-        {
-            format!("{} {}", sent_files::GUIDANCE, sent_files::COMPARE_GUIDANCE)
+        // Each tool's description says how to use it: a Codex chat has visualize, send_files and
+        // studio_ask_user loaded, their descriptions in its tool list, and a Claude chat's tools
+        // wait in its tool search, so its guidance says what each is for and no more (requested
+        // 2026-12-17: "Reduce Agent Studio's injected instructions, removing duplication and
+        // loading specialized guidance when relevant").
+        let claude = self.uses_claude_visualizer();
+        let visuals = if claude { visualize::POINTER } else { "" };
+        let questions = if claude { questions::POINTER } else { "" };
+        let files = if self.tools_enabled() && claude {
+            format!("{} {}", sent_files::POINTER, sent_files::COMPARE_POINTER)
+        } else if self.tools_enabled() && self.uses_codex_server() {
+            sent_files::COMPARE_POINTER.into()
         } else {
             String::new()
         };
@@ -2110,6 +2147,7 @@ mod tests {
             worktree: None,
             workflow: None,
             mission: None,
+            workflow_assistant: false,
             conversation_only: false,
             account_switch: false,
             forked: false,
@@ -2564,10 +2602,10 @@ mod tests {
             let all = parts.join("\n");
             for guidance in [
                 crate::console::GUIDANCE,
-                visualize::GUIDANCE,
-                sent_files::GUIDANCE,
-                sent_files::COMPARE_GUIDANCE,
-                questions::GUIDANCE,
+                visualize::POINTER,
+                sent_files::POINTER,
+                sent_files::COMPARE_POINTER,
+                questions::POINTER,
             ] {
                 assert!(all.contains(guidance));
             }
@@ -2584,6 +2622,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_codex_chat_reads_no_names_claude_gives_the_tools_and_no_empty_sections() {
+        assert_eq!(
+            without_claude_names(
+                "Call a (Claude: mcp__x__a), then b (Claude: mcp__x__b, mcp__x__c); done."
+            ),
+            "Call a, then b; done."
+        );
+        assert_eq!(without_claude_names("Plain (unclosed"), "Plain (unclosed");
+        assert_eq!(
+            without_claude_names("Bad (Claude: open"),
+            "Bad (Claude: open"
+        );
+        for provider in ["codex", "claude"] {
+            let mut r = request();
+            r.agent.provider = provider.into();
+            r.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+            let guidance = r.guidance();
+            assert!(!guidance.contains("  "), "{provider}: {guidance}");
+            assert_eq!(guidance.contains("(Claude: "), provider == "claude");
+            // A Codex chat reads the held-back tools' names, a Claude chat what each is for.
+            assert_eq!(guidance.contains("under agent_studio"), provider == "codex");
+            assert!(guidance.contains("workflow_status with its id and wait: true"));
+            assert!(
+                guidance.contains(crate::reservations::tools::GUIDANCE) == (provider == "claude")
+            );
+        }
+    }
     /// What a chat agent is told it can do: in its first message, or for a Gemini chat in its
     /// system prompt, with Agent Studio's tools.
     fn told(r: &RunRequest) -> String {
@@ -2648,15 +2714,44 @@ mod tests {
                 provider == "claude"
             );
             assert!(!told(&r).contains("only when the user asks"));
-            // So do the tools that show files, singly and side by side.
-            for guidance in [sent_files::GUIDANCE, sent_files::COMPARE_GUIDANCE] {
-                assert!(told(&r).contains(guidance));
-                // A Gemini chat reads them as system text, and only where its tools reach it.
+            // So do the tools that show files, singly and side by side: a Claude chat what each
+            // is for, its tool search holding the rest, a Codex chat compare_files alone, since it
+            // has send_files loaded with its description, and a Gemini chat their whole
+            // descriptions as system text, only where its tools reach it.
+            let files: &[&str] = match provider {
+                "claude" => &[sent_files::POINTER, sent_files::COMPARE_POINTER],
+                "codex" => &[sent_files::COMPARE_POINTER],
+                _ => &[sent_files::GUIDANCE, sent_files::COMPARE_GUIDANCE],
+            };
+            for guidance in files {
+                // A Codex chat reads them without the names Claude gives the tools.
+                let guidance = &if provider == "codex" {
+                    without_claude_names(guidance)
+                } else {
+                    guidance.to_string()
+                };
+                assert!(told(&r).contains(guidance.as_str()));
                 if provider == "gemini" {
                     assert!(!r.prompt().contains(guidance));
                     assert!(!r.gemini_system_prompt(false).contains(guidance));
                 }
             }
+            // A Claude or Codex chat reads no tool's whole description in its guidance, nor how to
+            // make a page where its tool says it.
+            if provider != "gemini" {
+                for long in [
+                    sent_files::GUIDANCE,
+                    sent_files::COMPARE_GUIDANCE,
+                    visualize::GUIDANCE,
+                    questions::GUIDANCE,
+                ] {
+                    assert!(!told(&r).contains(long), "{provider}");
+                }
+            }
+            assert_eq!(
+                told(&r).contains("Make it a finished, polished page"),
+                provider == "gemini"
+            );
             // And to name a fence's language, so the commands it gives can run in a console.
             assert!(told(&r).contains(crate::console::GUIDANCE));
             assert_eq!(
@@ -2666,6 +2761,7 @@ mod tests {
             r.conversation_only = true;
             assert!(!r.prompt().contains(crate::console::GUIDANCE));
             assert!(!r.prompt().contains(sent_files::COMPARE_GUIDANCE));
+            assert!(!r.prompt().contains(sent_files::COMPARE_POINTER));
             assert!(r.prompt().contains("Do not use tools"));
             assert!(!r.prompt().contains("Make it a finished, polished page"));
             let exe = Executable {

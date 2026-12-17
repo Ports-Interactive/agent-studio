@@ -1920,7 +1920,7 @@ mod tests {
         let context = r.native_context().unwrap();
         assert!(
             context.contains("began in Claude Code")
-                && context.contains(super::super::visualize::GUIDANCE)
+                && context.contains(super::super::visualize::POINTER)
         );
         assert!(!context.contains("Imported question") && !context.contains("Imported answer"));
         assert_eq!(r.native_user_text(), "Next");
@@ -1947,7 +1947,7 @@ mod tests {
         r.native_session = Some(session);
         let context = r.native_context().unwrap();
         assert!(context.contains("began in Codex"));
-        assert!(!context.contains(super::super::visualize::GUIDANCE));
+        assert!(!context.contains(super::super::visualize::POINTER));
         // Naming a fence's shell needs no tool, so the thread learns it too.
         assert!(context.contains(crate::console::GUIDANCE));
         // A rewind before the first reply replaced the history the imported session holds.
@@ -3662,7 +3662,7 @@ mod tests {
         r.native_session = Session::prepare(root.path(), &r).unwrap();
         // A new session reads the guidance with its first message, and is never told again.
         let first = r.stdin_payload();
-        assert!(first.contains("then reserve the computer with pc_reserve"));
+        assert!(first.contains(crate::reservations::tools::GUIDANCE));
         assert!(!first.contains("added this guidance"));
         let s = r.native_session.take().unwrap();
         assert!(!s.reservations_rule_changed);

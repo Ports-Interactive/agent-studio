@@ -13,6 +13,9 @@ mod plan_approval;
 pub use draft::Draft;
 pub use plan_approval::{refuse_tool, PlanApproval};
 
+/// What a Claude chat's guidance says of studio_ask_user, whose description (`GUIDANCE`) says the
+/// rest; a Codex chat has the tool loaded (requested 2026-12-17: "Reduce Agent Studio's injected instructions, removing duplication and loading specialized guidance when relevant").
+pub const POINTER: &str = "When you need clarification or a decision from the user, call studio_ask_user (Claude: mcp__agent_studio__studio_ask_user), and never ask for passwords, tokens or other secrets.";
 pub const GUIDANCE: &str = "When you need clarification or a decision from the user, call studio_ask_user (Claude: mcp__agent_studio__studio_ask_user). Ask concise questions with stable ids and optional choices. Set multiSelect=false for one answer (radio buttons), or true only when multiple answers are allowed (checkboxes), independently for each question. Multiple questions do not imply multiple answers per question. The tool waits for explicitly submitted answers or a skip; never assume a default was accepted. Use it only in the parent conversation. Do not request passwords, tokens or other secrets. Native request_user_input and AskUserQuestion are also supported.";
 pub fn tool() -> Value {
     json!({"name":"studio_ask_user","description":GUIDANCE,"inputSchema":{

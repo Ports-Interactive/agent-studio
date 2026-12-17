@@ -156,7 +156,8 @@ async fn installed_codex_saves_a_screen_whose_action_runs() {
 
 /// What the installed CLI records of a chat at Default reasoning (requested 2026-11-19): every
 /// reply, on a new process and on the one it keeps, runs at the level the profile configures, the
-/// tools a chat uses now and then stay out of its requests, and nothing asks for sub-agents.
+/// tools a chat uses now and then stay out of its requests, nothing asks for sub-agents, and the
+/// guidance repeats no tool's description.
 #[tokio::test]
 #[ignore = "Opt-in installed Codex CLI test; uses subscription capacity for two short replies."]
 async fn installed_codex_runs_default_reasoning_at_the_profiles_level_with_tools_held_back() {
@@ -282,6 +283,15 @@ async fn installed_codex_runs_default_reasoning_at_the_profiles_level_with_tools
         .unwrap_or_default();
     assert!(offered.contains("send_files"), "the often-used tools stay");
     assert!(!offered.contains("Save a screen"), "save_screen waits");
+    // So do show_artifact and, outside a static workflow's assistant, workflow_save (2026-12-17).
+    assert!(
+        !offered.contains("Show the user a page you wrote"),
+        "show_artifact waits"
+    );
+    assert!(
+        !offered.contains("Create or replace a static workflow"),
+        "workflow_save waits"
+    );
     let guidance = lines
         .iter()
         .filter(|line| line["payload"]["role"] == "user")
@@ -289,6 +299,10 @@ async fn installed_codex_runs_default_reasoning_at_the_profiles_level_with_tools
         .find(|text| text.contains("You are having a conversation in Agent Studio"))
         .unwrap();
     assert!(!guidance.contains("sub-agents") && !guidance.contains("delegate"));
+    // The guidance leaves how to use a tool to its description, and Claude's names of the tools
+    // out.
+    assert!(!guidance.contains("Ask concise questions with stable ids"));
+    assert!(!guidance.contains("mcp__agent_studio__"));
     eprintln!(
         "Default ran at {configured:?} on both replies ({efforts:?}); held back {deferred} among others; offered {} characters of additional tools; {}",
         offered.len(),

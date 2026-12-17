@@ -2971,10 +2971,9 @@ async fn installed_claude_hears_the_guidance_again_after_a_compaction() {
     // The project folder named after the throwaway folder holds only this test's files.
     std::fs::remove_dir_all(transcript.parent().unwrap()).unwrap();
     assert_eq!(status, "complete");
-    assert!(
-        heard.len() > 1,
-        "The guidance follows the boundary in pieces"
-    );
+    // In one piece since the guidance leaves how to use each tool to its description (5,470
+    // characters on 2026-12-17), in several before.
+    assert!(!heard.is_empty(), "The guidance follows the boundary");
     assert!(heard
         .iter()
         .all(|entry| !entry.contains("<persisted-output>")));

@@ -597,6 +597,9 @@ export type RunRequest = {
   // The mission this conversation orchestrates (docs/WORKFLOWS.md), which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };
+  // A static workflow's assistant, which reads and saves its workflow before every change, so a
+  // Codex chat keeps workflow_read and workflow_save loaded among its tools.
+  workflowAssistant?: boolean;
   // A message sent while the conversation's Claude reply only waits for background work: that
   // reply hands this one its process and ends. `messages` are the user message and the reply
   // placeholder the conversation gains once the host confirms, on the executing host as well.

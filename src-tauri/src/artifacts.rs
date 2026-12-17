@@ -2,8 +2,12 @@ use std::io::Write;
 use tauri::Manager;
 
 /// How a Codex chat delivers an artifact: a page it writes to a file and shows with
-/// show_artifact, which previews it (`providers/artifact_tool.rs`).
-const TOOL: &str = "When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, make it an artifact with the show_artifact tool: write the complete page to an .html file (an .svg file for a standalone drawing) in a temporary folder, outside the project unless the user wants it there, and call show_artifact with a stable id, a short title and the file's absolute path. Agent Studio shows it in your reply as a card that opens the page in a sandboxed viewer, and the result returns screenshots of the page at the viewer's widths in light and dark themes with the problems found. Fix what they show in the file and call show_artifact again with the same id until the page looks finished, then place <!-- artifact:ID --> on its own line between blank lines in your final answer, where the page belongs, introduced in a sentence or two; never paste its source or a fenced copy. Use visualize for a visual that sits among your explanation instead. Do not create an artifact unless it serves the user's request.";
+/// show_artifact, which previews it (`providers/artifact_tool.rs`). Its guidance says when; the
+/// tool's description, which it reads as it looks the tool up, says how (`page_guidance`;
+/// requested 2026-12-17: "Reduce Agent Studio's injected instructions, removing duplication and loading specialized guidance when relevant").
+const TOOL: &str = "When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, make it an artifact with show_artifact, whose description says how. Do not create an artifact unless it serves the user's request.";
+/// How a Codex chat makes a page, in show_artifact's description.
+const WRITING: &str = "Write the complete page to an .html file (an .svg file for a standalone drawing) in a temporary folder, outside the project unless the user wants it there. Introduce it in your answer in a sentence or two and never paste its source or a fenced copy, and use visualize instead for a visual that sits among your explanation.";
 /// A page in a named html or svg fence, which the window shows as a card that opens it
 /// (`src/lib/artifacts.ts`).
 const FENCE: &str = "one fenced html block (svg for a standalone drawing) holding the complete page, its opening fence naming it after the language, as in ```html Release dashboard. Agent Studio shows that block as a card that opens the page in a sandboxed viewer, never as code, so introduce it in a sentence or two rather than repeating or summarizing its source.";
@@ -28,16 +32,24 @@ pub enum Delivery {
     /// without them.
     ClaudeAi,
 }
+/// What a fenced page must keep to in the viewer, for a Claude chat whose artifact tools are not
+/// there (`PAGE_RULES` in short: Claude publishes its pages to claude.ai).
+const PAGE_LIMITS: &str = "scripts load only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net/npm/ and https://unpkg.com, pinned to an exact version, and stylesheets and fonts also from Google Fonts; every other host, fetch, XHR and WebSocket is blocked without an error, so inline the data the page shows. Make it a finished page that reads well in light and dark themes and about 390px wide.";
 /// What makes a page good in the sandboxed viewer that renders it (the constant
 /// `artifact-preview.html` under `PAGE_CSP` below).
 const PAGE_RULES: &str = "Make it a finished, polished page. Libraries and fonts: scripts load only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net/npm/ and https://unpkg.com, pinned to an exact version (react@18.3.1, never a range or @latest) and placed before the inline script that uses them; stylesheets and fonts may come from those CDNs and from Google Fonts (fonts.googleapis.com and fonts.gstatic.com), with a system font stack as fallback. Everything else is blocked without an error: other hosts, images that are not inline SVG or data: URIs, and every fetch, XHR or WebSocket, a library's own included, so inline the data the page shows. Theme-aware: define the palette as CSS custom properties on :root, redefine them under @media (prefers-color-scheme: dark), give body an explicit background and text color, and keep contrast readable in both themes. Responsive: it opens in a wide dialog or in a side panel or phone about 390px wide, so let rows wrap or stack, never let the page scroll sideways, and give wide tables and code their own overflow-x: auto container. Designed: a clear title and hierarchy, a consistent spacing scale, a comfortable line length for prose, restrained color with one accent, and tabular figures; organize long material with a contents list, sections or tabs. Code: show it in pre blocks with line numbers where they help, highlighted with highlight.js or Prism from cdnjs, and keep long lines scrollable rather than cut off. Give the page a <title> matching its name.";
 
+/// What show_artifact's description says of making a page.
+pub fn page_guidance() -> String {
+    format!("{WRITING} {PAGE_RULES}")
+}
+
 /// The artifact guidance of a chat agent.
 pub fn guidance(delivery: Delivery) -> String {
     match delivery {
-        Delivery::Tool => format!("{TOOL} {PAGE_RULES}"),
+        Delivery::Tool => TOOL.into(),
         Delivery::Fence => format!("When a request calls for a page the user opens beside the chat, such as a document, report, explainer, diagram, dashboard, prototype or small tool, deliver it as an artifact: {FENCE} Do not create an artifact unless it serves the user's request. {PAGE_RULES}"),
-        Delivery::ClaudeAi => format!("{PUBLISH_PAGES} Only when this conversation has neither the Artifact tool nor the claude-artifacts tools, or they refuse to publish here, deliver the page as an artifact of Agent Studio's instead: {FENCE} For a fenced page: {PAGE_RULES}"),
+        Delivery::ClaudeAi => format!("{PUBLISH_PAGES} Only when this conversation has neither the Artifact tool nor the claude-artifacts tools, or they refuse to publish here, deliver the page as an artifact of Agent Studio's instead: {FENCE} For a fenced page: {PAGE_LIMITS}"),
     }
 }
 

@@ -50,11 +50,16 @@ const DESCRIPTION: &str = "Show the user a page you wrote to a file as an artifa
 /// How a Codex script reads the result: its code mode hands a dynamic tool's result to the
 /// script as one string, the text with each screenshot inlined as a data URL, and the model sees
 /// only what the script passes to text() and image() (checked with Codex 0.162 on 2026-10-14).
-const CODEX_SCRIPT: &str = " Called from an exec script, it returns one string: the report, then each view's label and screenshot as a data:image/png URL. Print the report without the image data and show every screenshot, as in: const r = await tools.show_artifact({id, title, path}); const shots = /data:image\\/png;base64,[A-Za-z0-9+\\/=]+/g; text(r.replace(shots, '')); for (const m of r.matchAll(shots)) image(m[0]);";
+const CODEX_SCRIPT: &str = " Called from an exec script, it returns one string: the report, then each view's label and screenshot as a data:image/png URL. Print the report without the image data and show every screenshot, as in: const r = await tools.agent_studio__show_artifact({id, title, path}); const shots = /data:image\\/png;base64,[A-Za-z0-9+\\/=]+/g; text(r.replace(shots, '')); for (const m of r.matchAll(shots)) image(m[0]);";
 
 /// The Codex dynamic tool.
 pub fn codex_tool() -> Value {
-    json!({"type":"function","name":NAME,"description":format!("{DESCRIPTION}{CODEX_SCRIPT}"),"deferLoading":false,"inputSchema":{
+    // A Codex chat holds it back (`codex_chat::HELD_BACK`) and reads how to make a page here.
+    let description = format!(
+        "{DESCRIPTION} {}{CODEX_SCRIPT}",
+        crate::artifacts::page_guidance()
+    );
+    json!({"type":"function","name":NAME,"description":description,"deferLoading":false,"inputSchema":{
         "type":"object","properties":{
             "id":{"type":"string","minLength":1,"pattern":"^[a-zA-Z0-9_-]+$","description":"Stable identifier; reuse it to replace this artifact within the current reply."},
             "title":{"type":"string","minLength":1,"description":"A short name, shown on the card and above the page."},
@@ -215,7 +220,12 @@ impl ArtifactShower {
         if value["method"] != "item/tool/call" || p["tool"] != NAME {
             return None;
         }
-        let result = if !root.is_empty() && p["threadId"] == root && p["namespace"].is_null() {
+        // Held back in Agent Studio's namespace since 2026-12-17; a thread begun before calls it
+        // at the top.
+        let result = if !root.is_empty()
+            && p["threadId"] == root
+            && super::codex_chat::own_namespace(&p["namespace"])
+        {
             self.submit(&p["arguments"], staging).await
         } else {
             Err("Artifacts must be shown by the parent conversation.".into())
@@ -414,17 +424,20 @@ mod tests {
             assert_eq!(response["result"]["success"], false);
             assert!(event.is_none());
         }
-        // The parent's own call reaches the file, which must exist.
-        let (response, event) = shower
-            .codex(&call("root", Value::Null), "root", &staging)
-            .await
-            .unwrap();
-        assert_eq!(response["result"]["success"], false);
-        assert!(event.is_none());
-        assert!(response["result"]["contentItems"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Nothing was shown"));
+        // The parent's own call reaches the file, which must exist: in Agent Studio's namespace,
+        // where a new thread holds the tool back, or at the top, where an older one has it.
+        for namespace in [json!(super::super::codex_chat::NAMESPACE), Value::Null] {
+            let (response, event) = shower
+                .codex(&call("root", namespace), "root", &staging)
+                .await
+                .unwrap();
+            assert_eq!(response["result"]["success"], false);
+            assert!(event.is_none());
+            assert!(response["result"]["contentItems"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Nothing was shown"));
+        }
         assert!(!shower.has_artifacts());
     }
 

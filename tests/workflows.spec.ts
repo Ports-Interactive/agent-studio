@@ -11,6 +11,7 @@ type Request = {
   conversationId: string;
   agent: { provider: string; reasoning: string; instructions: string };
   mission?: { runId: string; role: string };
+  workflowAssistant?: boolean;
   messages: { role: string; text: string }[];
 };
 const requests = (page: Page) =>
@@ -153,6 +154,9 @@ test('a static workflow starts from a chat and shows its graph, its chat beside 
   expect(assistant.agent.provider).toBe('claude');
   expect(assistant.agent.reasoning).toBe('max');
   expect(assistant.mission).toBeUndefined();
+  // Its replies keep loaded the two workflow tools it uses before every change, which a Codex
+  // chat otherwise finds in its tool search, from the first, before the workflow list names it.
+  expect(assistant.workflowAssistant).toBe(true);
   const workflowId = assistant.agent.instructions.match(/workflow ([0-9a-f-]{36})/)?.[1];
   expect(workflowId).toBeTruthy();
   expect(assistant.messages.at(-1)?.text).toBe('Write about swords every morning.');
@@ -463,6 +467,7 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   // Its agent's chat opens where the workflow's chat goes, to read, with the way back.
   await expect.poll(async () => (await requests(page)).length).toBe(2);
   const draft = (await requests(page))[1];
+  expect(draft.workflowAssistant).toBeUndefined();
   await graph.getByRole('button', { name: 'Open the chat of Draft' }).click();
   await expect(page.locator('.page-title')).toHaveText('Poster · Draft');
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
@@ -936,6 +941,7 @@ test('a dynamic workflow starts from a chat and its orchestrator works in it', a
   await expect.poll(async () => (await requests(page)).length).toBe(1);
   const [orchestrator] = await requests(page);
   expect(orchestrator.mission?.role).toBe('orchestrator');
+  expect(orchestrator.workflowAssistant).toBeUndefined();
   expect(orchestrator.messages.at(-1)?.text).toBe('Make every asset of the game, reviewed.');
   expect(orchestrator.agent.instructions).toMatch(
     /orchestrator of an Agent Studio dynamic workflow/,
@@ -968,6 +974,7 @@ test('a dynamic workflow starts from a chat and its orchestrator works in it', a
   await expect.poll(async () => (await requests(page)).length).toBe(2);
   const worker = (await requests(page))[1];
   expect(worker.mission).toBeUndefined();
+  expect(worker.workflowAssistant).toBeUndefined();
   await expect(panel.locator('.workflow-card').filter({ hasText: 'Sword model' })).toBeVisible();
   // While it runs, the sidebar's list counts its time and it leads the Agent mode's Active list.
   const item = (await workflowList(page))
@@ -1116,6 +1123,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
   await send(page, 'Every morning, collect the game news and summarise it.');
   await expect.poll(async () => (await requests(page)).length).toBe(1);
   const [first] = await requests(page);
+  expect(first.workflowAssistant).toBeUndefined();
   await reply(page, first.runId, 'Here are three sources to watch.');
   await page.getByRole('button', { name: 'Make a workflow' }).click();
   await page
@@ -1130,6 +1138,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
     /^Turn what we discussed in this conversation into this Agent Studio workflow/,
   );
   expect(assistant.agent.instructions).toMatch(/workflow [0-9a-f-]{36}/);
+  expect(assistant.workflowAssistant).toBe(true);
   // Its graph shows with the chat beside it, its earlier messages kept.
   const graph = page.locator('.workflow-main');
   await expect(graph.locator('.workflow-card')).toHaveCount(1);
@@ -1155,6 +1164,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
   await send(page, 'Ship the demo build.');
   await expect.poll(async () => (await requests(page)).length).toBe(3);
   const second = (await requests(page))[2];
+  expect(second.workflowAssistant).toBeUndefined();
   await reply(page, second.runId, 'The demo needs a build and a page.');
   await page.getByRole('button', { name: 'Make a workflow' }).click();
   await page
@@ -1165,6 +1175,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
   const orchestrator = (await requests(page))[3];
   expect(orchestrator.conversationId).toBe(second.conversationId);
   expect(orchestrator.mission?.role).toBe('orchestrator');
+  expect(orchestrator.workflowAssistant).toBeUndefined();
   expect(orchestrator.agent.instructions).toMatch(
     /orchestrator of an Agent Studio dynamic workflow/,
   );

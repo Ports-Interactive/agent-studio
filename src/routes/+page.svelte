@@ -106,7 +106,6 @@
     Flag,
     Columns3,
     TimerReset,
-    BatteryLow,
     Play,
     Mail,
     Moon,
@@ -143,6 +142,7 @@
   } from '$lib/sidebar-motion';
   import MessageFlights from '$lib/components/MessageFlights.svelte';
   import CompactingMark from '$lib/components/CompactingMark.svelte';
+  import LimitMark from '$lib/components/LimitMark.svelte';
   import GaugeMark from '$lib/components/GaugeMark.svelte';
   import HourglassMark from '$lib/components/HourglassMark.svelte';
   import WorkMark from '$lib/components/WorkMark.svelte';
@@ -10080,10 +10080,8 @@
           size={14}
           class="conversation-snoozed"
           aria-hidden="true"
-        />{:else if icon?.kind === 'limited'}<BatteryLow
-          size={14}
+        />{:else if icon?.kind === 'limited'}<LimitMark
           class="conversation-limited"
-          aria-hidden="true"
         />{:else if icon?.kind === 'monitor'}<MonitorMark
           class="conversation-monitoring"
         />{:else if icon?.kind === 'reserving'}<GaugeMark

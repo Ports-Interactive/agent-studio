@@ -1377,8 +1377,8 @@ pre {
 .conversation-item.current :is(.conversation-snoozed, .conversation-resting) {
   color: var(--text-muted);
 }
-/* A chat whose usage limit holds it back shows a battery run low until it goes on or its limit
-   resets (requested 2026-12-16), as the card of the reply that stopped does. */
+/* A chat whose usage limit holds it back is paused until it goes on or its limit resets
+   (requested 2026-12-16), as the card of the reply that stopped shows too (LimitMark.svelte). */
 .conversation-item .conversation-limited {
   flex: none;
   color: var(--warning);

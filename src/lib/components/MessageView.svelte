@@ -15,7 +15,6 @@
     ExternalLink,
     FoldVertical,
     ShipWheel,
-    BatteryLow,
     TimerReset,
     Workflow,
     Activity,
@@ -43,12 +42,14 @@
     switchedTo,
     type ReplyTimeTotal,
   } from '$lib/replies';
+  import { limitWait } from '$lib/limit-resets';
   import { replyUsageLimit, savedLimitComment } from '$lib/usage-limits';
   import type { LimitUse } from '$lib/limit-use';
   import { continueLabel } from '$lib/auto-continue';
   import { clock as ticks } from '$lib/clock';
   import { modelMark } from '$lib/model-marks';
   import ModelMark from './ModelMark.svelte';
+  import LimitMark from './LimitMark.svelte';
   import { separateMemory, summarizeFileChanges, type SeparatedChanges } from '$lib/file-changes';
   import ToolActivity from './ToolActivity.svelte';
   import { closingComment, replyParts } from '$lib/activity-groups';
@@ -539,7 +540,7 @@
     </div>{/if}
   {#if limit}<div class="usage-limit" role="status">
       <div class="usage-limit-line">
-        <BatteryLow size={15} aria-hidden="true" />
+        <LimitMark wait={limitWait(message)} size={15} />
         <div class="usage-limit-text">
           <p>{limit.text}</p>
           {#if continuation?.held}{#if Date.parse(continuation.at) <= ticks.now}<p

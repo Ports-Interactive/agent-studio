@@ -37,6 +37,49 @@ export function plannedReset(plan: AutoContinue): number | undefined {
   return Number.isFinite(at) ? at - settle : undefined;
 }
 
+/** When a reply stopped. */
+const stoppedAt = (reply: Message) => Date.parse(reply.createdAt) + (reply.durationMs ?? 0);
+
+/**
+ * When the limit that stopped a reply resets, as its plan reckons it or the provider's line names
+ * it; nothing where neither does. `provider` is its chat's, for a reply that did not record its own.
+ */
+function resetOf(reply: Message, provider?: ProviderId): number | undefined {
+  const planned = reply.autoContinue && plannedReset(reply.autoContinue);
+  if (planned !== undefined) return planned;
+  const agent = reply.settings?.provider ?? provider;
+  const text = replyUsageLimit(reply)?.text;
+  const stopped = stoppedAt(reply);
+  return agent && text && Number.isFinite(stopped)
+    ? (namedReset(text, agent, stopped) ?? undefined)
+    : undefined;
+}
+
+/** A chat's wait for the usage limit that stopped its reply: from then until it is over. */
+export interface LimitWait {
+  from: number;
+  until: number;
+}
+
+/**
+ * The wait of a reply a usage limit stopped, which the limit's icon shows running out: until its
+ * chat goes on by itself or, where it will not, until the limit resets. Nothing where neither its
+ * plan nor the provider's line says when.
+ */
+export function limitWait(reply: Message, provider?: ProviderId): LimitWait | undefined {
+  const from = stoppedAt(reply);
+  const reset = resetOf(reply, provider);
+  if (reset === undefined || !Number.isFinite(from)) return undefined;
+  const plan = reply.autoContinue;
+  return { from, until: plan && !plan.off && !plan.held ? reset + settle : reset };
+}
+
+/** How much of a wait is left, in whole percent: some of it until it is over. */
+export function limitLeft({ from, until }: LimitWait, now: number): number {
+  if (now >= until) return 0;
+  return Math.min(100, Math.max(1, Math.ceil((100 * (until - now)) / (until - from))));
+}
+
 /**
  * Until when a usage limit holds a chat back, or nothing where none does (requested 2026-12-16:
  * "show a icon when the chat had hit it's usage limit and don't count it as "pending""). Until then
@@ -52,19 +95,12 @@ export function limitedUntil(chat: LimitedChat): number | undefined {
   // A compaction Agent Studio ran while the chat was idle leaves it as the reply before it did.
   if (!reply || reply.idleCompact) return undefined;
   const plan = reply.autoContinue;
-  const planned = plan && plannedReset(plan);
-  if (plan && !plan.off)
+  if (plan && !plan.off) {
+    const planned = plannedReset(plan);
     return planned === undefined ? Infinity : plan.held ? planned : planned + settle + late;
+  }
   if (chat.archived) return undefined;
-  const provider = reply.settings?.provider ?? chat.settings?.provider;
-  const stopped = Date.parse(reply.createdAt) + (reply.durationMs ?? 0);
-  return (
-    planned ??
-    (provider && Number.isFinite(stopped)
-      ? namedReset(replyUsageLimit(reply)!.text, provider, stopped)
-      : undefined) ??
-    Infinity
-  );
+  return resetOf(reply, chat.settings?.provider) ?? Infinity;
 }
 /** Whether a usage limit holds a chat back now (`limitedUntil`). */
 export const atLimit = (chat: LimitedChat, now = Date.now()) => (limitedUntil(chat) ?? 0) > now;

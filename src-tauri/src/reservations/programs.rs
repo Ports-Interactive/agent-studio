@@ -48,44 +48,16 @@ pub fn left_running(
     windows: &HashSet<u32>,
 ) -> HashMap<String, Vec<Program>> {
     let index: HashMap<u32, &Process> = reading.processes.iter().map(|p| (p.pid, p)).collect();
-    // A process's parent, unless its id now belongs to a process that began after it.
-    let parent = |p: &Process| {
-        index
-            .get(&p.parent)
-            .copied()
-            .filter(|q| q.pid != p.pid && q.began <= p.began)
-    };
-    let mut left: HashMap<u32, &str> = HashMap::new();
+    let mut programs: HashMap<(&str, u32), Program> = HashMap::new();
     for process in &reading.processes {
-        let Some(chat) = members.chats.get(&process.pid) else {
+        let pid = process.pid;
+        // Its CLI's when its line reaches the CLI, else left running with the topmost of it.
+        let line = super::machine::line(process, &index, members);
+        let (Some(chat), Some(top)) = (members.chats.get(&pid), line.last()) else {
             continue;
         };
-        // Its CLI's when a chain of parents within the chat's job reaches the CLI.
-        let mut current = process;
-        let mut cli = false;
-        for _ in 0..256 {
-            if members.roots.get(&current.pid) == Some(chat) {
-                cli = true;
-                break;
-            }
-            match parent(current) {
-                Some(next) if members.chats.get(&next.pid) == Some(chat) => current = next,
-                _ => break,
-            }
-        }
-        if !cli {
-            left.insert(process.pid, chat);
-        }
-    }
-    let mut programs: HashMap<(&str, u32), Program> = HashMap::new();
-    for (&pid, &chat) in &left {
-        let process = index[&pid];
-        let mut top = process;
-        for _ in 0..256 {
-            match parent(top) {
-                Some(next) if left.get(&next.pid) == Some(&chat) => top = next,
-                _ => break,
-            }
+        if members.roots.get(&top.pid) == Some(chat) {
+            continue;
         }
         let program = programs.entry((chat, top.pid)).or_insert_with(|| Program {
             pid: top.pid,
@@ -103,6 +75,14 @@ pub fn left_running(
         }
         program.window |= windows.contains(&pid);
     }
+    // A console's host goes once the programs in it did: it is none of its own.
+    programs.retain(|_, program| {
+        program.processes.len() > 1
+            || !matches!(
+                program.name.to_ascii_lowercase().as_str(),
+                "conhost.exe" | "openconsole.exe"
+            )
+    });
     let mut by_chat: HashMap<String, Vec<Program>> = HashMap::new();
     for ((chat, _), mut program) in programs {
         program.processes.sort_unstable();
@@ -834,6 +814,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    use super::super::jobs::Ancestor;
     use super::*;
 
     fn process(pid: u32, parent: u32, name: &str, memory: u64, began: u64) -> Process {
@@ -867,26 +848,45 @@ mod tests {
                 // An editor a command started and let go: its parent is gone.
                 process(20, 99, "UnrealEditor.exe", 14 << 30, 20),
                 process(21, 20, "ShaderCompileWorker.exe", 1 << 29, 21),
+                // What a script in Git Bash runs, whose parent ended as it began.
+                process(14, 98, "node.exe", 1 << 28, 14),
+                process(15, 14, "msedge.exe", 1 << 28, 15),
                 // A server whose parent id another, later process took.
                 process(30, 40, "node.exe", 1 << 28, 30),
                 process(40, 1, "chrome.exe", 1 << 28, 40),
+                // The host of its console, whose own parent was the command's shell.
+                process(31, 97, "conhost.exe", 1 << 20, 31),
                 // Another chat's CLI ended, leaving a game.
                 process(50, 77, "Game.exe", 2 << 30, 50),
                 // The user's own.
                 process(60, 1, "Code.exe", 1 << 29, 60),
             ],
         };
+        let ancestor = |pid, began, msys| Ancestor { pid, began, msys };
+        let (shell, cli) = (ancestor(12, 12, true), ancestor(11, 11, false));
         let members = Members {
             chats: HashMap::from([
                 (11, "a".to_string()),
                 (12, "a".to_string()),
                 (13, "a".to_string()),
+                (14, "a".to_string()),
+                (15, "a".to_string()),
                 (20, "a".to_string()),
                 (21, "a".to_string()),
                 (30, "a".to_string()),
+                (31, "a".to_string()),
                 (50, "b".to_string()),
             ]),
             roots: HashMap::from([(11, "a".to_string()), (77, "b".to_string())]),
+            above: HashMap::from([
+                (14, vec![ancestor(98, 13, true), shell, cli]),
+                (
+                    15,
+                    vec![ancestor(14, 14, false), ancestor(98, 13, true), shell, cli],
+                ),
+                // The shell that opened it ended, and its id was taken since.
+                (20, vec![ancestor(40, 19, false), cli]),
+            ]),
             ..Default::default()
         };
         let cpu = HashMap::from([(20, 3.0), (21, 1.5), (30, 0.2)]);
@@ -907,6 +907,15 @@ mod tests {
         // Without a reading of the CPU, none is claimed.
         let left = left_running(&reading, &members, None, &HashSet::new());
         assert_eq!(left["a"][0].cpu, None);
+        // Once its command's shell ended, the script's program was left running, its browser
+        // with it.
+        let mut reading = reading;
+        reading.processes.retain(|p| p.pid != 12);
+        let left = left_running(&reading, &members, None, &HashSet::new());
+        assert_eq!(left["a"].len(), 3);
+        assert!(left["a"]
+            .iter()
+            .any(|p| p.pid == 14 && p.processes == vec![(14, 14), (15, 15)]));
     }
 
     #[test]

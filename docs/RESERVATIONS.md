@@ -94,7 +94,7 @@ waits, and while it is open, the broker reads the computer every two seconds, an
 is what its CLI's job ran between two readings (`machine::work`): the job's own CPU time
 (`JobObjectBasicAccountingInformation`, which counts processes that already ended, so a command's
 short processes count however briefly each runs), less the CLI's own process and the programs it
-left running outside the CLI's tree. A chat whose CLI runs in a WSL distribution is read there too,
+left running ([below](#coordinating-with-other-chats)). A chat whose CLI runs in a WSL distribution is read there too,
 one reading at a time (`programs::wsl_work` with `wsl-programs.sh`), since this computer sees all
 of WSL as one virtual machine: its CLI's tree there, with the time of the children each process
 waited for (the `c` lines) and of processes that began between the script's two samples. Work in
@@ -235,8 +235,8 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   it (a completion port, `JOB_OBJECT_MSG_NEW_PROCESS`), and the app suspends it at once, as
   Task Manager's Suspend does, before it can do much. It lets it go when it is plumbing
   (consoles, WSL, error reporting, this app's own gate) or light (Git, ripgrep), when its chat
-  measures or was asked to hand over, and when its chat's CLI started it: anything in a replying
-  chat's CLI tree, whose commands the gate looks after, and, in a chat that no longer replies,
+  measures or was asked to hand over, and when its chat's CLI started it: anything a replying
+  chat's CLI runs now, whose commands the gate looks after, and, in a chat that no longer replies,
   what its CLI started itself since the window opened, such as an MCP server it connects again.
   What a program or background work begun before then starts waits. Only processes born while
   a window is open wait, so work in progress always finishes, and they run again when the
@@ -621,9 +621,10 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   the background work its CLI keeps, by releasing that CLI as History does (its next reply starts
   it again). A replying chat is asked to hand over instead.
 
-A **program** a chat left running is a process in its job outside its CLI's own process tree, such
-as an editor or a server a command started and let go, grouped with the processes it started under
-the topmost of them. Inside a WSL distribution a chat's processes are those that carry its launch's
+A **program** a chat left running is a process in its job that what started it let go of, by ending,
+as the shell of a command that opened an editor or a server does, grouped with the processes it
+started under the topmost of them. A console's host is none, since it goes with the programs in it.
+Inside a WSL distribution a chat's processes are those that carry its launch's
 job in their environment (`AGENT_STUDIO_JOB`, which every process its CLI starts inherits):
 `wsl-programs.sh` lists them, with their CPU over a second and their memory, and the CLI from its
 launch's marker. They are ended with TERM, then KILL after up to ten seconds (`wsl-stop.sh`), and a
@@ -678,12 +679,42 @@ workflows aware of the reservations? It should"; docs/WORKFLOWS.md).
 
 On Windows each chat CLI runs in a job object of its own (`jobs.rs`), which every process it starts
 joins, an editor left open included, so a process is the chat's however it was started. Jobs limit
-nothing: they let a process break away when it asks, never end their processes, and are dropped
-once none of their processes runs. A process outside every job is Agent Studio's when the app
+nothing, never end their processes, and are dropped once none of their processes runs.
+
+Until 2026-12-16 that job let its processes leave when they asked to. Git Bash's programs (MSYS's,
+and Cygwin's) ask by themselves whenever the job they are in lets them, so whatever a chat ran there
+was outside its job. Its commands read as idle, which a measurement's window does not wait for and
+which costs the chat holding a landing turn that turn after twenty minutes. And a shell of theirs
+that becomes another program ends as that program begins, so what a script there ran, such as
+`npx playwright test`, `npm run` or a command under `timeout`, had no parent left to tell whose it
+was and read as the user's own: a chat's browser suite, 41 processes of Edge and 8 of Node at 30% of
+the CPU, or its `cargo build`, which then also took a second build slot as a build of the user's. A
+job that lets none leave is no answer, since Windows then refuses a program that insists on leaving,
+which starts nothing.
+
+So a chat's job holds another inside it (`windows::Nest`), with the CLI in both. The inner one lets
+its processes leave, and what leaves it is still in the chat's. The app hears of each process as it
+begins, from the port that also tells it which to hold (above), and puts one that left back in the
+inner job, so that what it starts may leave in turn. It has to be quick, since the process may ask at
+any moment: it takes 0.2 ms at most for 99 of 100 processes, also with every core busy, and it lets a
+process be once that is 30 ms old, which may have made jobs of its own by then. From the same
+messages, which tell of ends as well, it remembers who started whom (`lineage.rs`), those that ended
+included for as long as something below them runs. A process that ended let go of what it started,
+but for a copy of a shell of Git Bash's: the shell that made it stands for it while it runs
+(`Ancestor::standing`). One that another program started, as a CLI starts the shell of a command,
+lasts as long as what it becomes, so once it ended the command did.
+
+A program that leaves on purpose is the chat's no more, as if no job had held it: one that begins
+outside the inner job though its parent, not one of Git Bash's, was inside. Unreal's trace server
+does so, which every editor on the computer shares and a hand-over must not close.
+
+A process outside every job, or that left its chat's, is Agent Studio's when the app
 started it; a session's outside Agent Studio when it runs under Claude Code or Codex
 (`machine::SESSIONS`): the Claude app's, which runs its windows and its Code sessions as processes
 of one name, Claude Code's in a terminal or an editor, or Codex's; the system's when it runs
-outside the signed-in session (Windows' services); and the user's otherwise. WSL's processes run inside its virtual machine, which Windows shows as one
+outside the signed-in session (Windows' services); and the user's otherwise, which is also how what
+those sessions run through scripts of Git Bash reads, since no job of Agent Studio's holds them.
+WSL's processes run inside its virtual machine, which Windows shows as one
 process (`vmmemWSL`): it is WSL's, and when the chat measuring runs in WSL it counts as that
 chat's own processes, since other chats' commands wait meanwhile. A WSL chat's own process on
 Windows is the `wsl.exe` that runs its CLI, whose job keeps its launch followed while it runs.

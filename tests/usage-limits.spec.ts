@@ -282,6 +282,12 @@ test('a chat a usage limit stopped says so in its row and is not pending until i
     await page.evaluate(() => delete (window as any).emitCapability);
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   };
+  // How much of its wait the limit's icon shows left, in percent: whole, it is drawn as one disc.
+  const left = (mark: ReturnType<Page['locator']>) =>
+    mark.evaluate((svg) =>
+      parseFloat(svg.querySelector('.left')?.getAttribute('stroke-dasharray') ?? '100'),
+    );
+  const card = page.locator('.usage-limit-line > svg');
 
   // Two chats end while their reader is in a third: one completes, one stops at its limit.
   await send('Write the notes');
@@ -307,6 +313,7 @@ test('a chat a usage limit stopped says so in its row and is not pending until i
   await expect(row('Update the generator')).toHaveAccessibleName(
     /^Update the generator, usage limit reached, continues at /,
   );
+  expect(await left(icon('Update the generator'))).toBeGreaterThan(80);
   await expect(dot('Update the generator')).toHaveCount(0);
   await expect(icon('Write the notes')).toHaveCount(0);
   await pending(1);
@@ -323,9 +330,16 @@ test('a chat a usage limit stopped says so in its row and is not pending until i
   );
   await page.clock.fastForward(5 * 60_000);
   await expect(icon('Update the generator')).toBeVisible();
+  // Half of the wait is left, in the row and on the chat's card alike.
+  await expect.poll(() => left(icon('Update the generator'))).toBeLessThanOrEqual(50);
+  expect(await left(icon('Update the generator'))).toBeGreaterThan(30);
+  await expect
+    .poll(async () => (await left(card)) - (await left(icon('Update the generator'))))
+    .toBe(0);
   await pending(1);
   await page.clock.fastForward(6 * 60_000);
   await expect(icon('Update the generator')).toHaveCount(0);
+  await expect.poll(() => left(card)).toBe(0);
   await expect(row('Update the generator')).toHaveAttribute('title', 'Update the generator');
   await pending(2);
   await expect.poll(iconCount).toBe(2);

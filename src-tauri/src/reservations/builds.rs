@@ -619,18 +619,15 @@ pub fn compiling(reading: &Reading, owners: &Owners) -> Vec<Compiling> {
         if !COMPILERS.contains(&light::program_name(&process.name).as_str()) {
             continue;
         }
-        // The nearest driver above it, as a parent that began before its child.
+        // The nearest driver above it.
         let mut root = None;
         let mut current = process;
         for _ in 0..16 {
-            let Some(parent) = index
-                .get(&current.parent)
-                .filter(|p| p.pid != current.pid && p.began <= current.began)
-            else {
+            let Some(parent) = owners.parent(current, &index) else {
                 break;
             };
             if DRIVERS.contains(&light::program_name(&parent.name).as_str()) {
-                root = Some(*parent);
+                root = Some(parent);
                 break;
             }
             current = parent;
@@ -665,7 +662,7 @@ pub fn compiling(reading: &Reading, owners: &Owners) -> Vec<Compiling> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reservations::jobs::Members;
+    use crate::reservations::jobs::{Ancestor, Members};
     use crate::reservations::machine::Process;
     use std::time::Instant;
 
@@ -1079,16 +1076,29 @@ mod tests {
                 process(31, 30, "clang-cl.exe"),
                 // Not a compiler.
                 process(40, 1, "node.exe"),
+                // A chat's make in Git Bash, whose compilers' own parents ended as they began.
+                process(50, 10, "make.exe"),
+                process(52, 51, "cc1plus.exe"),
+                process(54, 53, "cc1plus.exe"),
             ],
         };
+        let chat = |pid| (pid, "chat-a".to_string());
+        let ancestor = |pid| Ancestor {
+            pid,
+            began: u64::from(pid),
+            msys: true,
+        };
         let members = Members {
-            chats: HashMap::from([(10, "chat-a".to_string())]),
-            roots: HashMap::new(),
+            chats: HashMap::from([chat(10), chat(50), chat(52), chat(54)]),
+            above: HashMap::from([
+                (52, vec![ancestor(51), ancestor(50)]),
+                (54, vec![ancestor(53), ancestor(50)]),
+            ]),
             ..Default::default()
         };
         let owners = Owners::new(&reading, &members, 999);
         let builds = compiling(&reading, &owners);
-        assert_eq!(builds.len(), 3, "{builds:?}");
+        assert_eq!(builds.len(), 4, "{builds:?}");
         assert_eq!(builds[0].name, "dotnet.exe");
         assert_eq!(builds[0].owner, Owner::Chat("chat-a".into()));
         assert_eq!(builds[0].compilers, 3);
@@ -1096,5 +1106,8 @@ mod tests {
         assert_eq!(builds[1].owner, Owner::Session("claude-cli"));
         assert_eq!(builds[2].name, "ninja-like.exe");
         assert_eq!(builds[2].owner, Owner::Yours);
+        assert_eq!(builds[3].name, "make.exe");
+        assert_eq!(builds[3].owner, Owner::Chat("chat-a".into()));
+        assert_eq!(builds[3].compilers, 2);
     }
 }

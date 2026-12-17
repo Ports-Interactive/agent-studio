@@ -50,6 +50,8 @@ pub mod codex_gate;
 mod hold;
 pub mod jobs;
 mod light;
+#[cfg(any(windows, test))]
+mod lineage;
 pub mod machine;
 pub mod named;
 pub mod peers;
@@ -920,9 +922,9 @@ impl Broker {
             jobs: jobs::Jobs::default(),
         });
         let weak = Arc::downgrade(&broker);
-        broker.jobs.watch(move |key, pid| {
+        broker.jobs.watch(move |birth| {
             if let Some(broker) = weak.upgrade() {
-                broker.born(key, pid);
+                broker.born(birth);
             }
         });
         broker
@@ -934,13 +936,8 @@ impl Broker {
     /// chat that no longer replies started itself since the window opened, such as an MCP server
     /// it connects again. What a program or background work begun before then starts waits. A
     /// chat asked to hand over works on.
-    fn born(&self, key: usize, pid: u32) {
-        let Some((conversation, cli)) = self.jobs.job(key) else {
-            return;
-        };
-        if pid == cli {
-            return;
-        }
+    fn born(&self, birth: jobs::Birth) {
+        let conversation = birth.conversation;
         let (replying, opened_at) = {
             let state = self.lock();
             let Some(first) = state.queue.first() else {
@@ -963,21 +960,21 @@ impl Broker {
                 first.opened_at.unwrap_or_default(),
             )
         };
-        // At once, before it does much; let go below when it may run.
-        let Some(held) = hold::suspend(pid) else {
-            return;
+        let own = if replying {
+            birth.in_progress
+        } else {
+            // The process the CLI started on the way to this one, or this one.
+            birth
+                .since
+                .is_some_and(|since| since == birth.began || hold::epoch_ms(since) >= opened_at)
         };
-        let parents = hold::ancestry(pid);
-        let own = match parents.iter().position(|(parent, _)| *parent == cli) {
-            None => false,
-            Some(_) if replying => true,
-            Some(0) => true,
-            // The process the CLI started on the way to this one.
-            Some(at) => hold::epoch_ms(parents[at - 1].1) >= opened_at,
-        };
-        if own || hold::plumbing(&held.name) {
+        if own || hold::plumbing(&birth.name) {
             return;
         }
+        // At once, before it does much.
+        let Some(held) = hold::suspend(birth.pid, birth.began, birth.name) else {
+            return;
+        };
         let mut state = self.lock();
         // The window may have closed meanwhile: then it runs.
         if let Some(first) = state

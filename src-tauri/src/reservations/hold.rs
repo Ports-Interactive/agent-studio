@@ -32,62 +32,30 @@ impl std::fmt::Debug for Held {
     }
 }
 
-/// Suspends the process `pid`. None when it cannot be, such as one that already ended.
-pub fn suspend(pid: u32) -> Option<Held> {
+/// Suspends the process `pid` that began at `began`, which runs the program `name`. None when it
+/// cannot be, such as one that already ended.
+pub fn suspend(pid: u32, began: u64, name: String) -> Option<Held> {
     #[cfg(windows)]
     {
         let handle = platform::open(pid)?;
-        let began = platform::began(&handle)?;
-        if !platform::suspend(&handle) {
+        if platform::began(&handle) != Some(began) || !platform::suspend(&handle) {
             return None;
         }
         Some(Held {
             pid,
             began,
-            name: platform::name(&handle),
+            name,
             handle,
         })
     }
     #[cfg(not(windows))]
     {
-        let _ = pid;
+        let _ = (pid, began, name);
         None
     }
 }
 
-/// The processes `pid` descends from, its parent first, each with when it began: each began
-/// before the one it started, so that an id a later process took is no parent.
-pub fn ancestry(pid: u32) -> Vec<(u32, u64)> {
-    #[cfg(windows)]
-    {
-        let parents = platform::parents();
-        let mut chain: Vec<(u32, u64)> = vec![];
-        let (mut current, mut began) = (pid, platform::began_of(pid).unwrap_or(u64::MAX));
-        for _ in 0..256 {
-            let Some(&parent) = parents.get(&current) else {
-                break;
-            };
-            if parent == 0 || parent == pid || chain.iter().any(|(p, _)| *p == parent) {
-                break;
-            }
-            match platform::began_of(parent) {
-                Some(parent_began) if parent_began <= began => {
-                    chain.push((parent, parent_began));
-                    (current, began) = (parent, parent_began);
-                }
-                _ => break,
-            }
-        }
-        chain
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        vec![]
-    }
-}
-
-/// When a process began, as `Held::began` and `ancestry` read it, in milliseconds since 1970.
+/// When a process began, as `Held::began` has it, in milliseconds since 1970.
 pub fn epoch_ms(began: u64) -> u64 {
     // Windows counts 100 ns intervals from 1601.
     (began / 10_000).saturating_sub(11_644_473_600_000)
@@ -157,15 +125,9 @@ pub fn resume_saved(path: &Path) {
 
 #[cfg(windows)]
 mod platform {
-    use std::collections::HashMap;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
     };
 
     // What Task Manager's and Process Explorer's Suspend call: every thread of the process,
@@ -224,60 +186,6 @@ mod platform {
                 .then(|| time(&created))
         }
     }
-
-    pub fn began_of(pid: u32) -> Option<u64> {
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            return None;
-        }
-        let handle = Handle(handle);
-        began(&handle)
-    }
-
-    /// The name of the program file it runs, as the computer's readings name processes.
-    pub fn name(handle: &Handle) -> String {
-        let mut buffer = vec![0u16; 1024];
-        let mut length = buffer.len() as u32;
-        let read = unsafe {
-            QueryFullProcessImageNameW(
-                handle.0,
-                PROCESS_NAME_WIN32,
-                buffer.as_mut_ptr(),
-                &mut length,
-            )
-        };
-        if read == 0 {
-            return String::new();
-        }
-        let path = String::from_utf16_lossy(&buffer[..length as usize]);
-        path.rsplit(['\\', '/'])
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    }
-
-    /// Every process's parent, by process id.
-    pub fn parents() -> HashMap<u32, u32> {
-        let mut parents = HashMap::new();
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
-                return parents;
-            }
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snapshot);
-        }
-        parents
-    }
 }
 
 #[cfg(all(test, windows))]
@@ -306,13 +214,17 @@ mod tests {
         false
     }
 
+    fn held(child: &std::process::Child) -> Held {
+        let began = platform::began(&platform::open(child.id()).unwrap()).unwrap();
+        // Not a process that took its id since.
+        assert!(suspend(child.id(), began - 1, "ping.exe".into()).is_none());
+        suspend(child.id(), began, "ping.exe".into()).unwrap()
+    }
+
     #[test]
     fn a_held_process_waits_until_it_is_resumed() {
         let mut child = ping(1);
-        let held = suspend(child.id()).unwrap();
-        assert_eq!(held.name.to_ascii_lowercase(), "ping.exe");
-        let parents = ancestry(child.id());
-        assert_eq!(parents[0].0, std::process::id());
+        let held = held(&child);
         // It began moments ago.
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -330,7 +242,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("agent-studio-hold-{}", std::process::id()));
         let path = folder.join("frozen.json");
         let mut child = ping(1);
-        let held = suspend(child.id()).unwrap();
+        let held = held(&child);
         save(&path, &[(held.pid, held.began), (4_000_000, 1)]);
         // The app ended without resuming it.
         std::mem::forget(held);

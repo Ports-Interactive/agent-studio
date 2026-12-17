@@ -106,7 +106,6 @@
     Flag,
     Columns3,
     TimerReset,
-    BatteryLow,
     Play,
     Mail,
     Moon,
@@ -143,6 +142,7 @@
   } from '$lib/sidebar-motion';
   import MessageFlights from '$lib/components/MessageFlights.svelte';
   import CompactingMark from '$lib/components/CompactingMark.svelte';
+  import LimitMark from '$lib/components/LimitMark.svelte';
   import GaugeMark from '$lib/components/GaugeMark.svelte';
   import HourglassMark from '$lib/components/HourglassMark.svelte';
   import WorkMark from '$lib/components/WorkMark.svelte';
@@ -470,7 +470,7 @@
     startedPlan,
     waitingPlan,
   } from '$lib/auto-continue';
-  import { atLimit, limitedReply, limitedUntil } from '$lib/limit-resets';
+  import { atLimit, limitedReply, limitedUntil, limitWait } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
@@ -10151,10 +10151,9 @@
           size={14}
           class="conversation-snoozed"
           aria-hidden="true"
-        />{:else if icon?.kind === 'limited'}<BatteryLow
-          size={14}
+        />{:else if icon?.kind === 'limited'}<LimitMark
+          wait={limitWait(c.messages[c.messages.length - 1], c.settings.provider)}
           class="conversation-limited"
-          aria-hidden="true"
         />{:else if icon?.kind === 'monitor'}<MonitorMark
           class="conversation-monitoring"
         />{:else if icon?.kind === 'reserving'}<GaugeMark

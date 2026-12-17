@@ -906,6 +906,50 @@ async fn what_a_chat_s_cli_starts_runs_while_another_measures() {
     assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
 }
 
+/// So do they through Git Bash, whose programs start theirs from copies of themselves that end as
+/// they begin: what a script there starts still comes from the chat's CLI.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_a_replying_chat_runs_in_git_bash_goes_on_while_another_measures() {
+    use std::os::windows::process::CommandExt;
+    let Some(bash) = crate::console::installed_git_bash() else {
+        eprintln!("Git for Windows is not installed: nothing to check");
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    write(
+        "script.sh",
+        "#!/usr/bin/env bash\nping -n 2 127.0.0.1 > /dev/null\ntrue\n",
+    );
+    let command = write("command.sh", "sleep 2\n./script.sh | cat\n");
+    let mut cli = std::process::Command::new("cmd.exe");
+    cli.raw_arg(format!(
+        "/S /C \"\"{}\" \"{}\"\"",
+        bash.display(),
+        command.display()
+    ))
+    .current_dir(folder.path())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .creation_flags(0x08000000);
+    let mut cli = tokio::process::Command::from(cli).spawn().unwrap();
+    let broker = broker_with(vec![], None);
+    broker.jobs.adopt("ui", &cli, None);
+    broker.run_started("run-ui", "ui");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Benchmark", None);
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    assert!(ends_within(&mut cli, Duration::from_secs(20)).await);
+    let report = broker.release("bench").unwrap();
+    assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
+}
+
 fn reading(
     at: Instant,
     total_ms: u64,

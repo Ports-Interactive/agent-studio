@@ -37,7 +37,16 @@ export type AppearanceSettings = {
   zoom: number;
   /** Whether the sidebar's marks of agents at work move and messages between them travel. */
   sidebarMotion: boolean;
+  /** How the desktop sidebar shows this computer's CPU, memory and GPU (ResourceTracker.svelte). */
+  resourceMeters: ResourceMeters;
 };
+
+/**
+ * The sidebar's CPU, memory and GPU: a row of bars of their own above its buttons, smaller bars
+ * among the buttons, a button alone that opens their details, or nothing, which reads nothing.
+ */
+export const resourceMeterStyles = ['bars', 'compact', 'button', 'off'] as const;
+export type ResourceMeters = (typeof resourceMeterStyles)[number];
 
 export const textRoles: TextRole[] = ['interface', 'chat', 'code'];
 /** Each kind of text's usual size, as theme.css has it, and the sizes the interface holds. */
@@ -64,6 +73,7 @@ export const defaultAppearance: AppearanceSettings = {
   corners: 1,
   zoom: 1,
   sidebarMotion: true,
+  resourceMeters: 'bars',
 };
 
 const number = (least: number, most: number) =>
@@ -101,6 +111,7 @@ const savedSchema = z.object({
   corners: usual(number(0, 2), defaultAppearance.corners),
   zoom: usual(number(zoomSteps[0], zoomSteps.at(-1)!), defaultAppearance.zoom),
   sidebarMotion: usual(z.boolean(), defaultAppearance.sidebarMotion),
+  resourceMeters: usual(z.enum(resourceMeterStyles), defaultAppearance.resourceMeters),
 });
 
 /** The settings a device saved, with the app's own look for whatever it did not or cannot say. */

@@ -1041,6 +1041,7 @@ test.describe('the Viewer on a phone', () => {
       await page.getByRole('button', { name: 'Open conversations' }).click();
       await openSettings(page);
       await expect(page.getByRole('spinbutton', { name: 'Zoom', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: 'Resources', exact: true })).toHaveCount(0);
       await expect(page.getByRole('radiogroup', { name: 'Chat width', exact: true })).toBeVisible();
       await expect(
         page.getByRole('checkbox', { name: 'Sidebar animations', exact: true }),

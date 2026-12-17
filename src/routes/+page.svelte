@@ -5497,12 +5497,13 @@
     if (loaded && desktop() && !installation?.server) untrack(() => void shutdown.start());
   });
   // This computer's CPU, memory and GPU at the foot of the sidebar, Agent Studio's part of each
-  // apart (src/lib/resource-watch.svelte.ts), read while the window shows; a server host's window
-  // is never seen.
+  // apart (src/lib/resource-watch.svelte.ts), read while the window shows, in the style Settings →
+  // Appearance chooses, and not at all when it chooses Off; a server host's window is never seen.
   const resources = new ResourceWatch();
   let resourcesOpen = $state(false);
+  const resourceStyle = $derived(appearance.settings.resourceMeters);
   $effect(() => {
-    if (loaded && desktop() && installation && !installation.server)
+    if (loaded && desktop() && installation && !installation.server && resourceStyle !== 'off')
       return untrack(() => resources.start());
   });
   function openRewind(messageId?: string) {
@@ -10830,7 +10831,7 @@
     </div>
     </div>{/if}
     <div class="sidebar-tools">
-      {#if desktop() && resources.current}<ResourceTracker
+      {#if desktop() && resources.current && resourceStyle === 'bars'}<ResourceTracker
           usage={resources.current}
           open={() => (resourcesOpen = true)}
         />{/if}
@@ -10847,6 +10848,11 @@
         >{/if}
       <!-- Always there on the desktop (requested 2026-11-26), in the warning colour while chats
            wait on this computer and in the accent while a measurement runs. -->
+      {#if desktop() && resources.current && (resourceStyle === 'compact' || resourceStyle === 'button')}<ResourceTracker
+          usage={resources.current}
+          variant={resourceStyle}
+          open={() => (resourcesOpen = true)}
+        />{/if}
       {#if desktop()}<button
           class="icon-button pc-button"
           class:pc-reserved={pcShown}

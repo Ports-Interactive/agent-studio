@@ -11,6 +11,13 @@ The desktop sidebar's footer starts with three meters, CPU, RAM and GPU
 Agent Studio's part of it over it in the accent, and its value is the whole computer's. Its hover and
 its accessible name give both, in full. A computer whose GPU cannot be read shows the first two.
 
+Settings → Appearance chooses how they show, on each device (requested 2026-12-16: "a smaller
+version of it which shows on the same row as the bottom side menu button, and a version where it's
+just a button"): Full, the row above; Compact, three slim level meters filling upwards among the
+footer's buttons, CPU, memory and GPU from the left, since bars stacked there read as a menu; Button,
+a button alone, whose hover still tells the numbers; or Off, which shows nothing and reads nothing.
+The choice is `resourceMeters` in `agent-studio.appearance`, kept only when it is not Full.
+
 A press opens Resources (`ResourcesDialog.svelte`):
 
 - A tile for each, with its last ten minutes as a chart, Agent Studio's part under the rest, and both

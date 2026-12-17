@@ -45,6 +45,7 @@
     themeFor,
     zoomSteps,
     type AppearanceSettings,
+    type ResourceMeters,
   } from '$lib/appearance-settings';
   import {
     fontChoices,
@@ -128,6 +129,12 @@
     { id: 1080, name: 'Wide' },
     { id: 0, name: 'Full' },
   ];
+  const meterStyles: { id: ResourceMeters; name: string }[] = [
+    { id: 'bars', name: 'Full' },
+    { id: 'compact', name: 'Compact' },
+    { id: 'button', name: 'Button' },
+    { id: 'off', name: 'Off' },
+  ];
   const cornerSizes = [
     { id: 0, name: 'Square' },
     { id: 0.5, name: 'Subtle' },
@@ -142,7 +149,7 @@
   const mine = $derived(isOwn(settings, theme.id));
   const changed = $derived(changedAppearance(settings));
   const textKeys = ['fonts', 'sizes', 'lineSpacing', 'ligatures'] as const;
-  const layoutKeys = ['chatWidth', 'corners', 'zoom', 'sidebarMotion'] as const;
+  const layoutKeys = ['chatWidth', 'corners', 'zoom', 'sidebarMotion', 'resourceMeters'] as const;
   const differs = (keys: readonly (keyof AppearanceSettings)[]) =>
     keys.some((key) => key in changed);
   const modes = $derived<ThemeMode[]>(
@@ -539,6 +546,15 @@
                   ? zoomSteps.find((step) => step * 100 > from + 0.5)
                   : zoomSteps.findLast((step) => step * 100 < from - 0.5)) ?? from / 100)}
               onchange={(zoom) => change({ zoom: zoom / 100 })}
+            />
+          </div>{/if}
+        {#if desktop()}<div class="row">
+            <span class="row-name">Resources</span>
+            <SegmentedChoice
+              label="Resources"
+              options={meterStyles}
+              value={settings.resourceMeters}
+              onchange={(resourceMeters) => change({ resourceMeters })}
             />
           </div>{/if}
         <label class="checkbox"

@@ -1515,7 +1515,8 @@ pre {
   flex-shrink: 0;
   margin-top: auto;
 }
-/* The five of them still fit the narrowest sidebar, in one row. */
+/* They still fit the narrowest sidebar, in one row, six of them with the CPU, memory and GPU
+   meters or their button (ResourceTracker.svelte). */
 .sidebar-tools .icon-button {
   flex: 1 1 calc(28px * var(--control-scale));
   width: auto;

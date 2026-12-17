@@ -47,6 +47,7 @@ describe('saved appearance', () => {
         ligatures: false,
         zoom: 1.25,
         sidebarMotion: false,
+        resourceMeters: 'compact',
       }),
       'light',
       { color: ['accent', '#aa3355'], contrast: 0.5 },
@@ -64,6 +65,7 @@ describe('saved appearance', () => {
       corners: 0,
       zoom: 1.25,
       sidebarMotion: false,
+      resourceMeters: 'compact',
     });
     expect(again(settings)).toEqual(settings);
   });
@@ -82,6 +84,7 @@ describe('saved appearance', () => {
           corners: null,
           chatWidth: -5,
           sidebarMotion: 'never',
+          resourceMeters: 'hologram',
           hologram: true,
         }),
       ),

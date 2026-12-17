@@ -399,6 +399,8 @@ mark in the script and `BrandMark.svelte` together.
   (`ResourceTracker.svelte`) draw the whole computer's use in `--chart-rest` on `--meter-track`, with
   Agent Studio's part over it in `--accent-strong`, both from the left through transforms alone; the
   details' charts stack the same two colors, Agent Studio's under the rest ([RESOURCES.md](RESOURCES.md)).
+  Settings → Appearance may put them among the footer's buttons instead, as three 4px level meters
+  16px high filling upwards (bars stacked there read as a menu), or leave a `Cpu` button alone.
 - **Overlays:** `.modal` and `ConnectionDialog` for dialogs, `--surface-overlay` with
   `--shadow-lg`/`--shadow-xl` for popovers and menus.
 - **Disclosures:** quiet rows with a leading icon, a rotating chevron and a hover layer; expanded

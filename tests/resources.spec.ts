@@ -290,3 +290,75 @@ test('the tracker asks only while the window shows, details only while they are 
     5,
   );
 });
+
+test('Settings → Appearance shows them among the footer’s buttons, as a button alone, or not at all @webkit', async ({
+  page,
+}) => {
+  await open(page, (art: string) => reading(art));
+  const bars = page.locator('.resource-tracker');
+  await expect(bars).toBeVisible({ timeout: 15_000 });
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const style = page.getByRole('radiogroup', { name: 'Resources', exact: true });
+  const choose = async (name: string) => {
+    if (!(await style.isVisible())) await settings.click();
+    await style.getByRole('radio', { name, exact: true }).click();
+    await expect(style.getByRole('radio', { name, exact: true })).toBeChecked();
+  };
+  const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
+  const dialog = page.getByRole('dialog', { name: 'Resources' });
+
+  // The same bars, smaller, on the row of the footer's buttons.
+  await choose('Compact');
+  const compact = page.locator('.resource-compact');
+  await expect(compact).toBeVisible();
+  await expect(bars).toHaveCount(0);
+  await expect(compact).toHaveAccessibleName(/^Resources: CPU 23% · Agent Studio 9\.1%; Memory/);
+  await expect(compact.locator('.meter-track')).toHaveCount(3);
+  await expect(compact.locator('.meter-head')).toHaveCount(0);
+  expect(Math.abs((await top('.resource-compact')) - (await top('.settings-button')))).toBeLessThan(
+    1,
+  );
+  // Level meters, filling upwards.
+  await expect(compact.locator('[data-kind="cpu"] .studio')).toHaveAttribute(
+    'style',
+    /scaleY\(0\.091\)/,
+  );
+  await compact.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // A button alone, which still tells the numbers on hover.
+  await choose('Button');
+  const button = page.locator('.resource-button');
+  await expect(button).toHaveAccessibleName('Resources');
+  await expect(button).toHaveAttribute('title', /^CPU 23% · Agent Studio 9\.1%\nMemory/);
+  await expect(compact).toHaveCount(0);
+  expect(Math.abs((await top('.resource-button')) - (await top('.settings-button')))).toBeLessThan(
+    1,
+  );
+  await button.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Off: nothing shows and nothing is read.
+  await choose('Off');
+  await expect(page.locator('.resource-tracker, .resource-compact, .resource-button')).toHaveCount(
+    0,
+  );
+  const asked = await page.evaluate(() => (window as any).resourceAsks.length);
+  await page.waitForTimeout(4_500);
+  expect(await page.evaluate(() => (window as any).resourceAsks.length)).toBe(asked);
+  // Kept on this device, and read again after a reload.
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? '{}')),
+  ).toMatchObject({ resourceMeters: 'off' });
+  await page.reload();
+  await settings.click();
+  await expect(style.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
+  await expect(page.locator('.resource-tracker, .resource-compact, .resource-button')).toHaveCount(
+    0,
+  );
+  await choose('Full');
+  await expect(bars).toBeVisible();
+});

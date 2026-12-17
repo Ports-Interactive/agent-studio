@@ -2159,10 +2159,19 @@ fn request(root: &std::path::Path, conversation: &str, messages: serde_json::Val
     request
 }
 
+/// The fixture appends each line it reads with Add-Content, which lets nobody read the file
+/// while it writes, so a read that meets it (a sharing violation) reads again.
 fn settings_input(root: &std::path::Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(root.join("settings.jsonl"))
-        .unwrap()
-        .lines()
+    let path = root.join("settings.jsonl");
+    let text = loop {
+        match std::fs::read_to_string(&path) {
+            Err(error) if error.raw_os_error() == Some(32) => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            read => break read.unwrap(),
+        }
+    };
+    text.lines()
         .map(|line| serde_json::from_str(line.trim_start_matches('\u{feff}')).unwrap())
         .collect()
 }

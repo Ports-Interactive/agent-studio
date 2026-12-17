@@ -20,6 +20,12 @@
     type ComposerCommand,
   } from '$lib/commands';
   import type { ChatLocation, ChatSettings, SkillReference } from '$lib/domain';
+  import {
+    goalCommand,
+    reviewCommand,
+    type GoalAction,
+    type ReviewRequest,
+  } from '$lib/codex-goals';
   let {
     input,
     prompt = $bindable(),
@@ -327,7 +333,14 @@
     return picker?.handleKeydown(event) ?? false;
   }
   export async function submission(): Promise<
-    | { handled: boolean; skills?: SkillReference[]; mentions?: Mention[]; compact?: boolean }
+    | {
+        handled: boolean;
+        skills?: SkillReference[];
+        mentions?: Mention[];
+        compact?: boolean;
+        goal?: GoalAction;
+        review?: ReviewRequest;
+      }
     | undefined
   > {
     error = '';
@@ -356,6 +369,28 @@
       open = false;
       oncommand('persistent');
       return { handled: true };
+    }
+    // Codex's goal and review, each in place of a turn of the reply's own.
+    if ((name === '/goal' || name === '/review') && settings.provider === 'codex') {
+      if (busy || !available) {
+        error = 'Goals and reviews start in an idle Codex chat on a connected computer.';
+        return;
+      }
+      if (name === '/review') {
+        open = false;
+        return { handled: false, review: reviewCommand(prompt) };
+      }
+      const goal = goalCommand(prompt);
+      if (!goal || 'error' in goal) {
+        error = goal?.error ?? 'Use /goal with an objective, /goal resume or /goal clear.';
+        return;
+      }
+      if (goal.action !== 'set' && !conversationId) {
+        error = 'This chat has no goal yet. Describe one after /goal.';
+        return;
+      }
+      open = false;
+      return { handled: false, goal };
     }
     if (name === '/compact') {
       if (!conversationId || busy || !available || settings.provider === 'gemini') {

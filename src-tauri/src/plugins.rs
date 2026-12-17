@@ -652,6 +652,7 @@ pub async fn manage(
         action,
         Action::Install { .. } | Action::Toggle { .. } | Action::Uninstall { .. }
     ) && profile.linked()
+        && profile.provider == "claude"
     {
         if let Some(source) = profile.shared_source.clone() {
             profile = crate::profiles::Profile {

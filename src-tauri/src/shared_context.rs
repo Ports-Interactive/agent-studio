@@ -82,7 +82,8 @@ pub async fn load(provider: &str, folder: &str) -> Result<SharedContext, String>
         return Ok(SharedContext::default());
     };
     let distribution = source.distribution.clone();
-    let mut result = if linked {
+    // A linked Codex profile keeps its memories, so this computer's stay offered to it as before.
+    let mut result = if linked && provider == "claude" {
         SharedContext {
             source: source.id.clone(),
             native: true,
@@ -103,9 +104,17 @@ pub async fn load(provider: &str, folder: &str) -> Result<SharedContext, String>
             distribution.as_deref(),
             &source.id,
         )?;
+        // A Codex profile's linked skills load natively, and once its files are links too, its
+        // instructions and MCP servers: only this computer's memories stay as references.
+        if provider == "codex" && folders_linked {
+            result.skill_root = None;
+            if linked {
+                result.files.retain(|file| file.kind == "memories");
+            }
+        }
         // Linked folders load rules, skills, commands and memories natively; only CLAUDE.md
         // still waits for its own link.
-        if folders_linked {
+        if folders_linked && provider == "claude" {
             let instructions = native_path(&config.join("CLAUDE.md"), distribution.as_deref())?;
             result.files.retain(|file| file.path == instructions);
             result.plugin_dir = None;
@@ -119,7 +128,7 @@ pub async fn load(provider: &str, folder: &str) -> Result<SharedContext, String>
     .await?;
     if provider == "claude" {
         result.mcp_servers = claude_mcp_servers(&global, folder, distribution.as_deref())?;
-    } else if provider == "codex" {
+    } else if provider == "codex" && !linked {
         result.codex_overrides = codex_mcp_overrides(&global)?;
     }
     result.describe_mcp();

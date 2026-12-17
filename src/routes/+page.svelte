@@ -325,6 +325,15 @@
   } from '$lib/input-templates';
   import { claudeInstructions } from '$lib/claude-instructions';
   import { codexInstructions } from '$lib/codex-instructions';
+  import { implementablePlan, implementPlanText } from '$lib/plan-implementation';
+  import {
+    chatGoal,
+    goalCommand,
+    reviewCommand,
+    type GoalAction,
+    type ReviewRequest,
+  } from '$lib/codex-goals';
+  import GoalBar from '$lib/components/GoalBar.svelte';
   import {
     withAutoCompactDefault,
     withStartingSize,
@@ -3213,6 +3222,8 @@
       selectedStatus.auth === 'ready',
   );
   const activeQueue = $derived(activeId ? (queued[activeId] ?? []) : []);
+  // The open Codex chat's goal, as its latest reply that reported one left it.
+  const activeGoal = $derived(active?.settings.provider === 'codex' ? chatGoal(active) : undefined);
   // The open chat's queued messages that still go by themselves, which a rewind or Undo waits for.
   const activeWaiting = $derived(activeQueue.filter((m) => !m.held));
   const canCompact = $derived(canSend && !active?.rewind && !!active?.messages.some(m => m.role === 'assistant') &&
@@ -8829,6 +8840,17 @@
     const images = compactRequest ? [] : attachedImages;
     const skills = command?.skills;
     const mentions = command?.mentions;
+    // A goal or review a Codex chat asked for goes again on Retry, as the command its message is.
+    const retried =
+      retry && active?.settings.provider === 'codex'
+        ? (active.messages.findLast((m) => m.role === 'user')?.blocks.find(
+            (b) => b.type === 'markdown',
+          )?.text ?? '')
+        : '';
+    const goalOf = (value: ReturnType<typeof goalCommand>) =>
+      value && !('error' in value) ? value : undefined;
+    const goal = command?.goal ?? (retried ? goalOf(goalCommand(retried)) : undefined);
+    const review = command?.review ?? (retried && !goal ? reviewCommand(retried) : undefined);
     if (!retry && activeId && activeRunning) {
       // A skill or mention chosen for another account waits for the reply that account gives.
       const elsewhere = accountSwitchPending && !!(skills?.length || mentions?.length);
@@ -8980,6 +9002,8 @@
         ? selectedModelName(conversation.settings.model, availableModels)
         : sentModelName(conversation.settings),
       compact,
+      ...(goal ? { goal } : {}),
+      ...(review ? { review } : {}),
       created: isNewConversation,
       remember: !bound,
       ...(bound?.mission ? { mission: bound.mission } : {}),
@@ -9193,6 +9217,9 @@
       // A compaction this computer runs while the chat is idle, which leaves the chat where
       // its list had it (src/lib/idle-compact.ts).
       idle?: boolean;
+      // A Codex goal set, resumed or cleared, or Codex's own review, in place of a turn.
+      goal?: GoalAction;
+      review?: ReviewRequest;
     },
   ) {
     const { now, compact, takeOver, resume } = options;
@@ -9326,6 +9353,8 @@
                 agent: responseSettings,
                 ...(instructions.trim() ? { claudeInstructions: instructions } : {}),
                 ...(codexText.trim() ? { codexInstructions: codexText } : {}),
+                ...(options.goal ? { goal: options.goal } : {}),
+                ...(options.review ? { review: options.review } : {}),
                 messages: history,
                 conversationId: conversation.id,
                 historyRevision: conversation.historyRevision,
@@ -9643,6 +9672,48 @@
       saveSoon(conversation.id, reply.id);
     } else if (step.kind === 'send' && canSendQueued(conversation) && !takingOver[conversation.id])
       continueAfterLimit(conversation);
+  }
+  /**
+   * Implements the plan a Codex chat's latest reply proposed, as Codex's own app does when its
+   * user answers its "Implement this plan?" with "Yes": the message its app sends, in Build mode
+   * from this message on (src/lib/plan-implementation.ts). The composer's draft stays as it is.
+   */
+  function implementPlan(conversation: Conversation) {
+    const plan = conversation.messages.at(-1);
+    if (!plan || !implementablePlan(conversation, plan) || !canSendQueued(conversation)) return;
+    if (takingOver[conversation.id] || queued[conversation.id]?.length) return;
+    const now = new Date().toISOString();
+    if (conversation.archived) {
+      conversation.archived = false;
+      if (!hiddenChats.has(conversation.id)) revealConversation(conversation);
+    }
+    endRewind(conversation);
+    settingsRevision++;
+    conversation.settings = { ...conversation.settings, planMode: false };
+    conversation.updatedAt = now;
+    addUserMessage(conversation, { text: implementPlanText, images: [] }, now);
+    void startReply(conversation, { now, modelName: sentModelName(conversation.settings) });
+  }
+  /**
+   * Resumes or clears a Codex chat's goal from its bar above the composer, as /goal resume and
+   * /goal clear do (src/lib/codex-goals.ts). The composer's draft stays as it is.
+   */
+  function actOnGoal(conversation: Conversation, action: 'resume' | 'clear') {
+    if (conversation.settings.provider !== 'codex' || !canSendQueued(conversation)) return;
+    if (takingOver[conversation.id] || queued[conversation.id]?.length) return;
+    const now = new Date().toISOString();
+    if (conversation.archived) {
+      conversation.archived = false;
+      if (!hiddenChats.has(conversation.id)) revealConversation(conversation);
+    }
+    endRewind(conversation);
+    conversation.updatedAt = now;
+    addUserMessage(conversation, { text: `/goal ${action}`, images: [] }, now);
+    void startReply(conversation, {
+      now,
+      modelName: sentModelName(conversation.settings),
+      goal: { action },
+    });
   }
   /** Sends a chat a usage limit stopped its next message, once the limit reset. */
   function continueAfterLimit(conversation: Conversation) {
@@ -11291,6 +11362,12 @@
                           active &&
                           openPage(active.id, card, (m.settings ?? active.settings).connectionId)
                       : undefined}
+                    implementPlan={!readOnlyChat &&
+                    !activeRunning &&
+                    implementablePlan(active, m) &&
+                    canSendQueued(active)
+                      ? () => active && implementPlan(active)
+                      : undefined}
                   />{/each}
                 {#if jumpShown}<div class="jump-to-end-rail">
                     <button
@@ -11458,6 +11535,12 @@
                 void send();
               }}
             >
+              {#if activeGoal && active}{@const chat = active}<GoalBar
+                  goal={activeGoal}
+                  idle={!readOnlyChat && !activeRunning && canSendQueued(chat)}
+                  resume={() => actOnGoal(chat, 'resume')}
+                  clear={() => actOnGoal(chat, 'clear')}
+                />{/if}
               {#if activeQueue.length}<ul
                   class="queued-messages"
                   role="list"

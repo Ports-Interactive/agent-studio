@@ -115,31 +115,53 @@ impl Profile {
                 .as_ref()
                 .is_some_and(|source| source.id == COMPUTER_SOURCE)
     }
+    /// What this profile links to this computer's directory of its agent (`linking`): a separate
+    /// Claude profile sharing this computer's context anywhere, and a separate Codex profile doing
+    /// so on this computer itself, whose WSL ones share it the older way.
+    pub fn links_directory(&self) -> Option<&'static crate::linking::Shared> {
+        if self.shares_directory() {
+            return Some(&crate::linking::CLAUDE);
+        }
+        (self.provider == "codex"
+            && self.isolated
+            && self.distribution.is_none()
+            && self.shared_error.is_none()
+            && self
+                .shared_source
+                .as_ref()
+                .is_some_and(|source| source.id == COMPUTER_SOURCE))
+        .then_some(&crate::linking::CODEX)
+    }
     /// Whether every shared item is a link now: inside a WSL distribution its launch links them,
     /// and on this computer `linking::ensure` does, the two files once Windows allows them.
     pub fn linked(&self) -> bool {
-        self.links(crate::linking::linked)
+        self.links(crate::linking::linked_of)
     }
     /// Whether the shared folders are links now, transcripts and memories among them.
     pub fn folders_linked(&self) -> bool {
-        self.links(crate::linking::folders_linked)
+        self.links(crate::linking::folders_linked_of)
     }
-    fn links(&self, check: fn(&Path, &Path) -> bool) -> bool {
-        if !self.shares_directory() {
+    fn links(&self, check: fn(&crate::linking::Shared, &Path, &Path) -> bool) -> bool {
+        let Some(kind) = self.links_directory() else {
             return false;
-        }
+        };
         if self.distribution.is_some() {
             return true;
         }
-        match (&self.root, crate::context::native_default_root("claude")) {
-            (Some(root), Some(source)) => check(root, &source),
+        match (
+            &self.root,
+            crate::context::native_default_root(kind.provider),
+        ) {
+            (Some(root), Some(source)) => check(kind, root, &source),
             _ => false,
         }
     }
 }
-/// The separate Claude profiles on this computer that share its Claude directory (`linking`),
-/// by connection id, with their folders.
-pub fn directory_sharing(app: &tauri::AppHandle) -> Result<Vec<(String, PathBuf)>, String> {
+/// The separate profiles on this computer that link to its directory of their agent
+/// (`linking`), Claude's and Codex's, by connection id, with their folders.
+pub fn directory_sharing(
+    app: &tauri::AppHandle,
+) -> Result<Vec<(&'static crate::linking::Shared, String, PathBuf)>, String> {
     let local = installation(app)?;
     let (data, fleet) = read_fleet(app)?;
     let namespace = &app.config().identifier;
@@ -151,10 +173,19 @@ pub fn directory_sharing(app: &tauri::AppHandle) -> Result<Vec<(String, PathBuf)
             let id = connection["id"]
                 .as_str()
                 .filter(|id| uuid::Uuid::parse_str(id).is_ok())?;
-            let profile = resolve_in(namespace, &local, &data, &fleet, "claude", id).ok()?;
+            // The agent is its account's.
+            let provider = fleet["accounts"]
+                .as_array()?
+                .iter()
+                .find(|account| account["id"] == connection["accountId"])?["provider"]
+                .as_str()?;
+            let profile = resolve_in(namespace, &local, &data, &fleet, provider, id).ok()?;
             let root = profile.root.clone()?;
-            (profile.shares_directory() && profile.distribution.is_none())
-                .then(|| (id.to_string(), root))
+            let kind = profile.links_directory()?;
+            profile
+                .distribution
+                .is_none()
+                .then(|| (kind, id.to_string(), root))
         })
         .collect())
 }

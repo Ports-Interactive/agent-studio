@@ -141,6 +141,53 @@ test('Codex proposals are separate from TODOs, final text replaces deltas, and c
   await expect(page.getByLabel('Proposed plan')).toContainText('Final proposal');
   await expect(page.getByRole('combobox', { name: 'Mode', exact: true })).toContainText('Plan');
 });
+test('a finished Codex plan is implemented in Build mode with the message Codex sends, keeping the draft', async ({
+  page,
+}) => {
+  await start(page);
+  const offer = page.getByRole('region', { name: 'Implement this plan', exact: true });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitCapability({
+      kind: 'proposedplan',
+      proposedPlan: { id: 'p', revision: 1, text: 'Draft', complete: false, truncated: false },
+    });
+  });
+  await expect(page.getByLabel('Proposed plan')).toContainText('Drafting plan');
+  // Nothing is offered while the plan is written.
+  await expect(offer).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.emitCapability({
+      kind: 'proposedplan',
+      proposedPlan: {
+        id: 'p',
+        revision: 2,
+        text: '# Proposal\n\nAdd a greeting.',
+        complete: true,
+        truncated: false,
+      },
+    });
+    w.finishCapabilities('complete');
+  });
+  await expect(offer).toContainText('Implement this plan?');
+  await page.getByLabel('Message', { exact: true }).fill('A note for later');
+  await offer.screenshot({ path: 'artifacts/plan-mode/codex-implement-offer.png' });
+  await offer.getByRole('button', { name: 'Yes, implement this plan', exact: true }).click();
+  await expect(offer).toHaveCount(0);
+  const request = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('test-last-request')!),
+  );
+  expect(request.agent.planMode).toBe(false);
+  expect(request.messages.at(-1)).toMatchObject({ role: 'user', text: 'Please implement the plan.' });
+  await expect(page.locator('.message.user').last()).toContainText('Please implement the plan.');
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('A note for later');
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Mode', exact: true })).toContainText('Build');
+  // Its reply follows the plan, which offers nothing again.
+  await expect(offer).toHaveCount(0);
+});
 test('Stop closes plan approval and shows partial proposed plans as unconfirmed', async ({
   page,
 }) => {

@@ -198,6 +198,9 @@ pub struct Process {
     /// starts calls `pc_wait` directly and its turn waits for the answer
     /// (`codex_gate::direct_waits`).
     pub direct_waits: bool,
+    /// Codex: the goal of the thread it serves is active, so Codex goes on with it by itself
+    /// whenever the thread is idle, which the next reply follows (`codex_goals`).
+    pub goal_active: bool,
     pub next_id: u64,
     pub turns: u64,
     /// Claude's running cost total as this process last reported it, which its next reply counts
@@ -326,6 +329,7 @@ impl Process {
             reported_model: None,
             default_effort: None,
             direct_waits: false,
+            goal_active: false,
             next_id: 1,
             turns: 0,
             cost_total: None,

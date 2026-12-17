@@ -36,6 +36,12 @@ import {
 } from './steering.ts';
 import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-limits.ts';
 import { reroutedSchema, type Rerouted } from './reroutes.ts';
+import {
+  goalSnapshotSchema,
+  type GoalAction,
+  type GoalSnapshot,
+  type ReviewRequest,
+} from './codex-goals.ts';
 import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
 import { interimSchema, interimTexts, restingSchema } from './persistent-mode.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
@@ -274,6 +280,8 @@ export const messageSchema = z
     usage: tokenUsageSchema.optional(),
     // Another model answered the reply than the one it asked for, as Codex tells it.
     rerouted: reroutedSchema.optional(),
+    // The chat's Codex goal as Codex last reported it in this reply.
+    goal: goalSnapshotSchema.optional(),
     accountUsage: accountUsageSchema.optional(),
     promptTokensEstimate: z.number().nonnegative().optional(),
     durationMs: z.number().optional(),
@@ -518,7 +526,8 @@ export type RunEvent = TokenUsage & {
     | 'takeover'
     | 'usagelimit'
     | 'timespent'
-    | 'rerouted';
+    | 'rerouted'
+    | 'goal';
   id?: string;
   accountUsage?: AccountUsage;
   revision?: number;
@@ -556,6 +565,7 @@ export type RunEvent = TokenUsage & {
   usageLimit?: UsageLimit;
   timeSpent?: TimeSpent;
   rerouted?: Rerouted;
+  goal?: GoalSnapshot;
 };
 export type RunRequest = {
   compact?: boolean;
@@ -580,6 +590,10 @@ export type RunRequest = {
   claudeInstructions?: string;
   // Workspace-wide Codex chat instructions, which Codex takes as developer instructions.
   codexInstructions?: string;
+  // A Codex chat's message that sets, resumes or clears its goal, or starts Codex's own review,
+  // in place of a turn of its own.
+  goal?: GoalAction;
+  review?: ReviewRequest;
   // The mission this conversation orchestrates (docs/WORKFLOWS.md), which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };

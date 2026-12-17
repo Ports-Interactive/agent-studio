@@ -12,6 +12,7 @@ pub mod artifact_tool;
 pub mod background;
 pub mod claude_settings;
 pub mod codex_chat;
+pub mod codex_goals;
 pub mod codex_usage;
 pub mod defaults;
 pub mod elicitation;
@@ -279,6 +280,8 @@ pub async fn resolve(provider: &str) -> Result<Executable, String> {
     if provider == "claude" {
         crate::linking::prepare().await;
         crate::retention::prepare().await;
+    } else if provider == "codex" {
+        crate::linking::prepare().await;
     }
     resolve_using(provider, &search_dirs(), |distribution| async move {
         crate::wsl::resolve(provider, &distribution).await
@@ -859,6 +862,12 @@ pub struct RunRequest {
     // The next message of a Claude chat whose reply only waits for background work.
     #[serde(default)]
     pub take_over: Option<take_over::Target>,
+    // A Codex chat's message that sets, resumes or clears its goal instead of a turn of its own.
+    #[serde(default)]
+    pub goal: Option<codex_goals::GoalAction>,
+    // A Codex chat's message that starts Codex's own review instead of a turn of its own.
+    #[serde(default)]
+    pub review: Option<codex_goals::Review>,
     pub messages: Vec<ChatMessage>,
 }
 #[derive(Clone, Deserialize)]
@@ -1043,6 +1052,20 @@ impl RunRequest {
             // A command-line argument cannot carry a null character.
             if text.contains('\0') {
                 return Err("Claude chat instructions cannot contain a null character.".into());
+            }
+        }
+        if self.goal.is_some() || self.review.is_some() {
+            if self.conversation_only || self.agent.provider != "codex" || self.compact {
+                return Err("Goals and reviews are Codex's, in a chat of its own.".into());
+            }
+            if self.goal.is_some() && self.review.is_some() {
+                return Err("A message sets a goal or starts a review, not both.".into());
+            }
+            if let Some(goal) = &self.goal {
+                goal.validate()?;
+            }
+            if let Some(review) = &self.review {
+                review.validate()?;
             }
         }
         if let Some(text) = &self.codex_instructions {
@@ -2099,6 +2122,8 @@ mod tests {
             codex_instructions: None,
             codex_developer: None,
             take_over: None,
+            goal: None,
+            review: None,
             agent: Agent {
                 fast_mode: None,
                 fallback_model: None,

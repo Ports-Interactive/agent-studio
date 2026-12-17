@@ -969,7 +969,8 @@ pub async fn read(
                 .root
                 .clone()
                 .unwrap_or_else(|| home.join(".gemini/antigravity-cli"))
-        } else if profile.linked() {
+        // A linked Codex profile keeps its memories and threads, which the inventory reads.
+        } else if profile.linked() && provider == "claude" {
             native_default_root(&provider).ok_or("Cannot locate the selected CLI profile")?
         } else {
             profile
@@ -1089,12 +1090,10 @@ pub async fn read(
         }
     }
     let selected = crate::profiles::current();
-    if !shared.native && selected.shares_directory() {
+    if let Some(kind) = selected.links_directory().filter(|_| !shared.native) {
         match selected.root.as_deref().and_then(crate::linking::last) {
             Some(crate::linking::State::Unlinked(reason)) => scan.note(&reason),
-            Some(crate::linking::State::NeedsPermission) => {
-                scan.note(crate::linking::NEEDS_PERMISSION)
-            }
+            Some(crate::linking::State::NeedsPermission) => scan.note(kind.needs_permission),
             _ => {}
         }
     }
@@ -1151,7 +1150,7 @@ pub async fn native_profile_root(provider: &str) -> Result<PathBuf, String> {
             .ok_or("The selected WSL profile is unavailable")?
             .join(config.to_string_lossy().trim_start_matches('/')));
     }
-    if profile.folders_linked() {
+    if profile.folders_linked() && provider == "claude" {
         return native_default_root(provider)
             .ok_or("Cannot locate the selected CLI profile".into());
     }

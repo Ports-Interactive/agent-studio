@@ -28,6 +28,42 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 [Console]::WriteLine('{"id":' + $id + ',"result":{"thread":{"id":"fixture"},"model":"fixture-model"}}')
             }
         }
+        'thread/goal/get' {
+            [Console]::WriteLine('{"id":' + $id + ',"result":{"goal":null}}')
+        }
+        'thread/backgroundTerminals/list' {
+            if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'server')) {
+                [Console]::WriteLine('{"id":' + $id + ',"result":{"data":[{"itemId":"srv","processId":"p1","command":"npm run dev","cwd":"C:\\work","osPid":4242,"cpuPercent":0.5,"rssKb":2048}],"nextCursor":null}}')
+            } else {
+                [Console]::WriteLine('{"id":' + $id + ',"result":{"data":[],"nextCursor":null}}')
+            }
+        }
+        'thread/goal/set' {
+            if ($request.params.origin -ne 'user') { exit 8 }
+            # Codex goes on with an active goal by itself, a turn at a time, until it is achieved.
+            [Console]::WriteLine('{"id":' + $id + ',"result":{"goal":{"threadId":"fixture","objective":"' + $request.params.objective + '","status":"active","tokenBudget":null,"tokensUsed":0,"timeUsedSeconds":0,"createdAt":1,"updatedAt":1}}}')
+            [Console]::WriteLine('{"method":"turn/started","params":{"threadId":"fixture","turn":{"id":"goal1"}}}')
+            [Console]::WriteLine('{"method":"item/completed","params":{"threadId":"fixture","turnId":"goal1","item":{"type":"agentMessage","id":"g1","text":"Halfway there.","phase":"final_answer"}}}')
+            [Console]::WriteLine('{"method":"thread/goal/updated","params":{"threadId":"fixture","turnId":"goal1","goal":{"threadId":"fixture","objective":"Ship","status":"active","tokenBudget":null,"tokensUsed":900,"timeUsedSeconds":20,"createdAt":1,"updatedAt":2}}}')
+            [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"goal1","status":"completed"}}}')
+            Start-Sleep -Milliseconds 300
+            [Console]::WriteLine('{"method":"turn/started","params":{"threadId":"fixture","turn":{"id":"goal2"}}}')
+            [Console]::WriteLine('{"method":"item/completed","params":{"threadId":"fixture","turnId":"goal2","item":{"type":"agentMessage","id":"g2","text":"Shipped.","phase":"final_answer"}}}')
+            [Console]::WriteLine('{"method":"thread/goal/updated","params":{"threadId":"fixture","turnId":"goal2","goal":{"threadId":"fixture","objective":"Ship","status":"complete","tokenBudget":null,"tokensUsed":1800,"timeUsedSeconds":45,"createdAt":1,"updatedAt":3}}}')
+            [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"goal2","status":"completed"}}}')
+        }
+        'thread/goal/clear' {
+            [Console]::WriteLine('{"id":' + $id + ',"result":{"cleared":true}}')
+            [Console]::WriteLine('{"method":"thread/goal/cleared","params":{"threadId":"fixture"}}')
+        }
+        'review/start' {
+            if ($request.params.target.type -ne 'uncommittedChanges' -or $request.params.delivery -ne 'inline') { exit 7 }
+            [Console]::WriteLine('{"id":' + $id + ',"result":{"turn":{"id":"review1"},"reviewThreadId":"fixture"}}')
+            [Console]::WriteLine('{"method":"turn/started","params":{"threadId":"fixture","turn":{"id":"review1"}}}')
+            [Console]::WriteLine('{"method":"item/started","params":{"threadId":"fixture","turnId":"review1","item":{"type":"enteredReviewMode","id":"r","review":"current changes"}}}')
+            [Console]::WriteLine('{"method":"item/completed","params":{"threadId":"fixture","turnId":"review1","item":{"type":"exitedReviewMode","id":"r2","review":"No issues found."}}}')
+            [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"review1","status":"completed"}}}')
+        }
         'thread/compact/start' {
             if ($request.params.threadId -ne 'fixture' -or $request.params.input) { exit 9 }
             [Console]::WriteLine('{"id":' + $id + ',"result":{}}')
@@ -49,6 +85,13 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 $refusal = '{"message":"You''ve hit your usage limit. Try again at 3:05 PM.","codexErrorInfo":"usageLimitExceeded"}'
                 [Console]::WriteLine('{"method":"error","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","willRetry":false,"error":' + $refusal + '}}')
                 [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '","status":"failed","error":' + $refusal + '}}}')
+                continue
+            }
+            if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'server')) {
+                # A dev server the agent leaves running: its process outlives the turn.
+                [Console]::WriteLine('{"method":"item/started","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","item":{"type":"commandExecution","id":"srv","command":"npm run dev","processId":"p1","status":"inProgress"}}}')
+                [Console]::WriteLine('{"method":"item/completed","params":{"threadId":"fixture","turnId":"turn' + $env:STUDIO_TEST_TURNS + '","item":{"type":"agentMessage","id":"done","text":"The server runs.","phase":"final_answer"}}}')
+                [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '","status":"completed"}}}')
                 continue
             }
             if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'tool-progress')) {
@@ -255,6 +298,139 @@ async fn manual_compaction_waits_for_native_completion_not_the_empty_acknowledge
         }
         process.kill().await;
     }
+}
+
+/// Runs one fixture reply of `request`, with what it reported.
+async fn fixture_reply(
+    request: serde_json::Value,
+) -> (
+    Result<(String, String), String>,
+    Vec<serde_json::Value>,
+    bool,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let mut process = fixture(root.path(), &root.path().join("unused"), false);
+    let request: RunRequest = serde_json::from_value(request).unwrap();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .unwrap();
+    let mut reported = vec![];
+    while let Ok(event) = received.try_recv() {
+        reported.push(serde_json::to_value(&event).unwrap());
+    }
+    let healthy = process.alive() && process.healthy;
+    let active = process.goal_active;
+    process.kill().await;
+    assert!(!active, "the goal is no longer active");
+    (result, reported, healthy)
+}
+
+#[tokio::test]
+async fn a_command_codex_keeps_running_after_the_turn_is_left_running_in_the_background() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("server"), "").unwrap();
+    let mut process = fixture(root.path(), &root.path().join("unused"), false);
+    let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"Start the server"}]})).unwrap();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result.unwrap(),
+        ("complete".into(), "The server runs.".into())
+    );
+    let mut last = None;
+    while let Ok(event) = received.try_recv() {
+        if let RunEvent::Tool { tool } = event {
+            if tool.id == "codex:fixture:srv" {
+                last = Some(tool);
+            }
+        }
+    }
+    let server = last.expect("the server's call");
+    assert!(server.background && server.status == "running");
+    assert!(process.alive() && process.healthy);
+    process.kill().await;
+}
+
+#[tokio::test]
+async fn a_goal_reply_follows_the_turns_codex_begins_until_the_goal_is_achieved() {
+    let (result, events, healthy) = fixture_reply(json!({"goal":{"action":"set","objective":"Ship"},"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"/goal Ship"}]})).await;
+    // Both turns Codex began are the reply's, and its answer is the last turn's.
+    assert_eq!(result.unwrap(), ("complete".into(), "Shipped.".into()));
+    assert!(healthy);
+    let goals: Vec<_> = events
+        .iter()
+        .filter(|e| e["kind"] == "goal")
+        .map(|e| {
+            (
+                e["goal"]["status"].as_str().unwrap().to_string(),
+                e["goal"]["revision"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // A thread without a goal said nothing of one as it opened.
+    assert_eq!(
+        goals,
+        [
+            ("active".to_string(), 1),
+            ("active".to_string(), 2),
+            ("complete".to_string(), 3)
+        ]
+    );
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "progress" && e["text"] == "Halfway there."));
+}
+
+#[tokio::test]
+async fn a_goal_cleared_and_a_review_end_as_codex_answers_them() {
+    let (result, events, _) = fixture_reply(json!({"goal":{"action":"clear"},"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"/goal clear"}]})).await;
+    assert_eq!(result.unwrap(), ("complete".into(), "Goal cleared.".into()));
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "goal" && e["goal"]["cleared"] == true));
+    let (result, events, healthy) = fixture_reply(json!({"review":{},"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"/review"}]})).await;
+    // Codex's rendered findings are the answer.
+    assert_eq!(
+        result.unwrap(),
+        ("complete".into(), "No issues found.".into())
+    );
+    assert!(healthy);
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "activity" && e["text"] == "Reviewing current changes"));
 }
 
 #[tokio::test]

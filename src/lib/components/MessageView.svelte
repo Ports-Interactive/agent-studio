@@ -68,6 +68,7 @@
   import QuestionForm from './QuestionForm.svelte';
   import PlanApproval from './PlanApproval.svelte';
   import ProposedPlan from './ProposedPlan.svelte';
+  import ImplementPlan from './ImplementPlan.svelte';
   import ElicitationForm from './ElicitationForm.svelte';
   import { artifactKey, messageArtifacts, recordArtifact, type Artifact } from '$lib/artifacts';
   import type { ScreenCard } from '$lib/screens';
@@ -107,6 +108,7 @@
     continuation,
     openScreen,
     openPage,
+    implementPlan,
   }: {
     message: Message;
     /** Questions Claude is still writing in this reply, which this window heard. */
@@ -181,6 +183,8 @@
     openScreen?: (card: ScreenCard) => void;
     /** Opens a claude.ai artifact inside the window; without it, the browser opens it. */
     openPage?: (artifact: PublishedArtifact) => void;
+    /** Implements the plan this Codex reply proposed, as Codex's own app does on its "Yes". */
+    implementPlan?: () => void;
   } = $props();
   const responseChanges = $derived(separateMemory(summarizeFileChanges([message])));
   const allChanges = $derived(chatChanges ?? responseChanges);
@@ -520,6 +524,7 @@
       running={message.status === 'running'}
     />
   {/each}
+  {#if implementPlan}<ImplementPlan implement={implementPlan} />{/if}
   {#each message.elicitations ?? [] as receipt (receipt.id)}
     <ElicitationForm
       {receipt}

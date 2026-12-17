@@ -608,8 +608,49 @@ impl Watch {
         }
         self.send(events);
     }
+    /// A Codex command a reply left running in the background ended: Codex reports it as the
+    /// command's `item/completed`, of the turn that began it, once its process exits.
+    fn codex_ended(&self, line: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let params = &value["params"];
+        let (Some(thread), Some(item)) =
+            (params["threadId"].as_str(), params["item"]["id"].as_str())
+        else {
+            return;
+        };
+        let id = format!("codex:{thread}:{item}");
+        let mut events = vec![];
+        if let Ok(mut state) = self.state.lock() {
+            // A reply that still follows its own calls reports their outcomes itself.
+            let Some(index) = state
+                .tracked
+                .iter()
+                .position(|t| t.detached && t.tool.id == id)
+            else {
+                return;
+            };
+            let mut tracked = state.tracked.remove(index);
+            let ended = status(params["item"]["status"].as_str().unwrap_or("completed"));
+            let outcome = if ended == "running" {
+                "complete"
+            } else {
+                ended
+            };
+            if let Some(ms) = params["item"]["durationMs"].as_u64() {
+                tracked.tool.elapsed_ms = Some(ms.min(MAX_ELAPSED_MS));
+            }
+            events.push(self.outcome(tracked, outcome));
+            events.push(self.list(&state));
+        }
+        self.send(events);
+    }
     /// Each stdout line of the CLI, including while its process is parked between replies.
     pub fn observe(&self, line: &str) {
+        if line.contains("\"item/completed\"") && line.contains("\"commandExecution\"") {
+            return self.codex_ended(line);
+        }
         let task = line.contains("\"task_") || line.contains("\"background_tasks_changed\"");
         // The start or the end of a turn.
         let turn = line.contains("\"init\"") || line.contains("\"result\"");
@@ -1065,6 +1106,43 @@ mod tests {
     }
     fn line(value: Value) -> String {
         value.to_string()
+    }
+
+    #[test]
+    fn a_codex_command_left_running_is_listed_until_codex_reports_its_end() {
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        decoder.codex_server(&json!({"method":"item/started","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"srv","command":"npm run dev","processId":"p1","status":"inProgress"}}}), "thread");
+        let mut server = decoder.left_running("codex:thread:srv").unwrap();
+        assert!(server.background);
+        // Only a running call goes on in the background, once.
+        assert!(decoder.left_running("codex:thread:srv").is_none());
+        assert!(decoder.left_running("codex:thread:other").is_none());
+        watch.tool("run-1", &server);
+        let listed = taken(&events);
+        assert_eq!(
+            runs(&listed[0]),
+            [("codex:thread:srv", "command", "Background command")]
+        );
+        watch.detach("run-1");
+        taken(&events);
+        // Another thread's item, and the reply's own call while it follows, are not this.
+        watch.observe(&line(json!({"method":"item/completed","params":{"threadId":"other","turnId":"t","item":{"type":"commandExecution","id":"srv","status":"completed"}}})));
+        assert!(taken(&events).is_empty());
+        watch.observe(&line(json!({"method":"item/completed","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"srv","status":"failed","exitCode":1,"durationMs":61000}}})));
+        let ended = taken(&events);
+        let Event::Tool(outcome) = &ended[0] else {
+            panic!("expected the outcome");
+        };
+        assert_eq!(
+            (outcome.run_id.as_str(), outcome.tool.status.as_str()),
+            ("run-1", "error")
+        );
+        assert!(outcome.tool.elapsed_ms.unwrap() >= 61000);
+        assert!(runs(&ended[1]).is_empty());
+        server.status = "complete".into();
+        assert!(watch.snapshot().runs.is_empty());
     }
 
     #[test]

@@ -1,5 +1,41 @@
 # Verification — 2026-09-08
 
+## Separate Codex profiles link to this computer's Codex home — 2026-12-16
+
+The last of the user's nine Codex gaps: a separate Claude profile is linked into `~/.claude`, and a separate Codex profile only had references to `AGENTS.md`, its memory summary and skills, and its MCP definitions as `-c` overrides.
+
+- This computer: both separate Codex profiles hold `auth.json`, `sessions/`, `skills/`, `plugins/cache`, the SQLite databases (`state_5`, `thread_history_1`, `goals_1`, `memories_1`, `logs_2`, `queue_1`) and no `config.toml` or `AGENTS.md`, since every launch passes `cli_auth_credentials_store="file"` on its command line. `~/.codex` holds `config.toml`, `AGENTS.md`, `skills/`, `rules/` and `hooks/` among the rest.
+- Source, Codex at `rust-v0.178.0`: config edits resolve a link and write the file it names (`resolve_symlink_write_paths`, `write_atomically` in `core/src/config/edit.rs`); the databases live in `sqlite_home`, the Codex home unless set. A link to a database would split its journal (SQLite names `-wal` and `-shm` after the path it opened, which Windows does not resolve), so threads, databases and memories stay each profile's.
+- Change: `linking::Shared` generalizes Claude's linking (`CLAUDE`, `CODEX`); a separate Codex profile on this computer that shares the computer context links `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `skills/`, `rules/` and `hooks/` before its CLI starts, the elevated helper takes `--codex-source` with Codex's connection ids in the same prompt, and shared context drops what Codex now reads natively, keeping the memory references. The permission messages name no agent, since one prompt covers both.
+- Tests: `linking::tests::a_codex_profile_shares_its_settings_and_skills_but_keeps_its_login_threads_and_databases`, the helper's arguments with both groups and the refused repeats, and the Claude linking tests on the generalized functions.
+- Not run against this computer's own profiles: the next start of the app links them, moving their skills into `~/.codex/skills`.
+
+## Commands a Codex chat leaves running show as background work — 2026-12-16
+
+The eighth of the user's nine Codex gaps: a dev server or watcher a Codex chat left running showed nowhere once its reply ended, and its call read unconfirmed.
+
+- Source and protocol, Codex at `rust-v0.178.0` and its `generate-ts --experimental`: unified exec keeps a command's process after its call returns (`codex-rs/core/src/unified_exec/async_watcher.rs`, whose `exit_watcher` sends one `ExecCommandEnd` for the turn that began it once the process exits), `commandExecution` items carry its `processId`, and the thread lists such processes (`thread/backgroundTerminals/list`: `itemId`, `processId`, `command`, `cwd`, `osPid`, `cpuPercent`, `rssKb`).
+- Change: Codex chats get the background watch Claude chats have; a Codex reply asks for the terminals as it ends, marks each call `background` and lists it, and the watch ends an entry at the command's `item/completed` on the parked process, recording its outcome in the saved reply.
+- Tests: `background_work::tests::a_codex_command_left_running_is_listed_until_codex_reports_its_end` (another thread's item and a following reply's call left alone, the failed outcome and its time); `providers::codex_chat::deadline_tests::a_command_codex_keeps_running_after_the_turn_is_left_running_in_the_background` against the fixture playing Codex.
+- Not tried against a real Codex chat leaving a server running.
+
+## Codex goals and reviews — 2026-12-16
+
+The sixth and seventh of the user's nine Codex gaps: Codex's own `/review` and goals (`goals stable true` in `codex features list`) could not be reached, and a goal's state showed nowhere.
+
+- Source, Codex at `rust-v0.178.0`: the goal extension (`codex-rs/ext/goal/src/runtime.rs`) begins a turn of its own toward an active goal whenever its thread is idle (`continue_if_idle`, `turn_trigger` goal), and after an interrupted turn stops the goal (`on_turn_abort`, `on_thread_idle`); `thread/goal/set` takes `origin` (a change without the user's provenance is no authorization of theirs). `review/start` returns its turn, and `exitedReviewMode.review` is Codex's rendered review (`review_output_text` in `app-server-protocol`). The ChatGPT app shows the goal in the composer (Pursuing goal, Paused goal, Goal achieved, Goal stalled, `{used} / {budget}`, Pause, Resume and Clear goal) and its terminal takes `/goal <objective>`, `/goal resume` and `/goal clear`.
+- Change: the commands, a reply that follows the turns Codex begins while the goal is active and ends once it is not (30 s without a turn ends it too, and Stop pauses the goal), the reply's `goal`, the goal bar above the composer, and `/review` as a review turn whose findings are the answer.
+- Tests: `providers::codex_goals::tests` (requests, review targets, reports); `providers::codex_chat::deadline_tests::a_goal_reply_follows_the_turns_codex_begins_until_the_goal_is_achieved` and `a_goal_cleared_and_a_review_end_as_codex_answers_them` against a fixture playing Codex; `codex-goals.test.ts`, `commands.test.ts`; `tests/codex-goals.spec.ts` (the `/goal` choice, the request, the bar's states, Resume goal and Clear goal keeping the draft, `/review` with instructions).
+- Not tried against a real Codex goal, which would spend the account's usage for as long as Codex pursues it.
+
+## A finished Codex plan can be implemented — 2026-12-16
+
+The fifth of the user's nine Codex gaps: a Claude plan has Approve and implement, and a Codex plan had no way on but choosing Build and writing a request.
+
+- Codex's own app (`webview.asar` of OpenAI.Codex 26.1212, `implementPlanRequest`): after a plan in plan mode it asks "Implement this plan?" with one option, "Yes, implement this plan", and a free answer. The option sends `Please implement the plan.` with the default collaboration mode and switches the composer to it; a free answer is sent as plan feedback. Codex's terminal asks the same.
+- Change: `implementablePlan` (the chat's last message, a complete Codex reply in Plan mode with a finished proposal) shows **Implement this plan?** under the proposal while the chat is idle and can send; **Yes, implement this plan** sends Codex's message as the user's, in Build mode from then on, keeping the composer's draft. The composer stays the free answer.
+- Tests: `plan-implementation.test.ts`; `tests/plan-mode.spec.ts` (nothing while the plan is written, the offer once finished, the request's Build mode and text, the draft kept, the Mode picker on Build and no offer after the reply).
+
 ## A usage limit's icon shows the time left — 2026-12-16
 
 Shown six icons for a chat stopped at its usage limit in place of the battery they did not like (the entry below), with the pause in place, the user answered: "Go with C instead", the one of the time left.

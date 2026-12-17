@@ -91,6 +91,7 @@ fn place(event: &RunEvent) -> Place {
         RunEvent::BackgroundWait { .. } => "backgroundwait".into(),
         RunEvent::UsageLimit { .. } => "usagelimit".into(),
         RunEvent::Rerouted { .. } => "rerouted".into(),
+        RunEvent::Goal { .. } => "goal".into(),
         RunEvent::TakeOver => "takeover".into(),
         RunEvent::Question { question, .. } => format!("question:{}", question.id),
         RunEvent::Elicitation { elicitation } => format!("elicitation:{}", elicitation.id),

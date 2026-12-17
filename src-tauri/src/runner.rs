@@ -872,7 +872,11 @@ pub(crate) async fn execute(
             let watch = request
                 .conversation_id
                 .as_deref()
-                .filter(|_| parkable && channel.is_some() && request.agent.provider == "claude")
+                .filter(|_| {
+                    parkable
+                        && channel.is_some()
+                        && (request.agent.provider == "claude" || request.uses_codex_server())
+                })
                 .map(|conversation| crate::background_work::watch(&app, conversation));
             let mut observer = crate::background_work::observer(
                 channel

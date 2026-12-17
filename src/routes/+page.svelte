@@ -325,6 +325,7 @@
   } from '$lib/input-templates';
   import { claudeInstructions } from '$lib/claude-instructions';
   import { codexInstructions } from '$lib/codex-instructions';
+  import { implementablePlan, implementPlanText } from '$lib/plan-implementation';
   import {
     withAutoCompactDefault,
     withStartingSize,
@@ -9632,6 +9633,27 @@
     } else if (step.kind === 'send' && canSendQueued(conversation) && !takingOver[conversation.id])
       continueAfterLimit(conversation);
   }
+  /**
+   * Implements the plan a Codex chat's latest reply proposed, as Codex's own app does when its
+   * user answers its "Implement this plan?" with "Yes": the message its app sends, in Build mode
+   * from this message on (src/lib/plan-implementation.ts). The composer's draft stays as it is.
+   */
+  function implementPlan(conversation: Conversation) {
+    const plan = conversation.messages.at(-1);
+    if (!plan || !implementablePlan(conversation, plan) || !canSendQueued(conversation)) return;
+    if (takingOver[conversation.id] || queued[conversation.id]?.length) return;
+    const now = new Date().toISOString();
+    if (conversation.archived) {
+      conversation.archived = false;
+      if (!hiddenChats.has(conversation.id)) revealConversation(conversation);
+    }
+    endRewind(conversation);
+    settingsRevision++;
+    conversation.settings = { ...conversation.settings, planMode: false };
+    conversation.updatedAt = now;
+    addUserMessage(conversation, { text: implementPlanText, images: [] }, now);
+    void startReply(conversation, { now, modelName: sentModelName(conversation.settings) });
+  }
   /** Sends a chat a usage limit stopped its next message, once the limit reset. */
   function continueAfterLimit(conversation: Conversation) {
     const now = new Date().toISOString();
@@ -11275,6 +11297,12 @@
                       ? (card) =>
                           active &&
                           openPage(active.id, card, (m.settings ?? active.settings).connectionId)
+                      : undefined}
+                    implementPlan={!readOnlyChat &&
+                    !activeRunning &&
+                    implementablePlan(active, m) &&
+                    canSendQueued(active)
+                      ? () => active && implementPlan(active)
                       : undefined}
                   />{/each}
                 {#if jumpShown}<div class="jump-to-end-rail">

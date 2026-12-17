@@ -1,5 +1,13 @@
 # Verification — 2026-09-08
 
+## A finished Codex plan can be implemented — 2026-12-16
+
+The fifth of the user's nine Codex gaps: a Claude plan has Approve and implement, and a Codex plan had no way on but choosing Build and writing a request.
+
+- Codex's own app (`webview.asar` of OpenAI.Codex 26.1212, `implementPlanRequest`): after a plan in plan mode it asks "Implement this plan?" with one option, "Yes, implement this plan", and a free answer. The option sends `Please implement the plan.` with the default collaboration mode and switches the composer to it; a free answer is sent as plan feedback. Codex's terminal asks the same.
+- Change: `implementablePlan` (the chat's last message, a complete Codex reply in Plan mode with a finished proposal) shows **Implement this plan?** under the proposal while the chat is idle and can send; **Yes, implement this plan** sends Codex's message as the user's, in Build mode from then on, keeping the composer's draft. The composer stays the free answer.
+- Tests: `plan-implementation.test.ts`; `tests/plan-mode.spec.ts` (nothing while the plan is written, the offer once finished, the request's Build mode and text, the draft kept, the Mode picker on Build and no offer after the reply).
+
 ## Codex chat instructions in Settings — 2026-12-16
 
 The fourth of the user's nine Codex gaps: Settings had workspace-wide instructions for Claude chats alone.

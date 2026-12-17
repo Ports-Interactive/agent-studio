@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## Separate Codex profiles link to this computer's Codex home — 2026-12-16
+
+The last of the user's nine Codex gaps: a separate Claude profile is linked into `~/.claude`, and a separate Codex profile only had references to `AGENTS.md`, its memory summary and skills, and its MCP definitions as `-c` overrides.
+
+- This computer: both separate Codex profiles hold `auth.json`, `sessions/`, `skills/`, `plugins/cache`, the SQLite databases (`state_5`, `thread_history_1`, `goals_1`, `memories_1`, `logs_2`, `queue_1`) and no `config.toml` or `AGENTS.md`, since every launch passes `cli_auth_credentials_store="file"` on its command line. `~/.codex` holds `config.toml`, `AGENTS.md`, `skills/`, `rules/` and `hooks/` among the rest.
+- Source, Codex at `rust-v0.178.0`: config edits resolve a link and write the file it names (`resolve_symlink_write_paths`, `write_atomically` in `core/src/config/edit.rs`); the databases live in `sqlite_home`, the Codex home unless set. A link to a database would split its journal (SQLite names `-wal` and `-shm` after the path it opened, which Windows does not resolve), so threads, databases and memories stay each profile's.
+- Change: `linking::Shared` generalizes Claude's linking (`CLAUDE`, `CODEX`); a separate Codex profile on this computer that shares the computer context links `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `skills/`, `rules/` and `hooks/` before its CLI starts, the elevated helper takes `--codex-source` with Codex's connection ids in the same prompt, and shared context drops what Codex now reads natively, keeping the memory references. The permission messages name no agent, since one prompt covers both.
+- Tests: `linking::tests::a_codex_profile_shares_its_settings_and_skills_but_keeps_its_login_threads_and_databases`, the helper's arguments with both groups and the refused repeats, and the Claude linking tests on the generalized functions.
+- Not run against this computer's own profiles: the next start of the app links them, moving their skills into `~/.codex/skills`.
+
 ## Commands a Codex chat leaves running show as background work — 2026-12-16
 
 The eighth of the user's nine Codex gaps: a dev server or watcher a Codex chat left running showed nowhere once its reply ended, and its call read unconfirmed.

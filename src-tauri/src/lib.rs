@@ -782,14 +782,17 @@ async fn detect_connection(
 ) -> Result<providers::ProviderStatus, String> {
     let profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
     let lender = profile.lender.clone();
-    let shares = profile.shares_directory() && profile.distribution.is_none();
+    let shares = profile
+        .links_directory()
+        .filter(|_| profile.distribution.is_none());
     let root = profile.root.clone();
     let mut status = profiles::scope(profile, providers::detect_one(&provider)).await;
-    // The check linked the profile to this computer's Claude directory, as far as Windows let it.
-    if shares {
+    // The check linked the profile to this computer's directory of its agent, as far as Windows
+    // let it.
+    if let Some(kind) = shares {
         match root.as_deref().and_then(linking::last) {
             Some(linking::State::NeedsPermission) => {
-                status.sharing = Some(linking::NEEDS_PERMISSION.into());
+                status.sharing = Some(kind.needs_permission.into());
                 status.sharing_permission = cfg!(windows);
             }
             Some(linking::State::Unlinked(reason)) => status.sharing = Some(reason),
@@ -810,20 +813,22 @@ async fn detect_connection(
     }
     Ok(status)
 }
-/// Asks Windows once to link settings.json and CLAUDE.md of every separate Claude profile on this
-/// computer that shares its Claude directory and still lacks them (`linking`). An automatic
-/// request asks at most once per profile in a run of the app; Allow in Connections asks again.
+/// Asks Windows once to link the two shared files of every separate profile on this computer that
+/// shares its directory of its agent and still lacks them (`linking`): Claude's settings.json and
+/// CLAUDE.md, Codex's config.toml and AGENTS.md. An automatic request asks at most once per
+/// profile in a run of the app; Allow in Connections asks again.
 async fn share_files(app: &tauri::AppHandle, explicit: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         static ASKED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
         let _one = ASKING.lock().await;
-        let source = context::native_default_root("claude")
-            .ok_or("Cannot locate this computer's Claude directory")?;
-        let mut pending = vec![];
-        for (id, root) in profiles::directory_sharing(app)? {
-            if linking::ensure(root.clone(), source.clone()).await
+        let mut pending: Vec<(&'static linking::Shared, std::path::PathBuf, Vec<String>)> = vec![];
+        for (kind, id, root) in profiles::directory_sharing(app)? {
+            let Some(source) = context::native_default_root(kind.provider) else {
+                continue;
+            };
+            if linking::ensure_of(kind, root.clone(), source.clone()).await
                 != linking::State::NeedsPermission
             {
                 continue;
@@ -831,7 +836,13 @@ async fn share_files(app: &tauri::AppHandle, explicit: bool) -> Result<(), Strin
             let mut asked = ASKED.lock().unwrap_or_else(|p| p.into_inner());
             if explicit || !asked.contains(&root) {
                 asked.push(root);
-                pending.push(id);
+                match pending
+                    .iter_mut()
+                    .find(|(seen, ..)| seen.provider == kind.provider)
+                {
+                    Some((_, _, ids)) => ids.push(id),
+                    None => pending.push((kind, source, vec![id])),
+                }
             }
         }
         if pending.is_empty() {
@@ -842,15 +853,16 @@ async fn share_files(app: &tauri::AppHandle, explicit: bool) -> Result<(), Strin
             .and_then(|window| window.hwnd().ok())
             .map(|hwnd| hwnd.0 as isize)
             .unwrap_or(0);
-        let shared = source.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            linking::request_permission(&shared, &pending, owner)
+            linking::request_permission(&pending, owner)
         })
         .await
         .map_err(|_| "Could not ask Windows for permission")?;
         // Whatever Windows allowed is each profile's state for this run from now on.
-        for (_, root) in profiles::directory_sharing(app)? {
-            linking::ensure(root, source.clone()).await;
+        for (kind, _, root) in profiles::directory_sharing(app)? {
+            if let Some(source) = context::native_default_root(kind.provider) {
+                linking::ensure_of(kind, root, source).await;
+            }
         }
         result
     }

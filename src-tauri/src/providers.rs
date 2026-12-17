@@ -280,6 +280,8 @@ pub async fn resolve(provider: &str) -> Result<Executable, String> {
     if provider == "claude" {
         crate::linking::prepare().await;
         crate::retention::prepare().await;
+    } else if provider == "codex" {
+        crate::linking::prepare().await;
     }
     resolve_using(provider, &search_dirs(), |distribution| async move {
         crate::wsl::resolve(provider, &distribution).await

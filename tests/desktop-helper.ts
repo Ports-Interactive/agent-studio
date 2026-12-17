@@ -592,7 +592,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             const w = window as any;
             w.shareCalls = (w.shareCalls ?? 0) + 1;
             if (localStorage.getItem('test-share-declined'))
-              throw "Windows' permission was declined, so settings.json and CLAUDE.md stay this account's own. Choose Allow to ask again.";
+              throw "Windows' permission was declined, so the files it would share stay each account's own. Choose Allow to ask again.";
             localStorage.setItem('test-shared-files', '1');
             return null;
           }

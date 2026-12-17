@@ -306,7 +306,7 @@
     readInstructionFiles,
   } from '$lib/transport';
   import { contextKey, type ContextSnapshot } from '$lib/context';
-  import { instructionPlace, instructionWarnings } from '$lib/instruction-size';
+  import { instructionBadge, instructionPlace, instructionWarnings } from '$lib/instruction-size';
   import { undismissed } from '$lib/instruction-dismissals.svelte';
   import { notificationWorkflow } from '$lib/notifications';
   import { type ScreenDetail, type ScreenGroup, type ScreenSummary } from '$lib/screens';
@@ -1979,9 +1979,10 @@
     const key = instructionKey;
     const selection = contextSelection;
     const location = contextLocation;
+    // Read where its computer is known, which can come after the chat shows.
     if (!loaded || locationPending || (!selectedLocation && !active)) return;
+    if (!runsHere(selection.connectionId)) return;
     untrack(() => {
-      if (!runsHere(selection.connectionId)) return;
       const known = instructionChecks[key];
       // Read again after a few minutes, as the files can change.
       if (known && Date.now() - known.at < 2 * 60_000) return;
@@ -1991,14 +1992,6 @@
       );
     });
   });
-  const instructionBadge = $derived(
-    undismissed(
-      instructionWarnings(
-        instructionChecks[instructionKey]?.snapshot,
-        instructionPlace(selectedSettings.connectionId, contextLocation),
-      ),
-    ).length > 0,
-  );
   // The project folder, which a chat in a git worktree was started in.
   const selectedFolder = $derived(active ? projectLocation(active) : selectedLocation);
   const computers = $derived(computerViews(workspace.fleet));
@@ -2754,6 +2747,27 @@
   );
   const currentModel = $derived(
     availableModels.find((model) => model.id === selectedSettings.model)!,
+  );
+  // The selected model's window, which sets what Claude reads of a rule it loads on demand.
+  const contextWindow = $derived(currentModel?.contextWindow ?? undefined);
+  // Red while a file is cut, which no dismissal hides; orange for a large file until dismissed.
+  const contextBadge = $derived(
+    instructionBadge(
+      undismissed(
+        instructionWarnings(
+          instructionChecks[instructionKey]?.snapshot,
+          instructionPlace(selectedSettings.connectionId, contextLocation),
+          contextWindow,
+        ),
+      ),
+    ),
+  );
+  const contextBadgeNote = $derived(
+    contextBadge === 'danger'
+      ? 'Instruction files cut'
+      : contextBadge
+        ? 'Large instruction files'
+        : '',
   );
   // Fast mode belongs to the models that offer it; a chat keeps its choice while another model
   // is selected, as the CLIs do.
@@ -11238,7 +11252,7 @@
               {#if readOnlyChat}<div class="chat-setting">{@render modelChoice()}</div>
                 <div class="chat-setting">{@render reasoningChoice()}</div>{/if}
             </div>
-            {#key activeId}<ToolbarActions badge={instructionBadge}>
+            {#key activeId}<ToolbarActions badge={contextBadge}>
               {#if active && !active.archived && !readOnlyChat && !chatWorkflow}<button
                   class="icon-button"
                   disabled={activeRunning}
@@ -11299,19 +11313,19 @@
                 >{/if}
               <button
                 class="icon-button context-button"
-                title={instructionBadge ? 'Model context · Large instruction files' : 'Model context'}
+                title={contextBadge ? `Model context · ${contextBadgeNote}` : 'Model context'}
                 aria-label="Model context"
-                aria-describedby={instructionBadge ? 'context-badge-note' : undefined}
+                aria-describedby={contextBadge ? 'context-badge-note' : undefined}
                 disabled={!loaded || locationPending || (desktop() && !selectedLocation && !active)}
                 onclick={async () => {
                   await saveQueue;
                   contextOpen = true;
                 }}
-                ><BookOpen size={16} />{#if instructionBadge}<span
+                ><BookOpen size={16} />{#if contextBadge}<span
                     class="context-badge"
+                    class:cut={contextBadge === 'danger'}
                     aria-hidden="true"
-                  ></span><span id="context-badge-note" hidden>Large instruction files</span
-                  >{/if}</button
+                  ></span><span id="context-badge-note" hidden>{contextBadgeNote}</span>{/if}</button
               >
               <button
                 class="icon-button"
@@ -12203,6 +12217,7 @@
     computerName={selectedComputer?.name ?? 'This computer'}
     close={() => (contextOpen = false)}
     inspected={noteInstructions}
+    {contextWindow}
     useSkill={(name, path) => {
       prompt = `Use the skill ${JSON.stringify(name)} at ${JSON.stringify(path)} for this request.\n\n${prompt}`;
       contextOpen = false;

@@ -1958,6 +1958,9 @@ pre {
   background: var(--warning);
   pointer-events: none;
 }
+.context-badge.cut {
+  background: var(--danger);
+}
 .next-reply-settings,
 .reply-switch {
   font-size: var(--text-xs);

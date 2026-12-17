@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## Cut instruction files keep a red badge — 2026-12-17
+
+The user asked for a red badge where a file is effectively cut, and whether Claude cuts too.
+
+- Claude Code's memory documentation (read that day): a CLAUDE.md, CLAUDE.local.md or rule file that loads on demand (in a subfolder, or a rule scoped by `paths`) is cut past 40,000 characters with a 200K context window, 200,000 on Opus and Sonnet 4.6 with 1M and 150,000 on later models with 1M ("Claude receives only the start of it", since 2.1.309); files loaded at launch are only warned about in `/status`, from 40,000 characters per file with a 200K window; "Claude Code skips a CLAUDE.md file over 4 MiB"; and "the first 200 lines or 25KB of `MEMORY.md`, whichever comes first, load at session start".
+- This computer: Claude Code 2.1.351's `get_context_usage` (`detail: full`) in this folder reported `memoryFiles` with path, type and tokens and `rawMaxTokens` 1,000,000 (`claude-fable-5-2`), and nothing about truncation, so the window applies the documented limits. Nothing here is cut: CLAUDE.md is 18 KB, every rule file 20 KB at most, and this project's MEMORY.md 90 lines and 15.6 KB.
+- Change: the inventory adds each file's `lines` and `scoped` and Claude's `contextWindow`; `instructionWarnings` marks a cut with what the agent reads, Model context lists cut files under Instruction files cut in red, Dismiss hides only the large ones, and the badge stays red while a file is cut. The first try named the badge's red class `danger`, the app's red button, which drew the dot as a disc the size of the button (seen in a close-up screenshot); it is `cut` now.
+- Tests: `instruction-size.test.ts` (Codex's budget; a scoped Claude rule at 200K, 1M and an unknown window; 4 MiB; MEMORY.md by lines and by bytes, whichever comes first; the badge's colour; the wording); `context::tests::claude_rules_report_their_scope_and_the_memory_index_its_lines`; `tests/instruction-size.spec.ts` adds a file the agent cuts keeping a red badge that Dismiss does not hide, at desktop and phone widths. The tests wait for the Model context button, since the files are measured once the new chat's computer is known, about five seconds into the mock's start. Screenshots: `artifacts/instruction-size/cut-desktop.png`, `cut-mobile.png`, `badge-cut.png`.
+- Also ran: `npm run check`; `vitest related` with the guard tests; fmt, Clippy and the context module's Rust tests; the Model context, toolbar, remote host, phone and workspace context specs.
+
 ## Large instruction files in Model context — 2026-12-17
 
 The user asked why Codex kept only 32 KB of this repository's 401 KB CLAUDE.md, asked to raise the limit, and asked for a warning about big CLAUDE.md and AGENTS.md files in Model context with a badge until dismissed.

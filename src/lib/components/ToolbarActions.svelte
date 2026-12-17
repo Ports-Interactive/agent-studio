@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Ellipsis } from '@lucide/svelte';
-  // `badge`: an action warns of something (a large instruction file under Model context), which
-  // the button that folds the actions shows too.
-  let { children, badge = false }: { children: Snippet; badge?: boolean } = $props();
+  // `badge`: an action warns of something (an instruction file under Model context, red while one
+  // is cut), which the button that folds the actions shows too.
+  let {
+    children,
+    badge = null,
+  }: { children: Snippet; badge?: 'warning' | 'danger' | null } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
   let toggle: HTMLButtonElement;
@@ -32,7 +35,10 @@
     bind:this={toggle}
     bind:offsetWidth={toggleWidth}
     onclick={() => (open = !open)}
-    ><Ellipsis size={21} />{#if badge}<span class="actions-badge" aria-hidden="true"
+    ><Ellipsis size={21} />{#if badge}<span
+        class="actions-badge"
+        class:cut={badge === 'danger'}
+        aria-hidden="true"
       ></span>{/if}</button
   >
   <div class="action-items" class:open={open && toggleWidth > 0} onclickcapture={chosen}>
@@ -62,6 +68,9 @@
     border-radius: var(--radius-full);
     background: var(--warning);
     pointer-events: none;
+  }
+  .actions-badge.cut {
+    background: var(--danger);
   }
   .action-items.open {
     display: grid;

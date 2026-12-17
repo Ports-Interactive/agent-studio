@@ -26,6 +26,7 @@
     type ContextKind,
   } from '$lib/context';
   import {
+    cutText,
     instructionPlace,
     instructionTokens,
     instructionWarnings,
@@ -49,6 +50,7 @@
     useSkill,
     running = false,
     inspected,
+    contextWindow,
   }: {
     conversationId?: string;
     forked?: boolean;
@@ -62,6 +64,8 @@
     running?: boolean;
     /** Each snapshot this window reads, by its selection's key, for the toolbar's warning badge. */
     inspected?: (key: string, snapshot: ContextSnapshot) => void;
+    /** The selected model's context window, which sets what Claude reads of a scoped rule. */
+    contextWindow?: number;
   } = $props();
   let snapshot = $state<ContextSnapshot>();
   let error = $state('');
@@ -86,9 +90,14 @@
   // Large instruction files, until the reader dismisses them (src/lib/instruction-size.ts).
   const warnings = $derived(
     undismissed(
-      instructionWarnings(snapshot, instructionPlace(settings.connectionId, location)),
+      instructionWarnings(
+        snapshot,
+        instructionPlace(settings.connectionId, location),
+        contextWindow,
+      ),
     ),
   );
+  const cut = $derived(warnings.some((w) => w.cut));
   const filtered = $derived(
     entries.filter((e) =>
       `${e.name} ${e.path} ${e.scope} ${contextStatuses[e.status]} ${e.detail}`
@@ -191,28 +200,34 @@
           >{/if}
       </div>
       {#if warnings.length}
-        <section class="instruction-warning" aria-labelledby="instruction-warning-title">
+        <section
+          class="instruction-warning"
+          class:cut
+          aria-labelledby="instruction-warning-title"
+        >
           <div class="instruction-warning-head">
             <TriangleAlert size={16} aria-hidden="true" /><strong id="instruction-warning-title"
-              >Large instruction files</strong
-            ><button class="text-button" onclick={() => dismissInstructionWarnings(warnings)}
-              >Dismiss</button
-            >
+              >{cut ? 'Instruction files cut' : 'Large instruction files'}</strong
+            >{#if warnings.some((w) => !w.cut)}<button
+                class="text-button"
+                onclick={() => dismissInstructionWarnings(warnings)}>Dismiss</button
+              >{/if}
           </div>
           <ul>
             {#each warnings as warning (warning.key)}
               <li title={warning.path}>
                 <code>{warning.name}</code><span
                   >{formatBytes(warning.bytes)} · ≈{compactTokens(instructionTokens(warning.chars))}
-                  tokens{#if warning.read !== undefined}
-                    · {warning.read
-                      ? `Codex reads the first ${formatBytes(warning.read)}`
-                      : 'Codex skips it'}{/if}</span
-                >
+                  tokens</span
+                >{#if warning.cut}<span class="cut-note">{cutText(warning.cut)}</span>{/if}
               </li>
             {/each}
           </ul>
-          <p>Sent with every request, they fill the model's context.</p>
+          <p>
+            {cut
+              ? 'What is past a limit never reaches the model.'
+              : "Sent with every request, they fill the model's context."}
+          </p>
         </section>
       {/if}
       {#if settings.instructions.trim()}
@@ -432,11 +447,19 @@
     border: 1px solid var(--warning-border);
     border-radius: var(--radius-lg);
   }
+  .instruction-warning.cut {
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+  }
   .instruction-warning-head {
     display: flex;
     align-items: center;
     gap: 8px;
     color: var(--warning);
+  }
+  .instruction-warning.cut .instruction-warning-head,
+  .cut-note {
+    color: var(--danger);
   }
   .instruction-warning-head strong {
     color: var(--text);

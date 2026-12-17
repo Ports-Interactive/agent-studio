@@ -21,12 +21,17 @@ pub struct ContextEntry {
     scope: String,
     status: String,
     detail: String,
-    /// An instruction file's size, which the window warns about when it is large
-    /// (src/lib/instruction-size.ts): its bytes and its characters, never its text.
+    /// An instruction file's size, which the window warns about when it is large or an agent
+    /// reads only part of it (src/lib/instruction-size.ts): its bytes, characters and lines,
+    /// never its text, and whether its `paths` scope it, so that Claude Code loads it on demand.
     #[serde(skip_serializing_if = "Option::is_none")]
     bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chars: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scoped: Option<bool>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,10 +50,26 @@ pub struct ContextSnapshot {
     /// rest of its project files, from the repository's root down to the folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     instruction_limit: Option<u64>,
+    /// The model's context window as Claude Code reports it, which sets how much of a file it
+    /// loads on demand it reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<u64>,
 }
 
 /// Codex's own `project_doc_max_bytes` where its configuration sets none (Codex 0.178).
 const CODEX_INSTRUCTION_BYTES: u64 = 32 * 1024;
+
+/// Whether a rule file's front matter names `paths`, so that Claude Code loads it only once a
+/// matching file is used, and reads only the start of it when it is over its per-file limit.
+fn scoped(text: &str) -> bool {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return false;
+    }
+    lines
+        .take_while(|line| line.trim_end() != "---")
+        .any(|line| line.starts_with("paths:"))
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,25 +164,28 @@ impl Scan {
             detail: String::new(),
             bytes: None,
             chars: None,
+            lines: None,
+            scoped: None,
         });
     }
-    /// Fills in the size of every instruction file listed, read whole to count its characters and
-    /// never returned.
+    /// Fills in the size of every instruction file listed, and of each memory index, read whole to
+    /// count its characters and lines and never returned.
     fn measure(&mut self) {
         let bridge = self.bridge.clone();
-        for entry in self
-            .snapshot
-            .entries
-            .iter_mut()
-            .filter(|e| e.kind == "instructions" && e.bytes.is_none())
-        {
+        for entry in self.snapshot.entries.iter_mut().filter(|e| {
+            e.bytes.is_none()
+                && (e.kind == "instructions" || (e.kind == "memories" && e.name == "MEMORY.md"))
+        }) {
             let path = match &bridge {
                 Some(root) => root.join(entry.path.trim_start_matches('/')),
                 None => PathBuf::from(&entry.path),
             };
             if let Ok(body) = std::fs::read(path) {
+                let text = String::from_utf8_lossy(&body);
                 entry.bytes = Some(body.len() as u64);
-                entry.chars = Some(String::from_utf8_lossy(&body).chars().count() as u64);
+                entry.chars = Some(text.chars().count() as u64);
+                entry.lines = Some(text.lines().count() as u64);
+                entry.scoped = Some(entry.kind == "instructions" && scoped(&text));
             }
         }
     }
@@ -297,6 +321,8 @@ impl Scan {
             detail: String::new(),
             bytes: None,
             chars: None,
+            lines: None,
+            scoped: None,
         });
     }
     fn codex_guidance(&mut self, dir: &Path, scope: &str, fallbacks: &[String]) {
@@ -793,6 +819,7 @@ async fn claude_report_sources(
                 input.write_all(b"{\"type\":\"control_request\",\"request_id\":\"context\",\"request\":{\"subtype\":\"get_context_usage\",\"detail\":\"full\"}}\n").await.map_err(|_| "Context query input failed")?;
             } else if response["request_id"] == "context" {
                 report["memoryFiles"] = response["response"]["memoryFiles"].clone();
+                report["contextWindow"] = response["response"]["rawMaxTokens"].clone();
                 report["commands"] = commands.clone();
                 input.write_all(b"{\"type\":\"control_request\",\"request_id\":\"mcp\",\"request\":{\"subtype\":\"mcp_status\"}}\n").await.map_err(|_| "Context query input failed")?;
             } else if response["request_id"] == "mcp" {
@@ -918,6 +945,7 @@ fn merge_report(scan: &mut Scan, report: &Value) {
         }
     } else {
         scan.snapshot.commands = command_catalog(&report["commands"]);
+        scan.snapshot.context_window = report["contextWindow"].as_u64();
         if !report["memoryFiles"].is_array() {
             scan.note("Claude returned no instruction-file metadata; loading is unconfirmed.");
             return;
@@ -1090,6 +1118,7 @@ pub async fn read(
             truncated: false,
             commands: vec![],
             instruction_limit: None,
+            context_window: None,
         },
         bridge,
         visited: HashSet::new(),
@@ -1548,6 +1577,7 @@ mod tests {
                 truncated: false,
                 commands: vec![],
                 instruction_limit: None,
+                context_window: None,
             },
             bridge: None,
             visited: HashSet::new(),
@@ -1645,6 +1675,53 @@ mod tests {
         assert_eq!(scan.snapshot.instruction_limit, Some(65_536));
         let claude = inventory(scanner("claude", &folder), home, root.path().join("claude"));
         assert_eq!(claude.snapshot.instruction_limit, None);
+    }
+    #[test]
+    fn claude_rules_report_their_scope_and_the_memory_index_its_lines() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let config = root.path().join("claude");
+        let folder = root.path().join("repo");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        file(
+            &folder.join(".claude/rules/scoped.md"),
+            "---\npaths:\n  - \"src/**\"\n---\n\n# Scoped\n",
+        );
+        file(
+            &folder.join(".claude/rules/everywhere.md"),
+            "---\ndescription: no paths here\n---\npaths: in the body\n",
+        );
+        file(&folder.join("CLAUDE.md"), "paths: not front matter\n");
+        let mut scan = inventory(scanner("claude", &folder), home, config.clone());
+        // The report's memory index brings its folder's topic files, which load on demand.
+        let memory = config.join("memory");
+        file(&memory.join("MEMORY.md"), "- one\n- two\n- three\n");
+        file(&memory.join("topic.md"), "A topic\n");
+        merge_report(
+            &mut scan,
+            &json!({"commands": [], "mcps": [], "contextWindow": 1_000_000, "memoryFiles": [
+                {"path": folder.join("CLAUDE.md"), "type": "Project"},
+                {"path": memory.join("MEMORY.md"), "type": "AutoMem"},
+            ]}),
+        );
+        scan.measure();
+        let entry = |name: &str| {
+            scan.snapshot
+                .entries
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap()
+        };
+        assert_eq!(entry("scoped.md").scoped, Some(true));
+        assert_eq!(entry("everywhere.md").scoped, Some(false));
+        assert_eq!(entry("CLAUDE.md").scoped, Some(false));
+        assert_eq!(entry("MEMORY.md").lines, Some(3));
+        assert_eq!(entry("MEMORY.md").scoped, Some(false));
+        assert_eq!(entry("topic.md").bytes, None);
+        assert_eq!(scan.snapshot.context_window, Some(1_000_000));
+        let serialized = serde_json::to_string(&scan.snapshot).unwrap();
+        assert!(serialized.contains("\"contextWindow\":1000000"));
+        assert!(!serialized.contains("- two"));
     }
     #[test]
     fn skill_report_replaces_candidates_and_preserves_disabled_status() {

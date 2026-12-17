@@ -24,6 +24,8 @@ impl Scan {
             detail,
             bytes: None,
             chars: None,
+            lines: None,
+            scoped: None,
         });
     }
 

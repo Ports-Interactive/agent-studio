@@ -23,6 +23,9 @@ export type ContextEntry = {
   /** An instruction file's size, never its text (src/lib/instruction-size.ts). */
   bytes?: number;
   chars?: number;
+  lines?: number;
+  /** A rule its `paths` scope, which Claude Code loads on demand. */
+  scoped?: boolean;
 };
 export type ContextSnapshot = {
   provider: ProviderId;
@@ -37,6 +40,8 @@ export type ContextSnapshot = {
   commands?: { name: string; description: string; argumentHint: string }[];
   /** The bytes of project instructions Codex reads (`project_doc_max_bytes`). */
   instructionLimit?: number;
+  /** The model's context window as Claude Code reports it. */
+  contextWindow?: number;
 };
 
 // Deliberately kept out of the shared source/skill catalog cache and workspace schema.

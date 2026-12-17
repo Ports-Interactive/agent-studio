@@ -8,7 +8,7 @@ import {
   type ProviderId,
 } from './domain';
 import { forkConversation } from './forks';
-import { atLimit, limitedUntil, namedReset } from './limit-resets';
+import { atLimit, limitedUntil, limitLeft, limitWait, namedReset } from './limit-resets';
 import type { AutoContinue } from './usage-limits';
 
 const line = "You've hit your session limit · resets 1:50pm (America/Sao_Paulo)";
@@ -184,6 +184,45 @@ describe('until when a usage limit holds a chat back', () => {
     // Dismissed, or ended at a limit long ago, a chat in History waits for nothing.
     expect(limitedUntil(away({ ...heldPlan(planned), off: true }))).toBeUndefined();
     expect(limitedUntil(away())).toBeUndefined();
+  });
+
+  it('waits from when the reply stopped until the chat goes on, or else until the limit resets', () => {
+    expect(limitWait(limited(planned))).toEqual({ from: noon, until: reset + minute });
+    // Its time is the one the provider's line names until its computer worked it out.
+    expect(limitWait(limited(startedPlan(noon)))).toEqual({ from: noon, until: reset + minute });
+    // Cancelled, put away, or never planned, it will not go on by itself.
+    for (const plan of [
+      { ...planned, off: true },
+      { off: true, changedAt: iso(noon) },
+      heldPlan(planned),
+      undefined,
+    ])
+      expect(limitWait(limited(plan))).toEqual({ from: noon, until: reset });
+    // Nothing says until when.
+    const text = "You've reached your Fable limit. Switch to another model to continue.";
+    expect(limitWait(limited(undefined, { usageLimit: { revision: 1, text } }))).toBeUndefined();
+    // The line is read as the agent writes it: its chat's, for a reply that did not record one.
+    const unknown = limited(undefined, { settings: undefined });
+    expect(limitWait(unknown)).toBeUndefined();
+    expect(limitWait(unknown, 'claude')).toEqual({ from: noon, until: reset });
+  });
+
+  it('counts what is left of a wait in whole percent, with some of it left until it is over', () => {
+    const wait = { from: noon, until: noon + 100 * minute };
+    for (const [minutes, left] of [
+      [0, 100],
+      [0.5, 100],
+      [1, 99],
+      [38, 62],
+      [99.5, 1],
+      [100, 0],
+      [5000, 0],
+      // Another computer's clock may be behind.
+      [-5, 100],
+    ])
+      expect(limitLeft(wait, noon + minutes * minute), `${minutes} minutes`).toBe(left);
+    // A limit that reset a moment before its reply stopped leaves nothing to wait for.
+    expect(limitLeft({ from: noon, until: noon - minute }, noon)).toBe(0);
   });
 
   it('holds back no chat whose last reply ended any other way', () => {

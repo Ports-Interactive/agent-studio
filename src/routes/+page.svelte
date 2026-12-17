@@ -461,7 +461,7 @@
     startedPlan,
     waitingPlan,
   } from '$lib/auto-continue';
-  import { atLimit, limitedReply, limitedUntil } from '$lib/limit-resets';
+  import { atLimit, limitedReply, limitedUntil, limitWait } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
@@ -10081,6 +10081,7 @@
           class="conversation-snoozed"
           aria-hidden="true"
         />{:else if icon?.kind === 'limited'}<LimitMark
+          wait={limitWait(c.messages[c.messages.length - 1], c.settings.provider)}
           class="conversation-limited"
         />{:else if icon?.kind === 'monitor'}<MonitorMark
           class="conversation-monitoring"

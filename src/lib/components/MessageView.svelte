@@ -42,6 +42,7 @@
     switchedTo,
     type ReplyTimeTotal,
   } from '$lib/replies';
+  import { limitWait } from '$lib/limit-resets';
   import { replyUsageLimit, savedLimitComment } from '$lib/usage-limits';
   import type { LimitUse } from '$lib/limit-use';
   import { continueLabel } from '$lib/auto-continue';
@@ -534,7 +535,7 @@
     </div>{/if}
   {#if limit}<div class="usage-limit" role="status">
       <div class="usage-limit-line">
-        <LimitMark size={15} />
+        <LimitMark wait={limitWait(message)} size={15} />
         <div class="usage-limit-text">
           <p>{limit.text}</p>
           {#if continuation?.held}{#if Date.parse(continuation.at) <= ticks.now}<p

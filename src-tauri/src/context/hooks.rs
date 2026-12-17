@@ -22,6 +22,8 @@ impl Scan {
             scope: scope.into(),
             status: status.into(),
             detail,
+            bytes: None,
+            chars: None,
         });
     }
 

@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Large instruction files in Model context — 2026-12-17
+
+The user asked why Codex kept only 32 KB of this repository's 401 KB CLAUDE.md, asked to raise the limit, and asked for a warning about big CLAUDE.md and AGENTS.md files in Model context with a badge until dismissed.
+
+- This computer: Codex 0.178.0 (the CLI Agent Studio runs; the ChatGPT app bundles 0.178.0-alpha.5) reads only `project_doc_max_bytes` of a project's instruction files, 32,768 unless configured. An ephemeral thread opened in this folder without a turn received the `warning` notification "Loaded only 32768 of 400978 bytes from `…\agent-studio\CLAUDE.md` in environment `local` under the 32768-byte project instruction budget", which Agent Studio does not show. `~/.codex/config.toml` now sets `project_doc_max_bytes = 1048576`, which both separate Codex profiles read through their link; the same probe then reported that limit and no warning.
+- Change: the inventory reports each instruction file's `bytes` and `chars` and Codex's `instructionLimit` (`config/read`, else `config.toml`, else 32 KB). `read_instruction_files` measures the files without starting the CLI and refuses a WSL chat, so the badge never starts a distribution. `src/lib/instruction-size.ts` decides what to warn about, `src/lib/instruction-dismissals.svelte.ts` keeps dismissals in local storage, Model context lists the files above its tabs with Dismiss, and its toolbar button, and the button that folds the toolbar's actions, carry a dot until then.
+- Tests: `context::tests::instruction_files_report_their_size_and_codex_its_limit_but_never_their_text`; `instruction-size.test.ts` (the 40,000-character edge, statuses, Codex's shared budget with global files apart, a limit of 0, keys, and storage that fails); `tests/instruction-size.spec.ts` at desktop and phone widths (the badge, the folded toolbar, the card, Dismiss, a reload that keeps it dismissed). Screenshots: `artifacts/instruction-size/warning-desktop.png` and `warning-mobile.png`.
+- Also ran: `npm run check`; `vitest related` with the guard tests; fmt, Clippy and the context module's Rust tests; the Model context, toolbar, phone and workspace context specs. One phone pairing test failed once under load (its Send button not found yet) and passed alone.
+
 ## CLAUDE.md split into rule files by area — 2026-12-17
 
 - Before: CLAUDE.md held 174 rules in 400,978 bytes (about 100K tokens), all loaded at the start of every Claude chat in this repository, of which Codex read the first 32 KB; and a resumed Claude session attaches the whole file again whenever it changed, as most commits change it ([NATIVE-SESSIONS.md](NATIVE-SESSIONS.md)).

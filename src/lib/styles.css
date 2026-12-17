@@ -1944,6 +1944,20 @@ pre {
   display: flex;
   gap: 2px;
 }
+/* Model context's badge while an instruction file is large (src/lib/instruction-size.ts). */
+.context-button {
+  position: relative;
+}
+.context-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  pointer-events: none;
+}
 .next-reply-settings,
 .reply-switch {
   font-size: var(--text-xs);

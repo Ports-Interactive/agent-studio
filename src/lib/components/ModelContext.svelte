@@ -11,6 +11,7 @@
     Webhook,
     Copy,
     Check,
+    TriangleAlert,
   } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import { providers, type ChatSettings, type ChatLocation } from '$lib/domain';
@@ -24,6 +25,17 @@
     type ContextSnapshot,
     type ContextKind,
   } from '$lib/context';
+  import {
+    instructionPlace,
+    instructionTokens,
+    instructionWarnings,
+  } from '$lib/instruction-size';
+  import {
+    dismissInstructionWarnings,
+    undismissed,
+  } from '$lib/instruction-dismissals.svelte';
+  import { formatBytes } from '$lib/tool-output';
+  import { compactTokens } from '$lib/usage';
 
   let {
     conversationId,
@@ -36,6 +48,7 @@
     close,
     useSkill,
     running = false,
+    inspected,
   }: {
     conversationId?: string;
     forked?: boolean;
@@ -47,6 +60,8 @@
     close: () => void;
     useSkill: (name: string, path: string) => void;
     running?: boolean;
+    /** Each snapshot this window reads, by its selection's key, for the toolbar's warning badge. */
+    inspected?: (key: string, snapshot: ContextSnapshot) => void;
   } = $props();
   let snapshot = $state<ContextSnapshot>();
   let error = $state('');
@@ -68,6 +83,12 @@
     { id: 'hooks', name: 'Hooks', icon: Webhook },
   ] as const;
   const entries = $derived((snapshot?.entries ?? []).filter((e) => e.kind === category));
+  // Large instruction files, until the reader dismisses them (src/lib/instruction-size.ts).
+  const warnings = $derived(
+    undismissed(
+      instructionWarnings(snapshot, instructionPlace(settings.connectionId, location)),
+    ),
+  );
   const filtered = $derived(
     entries.filter((e) =>
       `${e.name} ${e.path} ${e.scope} ${contextStatuses[e.status]} ${e.detail}`
@@ -98,6 +119,7 @@
         forked,
       };
       const folder = location;
+      const key = selectionKey;
       snapshot = contextCache.peek(selected, folder);
       error = '';
       loading = true;
@@ -105,6 +127,7 @@
         .refresh(selected, folder)
         .then((value) => {
           if (!cancelled) snapshot = value;
+          inspected?.(key, value);
         })
         .catch((e) => {
           if (!cancelled) error = String(e);
@@ -167,6 +190,31 @@
         {#if snapshot}<span class="context-profile">Profile: <code>{snapshot.profile}</code></span
           >{/if}
       </div>
+      {#if warnings.length}
+        <section class="instruction-warning" aria-labelledby="instruction-warning-title">
+          <div class="instruction-warning-head">
+            <TriangleAlert size={16} aria-hidden="true" /><strong id="instruction-warning-title"
+              >Large instruction files</strong
+            ><button class="text-button" onclick={() => dismissInstructionWarnings(warnings)}
+              >Dismiss</button
+            >
+          </div>
+          <ul>
+            {#each warnings as warning (warning.key)}
+              <li title={warning.path}>
+                <code>{warning.name}</code><span
+                  >{formatBytes(warning.bytes)} · ≈{compactTokens(instructionTokens(warning.chars))}
+                  tokens{#if warning.read !== undefined}
+                    · {warning.read
+                      ? `Codex reads the first ${formatBytes(warning.read)}`
+                      : 'Codex skips it'}{/if}</span
+                >
+              </li>
+            {/each}
+          </ul>
+          <p>Sent with every request, they fill the model's context.</p>
+        </section>
+      {/if}
       {#if settings.instructions.trim()}
         <details class="context-custom">
           <summary>Conversation instructions</summary>
@@ -242,7 +290,10 @@
             {#each filtered as entry (entry.kind + entry.path + entry.name)}
               <article class="context-entry">
                 <div class="context-entry-title">
-                  <strong>{entry.name}</strong><span class="context-scope">{entry.scope}</span><span
+                  <strong>{entry.name}</strong><span class="context-scope">{entry.scope}</span
+                  >{#if entry.kind === 'instructions' && entry.bytes !== undefined}<span
+                      class="context-size">{formatBytes(entry.bytes)}</span
+                    >{/if}<span
                     class="context-status"
                     class:reported={entry.status === 'reported'}
                     >{contextStatuses[entry.status]}</span
@@ -372,6 +423,52 @@
   .context-custom {
     margin-top: 14px;
     font-size: var(--text-sm);
+  }
+  .instruction-warning {
+    margin-top: 12px;
+    padding: 10px 12px;
+    font-size: var(--text-sm);
+    background: var(--warning-soft);
+    border: 1px solid var(--warning-border);
+    border-radius: var(--radius-lg);
+  }
+  .instruction-warning-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--warning);
+  }
+  .instruction-warning-head strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .instruction-warning-head button {
+    margin-left: auto;
+  }
+  .instruction-warning ul {
+    margin: 6px 0 0;
+    padding: 0 0 0 24px;
+    list-style: none;
+  }
+  .instruction-warning li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    color: var(--text-secondary);
+  }
+  .instruction-warning li code {
+    font-size: var(--text-sm);
+    color: var(--text);
+  }
+  .instruction-warning p {
+    margin: 4px 0 0 24px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  .context-size {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   summary {
     cursor: pointer;

@@ -338,6 +338,55 @@ async fn read_context(
     conversation_id: Option<String>,
     forked: Option<bool>,
 ) -> Result<context::ContextSnapshot, String> {
+    inspect_context(
+        app,
+        provider,
+        model,
+        location,
+        connection_id,
+        conversation_id,
+        forked,
+        false,
+    )
+    .await
+}
+
+/// The instruction files of a chat on this computer and their sizes, read without starting its
+/// CLI, for the warning badge on Model context (src/lib/instruction-size.ts).
+#[tauri::command]
+async fn read_instruction_files(
+    app: tauri::AppHandle,
+    provider: String,
+    model: String,
+    location: Option<folders::ChatLocation>,
+    connection_id: Option<String>,
+    conversation_id: Option<String>,
+    forked: Option<bool>,
+) -> Result<context::ContextSnapshot, String> {
+    inspect_context(
+        app,
+        provider,
+        model,
+        location,
+        connection_id,
+        conversation_id,
+        forked,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn inspect_context(
+    app: tauri::AppHandle,
+    provider: String,
+    model: String,
+    location: Option<folders::ChatLocation>,
+    connection_id: Option<String>,
+    conversation_id: Option<String>,
+    forked: Option<bool>,
+    quick: bool,
+) -> Result<context::ContextSnapshot, String> {
     folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
     let mut profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
     profile.folder_distribution = location
@@ -354,6 +403,7 @@ async fn read_context(
             location,
             conversation_id,
             forked.unwrap_or(false),
+            quick,
         ),
     )
     .await
@@ -2376,6 +2426,7 @@ pub fn run() {
             set_pc_settings,
             manage_account,
             read_context,
+            read_instruction_files,
             search_mentions,
             manage_mcp,
             manage_plugins,

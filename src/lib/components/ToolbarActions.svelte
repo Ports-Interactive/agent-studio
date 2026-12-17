@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Ellipsis } from '@lucide/svelte';
-  let { children }: { children: Snippet } = $props();
+  // `badge`: an action warns of something (a large instruction file under Model context), which
+  // the button that folds the actions shows too.
+  let { children, badge = false }: { children: Snippet; badge?: boolean } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
   let toggle: HTMLButtonElement;
@@ -29,7 +31,9 @@
     aria-expanded={open}
     bind:this={toggle}
     bind:offsetWidth={toggleWidth}
-    onclick={() => (open = !open)}><Ellipsis size={21} /></button
+    onclick={() => (open = !open)}
+    ><Ellipsis size={21} />{#if badge}<span class="actions-badge" aria-hidden="true"
+      ></span>{/if}</button
   >
   <div class="action-items" class:open={open && toggleWidth > 0} onclickcapture={chosen}>
     {@render children()}
@@ -47,6 +51,17 @@
   }
   .mobile-actions-toggle {
     display: none;
+    position: relative;
+  }
+  .actions-badge {
+    position: absolute;
+    top: 6px;
+    right: 5px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-full);
+    background: var(--warning);
+    pointer-events: none;
   }
   .action-items.open {
     display: grid;

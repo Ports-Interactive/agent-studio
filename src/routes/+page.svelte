@@ -303,7 +303,11 @@
     removeWorktree,
     switchBranch,
     workflowHookUrl as webhookUrl,
+    readInstructionFiles,
   } from '$lib/transport';
+  import { contextKey, type ContextSnapshot } from '$lib/context';
+  import { instructionPlace, instructionWarnings } from '$lib/instruction-size';
+  import { undismissed } from '$lib/instruction-dismissals.svelte';
   import { notificationWorkflow } from '$lib/notifications';
   import { type ScreenDetail, type ScreenGroup, type ScreenSummary } from '$lib/screens';
   import ScreenTree from '$lib/components/ScreenTree.svelte';
@@ -1947,6 +1951,53 @@
   const imagesSupported = $derived(supportsImages(selectedSettings.provider));
   const selectedLocation = $derived(
     locationPending ? undefined : active ? active.location : draftLocation,
+  );
+  // The open chat's instruction files and their sizes, read on this computer without its CLI, so
+  // the Model context button carries a badge while one is large and its warning is not dismissed
+  // (src/lib/instruction-size.ts). Model context's own readings count too, also from
+  // another computer, whose files this window reads only there.
+  let instructionChecks = $state.raw<Record<string, { snapshot: ContextSnapshot; at: number }>>(
+    {},
+  );
+  const contextLocation = $derived(selectedLocation?.path ? selectedLocation : undefined);
+  const contextSelection = $derived({
+    provider: selectedSettings.provider,
+    model: selectedSettings.model,
+    connectionId: selectedSettings.connectionId,
+    conversationId: active?.id,
+    forked: active?.forked,
+  });
+  const instructionKey = $derived(contextKey(contextSelection, contextLocation));
+  function noteInstructions(key: string, snapshot: ContextSnapshot) {
+    const kept = Object.entries(instructionChecks).filter(([known]) => known !== key);
+    instructionChecks = Object.fromEntries([
+      ...kept.slice(-31),
+      [key, { snapshot, at: Date.now() }],
+    ]);
+  }
+  $effect(() => {
+    const key = instructionKey;
+    const selection = contextSelection;
+    const location = contextLocation;
+    if (!loaded || locationPending || (!selectedLocation && !active)) return;
+    untrack(() => {
+      if (!runsHere(selection.connectionId)) return;
+      const known = instructionChecks[key];
+      // Read again after a few minutes, as the files can change.
+      if (known && Date.now() - known.at < 2 * 60_000) return;
+      readInstructionFiles(selection, location).then(
+        (snapshot) => snapshot && noteInstructions(key, snapshot),
+        () => {},
+      );
+    });
+  });
+  const instructionBadge = $derived(
+    undismissed(
+      instructionWarnings(
+        instructionChecks[instructionKey]?.snapshot,
+        instructionPlace(selectedSettings.connectionId, contextLocation),
+      ),
+    ).length > 0,
   );
   // The project folder, which a chat in a git worktree was started in.
   const selectedFolder = $derived(active ? projectLocation(active) : selectedLocation);
@@ -11187,7 +11238,7 @@
               {#if readOnlyChat}<div class="chat-setting">{@render modelChoice()}</div>
                 <div class="chat-setting">{@render reasoningChoice()}</div>{/if}
             </div>
-            {#key activeId}<ToolbarActions>
+            {#key activeId}<ToolbarActions badge={instructionBadge}>
               {#if active && !active.archived && !readOnlyChat && !chatWorkflow}<button
                   class="icon-button"
                   disabled={activeRunning}
@@ -11247,14 +11298,20 @@
                   ><ChartNoAxesGantt size={16} /></button
                 >{/if}
               <button
-                class="icon-button"
-                title="Model context"
+                class="icon-button context-button"
+                title={instructionBadge ? 'Model context · Large instruction files' : 'Model context'}
                 aria-label="Model context"
+                aria-describedby={instructionBadge ? 'context-badge-note' : undefined}
                 disabled={!loaded || locationPending || (desktop() && !selectedLocation && !active)}
                 onclick={async () => {
                   await saveQueue;
                   contextOpen = true;
-                }}><BookOpen size={16} /></button
+                }}
+                ><BookOpen size={16} />{#if instructionBadge}<span
+                    class="context-badge"
+                    aria-hidden="true"
+                  ></span><span id="context-badge-note" hidden>Large instruction files</span
+                  >{/if}</button
               >
               <button
                 class="icon-button"
@@ -12145,6 +12202,7 @@
       ?.name ?? 'Existing CLI login'}
     computerName={selectedComputer?.name ?? 'This computer'}
     close={() => (contextOpen = false)}
+    inspected={noteInstructions}
     useSkill={(name, path) => {
       prompt = `Use the skill ${JSON.stringify(name)} at ${JSON.stringify(path)} for this request.\n\n${prompt}`;
       contextOpen = false;

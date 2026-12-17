@@ -21,6 +21,12 @@ pub struct ContextEntry {
     scope: String,
     status: String,
     detail: String,
+    /// An instruction file's size, which the window warns about when it is large
+    /// (src/lib/instruction-size.ts): its bytes and its characters, never its text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chars: Option<u64>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +41,14 @@ pub struct ContextSnapshot {
     notes: Vec<String>,
     truncated: bool,
     commands: Vec<ContextCommand>,
+    /// The bytes of project instructions Codex reads (`project_doc_max_bytes`): it leaves out the
+    /// rest of its project files, from the repository's root down to the folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instruction_limit: Option<u64>,
 }
+
+/// Codex's own `project_doc_max_bytes` where its configuration sets none (Codex 0.178).
+const CODEX_INSTRUCTION_BYTES: u64 = 32 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,7 +141,29 @@ impl Scan {
             scope: scope.into(),
             status: status.into(),
             detail: String::new(),
+            bytes: None,
+            chars: None,
         });
+    }
+    /// Fills in the size of every instruction file listed, read whole to count its characters and
+    /// never returned.
+    fn measure(&mut self) {
+        let bridge = self.bridge.clone();
+        for entry in self
+            .snapshot
+            .entries
+            .iter_mut()
+            .filter(|e| e.kind == "instructions" && e.bytes.is_none())
+        {
+            let path = match &bridge {
+                Some(root) => root.join(entry.path.trim_start_matches('/')),
+                None => PathBuf::from(&entry.path),
+            };
+            if let Ok(body) = std::fs::read(path) {
+                entry.bytes = Some(body.len() as u64);
+                entry.chars = Some(String::from_utf8_lossy(&body).chars().count() as u64);
+            }
+        }
     }
     fn file(&mut self, path: &Path, kind: &str, scope: &str) -> bool {
         match std::fs::metadata(self.physical(path)) {
@@ -260,6 +295,8 @@ impl Scan {
             scope: scope.into(),
             status: status.into(),
             detail: String::new(),
+            bytes: None,
+            chars: None,
         });
     }
     fn codex_guidance(&mut self, dir: &Path, scope: &str, fallbacks: &[String]) {
@@ -351,6 +388,14 @@ fn inventory(mut scan: Scan, home: PathBuf, config: PathBuf) -> Scan {
             .flatten()
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
+        scan.snapshot.instruction_limit = Some(
+            config_value
+                .as_ref()
+                .and_then(|v| v.get("project_doc_max_bytes"))
+                .and_then(toml::Value::as_integer)
+                .and_then(|n| u64::try_from(n).ok())
+                .unwrap_or(CODEX_INSTRUCTION_BYTES),
+        );
         scan.codex_guidance(&config, "User", &[]);
         for dir in &dirs {
             scan.codex_guidance(dir, "Project", &fallbacks);
@@ -587,6 +632,8 @@ async fn codex_report_sources(
                         5 => hooks::codex_report(&mut report, result, folder),
                         2 => report["data"] = result["data"].clone(),
                         3 => {
+                            report["projectDocMaxBytes"] =
+                                result["config"]["project_doc_max_bytes"].clone();
                             // Keep names and enabled flags only; discard commands, URLs, env and auth.
                             if let Some(servers) = result["config"]["mcp_servers"].as_object() {
                                 report["mcpConfig"] = Value::Object(
@@ -829,6 +876,9 @@ fn merge_report(scan: &mut Scan, report: &Value) {
     merge_mcps(scan, report);
     if scan.snapshot.provider == "codex" {
         hooks::merge_codex(scan, report);
+        if let Some(limit) = report["projectDocMaxBytes"].as_u64() {
+            scan.snapshot.instruction_limit = Some(limit);
+        }
     }
     if scan.snapshot.provider == "codex" {
         if !report["data"].is_array() {
@@ -915,9 +965,17 @@ pub async fn read(
     location: Option<ChatLocation>,
     conversation_id: Option<String>,
     forked: bool,
+    // The instruction files and their sizes alone, for the toolbar's warning: no CLI starts.
+    quick: bool,
 ) -> Result<ContextSnapshot, String> {
     if !crate::providers::valid_provider(&provider) {
         return Err("Invalid context selection".into());
+    }
+    // Measuring the files for the badge never starts a WSL distribution: Model context, which the
+    // reader opens, measures those.
+    let scope = crate::profiles::current();
+    if quick && (scope.distribution.is_some() || scope.folder_distribution.is_some()) {
+        return Err("Model context measures the instruction files of a WSL chat.".into());
     }
     let exe = crate::providers::resolve(&provider).await?;
     let profile = crate::profiles::current();
@@ -1031,6 +1089,7 @@ pub async fn read(
             notes: vec![],
             truncated: false,
             commands: vec![],
+            instruction_limit: None,
         },
         bridge,
         visited: HashSet::new(),
@@ -1041,6 +1100,14 @@ pub async fn read(
     let mut scan = tokio::task::spawn_blocking(move || inventory(scan, home, config))
         .await
         .map_err(|_| "Context inspection failed")?;
+    if quick {
+        return tokio::task::spawn_blocking(move || {
+            scan.measure();
+            scan.snapshot
+        })
+        .await
+        .map_err(|_| "Context inspection failed".into());
+    }
     let shared = crate::shared_context::load(&provider, &folder).await?;
     let mut sources = crate::plugins::runtime(conversation_id.as_deref());
     shared.extend_runtime(&mut sources);
@@ -1097,6 +1164,12 @@ pub async fn read(
             _ => {}
         }
     }
+    let mut scan = tokio::task::spawn_blocking(move || {
+        scan.measure();
+        scan
+    })
+    .await
+    .map_err(|_| "Context inspection failed")?;
     if shared.native {
         scan.note("Linked to this computer's Claude directory.");
     } else if !shared.source.is_empty() {
@@ -1474,6 +1547,7 @@ mod tests {
                 notes: vec![],
                 truncated: false,
                 commands: vec![],
+                instruction_limit: None,
             },
             bridge: None,
             visited: HashSet::new(),
@@ -1533,6 +1607,44 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|e| e.path == root.path().join("AGENTS.md").to_string_lossy()));
+    }
+    #[test]
+    fn instruction_files_report_their_size_and_codex_its_limit_but_never_their_text() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let config = root.path().join("profile");
+        let folder = root.path().join("repo");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        file(&folder.join("AGENTS.md"), "Règles du dépôt");
+        let scan = inventory(scanner("codex", &folder), home.clone(), config.clone());
+        assert_eq!(scan.snapshot.instruction_limit, Some(32 * 1024));
+        let mut scan = scan;
+        scan.measure();
+        let agents = scan
+            .snapshot
+            .entries
+            .iter()
+            .find(|e| e.name == "AGENTS.md")
+            .unwrap();
+        assert_eq!(agents.bytes, Some("Règles du dépôt".len() as u64));
+        assert_eq!(agents.chars, Some(15));
+        let serialized = serde_json::to_string(&scan.snapshot).unwrap();
+        assert!(!serialized.contains("Règles"));
+        assert!(serialized.contains("\"instructionLimit\":32768"));
+        file(
+            &config.join("config.toml"),
+            "project_doc_max_bytes = 1048576\n",
+        );
+        let mut scan = inventory(scanner("codex", &folder), home.clone(), config);
+        assert_eq!(scan.snapshot.instruction_limit, Some(1_048_576));
+        // What Codex reports as it runs is the limit it applies.
+        merge_report(
+            &mut scan,
+            &json!({"data": [], "mcps": [], "projectDocMaxBytes": 65536}),
+        );
+        assert_eq!(scan.snapshot.instruction_limit, Some(65_536));
+        let claude = inventory(scanner("claude", &folder), home, root.path().join("claude"));
+        assert_eq!(claude.snapshot.instruction_limit, None);
     }
     #[test]
     fn skill_report_replaces_candidates_and_preserves_disabled_status() {

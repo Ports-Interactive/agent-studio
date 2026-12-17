@@ -20,6 +20,9 @@ export type ContextEntry = {
     | 'needsReview'
     | 'unknown';
   detail: string;
+  /** An instruction file's size, never its text (src/lib/instruction-size.ts). */
+  bytes?: number;
+  chars?: number;
 };
 export type ContextSnapshot = {
   provider: ProviderId;
@@ -32,6 +35,8 @@ export type ContextSnapshot = {
   notes: string[];
   truncated: boolean;
   commands?: { name: string; description: string; argumentHint: string }[];
+  /** The bytes of project instructions Codex reads (`project_doc_max_bytes`). */
+  instructionLimit?: number;
 };
 
 // Deliberately kept out of the shared source/skill catalog cache and workspace schema.

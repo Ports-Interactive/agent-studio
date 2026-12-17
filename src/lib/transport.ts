@@ -3625,6 +3625,29 @@ export async function readContext(
     settings.connectionId,
   );
 }
+/**
+ * The instruction files of a chat this computer runs, with their sizes, read without starting its
+ * CLI (src/lib/instruction-size.ts); nothing where this window is not a desktop's.
+ */
+export async function readInstructionFiles(
+  settings: Pick<ChatSettings, 'provider' | 'model' | 'connectionId'> & {
+    conversationId?: string;
+    forked?: boolean;
+  },
+  location?: ChatLocation,
+): Promise<ContextSnapshot | undefined> {
+  if (!desktop()) return undefined;
+  return (
+    (await invoke<ContextSnapshot | null | undefined>('read_instruction_files', {
+      provider: settings.provider,
+      model: settings.model,
+      connectionId: settings.connectionId,
+      location: location ?? null,
+      conversationId: settings.conversationId ?? null,
+      forked: settings.forked ?? false,
+    })) ?? undefined
+  );
+}
 function makeContextCache() {
   return createContextCache(readContext, () =>
     JSON.stringify(runtime?.fleet().connections.map((c) => [c.id, sharedContextChoice(c)]) ?? []),

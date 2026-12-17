@@ -299,7 +299,8 @@ pub async fn run(
     cancel: CancellationToken,
     connection_id: Option<String>,
 ) -> Result<String, String> {
-    run_reply(app, request, feed, cancel, connection_id, None).await
+    // A panic in the reply ends it with its error, not the app (panics.rs).
+    crate::panics::caught(run_reply(app, request, feed, cancel, connection_id, None)).await
 }
 
 /// A reply that took over a turn its conversation's parked CLI began by itself (`peer_replies`),
@@ -312,7 +313,15 @@ pub async fn run_adopted(
     connection_id: Option<String>,
     process: crate::pool::Process,
 ) -> Result<String, String> {
-    run_reply(app, request, feed, cancel, connection_id, Some(process)).await
+    crate::panics::caught(run_reply(
+        app,
+        request,
+        feed,
+        cancel,
+        connection_id,
+        Some(process),
+    ))
+    .await
 }
 
 async fn run_reply(
@@ -477,11 +486,13 @@ async fn run_reply(
     {
         broker.run_started(&request.run_id, conversation);
     }
-    // Boxed: the turn is the largest part of a reply, which every future around this one would hold
-    // and move on the stack (`profiles::scope`).
+    // A panic in the turn ends the reply with its error, and what follows still runs: its
+    // reservations end, its time and file changes are kept (panics.rs). `caught` boxes the turn,
+    // the largest part of a reply, which every future around this one would hold and move on the
+    // stack (`profiles::scope`).
     let result = match adopted {
         Some(process) => {
-            Box::pin(execute_adopted(
+            crate::panics::caught(execute_adopted(
                 app.clone(),
                 request,
                 output.clone(),
@@ -494,7 +505,7 @@ async fn run_reply(
         None => {
             crate::wsl::waiting(
                 note,
-                Box::pin(execute(
+                crate::panics::caught(execute(
                     app.clone(),
                     request,
                     Some(output.clone()),
@@ -554,7 +565,16 @@ pub async fn background_text(
     request: RunRequest,
     cancel: CancellationToken,
 ) -> Result<String, String> {
-    let (status, text) = execute(app, request, None, cancel, "title-runtime", None, None).await?;
+    let (status, text) = crate::panics::caught(execute(
+        app,
+        request,
+        None,
+        cancel,
+        "title-runtime",
+        None,
+        None,
+    ))
+    .await?;
     if status == "complete" {
         Ok(text)
     } else {

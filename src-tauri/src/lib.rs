@@ -27,6 +27,7 @@ mod native_instructions;
 mod notifications;
 mod page_guard;
 mod page_preview;
+mod panics;
 mod parts;
 mod peer_replies;
 mod plugins;
@@ -2232,6 +2233,11 @@ pub fn run() {
         .manage(window_recovery::Recovery::default())
         .manage(appearance)
         .setup(|app| {
+            // First, so that from here a panic in a reply ends that reply with its error, and one
+            // anywhere else the app, each after its report (panics.rs).
+            if let Ok(data) = app.path().app_local_data_dir() {
+                panics::install(data.join(watchdog::FOLDER));
+            }
             let reservations = reservations_broker(app.handle());
             app.manage(reservations.clone());
             // A workflow's commands and screen actions wait at the same gate as chats' commands.

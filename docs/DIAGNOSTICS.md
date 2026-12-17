@@ -354,6 +354,26 @@ it changes the conversation.
 
 So that the next one can be read, the app keeps a journal of the panes (below).
 
+## What happened on 2026-12-17
+
+The installed 1.5.8 closed twice. At 09:22 Windows had promised all the memory it could, 133.9 of
+133.9 GB, with its page file unable to grow on a nearly full C:. The part of WebView2 that runs
+inside `agent-studio.exe` ended the process when a request was refused, with Chromium's
+out-of-memory exception `0xe0000008`. RustDesk and a PowerShell ended in the same minute, while
+the app's own allocator waited twice and was granted (`memoryWait`). At 14:10, with memory to
+spare, a WSL chat's Monitor ended 4 ms after its reply, and its CLI began a turn by itself. The
+reply that took the turn over held none of the chat's messages, and making the prompt it never
+sends panicked (`expect("validated conversation")`). The release build aborted at any panic, so
+one reply's fault closed the app and every reply with it, and the CLIs left behind ran on with
+their tool calls refused. Nothing in `diagnostics/` said why. The place came from the WER dump,
+whose crashing thread held a pointer to the panic's location, a constant of the same exe.
+
+The reply that takes such a turn over makes no prompt now, and the release build unwinds. A panic
+in a reply's work ends that reply with `Agent Studio hit an internal error:` followed by the
+panic's message and place. Its reservations end, and its time and file changes are kept, as after
+any failed turn. A panic anywhere else still ends the app (`src-tauri/src/panics.rs`). Each panic
+writes a `panic` report (below).
+
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
@@ -368,6 +388,7 @@ Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
 | `ipcFallback`      | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
 | `webviewProcess`   | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
 | `memoryWait`       | Allocations waited for memory: how many, the longest wait, the largest request.   |
+| `panic`            | A panic: its message and place, its thread, and whether it ended the app.         |
 
 Reports hold the time, how long the app had waited, the app version and process id, whether the
 page last said it was shown, the dump's file name or why none was saved, and
@@ -376,7 +397,9 @@ page last said it was shown, the dump's file name or why none was saved, and
 that ended still refused and the memory Windows had promised, and could promise, when the latest
 began. A `webviewProcess` report whose failure left the window empty names its `repair`
 (`window` or `page`), keeps why the latest attempt failed in `error`, and has `recoveredAfterMs`
-once the window or page is back. On Windows a `windowSilent` report names `window` as its repair
+once the window or page is back. A `panic` report holds the panic's message and place in
+`panic`, its `thread`, and `endedApp`, false when only its reply ended. On Windows a
+`windowSilent` report names `window` as its repair
 too, with any `error`, and its `recoveredAfterMs` says when the page, or the new window's, called. Only the minidump holds memory: thread stacks, handles
 and module lists, no heap. The app keeps the newest 30 reports and 3 dumps, and apart from them
 the newest 10 records of the window's last minutes (`<UTC time>-windowMinutes.json`: `reason`
@@ -452,6 +475,12 @@ thread waits in.
   failed`; with the app's allocator the request waited 2.4 seconds, until a thread let the 400 MB
   go, and the program went on with one wait reported. `watchdog.rs` writes the `memoryWait`
   report.
+- `src-tauri/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
+  and a reply's work inside another's ends with its error while the outer goes on. In a process
+  of its own with the app's hook, a panic in a reply's work ends that reply with its message and
+  place and the process goes on, a panic outside a reply ends the process, and each leaves its
+  `panic` report. `runner_claude_tests.rs` takes over a parked CLI's turns with the request the
+  app makes (`peer_replies::template`), which holds none of the chat's messages.
 - `workspace_file.rs` (in `lib.rs` until 2026-12-07): conversations stay the text they came as
   through later saves, a refused or failed save leaves what is saved, a version 2 file is backed up
   once, and the check of a sent conversation refuses exactly what a `Value` parse refuses. On a copy of the 175 MB workspace a whole save and three saves of its largest

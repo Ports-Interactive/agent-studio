@@ -47,7 +47,7 @@ const ASLEEP: Duration = Duration::from_secs(5);
 const FAILED_POSTS: u32 = 3;
 const KEEP_REPORTS: usize = 30;
 const KEEP_DUMPS: usize = 3;
-const FOLDER: &str = "diagnostics";
+pub(crate) const FOLDER: &str = "diagnostics";
 /// Starts the helper that saves a minidump of this process.
 pub const DUMP: &str = "--write-minidump";
 
@@ -859,14 +859,25 @@ struct MemoryWaits {
     commit_limit_bytes: u64,
 }
 
+/// Writes a report of `kind` as `<stamp>-<kind>.json` in `folder`, keeping the newest reports:
+/// the watchdog's, and a panic's (panics.rs).
+pub(crate) fn save(
+    folder: &Path,
+    stamp: &str,
+    kind: &str,
+    report: &impl Serialize,
+) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|_| "Cannot create the diagnostics folder")?;
+    let bytes = serde_json::to_vec_pretty(report).map_err(|_| "Cannot encode the report")?;
+    std::fs::write(folder.join(format!("{stamp}-{kind}.json")), bytes)
+        .map_err(|_| "Cannot write the report")?;
+    prune(folder, KEEP_REPORTS, is_report);
+    Ok(())
+}
+
 impl Report {
     fn write(&self, folder: &Path, stamp: &str) -> Result<(), String> {
-        std::fs::create_dir_all(folder).map_err(|_| "Cannot create the diagnostics folder")?;
-        let bytes = serde_json::to_vec_pretty(self).map_err(|_| "Cannot encode the report")?;
-        std::fs::write(folder.join(format!("{stamp}-{}.json", self.kind)), bytes)
-            .map_err(|_| "Cannot write the report")?;
-        prune(folder, KEEP_REPORTS, is_report);
-        Ok(())
+        save(folder, stamp, self.kind, self)
     }
     fn recovered(mut self, folder: &Path, stamp: &str, after: Duration) {
         self.recovered_after_ms = Some(millis(after));
@@ -927,7 +938,7 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(millis)
@@ -941,7 +952,7 @@ pub(crate) fn rfc3339(ms: u64) -> String {
 }
 
 /// A file name prefix that sorts by time.
-fn stamp(ms: u64) -> String {
+pub(crate) fn stamp(ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(ms as i64)
         .map(|at| at.format("%Y-%m-%dT%H-%M-%S-%3fZ").to_string())
         .unwrap_or_else(|| "unknown".into())

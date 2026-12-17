@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## A usage limit's icon shows the time left — 2026-12-16
+
+Shown six icons for a chat stopped at its usage limit in place of the battery they did not like (the entry below), with the pause in place, the user answered: "Go with C instead", the one of the time left.
+
+- The slice is the share of the wait left, from when the reply stopped to when the chat goes on by itself, or to the limit's reset where it will not (`limitWait` in `src/lib/limit-resets.ts`; USAGE.md, Going on once the limit resets). It changes by whole percent, so a row draws it again every three minutes of a five-hour wait, and the shared clock ticks for it only while a wait goes on.
+- Looked at in the row and on the card, dark and light, at 300% and at the 150% of the user's screen: a wait of 100 minutes at 0, 12, 38, 50, 76, 92, 99 and 100 minutes.
+- Tests: `limit-resets.test.ts`, the wait of a chat that goes on, whose time is still being worked out, that was cancelled, put away or never planned, or whose limit names no reset, and the percent left. `usage-limits.spec.ts` "a chat a usage limit stopped says so in its row…": most of the wait left as it stops, at most half of it halfway, the same on the card, and none once the limit reset.
+- Checks, on `development` at 7a2ca59: `npm run check` found no problems in 5,645 files, the 991 unit tests that reach the changed files passed, and so did the 29 that read them, and the production build passed. Of the 40 browser tests of usage limits, the Viewer's too, sidebar motion and marks, comparisons and snoozes, 39 passed; `usage-limits.spec.ts:349` waited 30 s for the page to show at all, and passed 12 of 12 times alone. Edge and WebKit draw the slice alike. No Rust changed.
+- Not exercised: a real account at its limit.
+- Choices of mine, not confirmed: the slice shrinks towards the top from the left, as in the picture chosen; the disc stays whole where nothing says when the wait ends.
+
 ## Git Bash's programs are their chat's, and a pause for a usage limit — 2026-12-16
 
 Told that browser suites a chat starts from Git Bash read as the user's programs, the user asked: "fix the "browser tests that chats start are counted as your own programs"", and: "Also I don't like the hit limit icon".

@@ -1,0 +1,111 @@
+//! GPUI controls shared by the desktop and PWA. Callers own their data and
+//! actions. A Picker holds its input, filtered indices and focus across renders.
+use super::*;
+
+mod model;
+mod picker;
+pub use model::Choice;
+pub use picker::{FooterPressed, Opened, Picked, Picker};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonKind {
+    #[default]
+    Quiet,
+    Primary,
+    Secondary,
+    Danger,
+}
+
+pub fn button_height() -> Pixels {
+    control_px(if touch_controls() { 44. } else { 32. })
+}
+
+fn focus_ring(style: StyleRefinement) -> StyleRefinement {
+    // Use a shadow so focusing an item never changes its measured geometry.
+    style.shadow(vec![BoxShadow {
+        color: rgba(token_rgba("focus-ring")).into(),
+        offset: Point::default(),
+        blur_radius: px(0.),
+        spread_radius: zoom_px(2.),
+        inset: false,
+    }])
+}
+
+/// An unpadded surface with accessible name, keyboard activation, focus and
+/// pointer states. The caller supplies content and a click listener.
+pub fn command(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let p = palette();
+    let common = center()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .tab_index(0)
+        .min_w_0()
+        .cursor_pointer()
+        .rounded(radius(7.))
+        .font_family(interface_font())
+        .text_size(ui_px(13.))
+        .line_height(ui_px(19.))
+        .text_color(rgb(p.sub))
+        .focus_visible(focus_ring);
+    match kind {
+        ButtonKind::Quiet => common
+            .hover(|s| s.bg(rgba(palette().hover)).text_color(rgb(palette().txt)))
+            .active(|s| s.bg(rgba(palette().active))),
+        ButtonKind::Secondary => common
+            .text_color(rgb(p.txt))
+            .font_weight(FontWeight::MEDIUM)
+            .border_1()
+            .border_color(rgba(token_rgba("border-strong")))
+            .bg(rgb(p.layer))
+            .hover(|s| {
+                s.bg(rgb(palette().fill))
+                    .border_color(rgba(token_rgba("border-hover")))
+            })
+            .active(|s| s.bg(rgb(palette().sheet))),
+        ButtonKind::Primary => common
+            .text_color(rgb(p.accent_fg))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(rgb(p.accent))
+            .hover(|s| s.bg(rgb(token("accent-hover"))))
+            .active(|s| s.bg(rgb(palette().accent_strong))),
+        ButtonKind::Danger => common
+            .text_color(rgb(token("on-solid")))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(rgb(token("danger-solid")))
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.opacity(0.8)),
+    }
+}
+
+/// A named icon-only control. The same name is used for the tooltip.
+pub fn glyph_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    glyph: &str,
+) -> Stateful<Div> {
+    let label = name.into();
+    command(id, label.clone(), ButtonKind::Quiet)
+        .size(button_height())
+        .flex_none()
+        .child(icon(glyph, 15., palette().sub))
+        .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+}
+
+/// A text button measured with the active interface scale.
+pub fn text_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let name = name.into();
+    command(id, name.clone(), kind)
+        .min_h(button_height())
+        .px(zoom_px(12.))
+        .gap(zoom_px(6.))
+        .child(name)
+}

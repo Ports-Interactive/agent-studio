@@ -57,8 +57,7 @@ impl Draft {
         details
     }
     fn normalize(&mut self) -> Result<(), String> {
-        self.extra
-            .retain(|k, _| matches!(k.as_str(), "mentions" | "mentionScope" | "staleMentions"));
+        retain_references(&mut self.extra);
         let Some((prefix, id)) = self.key.split_once(':') else {
             return Err("Invalid draft key.".into());
         };
@@ -106,6 +105,34 @@ impl Draft {
             _ => return Err("Unknown draft key.".into()),
         }
         Ok(())
+    }
+}
+
+// Drafts may keep selected Codex identities, but never attachment data,
+// transient search results or arbitrary fields supplied by a remote writer.
+fn retain_references(fields: &mut Fields) {
+    fields.retain(|key, value| match key.as_str() {
+        "mentions" => value.as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items.iter().all(|item| {
+                    item.as_object().is_some_and(|o| o.len() == 4)
+                        && matches!(item["kind"].as_str(), Some("file" | "app"))
+                        && ["token", "name", "path"]
+                            .iter()
+                            .all(|&field| item[field].as_str().is_some_and(|s| !s.is_empty()))
+                })
+        }),
+        "mentionScope" => value.as_str().is_some_and(|s| !s.is_empty()),
+        "staleMentions" => value.as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|s| !s.is_empty()))
+        }),
+        _ => false,
+    });
+    if !fields.contains_key("mentions") {
+        fields.remove("mentionScope");
     }
 }
 
@@ -186,16 +213,43 @@ impl Drafts {
         self.scratches().max_by_key(|d| d.updated_at)
     }
     pub fn set(&mut self, key: &str, text: String, scratch: Option<Scratch>, now: u64) -> bool {
+        self.change(key, text, scratch, None, now)
+    }
+    /// An explicit set replaces the mention selection even when the displayed
+    /// text does not change (e.g. a new account's app with the same token).
+    pub fn set_with_details(
+        &mut self,
+        key: &str,
+        text: String,
+        scratch: Option<Scratch>,
+        mut details: Fields,
+        now: u64,
+    ) -> bool {
+        retain_references(&mut details);
+        self.change(key, text, scratch, Some(details), now)
+    }
+    fn change(
+        &mut self,
+        key: &str,
+        text: String,
+        scratch: Option<Scratch>,
+        details: Option<Fields>,
+        now: u64,
+    ) -> bool {
         let old = self.get(key);
         if old.is_none_or(|d| d.text.is_empty()) && text.is_empty()
-            || old.is_some_and(|d| d.text == text && d.scratch == scratch)
+            || old.is_some_and(|d| {
+                d.text == text
+                    && d.scratch == scratch
+                    && details.as_ref().is_none_or(|extra| d.extra == *extra)
+            })
         {
             return false;
         }
         let shared = old
             .and_then(|d| d.shared)
             .or_else(|| self.cleared.get(key).and_then(|v| v.1));
-        let extra = old.map(|d| d.extra.clone()).unwrap_or_default();
+        let extra = details.unwrap_or_else(|| old.map(|d| d.extra.clone()).unwrap_or_default());
         self.stamp = self.stamp.saturating_add(1).max(now);
         self.revision += 1;
         self.edited.insert(key.to_owned(), self.revision);
@@ -303,6 +357,45 @@ impl Drafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selecting_another_reference_with_the_same_text_is_a_local_draft_edit() {
+        let mut drafts = Drafts::default();
+        let key = format!("chat:{}", new_id());
+        let text = "Use $desk";
+        let item = json!({"kind":"app","token":"$desk","name":"Desk","path":"app://desk"});
+        drafts.received(json!({"key":key,"updatedAt":820,"shared":800,"text":text,"mentions":[item],"mentionScope":"old"})).unwrap();
+        let known = drafts.revision();
+        let current = json!({"staleMentions":["$desk"],"images":["data"],"search":["secret"],"mentionScope":"old"});
+        let details = current.as_object().unwrap().clone();
+        assert!(drafts.set_with_details(&key, text.into(), None, details.clone(), 5));
+        assert!(!drafts.set_with_details(&key, text.into(), None, details, 6));
+        let edits = drafts.edits_after(known);
+        assert_eq!(edits.len(), 1);
+        assert_eq!((edits[0].updated_at, edits[0].shared), (821, Some(800)));
+        assert_eq!(edits[0].details(), json!({"staleMentions":["$desk"]}));
+        let next = json!({"mentions":[item],"mentionScope":"new"});
+        assert!(drafts.set_with_details(
+            &key,
+            text.into(),
+            None,
+            next.as_object().unwrap().clone(),
+            7
+        ));
+        let saved = Drafts::open(drafts.saved(10), 10).unwrap();
+        assert_eq!(saved.get(&key).unwrap().details(), next);
+        assert!(drafts.set(&key, "Use $desk now".into(), None, 8));
+        assert_eq!(drafts.get(&key).unwrap().details(), next);
+        assert!(drafts.set_with_details(&key, String::new(), None, Fields::new(), 9));
+        assert_eq!(drafts.edits_after(known)[0].details(), json!({}));
+    }
+    #[test]
+    fn untrusted_reference_metadata_does_not_replace_text_or_store_embedded_attachments() {
+        let key = format!("chat:{}", new_id());
+        let entry = json!({"key":key,"updatedAt":1,"text":"$desk","mentions":[{"kind":"app","token":"$desk","name":"Desk","path":"app://desk","images":[1,2,3]}],"mentionScope":"x","staleMentions":[{"bytes":[1]}]});
+        let drafts = Drafts::open(json!({"version":1,"drafts":[entry]}), 1).unwrap();
+        assert_eq!(drafts.get(&key).unwrap().details(), json!({}));
+        assert_eq!(drafts.text(&key), "$desk");
+    }
     #[test]
     fn scratch_scope_and_clear_survive_an_older_clock() {
         let mut d = Drafts::default();

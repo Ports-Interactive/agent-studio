@@ -1,0 +1,51 @@
+# GPUI workspace bridge
+
+Add `studio-bridge = { path = "bridge" }` on both targets. There are no feature flags. The crate uses a single ordered replica owner and independent jobs and heartbeats. Desktop runs this on a Tokio runtime outside the window. The Viewer uses browser futures. A GPUI component keeps the cloneable sender, receives `BridgeEvent` from the returned async channel in one task and uses `send(Command)` without waiting for I/O. Public shapes are in [src/api.rs](src/api.rs).
+
+## Startup and saves
+
+- Desktop creates `Bridge::desktop(client.clone(), installation_id, profile)` after starting its own host and loading the device workspace. Send `Seed` with the complete initial patch before `Restore`. A desktop always has a local store. Pairing passes through the host's protected credential and installation checks. An explicit disconnect removes the pairing and keeps the binding.
+- The browser creates `Bridge::viewer()` and sends `Restore`. A verified `Ready` is the first point at which the workspace may mount. Use `Pair { origin: String::new(), key }` on this same origin, then drop the key and input. A temporary startup failure retries without publishing. On `SigningOut` or `Disconnected`, drop the Viewer's store, in-memory drafts, image data and dialogs. A changed browser session does not mount another workspace in its place.
+- Send genuine local edits through `Publish` with the complete order and changed chats. On desktop first persist the patch via the local host. On the Viewer `Saved(revision)` means the IndexedDB transaction committed. A received sync delta is never an instruction to echo all rows back as local edits.
+- Apply `Changes` with the shared fields in `meta`, rows in `upsert`, removals by id, drafts by key and kept message ids. Use `Hydrate` to open a light Viewer chat. Only write a full export once these reads succeed. On desktop persist the received data before sending `SavedLocal(changes_id)` for a nonzero id. That receipt also covers preceding ids. Waiting for this acknowledgment keeps a sync checkpoint from getting ahead of a saved workspace. Inbound jobs use only settled state.
+- A `Draft` carries the editor key, text, mention or scratch details, monotonic timestamp and local revision. A clear has empty text. The bridge returns shared timestamps on receipt, including clears. Desktop saves the separate draft file. On web `DraftsSaved` follows durable local writes. Send `Flush` when backgrounded. `Error` surfaces failed operations.
+- Use `Shutdown` when stopping the network worker. An ordinary shutdown retains the pairing. `Disconnect` signs out.
+
+## Commands and events
+
+Desktop sends the latest v1 status in `Presence`, using `connections`, `running`, `monitoring`, `features`, `queues`, `repositories`, `start` and `accountUpdates` as supported. Browser heartbeats advertise no execution capability. Match the pinned connection to the owning computer, including a WSL environment's `discoveredOn`. Require that exact account's verified ready status before adding a reply.
+
+```rust
+use serde_json::json;
+use studio_bridge::{Bridge, Command};
+
+fn models(bridge: &Bridge, connection: &str) -> Result<String, String> {
+    let id = studio_domain::new_id();
+    bridge.send(Command::Request {
+        id: id.clone(),
+        method: "models".into(),
+        args: json!({"connectionId":connection, "provider":"codex"}),
+    })?;
+    Ok(id)
+}
+```
+
+Use the v1 `routed` payloads and camelCase job names from `src/lib/transport.ts`. Environment operations `folders`, `repository` and `screens` require `environmentId`. Other requests require `connectionId`. A native command name cannot dispatch through the relay. Each operation needs its own UUID. Match `RequestEvent` and `Response` by that id. Never log commands, sign-in views or workspace pairing keys. `AttachImage` returns the image reference in `Response` and `ReadImage` returns bytes in `Image`.
+
+Use `Run` with the domain run and its original UUID. The bridge publishes the chat and image references before remote submission. A lost response triggers status reads by id without resubmission. On the execution host `Follow` names the imported chat and run to follow. Feed every `RunEvent` to the shared typed reducer. Resolve `Finished` with complete, cancelled or error, save and publish the changed host chat. The host retains history beyond the relay's live event window. `Cancel(id)` targets the matching operation.
+
+## Isolated checks
+
+Run from this directory with the repository JavaScript dependencies and the pinned GPUI wasm-bindgen installed. The browser harness also accepts `WASM_BINDGEN` naming the matching executable.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown --all-targets -- -D warnings
+cargo test --locked
+node tests/browser.mjs
+```
+
+The native test checks the API with the real 1.x loopback relay, a new profile, host child, disk checkpoints, drafts, dropped connections, stale runs, account ownership, deletions and the Codex protocol fixture from the host tests. `Bridge::isolated` is for this setup alone. It accepts a literal loopback address and keeps the transient key out of OS credential storage. A disposable profile retains a binding.
+
+The browser test runs the real WASM client in isolated emulated phone contexts in Chromium and WebKit. It signs in, loads the desktop chat light, hydrates it, exercises image references, saves a renamed chat and draft offline, restores during a temporary outage, observes the host receive the changes and starts a remote turn. An actual host process exchanges Codex app-server records with the synthetic executable and sends the reply through the real loopback relay. Both pages lose the session on sign-out. This harness exercises the public channel contract. GPUI rendering, real provider accounts, OS-protected credentials, signed notifications, physical iPhone and production networking require separate verification. The native model views method currently returns saved renders only.

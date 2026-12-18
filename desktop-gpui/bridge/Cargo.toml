@@ -6,6 +6,16 @@ publish = false
 
 [workspace]
 
+[[test]]
+name = "relay_host"
+path = "tests/desktop.rs"
+harness = false
+
+[[example]]
+name = "bridge_browser"
+path = "tests/browser/lib.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 studio-relay = { path = "../relay-client" }
 studio-domain = { path = "../domain" }

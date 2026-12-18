@@ -1,0 +1,173 @@
+// Exercise both sides of the real 1.x job protocol with an isolated desktop.
+// Run from cargo test --test relay_host, which supplies the fixture binary.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fixture, testDevice } from '../../relay-client/tests/fixture.mjs';
+import { desktop, until } from './desktop.mjs';
+
+const server = await fixture();
+let peer;
+try {
+  peer = await desktop(server, process.argv[2]);
+  const user = testDevice(server);
+  const { environment, connection, seed } = peer;
+  await until(async () => (await user.call('v1/state/manifest')).chats[seed], 'desktop seed');
+  const { meta } = await user.call('v1/state/meta');
+  assert.equal(meta.fleet.connections[0].id, connection);
+  const read = async (id) => (await user.call('v1/state/chats', { ids: [id] })).chats[0];
+  const write = async (upsert = [], remove = []) => {
+    const { revision } = await user.call('v1/state/revision');
+    await user.call('v1/state/patch', { revision, upsert, remove });
+    peer.send({ op: 'flush' });
+  };
+  const starter = await read(seed);
+  assert.equal(starter.title, 'Test from desktop');
+  assert.equal(starter.messages[0].blocks[0].type, 'activity');
+  await until(
+    async () => (await peer.read(seed)).baseline?.title === starter.title,
+    'first checkpoint',
+  );
+  const incoming = {
+    ...starter,
+    id: randomUUID(),
+    title: 'Shared with a second computer',
+    messages: [],
+  };
+  await write([incoming]);
+  const delta = await peer.wait('changes', (e) => e.upsert.includes(incoming.id));
+  assert.ok(delta.changesId > 0);
+  await until(async () => {
+    const data = await peer.read(incoming.id);
+    return data.saved?.id === incoming.id && data.baseline?.id === incoming.id;
+  }, 'durable copy before checkpoint');
+  peer.send({ op: 'hydrate', chat: incoming.id });
+  assert.equal((await peer.wait('full')).title, incoming.title);
+  peer.send({ op: 'hydrate', chat: randomUUID() });
+  assert.ok((await peer.wait('failed')).message);
+
+  const draft = 'chat:' + incoming.id;
+  peer.send({ op: 'draft', key: draft, text: 'One\nTwo' });
+  peer.send({ op: 'flush' });
+  const receipt = await peer.wait('changes', (e) => e.drafts.some((d) => d.key === draft));
+  assert.equal(receipt.drafts[0].shared, receipt.drafts[0].updatedAt);
+  const saved = await user.call('v1/drafts/read', { since: 0 });
+  assert.equal(saved.drafts[0].text, 'One\nTwo');
+  await user.call('v1/drafts/write', {
+    since: saved.revision,
+    drafts: [
+      {
+        key: draft,
+        base: saved.drafts[0].updatedAt,
+        updatedAt: saved.drafts[0].updatedAt + 1,
+        cleared: true,
+      },
+    ],
+  });
+  peer.send({ op: 'flush' });
+  assert.equal(
+    (await peer.wait('changes', (e) => e.drafts.some((d) => d.cleared))).drafts[0].key,
+    draft,
+  );
+
+  const run = randomUUID();
+  const agent = incoming.settings;
+  const question = {
+    id: randomUUID(),
+    role: 'user',
+    createdAt: new Date().toISOString(),
+    status: 'complete',
+    blocks: [{ type: 'markdown', text: 'CLI TEST MESSAGE 1' }],
+  };
+  const reply = {
+    id: randomUUID(),
+    role: 'assistant',
+    runId: run,
+    status: 'running',
+    settings: agent,
+    createdAt: new Date().toISOString(),
+    blocks: [],
+  };
+  await write([{ ...incoming, messages: [question, reply] }]);
+  const request = {
+    agent,
+    runId: run,
+    conversationId: incoming.id,
+    assistantId: reply.id,
+    messages: [{ role: 'user', text: 'CLI TEST MESSAGE 1' }],
+  };
+  const submit = (id, method, args) =>
+    user.call('v1/jobs', {
+      id,
+      target: environment,
+      source: user.environment,
+      method,
+      args,
+    });
+  await submit(run, 'run', { request, connectionId: connection });
+  assert.equal((await peer.wait('follow')).id, run);
+  assert.equal((await peer.wait('event', (e) => e.event === 'text')).id, run);
+  const finished = await peer.wait('finished');
+  assert.equal(finished.error, null);
+  assert.equal(finished.answer, 'Codex answer');
+  const terminal = async (id) =>
+    until(async () => {
+      const state = await user.call('v1/jobs/' + id);
+      return ['complete', 'error', 'cancelled'].includes(state.status) && state;
+    }, 'terminal job');
+  const job = await terminal(run);
+  assert.equal(job.status, 'complete');
+  assert.ok(job.events.some((e) => e.kind === 'text' && e.text === 'Codex answer'));
+  await until(
+    async () => (await read(incoming.id))?.messages.at(-1)?.status === 'complete',
+    'remote reply checkpoint',
+  );
+  const stored = await peer.read(incoming.id);
+  assert.equal(stored.saved.messages.at(-1).blocks.at(-1).text, 'Codex answer');
+  const invalid = randomUUID();
+  await submit(invalid, 'run', {
+    request: { ...request, runId: invalid },
+    connectionId: connection,
+  });
+  assert.equal((await terminal(invalid)).status, 'error', 'stale run rejected');
+  const wrong = randomUUID();
+  await submit(wrong, 'models', { connectionId: randomUUID(), provider: 'codex' });
+  assert.equal((await terminal(wrong)).status, 'error', 'wrong host rejected');
+  const release = randomUUID();
+  await submit(release, 'release', {
+    connectionId: connection,
+    conversationId: incoming.id,
+    closed: true,
+  });
+  assert.equal((await terminal(release)).status, 'complete');
+  await write([], [incoming.id]);
+  await peer.wait('changes', (e) => e.remove.includes(incoming.id));
+  await until(async () => {
+    const files = await peer.read(incoming.id);
+    return files.saved === null && files.baseline === null;
+  }, 'durable removal');
+  server.offline = true;
+  peer.send({ op: 'flush' });
+  await peer.wait('phase', (e) => e.value === 'Reconnecting');
+  server.offline = false;
+  peer.send({ op: 'flush' });
+  await peer.wait('phase', (e) => e.value === 'Connected');
+  peer.send({ op: 'logout' });
+  await peer.wait('phase', (e) => e.value === 'Disconnected');
+  server.counts.clear();
+  peer.pair();
+  await peer.wait('ready');
+  peer.send({ op: 'hydrate', chat: seed });
+  await peer.wait('full');
+  await until(() => server.counts.get('POST /v1/drafts/read'), 'first draft refresh');
+  assert.equal(server.counts.get('POST /v1/state/chats'), undefined);
+  assert.equal(server.counts.get('GET /v1/state'), undefined);
+  console.log(
+    'Passed native bridge with 1.x relay, GPUI host, isolated Codex fixture, disk sync, draft receipts, job checks, restart and outage.',
+  );
+} finally {
+  try {
+    await peer?.close();
+  } finally {
+    await server.close();
+  }
+}

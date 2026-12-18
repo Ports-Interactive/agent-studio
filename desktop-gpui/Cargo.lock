@@ -7550,7 +7550,9 @@ dependencies = [
  "serde",
  "serde_json",
  "studio-domain",
+ "sys-locale",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

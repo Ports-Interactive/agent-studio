@@ -1000,22 +1000,13 @@ impl Render for Studio {
 
 #[cfg(not(target_family = "wasm"))]
 fn profile_dir() -> Option<&'static std::path::Path> {
-    use std::{env, path::PathBuf, sync::OnceLock};
+    use std::{path::PathBuf, sync::OnceLock};
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
         if workspace::demo() {
             return None;
         }
-        if let Some(path) = env::var_os("STUDIO_GPUI_PROFILE") {
-            let path = PathBuf::from(path);
-            return path.is_absolute().then_some(path);
-        }
-        env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("XDG_DATA_HOME").map(PathBuf::from))
-            .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/share")))
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join("AgentStudio2").join("profile"))
+        studio_host::desktop_profile()
     })
     .as_deref()
 }

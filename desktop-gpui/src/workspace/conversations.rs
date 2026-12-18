@@ -167,6 +167,7 @@ impl Studio {
         let ws = self.ws_mut();
         let id = ws.active.clone();
         let changed = ws.settings().connection_id != settings.connection_id;
+        let changed_model = ws.settings().model != settings.model;
         if ws.workflow_mode()
             && let Some(view) = ws.workflow_view()
         {
@@ -183,8 +184,12 @@ impl Studio {
         self.update_hint(w, cx);
         self.flush(w, cx);
         let id = self.ws().connection().to_owned();
-        if changed && self.ws().authenticated(&id) {
-            self.account_info(id, w, cx);
+        if self.ws().authenticated(&id) {
+            if changed {
+                self.account_info(id, w, cx);
+            } else if changed_model {
+                self.poll_usage(self.ws().usage_settings(&id), false, None, w, cx);
+            }
         }
     }
     pub(super) fn choose_account(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -656,6 +661,20 @@ impl Studio {
             Box::new(move |s, result, w, cx| {
                 if result.is_err() || s.ws().sync.closing {
                     return;
+                }
+                if s.ws().authenticated(&task.connection) {
+                    let mut settings = s.ws().usage_settings(&task.connection);
+                    if let Some(model) = s.ws().store.get(&owner).and_then(|chat| {
+                        chat.messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.role == domain::Role::Assistant)
+                            .and_then(|m| m.settings.as_ref())
+                            .map(|s| s.model.clone())
+                    }) {
+                        settings.model = model;
+                    }
+                    s.poll_usage(settings, true, None, w, cx);
                 }
                 if status == Status::Complete {
                     s.send_next(&owner, w, cx);

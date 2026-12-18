@@ -1,0 +1,461 @@
+use super::*;
+use quota::{
+    ContextReading, PaceGuide, PaceState, PaceTone, QuotaPace, compact_tokens, percentage,
+};
+
+fn ink(tone: PaceTone) -> u32 {
+    let p = palette();
+    match tone {
+        PaceTone::Good => p.green,
+        PaceTone::Steady => p.accent,
+        PaceTone::Watch => p.orange,
+        PaceTone::Danger => p.alert,
+        PaceTone::Muted => p.muted,
+    }
+}
+fn fraction(value: f64) -> f32 {
+    (value / 100.).clamp(0., 1.) as f32
+}
+fn track(value: Option<f64>, color: u32, guide: Option<PaceGuide>, height: f32) -> Div {
+    let p = palette();
+    let mut bar = div()
+        .relative()
+        .w_full()
+        .h(zoom_px(height))
+        .bg(rgb(p.line))
+        .rounded_full()
+        .overflow_hidden();
+    if let Some(n) = value {
+        bar = bar.child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .rounded_full()
+                .w(relative(fraction(n)))
+                .bg(rgb(color)),
+        );
+    } else {
+        // Unknown is deliberately distinct from a reported 0%.
+        bar = bar.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, w, _| {
+                    let step = zoom_px(8.);
+                    let mut x = bounds.left();
+                    while x < bounds.right() {
+                        w.paint_quad(fill(
+                            Bounds::new(
+                                point(x, bounds.top()),
+                                size(zoom_px(3.), bounds.size.height),
+                            ),
+                            rgb(p.strong),
+                        ));
+                        x += step;
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+    }
+    if let Some(g) = guide {
+        if g.daily {
+            bar = bar.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(fraction(g.from)))
+                    .w(relative(fraction(g.to - g.from)))
+                    .bg(rgb(p.txt).alpha(0.28)),
+            );
+        }
+        bar = bar.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(fraction(g.to).min(0.993)))
+                .w(zoom_px(1.5))
+                .bg(rgb(p.txt)),
+        );
+    }
+    bar
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Density {
+    Strip,
+    Stacked,
+    Bars,
+}
+fn density(width: f32, count: usize, resting: bool) -> Density {
+    if resting {
+        Density::Bars
+    } else if width < 164. * count as f32 {
+        Density::Stacked
+    } else {
+        Density::Strip
+    }
+}
+fn context_text(context: &ContextReading, layout: Density) -> String {
+    match (context.reported, context.capacity) {
+        (Some(n), Some(total)) if layout == Density::Stacked => {
+            format!("{}/{}", compact_tokens(n), compact_tokens(total))
+        }
+        (Some(n), Some(total)) => format!("{} / {}", compact_tokens(n), compact_tokens(total)),
+        (Some(n), _) => format!("{} tokens", compact_tokens(n)),
+        _ => "Not measured yet".into(),
+    }
+}
+struct Meter {
+    name: String,
+    value: String,
+    amount: Option<f64>,
+    color: u32,
+    direction: Option<&'static str>,
+    guide: Option<PaceGuide>,
+}
+impl Meter {
+    fn context(reading: &ContextReading, tone: PaceTone, layout: Density) -> Self {
+        Self {
+            name: "Context".into(),
+            value: context_text(reading, layout),
+            amount: reading.percent,
+            color: if matches!(tone, PaceTone::Danger | PaceTone::Watch) {
+                ink(tone)
+            } else {
+                palette().accent
+            },
+            direction: None,
+            guide: None,
+        }
+    }
+    fn limit(window: &LimitWindow, pace: &QuotaPace, layout: Density) -> Self {
+        let direction = match pace.state {
+            PaceState::Ahead | PaceState::Exhausted => Some("↑"),
+            PaceState::Below => Some("↓"),
+            PaceState::OnTrack => Some("→"),
+            PaceState::Unknown => None,
+        };
+        Self {
+            name: window.label.clone(),
+            value: match window.used_percent {
+                Some(v) if layout == Density::Strip => format!("{} used", percentage(v)),
+                Some(v) => percentage(v),
+                None => "Checking…".into(),
+            },
+            amount: window.used_percent,
+            color: ink(pace.tone),
+            direction,
+            guide: pace.guide,
+        }
+    }
+    fn draw(self, layout: Density) -> Div {
+        let p = palette();
+        let mut group = col().flex_1().min_w_0().gap(zoom_px(4.));
+        if layout != Density::Bars {
+            let name = label(self.name, 11., p.muted).min_w_0().truncate();
+            let mut value = row()
+                .min_w_0()
+                .gap(zoom_px(3.))
+                .child(title(self.value, 11., p.sub).min_w_0().truncate());
+            if let Some(mark) = self.direction {
+                value = value.child(title(mark, 12., self.color));
+            }
+            let heading = if layout == Density::Stacked {
+                col().w_full().min_w_0().child(name).child(value)
+            } else {
+                row()
+                    .w_full()
+                    .gap(zoom_px(4.))
+                    .child(name)
+                    .child(fill_space())
+                    .child(value)
+            };
+            group = group.child(heading);
+        }
+        group.child(track(self.amount, self.color, self.guide, 4.))
+    }
+}
+
+impl Workspace {
+    fn pace(
+        &self,
+        settings: &Settings,
+        window: &LimitWindow,
+        snap: Option<&UsageSnapshot>,
+        now: u64,
+    ) -> QuotaPace {
+        quota::quota_pace(
+            window,
+            snap,
+            now,
+            self.usage_error(settings).is_some(),
+            self.renewing(settings),
+        )
+    }
+    fn context_reading(&self, snap: Option<&UsageSnapshot>) -> ContextReading {
+        quota::measured_context(
+            self.selected(),
+            self.settings(),
+            self.model().unwrap_or(&Value::Null),
+            snap,
+        )
+    }
+}
+
+impl Studio {
+    pub(in crate::workspace) fn usage_strip(
+        &self,
+        width: f32,
+        resting: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let ws = self.ws();
+        let settings = ws.settings();
+        let reading = ws.reading(settings);
+        let snap = reading.as_ref();
+        let context = ws.context_reading(snap);
+        let health = quota::context_pace(ws.selected(), settings, &context);
+        let limits = ws.limits_for(settings, snap);
+        let layout = density(width / f32::from(ui_px(1.)), limits.len() + 1, resting);
+        let mut items = vec![Meter::context(&context, health.tone, layout)];
+        let now = millis();
+        for window in limits {
+            items.push(Meter::limit(
+                &window,
+                &ws.pace(settings, &window, snap, now),
+                layout,
+            ));
+        }
+        let name = items
+            .iter()
+            .map(|m| format!("{} {}", m.name, m.value))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.action("usage-strip", name, cx, |s, w, cx| {
+            s.show_panel(Panel::Usage, w, cx)
+        })
+        .w_full()
+        .gap(zoom_px(if layout == Density::Strip { 22. } else { 10. }))
+        .px(zoom_px(if layout == Density::Strip { 8. } else { 3. }))
+        .py(zoom_px(if resting { 6. } else { 8. }))
+        .children(items.into_iter().map(|m| m.draw(layout)))
+    }
+
+    pub(in crate::workspace) fn usage_row(&self, id: &str) -> Div {
+        let ws = self.ws();
+        let settings = Settings {
+            model: String::new(),
+            ..ws.usage_settings(id)
+        };
+        let snapshot = ws.reading(&settings);
+        let snap = snapshot.as_ref();
+        let mut list = row().w_full().gap(zoom_px(14.)).flex_wrap();
+        let windows = quota::account_limits(snap, settings.provider, ws.checking(&settings));
+        if windows.is_empty() {
+            return list.child(label(
+                ws.usage_error(&settings)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        if snap.is_some() {
+                            "No limits reported.".into()
+                        } else {
+                            "No reading yet.".into()
+                        }
+                    }),
+                12.,
+                palette().dim,
+            ));
+        }
+        let now = millis();
+        for win in windows {
+            let pace = ws.pace(&settings, &win, snap, now);
+            list = list.child(
+                Meter::limit(&win, &pace, Density::Stacked)
+                    .draw(Density::Stacked)
+                    .min_w(ui_px(95.)),
+            );
+        }
+        list
+    }
+    pub(in crate::workspace) fn picker_limits(&self, id: &str) -> Option<Div> {
+        let ws = self.ws();
+        let settings = Settings {
+            model: String::new(),
+            ..ws.usage_settings(id)
+        };
+        let snapshot = ws.reading(&settings);
+        let visible = ws.limits_for(&settings, snapshot.as_ref());
+        if visible.is_empty() {
+            return None;
+        }
+        let now = millis();
+        let mut group = row().gap(zoom_px(9.)).min_w_0();
+        for window in visible {
+            let pace = ws.pace(&settings, &window, snapshot.as_ref(), now);
+            let value = window
+                .used_percent
+                .map(percentage)
+                .unwrap_or_else(|| "…".into());
+            group = group.child(
+                col()
+                    .w(ui_px(48.))
+                    .gap(zoom_px(3.))
+                    .child(label(window.label, 10., palette().muted).truncate())
+                    .child(title(value, 11., palette().sub))
+                    .child(track(window.used_percent, ink(pace.tone), pace.guide, 3.)),
+            );
+        }
+        Some(group)
+    }
+    pub(in crate::workspace) fn usage_panel(&self, cx: &Context<Self>) -> Div {
+        let p = palette();
+        let ws = self.ws();
+        let settings = ws.settings();
+        let now = millis();
+        let reading = ws.reading(settings);
+        let snap = reading.as_ref();
+        let health = ws.context_reading(snap);
+        let pace = quota::context_pace(ws.selected(), settings, &health);
+        let mut summary = col()
+            .w_full()
+            .gap(zoom_px(8.))
+            .child(
+                row()
+                    .w_full()
+                    .child(title("Context", 13., p.txt))
+                    .child(fill_space())
+                    .child(label(context_text(&health, Density::Strip), 12., p.sub)),
+            )
+            .child(track(health.percent, ink(pace.tone), None, 6.));
+        if health.reported.is_none() {
+            summary = summary.child(label(health.unavailable_reason, 12., p.muted));
+        } else {
+            let mut status = pace.label.into();
+            if let Some(n) = pace.remaining_tokens {
+                status = format!(
+                    "{} · {} tokens {}",
+                    pace.label,
+                    compact_tokens(n),
+                    if health.compact_at.is_some() {
+                        "until compaction"
+                    } else {
+                        "left"
+                    }
+                );
+            }
+            summary = summary.child(label(status, 12., ink(pace.tone)));
+            if let Some(tokens) = pace.growth_per_reply {
+                let mut text = format!(
+                    "{} tokens per reply",
+                    compact_tokens(tokens.round().max(0.) as u64)
+                );
+                if let Some(n) = pace.replies_to_warning {
+                    text.push_str(&format!(" · ~{n} replies left"));
+                }
+                summary = summary.child(label(text, 12., p.muted));
+            }
+        }
+        let mut panel = col().w_full().gap(zoom_px(14.)).child(summary);
+        let account = ws.store.meta.fleet.owner(ws.connection());
+        let mut info = col().w_full().gap(zoom_px(10.));
+        if let Some(account) = account {
+            info = info.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(zoom_px(6.))
+                    .child(title(account.name.clone(), 13., p.txt).min_w_0().truncate())
+                    .child(fill_space())
+                    .when_some(snap, |d, a| {
+                        d.child(label(quota::checked_label(a.checked_at, now), 11., p.muted))
+                    }),
+            );
+        }
+        if let Some(e) = ws.usage_error(settings) {
+            info = info.child(label(e.to_owned(), 12., p.orange));
+        } else if ws.checking(settings) {
+            info = info.child(label("Checking…", 12., p.muted));
+        }
+        for win in ws.limits_for(settings, snap) {
+            let pace = ws.pace(settings, &win, snap, now);
+            let old = snap.is_some_and(|s| s.kept)
+                || quota::is_stale(snap, &win, now, ws.renewing(settings));
+            let mut card = col()
+                .w_full()
+                .gap(zoom_px(7.))
+                .px(zoom_px(12.))
+                .py(zoom_px(10.))
+                .bg(rgb(p.layer))
+                .rounded(radius(9.))
+                .child(
+                    Meter::limit(&win, &pace, Density::Strip)
+                        .draw(Density::Strip)
+                        .w_full()
+                        .flex_none(),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(zoom_px(6.))
+                        .when(old, |d| d.child(label("Last reported", 11., p.orange)))
+                        .child(label(quota::reset_label(&win.resets_at, now), 12., p.sub)),
+                );
+            if pace.state != PaceState::Unknown {
+                card = card.child(
+                    row()
+                        .gap(zoom_px(6.))
+                        .flex_wrap()
+                        .child(title(pace.label, 12., ink(pace.tone)))
+                        .child(label(quota::recommendation(&pace, now), 12., p.muted)),
+                );
+                if let Some(allowance) = pace.allowance {
+                    card = card.child(label(
+                        format!("{} per {} left", percentage(allowance), pace.allowance_unit),
+                        12.,
+                        p.sub,
+                    ));
+                }
+            }
+            info = info.child(card);
+        }
+        if let Some(credits) = quota::credit_reading(settings.provider, snap) {
+            info = info.child(pair("Credits", credits.value));
+            for line in credits.rows {
+                info = info.child(pair(line.label, line.value));
+            }
+        }
+        panel = panel.child(info);
+        panel.child(row().w_full().justify_end().child(self.pill(
+            "refresh-usage",
+            "Refresh",
+            false,
+            cx,
+            Self::refresh_usage,
+        )))
+    }
+}
+fn pair(key: &'static str, value: String) -> Div {
+    let p = palette();
+    row()
+        .w_full()
+        .gap(zoom_px(10.))
+        .flex_wrap()
+        .child(label(key, 12., p.muted))
+        .child(fill_space())
+        .child(title(value, 12., p.sub))
+}
+#[cfg(test)]
+mod tests {
+    use super::{Density, density};
+    #[test]
+    fn narrow_columns_stack_before_labels_can_collide() {
+        assert!(density(340., 3, false) == Density::Stacked);
+        assert!(density(365., 1, false) == Density::Strip);
+        assert!(density(560., 3, false) == Density::Strip);
+        assert!(density(320., 4, true) == Density::Bars);
+    }
+}

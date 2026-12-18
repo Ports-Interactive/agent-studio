@@ -10,7 +10,7 @@ pub(super) struct WindowLink {
     pub(super) shell: Shell,
     pub(super) hwnd: Option<isize>,
     updates: mpsc::Sender<(bool, Option<String>)>,
-    hidden: bool,
+    pub(super) hidden: bool,
     shows: u64,
     reloads: u64,
     reloading: bool,

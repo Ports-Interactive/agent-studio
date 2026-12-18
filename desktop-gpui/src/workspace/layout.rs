@@ -644,6 +644,7 @@ impl Studio {
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
+            "usage":ws.usage_probe(),
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
             "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,

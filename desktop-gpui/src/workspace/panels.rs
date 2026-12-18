@@ -49,7 +49,8 @@ impl Studio {
                     .unwrap_or_default();
                 self.browse(path, w, cx);
             }
-            Panel::Accounts | Panel::Usage => self.refresh_accounts(w, cx),
+            Panel::Accounts => self.refresh_accounts(w, cx),
+            Panel::Usage => self.refresh_readings(false, w, cx),
             Panel::Models if self.ws().model_list().is_empty() => {
                 self.account_info(self.ws().connection().to_owned(), w, cx)
             }

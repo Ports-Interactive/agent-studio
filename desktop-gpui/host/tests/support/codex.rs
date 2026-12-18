@@ -122,6 +122,12 @@ impl Server {
             .unwrap_or_default();
         if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
+        } else if latest.contains("[usage-live]") {
+            let mut params = limits();
+            params["rateLimits"]["limitId"] = json!("codex");
+            params["rateLimits"]["primary"]["usedPercent"] = json!(43);
+            self.update("account/rateLimits/updated", params);
+            self.finish();
         } else if latest.contains("[failure]") {
             self.end("failed");
         } else if planning && latest.contains("[plan]") {

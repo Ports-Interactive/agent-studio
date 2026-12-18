@@ -190,31 +190,11 @@ impl Studio {
                 },
             );
         }
-        if current || self.ws().page == Page::Connections {
-            let model = if current {
-                self.ws().settings().model.clone()
-            } else {
-                String::new()
-            };
-            self.query(
-                "read_usage",
-                json!({"provider":provider,"connectionId":id,"model":model,"force":false}),
-                w,
-                cx,
-                move |s, result, _, _| {
-                    if let Ok(data) = result
-                        && s.ws().provider(&id) == Some(provider)
-                    {
-                        let _ = s
-                            .ws()
-                            .workflow_action(studio_workflow::WorkflowAction::Usage {
-                                connection_id: id.clone(),
-                                snapshot: data.clone(),
-                            });
-                        s.ws_mut().usage.insert(id, data);
-                    }
-                },
-            );
+        if current
+            || self.ws().page == Page::Connections
+            || matches!(self.ws().panel, Some(Panel::Accounts | Panel::Usage))
+        {
+            self.poll_usage(self.ws().usage_settings(&id), false, None, w, cx);
         }
     }
     pub(super) fn add_account(
@@ -339,6 +319,7 @@ impl Studio {
                     self.warn(e, cx)
                 }
             }
+            "studio-account-update" => self.live_usage(&self.ws().environment.clone(), data, w, cx),
             "studio-sign-in" => self.sign_in_event(data, w, cx),
             "studio-show-window" => {
                 #[cfg(not(target_family = "wasm"))]

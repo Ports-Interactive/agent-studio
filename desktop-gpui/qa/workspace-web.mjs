@@ -276,6 +276,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--usage')) {
+        const { viewerUsage } = await import('./usage.mjs');
+        await viewerUsage({ page, until, button, screen });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--paired-content')) {
         await content({ page, state, screen, until, button, type });
         assert.deepEqual(errors, []);

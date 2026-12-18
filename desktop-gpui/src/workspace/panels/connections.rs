@@ -1,5 +1,4 @@
 use super::*;
-use crate::workspace::composer::meter;
 impl Studio {
     pub(super) fn account_options(&self, computers: bool, cx: &Context<Self>) -> Div {
         let p = palette();
@@ -111,6 +110,7 @@ impl Studio {
                                 .child(title(name, 13., p.txt).truncate())
                                 .when(need, |d| d.child(label("Sign-in needed", 12., p.orange))),
                         )
+                        .when(!need, |d| d.children(self.picker_limits(&connection.id)))
                         .when(chosen, |d| {
                             d.bg(rgba(p.active)).child(icon("check", 15., p.accent))
                         }),
@@ -258,57 +258,6 @@ impl Studio {
                 );
         }
         content
-    }
-    fn usage_row(&self, id: &str) -> Div {
-        let ws = self.ws();
-        let mut row = row().w_full().gap(zoom_px(14.)).flex_wrap();
-        let mut empty = true;
-        for (item, used) in ws.limits(id) {
-            empty = false;
-            let label = item["label"].as_str().unwrap_or("Usage");
-            row = row.child(
-                meter(label.into(), format!("{used:.0}%"), Some(used), false).min_w(ui_px(106.)),
-            );
-        }
-        if empty {
-            row = row.child(label(
-                if ws.usage.contains_key(id) {
-                    "No limits reported."
-                } else {
-                    "No reading yet."
-                },
-                12.,
-                palette().dim,
-            ));
-        }
-        row
-    }
-    pub(super) fn usage_panel(&self, cx: &Context<Self>) -> Div {
-        let ws = self.ws();
-        let p = palette();
-        let mut content = col().w_full().gap(zoom_px(12.));
-        for c in &ws.store.meta.fleet.connections {
-            let Some(account) = ws.store.meta.fleet.owner(&c.id) else {
-                continue;
-            };
-            let machine = ws
-                .store
-                .meta
-                .fleet
-                .environment(&c.environment_id)
-                .map_or("", |e| e.name.as_str());
-            let text = format!("{} · {} · {machine}", account.provider.name(), account.name);
-            content = content
-                .child(title(text, 13., p.txt))
-                .child(self.usage_row(&c.id));
-        }
-        content.child(row().justify_end().child(self.pill(
-            "refresh-usage",
-            "Refresh",
-            false,
-            cx,
-            Self::refresh_accounts,
-        )))
     }
     fn connection_row(&self, id: &str, narrow: bool, cx: &Context<Self>) -> Div {
         let p = palette();

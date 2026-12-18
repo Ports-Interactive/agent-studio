@@ -28,6 +28,7 @@ mod probe;
 mod relay;
 mod settings;
 mod sidebar;
+mod usage;
 #[cfg(not(target_family = "wasm"))]
 mod window;
 
@@ -147,7 +148,7 @@ pub(super) struct Workspace {
     loading: HashSet<String>,
     statuses: HashMap<String, Value>,
     models: HashMap<String, Vec<Value>>,
-    usage: HashMap<String, Value>,
+    usage: usage::Usage,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
     page: Page,
@@ -210,7 +211,7 @@ impl Workspace {
             loading: HashSet::new(),
             statuses: HashMap::new(),
             models: HashMap::new(),
-            usage: HashMap::new(),
+            usage: usage::Usage::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),
             page: Page::Chats,
@@ -425,6 +426,7 @@ impl Studio {
                     self.start_viewers(w, cx);
                     self.load_preferences(cx);
                     self.setup_bridge(w, cx);
+                    self.start_usage(w, cx);
                     self.resume_selection(w, cx);
                     for id in follow {
                         self.dispatch(id, None, w, cx);

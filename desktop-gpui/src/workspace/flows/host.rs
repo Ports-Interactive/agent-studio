@@ -277,26 +277,19 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request(
-            "read_usage",
-            json!({"provider":provider,"connectionId":connection,"model":"","force":true}),
-            w,
-            cx,
-            move |s, result, _, cx| {
-                if let Ok(data) = &result
-                    && s.ws().provider(&connection) == Some(provider)
-                {
-                    s.ws_mut().usage.insert(connection.clone(), data.clone());
-                    let _ = s.ws().workflow_action(Action::Usage {
-                        connection_id: connection,
-                        snapshot: data.clone(),
-                    });
-                }
-                if let Some(key) = key {
-                    s.flow_result(key, result.map(|_| Value::Null), cx)
-                }
-            },
-        )
+        let settings = Settings {
+            provider,
+            connection_id: Some(connection),
+            ..Default::default()
+        };
+        let done = key.map(|key| {
+            Box::new(
+                move |s: &mut Studio, result: Reply, _: &mut Window, cx: &mut Context<Studio>| {
+                    s.flow_result(key, result, cx)
+                },
+            ) as Callback
+        });
+        self.poll_usage(settings, true, done, w, cx)
     }
     pub(in crate::workspace) fn finish_releases(
         &mut self,

@@ -359,6 +359,10 @@ async function paired() {
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const relay = await pwaFixture();
   try {
+    if (process.argv.includes('--usage')) {
+      const { nativeUsage } = await import('./usage.mjs');
+      await nativeUsage({ profile, press, until, send, shot, saved });
+    }
     await pairDesktop(relay);
     if (process.argv.includes('--workflow-dynamic')) {
       const { dynamic } = await import('./workflow-chat.mjs');
@@ -826,6 +830,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
     process.argv.includes('--paired-content') ||
     process.argv.includes('--workflow') ||
@@ -980,6 +985,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--usage',
         '--paired',
         '--images',
         '--window',

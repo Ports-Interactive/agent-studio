@@ -137,7 +137,7 @@ impl Workspace {
             .filter(|(_, task)| !task.remote)
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":[],"features":["signIn"],"queues":true,"repositories":true})));
+        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":[],"accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true})));
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn prepare_save(&mut self) {
@@ -370,6 +370,7 @@ impl Studio {
                     ws.ready = true;
                     self.start_viewers(w, cx);
                     self.start_flows(w, cx);
+                    self.start_usage(w, cx);
                     self.resume_selection(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
@@ -399,12 +400,20 @@ impl Studio {
                 self.update_hint(w, cx);
                 self.flush(w, cx);
                 if first || meta.is_some() {
+                    self.prune_usage(cx);
                     self.refresh_accounts(w, cx);
                 }
             }
             Event::Saved(rev) => self.signal(Signal::Saved(rev, Ok(())), w, cx),
             Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
             Event::Presence(items) => {
+                for peer in &items {
+                    if peer.online && peer.environment_id != self.ws().environment {
+                        for event in &peer.account_updates {
+                            self.live_usage(&peer.environment_id, event.clone(), w, cx);
+                        }
+                    }
+                }
                 let ws = self.ws_mut();
                 let mut map = HashMap::new();
                 for env in items {

@@ -1,112 +1,6 @@
 use super::*;
 
-pub(super) fn compact_number(value: f64) -> String {
-    let (scale, unit) = if value >= 1_000_000. {
-        (1_000_000., "M")
-    } else if value >= 1000. {
-        (1000., "K")
-    } else {
-        return format!("{value:.0}");
-    };
-    format!(
-        "{}{unit}",
-        format!("{:.1}", value / scale).trim_end_matches(".0")
-    )
-}
-pub(super) fn meter(title_text: String, value: String, percent: Option<f32>, compact: bool) -> Div {
-    let p = palette();
-    let color = if percent.is_some_and(|n| n >= 100.) {
-        p.alert
-    } else {
-        p.accent
-    };
-    col()
-        .flex_1()
-        .min_w_0()
-        .gap(zoom_px(4.))
-        .when(!compact, |d| {
-            d.child(
-                row()
-                    .w_full()
-                    .gap(zoom_px(6.))
-                    .child(label(title_text, 11., p.muted).min_w_0().truncate())
-                    .child(fill_space())
-                    .child(label(value, 11., p.sub).min_w_0().truncate()),
-            )
-        })
-        .child(
-            div()
-                .h(zoom_px(if compact { 3. } else { 4. }))
-                .w_full()
-                .bg(rgb(p.line))
-                .rounded_full()
-                .overflow_hidden()
-                .when_some(percent, |d, n| {
-                    d.child(
-                        div()
-                            .h_full()
-                            .w(relative((n / 100.).clamp(0., 1.)))
-                            .bg(rgb(color))
-                            .rounded_full(),
-                    )
-                }),
-        )
-}
-impl Workspace {
-    pub(super) fn limits<'a>(&'a self, id: &str) -> impl Iterator<Item = (&'a Value, f32)> {
-        self.usage
-            .get(id)
-            .and_then(|v| v["windows"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|item| Some((item, item["usedPercent"].as_f64()? as f32)))
-    }
-}
 impl Studio {
-    fn usage_strip(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let ws = self.ws();
-        let last = ws
-            .selected()
-            .and_then(|chat| {
-                chat.messages.iter().rev().find(|m| {
-                    m.role == domain::Role::Assistant
-                        && m.settings.as_ref().is_some_and(|s| {
-                            s.model == ws.settings().model && s.provider == ws.settings().provider
-                        })
-                        && m.get("usage").is_object()
-                })
-            })
-            .map(|m| m.get("usage"));
-        let current = last.and_then(|v| v["contextInput"].as_f64());
-        let scale = last
-            .and_then(|v| v["contextWindow"].as_f64())
-            .or_else(|| ws.model().and_then(|m| m["contextWindow"].as_f64()))
-            .filter(|v| *v > 0.);
-        let text = match (current, scale) {
-            (Some(a), Some(b)) => format!("{} / {}", compact_number(a), compact_number(b)),
-            (Some(a), None) => compact_number(a),
-            _ => "Not measured yet".to_owned(),
-        };
-        let ratio = current.zip(scale).map(|(a, b)| (a / b * 100.) as f32);
-        let mut strip = self
-            .action("usage-strip", "Usage", cx, |s, w, cx| {
-                s.show_panel(Panel::Usage, w, cx)
-            })
-            .w_full()
-            .gap(zoom_px(if compact { 10. } else { 22. }))
-            .px(zoom_px(8.))
-            .py(zoom_px(if compact { 6. } else { 8. }))
-            .child(meter("Context".into(), text, ratio, compact));
-        for (window, used) in ws.limits(ws.connection()) {
-            strip = strip.child(meter(
-                window["label"].as_str().unwrap_or("Usage").to_owned(),
-                format!("{used:.0}% used"),
-                Some(used),
-                compact,
-            ));
-        }
-        strip
-    }
     fn submit_button(&self, cx: &Context<Self>) -> Stateful<Div> {
         let p = palette();
         let ws = self.ws();
@@ -374,7 +268,7 @@ impl Studio {
                 row()
                     .gap(zoom_px(6.))
                     .child(spinning(self.motion, p.accent))
-                    .child(label("Preparing images?", 12., p.sub)),
+                    .child(label("Preparing images…", 12., p.sub)),
             );
         }
         let frame = col()
@@ -436,7 +330,9 @@ impl Studio {
                 )
                 .child(self.compose_tools(small, cx))
         };
-        body = body.child(box_content).child(self.usage_strip(resting, cx));
+        body = body
+            .child(box_content)
+            .child(self.usage_strip(width, resting, cx));
         center()
             .flex_none()
             .w_full()

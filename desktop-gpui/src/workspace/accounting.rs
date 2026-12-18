@@ -226,10 +226,9 @@ impl Studio {
                         return false;
                     };
                     let resized = match &event {
-                        ResultEvent::Receipt { id, .. } | ResultEvent::Error { id, .. } => r
-                            .awaiting
-                            .get(id)
-                            .is_some_and(|(chat, _)| *chat == active),
+                        ResultEvent::Receipt { id, .. } | ResultEvent::Error { id, .. } => {
+                            r.awaiting.get(id).is_some_and(|(chat, _)| *chat == active)
+                        }
                         _ => false,
                     };
                     match event {

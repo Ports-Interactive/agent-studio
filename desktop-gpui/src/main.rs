@@ -18,6 +18,7 @@ mod backdrop;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod chat;
+pub mod contexts;
 pub mod controls;
 pub mod device_prefs;
 mod engine;
@@ -28,6 +29,7 @@ mod preview;
 pub mod prose;
 mod reasoning;
 pub mod reports;
+pub mod repositories;
 #[cfg(not(target_family = "wasm"))]
 mod resources;
 mod scroll;

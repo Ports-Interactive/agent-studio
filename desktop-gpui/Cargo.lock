@@ -7386,6 +7386,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-capacity"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "studio-domain"
 version = "0.1.0"
 dependencies = [
@@ -7418,10 +7427,12 @@ dependencies = [
  "sha2 0.10.9",
  "studio-alerts",
  "studio-bridge",
+ "studio-capacity",
  "studio-domain",
  "studio-host",
  "studio-platform",
  "studio-relay",
+ "studio-repositories",
  "studio-screens",
  "studio-surfaces",
  "studio-usage",
@@ -7507,6 +7518,18 @@ dependencies = [
  "web-sys",
  "web-time",
  "zeroize",
+]
+
+[[package]]
+name = "studio-repositories"
+version = "0.1.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+ "serde",
+ "serde_json",
+ "studio-domain",
+ "time",
 ]
 
 [[package]]

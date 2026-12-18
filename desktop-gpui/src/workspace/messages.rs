@@ -521,6 +521,15 @@ impl Studio {
                     }
                 }
                 details = details.children(self.limit_controls(chat, message, cx));
+                if chat.id == ws.active && self.can_retry_reply(&message.id, cx) {
+                    details = details.child(row().child(self.pill(
+                        format!("retry-{}", message.id),
+                        "Retry",
+                        false,
+                        cx,
+                        |s, w, cx| s.retry_reply(w, cx),
+                    )));
+                }
                 details = details.child(self.reply_footer(turn, &mut reply, cx));
             }
             let marked = row()

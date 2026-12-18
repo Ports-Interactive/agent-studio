@@ -42,7 +42,7 @@ pub(super) fn claude_journey(host: &Client, connection: &str, profile: &Path) {
     assert_eq!(checking["phase"], "waiting");
     assert_eq!(broadcast(&events, "studio-sign-in"), checking);
     assert_eq!(broadcast(&events, "studio-sign-in")["phase"], "connected");
-    assert_eq!(support::records(profile, "login")[0]["remote"], true);
+    assert_eq!(crate::profile::records(profile, "login")[0]["remote"], true);
 
     let chat = id();
     let mut run = request("claude", &chat, connection, "CLI TEST MESSAGE 1");
@@ -56,7 +56,7 @@ pub(super) fn claude_journey(host: &Client, connection: &str, profile: &Path) {
             .any(|e| e["kind"] == "text" && e["text"] == "Claude answer"),
         "{events:?}"
     );
-    let first = support::records(profile, "user").pop().unwrap();
+    let first = crate::profile::records(profile, "user").pop().unwrap();
     assert_eq!(first["mode"], "plan");
     assert_eq!(first["human"], true);
     assert_eq!(first["receivedInitial"], true);
@@ -64,7 +64,7 @@ pub(super) fn claude_journey(host: &Client, connection: &str, profile: &Path) {
     let mut second = continuation(&run, "CLI TEST MESSAGE 2");
     second["request"]["agent"]["model"] = json!("sonnet");
     complete(host.request("run_agent", second.clone()));
-    let parked = support::records(profile, "user").pop().unwrap();
+    let parked = crate::profile::records(profile, "user").pop().unwrap();
     assert_eq!(parked["pid"], first["pid"]);
     assert_eq!(parked["session"], first["session"]);
     assert_eq!(parked["model"], "claude-sonnet-5");
@@ -77,7 +77,7 @@ pub(super) fn claude_journey(host: &Client, connection: &str, profile: &Path) {
     let mut third = continuation(&second, "CLI TEST MESSAGE 3");
     third["request"]["agent"]["planMode"] = json!(false);
     complete(host.request("run_agent", third.clone()));
-    let restarted = support::records(profile, "user").pop().unwrap();
+    let restarted = crate::profile::records(profile, "user").pop().unwrap();
     assert_eq!(restarted["resumed"], true, "{restarted}");
     assert_ne!(restarted["pid"], first["pid"]);
     assert_eq!(restarted["mode"], "bypassPermissions");

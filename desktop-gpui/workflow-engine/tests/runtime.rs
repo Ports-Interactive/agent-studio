@@ -16,7 +16,9 @@ fn id() -> String {
 }
 #[cfg(not(target_family = "wasm"))]
 fn main() {
-    if support::fixture() || studio_host::run_helper() {
+    if support::fixture(|_, _| panic!("terminal profile in isolated relay test"))
+        || studio_host::run_helper()
+    {
         return;
     }
     tokio::runtime::Builder::new_multi_thread()

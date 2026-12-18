@@ -33,18 +33,20 @@ pub(super) fn journey(host: &Client, connection: &str, profile: &Path) {
             .any(|e| e["kind"] == "text" && e["text"] == "Gemini answer"),
         "{events:?}"
     );
-    let first = support::records(profile, "session/new").pop().unwrap();
+    let first = crate::profile::records(profile, "session/new")
+        .pop()
+        .unwrap();
     assert_eq!(first["servers"], 1);
     assert_eq!(
-        support::records(profile, "session/set_mode")[0]["mode"],
+        crate::profile::records(profile, "session/set_mode")[0]["mode"],
         "plan"
     );
     assert_eq!(
-        support::records(profile, "session/set_model")[0]["model"],
+        crate::profile::records(profile, "session/set_model")[0]["model"],
         "gemini-4-neon-medium"
     );
     assert_eq!(
-        support::records(profile, "session/prompt")[0]["receivedInitial"],
+        crate::profile::records(profile, "session/prompt")[0]["receivedInitial"],
         true
     );
     let mut second = continuation(&run, "CLI TEST MESSAGE 2");
@@ -52,19 +54,21 @@ pub(super) fn journey(host: &Client, connection: &str, profile: &Path) {
     second["request"]["agent"]["model"] = json!("gemini-4-carbon");
     second["request"]["agent"]["reasoning"] = json!("low");
     complete(host.request("run_agent", second));
-    let restarted = support::records(profile, "session/resume").pop().unwrap();
+    let restarted = crate::profile::records(profile, "session/resume")
+        .pop()
+        .unwrap();
     assert_eq!(restarted["session"], first["session"]);
     assert_ne!(restarted["pid"], first["pid"]);
     assert_eq!(
-        support::records(profile, "session/set_mode")[1]["mode"],
+        crate::profile::records(profile, "session/set_mode")[1]["mode"],
         "accept-edits"
     );
     assert_eq!(
-        support::records(profile, "session/set_model")[1]["model"],
+        crate::profile::records(profile, "session/set_model")[1]["model"],
         "gemini-4-carbon-low"
     );
     assert_eq!(
-        support::records(profile, "session/prompt")[1]["receivedInitial"],
+        crate::profile::records(profile, "session/prompt")[1]["receivedInitial"],
         false
     );
     steer_and_stop(host, "gemini", connection);

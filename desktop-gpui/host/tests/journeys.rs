@@ -4,6 +4,8 @@
 mod claude;
 #[path = "installed/journey.rs"]
 mod installed;
+#[path = "support/profile.rs"]
+mod profile;
 mod support;
 use claude::claude_journey;
 #[path = "gemini/journey.rs"]
@@ -22,7 +24,7 @@ use studio_host::{Client, Reply};
 use uuid::Uuid;
 
 fn main() {
-    if support::fixture() || studio_host::run_helper() {
+    if support::fixture(installed::check_launch) || studio_host::run_helper() {
         return;
     }
     let mut args = env::args_os().skip(1);
@@ -36,7 +38,7 @@ fn main() {
             return;
         }
         Some("--prepare") => {
-            support::prepare(Path::new(&args.next().expect("new test folder")));
+            crate::profile::prepare(Path::new(&args.next().expect("new test folder")));
             return;
         }
         Some("--terminal-fixture") => {
@@ -475,7 +477,7 @@ fn finish(reply: Receiver<Reply>, expected: &str) -> Vec<Value> {
 }
 
 fn providers(host: &Client, installation: &Value, root: &Path) {
-    let workspace = support::workspace(installation);
+    let workspace = crate::profile::workspace(installation);
     let connection = workspace["preferences"]["connectionByProvider"]["codex"]
         .as_str()
         .unwrap()
@@ -531,7 +533,9 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
             .any(|value| value["kind"] == "text" && value["text"] == "Codex answer"),
         "{events:?}"
     );
-    let first = support::records(&profile, "turn/start").pop().unwrap();
+    let first = crate::profile::records(&profile, "turn/start")
+        .pop()
+        .unwrap();
     assert_eq!(first["effort"], "high");
     assert_eq!(first["speed"], "fast");
     assert_eq!(first["mode"], "plan");
@@ -539,7 +543,9 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     let mut second = continuation(&run, "CLI TEST MESSAGE 2");
     second["request"]["agent"]["fastMode"] = json!(false);
     complete(host.request("run_agent", second.clone()));
-    let parked = support::records(&profile, "turn/start").pop().unwrap();
+    let parked = crate::profile::records(&profile, "turn/start")
+        .pop()
+        .unwrap();
     assert_eq!(parked["pid"], first["pid"], "expected a parked process");
     assert_eq!(parked["threadId"], first["threadId"]);
     assert_eq!(parked["speed"], "default");
@@ -557,11 +563,15 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     third["request"]["agent"]["planMode"] = json!(false);
     third["request"]["agent"]["persistent"] = json!(true);
     complete(host.request("run_agent", third.clone()));
-    let resumed = support::records(&profile, "thread/resume").pop().unwrap();
+    let resumed = crate::profile::records(&profile, "thread/resume")
+        .pop()
+        .unwrap();
     assert_eq!(resumed["threadId"], first["threadId"]);
     assert_ne!(resumed["pid"], first["pid"]);
     assert_eq!(
-        support::records(&profile, "turn/start").pop().unwrap()["effort"],
+        crate::profile::records(&profile, "turn/start")
+            .pop()
+            .unwrap()["effort"],
         "persistent"
     );
 
@@ -587,7 +597,7 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     fork["request"]["forkedFrom"] = json!([chat]);
     fork["request"]["forked"] = json!(true);
     complete(host.request("run_agent", fork));
-    let branch = support::records(&profile, "thread/fork")
+    let branch = crate::profile::records(&profile, "thread/fork")
         .pop()
         .expect("native fork");
     assert_ne!(branch["threadId"], first["threadId"]);

@@ -2129,6 +2129,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

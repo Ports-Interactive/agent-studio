@@ -304,9 +304,9 @@ pub(super) fn test_synthetic_home() {
     complete(host.request("run_agent", pending.unwrap()));
     host.shutdown();
     let codex = home.join(".codex");
-    let threads = support::records(&codex, "thread/start");
+    let threads = crate::profile::records(&codex, "thread/start");
     assert_eq!(threads.len(), 1);
-    let resumes = support::records(&codex, "thread/resume");
+    let resumes = crate::profile::records(&codex, "thread/resume");
     assert_eq!(resumes.len(), 1);
     assert_eq!(resumes[0]["threadId"], threads[0]["threadId"]);
     assert!(!root.join("home/.codex/fixture.jsonl").exists());

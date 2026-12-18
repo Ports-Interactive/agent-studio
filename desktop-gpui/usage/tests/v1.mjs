@@ -19,10 +19,36 @@ const balance = await lib('account-balance');
 const workflow = await lib('workflow-usage');
 const auto = await lib('auto-continue');
 const resets = await lib('limit-resets');
+const spend = await lib('spend');
+const replies = await lib('limit-replies');
+const claude = await lib('claude-costs');
+
+function read(chat) {
+  const reader = replies.createReplyReader()([chat]);
+  for (;;) {
+    const next = reader.next();
+    if (next.done) return next.value[0].records;
+  }
+}
 
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'own':
+      return claude.ownCosts(test.replies);
+    case 'spend':
+      return {
+        spend:spend.chatSpend(test.chat),
+        records:read(test.chat),
+        costs:Object.fromEntries(claude.claudeCosts(test.chat.messages)),
+      };
+    case 'tokens':
+      return {
+        tokens:spend.replyTokens(test.provider,test.usage,test.previous),
+        weight:replies.replyWeight(test.provider,test.usage,test.previous,test.fast,test.model),
+        codex:replies.codexRates(test.model),
+        gemini:replies.geminiRates(test.model),
+      };
     case 'context': {
       const {chat,settings,draft,model,snapshot}=test;
       const reading=usage.contextFor(chat,settings,draft,model,snapshot);

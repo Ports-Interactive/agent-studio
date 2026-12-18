@@ -44,6 +44,8 @@ pub struct Picker {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     footer: Option<SharedString>,
+    footer_checked: Option<bool>,
+    tooltip: Option<SharedString>,
     footer_focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     keys: Option<Subscription>,
@@ -100,6 +102,8 @@ impl Picker {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             footer: None,
+            footer_checked: None,
+            tooltip: None,
             footer_focus: cx.focus_handle(),
             bounds: Default::default(),
             keys: None,
@@ -169,8 +173,30 @@ impl Picker {
         self
     }
     pub fn set_footer(&mut self, footer: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.footer != footer {
+        if self.footer != footer || self.footer_checked.is_some() {
             self.footer = footer;
+            self.footer_checked = None;
+            cx.notify();
+        }
+    }
+    /// The caller owns the value and receives FooterPressed on activation.
+    /// Keep the options open when this independent choice changes.
+    pub fn set_footer_toggle(
+        &mut self,
+        name: impl Into<SharedString>,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let name = Some(name.into());
+        if self.footer != name || self.footer_checked != Some(checked) {
+            self.footer = name;
+            self.footer_checked = Some(checked);
+            cx.notify();
+        }
+    }
+    pub fn set_tooltip(&mut self, tooltip: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.tooltip != tooltip {
+            self.tooltip = tooltip;
             cx.notify();
         }
     }
@@ -328,6 +354,9 @@ impl Picker {
                     }
                 }
             }
+            "space" | "enter" if in_footer && self.footer_checked.is_some() => {
+                cx.emit(FooterPressed);
+            }
             _ if in_footer => return false,
             "enter" if was_open => self.confirm(w, cx),
             "space" if was_open && !in_search => self.confirm(w, cx),
@@ -471,7 +500,9 @@ impl Picker {
             }
         }
         if self.icon_only {
-            let tip = if self.label == name {
+            let tip = if let Some(tooltip) = &self.tooltip {
+                tooltip.clone()
+            } else if self.label == name {
                 self.label.clone()
             } else {
                 format!("{} · {name}", self.label).into()
@@ -715,8 +746,35 @@ impl Picker {
         }
         popup = popup.child(list);
         if let Some(name) = &self.footer {
-            popup = popup.child(
+            let control = if let Some(checked) = self.footer_checked {
+                command("picker-footer", name.clone(), ButtonKind::Quiet)
+                    .role(Role::CheckBox)
+                    .aria_toggled(if checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .justify_start()
+                    .min_h(button_height())
+                    .px(zoom_px(8.))
+                    .gap(zoom_px(9.))
+                    .child(
+                        center()
+                            .size(control_px(16.))
+                            .flex_none()
+                            .rounded(radius(4.))
+                            .border_1()
+                            .border_color(rgb(if checked { p.accent_strong } else { p.dim }))
+                            .when(checked, |d| {
+                                d.bg(rgb(p.accent)).child(icon("check", 13., p.accent_fg))
+                            }),
+                    )
+                    .child(label(name.clone(), 13., p.sub).flex_1().min_w_0())
+            } else {
                 text_button("picker-footer", name.clone(), ButtonKind::Quiet)
+            };
+            popup = popup.child(
+                control
                     .w_full()
                     .track_focus(&self.footer_focus)
                     .flex_none()

@@ -4,6 +4,7 @@ mod api;
 mod commands;
 mod graph;
 mod hours;
+pub mod layout;
 mod merge;
 mod model;
 mod presets;

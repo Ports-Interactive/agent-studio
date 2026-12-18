@@ -66,7 +66,7 @@ impl Picker {
                         cx.notify();
                     }
                 }
-                InputEvent::PressEnter { .. } => {
+                InputEvent::PressEnter { .. } if !s.search.read(cx).is_composing() => {
                     w.prevent_default();
                     cx.stop_propagation();
                     s.confirm(w, cx);
@@ -293,8 +293,12 @@ impl Picker {
     /// Only needed by callers that intercept shortcuts before GPUI can
     /// deliver them. An ordinary picker handles its keys while open.
     pub fn handle_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        // GPUI's keystroke heuristic reports Enter and Tab on the web as a
+        // pending IME because neither has a key_char. The input itself knows
+        // whether composition is active. Confirm before GPUI turns the same
+        // Enter into a click on the newly focused trigger.
         if self.disabled
-            || k.is_ime_in_progress()
+            || self.search.read(cx).is_composing()
             || k.modifiers.control
             || k.modifiers.platform
             || k.modifiers.alt

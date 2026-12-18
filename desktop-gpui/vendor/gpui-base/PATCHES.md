@@ -9,4 +9,6 @@ The upstream `MarkdownPlugin` can substitute one atomic widget for a link. This 
 * `src/text/document.rs` lets a filter request surrounding blocks on subsequent appends. Studio does so for a trailing HTML block, an unclosed hidden scope or cross-block link definitions. Other messages retain incremental parsing. `src/text/format/html.rs` and test literals default this field to false.
 * `src/text/node.rs` passes the existing selectable and highlighted code body into the optional host renderer. Its controls and messages live inside the original per-block ID scope. This leaves copy, busy state, horizontal scroll and failure messages under application control.
 
+* `src/text/style.rs`, `node.rs` and `inline.rs` add `with_link_label` (a minimum weight with underline on hover) and `with_intrinsic_table_width` (measured content with a minimum column width). Callers that omit these methods retain the upstream link and table defaults.
+
 To review local changes, compare these files against the above package. Revert the patch once upstream provides equivalent behavior and the Studio prose tests pass against it. The two targets must both compile, render multi-line and reference links, keep the label selectable, skip image requests and preserve the expected code actions and their keyboard behavior.

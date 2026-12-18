@@ -293,11 +293,11 @@ fn button(action: Option<Shell>, status: &Status, touch: bool, motion: bool) -> 
         Feedback::Failed => ("Not copied".into(), glyph, token("danger")),
     };
     command(id, name.clone(), ButtonKind::Quiet)
-        .min_h(control_px(if touch { 36. } else { 24. }))
+        .min_h(control_px(if touch { 30. } else { 24. }))
         .rounded(radius(6.))
         .gap(zoom_px(5.))
-        .px(zoom_px(8.))
-        .text_size(ui_px(12.))
+        .px(zoom_px(if touch { 10. } else { 8. }))
+        .text_size(ui_px(11.))
         .line_height(ui_px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(color))
@@ -329,7 +329,7 @@ pub(super) fn surface(
     let allowed = fence::actions(block, source);
     let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
     let top = if touch && allowed.copy {
-        control_px(36.) + zoom_px(10.)
+        control_px(30.) + zoom_px(10.)
     } else {
         zoom_px(14.)
     };
@@ -418,7 +418,7 @@ pub(super) fn surface(
         .child(body)
         .when_some(data.error.as_ref(), |d, error| {
             d.child(
-                label(error.clone(), 12., token("danger"))
+                label(error.clone(), 11., token("danger"))
                     .id("code-error")
                     .role(Role::Alert)
                     .aria_label(error.clone())

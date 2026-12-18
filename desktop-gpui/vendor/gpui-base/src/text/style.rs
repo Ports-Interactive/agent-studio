@@ -17,6 +17,8 @@ pub struct TextViewStyle {
     link: Hsla,
     /// The color of the link under the pointer, or [`Self::link`] when `None`.
     link_hover: Option<Hsla>,
+    pub(crate) link_label: Option<gpui::FontWeight>,
+    pub(crate) intrinsic_table: Option<gpui::Pixels>,
     selection: Hsla,
     code_background: Hsla,
     border: Hsla,
@@ -50,6 +52,8 @@ impl PartialEq for TextViewStyle {
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
             && self.link_hover == other.link_hover
+            && self.link_label == other.link_label
+            && self.intrinsic_table == other.intrinsic_table
             && self.selection == other.selection
             && self.code_background == other.code_background
             && self.border == other.border
@@ -95,6 +99,8 @@ impl TextViewStyle {
             muted_foreground: colors.muted_foreground,
             link: colors.primary,
             link_hover: None,
+            link_label: None,
+            intrinsic_table: None,
             selection: colors.selection,
             code_background: colors.accent,
             border: colors.border,
@@ -139,6 +145,18 @@ impl TextViewStyle {
     /// keeps the [link color](Self::with_link) and only the cursor changes.
     pub fn with_link_hover(mut self, color: Hsla) -> Self {
         self.link_hover = Some(color);
+        self
+    }
+
+    /// Set a minimum weight on link labels and underline only on hover.
+    pub fn with_link_label(mut self, weight: gpui::FontWeight) -> Self {
+        self.link_label = Some(weight);
+        self
+    }
+
+    /// Size a table to its content, with a minimum width per column.
+    pub fn with_intrinsic_table_width(mut self, minimum: gpui::Pixels) -> Self {
+        self.intrinsic_table = Some(minimum);
         self
     }
 

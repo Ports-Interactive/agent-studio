@@ -39,10 +39,13 @@ pub enum Request {
 
 fn style(size: f32, compact: bool) -> TextViewStyle {
     let p = palette();
-    let mut table = StyleRefinement::default().border_color(rgb(p.strong));
+    let mut table = StyleRefinement::default()
+        .border_color(rgb(p.strong))
+        .bg(rgb(p.sheet));
     table.overflow.x = Some(Overflow::Scroll);
     rich(p.accent, compact)
-        .with_link_hover(rgb(p.accent_strong).into())
+        .with_link_label(FontWeight::MEDIUM)
+        .with_link_hover(rgb(p.accent_text).into())
         .with_paragraph_gap(rems(size * 12. / 14. / 16.))
         .with_heading(move |level| {
             let scale = match level {
@@ -54,7 +57,7 @@ fn style(size: f32, compact: bool) -> TextViewStyle {
             StyleRefinement::default()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(size * scale))
-                .line_height(px(size * scale * 1.28))
+                .line_height(px(size * scale * 1.25))
                 .text_color(rgb(p.txt))
         })
         .with_list_style(
@@ -68,7 +71,7 @@ fn style(size: f32, compact: bool) -> TextViewStyle {
                 .border_l(zoom_px(3.))
                 .border_color(rgb(p.strong))
                 .pl(zoom_px(16.))
-                .py(zoom_px(2.))
+                .py(zoom_px(4.))
                 .text_color(rgb(p.sub)),
         )
         .with_inline_code_style(
@@ -94,11 +97,12 @@ fn style(size: f32, compact: bool) -> TextViewStyle {
                 .font_features(code_features()),
         )
         .with_table(table)
+        .with_intrinsic_table_width(chat_px(90.))
         .with_table_cell(
             StyleRefinement::default()
                 .text_size(px(size * 13. / 14.))
-                .min_w(chat_px(90.))
-                .px(zoom_px(if compact { 6. } else { 12. }))
+                .line_height(px(size * 13. / 14. * line_spacing()))
+                .px(zoom_px(12.))
                 .py(zoom_px(7.)),
         )
         .with_table_head(

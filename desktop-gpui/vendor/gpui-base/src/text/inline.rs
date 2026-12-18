@@ -337,6 +337,11 @@ fn hovered_link_highlights(
         if part.start >= range.start && part.end <= range.end {
             let alpha = highlight.style.color.map_or(1., |color| color.a);
             highlight.style.color = Some(color.opacity(alpha));
+            if let Some(line) = &mut highlight.style.underline
+                && line.color.is_some_and(|ink| ink.a == 0.)
+            {
+                line.color = Some(color.opacity(alpha));
+            }
         }
     }
     highlights
@@ -1479,7 +1484,8 @@ impl Element for Inline {
         } else {
             GlobalState::global(cx).text_view_state().and_then(|view| {
                 let style = &view.read(cx).text_view_style;
-                (style.link_hover() != style.link()).then(|| style.link_hover())
+                (style.link_label.is_some() || style.link_hover() != style.link())
+                    .then(|| style.link_hover())
             })
         };
         // `state` is already locked for this paint; locking `self.state`

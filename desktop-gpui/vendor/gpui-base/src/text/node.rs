@@ -1952,8 +1952,7 @@ impl Paragraph {
                 if let Some(link_mark) = style.link.clone() {
                     let link = node_cx.link(&link_mark, cx);
                     if link.is_some() {
-                        highlight.style.color = Some(node_cx.style.link());
-                        highlight.style.underline = Some(link_underline(&node_cx.style));
+                        style_link(&mut highlight.style, &node_cx.style);
                     }
                     links.push((inner_range.clone(), link_mark));
                     replaced.push(link);
@@ -3369,8 +3368,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        highlight.style.color = Some(node_cx.style.link());
-                        highlight.style.underline = Some(link_underline(&node_cx.style));
+                        style_link(&mut highlight.style, &node_cx.style);
                         links.push((inner_range.clone(), link));
                     }
 
@@ -3521,8 +3519,7 @@ impl Paragraph {
                     object_style = object_style.highlight(mark_highlight(mark, node_cx, cx).style);
                     if let Some(link) = mark.link.as_ref().and_then(|link| node_cx.link(link, cx)) {
                         object_link = Some(link);
-                        object_style.color = Some(node_cx.style.link());
-                        object_style.underline = Some(link_underline(&node_cx.style));
+                        style_link(&mut object_style, &node_cx.style);
                     }
                 }
                 let rendered_node = node.clone();
@@ -3643,8 +3640,7 @@ impl Paragraph {
                 if let Some(link_mark) = &style.link {
                     let link = node_cx.link(link_mark, cx);
                     if let Some(link) = &link {
-                        highlight.style.color = Some(node_cx.style.link());
-                        highlight.style.underline = Some(link_underline(&node_cx.style));
+                        style_link(&mut highlight.style, &node_cx.style);
                         links.push((inner_range.clone(), link.clone()));
                     }
                     written.push((link_mark.clone(), link));
@@ -3681,14 +3677,19 @@ fn block_element_id(kind: &'static str, span: Option<Span>, ix: usize) -> Elemen
     (kind, span.map_or(ix, |span| span.start)).into()
 }
 
-/// A link's underline: a hairline in a translucent link color, so a run of
-/// links reads as text first and as links second.
-fn link_underline(style: &TextViewStyle) -> gpui::UnderlineStyle {
-    gpui::UnderlineStyle {
-        thickness: px(1.),
-        color: Some(style.link().opacity(0.4)),
-        ..Default::default()
+fn style_link(mark: &mut HighlightStyle, style: &TextViewStyle) {
+    mark.color = Some(style.link());
+    if let Some(minimum) = style.link_label
+        && mark.font_weight.is_none_or(|weight| weight < minimum)
+    {
+        mark.font_weight = Some(minimum);
     }
+    // Reserve the underline on both states to keep glyph layout stable.
+    mark.underline = Some(gpui::UnderlineStyle {
+        thickness: px(1.),
+        color: Some(style.link().opacity(if style.link_label.is_some() { 0. } else { 0.4 })),
+        ..Default::default()
+    });
 }
 
 /// The font size the blocks inherit, which heading sizes and the spacing of
@@ -4486,7 +4487,8 @@ impl BlockNode {
             .iter()
             .enumerate()
             .map(|(ix, &w)| {
-                let w = w + padding_delta;
+                let minimum = style.intrinsic_table.map_or(0., f32::from);
+                let w = (w + padding_delta).max(minimum);
                 let floor = if scroll && nowrap {
                     w
                 } else if scroll {
@@ -4503,7 +4505,7 @@ impl BlockNode {
                 };
                 let max = device_ceil(w - divider);
                 TableColumn {
-                    min: device_ceil(floor - divider).min(max),
+                    min: device_ceil(floor.max(minimum) - divider).min(max),
                     max,
                     divider,
                 }
@@ -4569,6 +4571,10 @@ impl BlockNode {
         div()
             .pb(block_gap(options, style))
             .w_full()
+            .when(style.intrinsic_table.is_some(), |this| {
+                let content = columns.iter().map(|c| c.max + c.divider).sum::<f32>();
+                this.max_w(px(content + TABLE_BORDER_PX))
+            })
             .child(body)
             // Custom actions row (e.g. copy / download) rendered below the
             // table. The hook's element spans full width; alignment is up to

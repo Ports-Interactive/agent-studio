@@ -294,6 +294,13 @@ impl Workflows {
     pub fn active_runs(&self) -> impl Iterator<Item = &WorkflowSummary> {
         self.registry.active_runs()
     }
+    pub fn hidden_chats(&self) -> impl Iterator<Item = &str> {
+        self.registry
+            .roles
+            .iter()
+            .filter(|(_, role)| role.owned || role.isolated)
+            .map(|(id, _)| id.as_str())
+    }
     pub fn chat_role(&self, id: &str) -> Option<&ChatRole> {
         self.registry.roles.get(id)
     }

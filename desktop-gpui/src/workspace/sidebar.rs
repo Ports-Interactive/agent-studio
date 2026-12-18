@@ -207,7 +207,16 @@ impl Studio {
                     cx.stop_propagation();
                 }),
             );
-        if chat.and_then(Conversation::running).is_some() {
+        let running = chat.and_then(Conversation::running);
+        if running.is_some_and(studio_alerts::requests_attention) {
+            button = button.child(icon("circle-question-mark", 14., p.orange));
+        } else if ws.alerts.tracker.unseen(id) {
+            button = button.child(
+                center()
+                    .size(control_px(14.))
+                    .child(div().size(control_px(7.)).rounded_full().bg(rgb(p.accent))),
+            );
+        } else if running.is_some() {
             button = button.child(spinning(self.motion, p.accent));
         } else {
             let glyph = if scratch.is_some() || ws.drafts.get(&format!("chat:{id}")).is_some() {

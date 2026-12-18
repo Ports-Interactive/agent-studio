@@ -197,7 +197,8 @@ impl Studio {
             .py(px(outer))
             .flex_none()
             .w_full()
-            .child(self.settings_card(appearance, width));
+            .child(self.settings_card(appearance, width))
+            .child(self.notifications_card(width, _cx));
         #[cfg(not(target_family = "wasm"))]
         let body = body.child(self.background_card(width, _cx));
         body.child(

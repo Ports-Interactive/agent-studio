@@ -320,10 +320,11 @@ impl Studio {
                 ws.environment = environment_id;
                 ws.link.binding = Some(binding);
                 ws.link.detail.clear();
+                self.read_alerts(true, w, cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
-                    ws.advertise();
-                    if ws.panel == Some(Panel::Relay) {
+                    self.ws().advertise();
+                    if self.ws().panel == Some(Panel::Relay) {
                         self.dismiss_panel(w, cx);
                     }
                 }
@@ -343,6 +344,9 @@ impl Studio {
                 let first = !ws.ready;
                 let selected = ws.active.clone();
                 let changed = upsert.iter().any(|c| c.id == selected);
+                let alerts = meta.is_some()
+                    || !remove.is_empty()
+                    || upsert.iter().any(|c| ws.changes_alert(c));
                 let key = ws.key();
                 let before = ws.drafts.text(&key).to_owned();
                 let mut next_drafts = ws.drafts.clone();
@@ -372,6 +376,7 @@ impl Studio {
                     self.start_flows(w, cx);
                     self.start_usage(w, cx);
                     self.resume_selection(w, cx);
+                    self.start_alerts(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
                     if before != replacement {
@@ -397,6 +402,11 @@ impl Studio {
                 self.ws().workflow_chats(&charts, cx);
                 self.reconcile_flow(w, cx);
                 self.reconcile_interviews(w, cx);
+                if alerts && !first {
+                    self.read_alerts(false, w, cx);
+                    self.observe_alerts(w, cx);
+                }
+                self.follow_alert(w, cx);
                 self.update_hint(w, cx);
                 self.flush(w, cx);
                 if first || meta.is_some() {
@@ -416,7 +426,22 @@ impl Studio {
                 }
                 let ws = self.ws_mut();
                 let mut map = HashMap::new();
+                let before = ws
+                    .alerts
+                    .reports
+                    .monitored(millis())
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<HashSet<_>>();
                 for env in items {
+                    if env.online {
+                        ws.alerts.reports.hear(
+                            &env.environment_id,
+                            env.monitoring.iter().map(String::as_str),
+                            env.seen_at,
+                            env.start.as_deref(),
+                        );
+                    }
                     map.insert(env.environment_id.clone(), env);
                 }
                 let mut updates = Vec::new();
@@ -457,6 +482,12 @@ impl Studio {
                         ws.workflow_catalog(cx)
                     }
                 }
+                let current = ws.alerts.reports.monitored(millis());
+                if before.len() != current.len() || !current.iter().all(|id| before.contains(*id)) {
+                    self.observe_alerts(w, cx);
+                    cx.notify();
+                }
+                let ws = self.ws_mut();
                 if updates.is_empty() {
                     return Ok(());
                 }

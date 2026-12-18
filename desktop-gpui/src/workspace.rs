@@ -22,6 +22,7 @@ mod media;
 mod messages;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+mod notifications;
 mod panels;
 mod persistence;
 mod probe;
@@ -149,6 +150,7 @@ pub(super) struct Workspace {
     statuses: HashMap<String, Value>,
     models: HashMap<String, Vec<Value>>,
     usage: usage::Usage,
+    alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
     page: Page,
@@ -212,6 +214,7 @@ impl Workspace {
             statuses: HashMap::new(),
             models: HashMap::new(),
             usage: usage::Usage::default(),
+            alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),
             page: Page::Chats,
@@ -356,6 +359,7 @@ impl Studio {
     }
     pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(w, |s, w, cx| {
+            s.read_alerts(true, w, cx);
             if !w.is_window_active() {
                 s.end_split(true, cx);
                 s.end_document_resize(true, cx);
@@ -428,6 +432,7 @@ impl Studio {
                     self.setup_bridge(w, cx);
                     self.start_usage(w, cx);
                     self.resume_selection(w, cx);
+                    self.start_alerts(w, cx);
                     for id in follow {
                         self.dispatch(id, None, w, cx);
                     }

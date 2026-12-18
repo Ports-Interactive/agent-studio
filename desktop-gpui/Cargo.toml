@@ -21,6 +21,7 @@ gpui-base = { path = "vendor/gpui-base" }
 [dependencies]
 studio-domain = { path = "domain" }
 studio-usage = { path = "usage" }
+studio-alerts = { path = "alerts" }
 studio-workflow = { path = "workflow-engine" }
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 studio-surfaces = { path = "surfaces" }

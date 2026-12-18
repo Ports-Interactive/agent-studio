@@ -47,6 +47,10 @@ pub enum Command {
     Flush,
     /// Desktop only. v1 heartbeat connection statuses, running ids and supported host features.
     Presence(Value),
+    /// Native leases carry a monotonic, per-window revision. Never wait
+    /// for that request on the actor that persists conversations.
+    #[cfg(not(target_family = "wasm"))]
+    NotificationView(Value),
     Hydrate(String),
     AttachImage {
         id: String,

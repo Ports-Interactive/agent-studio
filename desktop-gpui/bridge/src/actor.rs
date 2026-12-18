@@ -890,6 +890,18 @@ impl Session {
                     });
                 })
             }
+            #[cfg(not(target_family = "wasm"))]
+            Command::NotificationView(body) => {
+                let gate = self.gate.clone();
+                let relay = self.relay.clone();
+                spawn(async move {
+                    if let Err(e) = relay.notification_view(&body).await
+                        && e.session_ended()
+                    {
+                        gate.post(Action::Failed(e));
+                    }
+                });
+            }
             Command::ReadImage { id, hash } => {
                 let gate = self.gate.clone();
                 let relay = self.relay.clone();

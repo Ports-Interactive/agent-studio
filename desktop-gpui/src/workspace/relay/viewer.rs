@@ -3,6 +3,7 @@ use super::*;
 impl Studio {
     pub(super) fn clear_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.stop_scroll();
+        self.ws_mut().clear_alerts();
         self.leave_appearance(cx);
         self.ws_mut().media.clear(cx);
         let mut next = Workspace::new(w, cx);

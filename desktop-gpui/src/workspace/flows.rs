@@ -259,7 +259,10 @@ impl Studio {
                                         !registry.chat_role(id).is_some_and(|r| r.owned)
                                     });
                                 }
-                                s.reconcile_flow(w, cx)
+                                s.reconcile_flow(w, cx);
+                                s.follow_alert(w, cx);
+                                s.read_alerts(false, w, cx);
+                                s.observe_alerts(w, cx);
                             }
                             if s.ws().sync.closing {
                                 if let Some(error) = view.read(cx).save_error() {
@@ -293,10 +296,12 @@ impl Studio {
                 .ws()
                 .workflow_view()
                 .is_some_and(|v| v.read(cx).run_id() == Some(&run_id))
-            && w.is_window_active()
+            && self.alert_foreground(w)
         {
             return;
         }
+        #[cfg(not(target_family = "wasm"))]
+        self.notify_workflow(&run_id, json!(&alert), w, cx);
         self.ws_mut().workflow_notice = Some((run_id, alert.title, alert.text));
         cx.notify();
     }

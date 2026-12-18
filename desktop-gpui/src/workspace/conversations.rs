@@ -117,6 +117,7 @@ impl Studio {
         self.session = self.session.wrapping_add(1);
         self.refresh_rows(false);
         self.set_composer(draft, w, cx);
+        self.read_alerts(false, w, cx);
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);
         self.hydrate(id, cx);
@@ -413,6 +414,8 @@ impl Studio {
         );
         #[cfg(not(target_family = "wasm"))]
         self.ws().advertise();
+        self.read_alerts(false, w, cx);
+        self.observe_alerts(w, cx);
         self.after_save(
             w,
             cx,
@@ -551,6 +554,16 @@ impl Studio {
                 | RunEvent::Elicitation { .. }
                 | RunEvent::ProposedPlan { .. }
         );
+        let interim = matches!(
+            &event,
+            RunEvent::Progress {
+                interim: Some(_),
+                ..
+            }
+        ) || matches!(&event,RunEvent::Tool{tool} if tool["name"].as_str().is_some_and(|n| {
+            let name=n.to_ascii_lowercase();
+            name.ends_with("askuserquestion") || name.ends_with("request_user_input") || name.ends_with("request_user_input_async")
+        }));
         let replaced = match &event {
             RunEvent::Question { draft, .. } => draft.clone(),
             _ => None,
@@ -576,6 +589,9 @@ impl Studio {
         } = &update
         {
             self.ws_mut().forms.accept_draft(id, draft.clone());
+        }
+        if (interim || request) && update.persisted() {
+            self.observe_alerts(w, cx);
         }
         if request && update.persisted() {
             self.reconcile_interviews(w, cx);
@@ -645,6 +661,8 @@ impl Studio {
                 self.take_back(item, w, cx);
             }
         }
+        self.read_alerts(false, w, cx);
+        self.observe_alerts(w, cx);
         self.finish_releases(&owner, w, cx);
         if status == Status::Complete {
             self.delivered_page(&owner, w, cx);

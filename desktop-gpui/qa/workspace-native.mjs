@@ -830,6 +830,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--alerts') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
     process.argv.includes('--paired-content') ||
@@ -985,6 +986,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--alerts',
         '--usage',
         '--paired',
         '--images',

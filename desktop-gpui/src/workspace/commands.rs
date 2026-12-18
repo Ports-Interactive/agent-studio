@@ -330,11 +330,8 @@ impl Studio {
                 w.activate_window();
             }
             "studio-notification-open" => {
-                if let Some(id) = data.as_str()
-                    && self.ws().store.get(id).is_some()
-                {
-                    self.select_chat(id, w, cx);
-                    w.activate_window();
+                if let Some(target) = data.as_str().and_then(studio_alerts::Target::native) {
+                    self.open_alert(target, w, cx);
                 }
             }
             _ => {}

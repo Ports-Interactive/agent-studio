@@ -50,6 +50,9 @@ impl Studio {
                 .rounded_none()
                 .when(selected, |d| d.border_b_2().border_color(rgb(p.accent)))
                 .child(title(name, 12., if selected { p.txt } else { p.sub }));
+            if !flow && ws.alerts.pending > 0 {
+                tab = tab.child(title(ws.alerts.pending.to_string(), 11., p.orange));
+            }
             if flow && let Some(view) = ws.workflow_view() {
                 let (count, waiting) = view.read(cx).badge();
                 if count > 0 {

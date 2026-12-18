@@ -181,10 +181,12 @@ impl Studio {
                 host.window.hidden = false;
                 host.window.shows += 1;
                 w.activate_window();
+                self.read_alerts(true, w, cx);
                 self.window_heartbeat(w);
             }
             Event::Hidden => {
                 host.window.hidden = true;
+                self.read_alerts(true, w, cx);
                 self.capture_draft(cx);
                 self.flush(w, cx);
                 self.window_heartbeat(w);

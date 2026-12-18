@@ -74,6 +74,10 @@ impl Studio {
         }
         self.capture_draft(cx);
         self.ws_mut().page = page;
+        self.read_alerts(false, w, cx);
+        if page == Page::Settings {
+            self.refresh_alert_settings(true, w, cx);
+        }
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);
         self.ws_mut().panel = None;
@@ -645,6 +649,7 @@ impl Studio {
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
             "usage":ws.usage_probe(),
+            "alerts":{"pending":ws.alerts.pending,"unseen":ws.alerts.tracker.unread().keys().collect::<Vec<_>>()},
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
             "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,

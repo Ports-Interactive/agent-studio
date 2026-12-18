@@ -152,6 +152,7 @@ impl Studio {
             let archived = !c.archived();
             c.extra.insert("archived".into(), json!(archived));
             self.history = archived;
+            self.observe_alerts(w, cx);
         }
         self.dismiss_panel(w, cx);
         self.flush(w, cx);

@@ -29,6 +29,20 @@ pub(super) fn scoped() -> bool {
     ROOT.get().is_some()
 }
 
+/// Without an OS-verified profile lock, no system directory is available.
+pub(super) fn mode(root: &Path) -> Option<Mode> {
+    if cfg!(test) || ROOT.get().is_none_or(|owner| owner != root) {
+        return None;
+    }
+    Some(if crate::installed::active() {
+        Mode::Installed
+    } else if cli_directory().is_some() {
+        Mode::Fixtures
+    } else {
+        Mode::Private
+    })
+}
+
 /// The helper manages CLI processes but its parent owns the window, renderer,
 /// dialogs and any web content surfaces. Attribute both to the application.
 pub(super) fn owns_window(pid: u32) -> bool {
@@ -117,6 +131,14 @@ fn validate_top_level(root: &Path) -> Result<(), String> {
         if !plain(&entry.path(), kind.is_dir()) {
             return Err(WRONG.into());
         }
+    }
+    Ok(())
+}
+
+pub(super) fn create_export(path: &Path) -> std::io::Result<()> {
+    create_account(path)?;
+    if !plain(path, true) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }
@@ -324,6 +346,15 @@ pub(super) fn configure(
         .env("DISABLE_AUTOUPDATER", "1");
     if mode == Mode::Installed {
         crate::installed::select(command, root)?;
+    }
+    #[cfg(unix)]
+    if mode == Mode::Private && !cfg!(test) {
+        // Resolve macOS Downloads or XDG_DOWNLOAD_DIR on the window's
+        // startup worker before HOME is changed in the child process. Keep
+        // this path out of the environment inherited by providers and tools.
+        if let Some(path) = dirs::download_dir().filter(|path| path.is_absolute()) {
+            command.arg(crate::DOWNLOADS).arg(path);
+        }
     }
     if let Some(dir) = cli_dir {
         if dir.as_os_str().is_empty() {

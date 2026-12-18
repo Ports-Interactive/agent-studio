@@ -32,13 +32,46 @@ pub struct Config {
     pub product_name: Option<String>,
 }
 
-pub struct Paths(PathBuf);
+pub struct Paths {
+    root: PathBuf,
+    downloads: Option<PathBuf>,
+}
 impl Paths {
     pub fn app_local_data_dir(&self) -> Result<PathBuf, std::io::Error> {
-        Ok(self.0.clone())
+        Ok(self.root.clone())
     }
     pub fn download_dir(&self) -> Result<PathBuf, std::io::Error> {
-        Ok(self.0.join("exports"))
+        self.export_target(profile::mode(&self.root), || {
+            // On Windows the OS resolves the current user's FOLDERID_Downloads,
+            // including a redirected Known Folder. Only an explicit download
+            // performs the lookup, on the same blocking worker as the write.
+            if cfg!(windows) {
+                dirs::download_dir()
+            } else {
+                self.downloads.clone()
+            }
+        })
+    }
+    fn export_target(
+        &self,
+        mode: Option<profile::Mode>,
+        resolve: impl FnOnce() -> Option<PathBuf>,
+    ) -> std::io::Result<PathBuf> {
+        match mode {
+            Some(profile::Mode::Private) => resolve()
+                .filter(|dir| dir.is_absolute() && dir.parent().is_some())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound)),
+            None | Some(profile::Mode::Installed) => {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+            Some(profile::Mode::Fixtures) => {
+                let path = self.root.join("exports");
+                // Recheck each component at download time. A directory replaced
+                // by a link after startup must not redirect a QA write.
+                profile::create_export(&path)?;
+                Ok(path)
+            }
+        }
     }
 }
 
@@ -154,7 +187,11 @@ impl AppHandle {
         self.0.visible.store(visible, Ordering::Release);
     }
 
-    pub(crate) fn new(root: &Path, sender: mpsc::Sender<Frame>) -> Self {
+    pub(crate) fn new(
+        root: &Path,
+        sender: mpsc::Sender<Frame>,
+        downloads: Option<PathBuf>,
+    ) -> Self {
         app_session_started();
         let mut services = Registry::default();
         services.add(cli_updates::CliUpdates::default());
@@ -193,7 +230,10 @@ impl AppHandle {
                 ),
                 product_name: Some("Agent Studio 2.0".to_owned()),
             },
-            paths: Paths(root.to_owned()),
+            paths: Paths {
+                root: root.to_owned(),
+                downloads,
+            },
             registry: services,
             broker: OnceLock::new(),
             sender,
@@ -230,5 +270,61 @@ impl AppHandle {
                 app.state::<mcp::Management>().sweep(&app, false).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::Paths;
+    use crate::profile::Mode;
+    use std::path::PathBuf;
+
+    #[test]
+    fn only_native_profiles_consult_the_system_target() {
+        let profile = tempfile::tempdir().unwrap();
+        let destination = profile.path().join("redirected Downloads");
+        let paths = Paths {
+            root: profile.path().to_owned(),
+            downloads: None,
+        };
+        assert_eq!(
+            paths
+                .export_target(Some(Mode::Private), || Some(destination.clone()))
+                .unwrap(),
+            destination
+        );
+        for invalid in [None, Some(PathBuf::from("Downloads"))] {
+            assert!(paths
+                .export_target(Some(Mode::Private), || invalid)
+                .is_err());
+        }
+        for rejected in [None, Some(Mode::Installed)] {
+            assert!(paths
+                .export_target(rejected, || panic!("queried the system"))
+                .is_err());
+        }
+        assert!(!destination.exists());
+        assert!(paths.download_dir().is_err());
+        let expected = profile.path().join("exports");
+        assert_eq!(
+            paths
+                .export_target(Some(Mode::Fixtures), || panic!("queried the system"))
+                .unwrap(),
+            expected
+        );
+        assert!(expected.is_dir());
+    }
+
+    #[test]
+    fn a_replaced_fixture_export_directory_is_refused() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root: profile.path().to_owned(),
+            downloads: None,
+        };
+        let target = paths.root.join("exports");
+        std::fs::write(&target, "synthetic").unwrap();
+        assert!(paths.export_target(Some(Mode::Fixtures), || None).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), b"synthetic");
     }
 }

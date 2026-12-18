@@ -128,6 +128,8 @@ mod window_recovery {
 include!(concat!(env!("OUT_DIR"), "/legacy/src-tauri/src/entry.rs"));
 
 const HELPER: &str = "--studio-native-host";
+#[cfg(unix)]
+const DOWNLOADS: &str = "--studio-native-downloads";
 
 /// Returns false for a normal GUI launch. Helper processes must never open a window.
 pub fn run_helper() -> bool {
@@ -147,8 +149,16 @@ pub fn run_helper() -> bool {
     let root = args.next().map(std::path::PathBuf::from);
     let window = args.next().and_then(|id| id.to_str()?.parse::<u32>().ok());
     let cli = args.next().map(std::path::PathBuf::from);
+    #[cfg(unix)]
+    let (cli, downloads) = if cli.as_deref() == Some(std::path::Path::new(DOWNLOADS)) {
+        (None, args.next().map(std::path::PathBuf::from))
+    } else {
+        (cli, None)
+    };
+    #[cfg(not(unix))]
+    let downloads = None;
     let result = match (root, window, args.next()) {
-        (Some(root), Some(window), None) => runtime::serve(root, window, cli),
+        (Some(root), Some(window), None) => runtime::serve(root, window, cli, downloads),
         _ => Err("Invalid native host arguments".to_owned()),
     };
     if let Err(error) = result {

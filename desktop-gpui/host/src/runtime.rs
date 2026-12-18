@@ -197,7 +197,12 @@ fn write_frames(frames: mpsc::Receiver<Frame>) {
     }
 }
 
-pub(super) fn serve(root: PathBuf, window: u32, fixtures: Option<PathBuf>) -> Result<(), String> {
+pub(super) fn serve(
+    root: PathBuf,
+    window: u32,
+    fixtures: Option<PathBuf>,
+    downloads: Option<PathBuf>,
+) -> Result<(), String> {
     let _profile_lock = profile::enter(&root, window, fixtures)?;
     panics::install(root.join("diagnostics"));
     crate::server::init();
@@ -214,7 +219,7 @@ pub(super) fn serve(root: PathBuf, window: u32, fixtures: Option<PathBuf>) -> Re
         .name("studio-host-events".into())
         .spawn(move || write_frames(rx))
         .map_err(|_| "Could not start the host stream")?;
-    let app = AppHandle::new(&root, tx.clone());
+    let app = AppHandle::new(&root, tx.clone(), downloads);
     let (queue, mut serial) = tokio::sync::mpsc::unbounded_channel();
     let mut dispatch = JoinSet::new();
     let storage = {

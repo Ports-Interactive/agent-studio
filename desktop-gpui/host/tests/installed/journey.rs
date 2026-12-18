@@ -198,6 +198,8 @@ pub(super) fn test_synthetic_home() {
         "set_shutdown_watch",
         "shut_down_computer",
         "run_in_console",
+        "save_artifact",
+        "export_workspace",
         "manage_screen",
         "site_icon",
         "upload_chat_images",

@@ -313,6 +313,7 @@ fn persistence(host: &Client, root: &Path) -> Value {
     );
     let path = PathBuf::from(export["path"].as_str().unwrap());
     assert!(path.starts_with(root));
+    assert_eq!(path.parent(), Some(root.join("exports").as_path()));
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
         saved

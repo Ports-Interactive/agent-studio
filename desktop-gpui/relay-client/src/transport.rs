@@ -18,6 +18,8 @@ pub use browser::SessionListener;
 mod native;
 #[cfg(not(target_family = "wasm"))]
 use native as platform;
+#[cfg(not(target_family = "wasm"))]
+pub use native::{DesktopLink, ServiceReply};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -288,6 +290,12 @@ impl Relay {
 
     fn invalidate(&self) {
         self.0.active.store(false, Ordering::Release);
+    }
+
+    /// Retire every local handle when a window closes or changes sessions. The next window
+    /// can restore the pairing. For explicit sign-out, use disconnect instead.
+    pub fn retire(&self) {
+        self.invalidate();
     }
 
     /// Invalidates all clones before waiting for the server.

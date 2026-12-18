@@ -21,3 +21,5 @@ pub use replica::{Changes, Checkpoint, Replica};
 #[cfg(target_family = "wasm")]
 pub use transport::SessionListener;
 pub use transport::{Binding, DraftStore, Error, Relay, Result, Revision};
+#[cfg(not(target_family = "wasm"))]
+pub use transport::{DesktopLink, ServiceReply};

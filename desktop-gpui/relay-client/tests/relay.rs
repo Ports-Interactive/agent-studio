@@ -10,6 +10,75 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn native_host_adaptor_receives_the_same_v1_request_without_an_extra_pairing() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use studio_relay::{DesktopLink, ServiceReply};
+    struct Link {
+        child: Relay,
+        stopped: Arc<AtomicBool>,
+    }
+    impl DesktopLink for Link {
+        fn request(
+            &self,
+            method: &str,
+            path: &str,
+            body: Option<Vec<u8>>,
+        ) -> ServiceReply<(u16, Vec<u8>)> {
+            let child = self.child.clone();
+            let (method, path) = (method.to_owned(), path.to_owned());
+            Box::pin(async move {
+                let response = match (method.as_str(), path.as_str()) {
+                    ("GET", "v1/state/revision") => {
+                        let rev = child.revision().await?;
+                        json!({"instanceId":rev.instance_id,"workspaceId":rev.workspace_id,"revision":rev.revision})
+                    }
+                    ("POST", "v1/heartbeat") => {
+                        let request: serde_json::Value =
+                            serde_json::from_slice(&body.unwrap()).unwrap();
+                        assert_eq!(request["environmentId"], child.environment());
+                        json!(child.heartbeat(&request).await?)
+                    }
+                    _ => return Err(Error::Unsupported),
+                };
+                Ok((200, serde_json::to_vec(&response).unwrap()))
+            })
+        }
+        fn disconnect(&self) -> ServiceReply<()> {
+            self.stopped.store(true, Ordering::Release);
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let server = Fixture::start();
+    let host = id();
+    let child = Relay::pair(&server.origin, &host, &server.key, None)
+        .await
+        .unwrap();
+    let expected = child.binding().clone();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let relay = Relay::from_service(
+        &server.origin,
+        &host,
+        Link {
+            child,
+            stopped: stopped.clone(),
+        },
+        Some(&expected),
+    )
+    .await
+    .unwrap();
+    assert_eq!(relay.binding(), &expected);
+    assert_eq!(
+        relay.heartbeat(&json!({})).await.unwrap()[0].environment_id,
+        host
+    );
+    relay.disconnect().await.unwrap();
+    assert!(stopped.load(Ordering::Acquire));
+}
+
+#[tokio::test]
 async fn pairing_binding_restart_and_revocation_of_local_handles() {
     let mut server = Fixture::start();
     let host = id();

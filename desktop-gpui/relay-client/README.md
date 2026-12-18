@@ -6,6 +6,8 @@
 
 Desktop uses the relay origin, this installation's UUID, the private workspace key and a previously retained `Binding`, if present. Pairing identifies the workspace before returning a usable connection. Keep the returned binding across disconnects, apart from exported data. A different instance or workspace fails closed.
 
+For a desktop that already owns a studio-host service, use `Relay::from_service` with its authenticated `DesktopLink`. That route keeps protected pairing inside the host and delegates image reads and uploads to its store. Direct `Relay::pair` leaves credentials only in the connection's memory. The isolated loopback checks use that route.
+
 ```rust
 use studio_relay::{Binding, Relay, Result};
 
@@ -124,4 +126,4 @@ try {
 
 The browser check builds a WASM adapter around the same Rust library. It uses the pinned wasm-bindgen from the GPUI build, or `WASM_BINDGEN` pointing to that version. Chromium and WebKit run in fresh emulated mobile contexts. Each tests incorrect keys, session restore over server restarts, transient startup failure, a remote job with synthetic provider events, cancellation, image upload and validation, light chat hydration, multiline Unicode storage, a concurrent tab writing while offline, private workspace isolation, stale tabs, rotation and explicit sign-out. Neither browser submits a push or replays a job.
 
-Native checks cover 20 unit tests and 10 loopback relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.
+Native checks cover 20 unit tests and 11 loopback relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.

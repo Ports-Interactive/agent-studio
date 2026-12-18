@@ -1,0 +1,290 @@
+//! Device-local rendering state. Studio owns the settings. Primitives read
+//! this small immutable snapshot while GPUI builds a view or paints a hover.
+//! All windows of a device use one appearance, like GPUI's component theme.
+use super::settings::{Role, Settings};
+use super::themes::{Look, Mode};
+use super::*;
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub dark: bool,
+    pub bg: u32,
+    pub nav: u32,
+    pub sheet: u32,
+    pub layer: u32,
+    pub fill: u32,
+    pub overlay: u32,
+    pub sunken: u32,
+    pub line: u32,
+    pub strong: u32,
+    pub txt: u32,
+    pub prose: u32,
+    pub sub: u32,
+    pub muted: u32,
+    pub dim: u32,
+    pub accent: u32,
+    pub accent_text: u32,
+    pub accent_strong: u32,
+    pub accent_fg: u32,
+    pub green: u32,
+    pub orange: u32,
+    pub blue: u32,
+    pub alert: u32,
+    pub hover: u32,
+    pub active: u32,
+}
+
+impl Palette {
+    pub(super) fn new(look: &Look) -> Self {
+        Self {
+            dark: look.base == Mode::Dark,
+            bg: look.color("bg"),
+            nav: look.color("bg-sidebar"),
+            sheet: look.color("surface-1"),
+            layer: look.color("surface-2"),
+            fill: look.color("surface-3"),
+            overlay: look.color("surface-overlay"),
+            sunken: look.color("surface-sunken"),
+            line: look.over_bg("border"),
+            strong: look.over_bg("border-strong"),
+            txt: look.color("text"),
+            prose: look.color("text-prose"),
+            sub: look.color("text-secondary"),
+            muted: look.color("text-muted"),
+            dim: look.color("text-faint"),
+            accent: look.color("accent"),
+            accent_text: look.color("accent-text"),
+            accent_strong: look.color("accent-strong"),
+            accent_fg: look.color("accent-fg"),
+            green: look.color("success"),
+            orange: look.color("warning"),
+            blue: look.color("info"),
+            alert: look.color("notification"),
+            hover: look.tokens["hover"],
+            active: look.tokens["active"],
+        }
+    }
+}
+
+struct Metrics {
+    zoom: f32,
+    ui: f32,
+    control: f32,
+    chat: f32,
+    leading: f32,
+    code: f32,
+    width: f32,
+    corners: f32,
+}
+
+impl Metrics {
+    fn new(s: &Settings, desktop: bool) -> Self {
+        let zoom = if desktop { s.zoom as f32 } else { 1. };
+        let [ui, chat, code] = s.sizes.map(|n| n as f32);
+        let ui = ui / 13.;
+        Self {
+            zoom,
+            ui: ui * zoom,
+            control: (0.4 + 0.6 * ui) * zoom,
+            chat: chat * zoom / 14.,
+            code: code * zoom / 12.5,
+            leading: s.leading as f32,
+            width: s.chat_width as f32 * zoom,
+            corners: s.corners as f32 * zoom,
+        }
+    }
+}
+
+struct Sheet {
+    look: Look,
+    palette: Palette,
+    metrics: Metrics,
+    fonts: [SharedString; 3],
+    features: FontFeatures,
+}
+
+impl Sheet {
+    fn new(look: Look, s: &Settings, fonts: [SharedString; 3]) -> Self {
+        Self {
+            palette: Palette::new(&look),
+            look,
+            metrics: Metrics::new(s, cfg!(not(target_family = "wasm"))),
+            fonts,
+            features: if s.ligatures {
+                FontFeatures::default()
+            } else {
+                FontFeatures(std::sync::Arc::new(
+                    ["calt", "liga", "clig"]
+                        .map(|name| (name.to_owned(), 0))
+                        .into(),
+                ))
+            },
+        }
+    }
+}
+
+thread_local! {
+    static DEVICE: RefCell<Sheet> = {
+        let s = Settings::default();
+        RefCell::new(Sheet::new(Look::new(s.theme(Mode::Dark)), &s, [SANS.into(), SANS.into(), MONO.into()]))
+    };
+}
+
+pub(super) fn apply(
+    look: Look,
+    settings: &Settings,
+    fonts: [SharedString; 3],
+    motion: bool,
+    cx: &mut App,
+) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    DEVICE.with_borrow_mut(|old| *old = Sheet::new(look, settings, fonts));
+    let p = palette();
+    let mode = if p.dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    if Theme::global(cx).mode != mode {
+        Theme::change(mode, None, cx);
+    }
+    Theme::update(cx, |t| {
+        t.font_family = interface_font();
+        t.mono_font_family = code_font();
+        t.font_size = ui_px(13.);
+        t.mono_font_size = code_px(12.5);
+        t.radius = radius(6.);
+        t.radius_lg = radius(10.);
+        let c = &mut t.colors;
+        c.background = rgb(p.bg).into();
+        c.foreground = rgb(p.txt).into();
+        c.caret = rgb(p.accent_strong).into();
+        c.selection = rgba(token_rgba("selection")).into();
+        c.muted = rgb(p.layer).into();
+        c.muted_foreground = rgb(p.muted).into();
+        c.border = rgba(token_rgba("border")).into();
+        c.input = rgba(token_rgba("border-strong")).into();
+        c.ring = rgba(token_rgba("focus-ring")).into();
+        c.danger = rgb(token("danger")).into();
+        c.link = rgb(p.accent_text).into();
+        c.link_hover = rgb(p.accent_strong).into();
+        c.link_active = c.link_hover;
+        c.primary = rgb(p.accent).into();
+        c.primary_hover = rgb(token("accent-hover")).into();
+        c.primary_active = c.primary_hover;
+        c.primary_foreground = rgb(p.accent_fg).into();
+        c.accent = rgba(token_rgba("accent-soft")).into();
+        c.accent_foreground = rgb(p.accent_text).into();
+        c.popover = rgb(p.overlay).into();
+        c.popover_foreground = rgb(p.txt).into();
+        c.overlay = rgba(token_rgba("backdrop")).into();
+        c.scrollbar_thumb = rgba(token_rgba("scrollbar")).into();
+        c.scrollbar_thumb_hover = rgba(token_rgba("scrollbar-hover")).into();
+    });
+    cx.set_reduce_motion(!motion);
+    cx.refresh_windows();
+}
+
+/// All opaque fields are RGB. Hover and active are RGBA overlays.
+pub fn palette() -> Palette {
+    DEVICE.with_borrow(|s| s.palette)
+}
+/// Name of a semantic color without its CSS prefix, for opaque text and surfaces.
+pub fn token(name: &str) -> u32 {
+    DEVICE.with_borrow(|s| s.look.color(name))
+}
+/// Use this on a border or backdrop to preserve its source alpha.
+pub fn token_rgba(name: &str) -> u32 {
+    DEVICE.with_borrow(|s| s.look.tokens[name])
+}
+pub fn zoom() -> f32 {
+    DEVICE.with_borrow(|s| s.metrics.zoom)
+}
+pub fn zoom_px(size: f32) -> Pixels {
+    px(size * zoom())
+}
+pub fn ui_px(size: f32) -> Pixels {
+    px(size * DEVICE.with_borrow(|s| s.metrics.ui))
+}
+pub fn control_px(size: f32) -> Pixels {
+    px(size * DEVICE.with_borrow(|s| s.metrics.control))
+}
+pub fn radius(size: f32) -> Pixels {
+    px(size * DEVICE.with_borrow(|s| s.metrics.corners))
+}
+pub fn chat_px(size: f32) -> Pixels {
+    px(size * DEVICE.with_borrow(|s| s.metrics.chat))
+}
+pub fn code_px(size: f32) -> Pixels {
+    px(size * DEVICE.with_borrow(|s| s.metrics.code))
+}
+pub fn line_spacing() -> f32 {
+    DEVICE.with_borrow(|s| s.metrics.leading)
+}
+pub fn chat_width(available: f32) -> f32 {
+    let width = DEVICE.with_borrow(|s| s.metrics.width);
+    if width > 0. {
+        available.min(width)
+    } else {
+        available
+    }
+}
+pub fn interface_font() -> SharedString {
+    DEVICE.with_borrow(|s| s.fonts[Role::Interface as usize].clone())
+}
+pub fn chat_font() -> SharedString {
+    DEVICE.with_borrow(|s| s.fonts[Role::Chat as usize].clone())
+}
+pub fn code_font() -> SharedString {
+    DEVICE.with_borrow(|s| s.fonts[Role::Code as usize].clone())
+}
+pub fn code_features() -> FontFeatures {
+    DEVICE.with_borrow(|s| s.features.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Look, Metrics, Mode, Palette, Settings};
+
+    #[test]
+    fn desktop_zoom_applies_to_each_role_once() {
+        let s = Settings {
+            sizes: [19.5, 21., 12.5],
+            zoom: 2.,
+            corners: 0.5,
+            ..Default::default()
+        };
+        let desktop = Metrics::new(&s, true);
+        let phone = Metrics::new(&s, false);
+        assert_eq!(
+            [
+                desktop.ui,
+                desktop.chat,
+                desktop.code,
+                desktop.corners,
+                desktop.width
+            ],
+            [3., 3., 2., 1., 1640.]
+        );
+        assert_eq!(
+            [phone.ui, phone.chat, phone.code, phone.corners, phone.width],
+            [1.5, 1.5, 1., 0.5, 820.]
+        );
+        assert!((desktop.control - 2.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn all_tokens_exist_in_both_default_modes() {
+        let s = Settings::default();
+        for mode in [Mode::Dark, Mode::Light] {
+            let look = Look::new(s.theme(mode));
+            let p = Palette::new(&look);
+            assert_eq!(p.dark, mode == Mode::Dark);
+            assert_ne!(p.txt, p.bg);
+            assert_ne!(p.line, p.bg);
+            assert_ne!(p.accent, p.accent_fg);
+            assert_ne!(p.active, p.hover);
+        }
+    }
+}

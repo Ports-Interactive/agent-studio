@@ -1,32 +1,22 @@
-//! Desktop equivalents of the Agent Studio graphite tokens.
+//! GPUI components and device preferences shared between desktop and web.
 use super::*;
 mod colors;
+mod device;
+mod editor;
+mod fonts;
+mod marks;
+mod panel;
+mod picker;
+mod settings;
 mod themes;
+mod tokens;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use device::prepare_device;
+pub(crate) use editor::Appearance;
+pub use marks::{MarkShape, model_mark, provider_mark};
+pub(crate) use settings::MeterStyle;
+pub use tokens::*;
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
-pub const BG: u32 = 0x111113;
-pub const NAV: u32 = 0x0c0c0e;
-pub const SHEET: u32 = 0x161618;
-pub const LAYER: u32 = 0x1c1c1f;
-pub const FILL: u32 = 0x232327;
-pub const OVERLAY: u32 = 0x1a1a1d;
-pub const SUNKEN: u32 = 0x0c0c0d;
-pub const LINE: u32 = 0x262629;
-pub const STRONG: u32 = 0x353539;
-pub const TXT: u32 = 0xececee;
-pub const PROSE: u32 = 0xdadade;
-pub const SUB: u32 = 0xb4b4bb;
-pub const MUTED: u32 = 0x8b8b94;
-pub const DIM: u32 = 0x707079;
-pub const LIME: u32 = 0xc4e88c;
-pub const GREEN: u32 = 0x7ed6a2;
-pub const BLUE: u32 = 0x8ebdf5;
-pub const PURPLE: u32 = 0xd2a6f2;
-pub const ORANGE: u32 = 0xf2bd6b;
-pub const DARK: u32 = 0x172107;
-pub const ALERT: u32 = 0xe5484d;
-pub const HOVER: u32 = 0xffffff0d;
-pub const FAINT: u32 = 0xffffff14;
-pub const ACCENTS: [u32; 4] = [LIME, BLUE, PURPLE, ORANGE];
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 pub fn row() -> Div {
@@ -44,46 +34,40 @@ pub fn fill_space() -> Div {
 pub fn icon(name: &str, sz: f32, tint: u32) -> Svg {
     svg()
         .data(embedded(name).unwrap_or_else(|| embedded("circle").unwrap()))
-        .size(px(sz))
+        .size(control_px(sz))
         .flex_none()
         .text_color(rgb(tint))
 }
 pub fn mark(sz: f32, accent: u32) -> Div {
     div()
-        .size(px(sz))
+        .size(control_px(sz))
         .relative()
         .flex_none()
-        .child(div().absolute().inset_0().child(icon("mark", sz, TXT)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(icon("mark", sz, palette().txt)),
+        )
         .child(div().absolute().inset_0().child(icon("spot", sz, accent)))
 }
 pub fn face(i: usize, big: bool) -> Div {
-    let sz = if big { 28. } else { 17. };
-    let color = [GREEN, ORANGE, BLUE][i % 3];
-    center()
-        .size(px(sz))
-        .rounded(px(if big { 8. } else { 5. }))
-        .border_1()
-        .border_color(rgba((color << 8) | 95))
-        .bg(rgba((color << 8) | if big { 29 } else { 36 }))
-        .flex_none()
-        .child(if i == 1 {
-            icon("claude", sz * 0.74, color).into_any_element()
-        } else if i == 2 {
-            icon("wand-sparkles", sz * 0.64, color).into_any_element()
+    let i = i % MODELS.len();
+    model_mark(
+        MODELS[i],
+        ["codex", "claude", "gemini"][i],
+        None,
+        if big {
+            MarkShape::Tile
         } else {
-            div()
-                .w(px(sz * 0.48))
-                .h(px(sz * 0.56))
-                .border(px(if big { 1.7 } else { 1.25 }))
-                .border_color(rgb(if big { TXT } else { color }))
-                .rounded(px(sz * 0.23))
-                .into_any_element()
-        })
+            MarkShape::Sidebar
+        },
+    )
 }
 pub fn label(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     div()
-        .text_size(px(sz))
-        .line_height(px((sz * 1.48).round()))
+        .text_size(ui_px(sz))
+        .line_height(ui_px(sz * 1.48))
         .text_color(rgb(color))
         .child(t.into())
 }
@@ -91,10 +75,14 @@ pub fn title(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     label(t, sz, color).font_weight(FontWeight::SEMIBOLD)
 }
 pub fn rule() -> Div {
-    div().h(px(1.)).flex_none().w_full().bg(rgb(LINE))
+    div().h(px(1.)).flex_none().w_full().bg(rgb(palette().line))
 }
 pub fn divider() -> Div {
-    div().w(px(1.)).h(px(17.)).bg(rgb(STRONG)).mx(px(6.))
+    div()
+        .w(px(1.))
+        .h(control_px(17.))
+        .bg(rgb(palette().strong))
+        .mx(zoom_px(6.))
 }
 pub fn spinning(motion: bool, accent: u32) -> Svg {
     let s = icon("loader-circle", 15., accent);
@@ -124,59 +112,91 @@ pub fn appear(
         .into_any_element()
 }
 pub fn init_fonts(cx: &mut App) {
-    let _ = cx.text_system().add_fonts(vec![
-        std::borrow::Cow::Borrowed(include_bytes!("../assets/geist.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../assets/geist-mono.ttf")),
-    ]);
-    use gpui_kit::component::{Theme, ThemeMode};
-    Theme::change(ThemeMode::Dark, None, cx);
-    Theme::update(cx, |theme| {
-        theme.font_family = SANS.into();
-        theme.mono_font_family = MONO.into();
-        theme.font_size = px(14.);
-        theme.mono_font_size = px(12.5);
-    });
+    // DirectWrite supports the variable weight axis. GPUI Web selects the
+    // closest loaded face by its metadata, so supply distinct weights.
+    let faces: &[&'static [u8]] = &[
+        #[cfg(not(target_family = "wasm"))]
+        include_bytes!("../assets/geist.ttf"),
+        #[cfg(not(target_family = "wasm"))]
+        include_bytes!("../assets/geist-mono.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-latin-400-normal.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-latin-500-normal.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-latin-600-normal.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-latin-700-normal.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-mono-latin-400-normal.ttf"),
+        #[cfg(target_family = "wasm")]
+        include_bytes!("../assets/weights/geist-mono-latin-600-normal.ttf"),
+        include_bytes!("../assets/weights/geist-latin-400-italic.ttf"),
+        include_bytes!("../assets/weights/geist-mono-latin-400-italic.ttf"),
+    ];
+    let system = cx.text_system();
+    if system
+        .add_fonts(
+            faces
+                .iter()
+                .copied()
+                .map(std::borrow::Cow::Borrowed)
+                .collect(),
+        )
+        .is_err()
+    {
+        eprintln!("Could not load Geist");
+    }
 }
 pub fn rich(accent: u32, compact: bool) -> base::TextViewStyle {
     base::TextViewStyle::default()
-        .with_dark(true)
-        .with_foreground(rgb(PROSE).into())
-        .with_muted_foreground(rgb(MUTED).into())
-        .with_link(rgb(accent).into())
-        .with_selection(rgba((accent << 8) | 75).into())
-        .with_border(rgb(STRONG).into())
+        .with_dark(palette().dark)
+        .with_foreground(rgb(palette().prose).into())
+        .with_muted_foreground(rgb(palette().muted).into())
+        .with_link(
+            rgb(if accent == palette().accent {
+                palette().accent_text
+            } else {
+                accent
+            })
+            .into(),
+        )
+        .with_selection(rgba(token_rgba("selection")).into())
+        .with_border(rgb(palette().strong).into())
         .with_paragraph_gap(rems(0.75))
-        .with_code_background(rgb(SUNKEN).into())
+        .with_code_background(rgb(token("code-bg")).into())
         .with_inline_code(HighlightStyle {
-            background_color: Some(rgb(FILL).into()),
-            color: Some(rgb(TXT).into()),
+            background_color: Some(rgba(token_rgba("code-inline-bg")).into()),
+            color: Some(rgb(palette().txt).into()),
             ..Default::default()
         })
         .with_code_block(
             StyleRefinement::default()
-                .bg(rgb(SUNKEN))
+                .bg(rgb(token("code-bg")))
                 .border_1()
-                .border_color(rgb(LINE))
-                .rounded(px(10.))
-                .p(px(14.))
-                .text_size(px(12.5))
-                .font_family(MONO),
+                .border_color(rgb(palette().line))
+                .rounded(radius(10.))
+                .p(zoom_px(14.))
+                .text_size(code_px(12.5))
+                .text_color(rgb(token("code-text")))
+                .font_family(code_font())
+                .font_features(code_features()),
         )
         .with_table_head(
             StyleRefinement::default()
-                .bg(rgb(LAYER))
+                .bg(rgb(palette().layer))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .with_table_cell(
             StyleRefinement::default()
-                .px(px(if compact { 6. } else { 13. }))
-                .py(px(6.)),
+                .px(zoom_px(if compact { 6. } else { 13. }))
+                .py(zoom_px(6.)),
         )
         .with_heading(|_| {
             StyleRefinement::default()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(18.))
-                .text_color(rgb(TXT))
+                .text_size(chat_px(18.))
+                .text_color(rgb(palette().txt))
         })
 }
 pub fn tint(a: u32, b: u32, mix: f32) -> Rgba {

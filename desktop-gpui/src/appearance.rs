@@ -10,6 +10,7 @@ mod picker;
 mod settings;
 mod themes;
 mod tokens;
+pub use colors::mix_oklab;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use device::prepare_device;
 pub(crate) use editor::Appearance;

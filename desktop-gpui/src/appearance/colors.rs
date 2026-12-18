@@ -20,6 +20,27 @@ pub(super) struct Oklch {
 pub(super) const BLACK: Color = Color([0.; 3]);
 pub(super) const WHITE: Color = Color([255.; 3]);
 
+/// Interpolate two opaque 0xRRGGBB colors in Oklab, as in CSS color-mix.
+/// The second color's share is 0 to 1. Output uses Studio's gamut mapping.
+pub fn mix_oklab(a: u32, b: u32, t: f32) -> u32 {
+    if t <= 0. || t.is_nan() || a == b {
+        return a & 0xffffff;
+    }
+    if t >= 1. {
+        return b & 0xffffff;
+    }
+    let from = Color::from_rgb(a).lab();
+    let to = Color::from_rgb(b).lab();
+    let [l, x, y] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * f64::from(t));
+    Oklch {
+        l,
+        c: x.hypot(y),
+        h: y.atan2(x),
+    }
+    .color()
+    .rgb()
+}
+
 fn linear(channel: f64) -> f64 {
     let value = channel.clamp(0., 255.) / 255.;
     if value <= 0.04045 {
@@ -244,6 +265,23 @@ impl Oklch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn oklab_mixtures_follow_the_css_chart_colors() {
+        // Canvas pixels of color-mix(in oklab, a, b t%) on Chromium and WebKit.
+        for (a, b, t, expected) in [
+            (0x000000, 0xffffff, 0.50, 0x636363),
+            (0xff0000, 0x0000ff, 0.50, 0x8c53a2),
+            (0xc3e88a, 0x111113, 0.65, 0x48533a),
+            (0xffd08a, 0x818cf8, 0.25, 0xdec2ae),
+            (0xa5b3ce, 0x05e496, 0.83, 0x4adca1),
+            (0xe7b770, 0xd58eba, 0.50, 0xdea49a),
+        ] {
+            assert_eq!(mix_oklab(a, b, t), expected);
+            assert_eq!(mix_oklab(b, a, 1. - t), expected);
+            assert_eq!(mix_oklab(a, b, 0.), a);
+            assert_eq!(mix_oklab(a, b, 1.), b);
+        }
+    }
     #[test]
     fn colors_from_picker_and_chat_only() {
         for value in [

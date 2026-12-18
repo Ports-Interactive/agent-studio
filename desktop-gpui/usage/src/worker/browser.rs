@@ -208,6 +208,18 @@ impl Identity {
                     })
                     .await
             }
+            ReportAction::Inspect { id, chat, reply_id } => {
+                // The chat already lives on the worker. Only projected deltas
+                // cross the boundary when a just-finished reply is inspected.
+                self.edit(batch, &chat).await?;
+                batch
+                    .finish(Frame::Inspect {
+                        id,
+                        chat_id: chat.id.clone(),
+                        reply_id,
+                    })
+                    .await
+            }
             ReportAction::Time { id, chat, reply_id } => {
                 batch
                     .push(Frame::Time(
@@ -249,6 +261,7 @@ pub(super) fn start(
             }
             let id = match &request.action {
                 ReportAction::Sync { id, .. }
+                | ReportAction::Inspect { id, .. }
                 | ReportAction::Cost { id, .. }
                 | ReportAction::Time { id, .. } => *id,
                 ReportAction::Clear => 0,

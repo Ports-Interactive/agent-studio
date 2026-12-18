@@ -30,6 +30,11 @@ pub(super) enum Frame {
     },
     Time(Option<String>),
     ReadTime(u64),
+    Inspect {
+        id: u64,
+        chat_id: String,
+        reply_id: String,
+    },
     Cost {
         id: u64,
         choices: CostChoices,
@@ -153,7 +158,7 @@ impl ReportEvent {
                     report: Box::new(tail),
                 })
             }
-            Self::Cost { .. } | Self::Error { .. } => None,
+            Self::Cost { .. } | Self::Receipt { .. } | Self::Error { .. } => None,
         }
     }
     pub(super) fn join(&mut self, next: ReportEvent) -> Result<(), String> {
@@ -317,6 +322,16 @@ impl ReportEndpoint {
                     ..Default::default()
                 });
                 return Ok(None);
+            }
+            Frame::Inspect {
+                id,
+                chat_id,
+                reply_id,
+            } => {
+                if self.edit.is_some() || self.time.is_some() {
+                    return Err(BAD.into());
+                }
+                receipt(id, self.compact.get(&chat_id).ok_or(BAD)?, &reply_id)
             }
             Frame::ReadTime(id) => {
                 let input = self.time.take().ok_or(BAD)?;

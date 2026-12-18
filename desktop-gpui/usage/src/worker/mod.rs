@@ -46,6 +46,13 @@ pub enum ReportAction {
         colors: HashMap<String, String>,
         plot_width: usize,
     },
+    /// Read one clicked reply against the preceding message counters and
+    /// adjacent Claude cost readings in this immutable conversation.
+    Inspect {
+        id: u64,
+        chat: Arc<Chat>,
+        reply_id: String,
+    },
     Time {
         id: u64,
         chat: Arc<Chat>,
@@ -59,7 +66,48 @@ pub enum ReportEvent {
     Limits { id: u64, changes: LimitChanges },
     Cost { id: u64, report: Box<CostReport> },
     Time { id: u64, report: Box<TimeReport> },
+    Receipt { id: u64, receipt: Receipt },
     Error { id: u64, message: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub tokens: crate::ReplyTokens,
+    pub cost_usd: Option<f64>,
+}
+
+fn receipt(id: u64, chat: &Chat, reply_id: &str) -> ReportEvent {
+    use studio_domain::{Properties, Provider};
+    let Some(index) = chat
+        .messages
+        .iter()
+        .position(|m| m.role == Role::Assistant && m.id == reply_id)
+    else {
+        return ReportEvent::Error {
+            id,
+            message: "Reply not found.".into(),
+        };
+    };
+    let message = &chat.messages[index];
+    let provider = message.settings.as_ref().unwrap_or(&chat.settings).provider;
+    let previous = chat.messages[..index]
+        .iter()
+        .rev()
+        .filter(|m| m.role == Role::Assistant)
+        .map(|m| m.get("usage"))
+        .find(|usage| !usage["input"].is_null());
+    let usage = message.get("usage");
+    let tokens = crate::reply_tokens(provider, usage, previous);
+    let own = if provider == Provider::Claude {
+        crate::claude_costs(&chat.messages).get(reply_id).copied()
+    } else {
+        None
+    };
+    let cost_usd = own.or_else(|| usage["costUsd"].as_f64());
+    ReportEvent::Receipt {
+        id,
+        receipt: Receipt { tokens, cost_usd },
+    }
 }
 
 struct Request {

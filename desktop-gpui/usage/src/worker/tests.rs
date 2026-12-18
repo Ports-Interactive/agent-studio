@@ -79,6 +79,38 @@ fn projection_keeps_costs_without_prompt_text_credentials_or_tool_output() {
         panic!()
     };
     assert_eq!(report.total, expected.total);
+    let reply = &chat.messages[1].id;
+    let request = [Frame::Inspect {
+        id: 7,
+        chat_id: chat.id.clone(),
+        reply_id: reply.clone(),
+    }];
+    let data = endpoint
+        .exchange(&serde_json::to_string(&request).unwrap())
+        .unwrap();
+    let (
+        ReportEvent::Receipt {
+            receipt: actual,
+            id: 7,
+        },
+        false,
+    ) = serde_json::from_str::<(ReportEvent, bool)>(&data).unwrap()
+    else {
+        panic!()
+    };
+    let ReportEvent::Receipt {
+        receipt: expected, ..
+    } = receipt(7, &chat, reply)
+    else {
+        panic!()
+    };
+    assert_eq!(expected, actual);
+    assert_eq!(actual.tokens.input, Some(20));
+    assert_eq!(actual.cost_usd, Some(0.9));
+    assert!(matches!(
+        receipt(8, &chat, "absent"),
+        ReportEvent::Error { id: 8, .. }
+    ));
     let mut frames = vec![Frame::Time(None)];
     for (index, message) in chat.messages.iter().enumerate() {
         frames.extend(project::message(message, index, true));

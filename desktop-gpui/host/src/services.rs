@@ -99,7 +99,7 @@ impl Emitter for AppHandle {
     fn emit(&self, name: &str, value: impl Serialize) -> Result<(), String> {
         let event = Frame::Broadcast {
             name: name.into(),
-            value: ipc::json(value)?,
+            value: wire::Payload::Json(ipc::json(value)?),
         };
         self.0
             .sender

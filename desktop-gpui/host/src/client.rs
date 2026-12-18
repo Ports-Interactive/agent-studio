@@ -5,7 +5,7 @@ use crate::{
     profile,
     wire::{self, Frame, Request},
 };
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 use std::{
     collections::HashMap,
     env,
@@ -47,7 +47,7 @@ impl Incoming {
         self.subscribers.clear();
     }
 
-    fn deliver(&mut self, frame: Frame) {
+    fn deliver(&mut self, frame: Frame<Value>) {
         match frame {
             Frame::Event { id, event } => {
                 if let Some(target) = self.calls.get(&id) {
@@ -76,8 +76,13 @@ impl Incoming {
 
 type Shared = Arc<Mutex<Incoming>>;
 
+enum Arguments {
+    Value(Value),
+    Serialized(Vec<u8>),
+}
+
 struct Connection {
-    requests: Arc<Mutex<Option<Sender<Request>>>>,
+    requests: Arc<Mutex<Option<Sender<Request<Arguments>>>>>,
     incoming: Shared,
     reader: Mutex<Option<thread::JoinHandle<()>>>,
     pid: u32,
@@ -111,7 +116,7 @@ impl Client {
         let pid = child.id();
         let mut output = BufReader::new(child.stdout.take().ok_or(FAILED)?);
         let mut input = BufWriter::new(child.stdin.take().ok_or(FAILED)?);
-        let start = match wire::read(&mut output) {
+        let start = match wire::response(&mut output) {
             Ok(Some(Frame::Started(result))) => result,
             _ => Err(FAILED.to_owned()),
         };
@@ -121,14 +126,29 @@ impl Client {
             return Err(error);
         }
         let incoming = Shared::default();
-        let (tx, rx) = mpsc::channel::<Request>();
+        let (tx, rx) = mpsc::channel::<Request<Arguments>>();
         let requests = Arc::new(Mutex::new(Some(tx)));
         let writer_state = incoming.clone();
         thread::Builder::new()
             .name("studio-host-input".into())
             .spawn(move || {
-                for request in rx {
-                    if wire::write(&mut input, &request).is_err() {
+                for Request { id, command, args } in rx {
+                    let sent = match args {
+                        Arguments::Value(args) => {
+                            wire::write(&mut input, &Request { id, command, args })
+                        }
+                        Arguments::Serialized(bytes) => {
+                            let Ok(args) = serde_json::from_slice::<&RawValue>(&bytes) else {
+                                writer_state.lock().unwrap().deliver(Frame::Done {
+                                    id,
+                                    result: Err("Invalid native arguments".into()),
+                                });
+                                continue;
+                            };
+                            wire::write(&mut input, &Request { id, command, args })
+                        }
+                    };
+                    if sent.is_err() {
                         writer_state.lock().unwrap().close();
                         break;
                     }
@@ -143,7 +163,7 @@ impl Client {
         let reader = thread::Builder::new()
             .name("studio-host-output".into())
             .spawn(move || {
-                while let Ok(Some(frame)) = wire::read(&mut output) {
+                while let Ok(Some(frame)) = wire::response(&mut output) {
                     let done = matches!(frame, Frame::Closed);
                     reader_state.lock().unwrap().deliver(frame);
                     if done {
@@ -169,6 +189,16 @@ impl Client {
     /// One receiver per call. Drop a receiver to detach from a stream. Only an explicit
     /// cancel_run stops that reply, so a reconstructed window can follow it again.
     pub fn request(&self, command: &str, args: Value) -> Receiver<Reply> {
+        self.submit(command, Arguments::Value(args))
+    }
+
+    /// Submit an already serialized JSON body, for example an incremental workspace
+    /// patch assembled from cached message bytes. Validation happens on the writer.
+    pub fn request_json(&self, command: &str, json: Vec<u8>) -> Receiver<Reply> {
+        self.submit(command, Arguments::Serialized(json))
+    }
+
+    fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
         let (send, receive) = mpsc::channel();
         let requests = self.0.requests.lock().unwrap();
         let mut incoming = self.0.incoming.lock().unwrap();

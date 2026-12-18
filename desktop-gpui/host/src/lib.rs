@@ -152,7 +152,7 @@ pub fn run_helper() -> bool {
     if let Err(error) = result {
         let _ = wire::write(
             &mut std::io::stdout().lock(),
-            &wire::Frame::Started(Err(error)),
+            &wire::Frame::<wire::Payload>::Started(Err(error)),
         );
     }
     true

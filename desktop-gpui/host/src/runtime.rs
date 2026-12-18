@@ -2,7 +2,7 @@
 //! There are no host services in the WebAssembly target.
 use crate::{
     ipc, panics, profile,
-    wire::{self, Frame, Request},
+    wire::{self, Frame, Payload, Request},
     AppHandle, Manager,
 };
 use serde_json::Value;
@@ -47,10 +47,11 @@ fn ordered(command: &str) -> bool {
     )
 }
 
-async fn invoke(app: AppHandle, request: Request) -> Result<Value, String> {
+async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
     let Request { command, id, args } = request;
-    if profile::cli_directory().is_some()
-        && (matches!(
+    let isolated = profile::cli_directory().is_some();
+    if isolated
+        && matches!(
             command.as_str(),
             "desktop_notification"
                 | "set_desktop_notifications"
@@ -62,22 +63,43 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Value, String> {
                 | "relay_connect"
                 | "relay_resume"
                 | "relay_disconnect"
+                | "relay_request"
+                | "upload_chat_images"
+                | "site_icon"
                 | "discover_wsl"
                 | "share_claude_files"
                 | "run_in_console"
-        ) || (command == "sign_in" && args["provider"] == "gemini"))
+        )
     {
         return Err("Unavailable in an isolated CLI test".into());
     }
+    // Only 1.x body handlers expect a raw object. A legacy array of byte values
+    // must still pass through Sent::of and ordinary argument validation.
+    if args.get().starts_with('{')
+        && matches!(
+            command.as_str(),
+            "save_workspace_patch"
+                | "stage_workspace_chats"
+                | "save_sync_state"
+                | "stage_sync_state_chats"
+                | "relay_request"
+        )
+    {
+        return crate::dispatch(ipc::Invocation::raw(app, id, command, args)).await;
+    }
+    let args = serde_json::from_str::<Value>(args.get()).map_err(|_| "Invalid native arguments")?;
+    if isolated && command == "sign_in" && args["provider"] == "gemini" {
+        return Err("Unavailable in an isolated CLI test".into());
+    }
     match command.as_str() {
-        "native_resource" => resource(&app, &args).await,
+        "native_resource" => resource(&app, &args).await.map(Payload::Json),
         "native_window" => {
             let visible = args["visible"]
                 .as_bool()
                 .ok_or("Invalid window visibility")?;
             app.set_visible(visible);
             crate::watchdog::set_open_chat(args["chat"].as_str().map(str::to_owned));
-            Ok(Value::Null)
+            Ok(Payload::Json(Value::Null))
         }
         "native_reload" => {
             app.state::<crate::runner::Runs>().reloaded();
@@ -88,7 +110,7 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Value, String> {
             app.state::<crate::mcp::Management>()
                 .sweep(&app, true)
                 .await;
-            Ok(Value::Null)
+            Ok(Payload::Json(Value::Null))
         }
         _ => {
             let start_updates = command == "set_cli_auto_update" && args["automatic"] == true;

@@ -72,6 +72,9 @@ fn main() {
         .iter()
         .all(|s| s["installed"] == false));
     assert!(error(&host, "check_cli_updates", json!({})).contains("isolated"));
+    for command in ["relay_request", "site_icon", "upload_chat_images"] {
+        assert!(error(&host, command, json!({})).contains("isolated"));
+    }
     assert!(error(&host, "unregistered", json!({})).contains("Unrecognized"));
     assert!(error(&host, "run_agent", json!({})).contains("request"));
 
@@ -241,6 +244,9 @@ fn persistence(host: &Client, root: &Path) -> Value {
     saved["conversations"] = json!([extra, chat]);
     assert_eq!(call(host, "load_workspace", json!({})), saved);
 
+    large_patch(host, &index, &extra, &chat);
+    assert_eq!(call(host, "load_workspace", json!({})), saved);
+
     let png = json!("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJZwAAAAASUVORK5CYII=");
     let image = call(host, "store_chat_image", png.clone());
     assert_eq!(image["mediaType"], "image/png");
@@ -335,6 +341,36 @@ fn persistence(host: &Client, root: &Path) -> Value {
     )
     .contains("Invalid workflow file"));
     saved
+}
+
+fn large_patch(host: &Client, index: &Value, extra: &Value, chat: &Value) {
+    let order = [&extra["id"], &chat["id"]];
+    let bad = host.request_json("save_workspace_patch", b"{\0broken}".to_vec());
+    let malformed = host.request_json("save_workspace_patch", br#"{"upsert":"oops"}"#.to_vec());
+    let mut large = chat.clone();
+    let text = "First line.\nSecond line • 🚀\n\0".repeat(240_000);
+    large["messages"][0]["text"] = Value::String(text);
+    let body = json!({"save":"large","upsert":[large]});
+    let stage = host.request_json(
+        "stage_workspace_chats",
+        serde_json::to_vec_pretty(&body).unwrap(),
+    );
+    drop(body);
+    let patch = json!({"index":index,"upsert":[],"order":order,"staged":"large"});
+    let save = host.request_json(
+        "save_workspace_patch",
+        serde_json::to_vec_pretty(&patch).unwrap(),
+    );
+    let read = host.request("read_saved_chats", json!({"ids":[chat["id"]]}));
+    assert!(done(&bad).unwrap_err().contains("Invalid native arguments"));
+    assert!(done(&malformed).is_err());
+    assert!(done(&stage).unwrap().is_null());
+    assert!(done(&save).unwrap().is_u64());
+    assert_eq!(done(&read).unwrap()[0], large);
+    // Also accept the older byte-array transport without changing raw-body semantics.
+    let restore = json!({"index":index,"upsert":[chat],"order":order});
+    let bytes = serde_json::to_vec(&restore).unwrap();
+    assert!(call(host, "save_workspace_patch", json!(bytes)).is_u64());
 }
 
 fn request(provider: &str, chat: &str, connection: &str, text: &str) -> Value {

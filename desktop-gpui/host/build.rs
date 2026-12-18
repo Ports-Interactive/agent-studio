@@ -93,7 +93,7 @@ fn dispatch(path: &syn::Path, function: &ItemFn) -> TokenStream {
         "synchronous command: {name}"
     );
     let mut inputs = vec![];
-    let mut response = quote! { and_then(crate::ipc::json) };
+    let mut response = quote! { and_then(crate::ipc::json).map(crate::wire::Payload::Json) };
     for argument in &function.sig.inputs {
         let FnArg::Typed(input) = argument else {
             panic!("unsupported self in {name}")
@@ -122,7 +122,7 @@ fn dispatch(path: &syn::Path, function: &ItemFn) -> TokenStream {
             "read_workspace_chats"
             | "read_saved_chats"
             | "read_sync_state_chats"
-            | "read_checkpoint_chats" => quote! { and_then(crate::ipc::Response::parsed) },
+            | "read_checkpoint_chats" => quote! { and_then(crate::ipc::Response::raw) },
             "read_chat_image" | "read_tool_output_model_file" => {
                 quote! { map(crate::ipc::Response::base64) }
             }
@@ -335,6 +335,13 @@ fn main() {
         .collect();
     let selected = omit(&text, remove);
     let mut entry = without_commands(&selected, &syn::parse_file(&selected).unwrap());
+    let sent = "let sent = sent::Sent::of(request.body());";
+    assert_eq!(
+        entry.matches(sent).count(),
+        5,
+        "Review the raw request handlers"
+    );
+    entry = entry.replace(sent, "let sent = request.into_sent();");
     // These modules also contain the 1.x installed-profile and service entry points.
     // Keep their own tests intact. The scoped host deliberately never calls them.
     for (module, lints) in [
@@ -348,7 +355,7 @@ fn main() {
     }
     let names = registry.paths.keys();
     entry.push_str(&quote!(pub const COMMANDS: &[&str] = &[#(#names),*];).to_string());
-    entry.push_str("\nasync fn dispatch(mut cx: crate::ipc::Invocation) -> Result<serde_json::Value,String> {\nlet app = cx.app.clone();\nmatch cx.name.as_str() {\n");
+    entry.push_str("\nasync fn dispatch(mut cx: crate::ipc::Invocation) -> Result<crate::wire::Payload,String> {\nlet app = cx.app.clone();\nmatch cx.name.as_str() {\n");
     entry.push_str(&arms);
     entry.push_str("_ => Err(\"Unrecognized native command\".into()),\n}\n}\n");
     write(&target.join("entry.rs"), entry);

@@ -8,6 +8,12 @@ use std::{
     sync::Arc,
 };
 
+// A local show_artifact record is itself a request to open. Only the
+// publishing tool has writes which should not bring a page forward.
+fn open_record() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "kind",
@@ -63,13 +69,17 @@ pub enum Event {
     },
     Artifact {
         artifact: Value,
-        #[serde(default)]
+        #[serde(default = "open_record")]
         open: bool,
         #[serde(default)]
         live: bool,
     },
     PublishedArtifact {
         published_artifact: Value,
+        #[serde(default)]
+        open: bool,
+        #[serde(default)]
+        live: bool,
     },
     SentFiles {
         sent_files: Value,
@@ -130,6 +140,7 @@ pub enum Update {
     SkillsChanged,
     Takeover,
     ShowArtifact {
+        published: bool,
         id: String,
         live: bool,
     },
@@ -512,13 +523,35 @@ impl Activity {
                 if !merge(m, "artifacts", artifact) {
                     Update::Ignored
                 } else if open {
-                    Update::ShowArtifact { id, live }
+                    Update::ShowArtifact {
+                        id,
+                        live,
+                        published: false,
+                    }
                 } else {
                     Update::Changed
                 }
             }
-            PublishedArtifact { published_artifact } => {
-                changed(merge(m, "publishedArtifacts", published_artifact))
+            PublishedArtifact {
+                published_artifact,
+                open,
+                live,
+            } => {
+                let id = published_artifact["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if !merge(m, "publishedArtifacts", published_artifact) {
+                    Update::Ignored
+                } else if open {
+                    Update::ShowArtifact {
+                        id,
+                        live,
+                        published: true,
+                    }
+                } else {
+                    Update::Changed
+                }
             }
             ProposedPlan { proposed_plan } => changed(merge(m, "proposedPlans", proposed_plan)),
             Screen { screen } => changed(merge(m, "screens", screen)),

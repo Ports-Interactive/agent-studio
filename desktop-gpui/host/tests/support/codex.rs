@@ -33,6 +33,8 @@ fn limits() -> Value {
 struct Server {
     thread: String,
     turn: String,
+    catalog: bool,
+    goal: Value,
 }
 
 impl Server {
@@ -292,6 +294,27 @@ impl Server {
             "account/read" => answer(
                 json!({"account":{"type":"chatgpt","planType":"plus","email":"qa@example.invalid"}}),
             ),
+            "skills/list" if self.catalog => {
+                let path = super::home().join(".agents/skills/map-route/SKILL.md");
+                answer(
+                    json!({"data":[{"cwd":params["cwds"][0],"errors":[],"skills":[
+                        {"name":"map-route","description":"Plot an itinerary","enabled":true,"path":path,"scope":"user"},
+                        {"name":"disabled-route","description":"Unavailable","enabled":false,"path":path.with_file_name("off"),"scope":"user"}
+                    ]}]}),
+                )
+            }
+            "app/list" if self.catalog => answer(json!({"data":[
+                {"name":"Travel Maps","id":"travel-maps","isEnabled":true,"isAccessible":true},
+                {"name":"Travel Disabled","id":"off","isEnabled":false,"isAccessible":true}
+            ], "nextCursor":null})),
+            "fuzzyFileSearch" if self.catalog => {
+                let root = &params["roots"][0];
+                answer(json!({"files":[
+                    {"root":root,"path":"routes/May trip.md","match_type":"file"},
+                    {"root":root,"path":"../outside.md","match_type":"file"},
+                    {"root":root,"path":"routes","match_type":"directory"}
+                ]}))
+            }
             "hooks/list" | "plugin/list" | "skills/list" | "mcpServerStatus/list" | "app/list" => {
                 answer(json!({"data":[],"plugins":[],"marketplaces":[],"nextCursor":null}))
             }
@@ -316,7 +339,48 @@ impl Server {
                     json!({"thread":{"id":self.thread},"model":"fixture","reasoningEffort":"medium"}),
                 );
             }
-            "thread/goal/get" => answer(json!({"goal":null})),
+            "thread/goal/get" => answer(json!({"goal":self.goal})),
+            "thread/goal/set" if self.catalog => {
+                assert_eq!(params["origin"], "user");
+                assert_eq!(params["threadId"], self.thread);
+                if params["objective"].is_string() {
+                    self.goal = json!({
+                        "threadId":self.thread,"objective":params["objective"],"status":"active",
+                        "tokenBudget":params["tokenBudget"],"tokensUsed":0,"timeUsedSeconds":0,"createdAt":1,"updatedAt":1
+                    });
+                } else {
+                    self.goal["status"] = params["status"].clone();
+                }
+                answer(json!({"goal":self.goal}));
+                if self.goal["status"] == "active" {
+                    self.turn = id();
+                    self.update("turn/started", json!({"turn":{"id":self.turn}}));
+                    self.message("Itinerary ready.", "final_answer");
+                    self.goal["updatedAt"] = json!(2);
+                    self.goal["status"] = json!("complete");
+                    self.goal["tokensUsed"] = json!(1820);
+                    self.update("thread/goal/updated", json!({"goal":self.goal}));
+                    self.end("completed");
+                }
+            }
+            "thread/goal/clear" if self.catalog => {
+                self.goal = Value::Null;
+                answer(json!({"cleared":true}));
+                self.update("thread/goal/cleared", json!({}));
+            }
+            "review/start" if self.catalog => {
+                assert_eq!(params["delivery"], "inline");
+                assert_eq!(params["threadId"], self.thread);
+                self.turn = id();
+                answer(json!({"turn":{"id":self.turn},"reviewThreadId":self.thread}));
+                self.update("turn/started", json!({"turn":{"id":self.turn}}));
+                self.update(
+                    "item/started",
+                    json!({"item":{"id":id(),"type":"enteredReviewMode","review":"Route changes"}}),
+                );
+                self.update("item/completed",json!({"item":{"id":id(),"type":"exitedReviewMode","review":"All routes checked."}}));
+                self.end("completed");
+            }
             "thread/compact/start" => {
                 assert_eq!(params["threadId"], self.thread);
                 self.turn = id();
@@ -469,6 +533,12 @@ pub fn run() {
     let mut server = Server {
         thread: id(),
         turn: String::new(),
+        catalog: super::home()
+            .parent()
+            .unwrap()
+            .join(".fixture-catalog")
+            .is_file(),
+        goal: Value::Null,
     };
     for line in io::stdin().lock().lines() {
         server.respond(serde_json::from_str(&line.unwrap()).unwrap());

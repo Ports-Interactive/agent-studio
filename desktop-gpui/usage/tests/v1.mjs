@@ -23,6 +23,11 @@ const resets = await lib('limit-resets');
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'context': {
+      const {chat,settings,draft,model,snapshot}=test;
+      const reading=usage.contextFor(chat,settings,draft,model,snapshot);
+      return {reading, pace:pace.contextPace(chat,settings,reading),warning:pace.forecastWarning(reading),total:usage.recordedUsage(chat)};
+    }
     case 'reset':
       return resets.namedReset(test.text,test.provider,test.now);
     case 'continue': {

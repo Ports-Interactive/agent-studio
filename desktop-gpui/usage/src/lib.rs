@@ -2,6 +2,7 @@
 //! Time and account identity are explicit inputs. No polling, credentials or storage IO.
 mod balance;
 mod cache;
+mod context;
 mod continuation;
 mod display;
 mod pace;
@@ -11,6 +12,7 @@ mod resets;
 mod windows;
 pub use balance::*;
 pub use cache::*;
+pub use context::*;
 pub use continuation::*;
 pub use display::*;
 pub use pace::*;

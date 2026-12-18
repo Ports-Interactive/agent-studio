@@ -67,7 +67,7 @@ node desktop-gpui/host/verify.mjs
 
 This runs formatting, Clippy with warnings as errors, compiles the original service tests and runs them with a clean environment and temporary home. Keep fixture directories outside a repository. The context and worktree tests intentionally search ancestors for project files. The upstream opt-in tests remain opt-in. The ordinary Windows Credential Manager round-trip test also requires a disposable OS account and is compiled but excluded from this local invocation.
 
-On Windows the runner selects a temporary directory on the same drive as this checkout when the OS disk differs. Set STUDIO_HOST_QA_TEMP to another disposable parent folder if needed. The physical-destination guard rejects the abbreviated 8.3 path Windows sometimes returns for TEMP. Resolve its full name before creating a QA profile.
+On Windows the runner uses the checkout drive root when the OS disk differs or TEMP points into a Git checkout. Running tests under the checkout made project context discovery find extra instructions and made the worktree tests mistake a temporary directory for an existing checkout. GIT_CEILING_DIRECTORIES cannot change direct filesystem discovery. Set STUDIO_HOST_QA_TEMP to another disposable parent folder outside a repository if needed. The runner also resolves the abbreviated 8.3 paths Windows sometimes returns for TEMP before creating a QA profile.
 
 The journeys executable launches actual helper processes. Its disposable provider binaries speak synthetic JSONL over real pipes. To stage the same fixtures for an isolated window test, invoke the built journeys executable with --stage and an empty directory. Use Client::start_with_cli_dir pointing at it. The test executables are never linked into the desktop.
 

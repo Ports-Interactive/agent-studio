@@ -3,7 +3,7 @@
 // settings, login data, sign-in environment, a user's git config or an OS temp path.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { delimiter, dirname, join, parse } from "node:path";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
@@ -77,8 +77,20 @@ export async function build({ check = false } = {}) {
   return binaries;
 }
 
-export async function runClean(test, args) {
-  if (!test) throw new Error("Missing test executable");
+async function underRepository(dir) {
+  for (;;) {
+    try {
+      await lstat(join(dir, ".git"));
+      return true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (dirname(dir) === dir) return false;
+    dir = dirname(dir);
+  }
+}
+
+export async function testRoot() {
   // Several inherited tests explicitly need to be outside any git tree and outside
   // every project's instruction search path. Prefer the checkout volume to a cramped
   // Windows system drive when this checkout has its own drive.
@@ -86,8 +98,19 @@ export async function runClean(test, args) {
   // the desktop's redirection guard. Always request the full physical path in QA.
   const disk = parse(cwd).root;
   const differentDisk = windows && disk.toLowerCase() !== parse(tmpdir()).root.toLowerCase();
-  const base = process.env.STUDIO_HOST_QA_TEMP || (differentDisk ? disk : tmpdir());
-  const temp = await mkdtemp(join(await realpath(base), "studio-host-qa-"));
+  const explicit = process.env.STUDIO_HOST_QA_TEMP;
+  const base = await realpath(explicit || (differentDisk ? disk : tmpdir()));
+  if (!(await underRepository(base))) return base;
+  if (!explicit) {
+    const fallback = await realpath(windows ? disk : "/tmp");
+    if (!(await underRepository(fallback))) return fallback;
+  }
+  throw new Error("Set STUDIO_HOST_QA_TEMP to a directory outside any Git repository.");
+}
+
+export async function runClean(test, args) {
+  if (!test) throw new Error("Missing test executable");
+  const temp = await mkdtemp(join(await testRoot(), "studio-host-qa-"));
   try {
     const env = environment(temp);
     await Promise.all([env.APPDATA, env.LOCALAPPDATA, env.HOME].map(dir => mkdir(dir)));

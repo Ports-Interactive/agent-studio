@@ -6,7 +6,7 @@ const read = (path) =>
   readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const head = read('../assets/icons/plus.svg').split('>')[0] + '>';
 const additions =
-  'arrow-left-right braces brain-circuit database flag hourglass list-todo merge radar repeat circle-check-big messages-square webhook waypoints sticky-note square-arrow-out-up-right target git-pull-request scan route calendar-days notebook-text'.split(
+  'arrow-left-right braces brain-circuit database flag hourglass list-todo merge radar repeat circle-check-big messages-square webhook waypoints sticky-note square-arrow-out-up-right target git-pull-request scan route calendar-days notebook-text circle-pause circle-play rotate-ccw-clock server'.split(
     ' ',
   );
 for (const name of additions) {

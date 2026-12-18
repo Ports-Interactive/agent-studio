@@ -256,6 +256,24 @@ fn mcp_retry_keeps_typed_fields_and_never_reuses_a_foreign_private_body() {
     assert!(matches!(s.body, Body::Mcp(_, None)));
 }
 #[test]
+fn receipt_identity_is_stable_even_if_the_revision_number_is_reused() {
+    for (field, value) in [
+        ("runId", "7ce22009-a29f-4748-baf7-684359367372"),
+        ("serverName", "Elsewhere"),
+        ("mode", "url"),
+    ] {
+        let mut s = form();
+        input(&mut s).values.insert("title".into(), "A".into());
+        assert!(!s.replace(target(), receipt("form")));
+        assert_eq!(input(&mut s).values["title"], "A");
+        let mut other = receipt("form");
+        other[field] = value.into();
+        assert!(s.replace(target(), other));
+        assert!(matches!(s.body, Body::Mcp(_, None)));
+        assert!(s.issue(Action::Accept).is_none());
+    }
+}
+#[test]
 fn unsupported_objects_and_urls_are_rejected_and_continuing_is_a_separate_choice() {
     assert!(
         schema::parse(

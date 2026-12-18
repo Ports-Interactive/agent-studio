@@ -2,6 +2,8 @@
 //! and delivers the emitted responses through the existing authenticated run.
 //! An Interview owns all unsent input and private MCP details in memory only.
 mod model;
+mod view;
+pub use view::{Interview, proposed_plan};
 #[cfg(test)]
 mod tests;
 // Keep the 1.x shared validator formatted by its own 2021-edition crate.

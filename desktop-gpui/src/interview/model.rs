@@ -441,7 +441,7 @@ impl Private {
 pub(super) enum Body {
     Questions(Questions),
     Approval(Plan),
-    Mcp(Receipt, Option<Private>),
+    Mcp(Receipt, Option<Box<Private>>),
     Invalid,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -512,7 +512,7 @@ impl Session {
             if !matches!(receipt.mode.as_str(), "form" | "url")
                 || !matches!(status, "pending" | "accepted" | "declined" | "cancelled")
                 || !filled(&receipt.server_name)
-                || !filled(&receipt.run_id)
+                || studio_domain::uuid(&receipt.run_id).is_err()
                 || !matches!(target, Target::History)
                     && !matches!(target,Target::Chat{run_id,..} if *run_id==receipt.run_id)
             {
@@ -563,6 +563,17 @@ impl Session {
         let same = request["id"] == self.id;
         if same && self.target != Target::Writing {
             let revision = request["revision"].as_u64().unwrap_or_default();
+            // Never keep showing one server's private form under another
+            // receipt. A changed identity cannot be a duplicate checkpoint.
+            if let Body::Mcp(receipt, _) = &self.body
+                && revision >= self.revision
+                && (request["runId"] != receipt.run_id
+                    || request["mode"] != receipt.mode
+                    || request["serverName"] != receipt.server_name)
+            {
+                self.close();
+                return true;
+            }
             if target == self.target
                 && revision <= self.revision
                 && (self.status != "pending" || request["status"] == "pending")
@@ -718,11 +729,18 @@ impl Session {
         match (action, result) {
             (Action::Fetch, result) => {
                 if let Body::Mcp(receipt, body) = &mut self.body {
-                    match result{
-                        Ok(value)=>match Private::read(value,receipt){
-                            Ok(input)=>*body=Some(input),Err(message)=>self.error=message
+                    match result {
+                        Ok(value) => match Private::read(value, receipt) {
+                            Ok(input) => *body = Some(Box::new(input)),
+                            Err(message) => self.error = message,
                         },
-                        Err(_)=>self.error="Could not load this MCP request. It may have ended, or its computer may be offline.".into()
+                        Err(_) => {
+                            self.error = concat!(
+                                "Could not load this MCP request. ",
+                                "It may have ended, or its computer may be offline."
+                            )
+                            .into()
+                        }
                     }
                 }
             }

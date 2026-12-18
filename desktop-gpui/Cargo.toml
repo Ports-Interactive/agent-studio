@@ -5,8 +5,12 @@ edition = "2024"
 publish = false
 
 [workspace]
+members = ["domain"]
+default-members = [".", "domain"]
+exclude = ["host", "relay-client"]
 
 [dependencies]
+studio-domain = { path = "domain" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 

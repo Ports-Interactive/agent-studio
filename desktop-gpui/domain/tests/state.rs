@@ -1,0 +1,245 @@
+use serde_json::{Value, json};
+use std::sync::Arc;
+use studio_domain::*;
+
+fn fixture() -> (Store, String, String) {
+    let system = new_id();
+    let env = new_id();
+    let mut store = Store::default();
+    let mut chat_ids = vec![];
+    let fleet = &mut store.meta_mut().fleet;
+    fleet.computers.push(Computer {
+        id: system.clone(),
+        name: "Local".into(),
+        extra: Fields::new(),
+    });
+    fleet.environments.push(Environment {
+        id: env.clone(),
+        name: "Local".into(),
+        computer_id: system.clone(),
+        platform: "windows".into(),
+        extra: Fields::new(),
+    });
+    for provider in [Provider::Codex, Provider::Claude] {
+        let account = Account {
+            id: new_id(),
+            name: provider.name().into(),
+            provider,
+            purpose: "personal".into(),
+            extra: Fields::new(),
+        };
+        let connection = Connection {
+            id: new_id(),
+            environment_id: env.clone(),
+            account_id: account.id.clone(),
+            profile: "isolated".into(),
+            extra: Fields::new(),
+        };
+        let settings = Settings {
+            provider,
+            connection_id: Some(connection.id.clone()),
+            ..Settings::default()
+        };
+        let chat = Chat::new(
+            settings,
+            Some(Location {
+                computer_id: system.clone(),
+                environment_id: env.clone(),
+                path: "C:\\project".into(),
+                ..Location::default()
+            }),
+            0,
+        );
+        store.meta_mut().fleet.accounts.push(account);
+        store.meta_mut().fleet.connections.push(connection);
+        chat_ids.push(chat.id.clone());
+        store.insert(chat).unwrap();
+    }
+    (store, chat_ids.remove(0), chat_ids.remove(0))
+}
+fn send(s: &mut Store, id: &str) -> Run {
+    s.start(id, Some(Input::from("Hello")), RunOptions::default(), 2)
+        .unwrap()
+}
+fn event(v: Value) -> Event {
+    decode(v).unwrap()
+}
+fn answer(s: &mut Store, run: &Run, text: &str) {
+    s.apply(
+        &run.run_id,
+        Event::Text {
+            text: text.to_owned(),
+        },
+    );
+}
+
+#[test]
+fn events_are_per_run_and_dispatch_is_frozen() {
+    let (mut s, a, b) = fixture();
+    let first = send(&mut s, &a);
+    let second = send(&mut s, &b);
+    assert!(
+        s.start(&a, Some("blocked".into()), RunOptions::default(), 9)
+            .is_err()
+    );
+    answer(&mut s, &first, "A");
+    answer(&mut s, &second, "B");
+    answer(&mut s, &first, "A中🦀");
+    answer(&mut s, &second, "");
+    assert_eq!(s.get(&a).unwrap().running().unwrap().text(), "A中🦀");
+    assert_eq!(s.get(&b).unwrap().running().unwrap().text(), "");
+    assert_eq!(s.get(&b).unwrap().running().unwrap().blocks.len(), 1);
+    let next = s.get(&b).unwrap().settings.clone();
+    s.edit(&a).unwrap().settings = next;
+    assert_eq!(
+        first.args().unwrap()["request"]["agent"]["provider"],
+        "codex"
+    );
+    s.finish(&first.run_id, Status::Complete, None, Some(100), 102);
+    answer(&mut s, &first, "late");
+    let third = send(&mut s, &a);
+    let request = third.request().unwrap();
+    assert_eq!(request["accountSwitch"], true);
+    assert_eq!(request["lastReply"]["runId"], first.run_id);
+    assert_eq!(request["messages"][1]["text"], "A中🦀");
+    assert_eq!(request["agent"]["provider"], "claude");
+    assert_eq!(request["claudeInstructions"], DEFAULT_CLAUDE_INSTRUCTIONS);
+}
+
+#[test]
+fn unverified_selection_or_wrong_folders_never_mutate_a_chat() {
+    let (mut s, id, b) = fixture();
+    s.edit(&id)
+        .unwrap()
+        .extra
+        .insert("archived".into(), json!(true));
+    let wrong = s.get(&b).unwrap().settings.connection_id.clone();
+    s.edit(&id).unwrap().settings.connection_id = wrong;
+    let before = s.export().unwrap();
+    assert!(
+        s.start(&id, Some("test".into()), RunOptions::default(), 0)
+            .is_err()
+    );
+    assert_eq!(s.export().unwrap(), before);
+    s.edit(&id).unwrap().settings.provider = Provider::Claude;
+    s.edit(&id).unwrap().location.as_mut().unwrap().computer_id = new_id();
+    assert!(
+        s.start(&id, Some("test".into()), RunOptions::default(), 0)
+            .is_err()
+    );
+    assert!(s.get(&id).unwrap().archived());
+}
+
+#[test]
+fn old_patch_never_acknowledges_new_data_and_light_restores_only_matching_work() {
+    let (mut s, id, b) = fixture();
+    let before = s.patch().unwrap();
+    let run = send(&mut s, &id);
+    s.apply(
+        &run.run_id,
+        event(json!({"kind":"reasoning","id":"x","revision":1,"text":"Private","truncated":false})),
+    );
+    answer(&mut s, &run, "Read this");
+    s.finish(&run.run_id, Status::Complete, None, Some(200), 202);
+    s.saved(before.revision);
+    let next = s.patch().unwrap();
+    assert_eq!(next.upsert.len(), 1);
+    assert_eq!(next.upsert[0].id, id);
+    assert!(Arc::ptr_eq(&before.upsert[1], &s.snapshot(&b).unwrap()));
+    assert!(before.upsert[0].messages.is_empty());
+    assert!(!s.release_work(&id));
+    s.saved(next.revision);
+    let whole = s.get(&id).unwrap().clone();
+    assert!(s.release_work(&id));
+    assert!(s.export().is_err());
+    assert!(
+        s.start(&id, Some("unloaded".into()), RunOptions::default(), 0)
+            .is_err()
+    );
+    s.edit(&id).unwrap().title = "New name".into();
+    assert_eq!(
+        s.patch().unwrap().args()["restore"][&id][0],
+        whole.messages[1].id
+    );
+    let mut other = whole.clone();
+    Arc::make_mut(&mut other.messages[1]).run_id = Some(new_id());
+    assert!(s.hydrate(other).is_err());
+    assert!(s.is_light(&id));
+    s.hydrate(whole).unwrap();
+    assert_eq!(s.get(&id).unwrap().messages[1].blocks.len(), 2);
+    assert_eq!(s.get(&id).unwrap().title, "New name");
+    let next = send(&mut s, &id);
+    assert!(!next.request().unwrap().to_string().contains("Private"));
+}
+#[test]
+fn queue_never_disappears_after_errors_and_remains_per_chat() {
+    let (mut s, a, b) = fixture();
+    let from = new_id();
+    let first = send(&mut s, &a);
+    let q = s.enqueue(&a, "tomorrow".into(), &from, 12).unwrap();
+    s.enqueue(&a, "today".into(), &from, 11).unwrap();
+    s.enqueue(&b, "now".into(), &from, 13).unwrap();
+    assert!(s.start_queued(&q, 120).is_err());
+    assert_eq!(s.queue(&a).next().unwrap().text, "today");
+    s.finish(&first.run_id, Status::Cancelled, None, Some(100), 102);
+    assert!(s.queue(&a).all(|q| q.flag("held")));
+    assert!(s.queue(&b).all(|q| !q.flag("held")));
+    let next = s.start_queued(&q, 150).unwrap();
+    assert_eq!(next.request().unwrap()["messages"][1]["text"], "tomorrow");
+    s.finish(&next.run_id, Status::Error, Some("refused"), None, 250);
+    assert_eq!(s.queue(&a).count(), 1);
+    assert_eq!(s.queue(&b).count(), 1);
+}
+#[test]
+fn revisions_ignore_replays_and_foreign_payloads() {
+    let (mut s, id, _) = fixture();
+    let r = send(&mut s, &id);
+    for rev in [1, 4, 2, 3, 1] {
+        s.apply(
+            &r.run_id,
+            event(json!({"kind":"progress","id":"p","text":rev.to_string(),"revision":rev})),
+        );
+    }
+    s.apply(
+        &r.run_id,
+        event(json!({"kind":"tool","tool":{"id":"p","name":"a","revision":2,"status":"complete"}})),
+    );
+    s.apply(
+        &r.run_id,
+        event(json!({"kind":"tool","tool":{"id":"p","name":"a","revision":3,"status":"running"}})),
+    );
+    s.apply(&r.run_id,event(json!({"kind":"steering","steering":{"id":new_id(),"runId":new_id(),"sequence":1,"text":"x"}})));
+    let receipt = json!({"id":new_id(),"runId":r.run_id,"sequence":2,"text":"OK"});
+    for _ in 0..2 {
+        s.apply(
+            &r.run_id,
+            event(json!({"kind":"steering","steering":receipt})),
+        );
+    }
+    let m = s.get(&id).unwrap().running().unwrap();
+    assert_eq!(m.blocks.len(), 2);
+    assert_eq!(m.blocks[0].text(), "4");
+    assert_eq!(m.blocks[1].tool().unwrap()["status"], "complete");
+    assert_eq!(m.list("steering").len(), 1);
+    assert_eq!(m.list("steeringPlaces")[0]["after"], 2);
+}
+#[test]
+fn shared_state_never_leaks_local_preferences_and_unknown_fields_round_trip() {
+    let (mut s, _, _) = fixture();
+    s.meta_mut().extra.insert("future".into(), json!({"x":0}));
+    s.meta_mut().extra.insert("legacyAgents".into(), json!([]));
+    let saved = s.export().unwrap();
+    assert_eq!(Store::open(saved.clone()).unwrap().export().unwrap(), saved);
+    let shared = s.meta.shared();
+    assert_eq!(shared, json!({"fleet":s.meta.fleet}));
+    let mut changed = shared.clone();
+    changed["preferences"] = json!({"lastProvider":"claude"});
+    s.meta_mut().apply_shared(&changed).unwrap();
+    assert_eq!(s.export().unwrap(), saved);
+    let mut bad = saved.clone();
+    bad["version"] = json!(4);
+    assert!(Store::open(bad).is_err());
+    let mut dup = saved.clone();
+    dup["conversations"][1]["id"] = saved["conversations"][0]["id"].clone();
+    assert!(Store::open(dup).is_err());
+}

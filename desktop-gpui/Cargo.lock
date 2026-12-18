@@ -6975,6 +6975,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "studio-gpui"
 version = "2.0.0-dev.1"
 dependencies = [
@@ -6982,6 +6993,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "studio-domain",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",

@@ -1,0 +1,641 @@
+//! A workspace has one authoritative order. A save freezes changed chats by
+//! reference. Its acknowledgement cannot clear edits made while it was in flight.
+use crate::*;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+#[derive(Default, Debug)]
+pub struct Store {
+    pub meta: Arc<Meta>,
+    order: Vec<String>,
+    chats: HashMap<String, Arc<Chat>>,
+    dirty: HashMap<String, u64>,
+    revision: u64,
+    saved: u64,
+    live: HashMap<String, Active>,
+    kept: HashMap<String, Arc<Vec<String>>>,
+}
+#[derive(Debug)]
+struct Active {
+    chat_id: String,
+    index: usize,
+    activity: Activity,
+}
+
+#[derive(Clone, Debug)]
+pub struct Patch {
+    pub revision: u64,
+    pub index: Arc<Meta>,
+    pub order: Vec<String>,
+    pub upsert: Vec<Arc<Chat>>,
+    pub restore: HashMap<String, Arc<Vec<String>>>,
+}
+impl Patch {
+    pub fn args(&self) -> Value {
+        let mut args = json!({"index":self.index,"order":self.order,"upsert":self.upsert});
+        if !self.restore.is_empty() {
+            args["restore"] = json!(self.restore);
+        }
+        args
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Input {
+    pub text: String,
+    pub images: Vec<Value>,
+    pub skills: Vec<Value>,
+    pub mentions: Vec<Value>,
+    pub mention_connection_id: Option<String>,
+}
+impl From<&str> for Input {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+impl From<&Queued> for Input {
+    fn from(q: &Queued) -> Self {
+        Self {
+            text: q.text.clone(),
+            images: q.list("images").to_vec(),
+            skills: q.list("skills").to_vec(),
+            mentions: q.list("mentions").to_vec(),
+            mention_connection_id: q.get("mentionConnectionId").as_str().map(str::to_string),
+        }
+    }
+}
+impl Input {
+    pub fn empty(&self) -> bool {
+        self.text.trim().is_empty() && self.images.is_empty()
+    }
+    pub fn validate(&self, settings: &Settings) -> Result<(), String> {
+        if self.empty() {
+            return Err("Write a message.".into());
+        }
+        if !self.mentions.is_empty()
+            && self.mention_connection_id.is_some()
+            && self.mention_connection_id != settings.connection_id
+        {
+            return Err("Check mentions for the selected account.".into());
+        }
+        Ok(())
+    }
+    fn details(self) -> Fields {
+        let mut extra = Fields::new();
+        for (key, items) in [
+            ("images", self.images),
+            ("skills", self.skills),
+            ("mentions", self.mentions),
+        ] {
+            if !items.is_empty() {
+                extra.insert(key.into(), Value::Array(items));
+            }
+        }
+        extra
+    }
+    pub fn message(mut self, at: u64) -> Message {
+        let mut m = Message::user(std::mem::take(&mut self.text), at);
+        m.extra = self.details();
+        m
+    }
+}
+
+fn migrated_settings(agent: &Value) -> Result<Settings, String> {
+    let mut model = agent["model"].as_str().ok_or("Missing model.")?.to_string();
+    let provider = decode(agent["provider"].clone())?;
+    let mut reasoning = String::new();
+    if provider == Provider::Gemini {
+        if let Some((base, effort)) = model.rsplit_once('-')
+            && base.starts_with("gemini-")
+            && matches!(effort, "low" | "medium" | "high")
+        {
+            reasoning = effort.to_string();
+            model = base.to_string();
+        } else {
+            if model.is_empty() {
+                model = "gemini-3.8-flash".into();
+            }
+            reasoning = if model.contains("-pro") {
+                "high"
+            } else {
+                "medium"
+            }
+            .into();
+        }
+    }
+    Ok(Settings {
+        provider,
+        model,
+        reasoning,
+        instructions: agent["instructions"]
+            .as_str()
+            .ok_or("Missing instructions.")?
+            .to_owned(),
+        ..Settings::default()
+    })
+}
+
+impl Store {
+    pub fn open(mut value: Value) -> Result<Self, String> {
+        let version = value["version"]
+            .as_u64()
+            .ok_or("Missing workspace version.")?;
+        let mut queue = value
+            .as_object_mut()
+            .and_then(|obj| obj.remove("conversations"))
+            .ok_or("Missing conversations.")?;
+        let conversations = queue.as_array_mut().ok_or("Invalid conversations.")?;
+        let mut meta = match version {
+            3 => decode(value)?,
+            2 => {
+                value["version"] = json!(3);
+                value["fleet"] = json!(Fleet::default());
+                decode(value)?
+            }
+            1 => {
+                let mut meta = Meta::default();
+                let agents = value["agents"]
+                    .as_array()
+                    .filter(|items| !items.is_empty())
+                    .ok_or("Missing agents.")?;
+                for agent in agents {
+                    migrated_settings(agent)?.remember(&mut meta.preferences, true);
+                }
+                meta.extra
+                    .insert("legacyAgents".into(), Value::Array(agents.clone()));
+                for chat in conversations.iter_mut() {
+                    let agent = chat
+                        .as_object_mut()
+                        .and_then(|obj| obj.remove("agent"))
+                        .ok_or("Missing agent.")?;
+                    let settings = migrated_settings(&agent)?;
+                    chat["settings"] = json!(settings);
+                    for m in chat["messages"].as_array_mut().ok_or("Missing messages.")? {
+                        if m["role"] == "assistant" {
+                            m["settings"] = json!(settings);
+                            m["authorName"] = agent["name"].clone();
+                        }
+                    }
+                }
+                meta
+            }
+            _ => return Err(format!("Unsupported workspace version {version}.")),
+        };
+        if version == 1 {
+            let mut ordered = conversations.iter().collect::<Vec<_>>();
+            ordered.sort_by_key(|v| v["updatedAt"].as_str());
+            for chat in ordered {
+                decode::<Settings>(chat["settings"].clone())?.remember(&mut meta.preferences, true);
+            }
+        }
+        let mut store = Self::from_meta(meta)?;
+        for chat in conversations.drain(..) {
+            store.load(decode(chat)?, Vec::new())?;
+        }
+        if version != 3 {
+            store.mark_all();
+        }
+        Ok(store)
+    }
+    pub fn from_meta(meta: Meta) -> Result<Self, String> {
+        meta.validate()?;
+        Ok(Self {
+            meta: Arc::new(meta),
+            ..Self::default()
+        })
+    }
+    pub fn load(&mut self, chat: Chat, kept: Vec<String>) -> Result<(), String> {
+        chat.validate()?;
+        if self.chats.contains_key(&chat.id) {
+            return Err("Duplicate conversation.".into());
+        }
+        if !kept.is_empty() {
+            self.kept.insert(chat.id.clone(), Arc::new(kept));
+        }
+        self.order.push(chat.id.clone());
+        self.chats.insert(chat.id.clone(), Arc::new(chat));
+        Ok(())
+    }
+    pub fn mark_all(&mut self) {
+        self.revision += 1;
+        self.dirty
+            .extend(self.order.iter().cloned().map(|id| (id, self.revision)));
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn unsaved(&self) -> bool {
+        self.revision > self.saved
+    }
+    pub fn unsaved_chat(&self, id: &str) -> bool {
+        self.dirty.contains_key(id)
+    }
+    pub fn order(&self) -> &[String] {
+        &self.order
+    }
+    pub fn chats(&self) -> impl Iterator<Item = &Chat> {
+        self.order.iter().map(|id| self.chats[id].as_ref())
+    }
+    pub fn get(&self, id: &str) -> Option<&Chat> {
+        self.chats.get(id).map(Arc::as_ref)
+    }
+    pub fn snapshot(&self, id: &str) -> Option<Arc<Chat>> {
+        self.chats.get(id).cloned()
+    }
+    pub fn edit(&mut self, id: &str) -> Option<&mut Chat> {
+        let entry = self.chats.get_mut(id)?;
+        self.revision += 1;
+        self.dirty.insert(id.into(), self.revision);
+        Some(Arc::make_mut(entry))
+    }
+    pub fn meta_mut(&mut self) -> &mut Meta {
+        self.revision += 1;
+        Arc::make_mut(&mut self.meta)
+    }
+    pub fn patch(&self) -> Option<Patch> {
+        self.unsaved().then(|| Patch {
+            revision: self.revision,
+            index: self.meta.clone(),
+            order: self.order.clone(),
+            upsert: self
+                .order
+                .iter()
+                .filter(|id| self.dirty.contains_key(*id))
+                .map(|id| self.chats[id].clone())
+                .collect(),
+            restore: self
+                .dirty
+                .keys()
+                .filter_map(|id| self.kept.get(id).map(|work| (id.clone(), work.clone())))
+                .collect(),
+        })
+    }
+    pub fn saved(&mut self, revision: u64) {
+        if revision > self.revision {
+            return;
+        }
+        self.saved = self.saved.max(revision);
+        self.dirty.retain(|_, rev| *rev > self.saved);
+    }
+    pub fn export(&self) -> Result<Value, String> {
+        if !self.kept.is_empty() {
+            return Err("Read saved work before export.".into());
+        }
+        let mut all = json!(self.meta);
+        all["conversations"] = Value::Array(self.chats().map(|chat| json!(chat)).collect());
+        Ok(all)
+    }
+    pub fn is_light(&self, id: &str) -> bool {
+        self.kept.contains_key(id)
+    }
+    /// File reads may complete after a rename or append. Merge only the exact work left out.
+    pub fn hydrate(&mut self, whole: Chat) -> Result<(), String> {
+        let Some(kept) = self.kept.get(&whole.id) else {
+            return Ok(());
+        };
+        let live = self.chats.get_mut(&whole.id).ok_or("Chat unavailable.")?;
+        let lookup: HashMap<_, _> = whole.messages.iter().map(|m| (&m.id, m)).collect();
+        let mut missing: HashSet<_> = kept.iter().collect();
+        let mut next = live.as_ref().clone();
+        for m in &mut next.messages {
+            if !missing.remove(&m.id) {
+                continue;
+            }
+            let source = lookup.get(&m.id).ok_or("Missing saved work.")?;
+            if m.run_id != source.run_id || m.role != source.role || m.text() != source.text() {
+                return Err("Saved work changed. Reload the chat.".into());
+            }
+            let full = Arc::make_mut(m);
+            full.blocks = source.blocks.clone();
+            if let Some(value) = source.extra.get("fileChanges") {
+                full.extra.insert("fileChanges".into(), value.clone());
+            }
+        }
+        if !missing.is_empty() {
+            return Err("Missing saved message.".into());
+        }
+        self.kept.remove(&whole.id);
+        *live = Arc::new(next);
+        Ok(())
+    }
+    pub fn release_work(&mut self, id: &str) -> bool {
+        if self.unsaved_chat(id) || self.is_light(id) {
+            return false;
+        }
+        let Some(c) = self.chats.get_mut(id) else {
+            return false;
+        };
+        if c.running().is_some()
+            || c.messages
+                .iter()
+                .any(|m| m.get("backgroundWait").is_number() || m.get("autoContinue").is_object())
+        {
+            return false;
+        }
+        let mut kept = Vec::new();
+        for m in &mut Arc::make_mut(c).messages {
+            if m.role != Role::Assistant
+                || (!m.extra.contains_key("fileChanges")
+                    && m.blocks
+                        .iter()
+                        .all(|b| matches!(b.as_ref(), Block::Markdown { .. })))
+            {
+                continue;
+            }
+            kept.push(m.id.clone());
+            let m = Arc::make_mut(m);
+            m.extra.remove("fileChanges");
+            m.blocks
+                .retain(|b| matches!(b.as_ref(), Block::Markdown { .. }));
+        }
+        if kept.is_empty() {
+            return false;
+        }
+        self.kept.insert(id.into(), Arc::new(kept));
+        true
+    }
+
+    pub fn insert(&mut self, chat: Chat) -> Result<(), String> {
+        let id = chat.id.clone();
+        self.load(chat, Vec::new())?;
+        self.revision += 1;
+        self.dirty.insert(id, self.revision);
+        Ok(())
+    }
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        let chat = self.get(id).ok_or("Chat unavailable.")?;
+        if chat.running().is_some() {
+            return Err("Stop the reply before deleting.".into());
+        }
+        self.order.retain(|k| k != id);
+        self.chats.remove(id);
+        self.dirty.remove(id);
+        self.kept.remove(id);
+        let meta = self.meta_mut();
+        if let Some(queue) = &mut meta.queued_messages {
+            queue.retain(|q| q.conversation_id != id);
+        }
+        for key in ["pins", "snoozes", "sidebarOrder"] {
+            if let Some(entries) = meta.extra.get_mut(key).and_then(Value::as_array_mut) {
+                entries.retain(|r| r["conversationId"] != id && r["chatId"] != id && r != id);
+            }
+        }
+        Ok(())
+    }
+    pub fn queue(&self, id: &str) -> impl Iterator<Item = &Queued> {
+        self.meta
+            .queued_messages
+            .iter()
+            .flatten()
+            .filter(move |q| q.conversation_id == id)
+    }
+    pub fn enqueue(
+        &mut self,
+        id: &str,
+        mut input: Input,
+        from: &str,
+        at: u64,
+    ) -> Result<String, String> {
+        let chat = self.get(id).ok_or("Chat unavailable.")?;
+        input.validate(&chat.settings)?;
+        uuid(from)?;
+        let message_id = new_id();
+        let text = std::mem::take(&mut input.text);
+        let connection = input.mention_connection_id.take();
+        let mut extra = input.details();
+        if let Some(connection) = connection {
+            extra.insert("mentionConnectionId".into(), json!(connection));
+        }
+        let queue = self.meta_mut().queued_messages.get_or_insert_with(Vec::new);
+        queue.push(Queued {
+            id: message_id.clone(),
+            conversation_id: id.to_owned(),
+            text,
+            from: from.to_owned(),
+            at: iso(at),
+            extra,
+        });
+        queue.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
+        Ok(message_id)
+    }
+    pub fn unqueue(&mut self, id: &str) -> Option<Queued> {
+        let i = self
+            .meta
+            .queued_messages
+            .as_ref()?
+            .iter()
+            .position(|q| q.id == id)?;
+        Some(self.meta_mut().queued_messages.as_mut()?.remove(i))
+    }
+    pub fn hold(&mut self, chat_id: &str) {
+        if self.queue(chat_id).any(|q| !q.flag("held")) {
+            for q in self
+                .meta_mut()
+                .queued_messages
+                .iter_mut()
+                .flatten()
+                .filter(|q| q.conversation_id == chat_id)
+            {
+                q.extra.insert("held".into(), Value::Bool(true));
+            }
+        }
+    }
+    /// Apply after the platform has verified sign-in and connectivity for this
+    /// exact account. A blocked send leaves history, archive state and draft alone.
+    pub fn start(
+        &mut self,
+        id: &str,
+        input: Option<Input>,
+        options: RunOptions,
+        at: u64,
+    ) -> Result<Run, String> {
+        let chat = self.get(id).ok_or("Chat unavailable.")?;
+        if chat.running().is_some() {
+            return Err("Reply already running.".into());
+        }
+        if self.is_light(id) {
+            return Err("Loading saved work.".into());
+        }
+        if let Some(input) = &input {
+            input.validate(&chat.settings)?;
+        } else if !options.compact
+            && options.goal.is_none()
+            && options.review.is_none()
+            && chat.messages.is_empty()
+        {
+            return Err("No messages.".into());
+        }
+        let conn = self
+            .meta
+            .fleet
+            .validate_selection(&chat.settings, chat.location.as_ref())?;
+        let connection_id = conn.id.clone();
+        let environment_id = self.meta.fleet.host_of(&conn.environment_id).to_owned();
+        let mut settings = chat.settings.clone();
+        if options.mission.is_some() {
+            settings.extra.remove("persistent");
+        }
+        let instructions = self.meta.provider_instructions(settings.provider);
+        let mut response = Message::reply(settings, at);
+        let run_id = response.run_id.clone().expect("new reply");
+        if options.compact {
+            response.extra.insert("compact".into(), json!(true));
+        }
+        if options.idle {
+            response.extra.insert("idleCompact".into(), json!(true));
+        }
+        if let (Some(account), Some(env)) = (
+            self.meta.fleet.account(&conn.account_id),
+            self.meta.fleet.environment(&conn.environment_id),
+        ) {
+            response.extra.insert(
+                "executionLabel".into(),
+                json!(format!("{} · {}", env.name, account.name)),
+            );
+        }
+        let chat = self.edit(id).expect("selected");
+        if let Some(input) = input {
+            if chat.title.is_empty() {
+                let title = input.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                chat.title = if title.is_empty() {
+                    "A conversation about attached images".into()
+                } else {
+                    title.chars().take(80).collect()
+                };
+                chat.extra.insert("titleStatus".into(), json!("fallback"));
+            }
+            if chat.archived() {
+                chat.extra.insert("archived".into(), Value::Bool(false));
+            }
+            chat.extra.remove("rewind");
+            chat.messages.push(Arc::new(input.message(at)));
+        }
+        if !options.idle {
+            chat.updated_at = iso(at);
+        }
+        let index = chat.messages.len();
+        let activity = Activity::from_message(&response);
+        chat.messages.push(Arc::new(response));
+        self.live.insert(
+            run_id.clone(),
+            Active {
+                chat_id: id.into(),
+                index,
+                activity,
+            },
+        );
+        Ok(Run {
+            chat: self.chats[id].clone(),
+            run_id,
+            connection_id,
+            environment_id,
+            options,
+            instructions,
+        })
+    }
+    pub fn start_queued(&mut self, item_id: &str, at: u64) -> Result<Run, String> {
+        let item = self
+            .meta
+            .queued_messages
+            .iter()
+            .flatten()
+            .find(|q| q.id == item_id)
+            .ok_or("Message no longer queued.")?;
+        let run = self.start(
+            &item.conversation_id.clone(),
+            Some(Input::from(item)),
+            RunOptions::default(),
+            at,
+        )?;
+        self.unqueue(item_id);
+        Ok(run)
+    }
+    pub fn follow(&mut self, id: &str, run_id: &str) -> Result<(), String> {
+        if self.is_light(id) {
+            return Err("Loading saved work.".into());
+        }
+        let (index, message) = self
+            .get(id)
+            .and_then(|c| {
+                c.messages
+                    .iter()
+                    .enumerate()
+                    .find(|(_, m)| m.running() && m.run_id.as_deref() == Some(run_id))
+            })
+            .ok_or("Reply no longer running.")?;
+        if let Some(old) = self.live.get(run_id)
+            && old.chat_id != id
+        {
+            return Err("Run belongs to another chat.".into());
+        }
+        self.live.insert(
+            run_id.to_string(),
+            Active {
+                chat_id: id.into(),
+                index,
+                activity: Activity::from_message(message),
+            },
+        );
+        Ok(())
+    }
+    pub fn owner(&self, run_id: &str) -> Option<&str> {
+        self.live.get(run_id).map(|v| v.chat_id.as_str())
+    }
+    pub fn apply(&mut self, run_id: &str, event: Event) -> Update {
+        let Some(live) = self.live.get_mut(run_id) else {
+            return Update::Ignored;
+        };
+        let Some(chat) = self.chats.get_mut(&live.chat_id) else {
+            return Update::Ignored;
+        };
+        let Some(message) = Arc::make_mut(chat).messages.get_mut(live.index) else {
+            return Update::Ignored;
+        };
+        let result = live.activity.apply(Arc::make_mut(message), event);
+        if result.persisted() {
+            self.revision += 1;
+            self.dirty.insert(live.chat_id.clone(), self.revision);
+        }
+        result
+    }
+    pub fn finish(
+        &mut self,
+        run_id: &str,
+        status: Status,
+        error: Option<&str>,
+        duration: Option<u64>,
+        at: u64,
+    ) -> Option<String> {
+        if status == Status::Running {
+            return None;
+        }
+        let live = self.live.remove(run_id)?;
+        let id = live.chat_id;
+        let chat = self.edit(&id)?;
+        let message = chat.messages.get_mut(live.index)?;
+        if message.run_id.as_deref() != Some(run_id) || !message.running() {
+            return None;
+        }
+        Arc::make_mut(message).finish(status, error, duration);
+        if !message.flag("idleCompact") {
+            chat.updated_at = iso(at);
+        }
+        if status != Status::Complete {
+            self.hold(&id);
+        }
+        Some(id)
+    }
+}
+
+impl Fleet {
+    pub fn host_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.environment(id)
+            .and_then(|env| env.get("discoveredOn").as_str())
+            .unwrap_or(id)
+    }
+}

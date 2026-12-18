@@ -1,5 +1,7 @@
 //! Desktop equivalents of the Agent Studio graphite tokens.
 use super::*;
+mod colors;
+mod themes;
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 pub const BG: u32 = 0x111113;
 pub const NAV: u32 = 0x0c0c0e;

@@ -84,12 +84,14 @@ fn host_reads_are_confined_to_the_selected_run_and_tool() {
     }
 }
 fn waiting(owner: &Arc<Message>, lease: &Arc<()>, ticket: u64) -> Entry {
+    let mut readers = super::Readers::default();
+    readers.add(Arc::downgrade(lease));
     Entry {
         ticket,
         used: ticket,
         owner: Arc::downgrade(owner),
         load: Load::Loading,
-        hold: Arc::downgrade(lease),
+        readers,
     }
 }
 #[test]

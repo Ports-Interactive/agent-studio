@@ -681,3 +681,75 @@ fn nested_conversations_and_background_handoffs_follow_v1_with_cycle_guards() {
         .monitored
     );
 }
+
+#[test]
+fn collapsed_replies_leave_large_work_unbuilt_with_matching_answer_and_eligibility() {
+    use super::timeline::{Closed, Timeline};
+    use std::sync::Arc;
+    let variants = [
+        json!({"type":"activity","text":"Connected to Claude"}),
+        json!({"type":"activity","text":"Using the tool"}),
+        json!({"type":"activity","text":"done","progress":{"id":"p","revision":1}}),
+        json!({"type":"activity","text":"other","progress":{"id":"q","revision":1}}),
+        json!({"type":"reasoning","text":"note","revision":1,"id":"thought"}),
+        json!({"type":"activity","text":"Tool","tool":call(1,json!({"operation":"edit"}))}),
+        json!({"type":"markdown","text":""}),
+        json!({"type":"markdown","text":"done"}),
+    ];
+    for a in &variants {
+        for b in &variants {
+            for c in &variants {
+                let mut m = message();
+                m["blocks"] = json!([a, b, c]);
+                let mut item = Arc::new(serde_json::from_value::<Message>(m).unwrap());
+                assert!(Closed::eligible(&item));
+                let folded = Closed::read(&item);
+                let fast = folded.timeline(&item);
+                let full = Timeline::read(&item);
+                assert_eq!(fast.answer, full.answer);
+                assert_eq!(fast.sections[0].folded, !full.sections[0].groups.is_empty());
+                assert!(fast.sections[0].groups.is_empty() && fast.tools.is_empty());
+                Arc::make_mut(&mut item).blocks.clear();
+                assert!(!folded.current(&item));
+            }
+        }
+    }
+    let mut many = message();
+    let sample =
+        json!({"type":"activity","text":"Read","tool":call(1,json!({"operation":"read"}))});
+    many["blocks"] = json!(vec![sample; 5000]);
+    let item = Arc::new(serde_json::from_value::<Message>(many).unwrap());
+    let fast = Closed::read(&item).timeline(&item);
+    assert!(fast.sections[0].folded && fast.sections[0].groups.is_empty() && fast.tools.is_empty());
+}
+
+#[test]
+fn conversation_takeovers_react_to_the_owner_without_rebuilding_for_each_chunk() {
+    use super::agents::Handovers;
+    use std::sync::Arc;
+    use studio_domain::{Block, Status};
+    let mut messages = (0..20)
+        .map(|i| {
+            let mut m = message();
+            m["id"] = json!(format!("m{i}"));
+            if i == 19 {
+                m["status"] = json!("running");
+                m["tookOver"] = json!("m5");
+            }
+            Arc::new(serde_json::from_value::<Message>(m).unwrap())
+        })
+        .collect::<Vec<_>>();
+    let handovers = Handovers::read(&messages);
+    assert!(handovers.carried(5) && handovers.current(&messages, 5));
+    let last = messages.last_mut().unwrap();
+    Arc::make_mut(last)
+        .blocks
+        .push(Arc::new(Block::markdown("More…".into())));
+    assert!(handovers.current(&messages, 19));
+    Arc::make_mut(&mut messages[5]).status = Status::Running;
+    assert!(!handovers.current(&messages, 19));
+    let handovers = Handovers::read(&messages);
+    assert!(!handovers.carried(5));
+    messages.swap(4, 5);
+    assert!(!handovers.current(&messages, 4));
+}

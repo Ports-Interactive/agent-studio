@@ -135,14 +135,9 @@ impl View<'_, '_> {
         if let Some(item) = self.history.cached(&key, id.clone(), self.w, self.cx) {
             return item;
         }
-        let hold = self.w.use_keyed_state(id, self.cx, |_, _| Arc::new(()));
-        self.history.read(
-            key,
-            self.message,
-            &self.scope,
-            Arc::downgrade(hold.read(self.cx)),
-            self.cx,
-        );
+        let hold = self.history.reader(id, self.w, self.cx);
+        self.history
+            .read(key, self.message, &self.scope, hold, self.cx);
         Load::Loading
     }
     fn retry(&self, id: SharedString, key: Key, reason: String) -> Div {
@@ -248,10 +243,7 @@ impl View<'_, '_> {
                     .max_w_full()
                     .child(small("Loading image…"));
                 if state.is_none() {
-                    let hold = self
-                        .w
-                        .use_keyed_state(id("loading"), self.cx, |_, _| Arc::new(()));
-                    let hold = Arc::downgrade(hold.read(self.cx));
+                    let hold = self.history.reader(id("loading"), self.w, self.cx);
                     let weak = self.cx.weak_entity();
                     let owner = Arc::downgrade(self.message);
                     let scope = self.scope.clone();

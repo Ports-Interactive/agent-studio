@@ -110,10 +110,13 @@ impl History {
     ) -> Option<Div> {
         let scope = self.active(&chat.id)?.clone();
         let id = scope.agent.as_deref()?;
-        let index = chat.messages.iter().position(|m| m.id == scope.message)?;
-        self.observe(chat, index, w, cx);
+        let Some(index) = chat.messages.iter().position(|m| m.id == scope.message) else {
+            self.close_panel(&chat.id, cx);
+            return None;
+        };
+        let handovers = self.observe(chat, index);
         let message = &chat.messages[index];
-        let carried = self.handovers.carried(index);
+        let carried = handovers.carried(index);
         let Some(agent) = Conversation::find(message, id, carried) else {
             self.close_panel(&chat.id, cx);
             return None;
@@ -130,6 +133,7 @@ impl History {
             style,
             status: agent.reply,
             carried,
+            handovers,
             calls: Calls::new(&tools),
             tools: &tools,
             w,
@@ -269,7 +273,7 @@ impl View<'_, '_> {
         }
         self.scope.live = agent.reply == Status::Running;
         let groups = agent.groups();
-        for item in self.activity(&groups, true, false) {
+        for item in self.activity(&groups, true, false, false) {
             if let Row::View(div) = item {
                 content = content.child(div);
             }

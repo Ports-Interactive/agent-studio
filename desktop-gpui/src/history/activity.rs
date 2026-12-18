@@ -85,8 +85,14 @@ fn compaction(item: &Value, reply: Status, live: bool, motion: bool) -> Div {
         .child(note(caption).text_color(rgb(p.sub)).text_size(ui_px(13.)))
 }
 impl View<'_, '_> {
-    pub(super) fn activity(&mut self, groups: &[Group<'_>], last: bool, limited: bool) -> Vec<Row> {
-        if groups.is_empty() {
+    pub(super) fn activity(
+        &mut self,
+        groups: &[Group<'_>],
+        last: bool,
+        limited: bool,
+        folded: bool,
+    ) -> Vec<Row> {
+        if groups.is_empty() && !folded {
             return Vec::new();
         }
         let mut rows = Vec::new();

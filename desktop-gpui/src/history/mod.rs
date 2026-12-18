@@ -112,6 +112,7 @@ struct View<'a, 'app> {
     style: Style,
     status: Status,
     carried: bool,
+    handovers: std::rc::Rc<agents::Handovers>,
     tools: &'a [&'a Value],
     calls: groups::Calls<'a>,
     w: &'a mut Window,
@@ -139,18 +140,32 @@ impl History {
         let Some(message) = chat.messages.get(index) else {
             return Reply::default();
         };
-        self.observe(chat, index, w, cx);
-        let work = timeline::Timeline::read(message);
-        let carried = self.handovers.carried(index);
+        let handovers = self.observe(chat, index);
+        let scope = state::Scope::reply(&chat.id, &message.id);
+        let work = if timeline::Closed::eligible(message) && !self.expanded(&scope) {
+            let cached = w.use_keyed_state(
+                gpui_kit::SharedString::from(scope.id("folded")),
+                cx,
+                |_, _| timeline::Closed::read(message),
+            );
+            if !cached.read(cx).current(message) {
+                cached.update(cx, |item, _| *item = timeline::Closed::read(message));
+            }
+            cached.read(cx).timeline(message)
+        } else {
+            timeline::Timeline::read(message)
+        };
+        let carried = handovers.carried(index);
         let mut view = View {
             history: self,
             chat,
             message,
             index,
-            scope: state::Scope::reply(&chat.id, &message.id),
+            scope,
             style,
             status: message.status,
             carried,
+            handovers,
             tools: &work.tools,
             calls: groups::Calls::new(&work.tools),
             w,
@@ -167,7 +182,7 @@ impl History {
             let heading = last || !section.groups.is_empty() || settled;
             view.scope.part = section.key.clone();
             view.scope.live = message.running() && !settled;
-            let rows = view.activity(&section.groups, last, work.limited);
+            let rows = view.activity(&section.groups, last, work.limited, section.folded);
             reply.has_reservation |= rows.iter().any(|row| matches!(row, Row::Reservation));
             reply.parts.push(Part {
                 key: section.key,

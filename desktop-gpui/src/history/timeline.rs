@@ -4,6 +4,7 @@
 use super::field;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 use studio_domain::{Block, Message, Properties, Status};
 use studio_usage::{claude_limit_line, reply_usage_limit};
 
@@ -34,6 +35,7 @@ pub(super) struct Timeline<'a> {
 #[derive(Default)]
 pub(super) struct Section<'a> {
     pub key: String,
+    pub folded: bool,
     pub steer: Option<Steer>,
     pub since: Option<String>,
     pub groups: Vec<Group<'a>>,
@@ -142,6 +144,101 @@ fn hidden_notice(text: &str, has_tools: bool) -> bool {
         .iter()
         .any(|prefix| text.starts_with(prefix)))
 }
+
+/// Once closed, a stable reply needs only the indices of its answer text
+/// and a disclosure. Keep neither the conversation nor a duplicate transcript
+/// in the window. Steers and interim answers take the full chronology path.
+pub(super) struct Closed {
+    owner: Weak<Message>,
+    answer: Vec<usize>,
+    work: bool,
+}
+impl Closed {
+    pub fn eligible(message: &Message) -> bool {
+        message.status == Status::Complete
+            && message.blocks.len() > 1
+            && message.list("steering").is_empty()
+            && message.list("interim").is_empty()
+    }
+    pub fn current(&self, message: &Arc<Message>) -> bool {
+        self.owner.as_ptr() == Arc::as_ptr(message)
+    }
+    pub fn read(message: &Arc<Message>) -> Self {
+        let mut work = !message.flag("compact") && !message.list("compactions").is_empty();
+        let mut answer = Vec::new();
+        let mut closing = None;
+        for (i, block) in message.blocks.iter().enumerate() {
+            match block.as_ref() {
+                Block::Markdown { .. } => answer.push(i),
+                Block::Reasoning { .. } => work = true,
+                Block::Activity {
+                    tool,
+                    text,
+                    progress,
+                    ..
+                } => {
+                    if progress.is_some() {
+                        closing = Some(i);
+                    }
+                    // A recorded tool always contributes a row, even when the
+                    // provider's own "Using …" notices are hidden.
+                    work |= tool.is_some() || (progress.is_none() && !hidden_notice(text, false));
+                }
+            }
+        }
+        if let Some(i) = closing
+            && (answer.is_empty()
+                || (answer.len() == 1 && message.blocks[answer[0]].text().is_empty()))
+            && accepts_closing_comment(message)
+        {
+            answer.clear();
+            answer.push(i);
+        }
+        let mut result = Self {
+            owner: Arc::downgrade(message),
+            answer,
+            work,
+        };
+        if !work && closing.is_some() {
+            let text = result.answer(message);
+            result.work = message
+                .blocks
+                .iter()
+                .any(|b| b.progress_id().is_some() && b.text().trim() != text.trim());
+        }
+        result
+    }
+    fn answer(&self, message: &Message) -> String {
+        let mut text = String::new();
+        for (i, &block) in self.answer.iter().enumerate() {
+            if i != 0 {
+                text.push_str("\n\n");
+            }
+            text.push_str(message.blocks[block].text());
+        }
+        text
+    }
+    pub fn timeline<'a>(&self, message: &'a Message) -> Timeline<'a> {
+        Timeline {
+            answer: self.answer(message),
+            tools: Vec::new(),
+            sections: vec![Section {
+                folded: self.work,
+                since: Some(message.created_at.clone()),
+                ..Default::default()
+            }],
+            limited: false,
+        }
+    }
+}
+
+fn accepts_closing_comment(message: &Message) -> bool {
+    message.list("proposedPlans").is_empty()
+        && !message
+            .settings
+            .as_ref()
+            .is_some_and(|s| !s.get("outputSchema").is_null() && s.get("outputSchema") != "")
+}
 fn original(id: &str) -> &str {
     id.rsplit_once(':')
         .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
@@ -195,11 +292,7 @@ impl<'a> Timeline<'a> {
         if answer.is_empty()
             && message.status != Status::Running
             && !limited
-            && message.list("proposedPlans").is_empty()
-            && !message
-                .settings
-                .as_ref()
-                .is_some_and(|s| !s.get("outputSchema").is_null() && s.get("outputSchema") != "")
+            && accepts_closing_comment(message)
         {
             answer =
                 closing_comment(message, steering.last().map_or(0, |(at, _)| *at), &interim).into();

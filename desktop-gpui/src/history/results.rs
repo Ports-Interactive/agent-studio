@@ -1,7 +1,10 @@
 //! Route result reads by the chat, reply, selected connection, run and call.
 //! GPU objects are constructed only for validated local image bytes. A cache
 //! budget affects re-use after collapse, never what the reader can open.
-use super::{Event, History, field, state::Scope};
+use super::{
+    Event, History, field,
+    state::{Readers, Scope},
+};
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
@@ -35,6 +38,7 @@ pub(super) struct Key {
     connection: Option<String>,
     run: String,
     tool: String,
+    revision: Option<u64>,
     request: Request,
 }
 fn connection<'a>(chat: &'a Chat, m: &'a Message) -> Option<&'a str> {
@@ -63,17 +67,18 @@ impl Key {
             connection: connection(chat, message).map(str::to_owned),
             run: run.into(),
             tool: id.into(),
+            revision: tool["revision"].as_u64(),
             request,
         })
     }
     fn owner(&self, message: &Message) -> bool {
         self.message == message.id
             && message.run_id.as_deref() == Some(&self.run)
-            && message
-                .blocks
-                .iter()
-                .filter_map(|b| b.tool())
-                .any(|t| t["id"] == self.tool && t["output"].is_object())
+            && message.blocks.iter().filter_map(|b| b.tool()).any(|t| {
+                t["id"] == self.tool
+                    && t["revision"].as_u64() == self.revision
+                    && t["output"].is_object()
+            })
     }
     fn args(&self) -> (&'static str, Value) {
         match self.request {
@@ -305,7 +310,7 @@ struct Entry {
     used: u64,
     owner: Weak<Message>,
     load: Load,
-    hold: Weak<()>,
+    readers: Readers,
 }
 #[derive(Default)]
 pub(super) struct Cache {
@@ -345,10 +350,9 @@ impl Cache {
     pub fn retry(&mut self, key: &Key) {
         self.entries.remove(key);
     }
-    fn trim(&mut self) {
-        self.entries.retain(|_, entry| {
-            entry.hold.strong_count() > 0 || !matches!(entry.load, Load::Failed(_))
-        });
+    pub(super) fn trim(&mut self) {
+        self.entries
+            .retain(|_, entry| entry.readers.open() || !matches!(entry.load, Load::Failed(_)));
         let mut total = 0usize;
         let mut count = 0usize;
         let mut idle = Vec::new();
@@ -357,7 +361,7 @@ impl Cache {
                 let size = data.weight();
                 total = total.saturating_add(size);
                 count += 1;
-                if entry.hold.strong_count() == 0 {
+                if !entry.readers.open() {
                     idle.push((entry.used, key.clone(), size));
                 }
             }
@@ -400,10 +404,11 @@ impl History {
         cx: &mut Context<Self>,
     ) -> Option<Load> {
         let ticket = self.ticket();
+        self.cache.entries.get(key)?;
+        let hold = self.reader(id, w, cx);
         let item = self.cache.entries.get_mut(key)?;
         item.used = ticket;
-        let hold = w.use_keyed_state(id, cx, |_, _| Arc::new(()));
-        item.hold = Arc::downgrade(hold.read(cx));
+        item.readers.add(hold);
         Some(item.load.clone())
     }
     pub(super) fn read(
@@ -422,6 +427,8 @@ impl History {
             return;
         }
         let ticket = self.ticket();
+        let mut readers = Readers::default();
+        readers.add(hold);
         self.cache.entries.insert(
             key.clone(),
             Entry {
@@ -429,7 +436,7 @@ impl History {
                 used: ticket,
                 owner: Arc::downgrade(message),
                 load: Load::Loading,
-                hold,
+                readers,
             },
         );
         let (method, args) = key.args();

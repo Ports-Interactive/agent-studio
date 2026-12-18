@@ -207,10 +207,7 @@ impl View<'_, '_> {
                 reply.panel = Some(self.workflow(run));
             }
         }
-        let previous = self
-            .history
-            .handovers
-            .earlier(self.index, &self.chat.messages);
+        let previous = self.handovers.earlier(self.index, &self.chat.messages);
         let agents = agents::running(self.message, &previous);
         if !agents.is_empty() {
             let hint = if agents.len() == 1 {

@@ -1,8 +1,10 @@
 use super::{Event, View, agents, background, files, live, panel, results};
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, SharedString, Window};
 use serde_json::Value;
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::{Arc, Weak},
 };
 use studio_domain::{Chat, Message, Role, millis};
@@ -69,6 +71,7 @@ struct Controls {
 }
 #[derive(Default)]
 struct ChatState {
+    handovers: Rc<agents::Handovers>,
     active: Option<Scope>,
     tabs: HashMap<String, Section>,
     controls: HashMap<String, Controls>,
@@ -77,15 +80,30 @@ struct ChatState {
     panels: HashMap<Scope, panel::Position>,
 }
 
+/// A recorded output or combined diff can be mounted in multiple views at
+/// once. Never evict an open view to meet a reuse budget.
+#[derive(Default)]
+pub(super) struct Readers(Vec<Weak<()>>);
+impl Readers {
+    pub fn add(&mut self, reader: Weak<()>) {
+        self.0.retain(|w| w.strong_count() > 0);
+        if !self.0.iter().any(|other| other.ptr_eq(&reader)) {
+            self.0.push(reader);
+        }
+    }
+    pub fn open(&self) -> bool {
+        self.0.iter().any(|w| w.strong_count() > 0)
+    }
+}
+
 #[derive(Default)]
 pub struct History {
     chats: HashMap<String, ChatState>,
-    observing: Option<(String, usize, Weak<Message>)>,
-    pub(super) handovers: agents::Handovers,
     pub(super) cache: results::Cache,
     pub(super) diffs: files::Diffs,
     serial: u64,
     pub(super) clock: bool,
+    pruning: Rc<Cell<bool>>,
 }
 impl History {
     pub fn new(_cx: &mut Context<Self>) -> Self {
@@ -95,11 +113,44 @@ impl History {
         self.serial = self.serial.wrapping_add(1);
         self.serial
     }
+    pub(super) fn reader(
+        &self,
+        id: SharedString,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Weak<()> {
+        let owner = cx.weak_entity();
+        let pruning = self.pruning.clone();
+        let state = w.use_keyed_state(id, cx, move |_, cx| {
+            cx.on_release(move |_, cx| {
+                // Multiple thumbnails often leave the viewport together.
+                // Drop their shared data once, after all leases are gone.
+                if !pruning.replace(true) {
+                    cx.defer(move |cx| {
+                        pruning.set(false);
+                        let _ = owner.update(cx, |state, _| {
+                            state.cache.trim();
+                            state.diffs.trim();
+                        });
+                    });
+                }
+            })
+            .detach();
+            Arc::new(())
+        });
+        Arc::downgrade(state.read(cx))
+    }
     fn state(&mut self, chat: &str) -> &mut ChatState {
         self.chats.entry(chat.into()).or_default()
     }
     pub fn is_open(&self, chat_id: &str) -> bool {
         self.active(chat_id).is_some()
+    }
+    pub(super) fn expanded(&self, scope: &Scope) -> bool {
+        self.chats
+            .get(&scope.chat)
+            .and_then(|s| s.scopes.get(scope))
+            .is_some_and(|fold| fold.open.contains(&Flag::History))
     }
     pub(super) fn active(&self, chat: &str) -> Option<&Scope> {
         self.chats.get(chat)?.active.as_ref()
@@ -132,7 +183,6 @@ impl History {
         self.chats.remove(chat_id);
         self.cache.forget(chat_id);
         self.diffs.forget(chat_id);
-        self.observing = None;
         cx.notify();
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -216,36 +266,23 @@ impl History {
             .get(chat_id)
             .is_some_and(|s| s.background.monitored)
     }
-    pub(super) fn observe(
-        &mut self,
-        chat: &Chat,
-        index: usize,
-        _w: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        let Some(message) = chat.messages.get(index) else {
-            return;
-        };
-        let Some(last) = chat.messages.last() else {
-            return;
-        };
-        if !self.observing.as_ref().is_some_and(|(id, len, owner)| {
-            id == &chat.id && *len == chat.messages.len() && owner.as_ptr() == Arc::as_ptr(last)
-        }) {
-            self.handovers = agents::Handovers::read(&chat.messages);
-            self.observing = Some((chat.id.clone(), chat.messages.len(), Arc::downgrade(last)));
-            if let Some(state) = self.chats.get_mut(&chat.id)
-                && let Some(active) = &state.active
+    pub(super) fn observe(&mut self, chat: &Chat, index: usize) -> Rc<agents::Handovers> {
+        let message = &chat.messages[index];
+        let state = self.state(&chat.id);
+        if !state.handovers.current(&chat.messages, index) {
+            state.handovers = Rc::new(agents::Handovers::read(&chat.messages));
+            if let Some(active) = &state.active
                 && !chat.messages.iter().any(|m| m.id == active.message)
             {
                 state.active = None;
             }
         }
-        let state = self.state(&chat.id);
         if message.role == Role::Assistant && !message.running() {
             state.controls.remove(&message.id);
         }
+        let handovers = state.handovers.clone();
         self.cache.observe(chat, message);
+        handovers
     }
 }
 
@@ -330,7 +367,7 @@ impl<'a, 'app> View<'a, 'app> {
         state.background.rows(
             self.message,
             earlier,
-            self.history.handovers.latest == Some(self.index),
+            self.handovers.latest == Some(self.index),
             self.carried,
             millis(),
         )

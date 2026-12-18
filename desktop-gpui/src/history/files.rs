@@ -4,7 +4,7 @@ use super::{
     View,
     changes::{self, Changes, File, Hunk, Kind, Summary},
     field,
-    state::{Flag, Scope},
+    state::{Flag, Readers, Scope},
     tool_icon,
     ui::*,
 };
@@ -31,32 +31,37 @@ struct Work {
     sources: Vec<Weak<Message>>,
     counts: Option<Counts>,
     content: Option<Arc<Changes>>,
+    readers: Readers,
 }
 #[derive(Default)]
 pub(super) struct Diffs {
     responses: HashMap<Scope, Work>,
-    chat: Option<(String, Work)>,
+    by_chat: HashMap<String, Work>,
 }
 impl Diffs {
+    pub fn trim(&mut self) {
+        self.by_chat.retain(|_, work| work.readers.open());
+        self.responses.retain(|_, work| {
+            if !work.readers.open() {
+                work.content = None;
+            }
+            work.sources.iter().all(|source| source.strong_count() > 0)
+        });
+    }
     pub fn forget(&mut self, id: &str) {
         self.responses.retain(|k, _| k.chat != id);
-        if self.chat.as_ref().is_some_and(|v| v.0 == id) {
-            self.chat = None;
-        }
+        self.by_chat.remove(id);
     }
     fn entry(&mut self, scope: &Scope, all: bool) -> Option<&mut Work> {
         if all {
-            self.chat
-                .as_mut()
-                .filter(|v| v.0 == scope.chat)
-                .map(|(_, work)| work)
+            self.by_chat.get_mut(&scope.chat)
         } else {
             self.responses.get_mut(scope)
         }
     }
     fn insert(&mut self, scope: &Scope, all: bool, item: Work) {
         if all {
-            self.chat = Some((scope.chat.clone(), item));
+            self.by_chat.insert(scope.chat.clone(), item);
         } else {
             self.responses.insert(scope.clone(), item);
         }
@@ -77,7 +82,7 @@ impl Diffs {
             files: changes.files.files.len(),
             memory: changes.memory.files.len(),
         });
-        work.content = want_body.then(|| Arc::new(changes));
+        work.content = (want_body && work.readers.open()).then(|| Arc::new(changes));
         true
     }
 }
@@ -87,6 +92,16 @@ impl View<'_, '_> {
         all: bool,
         body: bool,
     ) -> (Option<Counts>, Option<Arc<Changes>>) {
+        let lease = body.then(|| {
+            self.history.reader(
+                SharedString::from(
+                    self.scope
+                        .id(if all { "chat-edits" } else { "reply-edits" }),
+                ),
+                self.w,
+                self.cx,
+            )
+        });
         let messages = if all {
             &self.chat.messages[..]
         } else {
@@ -100,8 +115,8 @@ impl View<'_, '_> {
                 .zip(messages)
                 .all(|(left, right)| left.as_ptr() == Arc::as_ptr(right))
         {
-            if !body {
-                work.content = None;
+            if let Some(lease) = &lease {
+                work.readers.add(lease.clone());
             }
             if work.counts.is_none() || !body || work.content.is_some() {
                 return (work.counts, work.content.clone());
@@ -109,6 +124,10 @@ impl View<'_, '_> {
         }
         let scope = self.scope.clone();
         let ticket = self.history.ticket();
+        let mut readers = Readers::default();
+        if let Some(lease) = lease {
+            readers.add(lease);
+        }
         self.history.diffs.insert(
             &scope,
             all,
@@ -117,6 +136,7 @@ impl View<'_, '_> {
                 sources: messages.iter().map(Arc::downgrade).collect(),
                 counts: None,
                 content: None,
+                readers,
             },
         );
         // Most replies have no edits. Avoid a background task and an extra
@@ -126,8 +146,10 @@ impl View<'_, '_> {
             && ((recorded.is_object() && recorded["edits"].as_array().is_some_and(Vec::is_empty))
                 || (recorded.is_null()
                     && !self
-                        .tools
+                        .message
+                        .blocks
                         .iter()
+                        .filter_map(|b| b.tool())
                         .any(|t| t["operation"] == "edit" && t["status"] == "complete")))
         {
             let changes = changes::summarize([self.message.as_ref()]);
@@ -533,4 +555,48 @@ fn valid(h: &Hunk) -> bool {
         may_mark = true;
     }
     old == h.old_lines && new == h.new_lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Changes, Diffs, Readers, Scope, Work};
+    #[test]
+    fn comparison_columns_do_not_cancel_each_other_and_retire_only_after_the_last_reader() {
+        let mut diffs = Diffs::default();
+        let first = Scope::reply("first", "response");
+        let second = Scope::reply("second", "response");
+        let reader = Arc::new(());
+        let another = Arc::new(());
+        for (ticket, scope) in [(1, &first), (2, &second)] {
+            let mut readers = Readers::default();
+            readers.add(Arc::downgrade(&reader));
+            diffs.insert(
+                scope,
+                true,
+                Work {
+                    ticket,
+                    sources: Vec::new(),
+                    counts: None,
+                    content: None,
+                    readers,
+                },
+            );
+        }
+        diffs
+            .entry(&second, true)
+            .unwrap()
+            .readers
+            .add(Arc::downgrade(&another));
+        assert!(diffs.settle(&first, true, 1, Changes::default(), true));
+        assert!(diffs.settle(&second, true, 2, Changes::default(), true));
+        assert!(!diffs.settle(&second, true, 1, Changes::default(), true));
+        assert!(diffs.entry(&first, true).unwrap().content.is_some());
+        drop(reader);
+        diffs.trim();
+        assert!(diffs.entry(&first, true).is_none());
+        assert!(diffs.entry(&second, true).unwrap().content.is_some());
+        drop(another);
+        diffs.trim();
+        assert!(diffs.by_chat.is_empty());
+    }
 }

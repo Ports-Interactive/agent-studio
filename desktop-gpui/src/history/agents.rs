@@ -11,21 +11,60 @@ use std::{
 use studio_domain::{Message, Properties, Role, Status};
 use studio_usage::format_model_name;
 
+/// Streaming changes a message's Arc frequently. The takeover graph depends
+/// only on order, ownership and reply state, never on the appended text.
+struct Origin {
+    id: String,
+    parent: String,
+    role: Role,
+    status: Status,
+}
+impl Origin {
+    fn of(m: &Message) -> Self {
+        Self {
+            id: m.id.clone(),
+            parent: m.string("tookOver").into(),
+            role: m.role,
+            status: m.status,
+        }
+    }
+    fn matches(&self, m: &Message) -> bool {
+        self.id == m.id
+            && self.status == m.status
+            && self.role == m.role
+            && self.parent == m.string("tookOver")
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Handovers {
     inherited: HashMap<usize, Vec<usize>>,
     earlier: HashSet<usize>,
     pub latest: Option<usize>,
+    origins: HashMap<usize, Origin>,
+    length: usize,
 }
 impl Handovers {
+    pub fn current(&self, messages: &[Arc<Message>], index: usize) -> bool {
+        self.length == messages.len()
+            && messages.get(index).is_some_and(|m| {
+                (!m.running() || self.origins.contains_key(&index))
+                    && (m.role != Role::Assistant || self.latest.is_some_and(|last| index <= last))
+            })
+            && self.origins.iter().all(|(&i, s)| s.matches(&messages[i]))
+    }
     pub fn read(messages: &[Arc<Message>]) -> Self {
         let mut earlier = HashSet::new();
         let mut inherited = HashMap::new();
+        let mut origins = HashMap::new();
         let mut ids = None;
         let mut latest = None;
         for (index, m) in messages.iter().enumerate() {
             if m.role == Role::Assistant {
                 latest = Some(index);
+            }
+            if m.running() || index == 0 || index + 1 == messages.len() {
+                origins.insert(index, Origin::of(m));
             }
             let mut previous = m.string("tookOver");
             if !m.running() || previous.is_empty() {
@@ -41,6 +80,7 @@ impl Handovers {
             let mut seen = HashSet::from([index]);
             while let Some(&i) = ids.get(previous) {
                 let source = &messages[i];
+                origins.entry(i).or_insert_with(|| Origin::of(source));
                 if source.role != Role::Assistant || source.running() || !seen.insert(i) {
                     break;
                 }
@@ -49,10 +89,15 @@ impl Handovers {
                 previous = source.string("tookOver");
             }
         }
+        if let Some(i) = latest {
+            origins.entry(i).or_insert_with(|| Origin::of(&messages[i]));
+        }
         Self {
             inherited,
             earlier,
             latest,
+            origins,
+            length: messages.len(),
         }
     }
     pub fn carried(&self, index: usize) -> bool {

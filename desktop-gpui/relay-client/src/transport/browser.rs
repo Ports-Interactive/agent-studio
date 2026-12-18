@@ -217,6 +217,10 @@ impl Relay {
         }
     }
 
+    pub(crate) fn epoch(&self) -> &str {
+        &self.0.client.generation
+    }
+
     /// Keep the listener alive alongside the signed-in GPUI view. Dropping it removes the hook.
     pub fn on_session_end(&self, mut notify: impl FnMut() + 'static) -> Result<SessionListener> {
         let relay = self.clone();

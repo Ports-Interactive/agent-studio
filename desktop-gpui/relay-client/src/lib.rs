@@ -2,13 +2,22 @@
 //! Only the transport and storage adapters depend on the platform. Native futures run on Tokio.
 #[cfg(target_family = "wasm")]
 mod cache;
+mod drafts;
+mod history;
 mod images;
 mod jobs;
+mod light;
+mod merge;
+mod metadata;
+mod replica;
 mod transport;
+mod wire;
+pub use drafts::merge_drafts;
 pub use images::{image_hash, image_reference, image_type};
 pub use jobs::{
     ConnectionStatus, EventCursor, Job, JobStatus, Presence, execution_host, job_target,
 };
+pub use replica::{Changes, Checkpoint, Replica};
 #[cfg(target_family = "wasm")]
 pub use transport::SessionListener;
 pub use transport::{Binding, DraftStore, Error, Relay, Result, Revision};

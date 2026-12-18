@@ -1,0 +1,335 @@
+#![cfg(not(target_family = "wasm"))]
+mod common;
+use common::Fixture;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use studio_relay::{Changes, Error, Relay, Replica, image_reference};
+use uuid::Uuid;
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+fn chat(title: &str) -> Value {
+    json!({
+        "id":id(),"title":title,"createdAt":"2026-10-10T10:00:00.000Z","updatedAt":"2026-10-10T10:00:00.000Z",
+        "settings":{"provider":"codex","model":"example","reasoning":"high","instructions":""},
+        "messages":[{"id":id(),"role":"user","status":"complete","createdAt":"2026-10-10T10:00:00.000Z",
+            "blocks":[{"type":"markdown","text":"How are things going?"}]}]
+    })
+}
+async fn device(server: &Fixture) -> (Relay, Replica) {
+    let relay = Relay::pair(&server.origin, &id(), &server.key, None)
+        .await
+        .unwrap();
+    let replica = Replica::new(&relay);
+    (relay, replica)
+}
+async fn settle(replica: &mut Replica, relay: &Relay) -> Changes {
+    let mut changed = Changes::default();
+    loop {
+        let next = replica.poll(relay).await.unwrap();
+        changed.upsert.extend(next.upsert);
+        changed.remove.extend(next.remove);
+        changed.drafts.extend(next.drafts);
+        if next.meta.is_some() {
+            changed.meta = next.meta;
+        }
+        if !next.more {
+            return changed;
+        }
+    }
+}
+#[tokio::test]
+async fn first_download_resumes_by_page_then_only_changed_chats_transfer() {
+    let mut server = Fixture::start();
+    let (one, mut a) = device(&server).await;
+    let (two, mut b) = device(&server).await;
+    let mut chats: Vec<_> = (0..5).map(|i| chat(&format!("item {i}"))).collect();
+    for v in &chats {
+        a.put_chat(v.clone()).unwrap();
+    }
+    let mut meta = a.meta().clone();
+    meta["codexInstructions"] = "Keep it concise.".into();
+    meta["preferences"] = json!({"lastProvider":"claude"});
+    a.set_meta(meta).unwrap();
+    assert!(!a.poll(&one).await.unwrap().more);
+    assert!(!a.pending());
+    server.command("reset");
+    let first = b.poll(&two).await.unwrap();
+    assert!(first.more);
+    assert_eq!(first.upsert.len(), 1);
+    assert_eq!(b.meta()["codexInstructions"], "Keep it concise.");
+    assert!(b.meta().get("preferences").is_none());
+    assert!(b.revision().is_none());
+    let mut index = Vec::new();
+    let mut storage = BTreeMap::new();
+    b.save_checkpoint(false, |patch| {
+        index = patch.index.clone();
+        for row in patch.rows() {
+            let (id, bytes) = row?;
+            storage.insert(id, bytes.unwrap());
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut b =
+        Replica::restore_checkpoint(&two, &index, |id| Ok(storage.get(id).cloned())).unwrap();
+    let next = settle(&mut b, &two).await;
+    assert_eq!(next.upsert.len(), 4);
+    assert_eq!(b.chats().count(), 5);
+    let counts = server.command("counts");
+    assert_eq!(counts["POST /v1/state/chats"], 5);
+    assert_eq!(counts["GET /v1/state/meta"], 1);
+    assert!(counts.get("GET /v1/state").is_none());
+    assert!(counts.get("POST /v1/state/patch").is_none());
+    b.save_checkpoint(false, |patch| {
+        assert_eq!(patch.rows().count(), 4);
+        assert!(patch.draft_file.is_none());
+        Ok(())
+    })
+    .unwrap();
+    server.command("reset");
+    for _ in 0..4 {
+        assert!(!b.poll(&two).await.unwrap().more);
+    }
+    assert!(!b.checkpoint_due());
+    assert_eq!(
+        server.command("counts"),
+        json!({"GET /v1/state/revision":4})
+    );
+    chats[2]["archived"] = true.into();
+    a.put_chat(chats[2].clone()).unwrap();
+    a.poll(&one).await.unwrap();
+    server.command("reset");
+    let delta = b.poll(&two).await.unwrap();
+    assert_eq!(delta.upsert.len(), 1);
+    assert_eq!(*delta.upsert[0], chats[2]);
+    assert!(!delta.more);
+    assert_eq!(
+        server.command("counts"),
+        json!({"GET /v1/state/revision":1,"GET /v1/state/manifest":1,"POST /v1/state/chats":1})
+    );
+}
+
+#[tokio::test]
+async fn stale_patch_and_failed_storage_never_drop_local_edits() {
+    let mut server = Fixture::start();
+    let (relay, mut replica) = device(&server).await;
+    replica.poll(&relay).await.unwrap();
+    let chat = chat("saved");
+    let id = chat["id"].as_str().unwrap();
+    replica.put_chat(chat.clone()).unwrap();
+    server.command("conflict");
+    let first = replica.poll(&relay).await.unwrap();
+    assert!(first.retry && first.more && replica.pending());
+    assert!(
+        replica
+            .save_checkpoint(false, |_| Err(Error::Storage))
+            .is_err()
+    );
+    assert!(replica.checkpoint_due());
+    let mut data = None;
+    replica
+        .save_checkpoint(false, |patch| {
+            data = Some(patch);
+            Ok(())
+        })
+        .unwrap();
+    let patch = data.unwrap();
+    let bytes = patch.rows().next().unwrap().unwrap().1;
+    assert_eq!(
+        Replica::restore_checkpoint(&relay, &patch.index, |_| Ok(None)).err(),
+        Some(Error::Storage)
+    );
+    let mut restored =
+        Replica::restore_checkpoint(&relay, &patch.index, |_| Ok(bytes.clone())).unwrap();
+    assert!(restored.pending());
+    assert_eq!(restored.chat(id), Some(&chat));
+    assert!(!restored.poll(&relay).await.unwrap().more);
+    assert!(!restored.pending());
+    assert_eq!(relay.read_chat(id).await.unwrap(), Some(chat.clone()));
+    assert_eq!(server.command("counts")["POST /v1/state/patch"], 2);
+}
+
+#[tokio::test]
+async fn an_omitted_page_row_is_not_a_delete_and_a_missing_clean_checkpoint_is_redownloaded() {
+    let mut server = Fixture::start();
+    let (a, mut source) = device(&server).await;
+    let (b, mut client) = device(&server).await;
+    let chat = chat("old");
+    let id = chat["id"].as_str().unwrap();
+    source.put_chat(chat.clone()).unwrap();
+    source.poll(&a).await.unwrap();
+    client.poll(&b).await.unwrap();
+    let mut edited = chat.clone();
+    edited["title"] = "new".into();
+    source.put_chat(edited.clone()).unwrap();
+    source.poll(&a).await.unwrap();
+    server.command("omit-chat");
+    assert_eq!(client.poll(&b).await.err(), Some(Error::InvalidResponse));
+    assert_eq!(client.chat(id), Some(&chat));
+    client.poll(&b).await.unwrap();
+    assert_eq!(client.chat(id), Some(&edited));
+    let mut index = Vec::new();
+    client
+        .save_checkpoint(true, |patch| {
+            index = patch.index;
+            Ok(())
+        })
+        .unwrap();
+    let mut restored = Replica::restore_checkpoint(&b, &index, |_| Ok(None)).unwrap();
+    assert!(restored.revision().is_none());
+    assert!(!restored.pending());
+    restored.poll(&b).await.unwrap();
+    assert_eq!(restored.chat(id), Some(&edited));
+}
+
+#[tokio::test]
+async fn genuine_conflicts_get_safe_copies_while_two_steps_of_a_run_merge() {
+    let server = Fixture::start();
+    let (a, mut first) = device(&server).await;
+    let (b, mut second) = device(&server).await;
+    let mut base = chat("original");
+    let id = base["id"].as_str().unwrap().to_owned();
+    let run = Uuid::new_v4().to_string();
+    base["messages"].as_array_mut().unwrap().push(json!({
+        "id":Uuid::new_v4().to_string(),"role":"assistant","status":"running","runId":run,
+        "createdAt":"2026-10-10T10:00:01.000Z","blocks":[{"type":"markdown","text":"First"}],
+    }));
+    first.put_chat(base.clone()).unwrap();
+    first.poll(&a).await.unwrap();
+    second.poll(&b).await.unwrap();
+    let mut remote = base.clone();
+    remote["messages"][1]["blocks"][0]["text"] = "Starting again".into();
+    first.put_chat(remote).unwrap();
+    first.poll(&a).await.unwrap();
+    let mut next = base.clone();
+    next["settings"]["model"] = "new".into();
+    second.put_chat(next).unwrap();
+    settle(&mut second, &b).await;
+    settle(&mut first, &a).await;
+    assert_eq!(first.chats().count(), 1);
+    assert_eq!(first.chat(&id).unwrap()["settings"]["model"], "new");
+    assert_eq!(
+        first.chat(&id).unwrap()["messages"][1]["blocks"][0]["text"],
+        "Starting again"
+    );
+    for (replica, name) in [(&mut first, "left"), (&mut second, "right")] {
+        let mut v = replica.chat(&id).unwrap().clone();
+        v["settings"]["model"] = name.into();
+        replica.put_chat(v).unwrap();
+    }
+    settle(&mut first, &a).await;
+    settle(&mut second, &b).await;
+    settle(&mut first, &a).await;
+    let titles: BTreeSet<_> = first
+        .chats()
+        .map(|v| v["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        BTreeSet::from(["original", "original (conflict copy)"])
+    );
+    let copy = first.chats().find(|v| v["id"] != id).unwrap();
+    assert_eq!(copy["messages"][1]["status"], "cancelled");
+    assert_eq!(first.chat(&id).unwrap()["messages"][1]["status"], "running");
+    assert_eq!(first.chat(&id), second.chat(&id));
+}
+
+#[tokio::test]
+async fn disconnected_drafts_converge_and_a_lost_write_receipt_does_not_duplicate_text() {
+    let mut server = Fixture::start();
+    let (a, mut first) = device(&server).await;
+    let (b, mut second) = device(&server).await;
+    let key = format!("scratch:{}", id());
+    let details = json!({"images":[{"ignored":true}],"scratch":{"computerId":id(),"createdAt":1}});
+    first.put_draft(&key, "initial", &details).unwrap();
+    first.flush_drafts(&a).await.unwrap();
+    second.poll(&b).await.unwrap();
+    assert_eq!(first.draft_file(), second.draft_file());
+    server.command("offline");
+    first.put_draft(&key, "from one", &details).unwrap();
+    second.put_draft(&key, "from two", &details).unwrap();
+    assert!(first.flush_drafts(&a).await.unwrap_err().transient());
+    server.command("online");
+    server.command("lose-draft");
+    assert!(first.flush_drafts(&a).await.unwrap_err().transient());
+    first.flush_drafts(&a).await.unwrap();
+    second.flush_drafts(&b).await.unwrap();
+    first.flush_drafts(&a).await.unwrap();
+    let draft = first.drafts().next().unwrap();
+    assert_eq!(draft["text"], "from one\n\nfrom two");
+    assert!(draft.get("images").is_none());
+    assert_eq!(first.draft_file(), second.draft_file());
+    let saved = first.draft_file();
+    second.put_draft(&key, "", &Value::Null).unwrap();
+    second.flush_drafts(&b).await.unwrap();
+    let mut restored = Replica::new(&a);
+    restored.restore_drafts(&saved).unwrap();
+    let changes = restored.flush_drafts(&a).await.unwrap();
+    assert_eq!(changes[0]["cleared"], true);
+    assert_eq!(restored.drafts().count(), 0);
+    let counts = server.command("counts");
+    assert!(counts.get("POST /v1/state/patch").is_none());
+    assert!(counts.get("PUT /v1/state").is_none());
+}
+
+#[tokio::test]
+async fn image_hold_affects_only_the_chat_that_needs_it() {
+    let server = Fixture::start();
+    let (relay, mut replica) = device(&server).await;
+    let mut photo = chat("photo");
+    let plain = chat("plain");
+    let bytes = b"\x89PNG\r\n\x1a\nsynthetic fixture".to_vec();
+    let image = image_reference("fixture.png", &bytes).unwrap();
+    let hash = image["hash"].as_str().unwrap();
+    photo["messages"][0]["images"] = json!([image]);
+    replica.put_chat(plain.clone()).unwrap();
+    replica.put_chat(photo.clone()).unwrap();
+    let changed = replica.poll(&relay).await.unwrap();
+    assert_eq!(changed.missing_images, [hash]);
+    assert!(!changed.more && replica.pending());
+    assert_eq!(
+        relay
+            .read_chat(plain["id"].as_str().unwrap())
+            .await
+            .unwrap(),
+        Some(plain)
+    );
+    let photo_id = photo["id"].as_str().unwrap();
+    assert!(relay.read_chat(photo_id).await.unwrap().is_none());
+    relay.upload_image(hash, bytes).await.unwrap();
+    assert!(
+        replica
+            .poll(&relay)
+            .await
+            .unwrap()
+            .missing_images
+            .is_empty()
+    );
+    assert_eq!(relay.read_chat(photo_id).await.unwrap(), Some(photo));
+    assert!(!replica.pending());
+}
+
+#[tokio::test]
+async fn legacy_route_round_trip_is_conditional_and_leaves_idle_polls_small() {
+    let mut server = Fixture::start();
+    let (a, mut first) = device(&server).await;
+    let (b, mut second) = device(&server).await;
+    server.command("legacy");
+    let value = chat("legacy");
+    first.put_chat(value.clone()).unwrap();
+    first.poll(&a).await.unwrap();
+    second.poll(&b).await.unwrap();
+    assert_eq!(second.chats().next(), Some(&value));
+    let counts = server.command("counts");
+    assert_eq!(counts["PUT /v1/state"], 1);
+    assert_eq!(counts["GET /v1/state"], 2);
+    server.command("reset");
+    first.poll(&a).await.unwrap();
+    second.poll(&b).await.unwrap();
+    assert_eq!(
+        server.command("counts"),
+        json!({"GET /v1/state/revision":2})
+    );
+}

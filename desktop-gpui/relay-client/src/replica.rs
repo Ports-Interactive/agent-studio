@@ -1,0 +1,588 @@
+//! The sync worker owns a Replica. Feed it explicit changes and poll from the background.
+//! No poll ever waits for a user action, re-submits a provider command, or claims worker jobs.
+use crate::{
+    Binding, Error, Relay, Result, Revision,
+    drafts::Drafts,
+    images::message_hashes,
+    light,
+    merge::{self, Chat},
+    metadata,
+    transport::{Body, verify_id},
+    wire,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+use web_time::Instant;
+
+mod checkpoint;
+mod incremental;
+mod legacy;
+#[cfg(target_family = "wasm")]
+mod viewer;
+pub use checkpoint::Checkpoint;
+
+/// Updated records from a poll. Affected ids appear once, with their latest value.
+/// A nonempty missing_images is a sync notice. The computer can still handle other work.
+#[derive(Default)]
+pub struct Changes {
+    pub upsert: Vec<Arc<Value>>,
+    pub remove: Vec<String>,
+    pub meta: Option<Arc<Value>>,
+    pub drafts: Vec<Value>,
+    pub missing_images: Vec<String>,
+    pub workflows: Option<u64>,
+    /// There is another page to fetch or another patch ready for transmission.
+    pub more: bool,
+    /// A write lost a race. The new remote baseline will be merged on the next poll.
+    pub retry: bool,
+}
+
+#[derive(Clone, Default)]
+struct Row {
+    /// Absent on first local publication.
+    base: Option<Chat>,
+    /// Absent on a pending local deletion.
+    local: Option<Chat>,
+    revision: Option<u64>,
+}
+#[derive(Default)]
+struct Dirty {
+    index: bool,
+    rows: BTreeSet<String>,
+}
+impl Dirty {
+    fn row(&mut self, id: &str) {
+        self.index = true;
+        self.rows.insert(id.into());
+    }
+}
+#[derive(Default)]
+struct Notices {
+    changed: BTreeSet<String>,
+    meta: bool,
+    missing: BTreeSet<String>,
+    workflows: Option<u64>,
+    more: bool,
+    retry: bool,
+}
+
+/// One verified private workspace. Keep one owner per replica and send it UI commands
+/// in order. A clone of the associated Relay can independently send heartbeats and jobs.
+pub struct Replica {
+    binding: Binding,
+    #[cfg(target_family = "wasm")]
+    generation: String,
+    #[cfg(target_family = "wasm")]
+    cache_stamp: Option<String>,
+    base_meta: Arc<Value>,
+    meta: Arc<Value>,
+    meta_revision: Option<u64>,
+    meta_dirty: bool,
+    rows: BTreeMap<String, Row>,
+    changed: BTreeSet<String>,
+    revision: Option<u64>,
+    drafts: Drafts,
+    unsaved: Dirty,
+    notices: Notices,
+    dead: BTreeSet<String>,
+    uploaded: HashSet<String>,
+    light: bool,
+    pages: bool,
+    legacy: bool,
+    pace: BTreeMap<String, Instant>,
+    delayed: BTreeMap<String, Instant>,
+}
+
+impl Replica {
+    pub fn new(relay: &Relay) -> Self {
+        let meta = Arc::new(wire::empty());
+        let light = cfg!(target_family = "wasm") && relay.initial_revision().light == 1;
+        Self {
+            binding: relay.binding().clone(),
+            #[cfg(target_family = "wasm")]
+            generation: relay.epoch().into(),
+            #[cfg(target_family = "wasm")]
+            cache_stamp: None,
+            base_meta: meta.clone(),
+            meta,
+            meta_revision: None,
+            meta_dirty: false,
+            rows: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            revision: None,
+            drafts: Drafts::default(),
+            unsaved: Dirty::default(),
+            notices: Notices::default(),
+            dead: BTreeSet::new(),
+            uploaded: HashSet::new(),
+            light,
+            pages: light && relay.initial_revision().pages == 1,
+            legacy: false,
+            pace: BTreeMap::new(),
+            delayed: BTreeMap::new(),
+        }
+    }
+    fn guard(&self, relay: &Relay) -> Result<()> {
+        relay.ensure_current()?;
+        if relay.binding() != &self.binding {
+            return Err(Error::Replaced);
+        }
+        #[cfg(target_family = "wasm")]
+        if relay.epoch() != self.generation {
+            return Err(Error::WorkspaceChanged);
+        }
+        Ok(())
+    }
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
+    pub fn meta(&self) -> &Value {
+        &self.meta
+    }
+    pub fn chats(&self) -> impl Iterator<Item = &Value> {
+        self.rows.values().filter_map(|v| v.local.as_deref())
+    }
+    pub fn chat(&self, id: &str) -> Option<&Value> {
+        self.rows.get(id)?.local.as_deref()
+    }
+    pub fn chat_handle(&self, id: &str) -> Option<Arc<Value>> {
+        self.rows.get(id)?.local.clone()
+    }
+    pub fn revision(&self) -> Option<u64> {
+        self.revision
+    }
+    pub fn pending(&self) -> bool {
+        self.meta_dirty || !self.changed.is_empty()
+    }
+    pub fn is_light(&self) -> bool {
+        self.light
+    }
+    pub fn drafts(&self) -> impl Iterator<Item = &Value> {
+        self.drafts.iter()
+    }
+    pub fn draft_file(&self) -> Value {
+        self.drafts.file()
+    }
+    pub fn restore_drafts(&mut self, file: &Value) -> Result<()> {
+        self.drafts.restore(file)
+    }
+    pub fn put_draft(&mut self, key: &str, text: &str, details: &Value) -> Result<()> {
+        self.drafts.put(key, text, details)
+    }
+    pub fn set_meta(&mut self, meta: Value) -> Result<()> {
+        let next = wire::meta(meta)?;
+        if !metadata::equal(&self.meta, &next) {
+            self.meta_dirty = !metadata::equal(&self.base_meta, &next);
+            self.meta = if self.meta_dirty {
+                Arc::new(next)
+            } else {
+                self.base_meta.clone()
+            };
+            self.unsaved.index = true;
+        }
+        Ok(())
+    }
+    /// An explicit change publishes at the next poll, even during a large reply.
+    pub fn put_chat(&mut self, chat: Value) -> Result<()> {
+        let mut chat = wire::chat(chat)?;
+        let id = wire::id(&chat)?.to_owned();
+        if self.light
+            && let Some(base) = self.rows.get(&id).and_then(|row| row.base.as_deref())
+        {
+            light::light(&mut chat, Some(base), self.pages);
+        }
+        let next = merge::settle(Arc::new(chat));
+        self.delayed.remove(&id);
+        self.edit(&id, Some(next))
+    }
+    /// A stream checkpoint can wait for its turn, unlike an end, question or explicit edit.
+    /// Quiet updates (elapsed time alone) need at most one upload every fifteen seconds.
+    pub fn put_stream(&mut self, chat: Value, quiet: bool) -> Result<()> {
+        let id = wire::id(&chat)?.to_owned();
+        let pending = self.changed.contains(&id);
+        let previous = self.delayed.get(&id).copied();
+        self.put_chat(chat)?;
+        if self.changed.contains(&id) && (!pending || previous.is_some()) {
+            let now = Instant::now();
+            let paced = self.pace.get(&id).copied().unwrap_or(now);
+            let due = if quiet {
+                paced.max(now + Duration::from_secs(15))
+            } else {
+                paced
+            };
+            self.delayed
+                .insert(id, previous.map_or(due, |then| then.min(due)));
+        }
+        Ok(())
+    }
+    pub fn delete_chat(&mut self, id: &str) -> Result<()> {
+        verify_id(id)?;
+        self.delayed.remove(id);
+        self.edit(id, None)?;
+        self.remove_draft(id)
+    }
+    fn edit(&mut self, id: &str, value: Option<Chat>) -> Result<()> {
+        let row = self.rows.entry(id.into()).or_default();
+        if value == row.local {
+            if row.local.is_none() && row.base.is_none() {
+                self.rows.remove(id);
+            }
+            return Ok(());
+        }
+        if row.base == value {
+            self.changed.remove(id);
+            row.local = row.base.clone();
+            if row.base.is_none() {
+                self.rows.remove(id);
+            }
+        } else {
+            row.local = value;
+            self.changed.insert(id.into());
+        }
+        self.unsaved.row(id);
+        Ok(())
+    }
+    fn remove_draft(&mut self, id: &str) -> Result<()> {
+        let key = format!("chat:{id}");
+        if self.drafts.has(&key) {
+            self.drafts.put(&key, "", &Value::Null)?;
+        }
+        Ok(())
+    }
+    /// Mark a known host-owned interruption after checking that no job or process is still
+    /// running. A Viewer never owns runs and cannot override a remote running checkpoint.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn interrupted_here(&mut self, relay: &Relay, chat: &str, run: &str) -> Result<()> {
+        self.guard(relay)?;
+        verify_id(run)?;
+        let conversation = self.chat(chat).ok_or(Error::InvalidId)?;
+        let reply = wire::array(&conversation["messages"])
+            .iter()
+            .find(|m| m["runId"] == run && m["role"] == "assistant")
+            .ok_or(Error::InvalidId)?;
+        let connection = reply["settings"]["connectionId"]
+            .as_str()
+            .or_else(|| conversation["settings"]["connectionId"].as_str())
+            .ok_or(Error::WrongHost)?;
+        let host = crate::job_target(
+            &self.meta["fleet"],
+            "models",
+            &json!({"connectionId":connection}),
+        )?
+        .to_owned();
+        if host != relay.environment() || reply["error"] != merge::INTERRUPTED {
+            return Err(Error::WrongHost);
+        }
+        self.dead.insert(run.into());
+        Ok(())
+    }
+    /// Hydrate one chat for display, fork or export. A full copy never becomes a viewer
+    /// checkpoint by accident. Local edits made since the relay last saw it are preserved.
+    pub async fn full_chat(&self, relay: &Relay, id: &str) -> Result<Arc<Value>> {
+        self.guard(relay)?;
+        let row = self.rows.get(id).ok_or(Error::InvalidId)?;
+        let local = row.local.as_ref().ok_or(Error::InvalidId)?;
+        if !self.light || row.base.is_none() {
+            return Ok(local.clone());
+        }
+        let full = relay.read_chat(id).await?.ok_or(Error::Conflict)?;
+        let mut value = local.as_ref().clone();
+        light::restore(&mut value, &full);
+        Ok(Arc::new(value))
+    }
+
+    /// Save the latest local state to IndexedDB immediately before trying the network.
+    /// On native the owner persists its own checkpoint and draft file off the window thread.
+    async fn before_network(&mut self, relay: &Relay) -> Result<()> {
+        self.guard(relay)?;
+        #[cfg(target_family = "wasm")]
+        self.save(relay).await?;
+        Ok(())
+    }
+    pub async fn flush_drafts(&mut self, relay: &Relay) -> Result<Vec<Value>> {
+        self.before_network(relay).await?;
+        let revision = relay.revision().await?;
+        let result = self.drafts.exchange(relay, revision.drafts.as_ref()).await;
+        self.before_network(relay).await?;
+        result?;
+        Ok(self.drafts.drain())
+    }
+    /// One revision probe, at most one page of incoming conversations and one outgoing
+    /// patch. Call again promptly while Changes.more. Keep heartbeats on an independent task.
+    pub async fn poll(&mut self, relay: &Relay) -> Result<Changes> {
+        self.before_network(relay).await?;
+        let revision = relay.revision().await?;
+        if (self.light && revision.light != 1) || (self.pages && revision.pages != 1) {
+            return Err(Error::Unsupported);
+        }
+        self.notices.workflows = revision.workflows;
+        self.notices.more = false;
+        self.notices.retry = false;
+        let drafts = self.drafts.exchange(relay, revision.drafts.as_ref()).await;
+        self.guard(relay)?;
+        let result = if self.revision == Some(revision.revision)
+            && !self.meta_dirty
+            && !self.changed.iter().any(|id| self.ready(id))
+        {
+            Ok(())
+        } else if self.legacy {
+            self.whole(relay, &revision).await
+        } else {
+            self.incremental(relay, &revision).await
+        };
+        self.before_network(relay).await?;
+        result?;
+        drafts?;
+        Ok(self.drain_changes())
+    }
+    /// Includes partial progress after a failed upload. A retry never needs to synthesize
+    /// removals by comparing two snapshots of the workspace.
+    pub fn drain_changes(&mut self) -> Changes {
+        let notifications = std::mem::take(&mut self.notices);
+        let mut result = Changes {
+            meta: notifications.meta.then(|| self.meta.clone()),
+            drafts: self.drafts.drain(),
+            missing_images: notifications.missing.into_iter().collect(),
+            workflows: notifications.workflows,
+            more: notifications.more,
+            retry: notifications.retry,
+            ..Changes::default()
+        };
+        for id in notifications.changed {
+            if let Some(chat) = self.chat_handle(&id) {
+                result.upsert.push(chat);
+            } else {
+                result.remove.push(id);
+            }
+        }
+        result
+    }
+
+    fn ready(&self, id: &str) -> bool {
+        self.delayed.get(id).is_none_or(|at| *at <= Instant::now())
+    }
+    fn take_meta(&mut self, remote: Value, revision: Option<u64>) -> Result<()> {
+        let remote = wire::meta(remote).map_err(|_| Error::InvalidResponse)?;
+        let merged = if self.meta_dirty {
+            Some(metadata::merge(&self.base_meta, &self.meta, &remote)?)
+        } else {
+            None
+        };
+        let base = Arc::new(remote);
+        let next = match merged {
+            Some(v) if !metadata::equal(&base, &v) => Arc::new(v),
+            _ => base.clone(),
+        };
+        if !metadata::equal(&self.meta, &next) {
+            self.notices.meta = true;
+        }
+        self.meta_dirty = !Arc::ptr_eq(&base, &next);
+        self.base_meta = base;
+        self.meta = next;
+        self.meta_revision = revision;
+        self.unsaved.index = true;
+        Ok(())
+    }
+    fn take_chat(&mut self, id: &str, remote: Option<Chat>, revision: Option<u64>) -> Result<()> {
+        let row = self.rows.get(id);
+        let local = row.and_then(|v| v.local.clone());
+        let base = row.and_then(|v| v.base.clone());
+        let received = self.light && !self.changed.contains(id);
+        let result = if base.is_none() && local.is_none() {
+            merge::Choice {
+                original: remote.clone().map(merge::settle),
+                copy: None,
+            }
+        } else {
+            merge::choose(base, local.clone(), remote.clone(), received, &self.dead)
+        };
+        if local != result.original {
+            self.notices.changed.insert(id.into());
+            if result.original.is_none() {
+                self.remove_draft(id)?;
+            }
+        }
+        let clean = remote == result.original;
+        if clean {
+            self.changed.remove(id);
+        } else {
+            self.changed.insert(id.into());
+        }
+        self.delayed.remove(id);
+        self.unsaved.row(id);
+        if remote.is_none() && result.original.is_none() {
+            self.rows.remove(id);
+            self.pace.remove(id);
+        } else {
+            self.rows.insert(
+                id.into(),
+                Row {
+                    local: if clean {
+                        remote.clone()
+                    } else {
+                        result.original
+                    },
+                    base: remote,
+                    revision,
+                },
+            );
+        }
+        if let Some(copy) = result.copy {
+            let id = wire::id(&copy)?.to_owned();
+            self.edit(&id, Some(copy))?;
+            self.notices.changed.insert(id);
+        }
+        Ok(())
+    }
+    fn note_revision(&mut self, revision: Option<u64>) {
+        if self.revision != revision {
+            self.unsaved.index = true;
+            self.revision = revision;
+        }
+    }
+
+    /// Image availability is per connection. Do not block unrelated chats when a computer
+    /// holding the only copy of one attachment has not connected yet.
+    async fn hold_images(
+        &mut self,
+        relay: &Relay,
+        head: &Revision,
+        ids: &[String],
+        meta: bool,
+    ) -> Result<Held> {
+        let mut by_id = BTreeMap::new();
+        let mut hashes = BTreeSet::new();
+        for id in ids {
+            let Some(chat) = self.chat(id) else { continue };
+            let mut images = message_hashes(&chat["messages"]);
+            images.extend(message_hashes(&chat["rewind"]["removed"]));
+            hashes.extend(images.iter().copied());
+            if !images.is_empty() {
+                by_id.insert(id.clone(), images);
+            }
+        }
+        let queue = if meta {
+            message_hashes(&self.meta["queuedMessages"])
+        } else {
+            BTreeSet::new()
+        };
+        hashes.extend(queue.iter().copied());
+        let check: Vec<_> = hashes
+            .into_iter()
+            .filter(|hash| !self.uploaded.contains(*hash))
+            .collect();
+        let missing: BTreeSet<String> = if head.images == 1 {
+            relay.missing_images(&check).await?.into_iter().collect()
+        } else {
+            check.iter().map(|s| s.to_string()).collect()
+        };
+        let held = |hashes: &BTreeSet<&str>| hashes.iter().any(|hash| missing.contains(*hash));
+        let chats = by_id
+            .into_iter()
+            .filter_map(|(id, v)| held(&v).then_some(id))
+            .collect();
+        let meta = held(&queue);
+        let known: Vec<_> = check
+            .into_iter()
+            .filter(|s| !missing.contains(*s))
+            .map(str::to_owned)
+            .collect();
+        self.uploaded.extend(known);
+        self.notices.missing = missing;
+        Ok(Held { chats, meta })
+    }
+}
+
+struct Held {
+    chats: BTreeSet<String>,
+    meta: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    instance_id: String,
+    revision: u64,
+    meta_revision: u64,
+    chats: BTreeMap<String, u64>,
+}
+impl Manifest {
+    fn check(&self, relay: &Relay) -> Result<()> {
+        relay.verify_instance(&self.instance_id)?;
+        if self.meta_revision > self.revision
+            || self
+                .chats
+                .iter()
+                .any(|(id, rev)| *rev > self.revision || verify_id(id).is_err())
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    instance_id: String,
+    revision: u64,
+    meta_revision: u64,
+    chat_revisions: BTreeMap<String, u64>,
+    chats: Vec<Value>,
+    #[serde(default)]
+    rest: Vec<String>,
+}
+impl Page {
+    fn checked(self, relay: &Relay, ids: &[String]) -> Result<(Manifest, BTreeMap<String, Chat>)> {
+        let manifest = Manifest {
+            instance_id: self.instance_id,
+            revision: self.revision,
+            meta_revision: self.meta_revision,
+            chats: self.chat_revisions,
+        };
+        manifest.check(relay)?;
+        let mut expected: BTreeSet<_> = ids
+            .iter()
+            .filter(|id| manifest.chats.contains_key(*id))
+            .map(String::as_str)
+            .collect();
+        let mut chats = BTreeMap::new();
+        for value in self.chats {
+            let chat = wire::chat(value).map_err(|_| Error::InvalidResponse)?;
+            let id = wire::id(&chat)?;
+            if !expected.remove(id) {
+                return Err(Error::InvalidResponse);
+            }
+            chats.insert(id.into(), Arc::new(chat));
+        }
+        if chats.is_empty() && !self.rest.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        for id in self.rest {
+            if !expected.remove(id.as_str()) {
+                return Err(Error::InvalidResponse);
+            }
+        }
+        if !expected.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok((manifest, chats))
+    }
+}
+impl Relay {
+    /// Read one complete conversation without changing sync state.
+    pub async fn read_chat(&self, id: &str) -> Result<Option<Value>> {
+        verify_id(id)?;
+        let ids = [id.to_owned()];
+        let page: Page = self
+            .post("v1/state/chats", &json!({"ids":ids,"full":ids}))
+            .await?;
+        let (_, mut chats) = page.checked(self, &ids)?;
+        Ok(chats.remove(id).map(Arc::unwrap_or_clone))
+    }
+}

@@ -1,0 +1,124 @@
+# Agent Studio relay client
+
+`studio-relay = { path = "relay-client" }` works for both GPUI targets without features. The library has its own Cargo workspace and lock. Native HTTP futures require a Tokio runtime. WebAssembly futures run on the browser executor. Keep one sync worker per active workspace, with separate tasks holding `Relay` clones for heartbeats, remote runs and cancellation. Send edits to the sync worker in order. No function starts a provider, guesses another account, logs a pairing key or schedules execution for a later connection.
+
+## Pairing
+
+Desktop uses the relay origin, this installation's UUID, the private workspace key and a previously retained `Binding`, if present. Pairing identifies the workspace before returning a usable connection. Keep the returned binding across disconnects, apart from exported data. A different instance or workspace fails closed.
+
+```rust
+use studio_relay::{Binding, Relay, Result};
+
+async fn pair(origin: &str, installation: &str, input: &str, bound: Option<&Binding>) -> Result<Relay> {
+    Relay::pair(origin, installation, input, bound).await
+}
+```
+
+The Viewer uses its current origin, a separate device UUID and the server's HttpOnly browser session. Never store the key or pass it in a URL. Drop the sign-in input after use. Keep the shell unmounted until restore or pairing succeeds. A transient failure retries restore on the gate. A missing session presents sign-in.
+
+```rust
+#[cfg(target_family = "wasm")]
+async fn open(input: Option<&str>) -> studio_relay::Result<Option<(studio_relay::Relay, studio_relay::Replica)>> {
+    use studio_relay::{Relay, Replica};
+    let id = Relay::environment_id()?;
+    let relay = match input {
+        None => match Relay::restore(&id).await? {
+            None => return Ok(None),
+            Some(connection) => connection,
+        },
+        Some(key) => Relay::pair("", &id, key, None).await?,
+    };
+    let replica = Replica::load(&relay).await?;
+    Ok(Some((relay, replica)))
+}
+```
+
+Keep `relay.on_session_end(move || { /* clear visible state and return to sign-in */ })?` alive on web. Explicit sign-out calls `relay.disconnect().await`. Remove the replica, composer, dialogs, host list, commands and drafts from memory immediately, even if the server is unavailable. Likewise on any `error.session_ended()` or once `!relay.is_connected()`. `error.transient()` on a read means retain the session and reconnect. Never automatically replay a submitted job, including one with an ambiguous response.
+
+## Synchronization
+
+Native creates `Replica::new(&relay)` or restores a checkpoint. Web calls `Replica::load` after server verification. Hydrate settings from `replica.meta()`, rows from `replica.chats()` and drafts from `replica.drafts()` immediately after loading. The first poll returns changes since the checkpoint. Each subsequent poll returns only changed records. On a newly paired client, show each page as it arrives. A complete idle tick performs a revision GET only.
+
+```rust
+use studio_relay::{Changes, Relay, Replica, Result};
+
+async fn synchronize(relay: &Relay, replica: &mut Replica, mut apply: impl FnMut(Changes)) -> Result<()> {
+    loop {
+        let delta = replica.poll(relay).await?;
+        let again = delta.more;
+        apply(delta);
+        if !again { return Ok(()); }
+    }
+}
+```
+
+Poll every 2.5 seconds while connected. A competing write yields `retry` and leaves pending records for the next merge. `drain_changes` exposes partial progress after an error. Handle `upsert` by id with field replacement, `remove` as deleted ids, `meta` as a replacement of the shared fields, and `drafts` by key including cleared entries. A conflict between two edits to routing metadata returns `Error::Conflict`. Never silently redirect that work. `missing_images` lists hashes holding individual uploads. Upload bytes with `relay.upload_image` when available. Other chats continue to synchronize. A Viewer keeps conversations light. Use `replica.full_chat(&relay, id).await?` to open one, fork or export.
+
+Send explicit local changes with `put_chat`, `delete_chat` and `set_meta`. Use `put_stream(chat, quiet)` for paced reply updates and `put_chat` for completion, questions and other immediate edits. `set_meta` accepts the v1 replicated settings or a workspace with those fields. Never place local installation data or provider diagnostics inside a conversation. Queue `put_draft(key, text, &details)` on edits, including an empty text on send or discard. A key is `chat:<uuid>` or `scratch:<uuid>`. Details may include mentions, staleMentions, mentionScope and the scratch chat. Draft images remain in session memory. Call `flush_drafts` after a second and on blur or hide. On web, `save(&relay).await` commits local changes to IndexedDB without needing the network. Drafts, chats and the index have separate keys. Sign-out clears the database contents. An old generation cannot save over a new session.
+
+Native storage can call `save_checkpoint(full, |checkpoint| ...)` off the UI thread. Write each changed `checkpoint.rows()` value to its own file, delete tombstones after replacing `checkpoint.index` atomically and save `checkpoint.draft_file` separately when present. Mark success only after durable writes. The index and records are a GPUI sync cache and do not replace workspace v3/v4 files. Restore via `Replica::restore_checkpoint(&relay, index_bytes, |id| ...)`, followed by `restore_drafts` with the separate v1 drafts file and any newer local edits. A missing clean row is downloaded again. A missing pending edit is a storage error.
+
+## Remote execution
+
+The native host publishes connection statuses and running ids with `relay.heartbeat(&details).await` on a task independent of large transfers. The Viewer calls `relay.heartbeat(&json!({})).await`. Render all computers in the replicated fleet. Match `Presence.environment_id` to the actual execution host and check `Presence::available(connection_id)` before a run. A managed WSL distribution resolves through its `discoveredOn` environment. Preserve the selected connection and the original folder location. The Viewer cannot claim jobs or advertise a CLI.
+
+The following function receives the complete v1 RunRequest assembled by the app, including the pinned agent, conversation, history, current message and provider settings. Publish the latest conversation and its image references first. Hold the job id across ambiguous transport failures so the caller can check its status.
+
+```rust
+use serde_json::{Value, json};
+use studio_relay::{Error, Job, Relay, Result, job_target};
+
+async fn submit_run(relay: &Relay, fleet: &Value, request: &Value) -> Result<Job> {
+    let id = request["runId"].as_str().ok_or(Error::InvalidId)?;
+    let args = json!({"connectionId":request["agent"]["connectionId"], "request":request});
+    let target = job_target(fleet, "run", &args)?;
+    relay.submit(id, target, "run", &args).await
+}
+```
+
+Keep one `EventCursor::default()` per job. The UI schedules this step approximately every 700 ms until terminal. Events can be cumulative snapshots. Apply them through the same typed run reducer used by local execution. Cancel with `relay.cancel(run_id).await`. Terminal success, cancellation and failure are distinct.
+
+```rust
+use studio_relay::{EventCursor, Job, Relay, Result};
+use serde_json::Value;
+
+async fn step(relay: &Relay, id: &str, cursor: &mut EventCursor, mut apply: impl FnMut(&Value)) -> Result<Job> {
+    let job = relay.job(id).await?;
+    for event in cursor.changed(&job) { apply(event); }
+    Ok(job)
+}
+```
+
+On the native host call `relay.claim().await` once per pass, then `job.authorize(&relay, fleet)?` before validating the method payload with the host's native command schema. Never execute a raw command string. For each accepted job record every provider event to the owning conversation, then use `job.push_event(event)` to produce the relay's live window. Coalesce updates and call `relay.update(&job).await` while work continues, immediately for a pending answer, and once with terminal status. Respect the returned cancellation bit. Claims and job submissions are not replayable. An application restart can reconcile a previous interruption only for a run the local execution host knows to be dead via `replica.interrupted_here`.
+
+## Isolated checks
+
+Run from `desktop-gpui/relay-client` on Windows with the repository JavaScript dependencies available.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+cargo test --locked
+```
+
+The tests use `relay/server.ts` with a fresh directory and random key for each loopback relay. No installed profile, external relay, provider credentials or push service are used. The test gateway can drop a draft receipt, introduce a real competing write, simulate an older relay by hiding the manifest route, or return an incomplete page. For GPUI integration, run after building the PWA and import the helper in a Node test.
+
+```javascript
+import { pwaFixture, testDevice } from './tests/fixture.mjs';
+const relay = await pwaFixture();
+try {
+  const host = testDevice(relay);
+  const { revision } = await host.call('v1/state/revision');
+  // Seed a synthetic workspace, then open relay.origin in a fresh browser context.
+  // Enter relay.key only in the test's isolated sign-in field.
+  await host.call('v1/state/patch', {revision, upsert: []});
+  // Use relay.offline = true or await relay.restart() for recovery checks.
+} finally {
+  await relay.close();
+}
+```
+
+`pwaFixture` reuses the GPUI static handler with WASM MIME and gzip support. It forwards only same-origin `/v1/` calls to the private test relay. Session cookies and origin checks remain real. The default fixture deliberately pages one conversation at a time. Pass `{answer: 32_000_000}` for the ordinary relay budget.
+
+Native checks cover 20 unit tests and 10 real relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. Browser runtime verification, real provider delivery, physical iPhone behavior and production infrastructure remain separate from these checks.

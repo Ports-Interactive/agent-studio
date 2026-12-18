@@ -1,15 +1,19 @@
 //! A separate IndexedDB database for the GPUI Viewer. No key or cookie is persisted here.
 //! Every write checks the current generation inside the transaction, including sign-out.
 use crate::{
-    Binding, Error, Result,
+    Binding, Checkpoint, Error, Relay, Result,
     transport::browser::{SIGNED_OUT, epoch},
 };
-use js_sys::Promise;
+use js_sys::{Promise, Uint8Array};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{cell::RefCell, rc::Rc};
+use uuid::Uuid;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{IdbDatabase, IdbObjectStore, IdbRequest, IdbTransaction, IdbTransactionMode};
+use web_sys::{
+    IdbCursorWithValue, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransaction, IdbTransactionMode,
+};
 
 const DATABASE: &str = "studio-gpui.relay";
 const OBJECTS: &str = "workspace";
@@ -19,6 +23,8 @@ const SESSION: &str = ":session";
 struct Scope {
     binding: Binding,
     generation: String,
+    #[serde(default)]
+    stamp: Option<String>,
 }
 
 fn storage<T>(result: std::result::Result<T, JsValue>) -> Result<T> {
@@ -110,9 +116,10 @@ fn success(request: &IdbRequest, mut f: impl FnMut(JsValue) + 'static) -> Closur
 }
 
 pub(crate) async fn activate(binding: &Binding, generation: &str) -> Result<()> {
-    let next = Scope {
+    let mut next = Scope {
         binding: binding.clone(),
         generation: generation.into(),
+        stamp: None,
     };
     guarded(generation.into(), move |store, previous| {
         if let Some(previous) = previous
@@ -121,6 +128,7 @@ pub(crate) async fn activate(binding: &Binding, generation: &str) -> Result<()> 
             if previous.generation == next.generation {
                 return Ok(());
             }
+            next.stamp = previous.stamp;
         } else {
             storage(store.clear())?;
         }
@@ -137,4 +145,116 @@ pub(crate) async fn clear() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn put(store: &IdbObjectStore, key: &str, bytes: &[u8]) -> Result<()> {
+    let data = Uint8Array::from(bytes);
+    storage(store.put_with_key(&data, &JsValue::from_str(key)))?;
+    Ok(())
+}
+
+/// Commit a subset and advance the stamp in one transaction. A competing tab cannot
+/// make a chat disappear by overwriting the index with a stale list of ids.
+pub(crate) async fn write(
+    relay: &Relay,
+    expected: Option<String>,
+    checkpoint: Option<Checkpoint>,
+    drafts: Vec<(String, Value)>,
+) -> Result<String> {
+    let stamp = Uuid::new_v4().to_string();
+    let next = stamp.clone();
+    let generation = relay.epoch().to_string();
+    let binding = relay.binding().clone();
+    guarded(generation.clone(), move |store, session| {
+        let mut scope = session.ok_or(Error::WorkspaceChanged)?;
+        if scope.binding != binding || scope.generation != generation {
+            return Err(Error::WorkspaceChanged);
+        }
+        if scope.stamp != expected {
+            return Err(Error::Conflict);
+        }
+        if let Some(data) = &checkpoint {
+            for row in data.rows() {
+                let (id, bytes) = row?;
+                let key = format!(":chat:{id}");
+                if let Some(value) = bytes {
+                    put(store, &key, &value)?;
+                } else {
+                    storage(store.delete(&key.into()))?;
+                }
+            }
+            put(store, ":index", &data.index)?;
+        }
+        for (key, value) in &drafts {
+            let bytes = serde_json::to_vec(value).map_err(|_| Error::Storage)?;
+            put(store, &format!(":draft:{key}"), &bytes)?;
+        }
+        scope.stamp = Some(next.clone());
+        let value = serde_json::to_string(&scope).map_err(|_| Error::Storage)?;
+        storage(store.put_with_key(&value.into(), &SESSION.into()))?;
+        Ok(())
+    })
+    .await?;
+    relay.ensure_current()?;
+    Ok(stamp)
+}
+
+/// A cursor keeps one transaction across the index, conversations and drafts without
+/// materializing the entire database as a JavaScript array on memory-constrained phones.
+pub(crate) async fn read(
+    relay: &Relay,
+    mut take: impl FnMut(&str, &[u8]) -> Result<()> + 'static,
+) -> Result<Option<String>> {
+    relay.ensure_current()?;
+    let db = open().await?;
+    let tx = storage(db.transaction_with_str_and_mode(OBJECTS, IdbTransactionMode::Readonly))?;
+    db.close();
+    let store = storage(tx.object_store(OBJECTS))?;
+    let done = completed(&tx);
+    let request = storage(store.open_cursor())?;
+    let failure = Rc::new(RefCell::new(None));
+    let scope = Rc::new(RefCell::new(None));
+    let (failed, received) = (failure.clone(), scope.clone());
+    let active = tx.clone();
+    let generation = relay.epoch().to_owned();
+    let handler = success(&request, move |value| {
+        let result = (|| {
+            if value.is_null() || value.is_undefined() {
+                return Ok(());
+            }
+            if epoch()?.as_deref() != Some(generation.as_str()) {
+                return Err(Error::WorkspaceChanged);
+            }
+            let cursor = storage(value.dyn_into::<IdbCursorWithValue>())?;
+            let key = storage(cursor.key())?.as_string().ok_or(Error::Storage)?;
+            let value = storage(cursor.value())?;
+            if key == SESSION {
+                let scope: Scope = serde_json::from_str(&value.as_string().ok_or(Error::Storage)?)
+                    .map_err(|_| Error::Storage)?;
+                *received.borrow_mut() = Some(scope);
+            } else {
+                let bytes = storage(value.dyn_into::<Uint8Array>())?;
+                take(&key, &bytes.to_vec())?;
+            }
+            storage(cursor.continue_())?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            *failed.borrow_mut() = Some(error);
+            let _ = active.abort();
+        }
+    });
+    let committed = done.await;
+    request.set_onsuccess(None);
+    drop(handler);
+    if let Some(error) = *failure.borrow() {
+        return Err(error);
+    }
+    storage(committed)?;
+    relay.ensure_current()?;
+    let scope = scope.borrow_mut().take().ok_or(Error::WorkspaceChanged)?;
+    if scope.generation != relay.epoch() || scope.binding != *relay.binding() {
+        return Err(Error::WorkspaceChanged);
+    }
+    Ok(scope.stamp)
 }

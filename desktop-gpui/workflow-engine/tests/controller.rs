@@ -185,8 +185,13 @@ mod platform {
             )
             .await
             .unwrap();
-        service.send(A::Refresh).unwrap();
-        assert!(matches!(event(&events).await,U::Alert{run_id,..} if run_id==run));
+        // A routine workspace probe wakes the subscriber, even though there
+        // are no new chat files. Do not wait for the 10 s fallback.
+        a.revision().await.unwrap();
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), event(&events))
+            .await
+            .expect("workflow revision did not wake the controller");
+        assert!(matches!(notice,U::Alert{run_id,..} if run_id==run));
         let updated = open(&events, &run).await;
         assert_eq!(updated.seq, 2);
         assert_eq!(updated.events[0].kind, "started");

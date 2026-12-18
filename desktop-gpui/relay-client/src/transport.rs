@@ -1,6 +1,6 @@
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -209,6 +209,12 @@ struct Connection {
     environment: String,
     active: AtomicBool,
     initial: Revision,
+    workflow_changes: Mutex<WorkflowChanges>,
+}
+
+struct WorkflowChanges {
+    revision: Option<u64>,
+    listeners: Vec<async_channel::Sender<u64>>,
 }
 
 /// All clones share a connection generation. A response from an old session is never applied.
@@ -259,6 +265,10 @@ impl Relay {
             binding,
             environment: environment.into(),
             active: AtomicBool::new(true),
+            workflow_changes: Mutex::new(WorkflowChanges {
+                revision: initial.workflows,
+                listeners: Vec::new(),
+            }),
             initial,
         })))
     }
@@ -276,6 +286,19 @@ impl Relay {
         &self.0.initial
     }
 
+    /// Each subscriber receives the newest changed workflow revision discovered
+    /// by a normal workspace probe. The document list supplies any revisions
+    /// coalesced while the reader was busy. No additional network polling.
+    pub fn workflow_changes(&self) -> async_channel::Receiver<u64> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let mut changes = self.0.workflow_changes.lock().unwrap();
+        if self.0.active.load(Ordering::Acquire) {
+            changes.listeners.retain(|s| !s.is_closed());
+            changes.listeners.push(sender);
+        }
+        receiver
+    }
+
     pub fn is_connected(&self) -> bool {
         self.0.active.load(Ordering::Acquire) && self.0.client.current()
     }
@@ -290,6 +313,7 @@ impl Relay {
 
     fn invalidate(&self) {
         self.0.active.store(false, Ordering::Release);
+        self.0.workflow_changes.lock().unwrap().listeners.clear();
     }
 
     /// Retire every local handle when a window closes or changes sessions. The next window
@@ -367,6 +391,12 @@ impl Relay {
         if revision.workspace_id != self.binding().workspace_id {
             self.invalidate();
             return Err(Error::WorkspaceChanged);
+        }
+        let mut changes = self.0.workflow_changes.lock().unwrap();
+        if let Some(id) = revision.workflows
+            && changes.revision.replace(id) != Some(id)
+        {
+            changes.listeners.retain(|s| s.force_send(id).is_ok());
         }
         Ok(revision)
     }

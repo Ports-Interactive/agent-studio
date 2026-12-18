@@ -98,16 +98,11 @@ async function viewer(context, origin) {
     if (fault) throw new Error('Viewer workflow: ' + fault.message);
   }
   const act = (body) => page.evaluate((v) => window.view.act(JSON.stringify(v)), body);
-  function wait(kind, matches = () => true, refresh = false) {
-    let next = 0;
+  function wait(kind, matches = () => true) {
     return until(async () => {
       await collect();
       const index = pending.findIndex((e) => e.kind === kind && matches(e));
       if (index >= 0) return pending.splice(index, 1)[0];
-      if (refresh && Date.now() >= next) {
-        next = Date.now() + 500;
-        await act({ op: 'refresh' });
-      }
       return false;
     }, 'Viewer ' + kind);
   }
@@ -117,7 +112,7 @@ async function viewer(context, origin) {
     assert.ok(reply.result.Ok, reply.result.Err);
     return reply.result.Ok;
   }
-  const doc = (id, match) => wait('doc', (e) => e.id === id && match(e.body), true);
+  const doc = (id, match) => wait('doc', (e) => e.id === id && match(e.body));
   return { act, wait, request, doc, collect, pending, page };
 }
 async function exercise(engine) {
@@ -126,7 +121,6 @@ async function exercise(engine) {
   try {
     host = await desktop(relay, executable);
     const { environment, connection } = host;
-    const refresh = () => host.send({ op: 'refresh' });
     browser = await engine.launch();
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -147,7 +141,6 @@ async function exercise(engine) {
     assert.equal(saved.body.graph.nodes.length, 3);
     await a.act({ op: 'watch', ids: [definition, run, mission] });
     await a.request({ op: 'start', id: run, environment, definition });
-    refresh();
     const complete = await a.doc(run, (body) => body.status === 'completed');
     assert.equal(complete.body.output, 'Stored browser');
     assert.ok(complete.seq > 0);
@@ -157,7 +150,6 @@ async function exercise(engine) {
       Array.from({ length: complete.seq }, (_, i) => i + 1),
     );
     await a.request({ op: 'mission', id: mission, environment, connection });
-    refresh();
     const waiting = await a.doc(mission, (body) =>
       body.questions?.some((q) => q.status === 'pending'),
     );
@@ -166,7 +158,6 @@ async function exercise(engine) {
     const owned = await a.wait('index', (e) => e.leases[mission]);
     assert.equal(owned.leases[mission].holder, environment);
     await a.request({ op: 'control', action: 'pause', id: mission });
-    refresh();
     await a.doc(mission, (body) => body.status === 'paused');
     await a.page.close();
 
@@ -186,7 +177,6 @@ async function exercise(engine) {
     await b.request({ op: 'note', id: mission });
     await b.request({ op: 'answer', id: mission, question });
     await b.request({ op: 'control', id: mission, action: 'resume' });
-    refresh();
     const final = await b.doc(mission, (body) => body.status === 'completed');
     assert.equal(final.body.output, 'Mission checked');
     assert.equal(final.body.questions[0].status, 'answered');

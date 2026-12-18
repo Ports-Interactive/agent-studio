@@ -47,6 +47,10 @@ async fn workflows_keep_cas_history_and_driver_ownership_across_installations() 
         .await
         .unwrap();
     assert_eq!(first.initial_revision().workflows, Some(0));
+    let observer = first.workflow_changes();
+    let retained = first.clone().workflow_changes();
+    first.revision().await.unwrap();
+    assert!(observer.is_empty());
     let body = json!({"mode":"static","title":"Run","status":"running"});
     let created: Value = first
         .workflow_put(
@@ -60,6 +64,10 @@ async fn workflows_keep_cas_history_and_driver_ownership_across_installations() 
         .unwrap();
     assert_eq!(created["doc"]["revision"], 1);
     assert_eq!(created["seq"], 1);
+    let added = first.revision().await.unwrap().workflows.unwrap();
+    assert_eq!(observer.try_recv(), Ok(added));
+    first.revision().await.unwrap();
+    assert!(observer.is_empty());
     let conflict: Value = second
         .workflow_put(
             &run,
@@ -111,6 +119,11 @@ async fn workflows_keep_cas_history_and_driver_ownership_across_installations() 
     let update: Value = first.workflow_list(rev).await.unwrap();
     assert_eq!(update["removed"], json!([run]));
     assert_eq!(update["leases"], json!({}));
+    let latest = first.revision().await.unwrap().workflows.unwrap();
+    assert!(latest > added);
+    assert_eq!(observer.try_recv(), Ok(latest));
+    assert_eq!(retained.try_recv(), Ok(latest));
+    assert!(retained.is_empty());
     let late: Value = first
         .workflow_put(&run, "run", None, &body, &[] as &[Value])
         .await
@@ -120,6 +133,10 @@ async fn workflows_keep_cas_history_and_driver_ownership_across_installations() 
         first.workflow_remove::<Value>("../unsafe", 2).await,
         Err(Error::InvalidId)
     );
+    first.retire();
+    assert!(observer.is_closed());
+    assert!(retained.is_closed());
+    assert!(first.workflow_changes().is_closed());
 }
 
 #[tokio::test]

@@ -6,6 +6,8 @@
 
 Create one service per GPUI root and receive events through one foreground task. Give the service its own bridge session subscription. A cloned receiver would divide updates between consumers.
 
+The ordinary workspace revision probe wakes subscribers when the workflow revision changes, even when all chat files stay the same. This uses the current paired session. Each subscriber keeps the newest hint and fetches every intervening change. A separate ten-second refresh still picks up lease changes and helps recovery after outages.
+
 ```rust
 #[cfg(not(target_family = "wasm"))]
 let (workflows, events) = WorkflowService::desktop(client.clone(), environment_id, bridge.sessions());

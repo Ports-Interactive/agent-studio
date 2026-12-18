@@ -225,6 +225,15 @@ async fn serve(
     }
 }
 
+async fn revision_hint(changes: &Option<Receiver<u64>>) -> u64 {
+    if let Some(changes) = changes
+        && let Ok(revision) = changes.recv().await
+    {
+        return revision;
+    }
+    futures::future::pending().await
+}
+
 async fn serve_session(context: &mut Context, selected: Option<Relay>) {
     #[cfg(target_family = "wasm")]
     {
@@ -232,6 +241,7 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
             .as_ref()
             .map_or_else(String::new, |s| s.environment().to_owned());
     }
+    let revisions = selected.as_ref().map(Relay::workflow_changes);
     let mut service = Documents::new(context, selected).await;
     #[cfg(not(target_family = "wasm"))]
     let mut runtime = runtime::Runtime::default();
@@ -249,6 +259,10 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
         loop {
             let incoming = futures::select_biased! {
                 _=timer=>break,
+                hint=revision_hint(&revisions).fuse()=>{
+                    if service.index.mode!="relay" || hint==service.index.revision {continue;}
+                    Ok((context.generation,WorkflowAction::Refresh))
+                },
                 message=context.commands.recv().fuse()=>message,
             };
             let Ok((generation, action)) = incoming else {

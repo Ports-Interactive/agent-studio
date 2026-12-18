@@ -106,6 +106,19 @@ pub(super) struct Query {
     pub range: Range<usize>,
 }
 impl Query {
+    /// The v1 relay validates these two fields as required and nullable.
+    /// Omitting a missing folder or conversation is accepted by the native
+    /// Option arguments, but invalid on the wire.
+    pub(super) fn request(&self, mut lookup: Value) -> Value {
+        let fields = lookup
+            .as_object_mut()
+            .expect("Workspace lookup is an object");
+        fields.entry("conversationId").or_insert(Value::Null);
+        fields.entry("location").or_insert(Value::Null);
+        fields.insert("kind".to_owned(), json!(self.kind));
+        fields.insert("query".to_owned(), json!(self.search()));
+        lookup
+    }
     pub(super) fn search(&self) -> &str {
         match self.kind {
             Kind::App => "",

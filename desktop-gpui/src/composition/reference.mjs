@@ -46,6 +46,8 @@ function oracle({
         commands.commandToken(text)?.[1],
       ];
     }
+    case 'lookup':
+      return mentions.mentionRequestSchema.safeParse(item).success;
     case 'shape':
       return mentions.mentionSchema.safeParse(item).success;
     case 'scope':

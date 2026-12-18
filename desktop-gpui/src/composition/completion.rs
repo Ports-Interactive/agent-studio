@@ -65,6 +65,16 @@ impl Suggestions {
     fn options(&self, q: &Query) -> Option<&ResultSet> {
         self.search(q.kind)?.result.as_ref()?.as_ref().ok()
     }
+    pub(super) fn match_count(&self) -> Option<usize> {
+        let query = self.mention.as_ref()?;
+        Some(
+            self.options(query)?
+                .entries
+                .iter()
+                .filter(|entry| entry.matches(query))
+                .count(),
+        )
+    }
     pub(super) fn notice(&self) -> Option<String> {
         let q = self.mention.as_ref()?;
         let results = self.options(q)?;
@@ -325,9 +335,7 @@ impl Studio {
                     if !s.still_searching(kind, &ticket, w, cx) {
                         return;
                     }
-                    let mut request = s.ws().lookup();
-                    request["kind"] = json!(kind);
-                    request["query"] = json!(query.search());
+                    let request = query.request(s.ws().lookup());
                     s.request("search_mentions", request, w, cx, move |s, data, w, cx| {
                         if !s.still_searching(kind, &ticket, w, cx) {
                             return;

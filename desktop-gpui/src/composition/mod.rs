@@ -138,6 +138,7 @@ impl Studio {
             "choices":ws.writing.suggestions.catalog.extra.len(),
             "issue":ws.writing.error.is_some(),
             "mention":refs.selected.len(),"stale":refs.stale.len(),
+            "matches":ws.writing.suggestions.match_count(),
             "scratch":ws.selected().is_none(),"scratches":ws.unsent_scratches().count(),
             "templates":ws.store.meta.list("inputTemplates").len(),
             "level":ws.reasoning_choice(cx),"levels":ws.reasoning_stops(cx).len(),

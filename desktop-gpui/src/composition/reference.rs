@@ -10,6 +10,30 @@ use std::{
 };
 use studio_domain::{Drafts, Location, Provider, Settings, new_id};
 
+#[test]
+fn relay_lookup_requires_explicit_nulls_outside_an_existing_project_chat() {
+    let args = json!({"provider":"codex","connectionId":new_id()});
+    let chat = json!({"provider":"codex","connectionId":new_id(),"conversationId":new_id()});
+    let folder = json!({"provider":"claude","connectionId":new_id(),"location":{"computerId":new_id(),"environmentId":new_id(),"path":"/sample"}});
+    let mut cases = vec![];
+    for target in [args, chat, folder] {
+        for text in ["@route", "$maps"] {
+            let item = mentions::query(text, text.len())
+                .unwrap()
+                .request(target.clone());
+            cases.push(json!({"kind":"lookup","item":item}));
+        }
+    }
+    // Claude does not accept app mentions.
+    assert_eq!(
+        reference(&cases),
+        json!([true, true, true, true, true, false])
+            .as_array()
+            .unwrap()
+            .clone()
+    );
+}
+
 pub(super) fn reference(cases: &[Value]) -> Vec<Value> {
     let mut process = Command::new("node")
         .arg(concat!(

@@ -45,9 +45,8 @@ static PREVIEWS: LazyLock<BTreeMap<&'static str, Shown>> = LazyLock::new(|| {
         .collect()
 });
 
-pub(super) fn height() -> Pixels {
-    control_px(if touch_controls() { 44. } else { 32. })
-}
+pub(super) use crate::controls::button_height as height;
+use crate::controls::{ButtonKind, command, glyph_button};
 fn group() -> Div {
     col().min_w_0().w_full().flex_none().gap(zoom_px(10.))
 }
@@ -58,22 +57,11 @@ pub(super) fn button(
     change: Change,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
-    center()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(name)
-        .tab_index(0)
-        .rounded(radius(7.))
-        .min_w_0()
-        .cursor_pointer()
-        .hover(|d| d.bg(rgba(palette().hover)))
-        .active(|d| d.bg(rgba(palette().active)))
-        .focus_visible(|d| d.border_2().border_color(rgb(palette().accent_strong)))
-        .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-            s.look.anchor = e.position();
-            s.change_appearance(change.clone(), w, cx);
-            cx.stop_propagation();
-        }))
+    command(id, name, ButtonKind::Quiet).on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+        s.look.anchor = e.position();
+        s.change_appearance(change.clone(), w, cx);
+        cx.stop_propagation();
+    }))
 }
 pub(super) fn glyph(
     id: &'static str,
@@ -82,11 +70,11 @@ pub(super) fn glyph(
     action: Change,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
-    button(id, name, action, cx)
-        .size(height())
-        .flex_none()
-        .child(icon(glyph, 15., palette().sub))
-        .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+    glyph_button(id, name, glyph).on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+        s.look.anchor = e.position();
+        s.change_appearance(action.clone(), w, cx);
+        cx.stop_propagation();
+    }))
 }
 
 fn mini_window(theme: &Theme, active: bool) -> Div {
@@ -670,11 +658,6 @@ impl Studio {
                 ))
             });
         let value = theme.contrast;
-        let text = if value == 0. {
-            "Default".to_owned()
-        } else {
-            format!("{:+.0}%", value * 100.)
-        };
         let mut boxx = group()
             .child(header)
             .child(self.swatches(0..4, width, false, cx))
@@ -682,10 +665,7 @@ impl Studio {
                 row()
                     .gap(zoom_px(10.))
                     .child(label("Contrast", 12., p.sub))
-                    .child(self.look_track(Track::Contrast, (value + 1.) / 2., cx))
-                    .when(value != 0., |d| {
-                        d.child(label(text.clone(), 12., p.muted).w(ui_px(43.)).text_right())
-                    }),
+                    .child(self.look_track(Track::Contrast, (value + 1.) / 2., cx)),
             );
         boxx = boxx.child(
             button("more-colors", "More colors", Change::More, cx)
@@ -724,23 +704,11 @@ impl Studio {
         let mut body = group().child(group_header("Text", changed, Change::ResetText, cx));
         for role in TextRole::ALL {
             let key = &s.fonts[role as usize];
-            let name = fonts::name(key, role);
             let heading = role.label();
-            let choice = button(
-                ("choose-font", role as usize),
-                format!("{heading} font, {name}"),
-                Change::Edit(Editor::Font(role)),
-                cx,
-            )
-            .flex_1()
-            .justify_start()
-            .h(height())
-            .border_1()
-            .border_color(rgba(token_rgba("border-strong")))
-            .px(zoom_px(9.))
-            .gap(zoom_px(5.))
-            .child(label(name.to_owned(), 12., p.txt).flex_1().truncate())
-            .child(icon("chevrons-up-down", 13., p.muted));
+            let choice = div()
+                .min_w_0()
+                .flex_1()
+                .child(self.look.font_pickers[role as usize].clone());
             let mut line = row().w_full().gap(zoom_px(9.));
             let narrow = width < f32::from(ui_px(295.)) || touch_controls();
             if !narrow {

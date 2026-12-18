@@ -104,6 +104,7 @@ pub(super) fn name(key: &str, role: Role) -> &str {
 
 #[derive(Default)]
 pub(super) struct Book {
+    pub dirty: bool,
     installed: BTreeMap<String, bool>,
     pub listing: bool,
     pub listed: bool,
@@ -112,6 +113,29 @@ pub(super) struct Book {
     failed: BTreeSet<String>,
 }
 impl Book {
+    pub fn options(&self, role: Role, selected: &str) -> Vec<crate::controls::Choice> {
+        use crate::controls::Choice;
+        let mut choices = self.choices(role);
+        if !choices.iter().any(|(id, _)| *id == selected) {
+            choices.push((selected, name(selected, role)));
+        }
+        choices
+            .into_iter()
+            .map(|(id, label)| {
+                let mut choice = Choice::new(id.to_owned(), label.to_owned());
+                if id.is_empty() {
+                    choice.font = match role {
+                        Role::Interface => Some(SANS.into()),
+                        Role::Chat => None,
+                        Role::Code => Some(MONO.into()),
+                    };
+                } else {
+                    choice.font = self.resolve(id, role);
+                }
+                choice
+            })
+            .collect()
+    }
     pub fn choices(&self, role: Role) -> Vec<(&str, &str)> {
         let code = role == Role::Code;
         let mut options = vec![("", name("", role))];
@@ -278,6 +302,7 @@ impl Book {
                 };
                 let _ = weak.update(cx, |studio, cx| {
                     let book = &mut studio.look.fonts;
+                    book.dirty = true;
                     book.pending.remove(&source);
                     if loaded {
                         book.loaded.insert(source);
@@ -298,6 +323,7 @@ impl Book {
             return;
         }
         self.listing = true;
+        self.dirty = true;
         #[cfg(not(target_family = "wasm"))]
         let text = cx.text_system().clone();
         cx.spawn(async move |weak,cx|{
@@ -316,12 +342,14 @@ impl Book {
             let _=weak.update(cx, |studio,cx|{
                 let book=&mut studio.look.fonts;
                 book.listing=false;
+                book.dirty=true;
                 if let Some(installed)=result {
                     book.installed=installed;
                     book.listed=true;
                     studio.refresh_appearance(cx);
                 }else{
                     studio.flash("Device fonts unavailable",cx);
+                    studio.refresh_appearance(cx);
                 }
             });
         }).detach();

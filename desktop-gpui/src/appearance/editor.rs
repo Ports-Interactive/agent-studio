@@ -6,6 +6,7 @@ use super::{
     themes::{Look, Mode, Theme},
     *,
 };
+use crate::controls::{Choice, Picked, Picker};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -15,7 +16,6 @@ pub(super) enum Editor {
     ConfirmDelete,
     Number(Number),
     Color(&'static str, Hsv),
-    Font(TextRole),
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Track {
@@ -38,9 +38,6 @@ pub(super) enum Change {
     Color(Color),
     #[cfg(target_family = "wasm")]
     Dropper,
-    Font(TextRole, String),
-    #[cfg(target_family = "wasm")]
-    List,
     Step(Number, i8),
     Ligatures,
     Sidebar,
@@ -69,8 +66,8 @@ pub(crate) struct Appearance {
     pub(super) drag: Option<(Track, Bounds<Pixels>)>,
     pub(super) scroll: ScrollHandle,
     pub(super) sample_top: std::rc::Rc<std::cell::Cell<Pixels>>,
-    pub(super) popup_scroll: ScrollHandle,
-    pub(super) font_index: usize,
+    pub(super) font_pickers: [Entity<Picker>; 3],
+    displayed_fonts: Option<[String; 3]>,
     pub(super) focus: FocusHandle,
     pub(super) popup_focus: FocusHandle,
     pub(super) pad_focus: FocusHandle,
@@ -79,6 +76,37 @@ pub(crate) struct Appearance {
 impl Appearance {
     pub(crate) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         let saved = device::load();
+        let font_pickers = TextRole::ALL.map(|role| {
+            let picker = cx.new(|cx| {
+                Picker::new(format!("{} font", role.label()), w, cx)
+                    .field(true)
+                    .searchable(true)
+                    .heading("Find a font")
+                    .width(280.)
+                    .typed(|text| {
+                        Some(Choice::new(text.to_owned(), text.to_owned()).detail("Not installed"))
+                    })
+            });
+            cx.subscribe(&picker, move |s, _, event: &Picked, cx| {
+                let key = event.id.to_string();
+                s.look.fonts.retry(&key, role);
+                s.look.settings.fonts[role as usize] = key;
+                s.commit_appearance(cx);
+            })
+            .detach();
+            #[cfg(not(target_family = "wasm"))]
+            cx.subscribe(&picker, |s, _, _: &crate::controls::Opened, cx| {
+                s.look.fonts.list(cx)
+            })
+            .detach();
+            #[cfg(target_family = "wasm")]
+            cx.subscribe(&picker, |s, _, _: &crate::controls::FooterPressed, cx| {
+                s.look.fonts.list(cx);
+                s.look.sync_font_pickers(cx);
+            })
+            .detach();
+            picker
+        });
         let input = cx.new(|cx| InputState::new(w, cx));
         let paste = cx.new(|cx| {
             TextareaState::new(w, cx)
@@ -87,25 +115,21 @@ impl Appearance {
                 .submit_on_enter(false)
         });
         cx.subscribe_in(&input, w, |s, _, event: &InputEvent, w, cx| match event {
-            InputEvent::PressEnter { .. } => s.change_appearance(Change::Save, w, cx),
+            InputEvent::PressEnter { .. } => {
+                w.prevent_default();
+                cx.stop_propagation();
+                s.change_appearance(Change::Save, w, cx);
+            }
             InputEvent::Change => {
                 s.look.error = None;
                 let text = s.look.input.read(cx).value();
-                match s.look.editor {
-                    Some(Editor::Font(_)) => {
-                        s.look.font_index = 0;
-                        s.look.popup_scroll.scroll_to_item(0);
-                    }
-                    Some(Editor::Color(key, hsv)) => {
-                        if text.trim().trim_start_matches('#').len() == 6
-                            && let Some(color) = Color::parse(&text)
-                            && color.rgb() != hsv.color().rgb()
-                        {
-                            s.set_swatch(key, hsv, color);
-                            s.commit_appearance(cx);
-                        }
-                    }
-                    _ => {}
+                if let Some(Editor::Color(key, hsv)) = s.look.editor
+                    && text.trim().trim_start_matches('#').len() == 6
+                    && let Some(color) = Color::parse(&text)
+                    && color.rgb() != hsv.color().rgb()
+                {
+                    s.set_swatch(key, hsv, color);
+                    s.commit_appearance(cx);
                 }
                 cx.notify();
             }
@@ -146,8 +170,8 @@ impl Appearance {
             drag: None,
             scroll: ScrollHandle::new(),
             sample_top: Default::default(),
-            popup_scroll: ScrollHandle::new(),
-            font_index: 0,
+            font_pickers,
+            displayed_fonts: None,
             focus: cx.focus_handle(),
             popup_focus: cx.focus_handle(),
             pad_focus: cx.focus_handle(),
@@ -174,17 +198,30 @@ impl Appearance {
         (now != original && (original.is_some() || themes::KEYS[3..].contains(&key)))
             .then_some(original)
     }
-    pub(super) fn matches<'a>(&'a self, role: TextRole, cx: &App) -> Vec<(&'a str, &'a str)> {
-        let search = self.input.read(cx).value().trim().to_lowercase();
-        self.fonts
-            .choices(role)
-            .into_iter()
-            .filter(|(family, name)| {
-                search.is_empty()
-                    || name.to_lowercase().contains(&search)
-                    || family.to_lowercase().contains(&search)
-            })
-            .collect()
+    fn sync_font_pickers(&mut self, cx: &mut Context<Studio>) {
+        if self.displayed_fonts.as_ref() == Some(&self.settings.fonts) && !self.fonts.dirty {
+            return;
+        }
+        self.fonts.dirty = false;
+        self.displayed_fonts = Some(self.settings.fonts.clone());
+        for role in TextRole::ALL {
+            let key = &self.settings.fonts[role as usize];
+            let options = self.fonts.options(role, key);
+            self.font_pickers[role as usize].update(cx, |picker, cx| {
+                picker.set_options(options, key, cx);
+                #[cfg(target_family = "wasm")]
+                picker.set_footer(
+                    (!self.fonts.listed && fonts::can_list_fonts()).then(|| {
+                        if self.fonts.listing {
+                            "Loading…".into()
+                        } else {
+                            "Device fonts".into()
+                        }
+                    }),
+                    cx,
+                );
+            });
+        }
     }
     pub(crate) fn sidebar_motion(&self) -> bool {
         self.settings.animations && self.settings.sidebar_motion && !self.os.1
@@ -228,6 +265,7 @@ impl Studio {
             view.drag = None;
         }
         view.fonts.ensure(&view.settings, cx);
+        view.sync_font_pickers(cx);
         let fonts = view.fonts.resolve_all(&view.settings);
         let look = Look::new(view.theme());
         view.shown = look.shown.clone();
@@ -277,6 +315,9 @@ impl Studio {
             self.persist_appearance(cx);
         }
         self.look.editor = None;
+        for picker in &self.look.font_pickers {
+            picker.update(cx, |p, cx| p.dismiss(cx));
+        }
         self.look.previous = None;
         self.look.error = None;
     }
@@ -285,7 +326,6 @@ impl Studio {
         view.editor = Some(editor);
         view.previous = w.focused(cx);
         view.error = None;
-        view.popup_scroll = ScrollHandle::new();
         let (hint, text) = match editor {
             Editor::Import => {
                 view.paste.update(cx, |d, cx| {
@@ -300,18 +340,6 @@ impl Studio {
             }
             Editor::Name => ("Theme name", view.theme().name.clone()),
             Editor::Color(key, _) => ("Color", view.specified(key).hex()),
-            Editor::Font(role) => {
-                #[cfg(not(target_family = "wasm"))]
-                view.fonts.list(cx);
-                view.font_index = view
-                    .fonts
-                    .choices(role)
-                    .iter()
-                    .position(|(key, _)| *key == view.settings.fonts[role as usize])
-                    .unwrap_or(0);
-                view.popup_scroll.scroll_to_item(view.font_index);
-                ("Find a font", String::new())
-            }
             Editor::Number(number) => ("Value", number.value(&view.settings).to_string()),
         };
         view.input.update(cx, |d, cx| {
@@ -357,17 +385,6 @@ impl Studio {
                     view.mode = Preference::read(theme.mode.name());
                 }
                 view.settings.add(theme);
-            }
-            Some(Editor::Font(role)) => {
-                let Some(key) = view
-                    .matches(role, cx)
-                    .get(view.font_index)
-                    .map(|row| row.0.to_owned())
-                else {
-                    return;
-                };
-                view.fonts.retry(&key, role);
-                view.settings.fonts[role as usize] = key;
             }
             Some(Editor::Color(key, hsv)) => {
                 let Some(value) = Color::parse(&text) else {
@@ -476,16 +493,6 @@ impl Studio {
                     self.close_editor(w, cx);
                 }
             }
-            Change::Font(role, key) => {
-                self.look.fonts.retry(&key, role);
-                self.look.settings.fonts[role as usize] = key;
-                self.close_editor(w, cx);
-            }
-            #[cfg(target_family = "wasm")]
-            Change::List => {
-                self.look.fonts.list(cx);
-                return;
-            }
             Change::Step(number, direction) => number.step(&mut self.look.settings, direction),
             Change::Ligatures => self.look.settings.ligatures = !self.look.settings.ligatures,
             Change::Motion => self.look.settings.animations = !self.look.settings.animations,
@@ -527,6 +534,15 @@ impl Studio {
             .is_some_and(|m| m.which == Popup::Settings)
         {
             return false;
+        } else if self
+            .look
+            .font_pickers
+            .iter()
+            .any(|picker| picker.read(cx).is_open())
+        {
+            // An open picker owns navigation. Let its scoped interceptor
+            // receive the key before application-wide menu shortcuts.
+            return !(k.modifiers.control && key == ",");
         } else if key == "escape" {
             if self.look.editor.is_none() {
                 return false;
@@ -554,27 +570,21 @@ impl Studio {
             }
             if !root.contains_focused(w, cx) {
                 root.focus(w, cx);
-                w.focus_next(cx);
-            }
-        } else if let Some(Editor::Font(role)) = self.look.editor
-            && matches!(key, "up" | "down" | "home" | "end")
-        {
-            let n = self.look.matches(role, cx).len();
-            if n > 0 {
-                let current = self.look.font_index.min(n - 1);
-                self.look.font_index = match key {
-                    "home" => 0,
-                    "end" => n - 1,
-                    "up" => (current + n - 1) % n,
-                    _ => (current + 1) % n,
-                };
-                self.look.popup_scroll.scroll_to_item(self.look.font_index);
-                cx.notify();
+                if k.modifiers.shift {
+                    w.focus_prev(cx);
+                } else {
+                    w.focus_next(cx);
+                }
             }
         } else if let Some(Editor::Number(number)) = self.look.editor
             && matches!(key, "up" | "down")
         {
-            let mut draft = self.look.settings.clone();
+            let mut draft = Settings {
+                sizes: self.look.settings.sizes,
+                leading: self.look.settings.leading,
+                zoom: self.look.settings.zoom,
+                ..Settings::default()
+            };
             number.typed(&mut draft, &self.look.input.read(cx).value());
             number.step(&mut draft, if key == "up" { 1 } else { -1 });
             self.look.input.update(cx, |d, cx| {

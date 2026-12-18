@@ -1,10 +1,10 @@
-//! GPUI color, font and value editors. The pointer and keyboard paths share
+//! GPUI color and value editors. The pointer and keyboard paths share
 //! the same HSV model so a gray keeps its last hue and black its saturation.
 use super::{
     colors::{BLACK, Color, Hsv, WHITE},
     editor::{Change, Editor, Track},
     panel::{COLORS, button, glyph, height},
-    settings::{Number, Role as TextRole},
+    settings::Number,
     themes::DESIGN,
     *,
 };
@@ -30,6 +30,13 @@ fn gradient(angle: f32, start: u32, end: u32) -> Background {
         linear_color_stop(rgba(start), 0.),
         linear_color_stop(rgba(end), 1.),
     )
+}
+fn thumb_size() -> Pixels {
+    zoom_px(if touch_controls() { 22. } else { 16. })
+}
+fn slider_position(bounds: Bounds<Pixels>, at: Point<Pixels>, thumb: Pixels) -> f64 {
+    let x = f32::from(at.x - bounds.left() - thumb * 0.5);
+    f64::from((x / f32::from(bounds.size.width - thumb).max(1.)).clamp(0., 1.))
 }
 fn coords(bounds: Bounds<Pixels>, point: Point<Pixels>) -> (f64, f64) {
     let fraction =
@@ -197,7 +204,7 @@ impl Studio {
                 );
             }
         } else {
-            self.update_fraction(track, x, w, cx);
+            self.update_fraction(track, slider_position(b, point, thumb_size()), w, cx);
         }
     }
     pub(super) fn capture_look_drag(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -278,7 +285,7 @@ impl Studio {
             ("Contrast", -1., 1., 0.1, p.accent_strong)
         };
         let value = from + (to - from) * fraction;
-        let diameter = zoom_px(if touch_controls() { 22. } else { 16. });
+        let diameter = thumb_size();
         let thumb = center()
             .absolute()
             .left(relative(fraction as f32))
@@ -295,6 +302,15 @@ impl Studio {
             .min_w_0()
             .flex()
             .items_center()
+            .aria_value(if track == Track::Contrast {
+                if value.abs() < 0.00001 {
+                    "Default".to_owned()
+                } else {
+                    format!("{:+.0}%", value * 100.)
+                }
+            } else {
+                format!("{value:.0}°")
+            })
             .aria_numeric_value(value)
             .aria_min_numeric_value(from)
             .aria_max_numeric_value(to)
@@ -320,7 +336,7 @@ impl Studio {
         let pad = hit_track(Track::Pad, "Saturation and brightness", cx)
             .track_focus(&view.pad_focus)
             .w_full()
-            .h(zoom_px(132.))
+            .h(zoom_px(if touch_controls() { 180. } else { 132. }))
             .flex_none()
             .rounded(radius(7.))
             .bg(gradient(90., WHITE.alpha(1.), hue(hsv.h).alpha(1.)))
@@ -398,27 +414,37 @@ impl Studio {
             )))
             .child(entry);
         if key == "accent" {
-            let mut choices = row()
+            let mut choices = col()
                 .id("suggested-colors")
                 .w_full()
-                .flex_wrap()
-                .gap(zoom_px(5.))
+                .gap(zoom_px(9.))
                 .role(Role::Group)
                 .aria_label("Suggestions");
             let mode = if p.dark { "dark" } else { "light" };
-            for (i, (name, color)) in DESIGN.accents[mode].iter().enumerate() {
-                let color = *color;
-                let active = value.rgb() == color.rgb();
-                let tip = name.clone();
-                choices = choices.child(
-                    button(("suggestion", i), name.clone(), Change::Color(color), cx)
-                        .size(control_px(22.))
-                        .bg(rgb(color.rgb()))
-                        .rounded_full()
-                        .hover(move |d| d.bg(rgb(color.rgb())).opacity(0.85))
-                        .when(active, |d| d.child(icon("check", 13., color.ink().rgb())))
-                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
-                );
+            let count = if touch_controls() { 5 } else { 10 };
+            for (row_index, colors) in DESIGN.accents[mode].chunks(count).enumerate() {
+                let mut line = row().w_full().justify_between().gap(zoom_px(3.));
+                for (index, (name, color)) in colors.iter().enumerate() {
+                    let i = row_index * count + index;
+                    let color = *color;
+                    let active = value.rgb() == color.rgb();
+                    let tip = name.clone();
+                    line = line.child(
+                        button(("suggestion", i), name.clone(), Change::Color(color), cx)
+                            .size(zoom_px(if touch_controls() { 36. } else { 19. }))
+                            .aria_toggled(if active {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                            .bg(rgb(color.rgb()))
+                            .rounded_full()
+                            .hover(move |d| d.bg(rgb(color.rgb())).opacity(0.85))
+                            .when(active, |d| d.child(icon("check", 13., color.ink().rgb())))
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                    );
+                }
+                choices = choices.child(line);
             }
             body = body.child(choices);
         }
@@ -442,80 +468,6 @@ impl Studio {
         body
     }
 
-    fn font_editor(&self, role: TextRole, high: f32, cx: &Context<Self>) -> Div {
-        let p = palette();
-        let view = &self.look;
-        let mut body = col().w_full().gap(zoom_px(10.)).child(
-            Input::new(&view.input)
-                .aria_label("Find a font")
-                .with_size(ControlSize::Size(ui_px(15.))),
-        );
-        let mut list = col()
-            .id("font-options")
-            .role(Role::ListBox)
-            .aria_label("Fonts")
-            .w_full()
-            .max_h(px((high * 0.47).min(f32::from(control_px(310.))).max(1.)))
-            .overflow_y_scroll()
-            .track_scroll(&view.popup_scroll);
-        for (i, (key, name)) in view.matches(role, cx).into_iter().enumerate() {
-            let current = key == view.settings.fonts[role as usize];
-            let active = i == view.font_index;
-            list = list.child(
-                button(
-                    ("font", i),
-                    name.to_owned(),
-                    Change::Font(role, key.to_owned()),
-                    cx,
-                )
-                .role(Role::ListBoxOption)
-                .aria_selected(current)
-                .tab_stop(false)
-                .h(height())
-                .w_full()
-                .justify_start()
-                .flex_none()
-                .px(zoom_px(9.))
-                .gap(zoom_px(6.))
-                .when(active, |d| d.bg(rgb(p.fill)))
-                .child(
-                    label(
-                        name.to_owned(),
-                        13.,
-                        if current { p.accent_text } else { p.txt },
-                    )
-                    .flex_1()
-                    .truncate(),
-                )
-                .when(current, |d| d.child(icon("check", 15., p.accent_strong))),
-            );
-        }
-        body = body.child(
-            div()
-                .w_full()
-                .relative()
-                .child(list)
-                .child(base::Scrollbar::vertical(&view.popup_scroll)),
-        );
-        #[cfg(target_family = "wasm")]
-        if !view.fonts.listed && fonts::can_list_fonts() {
-            body = body.child(
-                button("local-fonts", "Device fonts", Change::List, cx)
-                    .h(height())
-                    .child(label(
-                        if view.fonts.listing {
-                            "Loading…"
-                        } else {
-                            "Device fonts"
-                        },
-                        13.,
-                        p.sub,
-                    )),
-            );
-        }
-        body
-    }
-
     pub(super) fn look_popup(
         &self,
         editor: Editor,
@@ -529,7 +481,6 @@ impl Studio {
             Editor::Name => ("Theme name", "Save", 310.),
             Editor::Import => ("Import theme", "Import", 465.),
             Editor::ConfirmDelete => ("Delete theme", "Delete", 300.),
-            Editor::Font(role) => (role.label(), "", 320.),
             Editor::Number(n) => (
                 match n {
                     Number::Size(role) => role.label(),
@@ -552,7 +503,6 @@ impl Studio {
                     .aria_label(caption)
                     .with_size(ControlSize::Size(ui_px(15.))),
             ),
-            Editor::Font(role) => self.font_editor(role, high, cx),
             Editor::ConfirmDelete => label(format!("Delete “{}”?", view.theme().name), 13., p.sub),
             Editor::Color(key, hsv) => self.color_editor(key, hsv, cx),
         };
@@ -563,7 +513,7 @@ impl Studio {
         let local_y = f32::from(at.y).clamp(0., high.max(0.));
         let above = local_y > high * 0.5;
         let room = if above { local_y } else { high - local_y };
-        let anchored = matches!(editor, Editor::Color(..) | Editor::Font(_))
+        let anchored = matches!(editor, Editor::Color(..))
             && !touch_controls()
             && width > wide * 1.6
             && room >= f32::from(ui_px(310.));
@@ -661,6 +611,23 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::{Bounds, Hsv, coords, pad_key, point, px, size, slide_key};
+    #[test]
+    fn slider_pointer_tracks_the_center_of_the_thumb() {
+        let b = Bounds::new(point(px(32.), px(0.)), size(px(200.), px(40.)));
+        for (x, want) in [
+            (0., 0.),
+            (42., 0.),
+            (87., 0.25),
+            (132., 0.5),
+            (222., 1.),
+            (310., 1.),
+        ] {
+            assert_eq!(
+                super::slider_position(b, point(px(x), px(16.)), px(20.)),
+                want
+            );
+        }
+    }
     #[test]
     fn saturation_keeps_hue_and_clamps_beyond_the_captured_area() {
         let b = Bounds::new(point(px(40.), px(80.)), size(px(120.), px(50.)));

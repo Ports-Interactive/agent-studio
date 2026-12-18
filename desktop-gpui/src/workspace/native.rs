@@ -14,6 +14,7 @@ const BATCH_BYTES: u64 = 16 * 1024 * 1024;
 
 pub struct Native {
     pub client: Client,
+    pub window: super::window::WindowLink,
     writes: mpsc::Sender<Write>,
     events: Sender<Signal>,
 }
@@ -221,7 +222,7 @@ fn save(client: &Client, writer: &mut PatchWriter, patch: &Patch) -> Result<(), 
     })
 }
 
-fn worker(name: &str, run: impl FnOnce() + Send + 'static) -> Result<(), String> {
+pub(super) fn worker(name: &str, run: impl FnOnce() + Send + 'static) -> Result<(), String> {
     thread::Builder::new()
         .name(format!("studio-{name}"))
         .spawn(run)
@@ -254,6 +255,8 @@ impl Native {
         store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
         let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
         let (writes, queue) = mpsc::channel();
+        let window = super::window::WindowLink::start(path, &client, &events)?;
+        let shell = window.shell.clone();
         let writer = client.clone();
         let tx = events.clone();
         worker("persistence", move || {
@@ -281,6 +284,7 @@ impl Native {
                     Write::Close => break,
                 }
             }
+            shell.shutdown();
             writer.shutdown();
             emit(&tx, Signal::Closed);
         })?;
@@ -295,6 +299,7 @@ impl Native {
         })?;
         let native = Self {
             client,
+            window,
             writes,
             events,
         };

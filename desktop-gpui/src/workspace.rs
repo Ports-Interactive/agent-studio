@@ -23,7 +23,10 @@ mod panels;
 mod persistence;
 mod probe;
 mod relay;
+mod settings;
 mod sidebar;
+#[cfg(not(target_family = "wasm"))]
+mod window;
 
 pub(super) fn demo() -> bool {
     #[cfg(target_family = "wasm")]
@@ -55,6 +58,8 @@ struct Opened {
 enum Signal {
     #[cfg(not(target_family = "wasm"))]
     Opened(Result<Box<Opened>, String>),
+    #[cfg(not(target_family = "wasm"))]
+    Platform(studio_platform::Event),
     Run(String, Result<RunEvent, String>),
     Finished(String, Reply),
     #[cfg(not(target_family = "wasm"))]
@@ -126,6 +131,8 @@ pub(super) struct Workspace {
     native: Option<native::Native>,
     environment: String,
     link: relay::Link,
+    prefs: settings::Preferences,
+    sidebar_focus: FocusHandle,
     ready: bool,
     error: Option<String>,
     warning: Option<String>,
@@ -186,6 +193,8 @@ impl Workspace {
             native: None,
             environment: String::new(),
             link: Default::default(),
+            prefs: Default::default(),
+            sidebar_focus: cx.focus_handle(),
             ready: false,
             error: None,
             warning: None,
@@ -339,6 +348,8 @@ impl Studio {
         cx.notify();
     }
     pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        self.load_preferences(cx);
         #[cfg(not(target_family = "wasm"))]
         let (send, receive) = async_channel::unbounded();
         #[cfg(not(target_family = "wasm"))]
@@ -371,6 +382,12 @@ impl Studio {
         .detach();
     }
     fn signal(&mut self, signal: Signal, w: &mut Window, cx: &mut Context<Self>) {
+        // The final save completed before this point. Late cancellation and
+        // disconnection notices cannot enqueue another write to a stopped host.
+        #[cfg(not(target_family = "wasm"))]
+        if self.ws().sync.closed && !matches!(signal, Signal::Closed) {
+            return;
+        }
         match signal {
             #[cfg(not(target_family = "wasm"))]
             Signal::Opened(result) => match result {
@@ -390,6 +407,8 @@ impl Studio {
                     ws.environment = environment_id;
                     ws.warning = warning;
                     ws.ready = true;
+                    self.attach_window(w, cx);
+                    self.load_preferences(cx);
                     self.setup_bridge(w, cx);
                     self.resume_selection(w, cx);
                     for id in follow {
@@ -408,6 +427,8 @@ impl Studio {
                 }
                 Err(e) => self.ws_mut().error = Some(e),
             },
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Platform(event) => self.window_event(event, w, cx),
             Signal::Result(ticket, result) => {
                 if let Some(callback) = self.ws_mut().calls.remove(&ticket) {
                     callback(self, result, w, cx);

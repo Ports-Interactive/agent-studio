@@ -19,6 +19,7 @@ mod backdrop;
 mod browser;
 mod chat;
 pub mod controls;
+pub mod device_prefs;
 mod engine;
 mod preview;
 mod reasoning;
@@ -1019,9 +1020,13 @@ fn profile_dir() -> Option<&'static std::path::Path> {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
-    if studio_host::run_helper() {
+    if studio_host::run_helper() || studio_platform::run_helper() {
         return;
     }
+    if profile_dir().is_some_and(studio_platform::activate_existing) {
+        return;
+    }
+    let _prefs = device_prefs::prepare(profile_dir());
     let _appearance = appearance::prepare_device(profile_dir());
     if let Some(path) = std::env::var_os("STUDIO_PREVIEW_LOG") {
         std::panic::set_hook(Box::new(move |panic| {

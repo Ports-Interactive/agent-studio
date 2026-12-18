@@ -325,7 +325,14 @@ impl Studio {
     ) {
         match name {
             "studio-sign-in" => self.sign_in_event(data, w, cx),
-            "studio-show-window" => w.activate_window(),
+            "studio-show-window" => {
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(host) = &self.ws().native {
+                    host.window.shell.show();
+                }
+                #[cfg(target_family = "wasm")]
+                w.activate_window();
+            }
             "studio-notification-open" => {
                 if let Some(id) = data.as_str()
                     && self.ws().store.get(id).is_some()

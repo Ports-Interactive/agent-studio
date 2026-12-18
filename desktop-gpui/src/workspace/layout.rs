@@ -71,6 +71,8 @@ impl Studio {
         }
         self.capture_draft(cx);
         self.ws_mut().page = page;
+        #[cfg(not(target_family = "wasm"))]
+        self.window_heartbeat(w);
         self.ws_mut().panel = None;
         self.drawer = false;
         self.stop_scroll();
@@ -94,6 +96,18 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if k.modifiers.control
+            && k.key == "r"
+            && !k.modifiers.shift
+            && !k.modifiers.alt
+            && let Some(host) = self.ws().native.as_ref()
+        {
+            host.window.shell.reload();
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.ws().media.preview.is_some() {
             if k.key == "escape" {
                 self.dismiss_image(w, cx);
@@ -373,7 +387,7 @@ impl Studio {
         let side = if self.collapsed || compact {
             0.
         } else {
-            (self.side * zoom()).min(width * 0.36)
+            self.preferred_sidebar(width)
         };
         if !compact {
             self.drawer = false;
@@ -392,7 +406,7 @@ impl Studio {
             if side > 0. {
                 root = root
                     .child(self.navigation(side, w, cx))
-                    .child(self.grip(1, cx));
+                    .child(self.sidebar_divider(cx));
             }
             let mut middle = col()
                 .flex_1()
@@ -468,17 +482,20 @@ impl Studio {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
             root = root
-                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                     if s.drag == 1 {
                         if e.pressed_button.is_none() {
-                            s.drag = 0;
+                            s.finish_sidebar(false, cx);
                             return;
                         }
-                        s.side = (f32::from(e.position.x) / zoom()).clamp(206., 400.);
+                        s.resize_sidebar(f32::from(e.position.x), w);
                         cx.notify();
                     }
                 }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = 0));
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, cx| s.finish_sidebar(false, cx)),
+                );
         } else {
             #[cfg(not(target_family = "wasm"))]
             {
@@ -537,11 +554,22 @@ impl Studio {
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
+            "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
+            "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
             ,"provider":ws.ready.then(||ws.settings().provider.id()),
             "outcome":ws.selected().and_then(|c|c.messages.last()).map(|m|m.status),
             "questions":ws.selected().and_then(Conversation::running).map_or(0,|m|m.list("questions").iter().filter(|v|v["status"]=="pending").count())
         }));
+        #[cfg(not(target_family = "wasm"))]
+        let report = report.map(|mut report| {
+            report["window"] = ws
+                .native
+                .as_ref()
+                .map(|h| h.window.report())
+                .unwrap_or_default();
+            report
+        });
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {

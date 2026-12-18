@@ -111,6 +111,10 @@ impl Studio {
         self.flush(w, cx);
     }
     pub(super) fn flush(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.ws().sync.closed {
+            return;
+        }
         if !self.ws().ready {
             return;
         }
@@ -193,6 +197,15 @@ impl Studio {
             return false;
         }
         self.capture_draft(cx);
+        if self
+            .ws()
+            .native
+            .as_ref()
+            .is_some_and(|host| !host.window.shell.request_close())
+        {
+            self.flush(w, cx);
+            return false;
+        }
         let state = &mut self.ws_mut().sync;
         state.closing = true;
         self.retry_save(w, cx);

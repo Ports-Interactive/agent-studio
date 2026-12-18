@@ -6,6 +6,7 @@ impl Studio {
         self.leave_appearance(cx);
         self.ws_mut().media.clear(cx);
         let mut next = Workspace::new(w, cx);
+        next.prefs = std::mem::take(&mut self.ws_mut().prefs);
         next.link.bridge = self.ws_mut().link.bridge.take();
         next.link.phase = self.ws().link.phase;
         *self.ws_mut() = next;

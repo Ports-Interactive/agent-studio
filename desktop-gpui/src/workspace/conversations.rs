@@ -111,6 +111,8 @@ impl Studio {
         self.session = self.session.wrapping_add(1);
         self.refresh_rows(false);
         self.set_composer(draft, w, cx);
+        #[cfg(not(target_family = "wasm"))]
+        self.window_heartbeat(w);
         self.hydrate(id, cx);
         let account = self.ws().connection().to_owned();
         if !self.ws().models.contains_key(&account) && self.ws().authenticated(&account) {
@@ -363,6 +365,8 @@ impl Studio {
         let run_id = run.run_id.clone();
         self.ws_mut().warning = None;
         if self.ws().active == id {
+            #[cfg(not(target_family = "wasm"))]
+            self.window_heartbeat(w);
             self.history = false;
             self.refresh_rows(true);
             self.update_hint(w, cx);

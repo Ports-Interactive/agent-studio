@@ -863,8 +863,14 @@ impl Studio {
     pub(crate) fn appearance_panel(&self, width: f32, high: f32, cx: &Context<Self>) -> Div {
         let view = &self.look;
         let p = palette();
+        let outer = f32::from(zoom_px(if width < 540. { 12. } else { 36. }));
+        let card = if self.workspace.is_some() {
+            (width - 2. * outer).min(f32::from(ui_px(720.))).max(1.)
+        } else {
+            width
+        };
         let inset = f32::from(zoom_px(if width < 540. { 14. } else { 20. }));
-        let inner = (width - 2. * inset).max(1.);
+        let inner = (card - 2. * inset - if self.workspace.is_some() { 2. } else { 0. }).max(1.);
         let two = inner >= f32::from(ui_px(640.));
         let left = if two {
             (inner - f32::from(zoom_px(24.))) * 0.5
@@ -892,6 +898,9 @@ impl Studio {
             .pb(zoom_px(25.))
             .pt(zoom_px(14.))
             .gap(zoom_px(16.))
+            .when(self.workspace.is_some(), |d| {
+                d.child(self.settings_heading("palette", "Appearance"))
+            })
             .child(
                 row().child(
                     div()
@@ -969,6 +978,9 @@ impl Studio {
         } else {
             view.sample_top.set(px(0.));
             body = body.child(sample()).child(groups);
+        }
+        if self.workspace.is_some() {
+            body = self.settings_sections(body, card, outer, cx);
         }
         let scroll = col()
             .id("appearance-scroll")

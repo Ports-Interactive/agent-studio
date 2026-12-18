@@ -182,10 +182,139 @@ async function shutdown() {
   }
   throw Error('Window did not close');
 }
+async function secondInstance() {
+  assert(frame.state.window?.attached, 'Missing native shell handle');
+  const before = frame.state.window.restored;
+  const original = pid;
+  const duplicate = await desktop.start(exe, out);
+  assert.notEqual(original, duplicate);
+  const untilExit = Date.now() + 15000;
+  while (Date.now() < untilExit) {
+    try {
+      process.kill(duplicate, 0);
+    } catch {
+      await until(
+        (s) => s.pid === original && s.window.restored > before,
+        'Activate original window',
+      );
+      assert(!(await closed()));
+      console.log('Handed the second launch to the original GPUI window');
+      return;
+    }
+    await pause(50);
+  }
+  if ((await desktop.windows(duplicate)).some((w) => w.title.startsWith('[GPUI workspace]'))) {
+    process.kill(duplicate);
+  }
+  throw Error('Second instance stayed open');
+}
 async function type(text) {
   const n = frame.state.draft;
   assert(await desktop.type(handle, text, 18));
   await until((s) => s.draft === n + text.length, 'Type in composer');
+}
+function input(action, x = 0, y = 0, delta = 0) {
+  const {
+    window: w,
+    state: { scale, width },
+  } = frame;
+  execFileSync(
+    join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      join(top, 'qa/window-input.ps1'),
+      '-Parent',
+      String(process.pid),
+      '-Application',
+      String(pid),
+      '-Window',
+      String(handle),
+      '-Action',
+      action,
+      '-X',
+      String(Math.round(w.x + (w.width - width * scale) / 2 + x * scale)),
+      '-Y',
+      String(Math.round(w.y + y * scale)),
+      '-Delta',
+      String(delta),
+    ],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+}
+async function windowJourney() {
+  await send('[hold]');
+  await until((s) => s.running === 1 && !s.saving && s.window.activeChat, 'Held run visibility');
+  await click(603, 593);
+  await type('Through two reloads');
+  await until((s) => !s.saving, 'Persist draft before reload');
+  const chat = saved().chats[0],
+    session = saved().meta.appSessions[0].id;
+  const draft = frame.state.draft;
+  input('reload');
+  await until(
+    (s) => s.window.reloads === 1 && s.running === 1 && s.draft === draft && !s.saving,
+    'Ctrl+R during reply',
+    8000,
+  );
+  await shot('reloaded');
+  await press('settings');
+  await until((s) => s.page === 'Settings' && !s.window.activeChat, 'Open settings');
+  await shot('settings');
+  input('wheel', 555, 418, -12000);
+  await until(
+    (s) => s.controls['reload-window']?.[1] > 50 && s.controls['reload-window'][1] < 710,
+    'Background settings',
+  );
+  await shot('background');
+  // This profile refuses Explorer registration. The disabled setting must
+  // not write tray.json. The platform tests cover atomic setting changes.
+  assert(frame.state.window.tray);
+  await press('tray-close');
+  assert(!existsSync(join(profile, 'tray.json')));
+  await press('reload-window');
+  await until(
+    (s) =>
+      s.page === 'Chats' &&
+      s.window.reloads === 2 &&
+      s.running === 1 &&
+      s.draft === draft &&
+      s.window.activeChat,
+    'Reload from Settings',
+    8000,
+  );
+  await press('steer');
+  await until(
+    (s) => !s.running && !s.draft && s.outcome === 'complete' && !s.saving,
+    'Steer original stream',
+    8000,
+  );
+  await shot('after-reload');
+  const { meta, chats } = saved();
+  assert.equal(chats.length, 1);
+  assert.equal(meta.appSessions.length, 1);
+  assert.equal(meta.appSessions[0].id, session);
+  assert.equal(chats[0].id, chat.id);
+  assert.equal(chats[0].messages.length, 2);
+  assert.equal(chats[0].messages[1].runId, chat.messages[1].runId);
+  assert.equal(chats[0].messages[1].steering.length, 1);
+  await press('sidebar-width');
+  await until((s) => s.sidebarFocus && !s.drag, 'Focus sidebar width', 4200);
+  const original = frame.state.sidebarWidth;
+  input('right');
+  await until((s) => s.sidebarWidth === original + 10, 'Resize focused sidebar', 4200);
+  await shutdown();
+  assert(!existsSync(join(profile, 'tray.json')));
+  writeFileSync(join(profile, 'tray.json'), JSON.stringify({ closeToTray: false }), { flag: 'wx' });
+  await start();
+  assert.equal(JSON.parse(readFileSync(join(profile, 'tray.json'))).closeToTray, false);
+  await until((s) => s.sidebarWidth === original + 10 && !s.window.tray, 'Read device preferences');
+  await shot('restarted');
+  assert(!JSON.stringify(saved().meta).includes('sidebar-width'));
+  console.log(
+    'Window handoff, visibility, held reply, draft, reload, steering and preference restoration passed',
+  );
 }
 function saved() {
   const index = JSON.parse(readFileSync(join(profile, 'workspace.json'), 'utf8'));
@@ -334,7 +463,10 @@ async function attachments() {
 try {
   await start();
   await shot('welcome');
-  if (process.argv.includes('--images')) {
+  if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
+  if (process.argv.includes('--window')) {
+    await windowJourney();
+  } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (process.argv.includes('--paired')) {
     await paired();
@@ -479,7 +611,7 @@ try {
     await shot('recovered');
   }
   await shutdown();
-  if (!process.argv.some((arg) => ['--start', '--paired', '--images'].includes(arg))) {
+  if (!process.argv.some((arg) => ['--start', '--paired', '--images', '--window'].includes(arg))) {
     const original = saved().chats.find((c) => c.messages.length === 8);
     assert.equal(original.messages[2].blocks[0].text, 'Restored draft');
     assert.equal(original.messages[5].questions[0].status, 'answered');

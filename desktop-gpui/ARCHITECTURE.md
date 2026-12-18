@@ -37,4 +37,8 @@ GPUI is the primary renderer on both targets. Keep and improve the preview's lis
 
 ### Scheduling and measurement
 
+The native process keeps a single controller per installation. A normal GPUI reload rebuilds the editors while their controller and run feeds remain attached. The request carries `preserveFeeds` so it cannot detach another subscriber or cancel active management tasks. Whole-controller recovery still lists live runs and follows their retained events. The [platform shell](platform/README.md) owns desktop activation, tray, badges and responsiveness checks. Storage and shell workers shut down after the closing view acknowledges saves. [Device preferences](DEVICE-PREFERENCES.md) and appearance stay separate from workspace metadata.
+
+Unsent images remain in the current device's memory. A prompt references the original bytes by hash only after storage verifies the digest. The send path checks the owning draft, account settings and run again after storage returns. The GPUI view retains originals for the current virtual rows, unsent drafts and active preview. Native checksums, decoding and file reads run on workers.
+
 Large reads, parsing, saving, process startup, system calls and network requests run on workers or asynchronous browser services. Avoid cloning all chats to send, save or render one. Keep counts and indices by id, cache only presentation and derived data, and maintain a stable viewport anchor for paused readers. Bind platform-specific dependencies behind target checks. Service workers cache public assets, never state. Keep device and network conditions with every performance claim.

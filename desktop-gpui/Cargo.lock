@@ -7382,9 +7382,11 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "studio-bridge",
  "studio-domain",
  "studio-host",
+ "studio-platform",
  "studio-relay",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -7429,6 +7431,21 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
+]
+
+[[package]]
+name = "studio-platform"
+version = "2.0.0-dev.1"
+dependencies = [
+ "chrono",
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "uuid",
+ "windows 0.61.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

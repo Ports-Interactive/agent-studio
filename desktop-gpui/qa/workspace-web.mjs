@@ -1,6 +1,7 @@
 // Imported by workspace-native.mjs --paired, after signing a private desktop into
 // the same disposable relay. Actions use the real GPUI hit regions and keyboard.
 import { chromium, webkit } from 'playwright';
+import { content } from './content-web.mjs';
 import { launch, phone } from './phone.mjs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -275,6 +276,11 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--paired-content')) {
+        await content({ page, state, screen, until, button, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       const prompt = 'From ' + name;
       await type(prompt);
       await button('submit');
@@ -355,6 +361,7 @@ export async function exerciseViewer(desktop) {
       );
       await images(chat);
       await forms(chat);
+      await content({ page, state, screen, until, button, type });
       const peer = await ctx.newPage();
       await peer.goto(relay.origin + '/?qa=1');
       await peer.waitForFunction(() => window.studioFrame?.ready);

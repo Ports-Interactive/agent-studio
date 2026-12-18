@@ -2,12 +2,14 @@
 // home, test CLI directory and private profile. No access to the user's active window.
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from 'node:fs';
 import { resolve, join, dirname, delimiter } from 'node:path';
@@ -363,6 +365,199 @@ async function paired() {
     await relay.close();
   }
 }
+async function content() {
+  const hidden = async () => {
+    await until((s) => !s.viewer.visible && !s.viewer.modal, 'Dismiss viewer');
+    // Native children are owned by a separate STA. The GPUI probe reports
+    // its latest placement request, so confirm actual disposal independently.
+    const end = Date.now() + 5000;
+    while ((await desktop.children(handle)).some((w) => w.visible && w.class === 'WRY_WEBVIEW')) {
+      assert(Date.now() < end, 'Closed viewer still intercepts input');
+      await pause(20);
+    }
+  };
+  const closeFile = async () => {
+    await until(
+      (s) =>
+        s.viewer.files &&
+        s.viewer.loaded &&
+        !s.controls['document-close'] &&
+        s.viewer.frames.length === 1,
+      'Embedded toolbar',
+    );
+    const [[x, y, width]] = frame.state.viewer.frames;
+    const scale = frame.state.scale;
+    const px = Math.round(
+      frame.window.x +
+        (frame.window.width - frame.state.width * scale) / 2 +
+        (x + width - 24) * scale,
+    );
+    const py = Math.round(frame.window.y + (y + 21) * scale);
+    const targets = await desktop.hit(px, py);
+    assert(targets.some((t) => t.window === handle) && targets[0].window !== handle);
+    await desktop.click(px, py);
+  };
+  const loaded = async (modal = false) => {
+    await until(
+      (s) =>
+        (s.viewer.modal === modal && s.viewer.loaded === 1 && !s.viewer.errors) || s.viewer.errors,
+      'Load a single document',
+      45000,
+    );
+    assert.equal(frame.state.viewer.errors, 0, 'Unexpected embedded document error');
+    const [[x, y, width, height]] = frame.state.viewer.frames;
+    assert(width > 100 && height > 10 && x >= 0 && y >= 0);
+    assert(
+      x + width <= Math.ceil(frame.state.width) && y + height <= Math.ceil(frame.state.height),
+    );
+    return [x, y, width, height];
+  };
+  const next = async () => {
+    await press('nav-add');
+    await until(
+      (s) => !s.messages && !s.draft && !s.viewer.visible,
+      'Fresh chat clears the renderer',
+    );
+  };
+  async function tool(name, field) {
+    await send('[' + name + ']');
+    await until(
+      (s) => !s.saving && !s.running && s.messages === 2 && s.outcome !== 'running',
+      'Complete ' + name,
+    );
+    assert.equal(frame.state.outcome, 'complete', name);
+    const chat = saved().chats.find((c) => c.messages[0]?.blocks[0]?.text === '[' + name + ']');
+    assert.equal(chat.messages[1][field]?.length, 1, field);
+    return chat;
+  }
+  const atlas = await tool('artifact', 'artifacts');
+  const original = await loaded();
+  assert(frame.state.viewer.docked);
+  await shot('artifact-beside');
+  const downloads = join(profile, 'exports');
+  const exports = () =>
+    existsSync(downloads)
+      ? readdirSync(downloads).filter((f) => /^agent-studio-Atlas-[a-f0-9-]+\.html$/.test(f))
+      : [];
+  const source = atlas.messages[1].artifacts[0].source;
+  for (let i = 1; i <= 2; i++) {
+    await press('document-download');
+    await until(() => exports().length === i, 'Save a unique artifact copy');
+    assert(exports().every((f) => readFileSync(join(downloads, f), 'utf8') === source));
+  }
+  const [x, y, width, height] = original;
+  const px = Math.round(
+    frame.window.x +
+      (frame.window.width - frame.state.width * frame.state.scale) / 2 +
+      (x + width / 2) * frame.state.scale,
+  );
+  const py = Math.round(frame.window.y + (y + height / 2) * frame.state.scale);
+  const hosts = await desktop.hit(px, py);
+  assert(
+    hosts.some((item) => item.window !== handle),
+    'Expected a WebView inside this frame',
+  );
+  const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
+  async function placeWidth(name) {
+    const path = join(out, name + '.png');
+    await desktop.picture(hosts[0].window, path);
+    const image = PNG.sync.read(readFileSync(path));
+    const scale = frame.state.scale;
+    // Measure the ink extent of the sample paragraph only, outside the
+    // title and the button. The click shortens "Portugal" to "Brasil".
+    let right = 0;
+    for (let dy = Math.round(91 * scale); dy < Math.round(121 * scale); dy++) {
+      for (let dx = Math.round(30 * scale); dx < Math.round(130 * scale); dx++) {
+        if (image.data[4 * (dy * image.width + dx)] > 155) right = Math.max(right, dx);
+      }
+    }
+    return right / scale;
+  }
+  const before = await placeWidth('artifact-child');
+  assert(before > 86, 'Expected Portugal in the preview');
+  const target = await desktop.click(
+    Math.round(px + (77 - width / 2) * frame.state.scale),
+    Math.round(py + (150 - height / 2) * frame.state.scale),
+  );
+  assert.equal(target.window, hosts[0].window);
+  let after = before;
+  for (let i = 0; i < 24 && after === before; i++) {
+    await pause(50);
+    after = await placeWidth('artifact-interacted');
+  }
+  assert(after > 58 && after < before - 10, 'Preview did not respond to pointer input');
+  await press('document-source');
+  await until((s) => s.viewer.source && !s.viewer.visible, 'Show isolated source');
+  await shot('artifact-source');
+  await press('document-source');
+  await loaded();
+  await pause(150);
+  assert.equal(await placeWidth('artifact-resumed'), after);
+  await press('resize-document');
+  await until((s) => !s.drag, 'Focus the document resize handle');
+  input('left');
+  await until((s) => s.viewer.width && s.viewer.frames[0]?.[2] > width, 'Resize to the left');
+  const preferred = frame.state.viewer.width;
+  assert(!JSON.stringify(saved().meta).includes('artifact-panel-width'));
+  await press('document-mode');
+  const large = await loaded(true);
+  assert(large[2] > width);
+  await shot('artifact-modal');
+  await press('document-mode');
+  assert((await loaded())[2] > width);
+  assert.equal(frame.state.viewer.width, preferred);
+  await press('document-reload');
+  await pause(350);
+  await loaded();
+  await next();
+  await press('open-' + atlas.id);
+  await loaded();
+  await press('document-close');
+  await hidden();
+  await press(/^open-page-/);
+  await loaded(true);
+  await press('document-close');
+  await hidden();
+  await next();
+  const focus = await desktop.focused(handle);
+  assert.equal(focus[0]?.window, handle, 'Typing returns to GPUI after interacting with the page');
+  const visual = await tool('visual', 'visualizations');
+  assert.equal(visual.messages[1].visualizations[0].revision, 2);
+  await loaded();
+  await shot('visual-inline');
+  await press(/^visual-expand-/);
+  await loaded(true);
+  await press('document-close');
+  await loaded();
+  for (const name of ['files', 'compare', 'models', 'screen']) {
+    await next();
+    const chat = await tool(
+      name,
+      name === 'screen' ? 'screens' : name === 'files' ? 'extraSentFiles' : 'sentFiles',
+    );
+    const control = name === 'screen' ? /^screen-/ : /^open-files-.*-0$/;
+    await press(control);
+    await loaded(true);
+    await shot(name);
+    if (name === 'screen') await press('document-close');
+    else await closeFile();
+    await hidden();
+    if (name === 'files') {
+      const files = chat.messages[1].extraSentFiles[0].files;
+      assert.equal(files.length, 4);
+      for (let i = 1; i < files.length; i++) {
+        await press(new RegExp('^open-files-.*-' + i + '$'));
+        await loaded(true);
+        await shot('file-' + i);
+        await closeFile();
+        await hidden();
+      }
+    }
+  }
+  console.log(
+    'Native document panels, revisioned visual, file sets, comparisons and screen passed',
+  );
+}
 async function plans() {
   const plan = async () => {
     if (!frame.state.plan) await press('plan-mode');
@@ -599,13 +794,15 @@ try {
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
   if (process.argv.includes('--window')) {
     await windowJourney();
+  } else if (process.argv.includes('--content')) {
+    await content();
   } else if (process.argv.includes('--plans')) {
     await plans();
   } else if (process.argv.includes('--forms')) {
     await forms();
   } else if (process.argv.includes('--images')) {
     await attachments();
-  } else if (process.argv.includes('--paired')) {
+  } else if (process.argv.includes('--paired') || process.argv.includes('--paired-content')) {
     await paired();
   } else if (!process.argv.includes('--start')) {
     await send('First message');
@@ -752,7 +949,16 @@ try {
   await shutdown();
   if (
     !process.argv.some((arg) =>
-      ['--start', '--paired', '--images', '--window', '--forms', '--plans'].includes(arg),
+      [
+        '--start',
+        '--paired',
+        '--images',
+        '--window',
+        '--forms',
+        '--plans',
+        '--content',
+        '--paired-content',
+      ].includes(arg),
     )
   ) {
     const original = saved().chats.find((c) => c.messages.length === 8);

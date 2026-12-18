@@ -1,0 +1,142 @@
+// Part of the paired isolated native host / relay / phone journey. These checks
+// drive the outer GPUI controls and inspect the actual inner document separately.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { expect } from '@playwright/test';
+
+export async function content({ page, state, screen, until, button, type }) {
+  const frame = () => page.frameLocator('[data-studio-surface]:visible > iframe');
+  const inner = () => frame().frameLocator('iframe');
+  const matching = async (pattern) => {
+    const find = (s) => Object.keys(s.controls).find((name) => pattern.test(name));
+    const current = await until(find, 'Find ' + pattern);
+    await button(find(current));
+  };
+  const loaded = async (modal = true) => {
+    const f = await until(
+      (s) => (s.viewer?.loaded && s.viewer.modal === modal) || s.viewer?.errors,
+      'Place content in a visible browser frame',
+      25000,
+    );
+    assert.equal(f.viewer.errors, 0);
+    assert.equal(f.viewer.visible, 1);
+    await expect(page.locator('[data-studio-surface]:visible > iframe')).toHaveAttribute(
+      'sandbox',
+      'allow-scripts',
+    );
+  };
+  const close = async () => {
+    if ((await state()).viewer.files)
+      await frame().getByRole('button', { name: 'Close', exact: true }).tap();
+    else await button('document-close');
+    await until((s) => !s.viewer.modal && !s.viewer.visible && !s.viewer.cover, 'Close viewer');
+  };
+  const send = async (name) => {
+    if ((await state()).messages || (await state()).draft) await button('mobile-new');
+    await until((s) => !s.messages && !s.draft && !s.viewer.visible, 'Start a new phone chat');
+    await type('[' + name + ']');
+    await button('submit');
+    const f = await until(
+      (s) => !s.saving && s.messages === 2 && s.outcome !== 'running',
+      'Remote ' + name,
+      45000,
+    );
+    assert.equal(f.outcome, 'complete');
+    assert(!f.viewer.modal && !f.viewer.cover, 'Never automatically cover a phone chat');
+  };
+  await send('artifact');
+  await screen('page-card');
+  await matching(/^open-page-/);
+  await loaded();
+  await expect(frame().locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(inner().locator('#sample')).toHaveText('Portugal');
+  await inner().getByRole('button', { name: 'Next place' }).tap();
+  await expect(inner().locator('#sample')).toHaveText('Brasil');
+  await screen('page-preview');
+  const download = page.waitForEvent('download', { timeout: 12000 });
+  await button('document-download');
+  const result = await download;
+  assert.equal(result.suggestedFilename(), 'Atlas.html');
+  assert.match(readFileSync(await result.path(), 'utf8'), /<title>Atlas<\/title>/);
+  await button('document-source');
+  await until(
+    (s) => s.viewer.source && !s.viewer.visible,
+    'Show source without mounted preview on top',
+  );
+  await screen('page-code');
+  await button('document-source');
+  await loaded();
+  await expect(inner().locator('#sample')).toHaveText('Brasil');
+  await button('document-mode');
+  await until(
+    (s) => s.viewer.cover && !s.viewer.modal && s.viewer.docked,
+    'Switch to narrow panel',
+  );
+  await expect(inner().locator('#sample')).toHaveText('Brasil');
+  await button('document-reload');
+  await expect(inner().locator('#sample')).toHaveText('Portugal');
+  await close();
+
+  await send('visual');
+  await loaded(false);
+  await expect(inner().locator('p')).toHaveText('Indigo');
+  await inner().getByRole('button', { name: 'Next color' }).tap();
+  await expect(inner().locator('p')).toHaveText('Lime');
+  await screen('visual-inline');
+  await matching(/^visual-expand-/);
+  await loaded();
+  await expect(inner().locator('p')).toHaveText('Lime');
+  await button('document-close');
+  await loaded(false);
+  await expect(inner().locator('p')).toHaveText('Lime');
+
+  await send('files');
+  await screen('sent-files');
+  for (let i = 0; i < 4; i++) {
+    await matching(new RegExp('^open-files-.*-' + i + '$'));
+    await loaded();
+    switch (i) {
+      case 0:
+        await expect(frame().locator('img.picture')).toBeVisible({ timeout: 15000 });
+        break;
+      case 1:
+        await expect(frame().getByRole('heading', { name: 'Places' })).toBeVisible({
+          timeout: 15000,
+        });
+        break;
+      case 2:
+        await expect(frame().getByRole('table')).toContainText('Recife', { timeout: 15000 });
+        break;
+      case 3:
+        await expect(frame().locator('.model-canvas canvas,img.turn').first()).toBeVisible({
+          timeout: 35000,
+        });
+        break;
+    }
+    await screen('sent-' + i);
+    await close();
+  }
+  await send('compare');
+  await matching(/^open-files-/);
+  await loaded();
+  await expect(frame().locator('img.picture')).toHaveCount(2, { timeout: 20000 });
+  await frame().getByRole('button', { name: 'Zoom in', exact: true }).tap();
+  await frame().getByRole('radio', { name: 'Free' }).tap();
+  await screen('compare-images');
+  await close();
+  await send('models');
+  await matching(/^open-files-/);
+  await loaded();
+  await expect(frame().locator('.model-canvas canvas,img.turn')).toHaveCount(2, { timeout: 45000 });
+  await screen('compare-models');
+  await close();
+
+  await send('screen');
+  await matching(/^screen-/);
+  await loaded();
+  await inner().getByRole('button', { name: 'Read count' }).tap({ timeout: 18000 });
+  await expect(inner().locator('output')).toHaveText('3', { timeout: 25000 });
+  await screen('saved-screen');
+  await close();
+  console.log('Paired GPUI documents, comparison and host screen action passed');
+}

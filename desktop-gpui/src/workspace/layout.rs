@@ -141,6 +141,7 @@ impl Studio {
         match (ctrl, k.key.as_str()) {
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
             (false, "escape") if self.drawer => self.drawer = false,
+            (false, "escape") if self.ws().page == Page::Chats && self.escape_document(w, cx) => {}
             (false, "escape") if self.ws().page != Page::Chats => self.visit(Page::Chats, w, cx),
             (true, "n") => self.new_chat(None, w, cx),
             (true, "b") => self.toggle_nav(w, cx),
@@ -405,6 +406,11 @@ impl Studio {
             .text_size(ui_px(13.))
             .line_height(ui_px(19.))
             .overflow_hidden();
+        #[cfg(windows)]
+        {
+            root = root.capture_any_mouse_down(cx.listener(|s, _, _, _| s.reclaim_keyboard()));
+        }
+        let width_doc = self.layout_documents(width);
         if self.ws().ready && self.ws().error.is_none() {
             if side > 0. {
                 root = root
@@ -444,10 +450,35 @@ impl Studio {
             match ws.page {
                 Page::Chats => {
                     frame = self.file_target(frame, cx);
-                    frame = frame
-                        .child(self.chat_header(compact, cx))
-                        .child(self.feed(available, compact, cx))
-                        .child(self.editor(available, compact, w, cx));
+                    let space = available
+                        - width_doc
+                        - if width_doc > 0. {
+                            f32::from(zoom_px(6.))
+                        } else {
+                            0.
+                        };
+                    let narrow = compact || space < f32::from(control_px(580.));
+                    let chat = col()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .relative()
+                        .child(self.chat_header(narrow, cx))
+                        .child(self.feed(space, narrow, cx))
+                        .child(self.editor(space, narrow, w, cx));
+                    frame = frame.child(row().flex_1().min_h_0().w_full().child(chat).when(
+                        width_doc > 0.,
+                        |d| {
+                            d.child(self.document_divider(width_doc, cx)).child(
+                                col()
+                                    .w(px(width_doc))
+                                    .h_full()
+                                    .flex_none()
+                                    .child(self.document_panel(false, cx)),
+                            )
+                        },
+                    ));
                 }
                 Page::Settings => {
                     frame = frame.child(self.appearance_panel(available - 2., high - 2., cx))
@@ -456,6 +487,7 @@ impl Studio {
             }
             middle = middle.child(frame);
             root = root.child(middle);
+            root = root.children(self.document_over_chat(cx));
             if self.drawer {
                 root = root
                     .child(
@@ -486,6 +518,13 @@ impl Studio {
             }
             root = root
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                    if s.drag == 2 {
+                        if e.pressed_button.is_none() {
+                            s.end_document_resize(false, cx);
+                        } else {
+                            s.resize_document(e.position.x.into(), cx);
+                        }
+                    }
                     if s.drag == 1 {
                         if e.pressed_button.is_none() {
                             s.finish_sidebar(false, cx);
@@ -497,7 +536,10 @@ impl Studio {
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
-                    cx.listener(|s, _, _, cx| s.finish_sidebar(false, cx)),
+                    cx.listener(|s, _, _, cx| {
+                        s.finish_sidebar(false, cx);
+                        s.end_document_resize(false, cx);
+                    }),
                 );
         } else {
             #[cfg(not(target_family = "wasm"))]
@@ -547,6 +589,7 @@ impl Studio {
     fn probe(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let ws = self.ws();
         let probe = ws.inspect.clone();
+        let finish = self.finish_viewers();
         let report=probe.as_ref().map(|_|json!({
             "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),
             "error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
@@ -560,7 +603,7 @@ impl Studio {
             } else { "pending" },
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
-            "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),
+            "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
             "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,
@@ -582,6 +625,8 @@ impl Studio {
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {
+                let mut report = report;
+                finish(report.as_mut());
                 if let (Some(probe), Some(report)) = (probe, report) {
                     probe.paint(report, window);
                 }

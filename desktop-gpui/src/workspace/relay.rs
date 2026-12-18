@@ -63,8 +63,16 @@ impl Workspace {
         &self,
         id: String,
         method: &str,
-        args: Value,
+        mut args: Value,
     ) -> Result<(), String> {
+        // The command accepts Option<u64>. The relay distinguishes a
+        // missing head (whole document) from an invalid null or zero.
+        if method == "read_tool_output_document"
+            && let Some(map) = args.as_object_mut()
+            && map.get("head").is_some_and(Value::is_null)
+        {
+            map.remove("head");
+        }
         let method = match method {
             "list_models" => "models",
             "read_usage" => "usage",

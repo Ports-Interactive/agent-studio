@@ -247,15 +247,7 @@ impl Studio {
                     details = details.child(self.activity_rows(message, compact, cx));
                 }
             }
-            if !text.is_empty() {
-                details = details.child(markdown(
-                    format!("reply-{id}"),
-                    text,
-                    compact,
-                    self.chat_size,
-                    self.motion && message.running(),
-                ));
-            }
+            details = details.children(self.message_parts(message, &text, None, compact, cx));
             details = details.children(forms);
             if !message.running() {
                 if let Some(error) = message.get("usageLimit")["text"]
@@ -396,6 +388,9 @@ impl Studio {
                             }
                         }
                     }
+                }
+                Block::Activity { text, .. } if block.progress_id().is_some() => {
+                    rows = rows.children(self.message_parts(message, text, Some(i), compact, cx));
                 }
                 Block::Activity { text, .. } => {
                     rows = rows.child(

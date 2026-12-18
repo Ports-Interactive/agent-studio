@@ -399,7 +399,7 @@ impl Content {
 pub(crate) fn uuid(value: &str) -> bool {
     Uuid::parse_str(value).is_ok_and(|id| id.hyphenated().to_string().eq_ignore_ascii_case(value))
 }
-pub(crate) fn published(value: &str) -> bool {
+pub fn published(value: &str) -> bool {
     if let Some(slug) = value.strip_prefix("https://claude.ai/artifact/") {
         return slug.len() == 22
             && slug

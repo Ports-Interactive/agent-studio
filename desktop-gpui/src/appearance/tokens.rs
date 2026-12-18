@@ -204,6 +204,24 @@ pub fn token(name: &str) -> u32 {
 pub fn token_rgba(name: &str) -> u32 {
     DEVICE.with_borrow(|s| s.look.tokens[name])
 }
+/// Color API used by the sandboxed visual and saved screen documents. The
+/// original document inside an artifact receives none of the app's CSS.
+pub fn frame_colors() -> String {
+    DEVICE.with_borrow(|s| {
+        let p = s.palette;
+        let first = s.look.color("viz-1");
+        let foreground = super::colors::Color::from_rgb(first).ink().rgb();
+        let scheme = if p.dark { "dark" } else { "light" };
+        let mut css = format!("color-scheme:{scheme};--foreground:#{:06x};--heading:#{:06x};--card:#{:06x};--muted-foreground:#{:06x};--border:#{:06x};--primary:#{first:06x};--primary-foreground:#{foreground:06x}",
+            p.prose,p.txt,p.layer,p.muted,p.strong);
+        for index in 1..=6 {
+            let value = s.look.color(&format!("viz-{index}"));
+            css.push_str(&format!(";--viz-series-{index}:#{value:06x}"));
+        }
+        css
+    })
+}
+
 pub fn zoom() -> f32 {
     DEVICE.with_borrow(|s| s.metrics.zoom)
 }

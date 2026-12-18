@@ -106,6 +106,20 @@ pub(super) struct Mounted {
     visible: bool,
 }
 
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        // Closing a controller can wait on WebView2. Remove the child from
+        // hit testing before that wait, even when discarding a visible slot
+        // directly on navigation, reload, or dismissal.
+        if self.visible {
+            // SAFETY: the holder was created on this thread and outlives us.
+            unsafe {
+                ShowWindow(self.holder.0, SW_HIDE);
+            }
+        }
+    }
+}
+
 fn trusted_sign_in(url: &str) -> bool {
     web_url(url)
         && url::Url::parse(url).is_ok_and(|link| {

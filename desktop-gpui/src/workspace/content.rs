@@ -1,18 +1,164 @@
 //! The window owns presentation and each out-of-process browser owns its
 //! sandbox. Authenticate reads against the original record even after a switch.
 use super::*;
+use domain::{
+    Message,
+    content::{self as parts, Page as Artifact, Part},
+};
+use std::cell::RefCell;
 use std::rc::Rc;
-use studio_surfaces::{Event, Key, Operation, Request, Surfaces};
+use studio_surfaces::{Action, Content, Event, Key, Operation, Request, Surfaces};
+
+mod actions;
+mod cards;
+mod grid;
+mod panels;
+
+#[derive(PartialEq)]
+struct Document {
+    key: Key,
+    title: String,
+    connection: String,
+    data: Content,
+    page: Option<Artifact>,
+    location: Option<domain::Location>,
+}
+impl Document {
+    fn page(chat: &str, name: impl Into<String>, page: Artifact) -> Rc<Self> {
+        Rc::new(Self {
+            key: Key::new(chat, name),
+            title: page.title.clone(),
+            connection: String::new(),
+            data: Content::artifact(page.source.to_string()),
+            page: Some(page),
+            location: None,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Pane {
+    doc: Rc<Document>,
+    source: bool,
+    automatic: bool,
+    cover_now: bool,
+    scroll: ScrollHandle,
+}
+impl Pane {
+    fn new(doc: Rc<Document>, automatic: bool) -> Self {
+        Self {
+            doc,
+            source: false,
+            automatic,
+            cover_now: false,
+            scroll: ScrollHandle::new(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Viewers {
     engine: Option<Rc<Surfaces>>,
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,
-    routes: HashMap<Key, String>,
+    grid: Rc<RefCell<grid::Grid>>,
+    panes: HashMap<String, Pane>,
+    modal: Option<Pane>,
+    pending: HashMap<String, String>,
+    dismissed: HashMap<String, String>,
+    cover: bool,
+    width: Option<f32>,
+    before: Option<f32>,
+    touched: bool,
+    resizing: Option<FocusHandle>,
+    max_width: f32,
+    resize_start: f32,
+    resize_origin: f32,
 }
 
 impl Studio {
+    fn viewer_action(
+        &mut self,
+        engine: Rc<Surfaces>,
+        key: Key,
+        id: u64,
+        action: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.ws();
+        let Some(doc) = ws.content.document(&key).filter(|_| {
+            ws.active == key.chat
+                && ws.page == Page::Chats
+                && ws.panel.is_none()
+                && !self.drawer
+                && ws.media.preview.is_none()
+                && ws.content.grid.borrow().visible.contains(&key)
+        }) else {
+            engine.complete(id, Err("The viewer is closed.".into()));
+            return;
+        };
+        match action {
+            Action::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Action::Open { url } => cx.open_url(&url),
+            Action::Run { shell, text } => {
+                let Some(chat) = ws.selected().filter(|_| ws.local(&doc.connection)) else {
+                    engine.complete(id, Err("Open the file on its computer.".into()));
+                    return;
+                };
+                let Some(account) = ws.store.meta.fleet.owner(&doc.connection) else {
+                    engine.complete(id, Err("The connection is unavailable.".into()));
+                    return;
+                };
+                let args = json!({"connectionId":doc.connection,"provider":account.provider,
+                    "location":chat.location,"conversationId":chat.id,"shell":shell,"code":text});
+                let owner = Rc::downgrade(&engine);
+                self.request("run_in_console", args, w, cx, move |_, result, _, _| {
+                    if let Some(engine) = owner.upgrade() {
+                        engine.complete(id, result);
+                    }
+                });
+                return;
+            }
+            Action::Chat { text, send } => {
+                let Some(place) = doc.location.as_ref().filter(|place| {
+                    matches!(doc.data, Content::Screen { .. })
+                        && ws
+                            .store
+                            .meta
+                            .fleet
+                            .environment(place.target())
+                            .is_some_and(|env| env.computer_id == place.computer_id)
+                }) else {
+                    engine.complete(
+                        id,
+                        Err("This screen?s computer is no longer in Connections.".into()),
+                    );
+                    return;
+                };
+                let Some(connection) = ws
+                    .store
+                    .meta
+                    .fleet
+                    .connection(&doc.connection)
+                    .filter(|c| c.environment_id == place.target())
+                else {
+                    engine.complete(id, Err("Choose a connection on this computer.".into()));
+                    return;
+                };
+                let connection = connection.id.clone();
+                self.new_chat(Some(&connection), w, cx);
+                self.ws_mut().fresh.location = Some(place.clone());
+                self.set_composer(text, w, cx);
+                self.capture_draft(cx);
+                self.flush(w, cx);
+                if send {
+                    self.send_message(false, w, cx);
+                }
+            }
+        }
+        engine.complete(id, Ok(Value::Null));
+    }
     pub(super) fn start_viewers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.ws().content.engine.is_some() {
             return;
@@ -40,6 +186,8 @@ impl Studio {
         };
         #[cfg(windows)]
         engine.set_local_environment(Some(self.ws().environment.clone()));
+        self.ws_mut().content.resizing = Some(cx.focus_handle());
+        self.load_document_width(cx);
         let events = engine.events();
         let owner = Rc::downgrade(&engine);
         self.ws_mut().content.engine = Some(engine);
@@ -103,11 +251,61 @@ impl Studio {
                 let _ = (key, result);
             }
             Event::Request(request) => self.viewer_read(engine, request, w, cx),
-            Event::Failure { message, .. } => self.warn(message, cx),
-            Event::Action { id, .. } => {
-                engine.complete(id, Err("The viewer is closed.".to_owned()))
+            Event::Failure { key: None, message } => self.warn(message, cx),
+            Event::Action { key, id, action } => self.viewer_action(engine, key, id, action, w, cx),
+            Event::Close { key } => self.close_document(&key, true, w, cx),
+            Event::External { key, url } => {
+                if self.ws().active == key.chat {
+                    cx.open_url(&url);
+                }
+                self.close_document(&key, true, w, cx);
             }
-            _ => {}
+            Event::Failure {
+                key: Some(key),
+                message,
+            } => {
+                if let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key) {
+                    slot.error = Some(message);
+                }
+                cx.notify();
+            }
+            Event::Ready { key } => {
+                if let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key) {
+                    slot.loaded = true;
+                    slot.error = None;
+                }
+                cx.notify();
+            }
+            Event::Focus { key, focused } => {
+                let mut grid = self.ws().content.grid.borrow_mut();
+                if focused {
+                    grid.focus = Some(key);
+                } else if grid.focus.as_ref() == Some(&key) {
+                    grid.focus = None;
+                }
+            }
+            Event::Height { key, height } => {
+                let height = height.ceil() as f32;
+                if height.is_finite()
+                    && height > 0.
+                    && let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key)
+                    && slot.height != Some(height)
+                {
+                    slot.height = Some(height);
+                    cx.notify();
+                }
+            }
+            Event::Scroll { key, places } => {
+                if let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key) {
+                    slot.places = places;
+                }
+            }
+            Event::Selected { key, index } => {
+                if let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key) {
+                    slot.selected = Some(index);
+                }
+                cx.notify();
+            }
         }
     }
     fn viewer_read(
@@ -126,7 +324,8 @@ impl Studio {
             args["environmentId"] = json!(env);
         } else {
             let environment = request.environment.clone();
-            let link = self.ws().content.routes.get(&request.key);
+            let doc = self.ws().content.document(&request.key);
+            let link = doc.as_ref().map(|d| d.connection.as_str());
             #[cfg(not(target_family = "wasm"))]
             let render = self.ws().content.renders.contains_key(&request.key)
                 && environment == self.ws().environment;

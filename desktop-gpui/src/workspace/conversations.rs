@@ -77,6 +77,7 @@ impl Studio {
         }
         let previous = self.ws().active.clone();
         if previous != id {
+            self.select_document_chat(&id);
             self.hide_interviews(cx);
         }
         let settings = self.ws().store.meta.settings();
@@ -295,6 +296,7 @@ impl Studio {
                     cx,
                     move |s, result, w, cx| match result {
                         Ok(_) => {
+                            s.allow_pages(&id);
                             if s.ws().drafts.text(&key) == text
                                 && s.ws()
                                     .attachments
@@ -366,6 +368,7 @@ impl Studio {
     ) {
         let id = run.chat.id.clone();
         let run_id = run.run_id.clone();
+        self.allow_pages(&id);
         self.ws_mut().warning = None;
         if self.ws().active == id {
             #[cfg(not(target_family = "wasm"))]
@@ -532,6 +535,14 @@ impl Studio {
         if update == Update::Ignored {
             return;
         }
+        if let Update::ShowArtifact {
+            id: page,
+            live,
+            published,
+        } = &update
+        {
+            self.reported_page(id, page, *live, *published, w, cx);
+        }
         if let Some(draft) = replaced {
             self.ws_mut().forms.replace_draft(id, &draft);
         }
@@ -609,6 +620,9 @@ impl Studio {
             for item in mine.iter().rev() {
                 self.take_back(item, w, cx);
             }
+        }
+        if status == Status::Complete {
+            self.delivered_page(&owner, w, cx);
         }
         self.reconcile_interviews(w, cx);
         if self.ws().active == owner {

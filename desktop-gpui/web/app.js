@@ -65,6 +65,18 @@ window.addEventListener('paste', (event) => {
   notifyFiles(session, 'paste', files);
 }, true);
 window.studioHost = {
+  download_text(name, source, type) {
+    const url = URL.createObjectURL(new Blob([source], { type }));
+    const link = document.createElement('a');
+    link.download = name;
+    link.href = url;
+    document.body.append(link);
+    try { link.click(); }
+    finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+  },
   standalone: () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
   online: () => navigator.onLine,
   mobile: () => mobile,

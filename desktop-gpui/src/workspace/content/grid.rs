@@ -1,0 +1,263 @@
+//! Only painted slots own visible WebViews. Masking and placement happen
+//! after list virtualization and layout, in logical window coordinates.
+use super::*;
+use studio_surfaces::{Bounds as Region, Look, Scroll};
+
+fn region(b: Bounds<Pixels>) -> Region {
+    let x = f32::from(b.origin.x).round() as i32;
+    let y = f32::from(b.origin.y).round() as i32;
+    Region::new(
+        x,
+        y,
+        (f32::from(b.right()).round() as i32).saturating_sub(x),
+        (f32::from(b.bottom()).round() as i32).saturating_sub(y),
+    )
+}
+fn font(name: SharedString) -> String {
+    let mut css = String::from("\"");
+    for c in name.chars() {
+        if c.is_control() || matches!(c, '"' | '\\' | '<' | '>') {
+            css.push_str(&format!("\\{:x} ", c as u32));
+        } else {
+            css.push(c);
+        }
+    }
+    css.push('"');
+    css
+}
+
+fn style(visual: bool) -> Look {
+    let mut look = if palette().dark {
+        Look::dark()
+    } else {
+        Look::light()
+    };
+    let text = font(if visual {
+        chat_font()
+    } else {
+        interface_font()
+    });
+    let code = font(code_font());
+    let family = if visual { chat_px(1.) } else { ui_px(1.) };
+    let corners = f32::from(radius(8.)) / zoom();
+    let card = f32::from(radius(10.)) / zoom();
+    let mut rules = format!(
+        "body{{font-family:{text},system-ui,sans-serif}}code,pre,kbd,samp{{font-family:{code},monospace}}"
+    );
+    if !code_features().0.is_empty() {
+        rules.push_str("code,pre,kbd,samp{font-variant-ligatures:none}");
+    }
+    if visual {
+        rules.push_str(&format!("body{{line-height:{}}}button,.btn{{border-radius:{corners}px}}.card{{border-radius:{card}px}}",line_spacing()));
+    } else {
+        rules.push_str(&format!(
+            "button,input,select,textarea{{border-radius:{corners}px}}"
+        ));
+    }
+    look.scale = Some(f32::from(family).into());
+    look.colors = Some(frame_colors());
+    look.rules = Some(rules);
+    look
+}
+
+#[derive(Default)]
+pub(super) struct Slot {
+    pub doc: Option<Rc<Document>>,
+    pub error: Option<String>,
+    pub loaded: bool,
+    pub height: Option<f32>,
+    pub places: Vec<Scroll>,
+    pub selected: Option<usize>,
+    pub bounds: Option<Region>,
+    look: Option<Look>,
+}
+
+#[derive(Default)]
+pub(super) struct Grid {
+    pub slots: HashMap<Key, Slot>,
+    pub visible: HashSet<Key>,
+    painted: HashSet<Key>,
+    pub focus: Option<Key>,
+}
+impl Grid {
+    fn place(&mut self, engine: &Surfaces, doc: Rc<Document>, bounds: Region) {
+        if bounds.visible_rect().is_none() {
+            return;
+        }
+        let key = &doc.key;
+        let slot = self.slots.entry(key.clone()).or_default();
+        let changed = slot.doc.as_ref().is_none_or(|old| old != &doc);
+        if changed {
+            let opened = engine.open(key.clone(), doc.data.clone());
+            slot.doc = Some(doc.clone());
+            slot.error = opened.err();
+            slot.loaded = false;
+            slot.bounds = None;
+            slot.selected = None;
+            if !slot.places.is_empty() {
+                engine.set_scroll(key, slot.places.clone());
+            }
+        }
+        if slot.error.is_some() {
+            return;
+        }
+        let visual = matches!(doc.data, Content::Visual { .. });
+        if visual || matches!(doc.data, Content::Screen { .. }) {
+            let look = style(visual);
+            if changed || slot.look.as_ref() != Some(&look) {
+                if let Err(e) = engine.set_look(key, look.clone()) {
+                    slot.error = Some(e);
+                    return;
+                }
+                slot.look = Some(look);
+            }
+        }
+        self.painted.insert(key.clone());
+        if slot.bounds != Some(bounds) {
+            slot.bounds = Some(bounds);
+            engine.place(key, bounds);
+        }
+    }
+    pub fn end(&mut self, engine: &Surfaces) {
+        for key in self.visible.difference(&self.painted) {
+            engine.hide(key);
+            if let Some(slot) = self.slots.get_mut(key) {
+                slot.bounds = None;
+            }
+            if self.focus.as_ref() == Some(key) {
+                self.focus = None;
+            }
+        }
+        std::mem::swap(&mut self.visible, &mut self.painted);
+        self.painted.clear();
+    }
+}
+impl Studio {
+    pub(in crate::workspace) fn finish_viewers(&self) -> impl FnOnce(Option<&mut Value>) + use<> {
+        let views = &self.ws().content;
+        let grid = views.grid.clone();
+        let engine = views.engine.clone();
+        let active = self.ws().inspect.as_ref().map(|_| self.ws().active.clone());
+        move |probe| {
+            if let Some(engine) = engine {
+                grid.borrow_mut().end(&engine);
+            }
+            // The visible set belongs to this paint. Sampling it during the
+            // previous layout gives a stale frame for a newly closed view.
+            if let (Some(report), Some(active)) = (probe, active) {
+                let grid = grid.borrow();
+                let target = &mut report["viewer"];
+                target["visible"] = json!(grid.visible.len());
+                target["loaded"] = json!(
+                    grid.visible
+                        .iter()
+                        .filter(|k| grid.slots.get(k).is_some_and(|slot| slot.loaded))
+                        .count()
+                );
+                target["errors"] = json!(
+                    grid.slots
+                        .iter()
+                        .filter(|(k, item)| k.chat == active && item.error.is_some())
+                        .count()
+                );
+                target["frames"] = json!(
+                    grid.visible
+                        .iter()
+                        .filter_map(|k| grid.slots.get(k)?.bounds?.visible_rect())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    pub(super) fn viewport(&self, doc: Rc<Document>, panel: bool, cx: &Context<Self>) -> Div {
+        let p = palette();
+        let ws = self.ws();
+        let views = &ws.content;
+        let grid = views.grid.clone();
+        let frame = center()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .overflow_hidden();
+        let Some(engine) = views.engine.clone() else {
+            return frame.child(label("Viewer unavailable.", 12., p.muted));
+        };
+        let (error, loaded) = grid
+            .borrow()
+            .slots
+            .get(&doc.key)
+            .filter(|slot| slot.doc.as_ref() == Some(&doc))
+            .map(|slot| (slot.error.clone(), slot.loaded))
+            .unwrap_or_default();
+        if let Some(error) = error {
+            return frame.child(
+                col()
+                    .p(zoom_px(16.))
+                    .gap(zoom_px(8.))
+                    .items_center()
+                    .child(label(error, 13., p.muted))
+                    .child(self.pill(
+                        format!("retry-{}", doc.key.id),
+                        "Retry",
+                        false,
+                        cx,
+                        move |s, _, _| s.restart_document(&doc.key),
+                    )),
+            );
+        }
+        let mut blocked =
+            self.drawer || ws.panel.is_some() || ws.media.preview.is_some() || self.drag != 0;
+        #[cfg(target_family = "wasm")]
+        {
+            blocked |= self.install_open();
+        }
+        if !panel {
+            blocked |= views.modal.is_some() || views.cover;
+        }
+        frame
+            .when(!loaded, |d| d.child(spinning(self.motion, p.muted)))
+            .when(!blocked, |d| {
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let mask = window
+                                .content_mask()
+                                .bounds
+                                .intersect(&window.fully_visible_bounds());
+                            let frame = region(bounds).clipped_to(region(mask));
+                            grid.borrow_mut().place(&engine, doc, frame);
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{font, region};
+    use gpui_kit::{Bounds, point, px, size};
+    #[test]
+    fn clip_does_not_change_document_width() {
+        let full = region(Bounds::new(
+            point(px(15.3), px(-30.)),
+            size(px(120.), px(300.)),
+        ));
+        let mask = region(Bounds::new(point(px(0.), px(10.)), size(px(128.), px(50.))));
+        assert_eq!(
+            full.clipped_to(mask).visible_rect(),
+            Some((15, 10, 113, 50))
+        );
+        assert_eq!(full.visible_rect(), Some((15, -30, 120, 300)));
+    }
+    #[test]
+    fn font_names_never_end_the_css_string() {
+        let css = font("A\"</style>\n\\B".into());
+        assert_eq!(css.matches('"').count(), 2);
+        assert!(!css.contains(['<', '\n']));
+    }
+}

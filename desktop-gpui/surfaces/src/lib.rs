@@ -13,7 +13,7 @@ use async_channel::Receiver;
 use core::{Command, Feedback};
 pub use request::{Action, Operation, Request};
 use serde_json::Value;
-pub use types::{Bounds, Content, File, Group, Key, Kind, Look, Screen, Scroll, Theme};
+pub use types::{Bounds, Content, File, Group, Key, Kind, Look, Screen, Scroll, Theme, published};
 
 /// Each request or action ID belongs to one opening of one viewer. Supply its
 /// result through complete. Late results after reload or close are discarded.

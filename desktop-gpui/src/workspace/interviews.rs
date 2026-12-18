@@ -244,6 +244,9 @@ impl Studio {
                 return;
             }
             let accepted = result.is_ok() && complete;
+            if accepted {
+                s.allow_pages(&key.chat);
+            }
             form.update(cx, |f, cx| f.settle(&ticket, result, w, cx));
             if accepted
                 && s.ws().active == key.chat

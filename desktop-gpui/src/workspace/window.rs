@@ -101,6 +101,25 @@ impl Drop for WindowLink {
 }
 
 impl Studio {
+    /// A WebView owns a separate native focus target. GPUI's focused entity
+    /// alone cannot take WM_CHAR back after a click in that child.
+    #[cfg(windows)]
+    pub(super) fn reclaim_keyboard(&self) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetActiveWindow, GetFocus, SetFocus,
+        };
+        let Some(window) = self.ws().native.as_ref().and_then(|host| host.window.hwnd) else {
+            return;
+        };
+        let hwnd = window as windows_sys::Win32::Foundation::HWND;
+        // SAFETY: called on the window's own GPUI thread, only on pointer
+        // events delivered to this active window. Never activate another app.
+        unsafe {
+            if GetActiveWindow() == hwnd && GetFocus() != hwnd {
+                SetFocus(hwnd);
+            }
+        }
+    }
     pub(super) fn attach_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(host) = &mut self.ws_mut().native
             && let Err(error) = host.window.connect(w)

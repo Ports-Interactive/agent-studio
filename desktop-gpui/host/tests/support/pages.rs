@@ -8,7 +8,7 @@ pub const VISUAL: &str = r#"<p style="color:var(--primary)">Indigo</p><button on
 pub const DOC: &str = "# Places\n\nOne **city**\n\n* Recife\n* Lisboa\n";
 pub const CSV: &str = "City,Country\nRecife,Brasil\nLisboa,Portugal\n";
 pub const PNG: &str =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJZwAAAAASUVORK5CYII=";
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 pub const OBJ: &str = "o Sail\nv 0.0 0.0 0.0\nv 1.0 0.0 0.0\nv 0.0 1.0 0.0\nv 0.0 0.0 1.0\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
 
 pub fn screen() -> Value {

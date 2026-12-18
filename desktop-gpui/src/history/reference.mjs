@@ -12,6 +12,8 @@ registerHooks({
 });
 const lib = (name) => import('../../../src/lib/' + name + '.ts');
 const files = await lib('file-changes');
+const delegation = await lib('subagents');
+const background = await lib('background-work');
 const activity = await lib('activity-groups');
 
 const { placedSteering } = await lib('steering');
@@ -19,6 +21,72 @@ const { toolDisplayStatus } = await lib('activity');
 
 function oracle({ kind, messages, folder, reply, tools, children, options, frames, message }) {
   switch (kind) {
+    case 'delegation': {
+      const { inherited, carried, earlier } = delegation.carriedSubagents(messages);
+      const host = background.heardBackgroundWork(options.snapshot, options.at);
+      return messages.map((message) => {
+        const tools = delegation.replyTools(message);
+        const previous = earlier.get(message.id) ?? [];
+        const taken = carried.has(message.id);
+        const runs = background.messageBackgroundWork(
+          message,
+          host,
+          {
+            earlier: previous,
+            carried: taken,
+            latest: background.latestReply(messages) === message.id,
+          },
+          options.now,
+        );
+        const working = [
+          ...delegation.runningSubagents(tools, message.status),
+          ...(inherited.get(message.id) ?? []),
+        ];
+        const agents = tools.flatMap((holder) =>
+          holder.agents.map((agent) => {
+            const parent = delegation.delegatingSubagent(holder, agent);
+            const nested = delegation.nestedSubagents(holder, agent);
+            const calls = tools.filter((t) => t.parentId === agent.id);
+            const active = agent.status === 'running' && (taken || message.status === 'running');
+            const result = active ? undefined : delegation.subagentResult(agent);
+            const timeline = delegation.subagentTimeline(agent, calls, { nested, result });
+            const info = delegation.subagentRuns(holder, agent);
+            return [
+              agent.id,
+              parent?.id,
+              nested?.status,
+              active,
+              result,
+              delegation.interruptedMessage(agent),
+              info.model?.name,
+              info.reasoning,
+              timeline.map((v) => (v.tool ? 'call:' + v.tool.id : v.text)),
+            ];
+          }),
+        );
+        return [
+          taken,
+          previous.map((m) => m.id),
+          runs.map((r) => [
+            r.id,
+            r.label,
+            r.kind === 'monitor',
+            r.elapsedMs == null
+              ? null
+              : r.elapsedMs + (r.since == null ? 0 : Math.max(0, options.now - r.since)),
+          ]),
+          working.map((a) => [
+            a.id,
+            a.messageId ?? message.id,
+            a.calls,
+            a.latest?.id,
+            a.name,
+            a.background,
+          ]),
+          agents,
+        ];
+      });
+    }
     case 'calls': {
       const all = [...tools, ...children];
       const { parts, running, issue, unfinished, childIssue } = activity.activityGroupSummary(

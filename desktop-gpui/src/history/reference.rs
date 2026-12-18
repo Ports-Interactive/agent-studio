@@ -500,3 +500,171 @@ fn steering_and_compaction_count_hidden_entries_and_interim_messages_split_work(
         assert_eq!(json!([timeline.answer, sections]), expect, "case {i}");
     }
 }
+
+#[test]
+fn nested_conversations_and_background_handoffs_follow_v1_with_cycle_guards() {
+    use super::{
+        agents::{Conversation, Handovers, running},
+        background::Snapshot,
+        field, list,
+        timeline::Group,
+    };
+    use std::sync::Arc;
+    let fixture = |id: &str, status: &str, previous: Option<&str>, calls: Vec<Value>| {
+        let mut m = message();
+        m["id"] = json!(id);
+        m["runId"] = json!(format!("{id}run"));
+        m["status"] = json!(status);
+        if let Some(p) = previous {
+            m["tookOver"] = json!(p);
+        }
+        m["createdAt"] = json!("2026-10-16T00:00:00.000Z");
+        m["blocks"] = json!(
+            calls
+                .into_iter()
+                .map(|tool| json!({"type":"activity","text":tool["name"],"tool":tool}))
+                .collect::<Vec<_>>()
+        );
+        m
+    };
+    let agent_data = json!([
+        {"id":"a","name":"Reader","status":"complete","model":"claude-haiku-4-5-20251001","reasoning":"xhigh","messages":[{"id":"0","text":"Test","after":1,"complete":true},{"id":"next","text":"Summary","complete":true},{"id":"many","text":"Approach","after":0,"complete":true}],"result":"internal\n[Subagent hand-back] report\n  Summary\nagentId: hidden"},
+        {"id":"b","name":"Writer","status":"running","parentId":"a","reasoning":"fresh","messages":[{"id":"still","text":"In flight","complete":false}]},
+        {"id":"c","name":"Checker","status":"blocked","parentId":"a","result":"<persisted-output>","messages":[{"id":"res","text":"Checked","complete":false}]},
+        {"id":"d","name":"Follow","status":"running","background":true,"parentId":"b","result":"<truncated-output>","messages":[{"id":"past","text":"This is a report.","complete":true}]},
+        {"id":"e","name":"Quoted","status":"unknown","result":"[Subagent hand-back]\n  not a real wrapper"},
+    ]);
+    let mut first = fixture(
+        "first",
+        "complete",
+        Some("second"),
+        vec![
+            call(
+                "claude:agents",
+                json!({"category":"agent","agents":agent_data}),
+            ),
+            call("a1", json!({"parentId":"a"})),
+            call("a2", json!({"parentId":"a"})),
+            call("b1", json!({"parentId":"b"})),
+            call("b2", json!({"parentId":"b","status":"running"})),
+            call("d1", json!({"parentId":"d"})),
+            call(
+                "w",
+                json!({"background":true,"operation":"monitor","status":"running","startMs":1700}),
+            ),
+            call(
+                "f",
+                json!({"background":true,"operation":"command","status":"running","command":"private argument"}),
+            ),
+        ],
+    );
+    let second = fixture(
+        "second",
+        "complete",
+        Some("first"),
+        vec![call(
+            "second-task",
+            json!({"background":true,"status":"running"}),
+        )],
+    );
+    let now = 1_792_160_000_000u64;
+    let host = json!({"kind":"snapshot","conversationId":"chat","monitored":false,"runs":[
+        {"id":"unowned","kind":"monitor","label":"Watch","runId":"external","elapsedMs":1800},
+        {"id":"runner","kind":"command","label":"New","runId":"lastrun","elapsedMs":600},
+        {"id":"second-task","kind":"command","label":"Old","runId":"secondrun","elapsedMs":5000},
+        {"id":"running","kind":"command","label":"Active","runId":"lastrun","elapsedMs":2700},
+    ]});
+    let mut cases = Vec::new();
+    for status in ["running", "complete", "error"] {
+        for parent in [Some("second"), None, Some("missing")] {
+            let last = fixture(
+                "last",
+                status,
+                parent,
+                vec![call(
+                    "running",
+                    json!({"status":"running","background":true,"elapsedMs":6100,"detail":"Live"}),
+                )],
+            );
+            cases.push(json!({"kind":"delegation","messages":[first,second,last],"options":{"snapshot":host,"at":now-590,"now":now}}));
+        }
+    }
+    first["blocks"][0]["tool"]["agents"][1]["status"] = json!("cancelled");
+    cases.push(json!({"kind":"delegation","messages":[first,second],"options":{"snapshot":host,"at":now-590,"now":now}}));
+    for (case, expected) in cases.iter().zip(reference(&cases)) {
+        let messages: Vec<Arc<Message>> = serde_json::from_value(case["messages"].clone()).unwrap();
+        let snapshot = Snapshot::read(&host, now - 590).unwrap().1;
+        assert!(snapshot.monitored);
+        let takeovers = Handovers::read(&messages);
+        for (index, m) in messages.iter().enumerate() {
+            let earlier = takeovers.earlier(index, &messages);
+            let taken = takeovers.carried(index);
+            let runs = snapshot.rows(m, &earlier, takeovers.latest == Some(index), taken, now);
+            assert!(runs.iter().all(|r| !r.label.contains("private")));
+            let workers = running(m, &earlier);
+            let mut agents = Vec::new();
+            for id in m
+                .blocks
+                .iter()
+                .filter_map(|b| b.tool())
+                .flat_map(|t| list(t, "agents"))
+                .map(|a| field(a, "id"))
+            {
+                let v = Conversation::find(m, id, taken).unwrap();
+                let mut timeline = Vec::new();
+                for g in v.groups() {
+                    match g {
+                        Group::Note { text, .. } => timeline.push(text.to_owned()),
+                        Group::Calls(tools) => timeline
+                            .extend(tools.iter().map(|t| format!("call:{}", field(t, "id")))),
+                        _ => panic!("Unexpected subagent content"),
+                    }
+                }
+                let key = format!("claude:agents:{id}");
+                let tools = v.tools();
+                let nested = tools.iter().find(|t| t["id"] == key).map(|t| &t["status"]);
+                agents.push(json!([
+                    v.agent["id"],
+                    v.parent.map(|p| &p["id"]),
+                    nested,
+                    v.live,
+                    v.result,
+                    v.interrupted,
+                    v.model,
+                    v.reasoning,
+                    timeline
+                ]));
+            }
+            let actual = json!([
+                taken,
+                earlier.iter().map(|m| &m.id).collect::<Vec<_>>(),
+                runs.iter()
+                    .map(|r| json!([r.id, r.label, r.monitor, r.elapsed]))
+                    .collect::<Vec<_>>(),
+                workers
+                    .iter()
+                    .map(|w| json!([
+                        w.id,
+                        w.message,
+                        w.calls,
+                        w.latest.map(|t| &t["id"]),
+                        w.name,
+                        w.background
+                    ]))
+                    .collect::<Vec<_>>(),
+                agents
+            ]);
+            assert_eq!(actual, expected[index], "message {index}");
+        }
+    }
+    assert!(Snapshot::read(&json!({"kind":"tool","conversationId":"c","runs":[]}), now).is_none());
+    assert!(
+        Snapshot::read(
+            &json!({"kind":"snapshot","conversationId":"c","runs":[],"monitored":true}),
+            now
+        )
+        .unwrap()
+        .1
+        .monitored
+    );
+}

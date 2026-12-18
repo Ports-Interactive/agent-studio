@@ -23,6 +23,23 @@ const resets = await lib('limit-resets');
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'reset':
+      return resets.namedReset(test.text,test.provider,test.now);
+    case 'continue': {
+      const {chat,snapshot,now,read}=test;
+      const last=chat.messages.at(-1);
+      const wait=resets.limitWait(last,chat.settings.provider);
+      return {
+        step:auto.continueStep(chat,snapshot,now,read),
+        active:auto.goesOnByItself(chat),
+        waiting:auto.waitingPlan(chat)??null,
+        held:auto.heldUntil(chat)??null,
+        fruitless:auto.fruitlessContinues(chat.messages),
+        limited:resets.atLimit(chat,now),
+        wait:wait??null,
+        percent:wait?resets.limitLeft(wait,now):null,
+      };
+    }
     case 'pace':
       return pace.quotaPace(test.window,test.snapshot,test.now,test.failed,test.renewing);
     case 'credits':

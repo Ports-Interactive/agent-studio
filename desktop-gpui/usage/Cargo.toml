@@ -11,6 +11,7 @@ studio-domain = { path = "../domain" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 indexmap = "2"
+regex = "1"
 uuid = "1"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 

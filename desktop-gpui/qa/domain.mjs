@@ -159,7 +159,28 @@ const second = { version: 2, preferences: large.preferences, conversations: [dem
 const partial = structuredClone(second);
 partial.conversations[0].messages[1].status = 'cancelled';
 const workspaces = [large, legacy, second, partial];
-const jobs = [{ message, events }, ...workspaces.map((workspace) => ({ workspace }))];
+const { withMove, orderSpaces } = await import('../../src/lib/sidebar-order.ts');
+const moves = [];
+const order = {
+  chats: ['aa','bb','cc'].map((id) => ({id,rank:'Q',at})),
+};
+let current=order;
+const sequences=[];
+for (const space of orderSpaces) {
+  const ids=['aa','bb','cc','dd','ee','ff'];
+  for(let i=0;i<160;i++) {
+    const from=i%3===0 ? 0 : ids.length-1;
+    const to=i%3===0 ? ids.length-1 : (i%3===1 ? 0 : 1);
+    const id=ids[from], now=Date.parse(at)+moves.length;
+    moves.push({space,ids:[...ids],id,to,now});
+    current=withMove(current,space,ids,id,to,new Date(now));
+    sequences.push(current);
+    ids.splice(from,1);
+    ids.splice(to,0,id);
+    if(i%29===0) ids.unshift('new-'+i);
+  }
+}
+const jobs = [{ message, events }, {moves,order}, ...workspaces.map((workspace) => ({ workspace }))];
 const child = spawn(
   'cargo',
   ['run', '--locked', '--release', '--quiet', '-p', 'studio-domain', '--example', 'compare'],
@@ -176,11 +197,14 @@ for (const job of jobs)
   if (!child.stdin.write(JSON.stringify(job) + '\n')) await once(child.stdin, 'drain');
 child.stdin.end();
 assert.equal((await exited)[0], 0);
-const [updates, ...restored] = Buffer.concat(chunks)
+const [updates, sidebar, ...restored] = Buffer.concat(chunks)
   .toString('utf8')
   .trim()
   .split('\n')
   .map((row) => JSON.parse(row));
+assert.equal(sidebar.length,sequences.length);
+for (const [i,result] of sequences.entries()) assert.deepEqual(sidebar[i],result,'1.x sidebar order after move '+i);
+console.log(moves.length+' sidebar order updates matched');
 assert.equal(updates.length, events.length);
 for (let i = 0; i < expected.length; i++) {
   const keys = new Set([...Object.keys(updates[i]), ...Object.keys(expected[i])]);

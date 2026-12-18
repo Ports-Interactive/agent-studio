@@ -17,6 +17,9 @@ pub struct Store {
     incoming: HashMap<String, u64>,
     local: u64,
     revision: u64,
+    // Invalidates grouping and order. Individual stream deltas only change
+    // revision, so the sidebar can reuse its index as text arrives.
+    navigation: u64,
     saved: u64,
     live: HashMap<String, Active>,
     kept: HashMap<String, Arc<Vec<String>>>,
@@ -220,6 +223,7 @@ impl Store {
         if !kept.is_empty() {
             self.kept.insert(chat.id.clone(), Arc::new(kept));
         }
+        self.navigation += 1;
         self.order.push(chat.id.clone());
         self.chats.insert(chat.id.clone(), Arc::new(chat));
         Ok(())
@@ -281,8 +285,11 @@ impl Store {
         } else {
             None
         };
-        if persist && (next.is_some() || !rows.is_empty() || !remove.is_empty()) {
-            self.revision += 1;
+        if next.is_some() || !rows.is_empty() || !remove.is_empty() {
+            self.navigation += 1;
+            if persist {
+                self.revision += 1;
+            }
         }
         if let Some(next) = next {
             self.meta = Arc::new(next);
@@ -399,14 +406,19 @@ impl Store {
     pub fn snapshot(&self, id: &str) -> Option<Arc<Chat>> {
         self.chats.get(id).cloned()
     }
+    pub fn navigation_revision(&self) -> u64 {
+        self.navigation
+    }
     pub fn edit(&mut self, id: &str) -> Option<&mut Chat> {
         let entry = self.chats.get_mut(id)?;
+        self.navigation += 1;
         self.revision += 1;
         self.local = self.revision;
         self.dirty.insert(id.into(), self.revision);
         Some(Arc::make_mut(entry))
     }
     pub fn meta_mut(&mut self) -> &mut Meta {
+        self.navigation += 1;
         self.revision += 1;
         self.local = self.revision;
         Arc::make_mut(&mut self.meta)
@@ -537,7 +549,9 @@ impl Store {
         if let Some(queue) = &mut meta.queued_messages {
             queue.retain(|q| q.conversation_id != id);
         }
-        for key in ["pins", "snoozes", "sidebarOrder"] {
+        meta.remove_rank(OrderSpace::Chats, id);
+        meta.remove_rank(OrderSpace::Pinned, id);
+        for key in ["pins", "snoozes"] {
             if let Some(entries) = meta.extra.get_mut(key).and_then(Value::as_array_mut) {
                 entries.retain(|r| r["conversationId"] != id && r["chatId"] != id && r != id);
             }

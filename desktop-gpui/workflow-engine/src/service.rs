@@ -3,7 +3,9 @@
 use crate::*;
 use async_channel::{Receiver, Sender};
 use futures::FutureExt;
-use serde_json::{Value, json};
+#[cfg(not(target_family = "wasm"))]
+use serde_json::Value;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{
@@ -17,6 +19,10 @@ use studio_host::Client;
 use studio_relay::{Presence, Relay};
 
 mod documents;
+#[cfg(not(target_family = "wasm"))]
+mod driver;
+#[cfg(not(target_family = "wasm"))]
+mod runtime;
 type Sessions = Receiver<Option<Relay>>;
 type Envelope = (usize, WorkflowAction);
 const REFRESH_MS: u64 = 10_000;
@@ -126,15 +132,17 @@ async fn sleep(ms: u64) {
 
 #[derive(Default)]
 struct World {
+    loaded: bool,
     meta: Arc<Meta>,
     chats: HashMap<String, Arc<Chat>>,
     order: Vec<String>,
     light: HashMap<String, Arc<Vec<String>>>,
     presence: Vec<Presence>,
-    usage: HashMap<String, Value>,
+    usage: studio_usage::UsageReadings,
 }
 impl World {
     fn sync(&mut self, patch: Patch) {
+        self.loaded = true;
         self.meta = patch.index;
         if patch.order != self.order {
             self.order = patch.order;
@@ -223,12 +231,18 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
             .map_or_else(String::new, |s| s.environment().to_owned());
     }
     let mut service = Documents::new(context, selected).await;
+    #[cfg(not(target_family = "wasm"))]
+    let mut runtime = runtime::Runtime::default();
     let mut poll_at = millis().saturating_add(REFRESH_MS);
     if let Err(e) = service.refresh(context).await {
         context.error(e);
     }
     loop {
-        let timer = sleep(poll_at.saturating_sub(millis())).fuse();
+        #[cfg(not(target_family = "wasm"))]
+        let next = poll_at.min(runtime.wake);
+        #[cfg(target_family = "wasm")]
+        let next = poll_at;
+        let timer = sleep(next.saturating_sub(millis())).fuse();
         futures::pin_mut!(timer);
         loop {
             let incoming = futures::select_biased! {
@@ -236,6 +250,8 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                 message=context.commands.recv().fuse()=>message,
             };
             let Ok((generation, action)) = incoming else {
+                #[cfg(not(target_family = "wasm"))]
+                runtime.close(&mut service).await;
                 return;
             };
             if generation != context.generation {
@@ -248,7 +264,16 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                 continue;
             }
             let outcome = match action {
-                WorkflowAction::Shutdown => return,
+                WorkflowAction::Shutdown => {
+                    #[cfg(not(target_family = "wasm"))]
+                    runtime.close(&mut service).await;
+                    return;
+                }
+                #[cfg(not(target_family = "wasm"))]
+                WorkflowAction::HostResult { id, result } => {
+                    runtime.answer(&id, result);
+                    Ok(())
+                }
                 WorkflowAction::Sync(patch) => {
                     context.world.sync(patch);
                     Ok(())
@@ -261,7 +286,16 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                     connection_id,
                     snapshot,
                 } => {
-                    context.world.usage.insert(connection_id, snapshot);
+                    if let Ok(snapshot) =
+                        studio_domain::decode::<studio_usage::UsageSnapshot>(snapshot)
+                    {
+                        let settings = studio_domain::Settings {
+                            provider: snapshot.provider,
+                            connection_id: Some(connection_id),
+                            ..Default::default()
+                        };
+                        context.world.usage.insert(&settings, snapshot);
+                    }
                     Ok(())
                 }
                 WorkflowAction::Refresh => service.refresh(context).await,
@@ -271,13 +305,26 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
             if let Err(e) = outcome {
                 context.error(e)
             }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                runtime.nudge();
+                if runtime.wake < next {
+                    break;
+                }
+            }
         }
-        if service.index.mode == "relay"
-            && let Err(e) = service.refresh(context).await
-        {
-            context.error(e);
+        if millis() >= poll_at {
+            if service.index.mode == "relay"
+                && let Err(e) = service.refresh(context).await
+            {
+                context.error(e);
+            }
+            poll_at = millis().saturating_add(REFRESH_MS);
         }
-        poll_at = millis().saturating_add(REFRESH_MS);
+        #[cfg(not(target_family = "wasm"))]
+        if millis() >= runtime.wake {
+            runtime.tick(context, &mut service).await;
+        }
     }
 }
 

@@ -9,6 +9,7 @@ publish=false
 [dependencies]
 studio-domain={path="../domain"}
 studio-relay={path="../relay-client"}
+studio-usage={path="../usage"}
 async-channel="2.5"
 base64="0.22"
 futures="0.3"
@@ -40,4 +41,8 @@ harness=false
 
 [[test]]
 name="controller"
+harness=false
+
+[[test]]
+name="runtime"
 harness=false

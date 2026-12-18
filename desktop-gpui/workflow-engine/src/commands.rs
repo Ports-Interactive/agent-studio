@@ -191,6 +191,19 @@ impl WorkflowStore {
                     if cmd.kind == "pause" && run.status == "running" {
                         run.status = "paused".into();
                     }
+                    if matches!(cmd.kind.as_str(), "retry" | "skip") {
+                        if !run.activations.iter().any(|a| {
+                            Some(&a.id) == cmd.activation_id.as_ref()
+                                && matches!(a.status.as_str(), "waiting" | "failed" | "stopped")
+                        }) {
+                            return Err("This step is no longer waiting.".into());
+                        }
+                        if run.status == "failed" {
+                            run.status = "running".into();
+                            run.ended_at = None;
+                            run.detail.clear();
+                        }
+                    }
                     Ok(())
                 })
                 .await

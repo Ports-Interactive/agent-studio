@@ -2204,6 +2204,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-usage"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "jiff",
+ "js-sys",
+ "regex",
+ "serde",
+ "serde_json",
+ "studio-domain",
+ "uuid",
+]
+
+[[package]]
 name = "studio-workflow"
 version = "0.1.0"
 dependencies = [
@@ -2221,6 +2235,7 @@ dependencies = [
  "studio-domain",
  "studio-host",
  "studio-relay",
+ "studio-usage",
  "tempfile",
  "tokio",
  "uuid",

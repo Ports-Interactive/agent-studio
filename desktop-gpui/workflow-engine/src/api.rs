@@ -1,5 +1,7 @@
 //! Commands from the GPUI controller and the corresponding workflow service events.
-use crate::{Mission, OpenDoc, RunAlert, RunDriverChoice, WorkflowDefinition, WorkflowIndex};
+use crate::{
+    Mission, OpenDoc, RunAlert, RunDriverChoice, WorkflowChat, WorkflowDefinition, WorkflowIndex,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 use studio_domain::Patch;
@@ -32,6 +34,13 @@ pub enum WorkflowAction {
         title: String,
         mission: Box<Mission>,
         driver: RunDriverChoice,
+    },
+    DynamicFromChat {
+        id: String,
+        title: String,
+        mission: Box<Mission>,
+        driver: RunDriverChoice,
+        chat: WorkflowChat,
     },
     Command {
         id: String,

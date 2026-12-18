@@ -3,7 +3,15 @@
 mod api;
 mod graph;
 mod hours;
+mod merge;
 mod model;
+mod presets;
+mod prompts;
+mod run;
+pub use merge::*;
+pub use presets::*;
+pub use prompts::*;
+pub use run::*;
 mod store;
 pub use store::{
     EVENTS_PER_FILE, LeaseResult, ListResult, PutResult, ReadDoc, ReadResult, WorkflowStore,

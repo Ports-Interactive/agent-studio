@@ -7,6 +7,7 @@ mod delivery;
 mod notice;
 mod routing;
 mod tracker;
+pub mod watch;
 pub use content::{line, markdown_text};
 pub use delivery::{Desktop, DesktopSettings, HostRequest};
 pub use notice::{Kind, Notice};

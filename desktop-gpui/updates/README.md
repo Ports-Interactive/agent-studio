@@ -34,12 +34,25 @@ Windows uses passive NSIS or MSI parameters, a random temporary path, and a read
 
 ## Verification
 
-Run from `desktop-gpui/updates`.
+Run from `desktop-gpui/updates` with Node.js 24 and the Rust toolchain.
 
 ```powershell
 cargo fmt --check
 cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings
+node verify.mjs
 ```
 
-Windows tests cover 17 scenarios including synthetic legacy and prehashed minisign signatures generated with a disposable in-memory key, modified files, forged comments, wrong keys, rollback attempts, channel cancellation, progress, automatic intervals on a virtual clock, active-work races, idle quit, transient failures, settings and Windows invocation arguments. Tests inject in-memory release responses and a recording installer. They never contact a production feed or execute a real installer. Unix platform code and real signed bundle upgrades require separate platform and release verification. No installer, release, deployment or update configuration change is authorized by these checks.
+Windows tests cover 18 scenarios including synthetic legacy and prehashed minisign signatures generated with a disposable in-memory key, modified files, forged comments, wrong keys, rollback attempts, channel cancellation, progress, automatic intervals on a virtual clock, active-work races, idle quit, transient failures, settings and Windows invocation arguments. A compatibility test passes synthetic packages to the existing `scripts/release.ts` staging function and verifies every supported target against its actual manifest. Tests inject in-memory release responses and a recording installer. They never contact a production feed or execute a real installer. Unix platform code and real signed bundle upgrades require separate platform and release verification. No installer, release, deployment or update configuration change is authorized by these checks.
+
+## Portable package smoke
+
+`node verify.mjs` also builds the native host test harness, creates an archive clearly labelled as a startup fixture, extracts it, verifies each file by SHA-256 and runs only the packaged `--check-startup` helper against fresh synthetic directories, invalid paths and a pre-existing sentinel. This verifies the actual host helper without launching a desktop, session or installer.
+
+After building the desktop, the following commands package a local GPUI build from the repository root. Omit the binary path to use the release-mode build.
+
+```powershell
+node desktop-gpui/updates/package.mjs desktop-gpui/target/debug/studio-gpui.exe
+```
+
+The result is a fresh portable ZIP on Windows or tar.gz on Unix under `updates/target/packages`, with a SHA-256 file, per-file manifest and a launcher that selects a separate profile beside the unpacked executable. The same extraction and startup checks run on the application itself. The output is unsigned and unsuitable for the release feed. The script does not open a window, contact update servers or sign, install or publish anything. It expects a system tar with ZIP support on Windows.

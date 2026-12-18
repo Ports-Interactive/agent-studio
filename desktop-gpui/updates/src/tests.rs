@@ -174,6 +174,45 @@ fn settings_are_private_atomic_and_profile_scoped() {
     assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }
 
+#[test]
+fn the_original_release_stager_produces_verifiable_assets_for_every_supported_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut command = std::process::Command::new("node");
+    command.env_clear().current_dir(root);
+    for name in ["SystemRoot", "PATH", "WINDIR", "PATHEXT"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let outcome = command
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stage.mjs"))
+        .status()
+        .expect("Node.js with TypeScript support");
+    assert!(outcome.success());
+    let manifest = fs::read(root.join("staged/latest.json")).unwrap();
+    for (bundle, arch) in [
+        (Bundle::Nsis, "x86_64"),
+        (Bundle::Msi, "x86_64"),
+        (Bundle::AppImage, "x86_64"),
+        (Bundle::Mac, "x86_64"),
+        (Bundle::Mac, "aarch64"),
+    ] {
+        let config = Config {
+            current: Version::new(2, 1, 0),
+            repository: "https://github.com/isolated/gpui-fixture".into(),
+            public_key: fs::read_to_string(root.join("public.txt")).unwrap(),
+            bundle,
+            target: bundle.target(arch).unwrap(),
+        };
+        let Decision::Upgrade(offer) = release::select(&config, &manifest).unwrap() else {
+            panic!("no package")
+        };
+        let file = root.join("staged").join(bundle.name(&offer.version));
+        release::verify(&config, &offer, fs::read(file).unwrap()).unwrap();
+    }
+}
+
 struct NoCalls;
 impl Owner for NoCalls {
     fn active(&self) -> Result<bool, String> {

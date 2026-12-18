@@ -375,3 +375,30 @@ fn report_controls_recompute_other_dimensions_without_hiding_connected_rows() {
     assert_eq!(one.unit, CostUnit::Hour);
     assert!(!one.normal);
 }
+
+#[test]
+fn distinguish_a_quiet_period_from_missing_hour_history_and_an_empty_workspace() {
+    let (fleet, colors) = accounts();
+    let calendar = CostCalendar::utc();
+    let mut facts = CostFacts::read_in(&history(NOW), &fleet, &[], NOW, &calendar);
+    let choices = CostChoices {
+        rate: true,
+        ..Default::default()
+    };
+    let draw =
+        |facts: &CostFacts, now| facts.report_in(&choices, &fleet, &colors, now, 900, &calendar);
+    let quiet = draw(&facts, NOW + 35 * 86400000);
+    assert!(quiet.has_facts);
+    assert!(!quiet.hours_unknown);
+    assert_eq!(quiet.total.usd, 0.);
+    assert!(!draw(&facts, NOW).hours_unknown);
+    for f in &mut facts.facts {
+        f.tally.hours = 0.;
+    }
+    let legacy = draw(&facts, NOW);
+    assert!(legacy.has_facts && legacy.hours_unknown);
+    assert_eq!(legacy.timed_since, None);
+    facts.facts.clear();
+    let empty = draw(&facts, NOW);
+    assert!(!empty.has_facts && !empty.hours_unknown);
+}

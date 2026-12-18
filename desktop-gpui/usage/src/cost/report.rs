@@ -75,6 +75,7 @@ pub struct CostHour {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostReport {
+    pub has_facts: bool,
     pub choices: CostChoices,
     pub period: CostPeriod,
     pub measure: CostMeasure,
@@ -94,6 +95,8 @@ pub struct CostReport {
     pub normal: bool,
     pub missing: Uncounted,
     pub timed_since: Option<i64>,
+    /// Legacy costs exist in the selection but the workspace has never recorded hours.
+    pub hours_unknown: bool,
 }
 
 fn measure_name(key: &str) -> String {
@@ -393,6 +396,7 @@ impl CostFacts {
                 .collect(),
         };
         CostReport {
+            has_facts: !self.facts.is_empty(),
             choices: choices.clone(),
             period,
             measure,
@@ -412,6 +416,8 @@ impl CostFacts {
             normal: normal.is_some(),
             missing: self.uncounted_replies(period.span, &filter),
             timed_since: self.timed_since(&shown),
+            hours_unknown: shown.iter().any(|f| f.tally.usd > 0.)
+                && !self.facts.iter().any(|f| f.tally.hours > 0.),
         }
     }
 }

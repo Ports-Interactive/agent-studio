@@ -281,14 +281,16 @@ impl Step<'_> {
                 format!("Insert {path}"),
                 ButtonKind::Quiet,
             )
-            .min_h(control_px(if touch_controls() { 34. } else { 25. }))
+            .min_h(control_px(if touch_controls() { 34. } else { 20. }))
             .px(zoom_px(7.))
             .rounded(radius(6.))
-            .bg(rgba((color << 8) | 26))
-            .text_size(code_px(12.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .text_size(code_px(11.))
+            .line_height(code_px(14.))
             .font_family(code_font())
             .text_color(rgb(color))
-            .child(path.clone())
+            .child(format!("{{{{{path}}}}}"))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 w.prevent_default();
                 cx.stop_propagation()
@@ -299,7 +301,7 @@ impl Step<'_> {
             );
             chips = chips.child(chip)
         }
-        group("Insert a value", chips)
+        chips
     }
     fn body(&self, form: &mut Form<'_, '_>) -> Div {
         let n = self.node;

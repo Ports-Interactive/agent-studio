@@ -39,7 +39,9 @@ impl Workflows {
                 if self.page.visible
                     && known
                     && self.current().is_none()
-                    && !self.drafts.contains_key(&self.page.id)
+                    // A removed definition may still have its last opened
+                    // draft. Only keep it if this device has unsaved edits.
+                    && !self.drafts.get(&self.page.id).is_some_and(|d| d.dirty || d.saving())
                 {
                     if self.summary(&self.page.root).is_some() {
                         self.navigate(&self.page.root.clone(), true, w, cx);

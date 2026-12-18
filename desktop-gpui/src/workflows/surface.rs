@@ -82,6 +82,7 @@ pub(super) struct Surface {
     view: Viewport,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     measured: Pos,
+    family: SharedString,
     normal: f64,
     focus: FocusHandle,
     editable: bool,
@@ -108,6 +109,7 @@ impl Surface {
             view: Viewport::default(),
             bounds: Rc::default(),
             measured: Pos::default(),
+            family: interface_font(),
             normal: unit(),
             focus: cx.focus_handle(),
             editable: false,
@@ -164,8 +166,27 @@ impl Surface {
             self.selected.retain(|id| graph.lookup.contains_key(id));
         }
         self.editable = editable;
-        self.scene = Rc::new(Scene::new(graph));
+        self.measure(graph, cx);
         cx.notify()
+    }
+    fn measure(&mut self, mut graph: Graph, cx: &App) {
+        self.family = interface_font();
+        // The 12-unit subtitle has two lines at most. Measure with the
+        // selected font before routing edges so the port and text agree,
+        // including wide scripts and user-selected monospaced fonts.
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(font(self.family.clone()), px(12.));
+        for card in &mut graph.cards {
+            let width = super::layout::WIDTH as f32 - 26. - if card.issue { 17. } else { 0. };
+            let fragments = [LineFragment::text(&card.subtitle)];
+            card.wrapped = !card.subtitle.is_empty()
+                && wrapper
+                    .wrap_line(&fragments, px(width), IndentAdjustment::NoIndent)
+                    .next()
+                    .is_some();
+        }
+        self.scene = Rc::new(Scene::new(graph));
     }
     pub fn dismiss(&mut self) {
         self.menu = None;
@@ -685,7 +706,7 @@ impl Surface {
         for (i, (glyph, title, ratio)) in [
             ("plus", "Zoom in", 1.25),
             ("minus", "Zoom out", 0.8),
-            ("maximize-2", "Fit to view", 0.),
+            ("scan", "Fit to view", 0.),
         ]
         .into_iter()
         .enumerate()
@@ -693,16 +714,18 @@ impl Surface {
             if i > 0 {
                 controls = controls.child(rule());
             }
-            controls = controls.child(glyph_button(("zoom", i), title, glyph).on_click(
-                cx.listener(move |s, _, _, cx| {
-                    if ratio == 0. {
-                        s.fit(cx)
-                    } else {
-                        s.zoom(ratio, cx)
-                    }
-                    cx.stop_propagation()
-                }),
-            ));
+            controls = controls.child(
+                glyph_button(("zoom", i), title, glyph)
+                    .when(!touch_controls(), |d| d.size(control_px(26.)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if ratio == 0. {
+                            s.fit(cx)
+                        } else {
+                            s.zoom(ratio, cx)
+                        }
+                        cx.stop_propagation()
+                    })),
+            );
         }
         controls
     }
@@ -744,6 +767,10 @@ impl Render for Surface {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let area = self.area();
         let normal = unit();
+        if self.family != interface_font() {
+            self.measure(self.scene.graph.clone(), cx);
+            self.fit = !self.panned;
+        }
         if area.x > 0. && area.y > 0. {
             if self.fit || (!self.panned && self.measured != area) || normal != self.normal {
                 self.view = Viewport::fit(&self.scene.boxes, area, normal, control());

@@ -91,6 +91,7 @@ pub(super) struct Card {
     pub at: Pos,
     pub title: String,
     pub subtitle: String,
+    pub wrapped: bool,
     pub state: State,
     pub status: String,
     pub rows: Vec<Row>,
@@ -106,7 +107,7 @@ impl Card {
     pub fn text_height(&self) -> f64 {
         if self.subtitle.is_empty() {
             0.
-        } else if self.subtitle.chars().take(35).count() > 34 || self.subtitle.contains('\n') {
+        } else if self.wrapped || self.subtitle.contains('\n') {
             38.
         } else {
             22.
@@ -117,7 +118,7 @@ impl Card {
     }
     pub fn size(&self) -> Pos {
         let extra = if !self.rows.is_empty() {
-            11. + 30. * self.rows.len() as f64
+            18. + 30. * self.rows.len() as f64
         } else if matches!(self.open, Some(Destination::Chat(_))) {
             30.
         } else {

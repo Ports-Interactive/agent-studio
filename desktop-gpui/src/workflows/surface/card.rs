@@ -94,11 +94,15 @@ impl Surface {
             .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| s.card_key(&key, e, w, cx)))
             .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                 if matches!(e, ClickEvent::Keyboard(_)) {
-                    s.select_one(&open, cx)
+                    s.select_one(&open, cx);
+                    cx.stop_propagation();
                 } else if let ClickEvent::Touch(tap) = e {
-                    s.tapped(tap.position, w, cx)
+                    s.tapped(tap.position, w, cx);
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
+                // GPUI dispatches a pointer click while mouse-up bubbles.
+                // The parent canvas still needs that release to finish a
+                // drag, open the inspector or complete a connection.
             }))
             .when(!hint.is_empty(), |d| {
                 d.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))

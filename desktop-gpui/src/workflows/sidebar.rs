@@ -127,15 +127,32 @@ impl Sidebar {
         let selected = id.clone();
         command(("library", i), summary.title.clone(), ButtonKind::Quiet)
             .w_full()
-            .h(control_px(if touch_controls() { 44. } else { 34. }))
+            .relative()
+            .h(control_px(if touch_controls() { 44. } else { 31. }))
             .justify_start()
             .gap(zoom_px(8.))
             .px(zoom_px(9.))
             .aria_selected(current)
-            .when(current, |d| d.bg(rgba(p.active)))
-            .child(icon(icon_key, 13., p.muted))
+            .when(current, |d| {
+                d.bg(rgba(p.active)).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(zoom_px(7.))
+                        .bottom(zoom_px(7.))
+                        .w(zoom_px(3.))
+                        .rounded_full()
+                        .bg(rgb(p.accent_strong)),
+                )
+            })
+            .child(icon(
+                icon_key,
+                13.,
+                if current { p.accent_strong } else { p.muted },
+            ))
             .child(
                 label(summary.title.clone(), 13., tint)
+                    .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .truncate()
                     .flex_1()
                     .min_w_0(),
@@ -177,7 +194,7 @@ impl Render for Sidebar {
                     Input::new(&self.query)
                         .appearance(false)
                         .bordered(false)
-                        .with_size(ControlSize::Size(ui_px(13.)))
+                        .with_size(ControlSize::Size(ui_px(13.) / 0.875))
                         .aria_label("Search workflows"),
                 ),
             )

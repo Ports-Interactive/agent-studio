@@ -212,7 +212,7 @@ impl Surface {
                 while step < 8. {
                     step *= 2.;
                 }
-                let dot = rgba((p.muted << 8) | 97);
+                let dot = rgba((p.muted << 8) | 72);
                 let radius = px((v.zoom * 0.8).max(0.55) as f32);
                 let diameter = size(radius * 2., radius * 2.);
                 let first_x = v.offset.x.rem_euclid(step);

@@ -232,7 +232,7 @@ impl Workflows {
                     button.on_click(cx.listener(|s, _, w, cx| s.start(w, cx)))
                 })
                 .child(
-                    glyph_button("workflow-settings", "Workflow settings", "settings")
+                    glyph_button("workflow-settings", "Workflow settings", "settings-2")
                         .when(self.page.pane == Pane::Definition, |d| d.bg(rgb(p.fill)))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.panel(

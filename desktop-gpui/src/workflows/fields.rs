@@ -189,7 +189,7 @@ fn frame(invalid: bool) -> Div {
         .justify_center()
         .min_w_0()
         .w_full()
-        .px(zoom_px(10.))
+        .px((zoom_px(10.) - px(8.)).max(px(0.)))
         .py(zoom_px(6.))
         .min_h(controls::button_height())
         .bg(rgba(token_rgba("input-bg")))
@@ -270,7 +270,15 @@ impl Form<'_, '_> {
         self.fields.shown.insert(key.clone());
         let old = self.fields.items.get(&key);
         let name = t.label.to_string();
-        let size = ControlSize::Size(if t.mono { code_px(13.) } else { ui_px(14.) });
+        // gpui-component scales Size::Size to 7/8 for input text.
+        let font = if t.inline {
+            ui_px(16.)
+        } else if t.mono {
+            code_px(13.)
+        } else {
+            ui_px(13.)
+        };
+        let size = ControlSize::Size(font / 0.875);
         let element = if t.rows > 1 {
             let widget = if let Some(Widget::Multi(input)) = old {
                 input.clone()
@@ -404,7 +412,13 @@ impl Form<'_, '_> {
                 .into_any_element()
         };
         if t.inline {
-            return col().flex_1().min_w_0().justify_center().child(element);
+            return col()
+                .flex_1()
+                .min_w_0()
+                .ml(-px(8.))
+                .justify_center()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(element);
         }
         group(
             t.label,

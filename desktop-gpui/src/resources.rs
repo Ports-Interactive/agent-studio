@@ -251,7 +251,7 @@ fn track(total: f32, own: f32, accent: u32, h: f32) -> Div {
         .relative()
         .h(px(h))
         .rounded_full()
-        .bg(rgb(LINE))
+        .bg(rgb(palette().line))
         .overflow_hidden()
         .child(
             div()
@@ -261,7 +261,7 @@ fn track(total: f32, own: f32, accent: u32, h: f32) -> Div {
                 .w(relative((total / 100.).clamp(0., 1.)))
                 .h_full()
                 .rounded_full()
-                .bg(rgb(0x74747f)),
+                .bg(rgb(palette().dim)),
         )
         .child(
             div()
@@ -282,7 +282,8 @@ impl Studio {
             loop {
                 let Ok(visible) = weak.update_in(app, |s, w, _| {
                     w.is_visible()
-                        && (!s.collapsed
+                        && ((!s.collapsed
+                            && matches!(s.look.meters(), MeterStyle::Bars | MeterStyle::Compact))
                             || s.menu.as_ref().is_some_and(|m| m.which == Popup::Resources))
                 }) else {
                     break;
@@ -331,9 +332,16 @@ impl Studio {
             .hit("pc-meters", Act::Popup(Popup::Resources), cx)
             .w_full()
             .flex_none()
-            .px(px(7.))
-            .py(px(8.))
-            .gap(px(9.));
+            .px(zoom_px(7.))
+            .py(zoom_px(8.))
+            .gap(zoom_px(9.));
+        if self.look.meters() == MeterStyle::Button {
+            return bar.child(icon("gauge", 15., palette().muted)).child(label(
+                "Resources",
+                12.,
+                palette().sub,
+            ));
+        }
         for (i, r) in self.resources.rows.iter().enumerate() {
             let mut total = r.pc.unwrap_or_default();
             let mut own = r.app.unwrap_or_default();
@@ -348,19 +356,41 @@ impl Studio {
                     cx,
                 );
             }
+            if self.look.meters() == MeterStyle::Bars {
+                if i == 0 {
+                    bar = bar.flex_col().items_stretch();
+                }
+                bar = bar.child(
+                    row()
+                        .w_full()
+                        .gap(zoom_px(8.))
+                        .child(label(NAMES[i], 11., palette().muted).w(ui_px(31.)))
+                        .child(div().flex_1().child(track(total, own, self.accent, 5.)))
+                        .child(
+                            title(
+                                r.pc.map(percent).unwrap_or_else(|| "—".into()),
+                                11.,
+                                palette().sub,
+                            )
+                            .w(ui_px(35.))
+                            .text_right(),
+                        ),
+                );
+                continue;
+            }
             bar = bar.child(
                 col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(6.))
+                    .gap(zoom_px(6.))
                     .child(
                         row()
                             .justify_between()
-                            .child(label(NAMES[i], 10.8, MUTED))
+                            .child(label(NAMES[i], 10.8, palette().muted))
                             .child(title(
                                 r.pc.map(percent).unwrap_or_else(|| "—".into()),
                                 10.8,
-                                SUB,
+                                palette().sub,
                             )),
                     )
                     .child(track(total, own, self.accent, 4.)),
@@ -370,7 +400,7 @@ impl Studio {
     }
 
     pub(super) fn resource_details(&self) -> Div {
-        let mut body = col().pt(px(12.)).gap(px(15.));
+        let mut body = col().pt(zoom_px(12.)).gap(zoom_px(15.));
         for (i, r) in self.resources.rows.iter().enumerate() {
             let total = r.pc.unwrap_or_default();
             let own = r.app.unwrap_or_default();
@@ -392,23 +422,23 @@ impl Studio {
             };
             body = body.child(
                 col()
-                    .gap(px(7.))
+                    .gap(zoom_px(7.))
                     .child(
                         row()
-                            .gap(px(8.))
-                            .child(icon(["cpu", "blocks", "monitor"][i], 16., MUTED))
-                            .child(title(["CPU", "Memory", "GPU"][i], 13., TXT))
+                            .gap(zoom_px(8.))
+                            .child(icon(["cpu", "blocks", "monitor"][i], 16., palette().muted))
+                            .child(title(["CPU", "Memory", "GPU"][i], 13., palette().txt))
                             .child(fill_space())
-                            .child(title(pc, 12.5, TXT)),
+                            .child(title(pc, 12.5, palette().txt)),
                     )
                     .child(track(total, own, self.accent, 6.))
                     .child(
                         row()
-                            .gap(px(7.))
-                            .child(div().size(px(6.)).rounded_full().bg(rgb(self.accent)))
-                            .child(label("Preview process", 11.5, MUTED))
+                            .gap(zoom_px(7.))
+                            .child(div().size(zoom_px(6.)).rounded_full().bg(rgb(self.accent)))
+                            .child(label("Preview process", 11.5, palette().muted))
                             .child(fill_space())
-                            .child(label(app, 11.5, SUB)),
+                            .child(label(app, 11.5, palette().sub)),
                     ),
             );
         }

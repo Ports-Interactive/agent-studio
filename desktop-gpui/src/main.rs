@@ -82,9 +82,7 @@ enum Act {
     Reload,
     ClosePage,
     Wide,
-    Accent(usize),
     Resize(i8),
-    Motion,
     Dismiss,
     Close,
     Min,
@@ -107,6 +105,7 @@ struct Studio {
     side: f32,
     drag: u8,
     menu: Option<Menu>,
+    look: Appearance,
     motion: bool,
     accent: u32,
     chat_size: f32,
@@ -179,14 +178,23 @@ impl Studio {
             if id != w.window_handle().window_id()
                 || k.modifiers.alt
                 || k.modifiers.platform
-                || (k.modifiers.shift && !matches!(k.key.as_str(), "+" | "="))
+                || (k.modifiers.shift && !matches!(k.key.as_str(), "+" | "=" | "tab"))
             {
                 return;
             }
             if k.modifiers.control
                 || matches!(
                     k.key.as_str(),
-                    "up" | "down" | "left" | "right" | "enter" | "escape" | "tab" | "home" | "end"
+                    "up" | "down"
+                        | "left"
+                        | "right"
+                        | "enter"
+                        | "escape"
+                        | "tab"
+                        | "home"
+                        | "end"
+                        | "pageup"
+                        | "pagedown"
                 )
             {
                 let _ = view.update(app, |s, cx| s.key(k, w, cx));
@@ -194,8 +202,9 @@ impl Studio {
         })
         .detach();
         let chats = state::examples(&data);
-        let s = Self {
+        let mut s = Self {
             data,
+            look: Appearance::new(w, cx),
             chats,
             selected: 0,
             compose,
@@ -207,7 +216,7 @@ impl Studio {
             drag: 0,
             menu: None,
             motion: true,
-            accent: LIME,
+            accent: palette().accent,
             chat_size: 14.,
             folder_closed: false,
             workflow: false,
@@ -228,6 +237,7 @@ impl Studio {
             overlay_focus: cx.focus_handle(),
             session: 0,
         };
+        s.refresh_appearance(cx);
         for i in 0..s.chats.len() {
             s.watch(i, cx);
         }
@@ -374,6 +384,9 @@ impl Studio {
         self.stop_scroll();
         self.slider.reset();
         let old = self.menu.take().map(|m| m.which);
+        if old == Some(Popup::Settings) {
+            self.leave_appearance(cx);
+        }
         if !matches!(a, Act::Side | Act::History(_) | Act::Folder) {
             self.drawer = false;
         }
@@ -434,6 +447,9 @@ impl Studio {
             Act::Popup(which) => {
                 if old != Some(which) {
                     self.overlay_focus.focus(w, cx);
+                    if which == Popup::Settings {
+                        self.enter_appearance(w, cx);
+                    }
                     self.menu = Some(Menu {
                         which,
                         pos: p,
@@ -554,44 +570,15 @@ impl Studio {
             Act::Reload => self.pane.reload(&self.data),
             Act::Tab(b) => self.current().source = b,
             Act::Wide => self.wide = !self.wide,
-            Act::Accent(i) => {
-                self.accent = ACCENTS[i];
-                self.menu = Some(Menu {
-                    which: Popup::Settings,
-                    pos: p,
-                    focus: 0,
-                });
-            }
-            Act::Motion => {
-                self.motion = !self.motion;
-                self.menu = Some(Menu {
-                    which: Popup::Settings,
-                    pos: p,
-                    focus: 0,
-                });
-            }
-            Act::Resize(delta) => {
-                self.chat_size = if delta == 0 {
-                    14.
-                } else {
-                    (self.chat_size + delta as f32).clamp(11., 22.)
-                };
-                for c in &self.chats {
-                    c.scroll.remeasure();
-                }
-                if old == Some(Popup::Settings) {
-                    self.menu = Some(Menu {
-                        which: Popup::Settings,
-                        pos: p,
-                        focus: 0,
-                    });
-                }
-            }
+            Act::Resize(delta) => self.zoom_step(delta, cx),
         }
         cx.notify();
     }
 
     fn key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.appearance_key(k, w, cx) {
+            return;
+        }
         let key = k.key.as_str();
         let p = point(w.viewport_size().width / 2., w.viewport_size().height / 2.);
         if !k.modifiers.control && self.slider_key(key, w, cx) {
@@ -617,9 +604,6 @@ impl Studio {
                     cx.notify();
                     return;
                 }
-                "0" => Act::Resize(0),
-                "=" | "+" => Act::Resize(1),
-                "-" => Act::Resize(-1),
                 "home" => Act::Start,
                 "end" => Act::Jump,
                 _ => return,
@@ -699,18 +683,22 @@ impl Studio {
         };
         center()
             .id(id)
-            .size(px(31.))
+            .size(control_px(31.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(radius(7.))
             .cursor_pointer()
-            .bg(rgba(0xffffff00 | ((t * 17.) as u32)))
-            .active(|s| s.bg(rgba(FAINT)))
+            .bg(rgba(
+                (palette().active & 0xffffff00) | (t * (palette().active & 255) as f32) as u32,
+            ))
+            .active(|s| s.bg(rgba(palette().active)))
             .child(
-                icon(glyph, 16., if on { self.accent } else { MUTED }).text_color(if on {
-                    rgb(self.accent)
-                } else {
-                    tint(MUTED, TXT, t)
-                }),
+                icon(glyph, 16., if on { self.accent } else { palette().muted }).text_color(
+                    if on {
+                        rgb(self.accent)
+                    } else {
+                        tint(palette().muted, palette().txt, t)
+                    },
+                ),
             )
             .on_hover(cx.listener(move |s, b: &bool, _, cx| {
                 if *b {
@@ -728,10 +716,10 @@ impl Studio {
     fn hit(&self, id: impl Into<ElementId>, action: Act, cx: &Context<Self>) -> Stateful<Div> {
         row()
             .id(id)
-            .rounded(px(6.))
+            .rounded(radius(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(rgba(HOVER)))
-            .active(|s| s.bg(rgba(FAINT)))
+            .hover(|s| s.bg(rgba(palette().hover)))
+            .active(|s| s.bg(rgba(palette().active)))
             .on_click(
                 cx.listener(move |s, e: &ClickEvent, w, cx| s.act(action, e.position(), w, cx)),
             )
@@ -739,6 +727,7 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        w.set_rem_size(ui_px(16.));
         let visible = w.fully_visible_bounds();
         let compact = Self::compact(w);
         let width = f32::from(visible.size.width);
@@ -749,7 +738,7 @@ impl Render for Studio {
         let sidebar = if compact || self.collapsed {
             0.
         } else {
-            self.side.min(width * 0.34)
+            (self.side * zoom()).min(width * 0.34)
         };
         let panel = if self.workflow || self.chat().page.is_none() {
             0.
@@ -789,8 +778,8 @@ impl Render for Studio {
             .flex_1()
             .w_full()
             .min_h_0()
-            .pb(px(12.))
-            .pr(px(12.))
+            .pb(zoom_px(12.))
+            .pr(zoom_px(12.))
             .pl(px(if sidebar == 0. { 12. } else { 4. }));
         if self.workflow {
             content = content.child(self.flow_view(
@@ -805,10 +794,10 @@ impl Render for Studio {
                 .min_w_0()
                 .h_full()
                 .relative()
-                .bg(rgb(BG))
+                .bg(rgb(palette().bg))
                 .border_1()
-                .border_color(rgb(LINE))
-                .rounded(px(12.))
+                .border_color(rgb(palette().line))
+                .rounded(radius(12.))
                 .overflow_hidden()
                 .when(!compact, |d| {
                     d.child(self.toolbar(main, w, cx)).child(rule())
@@ -826,12 +815,12 @@ impl Render for Studio {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(NAV))
+            .bg(rgb(palette().nav))
             .track_focus(&self.overlay_focus)
-            .text_color(rgb(TXT))
-            .font_family(SANS)
-            .text_size(px(13.))
-            .line_height(px(19.))
+            .text_color(rgb(palette().txt))
+            .font_family(interface_font())
+            .text_size(ui_px(13.))
+            .line_height(ui_px(19.))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if s.drag != 0 {
                     if e.pressed_button.is_none() {
@@ -839,7 +828,7 @@ impl Render for Studio {
                         return;
                     }
                     if s.drag == 1 {
-                        s.side = f32::from(e.position.x).clamp(206., 400.);
+                        s.side = (f32::from(e.position.x) / zoom()).clamp(206., 400.);
                     } else {
                         s.page_width = (width - f32::from(e.position.x) - 15.).max(328.);
                     }
@@ -873,15 +862,17 @@ impl Render for Studio {
                 .child(content),
         );
         if self.drawer {
-            root = root.child(self.shade(cx).bg(rgba(0x00000083))).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .h_full()
-                    .occlude()
-                    .child(self.sidebar((width - 44.).min(314.), w, cx)),
-            );
+            root = root
+                .child(self.shade(cx).bg(rgba(token_rgba("backdrop"))))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .occlude()
+                        .child(self.sidebar((width - 44.).min(314.), w, cx)),
+                );
         }
         if self.menu.is_none() {
             root = root.child(self.pane_wheel(cx));
@@ -918,14 +909,10 @@ impl Render for Studio {
                             .opacity(alpha),
                     );
                 }
-                root.child(
-                    overlay.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(rgba(0x03030700 | ((alpha * 114.) as u32))),
-                    ),
-                )
+                root.child(overlay.child(div().absolute().inset_0().bg(rgba(
+                    (token_rgba("backdrop") & 0xffffff00)
+                        | (alpha * (token_rgba("backdrop") & 255) as f32) as u32,
+                ))))
                 .child(self.popup(menu, width, height, cx).opacity(alpha))
             } else if menu.which == Popup::Effort {
                 root.child(self.reasoning(available, w, cx))
@@ -942,21 +929,21 @@ impl Render for Studio {
                     .child(
                         center()
                             .max_w(px(350.))
-                            .px(px(13.))
-                            .min_h(px(33.))
-                            .rounded(px(10.))
+                            .px(zoom_px(13.))
+                            .min_h(control_px(33.))
+                            .rounded(radius(10.))
                             .border_1()
-                            .border_color(rgb(STRONG))
-                            .bg(rgb(FILL))
+                            .border_color(rgb(palette().strong))
+                            .bg(rgb(palette().fill))
                             .shadow_lg()
-                            .child(label(note.clone(), 12., TXT)),
+                            .child(label(note.clone(), 12., palette().txt)),
                     ),
             );
         }
         #[cfg(target_family = "wasm")]
         {
             root = root.child(self.web_frame(cx));
-            div().size_full().bg(rgb(NAV)).child(
+            div().size_full().bg(rgb(palette().nav)).child(
                 root.absolute()
                     .left(visible.origin.x)
                     .top(visible.origin.y)
@@ -971,6 +958,8 @@ impl Render for Studio {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    // The isolated preview has no workspace. Retain its changes in memory.
+    let _appearance = appearance::prepare_device(None);
     if let Some(path) = std::env::var_os("STUDIO_PREVIEW_LOG") {
         std::panic::set_hook(Box::new(move |panic| {
             let _ = std::fs::write(

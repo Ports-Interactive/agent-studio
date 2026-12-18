@@ -9,7 +9,7 @@ impl Studio {
             .h_full()
             .flex_none()
             .cursor_col_resize()
-            .hover(|d| d.bg(rgba(FAINT)))
+            .hover(|d| d.bg(rgba(palette().active)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -21,10 +21,10 @@ impl Studio {
     pub(super) fn phone_header(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let chat = self.chat();
         row()
-            .h(px(48.))
+            .h(control_px(48.))
             .flex_none()
-            .px(px(9.))
-            .gap(px(7.))
+            .px(zoom_px(9.))
+            .gap(zoom_px(7.))
             .child(self.tool("menu", "panel-left", "Conversations", Act::Side, w, cx))
             .child(mark(18., self.accent))
             .child(
@@ -35,7 +35,7 @@ impl Studio {
                         chat.title.clone()
                     },
                     13.,
-                    TXT,
+                    palette().txt,
                 )
                 .min_w_0()
                 .flex_1()
@@ -48,11 +48,11 @@ impl Studio {
     }
     pub fn topbar(&self, hidden: bool, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut top = row()
-            .h(px(44.))
+            .h(control_px(44.))
             .w_full()
             .flex_none()
-            .pl(px(10.))
-            .gap(px(4.));
+            .pl(zoom_px(10.))
+            .gap(zoom_px(4.));
         if hidden {
             top = top.child(self.tool("open-side", "panel-left", "Show sidebar", Act::Side, w, cx));
         }
@@ -71,17 +71,17 @@ impl Studio {
                                 self.chat().title.clone()
                             },
                             13.,
-                            TXT,
+                            palette().txt,
                         )
                         .truncate(),
                     ),
             )
             .child(
                 row()
-                    .gap(px(6.))
-                    .pr(px(12.))
-                    .child(div().size(px(6.)).bg(rgb(self.accent)).rounded_full())
-                    .child(label("Offline preview", 11., MUTED)),
+                    .gap(zoom_px(6.))
+                    .pr(zoom_px(12.))
+                    .child(div().size(zoom_px(6.)).bg(rgb(self.accent)).rounded_full())
+                    .child(label("Offline preview", 11., palette().muted)),
             );
         if cfg!(target_family = "wasm") {
             return top;
@@ -99,12 +99,16 @@ impl Studio {
                     .window_control_area(area)
                     .hover(move |d| {
                         d.bg(if op == Act::Close {
-                            rgba((ALERT << 8) | 255)
+                            rgba((palette().alert << 8) | 255)
                         } else {
-                            rgba(FAINT)
+                            rgba(palette().active)
                         })
                     })
-                    .child(icon(glyph, if op == Act::Max { 13. } else { 16. }, SUB))
+                    .child(icon(
+                        glyph,
+                        if op == Act::Max { 13. } else { 16. },
+                        palette().sub,
+                    ))
                     .on_click(
                         cx.listener(move |s, e: &ClickEvent, w, cx| s.act(op, e.position(), w, cx)),
                     ),
@@ -145,28 +149,29 @@ impl Studio {
             .w(px(width))
             .h_full()
             .flex_none()
-            .px(px(10.))
-            .bg(rgb(NAV));
+            .px(zoom_px(10.))
+            .bg(rgb(palette().nav));
         let brand = row()
-            .h(px(54.))
+            .h(zoom_px(54.))
             .flex_none()
             .child(
                 row()
                     .flex_1()
-                    .pl(px(7.))
+                    .pl(zoom_px(7.))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
+                    .font_family(SANS)
                     .child(mark(19., self.accent))
-                    .child(title("agent", 15., TXT).ml(px(10.)))
-                    .child(label("studio", 15., MUTED)),
+                    .child(title("agent", 15., palette().txt).ml(zoom_px(10.)))
+                    .child(label("studio", 15., palette().muted)),
             )
             .child(self.tool("side", "panel-left", "Collapse sidebar", Act::Side, w, cx));
         let tabs = row()
-            .h(px(38.))
-            .gap(px(4.))
+            .h(control_px(38.))
+            .gap(zoom_px(4.))
             .flex_none()
             .border_b_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette().line))
             .child(
                 self.hit("agents", Act::History(false), cx)
                     .h_full()
@@ -174,11 +179,19 @@ impl Studio {
                     .justify_center()
                     .border_b_2()
                     .rounded_none()
-                    .border_color(rgb(if !self.workflow { self.accent } else { NAV }))
+                    .border_color(rgb(if !self.workflow {
+                        self.accent
+                    } else {
+                        palette().nav
+                    }))
                     .child(title(
                         "Agent",
                         12.5,
-                        if !self.workflow { TXT } else { MUTED },
+                        if !self.workflow {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
                     )),
             )
             .child(
@@ -188,11 +201,19 @@ impl Studio {
                     .justify_center()
                     .border_b_2()
                     .rounded_none()
-                    .border_color(rgb(if self.workflow { self.accent } else { NAV }))
+                    .border_color(rgb(if self.workflow {
+                        self.accent
+                    } else {
+                        palette().nav
+                    }))
                     .child(title(
                         "Workflow",
                         12.5,
-                        if self.workflow { TXT } else { MUTED },
+                        if self.workflow {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
                     )),
             )
             .child(self.tool("add", "plus", "New conversation  Ctrl+N", Act::New, w, cx));
@@ -204,17 +225,17 @@ impl Studio {
             let count = self.chats.iter().filter(|c| !c.archived).count();
             let search = row()
                 .w_full()
-                .h(px(32.))
+                .h(control_px(32.))
                 .flex_none()
-                .mt(px(12.))
-                .mb(px(10.))
-                .gap(px(7.))
-                .px(px(9.))
-                .rounded(px(8.))
-                .bg(rgb(SHEET))
+                .mt(zoom_px(12.))
+                .mb(zoom_px(10.))
+                .gap(zoom_px(7.))
+                .px(zoom_px(9.))
+                .rounded(radius(8.))
+                .bg(rgb(palette().sheet))
                 .border_1()
-                .border_color(rgb(LINE))
-                .child(icon("search", 14., DIM))
+                .border_color(rgb(palette().line))
+                .child(icon("search", 14., palette().dim))
                 .child(
                     div().flex_1().min_w_0().child(
                         Input::new(&self.search)
@@ -224,13 +245,13 @@ impl Studio {
                     ),
                 );
             let mut toggle = row()
-                .h(px(32.))
+                .h(control_px(32.))
                 .flex_none()
-                .bg(rgb(SHEET))
+                .bg(rgb(palette().sheet))
                 .border_1()
-                .border_color(rgb(LINE))
-                .rounded(px(8.))
-                .p(px(2.));
+                .border_color(rgb(palette().line))
+                .rounded(radius(8.))
+                .p(zoom_px(2.));
             for (h, t, n) in [
                 (false, "Active", count),
                 (true, "History", self.chats.len() - count),
@@ -241,10 +262,18 @@ impl Studio {
                         .flex_1()
                         .justify_center()
                         .h_full()
-                        .gap(px(6.))
-                        .when(on, |b| b.bg(rgb(FILL)).border_1().border_color(rgb(STRONG)))
-                        .child(title(t, 12., if on { TXT } else { MUTED }))
-                        .child(label(n.to_string(), 11., MUTED)),
+                        .gap(zoom_px(6.))
+                        .when(on, |b| {
+                            b.bg(rgb(palette().fill))
+                                .border_1()
+                                .border_color(rgb(palette().strong))
+                        })
+                        .child(title(
+                            t,
+                            12.,
+                            if on { palette().txt } else { palette().muted },
+                        ))
+                        .child(label(n.to_string(), 11., palette().muted)),
                 );
             }
             let mut list = col()
@@ -253,8 +282,8 @@ impl Studio {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .py(px(13.))
-                .gap(px(2.));
+                .py(zoom_px(13.))
+                .gap(zoom_px(2.));
             let visible = self.visible_chats(&query);
             if visible.is_empty() {
                 list = list.child(
@@ -265,10 +294,10 @@ impl Studio {
                             "No matches"
                         },
                         12.,
-                        MUTED,
+                        palette().muted,
                     )
-                    .pl(px(10.))
-                    .mt(px(9.)),
+                    .pl(zoom_px(10.))
+                    .mt(zoom_px(9.)),
                 );
             }
             for pinned in [true, false] {
@@ -282,25 +311,29 @@ impl Studio {
                 }
                 list = list.child(
                     row()
-                        .h(px(25.))
+                        .h(control_px(25.))
                         .mt(px(if pinned { 0. } else { 9. }))
-                        .pl(px(9.))
-                        .gap(px(7.))
+                        .pl(zoom_px(9.))
+                        .gap(zoom_px(7.))
                         .flex_none()
-                        .child(icon(if pinned { "pin" } else { "laptop" }, 13., DIM))
+                        .child(icon(
+                            if pinned { "pin" } else { "laptop" },
+                            13.,
+                            palette().dim,
+                        ))
                         .child(label(
                             if pinned { "Pinned" } else { "Desktop" },
                             11.5,
-                            MUTED,
+                            palette().muted,
                         )),
                 );
                 if !pinned {
                     list = list.child(
                         self.hit("repo-group", Act::Folder, cx)
-                            .gap(px(8.))
-                            .h(px(28.))
+                            .gap(zoom_px(8.))
+                            .h(control_px(28.))
                             .flex_none()
-                            .pl(px(13.))
+                            .pl(zoom_px(13.))
                             .child(icon(
                                 if self.folder_closed {
                                     "chevron-right"
@@ -308,7 +341,7 @@ impl Studio {
                                     "chevron-down"
                                 },
                                 12.,
-                                MUTED,
+                                palette().muted,
                             ))
                             .child(icon(
                                 if self.folder_closed {
@@ -317,9 +350,9 @@ impl Studio {
                                     "folder-open"
                                 },
                                 14.,
-                                MUTED,
+                                palette().muted,
                             ))
-                            .child(title("agent-studio", 12.5, SUB)),
+                            .child(title("agent-studio", 12.5, palette().sub)),
                     );
                     if self.folder_closed {
                         continue;
@@ -330,17 +363,17 @@ impl Studio {
                     let mut chip = self
                         .hit(("row", i), Act::Pick(i), cx)
                         .relative()
-                        .gap(px(8.))
+                        .gap(zoom_px(8.))
                         .flex_none()
-                        .h(px(31.))
+                        .h(control_px(31.))
                         .ml(px(if pinned { 3. } else { 14. }))
-                        .px(px(8.))
+                        .px(zoom_px(8.))
                         .when(selected, |d| {
-                            d.bg(rgb(LAYER)).child(
+                            d.bg(rgb(palette().layer)).child(
                                 div()
                                     .absolute()
                                     .left_0()
-                                    .h(px(17.))
+                                    .h(zoom_px(17.))
                                     .w(px(3.))
                                     .rounded_full()
                                     .bg(rgb(self.accent)),
@@ -348,20 +381,28 @@ impl Studio {
                         })
                         .child(face(c.model, false))
                         .child(
-                            label(c.title.clone(), 12.5, if selected { TXT } else { SUB })
-                                .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                .truncate()
-                                .flex_1()
-                                .min_w_0(),
+                            label(
+                                c.title.clone(),
+                                12.5,
+                                if selected {
+                                    palette().txt
+                                } else {
+                                    palette().sub
+                                },
+                            )
+                            .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .truncate()
+                            .flex_1()
+                            .min_w_0(),
                         )
                         .tooltip({
                             let name = c.title.clone();
                             move |w, cx| Tooltip::new(name.clone()).build(w, cx)
                         });
                     if c.run.is_some() {
-                        chip = chip.child(spinning(self.motion, self.accent));
+                        chip = chip.child(spinning(self.look.sidebar_motion(), self.accent));
                     } else if !c.draft.is_empty() && !selected {
-                        chip = chip.child(icon("square-pen", 13., MUTED));
+                        chip = chip.child(icon("square-pen", 13., palette().muted));
                     }
                     list = list.child(chip);
                 }
@@ -369,12 +410,14 @@ impl Studio {
             pane = pane.child(search).child(toggle).child(list);
         }
         #[cfg(not(target_family = "wasm"))]
-        let pane = pane.child(rule()).child(self.meters(w, cx));
+        let pane = pane.when(self.look.meters() != MeterStyle::Off, |d| {
+            d.child(rule()).child(self.meters(w, cx))
+        });
         pane.child(
             row()
-                .h(px(53.))
+                .h(zoom_px(53.))
                 .flex_none()
-                .gap(px(5.))
+                .gap(zoom_px(5.))
                 .child(self.tool(
                     "stats",
                     "gauge",
@@ -410,7 +453,11 @@ impl Studio {
         )
     }
     pub fn toolbar(&self, width: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let mut bar = row().px(px(14.)).h(px(48.)).flex_none().gap(px(2.));
+        let mut bar = row()
+            .px(zoom_px(14.))
+            .h(control_px(48.))
+            .flex_none()
+            .gap(zoom_px(2.));
         for (id, name, glyph, which) in [
             (
                 "computer",
@@ -444,12 +491,16 @@ impl Studio {
             }
             bar = bar.child(
                 self.hit(id, Act::Popup(which), cx)
-                    .px(px(7.))
-                    .gap(px(7.))
-                    .h(px(30.))
-                    .child(icon(glyph, 15., MUTED))
-                    .child(title(name, 12.5, SUB))
-                    .child(icon("chevron-down", 13., DIM)),
+                    .px(zoom_px(7.))
+                    .gap(zoom_px(7.))
+                    .h(control_px(30.))
+                    .child(if id == "provider" {
+                        provider_mark(name, None, 20.).into_any_element()
+                    } else {
+                        icon(glyph, 15., palette().muted).into_any_element()
+                    })
+                    .child(title(name, 12.5, palette().sub))
+                    .child(icon("chevron-down", 13., palette().dim)),
             );
         }
         let chat = self.chat();
@@ -528,13 +579,27 @@ impl Studio {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         self.hit(id, Act::Popup(pop), cx)
-            .h(px(31.))
+            .h(control_px(31.))
             .flex_none()
-            .px(px(8.))
-            .gap(px(7.))
-            .child(icon(glyph, 15., if on { self.accent } else { MUTED }))
-            .child(title(caption, 12.5, if on { self.accent } else { SUB }))
-            .child(icon("chevron-down", 12., DIM))
+            .px(zoom_px(8.))
+            .gap(zoom_px(7.))
+            .child(if pop == Popup::Model {
+                model_mark(
+                    caption,
+                    ["codex", "claude", "gemini"][self.chat().model],
+                    None,
+                    MarkShape::Chip,
+                )
+                .into_any_element()
+            } else {
+                icon(glyph, 15., if on { self.accent } else { palette().muted }).into_any_element()
+            })
+            .child(title(
+                caption,
+                12.5,
+                if on { self.accent } else { palette().sub },
+            ))
+            .child(icon("chevron-down", 12., palette().dim))
     }
     pub fn composer(&self, width: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = self.chat();
@@ -542,43 +607,42 @@ impl Studio {
         let typed = !self.compose.read(cx).value().trim().is_empty();
         let stop = running && !typed;
         let focus = self.compose.focus_handle(cx).is_focused(w);
-        let mut holder = col().w_full().max_w(px(820.)).flex_none();
+        let mut holder = col().w_full().max_w(px(chat_width(width))).flex_none();
         for (i, q) in c.queue.iter().enumerate() {
             holder = holder.child(
                 self.hit(("queued", i), Act::Queue(i), cx)
-                    .h(px(30.))
-                    .px(px(10.))
-                    .gap(px(9.))
-                    .child(icon("clock", 13., MUTED))
-                    .child(label(q.clone(), 12., SUB).truncate().flex_1())
-                    .child(icon("undo-2", 13., MUTED)),
+                    .h(control_px(30.))
+                    .px(zoom_px(10.))
+                    .gap(zoom_px(9.))
+                    .child(icon("clock", 13., palette().muted))
+                    .child(label(q.clone(), 12., palette().sub).truncate().flex_1())
+                    .child(icon("undo-2", 13., palette().muted)),
             );
         }
-        let mut tools =
-            row()
-                .h(px(32.))
-                .gap(px(2.))
-                .w_full()
-                .flex_none()
-                .child(if Self::compact(w) {
-                    self.tool(
-                        "mode",
-                        if c.plan { "list-checks" } else { "hammer" },
-                        if c.plan { "Plan" } else { "Build" },
-                        Act::Popup(Popup::Mode),
-                        w,
-                        cx,
-                    )
-                } else {
-                    self.picker(
-                        "mode",
-                        if c.plan { "Plan" } else { "Build" },
-                        if c.plan { "list-checks" } else { "book-open" },
-                        Popup::Mode,
-                        c.plan,
-                        cx,
-                    )
-                });
+        let mut tools = row()
+            .h(control_px(32.))
+            .gap(zoom_px(2.))
+            .w_full()
+            .flex_none()
+            .child(if Self::compact(w) {
+                self.tool(
+                    "mode",
+                    if c.plan { "list-checks" } else { "hammer" },
+                    if c.plan { "Plan" } else { "Build" },
+                    Act::Popup(Popup::Mode),
+                    w,
+                    cx,
+                )
+            } else {
+                self.picker(
+                    "mode",
+                    if c.plan { "Plan" } else { "Build" },
+                    if c.plan { "list-checks" } else { "book-open" },
+                    Popup::Mode,
+                    c.plan,
+                    cx,
+                )
+            });
         if width > 555. || Self::compact(w) && width >= 342. {
             tools = tools.child(self.tool(
                 "attach",
@@ -602,13 +666,16 @@ impl Studio {
                 cx,
             ))
             .child(fill_space())
-            .child(if Self::compact(w) && width < 355. {
+            .child(if Self::compact(w) || width < f32::from(ui_px(480.)) {
                 self.hit("model", Act::Popup(Popup::Model), cx)
-                    .h(px(32.))
-                    .gap(px(4.))
-                    .px(px(5.))
-                    .child(face(c.model, false))
-                    .child(icon("chevron-down", 12., MUTED))
+                    .aria_label(MODELS[c.model])
+                    .h(control_px(32.))
+                    .child(model_mark(
+                        MODELS[c.model],
+                        ["codex", "claude", "gemini"][c.model],
+                        None,
+                        MarkShape::Badge,
+                    ))
             } else {
                 self.picker("model", MODELS[c.model], "cpu", Popup::Model, false, cx)
             });
@@ -621,20 +688,20 @@ impl Studio {
         let compact = width < 510.;
         let control = if compact {
             self.hit("effort", Act::Popup(Popup::Effort), cx)
-                .size(px(32.))
+                .size(control_px(32.))
                 .justify_center()
                 .flex_col()
-                .gap(px(2.))
+                .gap(zoom_px(2.))
                 .child(icon("brain", 15., self.accent))
                 .child(if c.effort == 5 {
                     center().child(icon("infinity", 10., self.accent))
                 } else {
                     let count = reasoning::levels(c.model).len() - usize::from(c.model == 0);
-                    row().gap(px(1.)).children((0..count).map(|ix| {
-                        div().w(px(3.)).h(px(2.)).bg(rgb(if ix <= c.effort {
+                    row().gap(zoom_px(1.)).children((0..count).map(|ix| {
+                        div().w(px(3.)).h(zoom_px(2.)).bg(rgb(if ix <= c.effort {
                             self.accent
                         } else {
-                            STRONG
+                            palette().strong
                         }))
                     }))
                 })
@@ -670,12 +737,16 @@ impl Studio {
         };
         let send = center()
             .id("send")
-            .size(px(32.))
+            .size(control_px(32.))
             .flex_none()
-            .ml(px(7.))
-            .rounded(px(10.))
-            .bg(tint(FILL, self.accent, t))
-            .when(stop, |d| d.bg(rgb(LAYER)).border_1().border_color(rgb(DIM)))
+            .ml(zoom_px(7.))
+            .rounded(radius(10.))
+            .bg(tint(palette().fill, self.accent, t))
+            .when(stop, |d| {
+                d.bg(rgb(palette().layer))
+                    .border_1()
+                    .border_color(rgb(palette().dim))
+            })
             .when(stop || typed, |d| {
                 d.cursor_pointer()
                     .hover(|d| d.opacity(0.87))
@@ -685,11 +756,11 @@ impl Studio {
                 if stop { "circle-stop" } else { "arrow-up" },
                 19.,
                 if stop {
-                    TXT
+                    palette().txt
                 } else if typed {
-                    DARK
+                    palette().accent_fg
                 } else {
-                    DIM
+                    palette().dim
                 },
             ))
             .tooltip(move |w, cx| {
@@ -714,13 +785,17 @@ impl Studio {
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
-            .with_size(ControlSize::Size(px(16.)));
+            .with_size(ControlSize::Size(ui_px(16.)));
         let editor = col()
-            .bg(rgb(SHEET))
+            .bg(rgb(palette().sheet))
             .border_1()
-            .border_color(rgb(if focus { STRONG } else { LINE }))
-            .rounded(px(16.))
-            .p(px(10.))
+            .border_color(rgb(if focus {
+                palette().strong
+            } else {
+                palette().line
+            }))
+            .rounded(radius(16.))
+            .p(zoom_px(10.))
             .shadow_md()
             .child(
                 div()
@@ -732,8 +807,8 @@ impl Studio {
                             77.
                         },
                     ))
-                    .px(px(5.))
-                    .pt(px(4.))
+                    .px(zoom_px(5.))
+                    .pt(zoom_px(4.))
                     .child(input),
             )
             .child(tools.child(send));
@@ -742,9 +817,9 @@ impl Studio {
             return center()
                 .w_full()
                 .flex_none()
-                .px(px(8.))
-                .pb(px(8.))
-                .pt(px(4.))
+                .px(zoom_px(8.))
+                .pb(zoom_px(8.))
+                .pt(zoom_px(4.))
                 .child(holder);
         }
         let lengths = [
@@ -770,10 +845,10 @@ impl Studio {
         ];
         let mut stats = self
             .hit("metrics", Act::Popup(Popup::Usage), cx)
-            .pt(px(11.))
-            .pb(px(5.))
-            .px(px(8.))
-            .gap(px(21.));
+            .pt(zoom_px(11.))
+            .pb(zoom_px(5.))
+            .px(zoom_px(8.))
+            .gap(zoom_px(21.));
         for (i, (t, value, share)) in lengths.into_iter().enumerate() {
             if width < 550. && i == 2 {
                 continue;
@@ -782,22 +857,27 @@ impl Studio {
                 col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(5.))
+                    .gap(zoom_px(5.))
                     .child(
                         row()
                             .justify_between()
-                            .child(label(t, 11., MUTED))
-                            .child(title(value, 11., SUB)),
+                            .child(label(t, 11., palette().muted))
+                            .child(title(value, 11., palette().sub)),
                     )
                     .child(
-                        div().h(px(4.)).w_full().bg(rgb(FILL)).rounded_full().child(
-                            div()
-                                .h_full()
-                                .w(relative(share))
-                                .min_w(px(3.))
-                                .rounded_full()
-                                .bg(rgb(if i == 0 { self.accent } else { GREEN })),
-                        ),
+                        div()
+                            .h(zoom_px(4.))
+                            .w_full()
+                            .bg(rgb(palette().fill))
+                            .rounded_full()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(share))
+                                    .min_w(px(3.))
+                                    .rounded_full()
+                                    .bg(rgb(if i == 0 { self.accent } else { palette().green })),
+                            ),
                     ),
             );
         }
@@ -805,8 +885,8 @@ impl Studio {
             .w_full()
             .flex_none()
             .px(px(if width > 660. { 25. } else { 12. }))
-            .pb(px(13.))
-            .pt(px(8.))
+            .pb(zoom_px(13.))
+            .pt(zoom_px(8.))
             .child(holder.child(stats))
     }
 
@@ -825,6 +905,9 @@ impl Studio {
             )
     }
     pub(super) fn popup(&self, m: &Menu, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        if m.which == Popup::Settings {
+            return self.appearance_modal(width, height, cx);
+        }
         let items: &[&'static str] = match m.which {
             Popup::Mode => &["Build", "Plan"],
             Popup::Model => &MODELS,
@@ -841,7 +924,7 @@ impl Studio {
         } else {
             198.
         };
-        let wide = f32::min(wide, (width - 20.).max(1.));
+        let wide = f32::min(f32::from(ui_px(wide)), (width - 20.).max(1.));
         let x = if modal {
             (width - wide) / 2.
         } else {
@@ -852,7 +935,6 @@ impl Studio {
         } else if modal {
             height / 2.
                 - match m.which {
-                    Popup::Settings => 116.,
                     Popup::About => 101.,
                     _ => 159.,
                 }
@@ -868,11 +950,11 @@ impl Studio {
             .max_h(px((height - y - 4.).max(1.)))
             .overflow_y_scroll()
             .p(px(if modal { 19. } else { 5. }))
-            .gap(px(3.))
-            .rounded(px(12.))
-            .bg(rgb(OVERLAY))
+            .gap(zoom_px(3.))
+            .rounded(radius(12.))
+            .bg(rgb(palette().overlay))
             .border_1()
-            .border_color(rgb(STRONG))
+            .border_color(rgb(palette().strong))
             .shadow_lg()
             .occlude();
         for (i, &v) in items.iter().enumerate() {
@@ -884,29 +966,37 @@ impl Studio {
             let mut item = self
                 .hit(("choice", i), action, cx)
                 .w_full()
-                .h(px(32.))
-                .px(px(9.))
-                .gap(px(8.))
-                .when(m.focus == i, |b| b.bg(rgb(FILL)));
+                .h(control_px(32.))
+                .px(zoom_px(9.))
+                .gap(zoom_px(8.))
+                .when(m.focus == i, |b| b.bg(rgb(palette().fill)));
             if m.which == Popup::Model {
-                item = item.child(face(i, false));
+                item = item.child(model_mark(
+                    v,
+                    ["codex", "claude", "gemini"][i],
+                    None,
+                    MarkShape::Pill,
+                ));
             }
             if m.which == Popup::Mode {
                 item = item.child(icon(
                     if i == 0 { "book-open" } else { "list-checks" },
                     15.,
-                    MUTED,
+                    palette().muted,
                 ));
             }
             boxx = boxx.child(
-                item.child(label(v, 12.5, if active { self.accent } else { TXT }))
-                    .child(fill_space())
-                    .when(active, |d| d.child(icon("check", 14., self.accent))),
+                item.child(label(
+                    v,
+                    12.5,
+                    if active { self.accent } else { palette().txt },
+                ))
+                .child(fill_space())
+                .when(active, |d| d.child(icon("check", 14., self.accent))),
             );
         }
         if modal {
             let heading = match m.which {
-                Popup::Settings => "Appearance",
                 Popup::Usage => "Snapshot",
                 Popup::Resources => "Resources",
                 Popup::Folder => "agent-studio",
@@ -915,13 +1005,13 @@ impl Studio {
             boxx = boxx
                 .child(
                     row()
-                        .mb(px(12.))
-                        .child(title(heading, 16., TXT))
+                        .mb(zoom_px(12.))
+                        .child(title(heading, 16., palette().txt))
                         .child(fill_space())
                         .child(
                             self.hit("done", Act::Dismiss, cx)
-                                .p(px(5.))
-                                .child(icon("x", 16., SUB)),
+                                .p(zoom_px(5.))
+                                .child(icon("x", 16., palette().sub)),
                         ),
                 )
                 .child(rule());
@@ -930,73 +1020,11 @@ impl Studio {
                 Popup::Resources => {
                     boxx = boxx.child(self.resource_details());
                 }
-                Popup::Settings => {
-                    let mut accents = row()
-                        .h(px(49.))
-                        .gap(px(8.))
-                        .child(label("Accent", 13., SUB))
-                        .child(fill_space());
-                    for (i, &color) in ACCENTS.iter().enumerate() {
-                        accents = accents.child(
-                            self.hit(("accent", i), Act::Accent(i), cx)
-                                .justify_center()
-                                .size(px(23.))
-                                .rounded_full()
-                                .bg(rgb(color))
-                                .hover(move |d| d.bg(rgb(color)).opacity(0.85))
-                                .when(self.accent == color, |d| d.child(icon("check", 14., DARK))),
-                        );
-                    }
-                    boxx = boxx
-                        .child(accents)
-                        .child(
-                            row()
-                                .h(px(47.))
-                                .child(label("Chat text", 13., SUB))
-                                .child(fill_space())
-                                .child(
-                                    self.hit("smaller", Act::Resize(-1), cx)
-                                        .p(px(7.))
-                                        .child(icon("minus", 14., MUTED)),
-                                )
-                                .child(
-                                    self.hit("reset", Act::Resize(0), cx)
-                                        .px(px(7.))
-                                        .child(title(format!("{} px", self.chat_size), 13., TXT)),
-                                )
-                                .child(
-                                    self.hit("larger", Act::Resize(1), cx)
-                                        .p(px(7.))
-                                        .child(icon("plus", 14., MUTED)),
-                                ),
-                        )
-                        .child(
-                            row()
-                                .h(px(48.))
-                                .child(label("Animations", 13., SUB))
-                                .child(fill_space())
-                                .child(
-                                    self.hit("motion", Act::Motion, cx)
-                                        .w(px(36.))
-                                        .h(px(20.))
-                                        .px(px(3.))
-                                        .rounded_full()
-                                        .bg(rgb(if self.motion { self.accent } else { STRONG }))
-                                        .when(self.motion, |d| d.justify_end())
-                                        .child(
-                                            div()
-                                                .size(px(14.))
-                                                .rounded_full()
-                                                .bg(rgb(if self.motion { DARK } else { SUB })),
-                                        ),
-                                ),
-                        );
-                }
                 Popup::About => {
                     let device = row()
-                        .h(px(54.))
-                        .gap(px(10.))
-                        .child(icon("laptop", 17., MUTED))
+                        .h(zoom_px(54.))
+                        .gap(zoom_px(10.))
+                        .child(icon("laptop", 17., palette().muted))
                         .child(title(
                             if cfg!(target_family = "wasm") {
                                 "Browser"
@@ -1004,32 +1032,36 @@ impl Studio {
                                 "Desktop"
                             },
                             13.,
-                            TXT,
+                            palette().txt,
                         ))
                         .child(fill_space())
                         .child(label("Offline preview", 12., self.accent));
                     let examples = self
                         .hit("examples", Act::Popup(Popup::Templates), cx)
-                        .mt(px(13.))
-                        .p(px(7.))
-                        .gap(px(9.))
+                        .mt(zoom_px(13.))
+                        .p(zoom_px(7.))
+                        .gap(zoom_px(9.))
                         .child(icon("file-text", 15., self.accent))
                         .child(title("Try a local query", 13., self.accent));
                     boxx = boxx
                         .child(device)
-                        .child(label("Provider accounts are disconnected.", 13., SUB))
+                        .child(label(
+                            "Provider accounts are disconnected.",
+                            13.,
+                            palette().sub,
+                        ))
                         .child(examples);
                 }
                 _ => {
                     for g in &self.data.groups {
                         boxx = boxx.child(
                             row()
-                                .h(px(26.))
-                                .child(label(g.name.clone(), 12., SUB))
+                                .h(control_px(26.))
+                                .child(label(g.name.clone(), 12., palette().sub))
                                 .child(fill_space())
-                                .child(label(format!("{} files", g.count), 12., MUTED))
+                                .child(label(format!("{} files", g.count), 12., palette().muted))
                                 .child(
-                                    title(engine::bytes(g.bytes), 12., TXT)
+                                    title(engine::bytes(g.bytes), 12., palette().txt)
                                         .w(px(86.))
                                         .text_right(),
                                 ),
@@ -1037,9 +1069,9 @@ impl Studio {
                     }
                     boxx = boxx.child(rule()).child(
                         self.hit("chart", Act::ShowPage(0), cx)
-                            .mt(px(8.))
-                            .gap(px(8.))
-                            .p(px(7.))
+                            .mt(zoom_px(8.))
+                            .gap(zoom_px(8.))
+                            .p(zoom_px(7.))
                             .child(icon("chart-pie", 16., self.accent))
                             .child(title("Open language breakdown", 13., self.accent)),
                     );

@@ -190,28 +190,60 @@ impl Studio {
         let source = self.chat().source;
         let header = row()
             .flex_none()
-            .px(px(9.))
-            .h(px(49.))
+            .px(zoom_px(9.))
+            .h(control_px(49.))
             .border_b_1()
-            .border_color(rgb(LINE))
-            .gap(px(3.))
+            .border_color(rgb(palette().line))
+            .gap(zoom_px(3.))
             .child(
                 self.hit("view", Act::Tab(false), cx)
-                    .px(px(9.))
-                    .h(px(28.))
-                    .gap(px(6.))
-                    .when(!source, |b| b.bg(rgb(FILL)))
-                    .child(icon("eye", 14., if !source { TXT } else { MUTED }))
-                    .child(label("Preview", 12., if !source { TXT } else { MUTED })),
+                    .px(zoom_px(9.))
+                    .h(control_px(28.))
+                    .gap(zoom_px(6.))
+                    .when(!source, |b| b.bg(rgb(palette().fill)))
+                    .child(icon(
+                        "eye",
+                        14.,
+                        if !source {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
+                    ))
+                    .child(label(
+                        "Preview",
+                        12.,
+                        if !source {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
+                    )),
             )
             .child(
                 self.hit("source", Act::Tab(true), cx)
-                    .h(px(28.))
-                    .px(px(9.))
-                    .gap(px(6.))
-                    .when(source, |b| b.bg(rgb(FILL)))
-                    .child(icon("code-xml", 14., if source { TXT } else { MUTED }))
-                    .child(label("Source", 12., if source { TXT } else { MUTED })),
+                    .h(control_px(28.))
+                    .px(zoom_px(9.))
+                    .gap(zoom_px(6.))
+                    .when(source, |b| b.bg(rgb(palette().fill)))
+                    .child(icon(
+                        "code-xml",
+                        14.,
+                        if source {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
+                    ))
+                    .child(label(
+                        "Source",
+                        12.,
+                        if source {
+                            palette().txt
+                        } else {
+                            palette().muted
+                        },
+                    )),
             )
             .child(fill_space())
             .child(self.tool(
@@ -239,10 +271,10 @@ impl Studio {
             .flex_none()
             .w(px(width))
             .h_full()
-            .bg(rgb(BG))
+            .bg(rgb(palette().bg))
             .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(12.))
+            .border_color(rgb(palette().line))
+            .rounded(radius(12.))
             .overflow_hidden()
             .child(header);
         if source {
@@ -253,15 +285,18 @@ impl Studio {
                     .track_scroll(&self.panes[2].handle)
                     .size_full()
                     .overflow_scroll()
-                    .p(px(15.))
-                    .text_size(px(12.))
-                    .line_height(px(19.))
-                    .text_color(rgb(PROSE))
-                    .font_family(MONO)
+                    .p(zoom_px(15.))
+                    .text_size(ui_px(12.))
+                    .line_height(ui_px(19.))
+                    .text_color(rgb(palette().prose))
+                    .font_family(code_font())
+                    .font_features(code_features())
                     .child(base::SelectableText::new("html", text)),
             );
         } else if let Some(err) = &self.pane.error {
-            body = body.child(label(format!("Preview unavailable\n{err}"), 13., ORANGE).p(px(18.)));
+            body = body.child(
+                label(format!("Preview unavailable\n{err}"), 13., palette().orange).p(zoom_px(18.)),
+            );
         } else if self.pane.web.is_none() {
             body = body.child(center().flex_1().child(spinning(self.motion, self.accent)));
         }

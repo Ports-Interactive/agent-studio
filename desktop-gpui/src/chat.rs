@@ -13,9 +13,9 @@ impl Studio {
             return host.items_center().justify_center().child(appear(
                 col()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(zoom_px(12.))
                     .child(mark(44., self.accent))
-                    .child(title("New conversation", 22., TXT)),
+                    .child(title("New conversation", 22., palette().txt)),
                 ("welcome", self.session),
                 self.motion,
             ));
@@ -38,13 +38,13 @@ impl Studio {
                     center().absolute().bottom(px(3.)).left_0().right_0().child(
                         self.hit("jump", Act::Jump, cx)
                             .justify_center()
-                            .size(px(34.))
-                            .bg(rgb(FILL))
+                            .size(control_px(34.))
+                            .bg(rgb(palette().fill))
                             .rounded_full()
                             .border_1()
-                            .border_color(rgb(STRONG))
+                            .border_color(rgb(palette().strong))
                             .shadow_lg()
-                            .child(icon("arrow-down", 16., TXT))
+                            .child(icon("arrow-down", 16., palette().txt))
                             .tooltip(|w, cx| Tooltip::new("Jump to end  Ctrl+End").build(w, cx)),
                     ),
                 )
@@ -65,44 +65,49 @@ impl Studio {
                 d.opacity((turn.elapsed / 0.18).min(1.))
             })
             .w_full()
-            .max_w(px(820.))
-            .px(px(5.))
-            .pt(px(23.))
-            .pb(px(14.));
+            .max_w(px(chat_width(f32::MAX)))
+            .px(zoom_px(5.))
+            .pt(zoom_px(23.))
+            .pb(zoom_px(14.));
         let question = div()
-            .bg(rgb(LAYER))
+            .bg(rgb(token("bubble-bg")))
+            .text_color(rgb(token("bubble-text")))
+            .font_family(chat_font())
             .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(18.))
-            .rounded_br(px(6.))
-            .px(px(15.))
-            .py(px(10.))
+            .border_color(rgba(token_rgba("bubble-border")))
+            .rounded(radius(18.))
+            .rounded_br(radius(6.))
+            .px(zoom_px(15.))
+            .py(zoom_px(10.))
             .text_size(px(self.chat_size))
-            .line_height(px(self.chat_size * 1.56))
+            .line_height(px(self.chat_size * (line_spacing() - 0.1)))
             .max_w(relative(0.88))
             .child(
                 SelectableText::new(format!("ask-{id}"), turn.prompt.clone())
                     .document_order(ix as u64 * 2)
-                    .selection_color(rgba((acc << 8) | 78).into()),
+                    .selection_color(rgba(token_rgba("selection")).into()),
             );
         if !turn.prompt.is_empty() {
             block = block.child(row().w_full().justify_end().child(question));
         }
+        let name = turn
+            .recorded
+            .clone()
+            .unwrap_or_else(|| MODELS[turn.model].into());
+        let avatar = model_mark(
+            &name,
+            ["codex", "claude", "gemini"][turn.model],
+            None,
+            if compact {
+                MarkShape::PhoneTile
+            } else {
+                MarkShape::Tile
+            },
+        );
         let mut head = row()
-            .mt(px(24.))
-            .h(px(30.))
-            .gap(px(9.))
-            .child(face(turn.model, true))
-            .child(
-                title(
-                    turn.recorded
-                        .clone()
-                        .unwrap_or_else(|| MODELS[turn.model].into()),
-                    13.,
-                    TXT,
-                )
-                .truncate(),
-            )
+            .min_h(zoom_px(if compact { 26. } else { 28. }))
+            .gap(zoom_px(8.))
+            .child(title(name, 13., palette().txt).truncate())
             .child(label(
                 if turn.recorded.is_some() {
                     "Transcript"
@@ -112,7 +117,7 @@ impl Studio {
                     "Local query"
                 },
                 11.5,
-                DIM,
+                palette().dim,
             ));
         if run.is_some() {
             head = head
@@ -120,23 +125,19 @@ impl Studio {
                 .child(spinning(self.motion, acc))
                 .child(title("Responding", 11.5, acc));
         } else if turn.stopped {
-            head = head.child(fill_space()).child(label("Stopped", 12., MUTED));
+            head = head
+                .child(fill_space())
+                .child(label("Stopped", 12., palette().muted));
         }
-        block = block.child(head);
-        let mut result = col()
-            .w_full()
-            .pl(px(if compact { 4. } else { 38. }))
-            .min_w_0()
-            .pt(px(5.))
-            .gap(px(9.));
+        let mut result = col().w_full().min_w_0().pt(zoom_px(4.)).gap(zoom_px(9.));
         let show_history = (turn.opened & 1 != 0) ^ run.is_some();
         let history = self
             .hit(("work", ix), Act::Expand(ix, 1), cx)
-            .h(px(25.))
-            .gap(px(7.))
-            .pr(px(5.))
-            .child(icon("terminal", 14., MUTED))
-            .child(label("Work history", 12., MUTED))
+            .h(control_px(25.))
+            .gap(zoom_px(7.))
+            .pr(zoom_px(5.))
+            .child(icon("terminal", 14., palette().muted))
+            .child(label("Work history", 12., palette().muted))
             .child(label(
                 if turn.stopped {
                     "Stopped".into()
@@ -145,7 +146,7 @@ impl Studio {
                     format!("{n} step{}", if n == 1 { "" } else { "s" })
                 },
                 11.,
-                DIM,
+                palette().dim,
             ))
             .child(icon(
                 if show_history {
@@ -154,17 +155,17 @@ impl Studio {
                     "chevron-down"
                 },
                 12.,
-                MUTED,
+                palette().muted,
             ));
         result = result.child(row().child(history));
         if show_history {
             let mut progress = col()
-                .gap(px(4.))
-                .pl(px(11.))
-                .ml(px(5.))
-                .my(px(3.))
+                .gap(zoom_px(4.))
+                .pl(zoom_px(11.))
+                .ml(zoom_px(5.))
+                .my(zoom_px(3.))
                 .border_l_1()
-                .border_color(rgb(STRONG));
+                .border_color(rgb(palette().strong));
             for (j, label_text) in turn.steps.iter().enumerate() {
                 let stage = run.map_or(3, |r| r.stage);
                 if j > stage {
@@ -174,21 +175,21 @@ impl Studio {
                     continue;
                 }
                 let current = j == stage;
-                let mut line = row().h(px(24.)).gap(px(8.));
+                let mut line = row().h(control_px(24.)).gap(zoom_px(8.));
                 line = if current {
                     line.child(spinning(self.motion, acc))
                 } else {
                     line.child(icon(
                         ["file-search", "folder-tree", "circle-check"][j],
                         14.,
-                        MUTED,
+                        palette().muted,
                     ))
                 };
                 progress = progress.child(appear(
                     line.child(label(
                         label_text.clone(),
                         12.5,
-                        if current { acc } else { SUB },
+                        if current { acc } else { palette().sub },
                     )),
                     format!("stage-{id}-{j}"),
                     self.motion && run.is_some(),
@@ -215,11 +216,11 @@ impl Studio {
                     let code = b.code();
                     center()
                         .id("copy-source")
-                        .size(px(25.))
-                        .rounded(px(6.))
+                        .size(control_px(25.))
+                        .rounded(radius(6.))
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgba(FAINT)))
-                        .child(icon("copy", 13., MUTED))
+                        .hover(|d| d.bg(rgba(palette().active)))
+                        .child(icon("copy", 13., palette().muted))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
                         })
@@ -229,50 +230,55 @@ impl Studio {
                     .w_full()
                     .min_w_0()
                     .text_size(px(self.chat_size))
-                    .line_height(px(self.chat_size * 1.65))
-                    .text_color(rgb(PROSE))
+                    .line_height(px(self.chat_size * line_spacing()))
+                    .font_family(chat_font())
+                    .text_color(rgb(palette().prose))
                     .child(content),
             );
         }
         if turn.page {
             let card = self
                 .hit(("artifact", ix), Act::ShowPage(ix), cx)
-                .mt(px(5.))
+                .mt(zoom_px(5.))
                 .w_full()
                 .max_w(px(454.))
-                .gap(px(12.))
-                .bg(rgb(SHEET))
+                .gap(zoom_px(12.))
+                .bg(rgb(palette().sheet))
                 .border_1()
-                .border_color(rgb(STRONG))
-                .rounded(px(12.))
-                .px(px(13.))
-                .py(px(11.))
-                .hover(|d| d.bg(rgb(LAYER)))
+                .border_color(rgb(palette().strong))
+                .rounded(radius(12.))
+                .px(zoom_px(13.))
+                .py(zoom_px(11.))
+                .hover(|d| d.bg(rgb(palette().layer)))
                 .child(
                     center()
-                        .size(px(36.))
-                        .rounded(px(9.))
+                        .size(control_px(36.))
+                        .rounded(radius(9.))
                         .bg(rgba((acc << 8) | 23))
                         .child(icon("chart-pie", 19., acc)),
                 )
                 .child(
                     col()
-                        .gap(px(1.))
+                        .gap(zoom_px(1.))
                         .min_w_0()
                         .flex_1()
-                        .child(title("Language breakdown", 13., TXT).truncate())
-                        .child(label("Interactive chart", 11.5, MUTED)),
+                        .child(title("Language breakdown", 13., palette().txt).truncate())
+                        .child(label("Interactive chart", 11.5, palette().muted)),
                 )
-                .child(icon("panel-right", 16., MUTED));
+                .child(icon("panel-right", 16., palette().muted));
             result = result.child(card);
         }
-        let mut foot = row().gap(px(11.)).mt(px(4.)).flex_wrap();
+        let mut foot = row().gap(zoom_px(11.)).mt(zoom_px(4.)).flex_wrap();
         if let Some(run) = run {
             foot = foot
-                .child(icon("clock", 13., MUTED))
-                .child(label(format!("{:.1}s elapsed", turn.elapsed), 11.5, MUTED))
-                .child(icon("list-checks", 14., MUTED))
-                .child(label(format!("Plan {}/3", run.stage), 11.5, SUB));
+                .child(icon("clock", 13., palette().muted))
+                .child(label(
+                    format!("{:.1}s elapsed", turn.elapsed),
+                    11.5,
+                    palette().muted,
+                ))
+                .child(icon("list-checks", 14., palette().muted))
+                .child(label(format!("Plan {}/3", run.stage), 11.5, palette().sub));
         } else {
             for (key, glyph, text, op) in [
                 ("copy", "copy", "Copy", Act::Copy(ix)),
@@ -281,25 +287,38 @@ impl Studio {
             ] {
                 foot = foot.child(
                     self.hit((key, ix), op, cx)
-                        .h(px(24.))
-                        .gap(px(6.))
-                        .px(px(3.))
-                        .child(icon(glyph, 13., MUTED))
-                        .child(label(text, 11.5, MUTED)),
+                        .h(control_px(24.))
+                        .gap(zoom_px(6.))
+                        .px(zoom_px(3.))
+                        .child(icon(glyph, 13., palette().muted))
+                        .child(label(text, 11.5, palette().muted)),
                 );
             }
             if turn.elapsed > 0. {
-                foot = foot.child(label(format!("{:.1}s", turn.elapsed), 11., DIM));
+                foot = foot.child(label(format!("{:.1}s", turn.elapsed), 11., palette().dim));
             }
         }
-        block = block.child(result.child(foot));
+        let reply = col()
+            .flex_1()
+            .min_w_0()
+            .child(head)
+            .child(result.child(foot));
+        block = block.child(
+            row()
+                .w_full()
+                .items_start()
+                .mt(zoom_px(if compact { 20. } else { 24. }))
+                .gap(zoom_px(if compact { 10. } else { 14. }))
+                .child(avatar)
+                .child(reply),
+        );
         div()
             .w_full()
             .flex()
             .justify_center()
             .px(px(if compact { 10. } else { 23. }))
             .child(block)
-            .when(ix + 1 == c.turns.len(), |d| d.pb(px(11.)))
+            .when(ix + 1 == c.turns.len(), |d| d.pb(zoom_px(11.)))
     }
 }
 
@@ -321,9 +340,9 @@ pub fn install_highlighter(cx: &mut App) {
                 "map",
             ] {
                 let color = if word.starts_with("fn") || word == "u64" || word == "String" {
-                    PURPLE
+                    token("syntax-keyword")
                 } else {
-                    BLUE
+                    token("syntax-title")
                 };
                 for (offset, _) in text.match_indices(word) {
                     highlights.push((

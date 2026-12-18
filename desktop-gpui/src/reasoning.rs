@@ -147,11 +147,11 @@ impl Studio {
             .id("effort-track")
             .relative()
             .w(px(panel))
-            .h(px(78.))
-            .rounded(px(13.))
+            .h(zoom_px(78.))
+            .rounded(radius(13.))
             .border_1()
-            .border_color(rgb(STRONG))
-            .bg(rgb(OVERLAY))
+            .border_color(rgb(palette().strong))
+            .bg(rgb(palette().overlay))
             .shadow_lg()
             .occlude()
             .cursor_pointer()
@@ -170,8 +170,8 @@ impl Studio {
                     .left(px(PADDING - 1.))
                     .top(px(24.))
                     .w(px(gap * last as f32))
-                    .h(px(4.))
-                    .bg(rgb(STRONG))
+                    .h(zoom_px(4.))
+                    .bg(rgb(palette().strong))
                     .rounded_full(),
             )
             .child(
@@ -180,7 +180,7 @@ impl Studio {
                     .left(px(PADDING - 1.))
                     .top(px(24.))
                     .w(px(fill))
-                    .h(px(4.))
+                    .h(zoom_px(4.))
                     .bg(rgb(self.accent))
                     .rounded_full(),
             );
@@ -193,16 +193,24 @@ impl Studio {
                         .absolute()
                         .left(px(at - 4.))
                         .top(px(22.))
-                        .size(px(8.))
+                        .size(zoom_px(8.))
                         .rounded_full()
-                        .bg(rgb(if i as f32 <= x { self.accent } else { DIM })),
+                        .bg(rgb(if i as f32 <= x {
+                            self.accent
+                        } else {
+                            palette().dim
+                        })),
                 )
                 .child(
                     if gap < 60. && name == "Persistent" {
-                        center().h(px(17.)).child(icon(
+                        center().h(zoom_px(17.)).child(icon(
                             "infinity",
                             16.,
-                            if active { TXT } else { MUTED },
+                            if active {
+                                palette().txt
+                            } else {
+                                palette().muted
+                            },
                         ))
                     } else {
                         label(
@@ -212,7 +220,11 @@ impl Studio {
                                 name
                             },
                             if gap < 52. { 10. } else { 11.5 },
-                            if active { TXT } else { MUTED },
+                            if active {
+                                palette().txt
+                            } else {
+                                palette().muted
+                            },
                         )
                     }
                     .absolute()
@@ -228,11 +240,11 @@ impl Studio {
                 .absolute()
                 .left(px(PADDING - 11. + fill))
                 .top(px(16.))
-                .size(px(20.))
+                .size(control_px(20.))
                 .rounded_full()
                 .bg(rgb(self.accent))
                 .border_2()
-                .border_color(rgb(OVERLAY))
+                .border_color(rgb(palette().overlay))
                 .shadow_md(),
         );
         let control = cx.weak_entity();

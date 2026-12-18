@@ -7,7 +7,7 @@ const END: f32 = 26.;
 struct Step {
     name: &'static str,
     icon: &'static str,
-    color: u32,
+    color: &'static str,
     actor: &'static str,
     start: f32,
     end: f32,
@@ -18,7 +18,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Read changes",
         icon: "git-compare",
-        color: BLUE,
+        color: "info",
         actor: "Codex",
         start: 0.,
         end: 3.5,
@@ -32,7 +32,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Rust checks",
         icon: "square-terminal",
-        color: ORANGE,
+        color: "warning",
         actor: "Command",
         start: 3.5,
         end: 12.,
@@ -46,7 +46,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Chat behavior",
         icon: "message-square-text",
-        color: GREEN,
+        color: "success",
         actor: "Codex",
         start: 3.5,
         end: 16.,
@@ -60,7 +60,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Visual review",
         icon: "panels-top-left",
-        color: PURPLE,
+        color: "syntax-keyword",
         actor: "Claude",
         start: 3.5,
         end: 14.,
@@ -74,7 +74,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Review results",
         icon: "list-checks",
-        color: BLUE,
+        color: "info",
         actor: "Codex",
         start: 16.,
         end: 22.,
@@ -88,7 +88,7 @@ const STEPS: [Step; 6] = [
     Step {
         name: "Write summary",
         icon: "file-text",
-        color: GREEN,
+        color: "success",
         actor: "Claude",
         start: 22.,
         end: END,
@@ -255,7 +255,7 @@ fn canvas_grid(layout: Layout, t: f32, accent: u32, animate: bool) -> impl IntoE
             };
             for y in (11..f32::from(bounds.size.height) as i32).step_by(21) {
                 for x in (11..f32::from(bounds.size.width) as i32).step_by(21) {
-                    dot(w, x as f32, y as f32, 0.86, 0x2c2c31);
+                    dot(w, x as f32, y as f32, 0.86, palette().line);
                 }
             }
             for (from, to) in LINKS {
@@ -269,9 +269,9 @@ fn canvas_grid(layout: Layout, t: f32, accent: u32, animate: bool) -> impl IntoE
                 let color = if active {
                     accent
                 } else if done {
-                    0x648c71
+                    palette().green
                 } else {
-                    0x404045
+                    palette().strong
                 };
                 let mut path = PathBuilder::stroke(px(if active { 1.8 } else { 1.4 }));
                 path.move_to(coord(x, y));
@@ -280,7 +280,7 @@ fn canvas_grid(layout: Layout, t: f32, accent: u32, animate: bool) -> impl IntoE
                     w.paint_path(line, rgb(color));
                 }
                 for (a, b) in [(x, y), (u, v)] {
-                    dot(w, a, b, 4.7, SUNKEN);
+                    dot(w, a, b, 4.7, palette().sunken);
                     dot(w, a, b, 3., color);
                 }
                 if active && animate {
@@ -288,7 +288,7 @@ fn canvas_grid(layout: Layout, t: f32, accent: u32, animate: bool) -> impl IntoE
                     let b = 1. - f;
                     let ax = x + (u - x) * f * f * (3. - 2. * f);
                     let ay = y * b * b * b + 3. * center * b * f + v * f * f * f;
-                    dot(w, ax, ay, 4.3, 0x576342);
+                    dot(w, ax, ay, 4.3, palette().dim);
                     dot(w, ax, ay, 2.5, accent);
                 }
             }
@@ -306,10 +306,10 @@ impl Studio {
     fn flow_status(&self, i: usize, t: f32) -> AnyElement {
         let s = &STEPS[i];
         if t >= s.end {
-            return icon("circle-check", 15., GREEN).into_any_element();
+            return icon("circle-check", 15., palette().green).into_any_element();
         }
         if !s.active(t) {
-            return icon("circle-dashed", 14., DIM).into_any_element();
+            return icon("circle-dashed", 14., palette().dim).into_any_element();
         }
         if self.flow.running(t) {
             spinning(self.motion, self.accent).into_any_element()
@@ -321,7 +321,7 @@ impl Studio {
                     "pause"
                 },
                 14.,
-                ORANGE,
+                palette().orange,
             )
             .into_any_element()
         }
@@ -334,48 +334,62 @@ impl Studio {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .pt(px(18.))
-            .gap(px(3.))
+            .pt(zoom_px(18.))
+            .gap(zoom_px(3.))
             .child(
                 row()
-                    .gap(px(6.))
-                    .px(px(10.))
-                    .mb(px(7.))
-                    .child(icon("workflow", 14., DIM))
-                    .child(title("Workflows", 12., MUTED)),
+                    .gap(zoom_px(6.))
+                    .px(zoom_px(10.))
+                    .mb(zoom_px(7.))
+                    .child(icon("workflow", 14., palette().dim))
+                    .child(title("Workflows", 12., palette().muted)),
             )
             .child(
                 self.hit("active-run", Act::Flow(Action::Zoom(0)), cx)
                     .flex_none()
-                    .h(px(36.))
-                    .px(px(9.))
-                    .gap(px(8.))
-                    .bg(rgb(LAYER))
+                    .h(control_px(36.))
+                    .px(zoom_px(9.))
+                    .gap(zoom_px(8.))
+                    .bg(rgb(palette().layer))
                     .child(icon("workflow", 16., self.accent))
-                    .child(title(NAME, 12.5, TXT))
+                    .child(title(NAME, 12.5, palette().txt))
                     .child(fill_space())
                     .child(label(format!("{t:.0}s"), 11., self.accent)),
             )
             .child(
-                label("Steps", 11.5, MUTED)
-                    .mt(px(18.))
-                    .mb(px(6.))
-                    .pl(px(10.)),
+                label("Steps", 11.5, palette().muted)
+                    .mt(zoom_px(18.))
+                    .mb(zoom_px(6.))
+                    .pl(zoom_px(10.)),
             );
         for (i, s) in STEPS.iter().enumerate() {
             list = list.child(
                 self.hit(("side-step", i), Act::Flow(Action::Select(i)), cx)
                     .flex_none()
-                    .h(px(33.))
-                    .pl(px(12.))
-                    .pr(px(8.))
-                    .gap(px(8.))
-                    .when(self.flow.selected == Some(i), |d| d.bg(rgb(LAYER)))
+                    .h(control_px(33.))
+                    .pl(zoom_px(12.))
+                    .pr(zoom_px(8.))
+                    .gap(zoom_px(8.))
+                    .when(self.flow.selected == Some(i), |d| {
+                        d.bg(rgb(palette().layer))
+                    })
                     .child(self.flow_status(i, t))
-                    .child(label(s.name, 12.5, if s.active(t) { TXT } else { SUB }))
+                    .child(label(
+                        s.name,
+                        12.5,
+                        if s.active(t) {
+                            palette().txt
+                        } else {
+                            palette().sub
+                        },
+                    ))
                     .child(fill_space())
                     .when(t >= s.start, |d| {
-                        d.child(label(format!("{:.0}s", t.min(s.end) - s.start), 11., MUTED))
+                        d.child(label(
+                            format!("{:.0}s", t.min(s.end) - s.start),
+                            11.,
+                            palette().muted,
+                        ))
                     }),
             );
         }
@@ -399,9 +413,9 @@ impl Studio {
         let line = if chosen {
             rgb(self.accent)
         } else if active {
-            tint(STRONG, self.accent, 0.58)
+            tint(palette().strong, self.accent, 0.58)
         } else {
-            rgb(STRONG)
+            rgb(palette().strong)
         };
         let mut top = row()
             .when(layout.width < 123. && layout.height >= 80., |d| {
@@ -411,15 +425,19 @@ impl Studio {
             .child(
                 center()
                     .size(px(if narrow { 19. } else { 25. }))
-                    .rounded(px(7.))
-                    .bg(rgba((s.color << 8) | 31))
-                    .child(icon(s.icon, if narrow { 13. } else { 15. }, s.color)),
+                    .rounded(radius(7.))
+                    .bg(rgba((token(s.color) << 8) | 31))
+                    .child(icon(s.icon, if narrow { 13. } else { 15. }, token(s.color))),
             )
             .child(
                 title(
                     s.name,
                     if narrow { 11. } else { 13. },
-                    if active || done { TXT } else { SUB },
+                    if active || done {
+                        palette().txt
+                    } else {
+                        palette().sub
+                    },
                 )
                 .min_w_0()
                 .flex_1()
@@ -435,14 +453,18 @@ impl Studio {
             .top(px(y - layout.height / 2.))
             .w(px(layout.width))
             .h(px(layout.height))
-            .rounded(px(12.))
+            .rounded(radius(12.))
             .shadow_md()
             .overflow_hidden()
             .cursor_pointer()
             .border_1()
             .border_color(line)
-            .bg(rgb(if active { 0x1b1e19 } else { SHEET }))
-            .hover(|d| d.border_color(rgb(MUTED)))
+            .bg(rgb(if active {
+                palette().layer
+            } else {
+                palette().sheet
+            }))
+            .hover(|d| d.border_color(rgb(palette().muted)))
             .px(px(if narrow { 7. } else { 13. }))
             .justify_center()
             .gap(px(if compact { 4. } else { 7. }))
@@ -455,7 +477,7 @@ impl Studio {
             card = card.child(
                 row()
                     .justify_between()
-                    .child(label(s.actor, 11.5, MUTED))
+                    .child(label(s.actor, 11.5, palette().muted))
                     .child(label(
                         if done {
                             format!("{:.1}s", s.end - s.start)
@@ -465,7 +487,7 @@ impl Studio {
                             String::new()
                         },
                         11.5,
-                        if active { self.accent } else { MUTED },
+                        if active { self.accent } else { palette().muted },
                     )),
             );
         }
@@ -476,9 +498,9 @@ impl Studio {
                 if active {
                     self.accent
                 } else if done {
-                    SUB
+                    palette().sub
                 } else {
-                    MUTED
+                    palette().muted
                 },
             )
             .truncate(),
@@ -490,8 +512,8 @@ impl Studio {
                     .bottom_0()
                     .left_0()
                     .w_full()
-                    .h(px(3.))
-                    .bg(rgb(LINE))
+                    .h(zoom_px(3.))
+                    .bg(rgb(palette().line))
                     .child(
                         div()
                             .w(relative(s.portion(t)))
@@ -518,38 +540,46 @@ impl Studio {
         let layout = Layout::new(area, height - 108., &self.flow);
         let mut header = row()
             .flex_none()
-            .h(px(64.))
-            .px(px(13.))
-            .gap(px(9.))
+            .h(zoom_px(64.))
+            .px(zoom_px(13.))
+            .gap(zoom_px(9.))
             .child(icon("workflow", 21., self.accent))
             .child(
                 col()
-                    .gap(px(2.))
+                    .gap(zoom_px(2.))
                     .min_w_0()
                     .flex_1()
-                    .child(title(NAME, 16., TXT).truncate())
+                    .child(title(NAME, 16., palette().txt).truncate())
                     .child(
                         row()
-                            .gap(px(8.))
+                            .gap(zoom_px(8.))
                             .child(title(
                                 self.flow.label(t),
                                 11.5,
-                                if running { self.accent } else { SUB },
+                                if running { self.accent } else { palette().sub },
                             ))
-                            .child(label(format!("{done} of 6 steps  ·  {t:.0}s"), 11.5, MUTED)),
+                            .child(label(
+                                format!("{done} of 6 steps  ·  {t:.0}s"),
+                                11.5,
+                                palette().muted,
+                            )),
                     ),
             )
             .child(
                 self.hit("flow-toggle", Act::Flow(Action::Toggle), cx)
-                    .gap(px(7.))
-                    .px(px(12.))
-                    .h(px(32.))
-                    .bg(rgb(if running { FILL } else { self.accent }))
+                    .gap(zoom_px(7.))
+                    .px(zoom_px(12.))
+                    .h(control_px(32.))
+                    .bg(rgb(if running { palette().fill } else { self.accent }))
                     .hover(|d| d.opacity(0.85))
                     .child(icon(
                         if running { "pause" } else { "play" },
                         15.,
-                        if running { TXT } else { DARK },
+                        if running {
+                            palette().txt
+                        } else {
+                            palette().accent_fg
+                        },
                     ))
                     .child(title(
                         if running {
@@ -560,7 +590,11 @@ impl Studio {
                             "Resume"
                         },
                         12.5,
-                        if running { TXT } else { DARK },
+                        if running {
+                            palette().txt
+                        } else {
+                            palette().accent_fg
+                        },
                     )),
             )
             .when(t < END && !self.flow.stopped, |d| {
@@ -592,9 +626,9 @@ impl Studio {
         if area < 480. {
             header = row()
                 .flex_none()
-                .h(px(64.))
-                .px(px(9.))
-                .gap(px(6.))
+                .h(zoom_px(64.))
+                .px(zoom_px(9.))
+                .gap(zoom_px(6.))
                 .child(
                     col()
                         .flex_1()
@@ -602,10 +636,15 @@ impl Studio {
                         .child(title(
                             self.flow.label(t),
                             13.,
-                            if running { self.accent } else { TXT },
+                            if running { self.accent } else { palette().txt },
                         ))
                         .child(
-                            label(format!("{done} of 6 steps · {t:.0}s"), 11.5, MUTED).truncate(),
+                            label(
+                                format!("{done} of 6 steps · {t:.0}s"),
+                                11.5,
+                                palette().muted,
+                            )
+                            .truncate(),
                         ),
                 )
                 .child(self.tool(
@@ -648,11 +687,11 @@ impl Studio {
             .w_full()
             .flex_1()
             .min_h_0()
-            .bg(rgb(NAV))
+            .bg(rgb(palette().nav))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(12.))
+            .border_color(rgb(palette().line))
+            .rounded(radius(12.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, _| {
@@ -680,10 +719,10 @@ impl Studio {
                 .absolute()
                 .left(px(13.))
                 .bottom(px(13.))
-                .bg(rgb(SHEET))
-                .rounded(px(8.))
+                .bg(rgb(palette().sheet))
+                .rounded(radius(8.))
                 .border_1()
-                .border_color(rgb(STRONG))
+                .border_color(rgb(palette().strong))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.tool(
                     "flow-plus",
@@ -716,12 +755,12 @@ impl Studio {
             .unwrap_or_else(|| STEPS.iter().rposition(|s| s.active(t)).unwrap_or(5));
         let step = &STEPS[i];
         let footer = row()
-            .h(px(44.))
+            .h(control_px(44.))
             .flex_none()
-            .px(px(12.))
-            .gap(px(9.))
+            .px(zoom_px(12.))
+            .gap(zoom_px(9.))
             .child(self.flow_status(i, t))
-            .child(title(step.name, 12., TXT))
+            .child(title(step.name, 12., palette().txt))
             .child(
                 label(
                     if self.flow.stopped && t < step.end {
@@ -730,15 +769,18 @@ impl Studio {
                         step.status(t)
                     },
                     12.,
-                    MUTED,
+                    palette().muted,
                 )
                 .min_w_0()
                 .flex_1()
                 .truncate(),
             )
             .when(area > 400., |d| {
-                d.child(icon("play", 13., DIM))
-                    .child(label("Simulation", 11.5, MUTED))
+                d.child(icon("play", 13., palette().dim)).child(label(
+                    "Simulation",
+                    11.5,
+                    palette().muted,
+                ))
             });
         col()
             .h_full()

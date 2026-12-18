@@ -141,6 +141,7 @@ async function journey(engine) {
     assert.equal(await call(a, 'count'), 2);
     assert.equal(await call(a, 'restored', one.id), true);
     assert.equal(await call(a, 'picture'), true);
+    assert.equal(await call(a, 'notifications', randomUUID(), one.id), true);
     assert.equal(await a.evaluate(() => document.cookie), '');
     assert.deepEqual(await a.evaluate(() => Object.keys(localStorage).sort()), [
       'studio-gpui.device',

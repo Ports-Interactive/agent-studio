@@ -51,6 +51,22 @@ impl Viewer {
     pub fn connected(&self) -> bool {
         self.relay.is_connected()
     }
+    pub async fn notifications(&self, view: &str, chat: &str) -> Test<bool> {
+        let body = json!({"viewId":view,"revision":1,"conversationId":chat});
+        let response = self.relay.notification_view(&body).await.map_err(error)?;
+        let status = self.relay.push_status().await.map_err(error)?;
+        // An invalid body can never create a subscription. Exercise both unsuccessful
+        // paths on a new, isolated session. Never contact a push service.
+        let rejected = matches!(
+            self.relay.push_register(&json!({})).await,
+            Err(Error::Http(400))
+        );
+        self.relay.push_remove().await.map_err(error)?;
+        Ok(response == json!({"ok":true,"close":[]})
+            && status["enabled"] == false
+            && rejected
+            && matches!(self.relay.push_test().await, Err(Error::Http(400))))
+    }
     pub fn notified(&self) -> bool {
         self.lost.get()
     }

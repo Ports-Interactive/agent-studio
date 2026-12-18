@@ -9,6 +9,7 @@ mod jobs;
 mod light;
 mod merge;
 mod metadata;
+mod notifications;
 mod replica;
 mod transport;
 mod wire;

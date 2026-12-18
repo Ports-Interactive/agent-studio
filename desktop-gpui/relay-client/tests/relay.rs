@@ -10,6 +10,31 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn foreground_leases_bind_to_authenticated_connections() {
+    let server = Fixture::start();
+    let relay = Relay::pair(&server.origin, &id(), &server.key, None)
+        .await
+        .unwrap();
+    let view = id();
+    for (revision, chat) in [(1, Some(id())), (2, None)] {
+        let response = relay
+            .notification_view(&json!({"viewId":view,"revision":revision,"conversationId":chat}))
+            .await
+            .unwrap();
+        assert_eq!(response, json!({"ok":true,"close":[]}));
+    }
+    assert!(matches!(
+        relay.notification_view(&json!({})).await,
+        Err(Error::Http(400))
+    ));
+    relay.retire();
+    assert!(matches!(
+        relay.notification_view(&json!({})).await,
+        Err(Error::SignedOut)
+    ));
+}
+
+#[tokio::test]
 async fn workflows_keep_cas_history_and_driver_ownership_across_installations() {
     use serde_json::Value;
     use std::collections::BTreeMap;

@@ -8,6 +8,8 @@ use studio_relay::Relay;
 
 #[cfg(not(target_family = "wasm"))]
 mod local;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use local::{read_file, write_file};
 
 pub const EVENTS_PER_FILE: u64 = 1000;
 

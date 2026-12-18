@@ -37,3 +37,7 @@ tempfile="3"
 [[test]]
 name="storage"
 harness=false
+
+[[test]]
+name="controller"
+harness=false

@@ -36,6 +36,11 @@ run(tool, [
 resources.add('browser.js');
 resources.add('browser_bg.wasm');
 resources.add('index.html');
+const worker = readFileSync('../web/sw.js', 'utf8')
+  .replace('__VERSION__', 'test')
+  .replace('__FONT_FILES__', '[]')
+  .replace('__RESOURCES__', JSON.stringify([...resources]));
+writeFileSync(join(output, 'sw.js'), worker);
 
 function image(width, height) {
   const word = (n) => {
@@ -137,10 +142,12 @@ const fixture = {
     '# Receipt\n\n[Details](https://example.invalid/receipt)\n\n<script>window.unsafe=true</script>\n\n~~~powershell\nWrite-Output "three"\n~~~',
 };
 const prefix = '/nested/gpui/';
+let networkRequests = 0;
 const host = createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost');
   const file = url.pathname.slice(prefix.length) || 'index.html';
-  if (!url.pathname.startsWith(prefix) || !resources.has(file))
+  networkRequests++;
+  if (!url.pathname.startsWith(prefix) || !(resources.has(file) || file === 'sw.js'))
     return response.writeHead(404).end();
   const mime = {
     '.html': 'text/html; charset=utf-8',
@@ -185,7 +192,7 @@ async function test(engine, mobile) {
       ...(mobile ? devices['iPhone 13'] : { viewport: { width: 1100, height: 720 } }),
       // Playwright's serviceWorkers:block injects a navigator.serviceWorker
       // read into *all* frames. Opaque frames rightly reject that read.
-      // This fresh origin serves no worker and route() rejects other origins.
+      // A fresh origin serves only the static shell worker. route() rejects other origins.
       reducedMotion: 'reduce',
       permissions: [],
     });
@@ -564,6 +571,54 @@ async function test(engine, mobile) {
     await show('published', 'published', 'https://claude.ai/code/artifact/' + screenId);
     await checkCount('published', 'external', 1);
     await expect(page.locator('iframe')).toHaveCount(0);
+    assert.deepEqual(await page.evaluate(() => events.filter((e) => e.kind === 'failure')), []);
+    await clear();
+    await page.evaluate(async () => {
+      // An unrelated 1.x installation and a sibling GPUI build may share
+      // this origin. Neither cache is allowed to supply this app's programs.
+      for (const name of [
+        'agent-studio-shell-test',
+        'studio-gpui-' + location.origin + '/other/-test',
+      ]) {
+        const other = await caches.open(name);
+        await other.put('./surface-preview.html', new Response('Unrelated shell'));
+      }
+      await navigator.serviceWorker.register('./sw.js');
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller)
+        await new Promise((resolve) =>
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }),
+        );
+    });
+    const cache = () =>
+      page.evaluate(async () => {
+        const scope = (await navigator.serviceWorker.ready).scope;
+        const cache = await caches.open('studio-gpui-' + scope + '-test');
+        return (await cache.keys()).map((entry) => entry.url.slice(scope.length)).sort();
+      });
+    assert.deepEqual(await cache(), [...resources].sort());
+    const requests = networkRequests;
+    await context.setOffline(true);
+    await show('offline', 'visual', '<div id="offline">Local fixture</div>');
+    await ready('offline');
+    await expect(preview().locator('#offline')).toHaveText('Local fixture');
+    await clear();
+    await show('offline-files', 'files', group([file(1, 'Report.md', 'text/markdown')]));
+    await expect(current().getByRole('heading', { name: 'Receipt' })).toBeVisible();
+    await clear();
+    assert.equal(networkRequests, requests);
+    assert.deepEqual(await cache(), [...resources].sort());
+    await page.evaluate(async () => {
+      for (const name of [
+        'agent-studio-shell-test',
+        'studio-gpui-' + location.origin + '/other/-test',
+      ]) {
+        const entry = await caches.match('./surface-preview.html', { cacheName: name });
+        if (!entry || (await entry.text()) !== 'Unrelated shell')
+          throw Error('Modified another shell cache');
+      }
+    });
+    console.log(name + ' opaque frame and Markdown offline, static cache unchanged');
     assert.deepEqual(await page.evaluate(() => events.filter((e) => e.kind === 'failure')), []);
     assert.deepEqual(blocked, []);
     assert.deepEqual(errors, []);

@@ -47,11 +47,13 @@ declare global {
   }
 }
 
-const token = location.hash.slice(1);
 const native =
   window === parent && location.hostname === 'studio-surface.localhost'
     ? window.chrome?.webview
     : undefined;
+const token = native ? location.hash.slice(1) : window.name;
+if (!native && window !== parent) window.name = '';
+const sandbox = document.getElementById('studio-page')?.textContent;
 const valid = /^[0-9a-f]{32}$/.test(token) && (native || window !== parent);
 let page: Presentation | undefined;
 let child: HTMLIFrameElement | undefined;
@@ -186,11 +188,20 @@ function startFrame(display: Presentation) {
   frame.addEventListener('error', () => error(new Error('Could not start the sandbox.')), {
     once: true,
   });
-  frame.src = content.kind === 'artifact' ? './surface-page.html' : './surface-preview.html';
+  if (native) {
+    frame.src = content.kind === 'artifact' ? './surface-page.html' : './surface-preview.html';
+  } else {
+    if (!sandbox) throw new Error('Could not open the sandbox.');
+    frame.srcdoc = JSON.parse(sandbox);
+  }
   document.body.replaceChildren(frame);
 }
 
 function load(asset: 'files' | 'model') {
+  if (!native) {
+    const loaded = asset === 'model' ? window.StudioModel : window.StudioFiles;
+    return loaded ? Promise.resolve() : Promise.reject(new Error('Viewer unavailable.'));
+  }
   return new Promise<void>((ok, fail) => {
     const script = document.createElement('script');
     script.src = './surface-' + asset + '.js';

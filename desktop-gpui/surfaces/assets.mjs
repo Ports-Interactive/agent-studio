@@ -1,6 +1,7 @@
 // Build trusted viewer code once per target. User source is always a postMessage
 // payload. No user data is written to an asset, URL or JavaScript program.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { rolldown } from 'rolldown';
@@ -66,6 +67,50 @@ function protectedHtml(html, policy) {
     marker,
     marker + '<meta http-equiv="Content-Security-Policy" content="' + content + '">',
   );
+}
+
+// A service worker does not control the requests of an opaque iframe. The
+// application therefore fetches the trusted programs as text through its own
+// worker, then mounts them as srcdoc. No document, model data, user input or
+// URL ever enters these templates. A nested page inherits the outer policy
+// before applying its own, so keep page and preview programs separate.
+function webPages(pages, csp, viewer, css) {
+  const inline = (source) =>
+    source.replace(/\r\n?/g, '\n').replace(/<\/script/gi, (tag) => '<\\/' + tag.slice(2));
+  const main = inline(pages['surface-viewer.js']);
+  const files = inline(pages['surface-files.js']);
+  const model = inline(pages['surface-model.js']);
+  const shell = (policy, style, programs) =>
+    protectedHtml(
+      viewer
+        .replace('/* inline styles */', () => style)
+        .replace('<script src="./surface-viewer.js" defer></script>', '')
+        .replace('</body>', () => programs + '<script>' + main + '</script></body>'),
+      policy,
+    );
+  const page = (name) => {
+    const source = JSON.stringify(pages[name]).replaceAll('<', '\\u003c');
+    return shell(
+      csp[name].replace("frame-src 'none'", "frame-src 'self'"),
+      'body,html{margin:0;width:100%;height:100%;overflow:hidden}iframe{border:0;display:block;transform-origin:0 0}',
+      '<script type="application/json" id="studio-page">' + source + '</script>',
+    );
+  };
+  const hashes = [main, files, model].map(
+    (source) => "'sha256-" + createHash('sha256').update(source).digest('base64') + "'",
+  );
+  return {
+    'surface-page.html': page('surface-page.html'),
+    'surface-preview.html': page('surface-preview.html'),
+    'surface-viewer.html': shell(
+      csp['surface-viewer.html']
+        .replace("script-src 'self'", 'script-src ' + hashes.join(' '))
+        .replace("frame-src 'self'", "frame-src 'none'"),
+      css,
+      '<script>' + files + '</script><!--studio-model-->',
+    ),
+    'surface-model.js': model,
+  };
 }
 
 async function bundle(entry, name, sources) {
@@ -154,8 +199,9 @@ export async function buildSurfaces(target, native = false) {
     'surface-files.js': await bundle('files', 'StudioFiles', sources),
     'surface-model.js': await bundle('model', 'StudioModel', sources),
   };
+  const outputs = native ? pages : webPages(pages, csp, viewer, css);
   await Promise.all(
-    Object.entries(pages).map(([name, body]) => writeFile(join(target, name), body)),
+    Object.entries(outputs).map(([name, body]) => writeFile(join(target, name), body)),
   );
   if (native) {
     const entries = Object.keys(pages).map((name) => {
@@ -183,7 +229,7 @@ export async function buildSurfaces(target, native = false) {
     );
     await writeFile(join(target, 'sources.txt'), [...sources].sort().join('\n'));
   }
-  return Object.keys(pages);
+  return Object.keys(outputs);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

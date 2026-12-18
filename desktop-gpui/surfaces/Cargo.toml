@@ -29,7 +29,8 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Window", "Location", "Document", "HtmlElement", "HtmlIFrameElement", "Element",
-    "Node", "CssStyleDeclaration", "EventTarget", "MessageEvent",
+    "Node", "CssStyleDeclaration", "EventTarget", "MessageEvent", "Response", "Headers",
+    "CacheQueryOptions", "CacheStorage", "Url", "Navigator",
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]

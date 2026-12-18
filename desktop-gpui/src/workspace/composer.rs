@@ -3,6 +3,7 @@ use super::*;
 impl Studio {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn pick_images(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session;
         let owner = self.ws().key();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -20,7 +21,11 @@ impl Studio {
                 }
             };
             for path in paths {
-                let _ = weak.update(app, |s, cx| s.attach_path(owner.clone(), path, cx));
+                let _ = weak.update(app, |s, cx| {
+                    if session == s.session && s.ws().key() == owner {
+                        s.attach_path(owner.clone(), path, cx)
+                    }
+                });
             }
         })
         .detach();

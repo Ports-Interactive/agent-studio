@@ -9,6 +9,7 @@ mod library;
 mod mentions;
 #[cfg(test)]
 mod reference;
+mod scratch;
 mod template;
 mod toolbar;
 
@@ -22,6 +23,7 @@ use crate::controls::{Choice, Picked, Picker};
 #[derive(Default)]
 pub(super) struct Session {
     picker: Option<Entity<Picker>>,
+    image_drafts: HashMap<String, domain::Draft>,
     observer: Option<Subscription>,
     geometry: Option<(bool, usize, usize)>,
     suggestions: completion::Suggestions,
@@ -99,6 +101,7 @@ impl Workspace {
     }
     fn record(&mut self, text: String, chosen: Option<References>) {
         let key = self.key();
+        self.sync_image_scratch(&key);
         let scratch = self.selected().is_none().then(|| self.fresh.clone());
         let mut refs = chosen.unwrap_or_else(|| self.refs(&text));
         let details = if refs == References::default() {
@@ -135,7 +138,7 @@ impl Studio {
             "choices":ws.writing.suggestions.catalog.extra.len(),
             "issue":ws.writing.error.is_some(),
             "mention":refs.selected.len(),"stale":refs.stale.len(),
-            "scratch":ws.selected().is_none(),"scratches":ws.drafts.scratches().count(),
+            "scratch":ws.selected().is_none(),"scratches":ws.unsent_scratches().count(),
             "templates":ws.store.meta.list("inputTemplates").len(),
             "level":ws.reasoning_choice(cx),"levels":ws.reasoning_stops(cx).len(),
             "stop":send.stop,"send":send.send,"steer":send.steer,"steering":send.steering

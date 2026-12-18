@@ -55,7 +55,7 @@ impl Studio {
     pub(super) fn select_chat(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         let scratch = if self.ws().store.get(id).is_some() {
             None
-        } else if let Some(d) = self.ws().drafts.get(&format!("scratch:{id}")) {
+        } else if let Some(d) = self.ws().scratch_draft(&format!("scratch:{id}")) {
             d.scratch.clone()
         } else {
             return;
@@ -330,6 +330,7 @@ impl Studio {
     pub(super) fn consume(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
         ws.attachments.remove(key);
+        ws.sync_image_scratch(key);
         ws.drafts.set(key, String::new(), None, millis());
         if key.ends_with(&ws.active) {
             ws.resting = Self::composer_phone(w);

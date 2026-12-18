@@ -382,10 +382,10 @@ impl Studio {
             Entry::Scratch(id) => (id, None),
         };
         let chat = ws.store.get(id);
-        let scratch = ws.drafts.get(&format!("scratch:{id}"));
+        let scratch = ws.scratch_draft(&format!("scratch:{id}"));
         let name = chat
             .map(|c| c.title.clone())
-            .or_else(|| scratch.map(domain::Draft::title))
+            .or_else(|| scratch.map(|draft| ws.scratch_title(draft)))
             .unwrap_or_default();
         let active = ws.active == *id && ws.page == Page::Chats;
         let open = id.clone();

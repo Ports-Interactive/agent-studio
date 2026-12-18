@@ -107,6 +107,7 @@ impl Studio {
             }
             Some(Panel::SignIn(id)) => return self.sign_in_code(id, w, cx),
             Some(Panel::Folder) => return self.open_folder_value(value, w, cx),
+            Some(Panel::Discard(id, stamp)) => self.discard_draft(&id, stamp, w, cx),
             Some(Panel::Remove(id)) => {
                 let selected = self.ws().active == id;
                 let exists = self.ws().store.get(&id).is_some();
@@ -125,6 +126,7 @@ impl Studio {
                 ws.views.remove(&id);
                 ws.clear_work(&id, cx);
                 ws.attachments.remove(&key);
+                ws.uploads.remove(&key);
                 ws.search_results.retain(|s| s != &id);
                 ws.track_limit(&id);
                 self.observe_alerts(w, cx);
@@ -201,6 +203,21 @@ impl Studio {
     fn actions_for_chat(&self, id: &str, cx: &Context<Self>) -> Div {
         let mut list = col().w_full().gap(zoom_px(2.));
         let ws = self.ws();
+        if ws.store.get(id).is_none() {
+            let Some(draft) = ws.scratch_draft(&format!("scratch:{id}")) else {
+                return list.child(label("Draft unavailable", 13., palette().muted));
+            };
+            let stamp = draft.updated_at;
+            let remove = id.to_owned();
+            return list.child(self.line_button(
+                "discard".into(),
+                "Discard draft",
+                "trash",
+                false,
+                cx,
+                move |s, w, cx| s.show_panel(Panel::Discard(remove.clone(), stamp), w, cx),
+            ));
+        }
         if let Some(c) = ws.store.get(id) {
             let rename = id.to_owned();
             list = list.child(self.line_button(
@@ -352,7 +369,39 @@ impl Studio {
             Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
             Panel::Configure => ("Chat settings", editor("Instructions"), 540.),
             Panel::Order(key) => ("Move", self.position_actions(col().w_full(), key, cx), 238.),
-            Panel::Chat(id) => ("Conversation", self.actions_for_chat(id, cx), 276.),
+            Panel::Chat(id) => (
+                if ws.store.get(id).is_some() {
+                    "Conversation"
+                } else {
+                    "Unsent draft"
+                },
+                self.actions_for_chat(id, cx),
+                276.,
+            ),
+            Panel::Discard(id, _) => (
+                "Discard draft?",
+                col()
+                    .gap(zoom_px(18.))
+                    .child(label(
+                        ws.scratch_draft(&format!("scratch:{id}")).map_or_else(
+                            || "Draft unavailable".to_owned(),
+                            |d| ws.scratch_title(d),
+                        ),
+                        13.,
+                        p.sub,
+                    ))
+                    .child(
+                        row()
+                            .justify_end()
+                            .gap(zoom_px(6.))
+                            .child(self.pill("cancel", "Cancel", false, cx, Self::dismiss_panel))
+                            .child(
+                                self.pill("confirm", "Discard", false, cx, Self::accept_panel)
+                                    .bg(rgb(p.alert)),
+                            ),
+                    ),
+                360.,
+            ),
             Panel::Rename(_) => ("Rename conversation", editor("Title"), 424.),
             Panel::Remove(_) => (
                 "Delete conversation?",

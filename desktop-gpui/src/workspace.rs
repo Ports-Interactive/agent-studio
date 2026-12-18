@@ -105,6 +105,7 @@ enum Panel {
     Add(Provider),
     Rename(String),
     Remove(String),
+    Discard(String, u64),
     Configure,
     Folder,
     Account(String),

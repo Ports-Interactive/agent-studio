@@ -322,16 +322,32 @@ impl Workspace {
         }
         if !history {
             let mut drafts = self
-                .drafts
-                .scratches()
+                .unsent_scratches()
                 .filter(|d| {
-                    d.scratch
-                        .as_ref()
-                        .is_some_and(|s| !s.extra.contains_key("workflow"))
-                        && (!search || d.text.to_lowercase().contains(&self.query))
+                    d.scratch.as_ref().is_some_and(|s| {
+                        if s.extra.contains_key("workflow") {
+                            return false;
+                        }
+                        if !search {
+                            return true;
+                        }
+                        let path = s.location.as_ref().map(|l| l.path.as_str()).unwrap_or("");
+                        let computer = self
+                            .store
+                            .meta
+                            .fleet
+                            .computers
+                            .iter()
+                            .find(|c| c.id == s.computer_id)
+                            .map_or("", |c| c.name.as_str());
+                        [self.scratch_title(d).as_str(), path, computer]
+                            .iter()
+                            .any(|label| label.to_lowercase().contains(&self.query))
+                    })
                 })
                 .collect::<Vec<_>>();
-            drafts.sort_by_key(|d| std::cmp::Reverse(d.updated_at));
+            drafts
+                .sort_by_key(|d| std::cmp::Reverse(d.scratch.as_ref().map_or(0, |s| s.created_at)));
             for d in drafts {
                 let Some(s) = d.scratch.as_ref() else {
                     continue;

@@ -137,13 +137,17 @@ impl Studio {
         }
         let ws = self.ws_mut();
         match result {
-            Err(e) => self.warn(e, cx),
+            Err(e) => {
+                ws.sync_image_scratch(&owner);
+                self.warn(e, cx)
+            }
             Ok((hash, source, image)) => {
                 ws.media.remember(hash, source, cx);
                 if ws.key() == owner {
                     ws.resting = false;
                 }
-                ws.attachments.entry(owner).or_default().push(image);
+                ws.attachments.entry(owner.clone()).or_default().push(image);
+                ws.sync_image_scratch(&owner);
             }
         }
         cx.notify();
@@ -447,6 +451,7 @@ impl Studio {
                             if let Some(images) = s.ws_mut().attachments.get_mut(&owner) {
                                 images.retain(|image| image["id"] != id);
                             }
+                            s.ws_mut().sync_image_scratch(&owner);
                             cx.notify();
                         },
                     )

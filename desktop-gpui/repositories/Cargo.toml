@@ -1,0 +1,18 @@
+[package]
+name = "studio-repositories"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+studio-domain = { path = "../domain" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
+time = { version = "0.3", features = ["parsing"] }
+
+[profile.dev]
+debug = 0

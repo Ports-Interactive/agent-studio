@@ -404,6 +404,15 @@ async function test(engine, mobile) {
     assert.ok((await ratio()) > 2.2);
     await current().getByRole('radio', { name: 'Synced' }).click();
     assert.ok(Math.abs((await ratio()) - 2) < 0.02);
+    const zoomed = await scale(0);
+    await page.evaluate(async ([x, y, width, height]) => {
+      for (const factor of [0.75, 0.6, 0.9, 0.5, 1]) {
+        driver.position('compare', x, y, width * factor, height * factor);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    }, dimensions);
+    await expect.poll(async () => Math.abs((await scale(0)) - zoomed)).toBeLessThan(0.02);
+    await expect.poll(async () => Math.abs((await ratio()) - 2)).toBeLessThan(0.02);
     await page.screenshot({ path: join(output, name + '-comparison.png') });
     await clear();
 

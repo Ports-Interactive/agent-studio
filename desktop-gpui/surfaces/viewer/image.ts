@@ -67,15 +67,31 @@ export async function picture(mount: Mount) {
   const shared = sync.shared(key, 'expanded', 'image');
   if (shared?.kind === 'image') take(shared.view);
   else draw(false);
-  const sizes = new ResizeObserver(() => {
+  // The scale label can move the toolbar and change the observed stage's
+  // dimensions again. Coalesce the writes outside ResizeObserver delivery.
+  let pending = 0;
+  function resize() {
+    pending = 0;
+    if (signal.aborted) return;
     const next = room();
-    if (!next.width || !next.height) return;
+    if (!next.width || !next.height || (next.width === area.width && next.height === area.height))
+      return;
     const prior = report();
     area = next;
     take(prior);
+  }
+  const sizes = new ResizeObserver(() => {
+    if (!pending && !signal.aborted) pending = requestAnimationFrame(resize);
   });
   sizes.observe(stage);
-  signal.addEventListener('abort', () => sizes.disconnect(), { once: true });
+  signal.addEventListener(
+    'abort',
+    () => {
+      sizes.disconnect();
+      cancelAnimationFrame(pending);
+    },
+    { once: true },
+  );
 
   const local = (event: MouseEvent) => {
     const bounds = stage.getBoundingClientRect();

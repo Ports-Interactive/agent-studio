@@ -136,6 +136,32 @@ pub fn render(
     streaming: bool,
     console: Console,
 ) -> Div {
+    painted(id, text, compact, size, streaming, console, palette().prose)
+}
+
+/// Use the device's muted foreground for reasoning. Setting the parent's
+/// color alone would leave TextView painting in the answer foreground.
+pub fn muted(id: String, text: String, compact: bool, size: f32, streaming: bool) -> Div {
+    painted(
+        id,
+        text,
+        compact,
+        size,
+        streaming,
+        Console::default(),
+        palette().muted,
+    )
+}
+
+fn painted(
+    id: String,
+    text: String,
+    compact: bool,
+    size: f32,
+    streaming: bool,
+    console: Console,
+    color: u32,
+) -> Div {
     let key = SharedString::from(id);
     let source = SharedString::from(text);
     let motion = if streaming {
@@ -146,7 +172,7 @@ pub fn render(
         TextViewMotion::default()
     };
     let view = TextView::markdown(key.clone(), source.clone())
-        .style(style(size, compact))
+        .style(style(size, compact).with_foreground(rgb(color).into()))
         .motion(motion)
         .selectable(true)
         .scrollable(false)
@@ -171,6 +197,6 @@ pub fn render(
         .text_size(px(size))
         .line_height(px(size * line_spacing()))
         .font_family(chat_font())
-        .text_color(rgb(palette().prose))
+        .text_color(rgb(color))
         .child(view)
 }

@@ -30,7 +30,7 @@ A worker checks the attached Windows message loop once a second. It distinguishe
 
 The separate minidump helper accepts only the calling process as its parent, checks the same executable and writes only under a marked native profile. Diagnostic data stays on the computer. No registry setting, login item, automatic launch at sign-in or updater is installed.
 
-A profile created by `Client::start_with_cli_dir` forces isolation, as does `Options::isolated()`. This mode uses a hidden message window for lifecycle checks and disables Explorer icon registration, taskbar COM calls, visible file pickers, window visibility changes and memory dumps. Use the host fixture to create a disposable profile. The offline preview needs no platform services.
+A profile created by `Client::start_with_cli_dir` or `Client::start_with_installed_clis` forces OS isolation, as does `Options::isolated()`. This mode uses a hidden message window for lifecycle checks and disables Explorer icon registration, taskbar COM calls, visible file pickers, window visibility changes and memory dumps. Use the host fixture to create a disposable profile. The offline preview needs no platform services.
 
 Windows is the implementation target. Other platforms return an unavailable tray and picker, keep ordinary close behavior and skip Windows-specific probes. Web/mobile input, navigation, notifications and installation belong in the browser adapter.
 
@@ -44,4 +44,4 @@ cargo clippy --manifest-path desktop-gpui/platform/Cargo.toml --locked --all-tar
 cargo test --manifest-path desktop-gpui/platform/Cargo.toml --locked
 ```
 
-Windows, 2026-12-18. Twenty tests passed. These include a real hidden message window, duplicate activation, handle checks, message responsiveness, quit/restart, retained settings, failed writes, icon decoding, command sanitization, outage recovery and synthetic badge coalescing. The inherited opt-in test that shows a taskbar window remains ignored. No visible tray or dialog interaction, minidump, real notification, sign-in item change or physical device test was performed.
+Windows, 2026-12-18. Twenty-one tests passed. These include a real hidden message window, duplicate activation, handle checks, all eight profile marker combinations, message responsiveness, quit/restart, retained settings, failed writes, icon decoding, command sanitization, outage recovery and synthetic badge coalescing. The inherited opt-in test that shows a taskbar window remains ignored. No visible tray or dialog interaction, minidump, real notification, sign-in item change or physical device test was performed.

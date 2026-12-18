@@ -57,8 +57,8 @@ fn ordinary(path: &Path, directory: bool) -> bool {
     }
 }
 
-/// The host verifies its own physical root before starting. A QA marker always
-/// disables OS integrations, even if a caller accidentally used default options.
+/// The host verifies its own physical root before starting. Both test modes
+/// disable OS integrations even when the caller used default options.
 pub(crate) fn profile(root: &Path) -> Result<(PathBuf, bool), String> {
     if root.as_os_str().is_empty() || !ordinary(root, true) {
         return Err(INVALID.into());
@@ -69,12 +69,25 @@ pub(crate) fn profile(root: &Path) -> Result<(PathBuf, bool), String> {
     {
         return Err(INVALID.into());
     }
-    let qa = ordinary(&root.join(".studio-qa"), false);
-    let native = ordinary(&root.join(".studio-native"), false);
-    if qa == native {
-        return Err(INVALID.into());
+    let mut isolated = None;
+    for (name, test) in [
+        (".studio-native", false),
+        (".studio-qa", true),
+        (".studio-installed-clis", true),
+    ] {
+        let path = root.join(name);
+        if matches!(fs::symlink_metadata(&path),Err(ref e) if e.kind()==std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        if !ordinary(&path, false) || isolated.replace(test).is_some() {
+            return Err(INVALID.into());
+        }
     }
-    Ok((fs::canonicalize(root).map_err(|_| INVALID)?, qa))
+    Ok((
+        fs::canonicalize(root).map_err(|_| INVALID)?,
+        isolated.ok_or(INVALID)?,
+    ))
 }
 
 pub(crate) fn diagnostics(root: &Path) -> Result<PathBuf, String> {
@@ -137,6 +150,33 @@ mod tests {
         assert!(profile(root).unwrap().1);
         fs::write(root.join(".studio-native"), "").unwrap();
         assert!(profile(root).is_err());
+    }
+    #[test]
+    fn terminal_logins_use_the_same_os_guards_as_synthetic_clis() {
+        for mask in 0u8..8 {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::write(root.join(".studio-gpui"), "agent-studio/2").unwrap();
+            for (bit, marker) in [
+                (1, ".studio-native"),
+                (2, ".studio-qa"),
+                (4, ".studio-installed-clis"),
+            ] {
+                if mask & bit != 0 {
+                    fs::write(root.join(marker), "").unwrap();
+                }
+            }
+            if mask.count_ones() == 1 {
+                assert_eq!(profile(root).unwrap().1, mask != 1);
+            } else {
+                assert!(profile(root).is_err());
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".studio-gpui"), "agent-studio/2").unwrap();
+        fs::write(dir.path().join(".studio-native"), "").unwrap();
+        fs::create_dir(dir.path().join(".studio-installed-clis")).unwrap();
+        assert!(profile(dir.path()).is_err());
     }
     #[test]
     fn keeps_running_only_while_an_icon_can_restore_the_window() {

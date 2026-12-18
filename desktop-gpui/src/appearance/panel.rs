@@ -46,24 +46,10 @@ static PREVIEWS: LazyLock<BTreeMap<&'static str, Shown>> = LazyLock::new(|| {
 });
 
 pub(super) fn height() -> Pixels {
-    control_px(if cfg!(target_family = "wasm") {
-        40.
-    } else {
-        32.
-    })
+    control_px(if touch_controls() { 44. } else { 32. })
 }
-fn card() -> Div {
-    let p = palette();
-    col()
-        .min_w_0()
-        .w_full()
-        .flex_none()
-        .gap(zoom_px(12.))
-        .p(zoom_px(16.))
-        .rounded(radius(12.))
-        .border_1()
-        .border_color(rgba(token_rgba("border")))
-        .bg(rgb(p.sheet))
+fn group() -> Div {
+    col().min_w_0().w_full().flex_none().gap(zoom_px(10.))
 }
 
 pub(super) fn button(
@@ -124,8 +110,9 @@ fn mini_window(theme: &Theme, active: bool) -> Div {
         .h_full()
         .flex_none()
         .bg(rgb(shown["sidebar"]))
+        .rounded_l(radius(7.))
         .py(zoom_px(8.))
-        .px(zoom_px(5.))
+        .px(zoom_px(6.))
         .gap(zoom_px(5.))
         .child(dash(0.70, shown["accent"]))
         .child(dash(1., shown["muted"]).opacity(0.6))
@@ -134,9 +121,10 @@ fn mini_window(theme: &Theme, active: bool) -> Div {
         .flex_1()
         .min_w_0()
         .h_full()
-        .px(zoom_px(7.))
-        .py(zoom_px(6.))
-        .gap(zoom_px(4.))
+        .px(zoom_px(8.))
+        .pt(zoom_px(7.))
+        .pb(zoom_px(6.))
+        .gap(zoom_px(5.))
         .child(
             row().justify_end().child(
                 div()
@@ -230,7 +218,7 @@ fn theme_grid(studio: &Studio, mode: Mode, width: f32, cx: &Context<Studio>) -> 
         .flex_none()
         .flex_wrap()
         .gap_x(px(gap))
-        .gap_y(zoom_px(8.))
+        .gap_y(zoom_px(9.))
         .role(Role::RadioGroup)
         .aria_label(group);
     for (i, theme) in options.into_iter().enumerate() {
@@ -281,10 +269,11 @@ fn theme_grid(studio: &Studio, mode: Mode, width: f32, cx: &Context<Studio>) -> 
         .child(
             label(
                 theme.name.clone(),
-                11.5,
+                11.,
                 if active { p.txt } else { p.muted },
             )
             .w_full()
+            .line_height(ui_px(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_center()
             .line_clamp(2),
@@ -315,14 +304,14 @@ fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> St
         .aria_label(id)
         .flex_1()
         .min_w_0()
-        .bg(rgb(p.sunken))
+        .bg(rgba(p.hover))
         .border_1()
         .border_color(rgba(token_rgba("border")))
         .p(zoom_px(2.))
         .gap(zoom_px(2.))
         .rounded(radius(9.));
     for (index, item) in items.into_iter().enumerate() {
-        let color = if item.active { p.txt } else { p.sub };
+        let color = if item.active { p.txt } else { p.muted };
         let actions = actions.clone();
         group = group.child(
             button((id, index), item.label, item.action, cx)
@@ -333,8 +322,9 @@ fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> St
                 } else {
                     Toggled::False
                 })
-                .h(height() - zoom_px(4.))
-                .flex_1()
+                .h(height() - zoom_px(6.))
+                .px(zoom_px(5.))
+                .flex_grow(1.)
                 .gap(zoom_px(5.))
                 .rounded(radius(7.))
                 .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
@@ -347,7 +337,7 @@ fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> St
                     cx.stop_propagation();
                 }))
                 .when(item.active, |d| d.bg(rgb(p.fill)).shadow_sm())
-                .when_some(item.icon, |d, g| d.child(icon(g, 15., color)))
+                .when_some(item.icon, |d, g| d.child(icon(g, 14., color)))
                 .child(
                     label(item.label, 12., color)
                         .font_weight(FontWeight::MEDIUM)
@@ -386,7 +376,7 @@ fn toggle(
                     d.bg(rgb(p.accent)).child(icon("check", 13., p.accent_fg))
                 }),
         )
-        .child(label(name, 13., p.sub))
+        .child(label(name, 12., p.sub))
 }
 fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>) -> Div {
     let value = n.value(&studio.look.settings);
@@ -446,8 +436,8 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
 }
 fn group_header(name: &'static str, changed: bool, reset: Change, cx: &Context<Studio>) -> Div {
     row()
-        .min_h(control_px(22.))
-        .child(title(name, 14., palette().txt))
+        .min_h(control_px(32.))
+        .child(title(name, 13., palette().txt))
         .child(fill_space())
         .when(changed, |d| {
             d.child(
@@ -490,7 +480,11 @@ fn sample() -> Div {
         style(code, "'sent'", token("syntax-string")),
         style(code, "40", token("syntax-number")),
     ]);
-    card()
+    group()
+        .p(zoom_px(16.))
+        .rounded(radius(10.))
+        .border_1()
+        .border_color(rgba(token_rgba("border")))
         .bg(rgb(p.bg))
         .gap(zoom_px(14.))
         .overflow_hidden()
@@ -508,7 +502,9 @@ fn sample() -> Div {
                     .rounded(radius(15.))
                     .rounded_br(radius(5.))
                     .px(zoom_px(13.))
-                    .py(zoom_px(8.))
+                    .py(zoom_px(10.))
+                    .line_height(chat_px(14. * (line_spacing() - 0.1)))
+                    .font_weight(FontWeight::MEDIUM)
                     .child("Why is the list so slow?"),
             ),
         )
@@ -516,10 +512,12 @@ fn sample() -> Div {
         .child(
             div()
                 .w_full()
-                .rounded(radius(9.))
+                .rounded(radius(10.))
+                .border_1()
+                .border_color(rgba(token_rgba("border")))
                 .bg(rgb(token("code-bg")))
                 .text_color(rgb(token("code-text")))
-                .p(zoom_px(12.))
+                .p(zoom_px(16.))
                 .font_family(code_font())
                 .font_features(code_features())
                 .text_size(code_px(12.5))
@@ -547,7 +545,7 @@ impl Studio {
         compact: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let mut wells = col().w_full().flex_none().gap(zoom_px(7.));
+        let mut wells = col().w_full().flex_none().gap(zoom_px(2.));
         let across = if width < f32::from(ui_px(240.)) {
             1
         } else if !compact && width >= f32::from(ui_px(550.)) {
@@ -560,12 +558,17 @@ impl Studio {
         for (i, &(key, name)) in COLORS[range].iter().enumerate() {
             let color = self.look.specified(key);
             let text = color.hex();
-            let mut caption = col()
-                .min_w_0()
-                .flex_1()
-                .child(label(name, 12.5, palette().txt).truncate());
+            let mut caption = col().min_w_0().flex_1().child(
+                label(name, 12., palette().txt)
+                    .line_height(ui_px(16.))
+                    .truncate(),
+            );
             if !compact {
-                caption = caption.child(label(text.clone(), 11., palette().muted));
+                caption = caption.child(
+                    label(text.clone(), 11., palette().muted)
+                        .line_height(ui_px(14.))
+                        .font_family(code_font()),
+                );
             }
             let well = button(
                 key,
@@ -575,11 +578,15 @@ impl Studio {
             )
             .flex_1()
             .justify_start()
-            .gap(zoom_px(8.))
-            .min_h(height())
+            .gap(zoom_px(9.))
+            .min_h(if compact {
+                height()
+            } else {
+                height().max(control_px(40.))
+            })
             .child(
                 div()
-                    .size(control_px(if compact { 21. } else { 28. }))
+                    .size(control_px(22.))
                     .rounded(radius(6.))
                     .flex_none()
                     .bg(rgb(color.rgb()))
@@ -617,18 +624,26 @@ impl Studio {
         let theme = view.theme();
         let own = themes::preset(&theme.id).is_none();
         let p = palette();
-        let mut header = row().gap(zoom_px(7.)).child(title("Colors", 14., p.txt));
+        let mut header = row()
+            .min_h(control_px(32.))
+            .gap(zoom_px(2.))
+            .child(title("Colors", 13., p.txt));
         if own {
             header = header.child(
                 button("theme-name", "Theme name", Change::Edit(Editor::Name), cx)
                     .min_w_0()
                     .flex_1()
                     .justify_start()
-                    .px(zoom_px(5.))
+                    .px(zoom_px(10.))
                     .child(label(theme.name.clone(), 12., p.sub).truncate()),
             );
         } else {
-            header = header.child(label(theme.name.clone(), 12., p.muted).truncate().flex_1());
+            header = header.child(
+                label(theme.name.clone(), 12., p.muted)
+                    .ml(zoom_px(12.))
+                    .truncate()
+                    .flex_1(),
+            );
         }
         header = header
             .child(glyph(
@@ -640,7 +655,7 @@ impl Studio {
             ))
             .child(glyph(
                 "copy-theme",
-                "clipboard-copy",
+                "copy",
                 "Copy theme as text",
                 Change::Copy,
                 cx,
@@ -660,20 +675,22 @@ impl Studio {
         } else {
             format!("{:+.0}%", value * 100.)
         };
-        let mut boxx = card()
+        let mut boxx = group()
             .child(header)
             .child(self.swatches(0..4, width, false, cx))
             .child(
                 row()
                     .gap(zoom_px(10.))
-                    .child(label("Contrast", 13., p.sub))
+                    .child(label("Contrast", 12., p.sub))
                     .child(self.look_track(Track::Contrast, (value + 1.) / 2., cx))
-                    .child(label(text, 12., p.muted).w(ui_px(52.)).text_right()),
+                    .when(value != 0., |d| {
+                        d.child(label(text.clone(), 12., p.muted).w(ui_px(43.)).text_right())
+                    }),
             );
         boxx = boxx.child(
             button("more-colors", "More colors", Change::More, cx)
                 .aria_expanded(view.more)
-                .min_h(height() - zoom_px(6.))
+                .min_h(height() - zoom_px(12.))
                 .justify_start()
                 .gap(zoom_px(5.))
                 .child(icon(
@@ -685,7 +702,7 @@ impl Studio {
                     14.,
                     p.muted,
                 ))
-                .child(label("More colors", 12.5, p.sub)),
+                .child(label("More colors", 12., p.muted).font_weight(FontWeight::MEDIUM)),
         );
         if view.more {
             for (name, range) in GROUPS {
@@ -704,7 +721,7 @@ impl Studio {
             || s.sizes != [13., 14., 12.5]
             || s.leading != 1.7
             || !s.ligatures;
-        let mut body = card().child(group_header("Text", changed, Change::ResetText, cx));
+        let mut body = group().child(group_header("Text", changed, Change::ResetText, cx));
         for role in TextRole::ALL {
             let key = &s.fonts[role as usize];
             let name = fonts::name(key, role);
@@ -725,9 +742,9 @@ impl Studio {
             .child(label(name.to_owned(), 12., p.txt).flex_1().truncate())
             .child(icon("chevrons-up-down", 13., p.muted));
             let mut line = row().w_full().gap(zoom_px(9.));
-            let narrow = width < f32::from(ui_px(334.));
+            let narrow = width < f32::from(ui_px(295.)) || touch_controls();
             if !narrow {
-                line = line.child(label(heading, 13., p.sub).w(ui_px(69.)));
+                line = line.child(label(heading, 12., p.sub).w(ui_px(58.)));
             } else {
                 body = body.child(label(heading, 12., p.sub));
             }
@@ -750,7 +767,7 @@ impl Studio {
         body = body.child(
             row()
                 .justify_between()
-                .child(label("Line spacing", 13., p.sub))
+                .child(label("Line spacing", 12., p.sub))
                 .child(stepper("Line spacing", Number::Leading, self, cx)),
         );
         if !s.fonts[TextRole::Code as usize].is_empty() {
@@ -773,7 +790,7 @@ impl Studio {
             || !s.sidebar_motion
             || s.meters != MeterStyle::Compact;
         let line = |name: &'static str, options| {
-            let label = label(name, 13., palette().sub);
+            let label = label(name, 12., palette().sub);
             let choices = segments(name, options, cx);
             if width < f32::from(ui_px(391.)) {
                 col()
@@ -799,7 +816,7 @@ impl Studio {
                     })
                     .collect::<Vec<_>>()
             };
-        let mut body = card()
+        let mut body = group()
             .child(group_header("Layout", changed, Change::ResetLayout, cx))
             .child(line(
                 "Chat width",
@@ -878,15 +895,15 @@ impl Studio {
     pub(crate) fn appearance_panel(&self, width: f32, high: f32, cx: &Context<Self>) -> Div {
         let view = &self.look;
         let p = palette();
-        let inset = f32::from(zoom_px(if width < 540. { 14. } else { 24. }));
+        let inset = f32::from(zoom_px(if width < 540. { 14. } else { 20. }));
         let inner = (width - 2. * inset).max(1.);
-        let two = inner >= f32::from(ui_px(675.));
+        let two = inner >= f32::from(ui_px(640.));
         let left = if two {
-            (inner - f32::from(zoom_px(16.))) * 0.57
+            (inner - f32::from(zoom_px(24.))) * 0.5
         } else {
             inner
         };
-        let main_width = (left - f32::from(zoom_px(34.))).max(1.);
+        let main_width = left.max(1.);
         let options = [
             ("Dark", "moon", Preference::Dark),
             ("Light", "sun", Preference::Light),
@@ -910,7 +927,11 @@ impl Studio {
             .child(
                 row().child(
                     div()
-                        .w(px(inner.min(f32::from(ui_px(355.)))))
+                        .w(px(inner.min(f32::from(ui_px(if touch_controls() {
+                            300.
+                        } else {
+                            227.
+                        })))))
                         .flex()
                         .child(segments("Theme", options, cx)),
                 ),
@@ -939,29 +960,46 @@ impl Studio {
                     Change::Edit(Editor::Import),
                     cx,
                 )
-                .h(height() - zoom_px(2.))
-                .px(zoom_px(7.))
-                .gap(zoom_px(7.))
-                .child(icon("import", 14., p.sub))
-                .child(label("Import theme", 13., p.sub)),
+                .h(height() - zoom_px(10.))
+                .px(zoom_px(2.))
+                .gap(zoom_px(6.))
+                .child(icon("import", 14., p.accent_text))
+                .child(label("Import theme", 12., p.accent_text).font_weight(FontWeight::MEDIUM)),
             ),
         );
+        body = body.child(rule().my(zoom_px(4.)));
         let groups = col()
             .w(px(left))
             .min_w_0()
-            .gap(zoom_px(14.))
+            .gap(zoom_px(26.))
             .child(self.colors_card(main_width, cx))
             .child(self.text_card(main_width, cx))
             .child(self.layout_card(main_width, cx));
         if two {
+            let scroll = view.scroll.clone();
+            let shift = view.sample_top.clone();
+            let top = shift.get();
             body = body.child(
                 row()
                     .items_start()
-                    .gap(zoom_px(16.))
+                    .gap(zoom_px(24.))
                     .child(groups)
-                    .child(div().flex_1().min_w_0().child(sample())),
+                    .child(div().relative().top(top).flex_1().min_w_0().child(sample()))
+                    .on_children_prepainted(move |bounds, w, _| {
+                        let [controls, preview] = bounds.as_slice() else {
+                            return;
+                        };
+                        let limit = (controls.size.height - preview.size.height).max(px(0.));
+                        let next = (scroll.bounds().top() + zoom_px(16.) - controls.top())
+                            .clamp(px(0.), limit);
+                        if (next - top).abs() > px(0.25) {
+                            shift.set(next);
+                            w.request_animation_frame();
+                        }
+                    }),
             );
         } else {
+            view.sample_top.set(px(0.));
             body = body.child(sample()).child(groups);
         }
         let scroll = col()
@@ -986,13 +1024,21 @@ impl Studio {
 
     pub(crate) fn appearance_modal(&self, width: f32, high: f32, cx: &Context<Self>) -> Div {
         let p = palette();
-        let edge = if width < 600. {
+        let edge = if width < 600. || touch_controls() {
             0.
         } else {
             f32::from(zoom_px(18.))
         };
-        let wide = (width - 2. * edge).min(f32::from(ui_px(935.))).max(1.);
-        let height = (high - 2. * edge).min(f32::from(ui_px(820.))).max(1.);
+        let wide = if edge == 0. {
+            width
+        } else {
+            (width - 2. * edge).min(f32::from(ui_px(720.))).max(1.)
+        };
+        let height = if edge == 0. {
+            high
+        } else {
+            (high - 2. * edge).min(f32::from(ui_px(820.))).max(1.)
+        };
         let heading = f32::from(control_px(if width < 600. { 50. } else { 54. })).min(height * 0.4);
         let wide_inside = (wide - 2.).max(1.);
         let body = self.appearance_panel(wide_inside, (height - heading - 3.).max(1.), cx);
@@ -1007,7 +1053,7 @@ impl Studio {
             .w(px(wide))
             .h(px(height))
             .rounded(if edge == 0. { px(0.) } else { radius(15.) })
-            .bg(rgb(p.overlay))
+            .bg(rgb(p.sheet))
             .border_1()
             .border_color(rgba(token_rgba("border-strong")))
             .shadow_lg()
@@ -1020,7 +1066,7 @@ impl Studio {
                     .px(zoom_px(18.))
                     .gap(zoom_px(9.))
                     .child(icon("palette", 18., p.sub))
-                    .child(title("Appearance", 16., p.txt))
+                    .child(title("Appearance", 14., p.txt))
                     .child(fill_space())
                     .child(
                         self.hit("done", Act::Dismiss, cx)

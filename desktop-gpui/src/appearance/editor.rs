@@ -68,6 +68,7 @@ pub(crate) struct Appearance {
     pub(super) anchor: Point<Pixels>,
     pub(super) drag: Option<(Track, Bounds<Pixels>)>,
     pub(super) scroll: ScrollHandle,
+    pub(super) sample_top: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) popup_scroll: ScrollHandle,
     pub(super) font_index: usize,
     pub(super) focus: FocusHandle,
@@ -144,6 +145,7 @@ impl Appearance {
             anchor: Point::default(),
             drag: None,
             scroll: ScrollHandle::new(),
+            sample_top: Default::default(),
             popup_scroll: ScrollHandle::new(),
             font_index: 0,
             focus: cx.focus_handle(),
@@ -266,6 +268,7 @@ impl Studio {
         self.look.editor = None;
         self.look.error = None;
         self.look.scroll.set_offset(point(px(0.), px(0.)));
+        self.look.sample_top.set(px(0.));
         self.look.focus.focus(w, cx);
         cx.notify();
     }
@@ -423,8 +426,22 @@ impl Studio {
                 return;
             }
             Change::Copy => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.look.theme().export()));
-                self.flash("Copied", cx);
+                let text = self.look.theme().export();
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.flash("Copied", cx);
+                }
+                #[cfg(target_family = "wasm")]
+                cx.spawn(async move |weak, cx| {
+                    let note = if device::copy_theme(&text).await.is_ok() {
+                        "Copied"
+                    } else {
+                        "Could not copy"
+                    };
+                    let _ = weak.update(cx, |s, cx| s.flash(note, cx));
+                })
+                .detach();
                 return;
             }
             Change::Duplicate => {

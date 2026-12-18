@@ -4,6 +4,7 @@ const settings = 'agent-studio.appearance';
 const opening = 'agent-studio.opening-looks';
 const light = matchMedia('(prefers-color-scheme: light)');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const touch = matchMedia('(pointer: coarse), (max-width: 650px)');
 const files = __FONT_FILES__;
 const fonts = new Map();
 const cacheName = 'studio-fonts-' + new URL('./', import.meta.url).href;
@@ -25,6 +26,10 @@ async function bundledFace(name) {
 export const appearanceHost = {
   system_light: () => light.matches,
   system_reduce: () => reduce.matches,
+  touch_controls: () => touch.matches,
+  async copy_theme(text) {
+    await navigator.clipboard.writeText(text);
+  },
   page_theme(base, background, ink) {
     const root = document.documentElement;
     root.dataset.theme = base;
@@ -61,6 +66,7 @@ export const appearanceHost = {
     const update = () => changed(false);
     light.addEventListener('change', update);
     reduce.addEventListener('change', update);
+    touch.addEventListener('change', update);
     addEventListener('storage', (event) => {
       if (event.key !== null && event.key !== preference && event.key !== settings) return;
       clearTimeout(pending);

@@ -99,6 +99,7 @@ impl Metrics {
 struct Sheet {
     look: Look,
     palette: Palette,
+    touch: bool,
     metrics: Metrics,
     fonts: [SharedString; 3],
     features: FontFeatures,
@@ -108,6 +109,7 @@ impl Sheet {
     fn new(look: Look, s: &Settings, fonts: [SharedString; 3]) -> Self {
         Self {
             palette: Palette::new(&look),
+            touch: device::touch_controls(),
             look,
             metrics: Metrics::new(s, cfg!(not(target_family = "wasm"))),
             fonts,
@@ -189,6 +191,10 @@ pub(super) fn apply(
 /// All opaque fields are RGB. Hover and active are RGBA overlays.
 pub fn palette() -> Palette {
     DEVICE.with_borrow(|s| s.palette)
+}
+/// A coarse pointer or a small PWA viewport calls for larger hit targets.
+pub fn touch_controls() -> bool {
+    DEVICE.with_borrow(|s| s.touch)
 }
 /// Name of a semantic color without its CSS prefix, for opaque text and surfaces.
 pub fn token(name: &str) -> u32 {

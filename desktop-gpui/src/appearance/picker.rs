@@ -248,7 +248,11 @@ impl Studio {
         let p = palette();
         let mut strip = row()
             .w_full()
-            .h(zoom_px(6.))
+            .h(zoom_px(if track == Track::Hue {
+                if touch_controls() { 16. } else { 12. }
+            } else {
+                4.
+            }))
             .overflow_hidden()
             .rounded_full()
             .bg(rgb(p.strong));
@@ -266,21 +270,24 @@ impl Studio {
             strip = strip.child(
                 div()
                     .h_full()
-                    .w(relative(fraction as f32))
+                    .absolute()
+                    .left(relative(fraction.min(0.5) as f32))
+                    .w(relative((fraction - 0.5).abs() as f32))
                     .bg(rgb(p.accent_strong)),
             );
             ("Contrast", -1., 1., 0.1, p.accent_strong)
         };
         let value = from + (to - from) * fraction;
+        let diameter = zoom_px(if touch_controls() { 22. } else { 16. });
         let thumb = center()
             .absolute()
             .left(relative(fraction as f32))
-            .ml(-zoom_px(7.))
-            .size(zoom_px(14.))
+            .ml(-diameter * fraction as f32)
+            .size(diameter)
             .rounded_full()
-            .border_2()
-            .border_color(rgb(WHITE.rgb()))
-            .shadow_md()
+            .when(track == Track::Hue, |d| {
+                d.border_2().border_color(rgb(WHITE.rgb())).shadow_md()
+            })
             .bg(rgb(thumb));
         hit_track(track, name, cx)
             .h(height())
@@ -550,7 +557,17 @@ impl Studio {
             Editor::Color(key, hsv) => self.color_editor(key, hsv, cx),
         };
         let wide = (width - 16.).max(1.).min(f32::from(ui_px(wide)));
-        let max = (high - 14.).max(1.);
+        let host_bounds = view.scroll.bounds();
+        let at = view.anchor - host_bounds.origin;
+        let local_x = f32::from(at.x).clamp(8., (width - wide - 8.).max(8.));
+        let local_y = f32::from(at.y).clamp(0., high.max(0.));
+        let above = local_y > high * 0.5;
+        let room = if above { local_y } else { high - local_y };
+        let anchored = matches!(editor, Editor::Color(..) | Editor::Font(_))
+            && !touch_controls()
+            && width > wide * 1.6
+            && room >= f32::from(ui_px(310.));
+        let max = ((if anchored { room } else { high }) - 14.).max(1.);
         let mut form = col()
             .id("look-field")
             .w(px(wide))
@@ -627,13 +644,14 @@ impl Studio {
                 }),
             );
         let host = center().absolute().inset_0().child(shade);
-        if matches!(editor, Editor::Color(..) | Editor::Font(_)) && width > wide * 2.1 {
-            host.child(
-                anchored()
-                    .position(view.anchor)
-                    .snap_to_window_with_margin(px(10.))
-                    .child(form),
-            )
+        if anchored {
+            host.child(form.absolute().left(px(local_x)).map(|d| {
+                if above {
+                    d.bottom(px(high - local_y + 6.))
+                } else {
+                    d.top(px(local_y + 6.))
+                }
+            }))
         } else {
             host.child(form)
         }

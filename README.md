@@ -1,10 +1,14 @@
-# Agent Studio
+# Agent Studio 2.0
+
+The native Rust desktop preview lives in [desktop-gpui](desktop-gpui/README.md). Start with the [agent handoff](desktop-gpui/HANDOFF.md) for task boundaries and the Windows verification command. This branch keeps the mobile PWA and the 1.x sources alongside it.
+
+## Agent Studio 1.x
 
 A desktop workspace for your AI agents, with a mobile PWA to control them from your phone. Tauri 2 + Svelte 5 + TypeScript, with an HTML interface and a Rust bridge to installed CLIs.
 
 ## Start
 
-Ongoing work uses `development` and is merged into `main` for releases. Merges to
+Ongoing 1.x work uses `development` and is merged into `main` for releases. Merges to
 `main` automatically verify the app, build Windows, Linux, and universal macOS
 installers, and publish a signed GitHub Release that installed apps update from.
 See [development and desktop builds](docs/DEVELOPMENT.md) for the workflow and

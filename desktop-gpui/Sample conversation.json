@@ -1,0 +1,33 @@
+{
+  "conversations": [
+    {
+      "title": "Transcript · review a patch",
+      "messages": [
+        {
+          "role": "user",
+          "blocks": [
+            {
+              "type": "markdown",
+              "text": "Can we keep my reading position while a reply streams?"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "modelName": "Codex",
+          "durationMs": 8850,
+          "blocks": [
+            {
+              "type": "markdown",
+              "text": "### Keep the same line in view\n\nFollow incoming tokens only while the reader is at the bottom. When they move up, keep the **message ID** and **offset inside the message**.\n\n- Appending a reply remeasures its last visible block.\n- Resizing the preview remeasures the rows whose width changed.\n- `Ctrl+End` jumps to the latest reply."
+            },
+            {
+              "type": "activity",
+              "text": "sample action"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

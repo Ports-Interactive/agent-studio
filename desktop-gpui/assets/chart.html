@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Language breakdown</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        background: #111113;
+        color: #ececee;
+        color-scheme: dark;
+        font:
+          13px 'Segoe UI',
+          sans-serif;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 660px;
+        padding: clamp(16px, 5vw, 38px);
+        padding-bottom: 30px;
+      }
+      header,
+      nav,
+      .record,
+      .line {
+        display: flex;
+        align-items: center;
+      }
+      header,
+      .line {
+        justify-content: space-between;
+        gap: 12px;
+      }
+      h1 {
+        font-size: clamp(16px, 4.2vw, 22px);
+        letter-spacing: -0.04em;
+        font-weight: 600;
+        margin: 0 0 4px;
+      }
+      small {
+        font-size: 12px;
+        color: #9797a0;
+      }
+      nav {
+        padding: 3px;
+        background: #1c1c1f;
+        border-radius: 9px;
+        border: 1px solid #ffffff12;
+      }
+      button {
+        color: inherit;
+        border: 0;
+        background: none;
+        cursor: pointer;
+        font: inherit;
+      }
+      nav button {
+        color: #a9a9b2;
+        padding: 5px 11px;
+        border-radius: 6px;
+        font-size: 12px;
+      }
+      nav button[aria-pressed='true'] {
+        color: #ededf1;
+        background: #333338;
+        box-shadow: 0 1px 4px #0004;
+      }
+      figure {
+        margin: 22px auto 24px;
+        position: relative;
+        width: clamp(134px, min(61vw, 35vh), 322px);
+        aspect-ratio: 1;
+      }
+      svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+        overflow: visible;
+      }
+      circle {
+        fill: none;
+        stroke-width: 15;
+        cursor: pointer;
+        transition:
+          opacity 0.16s,
+          stroke-width 0.16s;
+      }
+      circle:hover {
+        stroke-width: 18;
+      }
+      figcaption {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        align-content: center;
+        text-align: center;
+        pointer-events: none;
+      }
+      strong {
+        font-size: clamp(20px, min(7.5vw, 4.8vh), 42px);
+        line-height: 1.1;
+        letter-spacing: -0.05em;
+        font-weight: 600;
+        margin: 6px 0 3px;
+      }
+      .record {
+        width: 100%;
+        border-radius: 7px;
+        text-align: left;
+        gap: 12px;
+        padding: 9px 8px;
+        transition: background 0.15s;
+      }
+      .record:hover,
+      .record[aria-pressed='true'] {
+        background: #ffffff0a;
+      }
+      .record i {
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        flex: none;
+      }
+      .record b {
+        font-weight: 500;
+        min-width: 88px;
+      }
+      .record .track {
+        flex: 1;
+        height: 5px;
+        background: #242429;
+        border-radius: 8px;
+      }
+      .record em {
+        height: 100%;
+        display: block;
+        border-radius: 8px;
+      }
+      .record span,
+      .record output {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        min-width: 44px;
+      }
+      .record output {
+        color: #a2a2ad;
+        font-size: 12px;
+        min-width: 74px;
+      }
+      .line {
+        margin: 5px 8px 7px;
+        color: #90909b;
+        font-size: 12px;
+      }
+      footer {
+        color: #92929c;
+        border-top: 1px solid #ffffff14;
+        padding: 14px 6px 0;
+        line-height: 1.6;
+        margin-top: 14px;
+        font-size: 12px;
+      }
+      @media (max-height: 510px) {
+        figure {
+          margin: 14px auto;
+        }
+        .record {
+          padding: 6px;
+        }
+        .record b {
+          min-width: 73px;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        figure {
+          animation: in 0.32s ease-out;
+        }
+        @keyframes in {
+          from {
+            opacity: 0;
+            transform: scale(0.95);
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Language breakdown</h1>
+        <small>agent-studio</small>
+      </div>
+      <nav>
+        <button id="size" aria-pressed="true">Size</button
+        ><button id="files" aria-pressed="false">Files</button>
+      </nav>
+    </header>
+    <figure>
+      <svg viewBox="0 0 210 210" role="img" aria-label="Distribution by language"></svg>
+      <figcaption></figcaption>
+    </figure>
+    <div class="line"><span>Language</span><span>Share</span></div>
+    <main></main>
+    <footer></footer>
+    <script>
+      const data = __DATA__,
+        colors = ['#c4e88c', '#95c1f4', '#c1a6f6', '#f2bb81', '#71ccb6', '#e59bb2', '#787884'];
+      let field = 'bytes',
+        selected = -1;
+      const $ = (s) => document.querySelector(s),
+        fmt = (n) =>
+          field === 'count'
+            ? n.toLocaleString('en-US')
+            : n >= 1048576
+              ? (n / 1048576).toFixed(2) + ' MiB'
+              : (n / 1024).toFixed(1) + ' KiB';
+      function paint() {
+        const sum = data.reduce((s, g) => s + g[field], 0),
+          pct = (g) => (g[field] * 100) / sum;
+        $('svg').innerHTML = '';
+        $('main').innerHTML = '';
+        function focus(i) {
+          const g = data[i];
+          $('figcaption').innerHTML =
+            '<small>' +
+            (g ? g.name : 'All languages') +
+            '</small><strong>' +
+            fmt(g ? g[field] : sum) +
+            '</strong><small>' +
+            (g ? pct(g).toFixed(1) + '%' : field === 'count' ? 'files' : 'total size') +
+            '</small>';
+          document
+            .querySelectorAll('circle')
+            .forEach((c, j) => (c.style.opacity = i < 0 || i === j ? 1 : 0.25));
+        }
+        let start = 0;
+        data.forEach((g, i) => {
+          const p = pct(g),
+            c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          for (const [k, v] of Object.entries({
+            cx: 105,
+            cy: 105,
+            r: 91,
+            pathLength: 100,
+            stroke: colors[i],
+            'stroke-dasharray': Math.max(0.01, p - 0.55) + ' ' + (100 - Math.max(0.01, p - 0.55)),
+            'stroke-dashoffset': -start,
+          }))
+            c.setAttribute(k, v);
+          start += p;
+          $('svg').append(c);
+          const btn = document.createElement('button');
+          btn.className = 'record';
+          btn.setAttribute('aria-pressed', selected === i);
+          btn.innerHTML =
+            '<i style="background:' +
+            colors[i] +
+            '"></i><b>' +
+            g.name +
+            '</b><div class="track"><em style="background:' +
+            colors[i] +
+            ';width:' +
+            p +
+            '%"></em></div><output>' +
+            fmt(g[field]) +
+            '</output><span>' +
+            p.toFixed(1) +
+            '%</span>';
+          $('main').append(btn);
+          for (const t of [c, btn]) {
+            t.onmouseenter = () => focus(i);
+            t.onmouseleave = () => focus(selected);
+            t.onclick = () => {
+              selected = selected === i ? -1 : i;
+              paint();
+            };
+          }
+        });
+        focus(selected);
+        $('footer').textContent =
+          'Source, tests, scripts and documentation · ' +
+          data.reduce((s, g) => s + g.count, 0).toLocaleString('en-US') +
+          ' files';
+      }
+      for (const [id, key] of [
+        ['size', 'bytes'],
+        ['files', 'count'],
+      ])
+        $('#' + id).onclick = () => {
+          field = key;
+          $('#size').setAttribute('aria-pressed', key === 'bytes');
+          $('#files').setAttribute('aria-pressed', key === 'count');
+          paint();
+        };
+      paint();
+    </script>
+  </body>
+</html>

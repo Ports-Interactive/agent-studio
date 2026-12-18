@@ -1,5 +1,9 @@
 # Development and desktop builds
 
+For the **2.0 native desktop** use the [GPUI handoff](../desktop-gpui/HANDOFF.md) and [native checks](../desktop-gpui/README.md#verify). The instructions below cover the 1.x app and release channels.
+
+## Agent Studio 1.x
+
 Use `development` for ongoing work. To try a version before everyone gets it,
 push it from `development` to `beta`, which publishes it as a beta that only
 copies on the Beta channel install, then push the tested beta to `main`;

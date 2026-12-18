@@ -49,7 +49,35 @@ pub(super) fn call(client: &Client, name: &str, args: Value) -> Result<Value, St
     Err(CLOSED.into())
 }
 
-fn recover(store: &mut Store, host: &Client, environment: &str) -> Result<Vec<String>, String> {
+struct Startup {
+    window: Opened,
+    incoming: mpsc::Receiver<(String, Value)>,
+    missed: Vec<Value>,
+}
+
+// A parked process may have received mail while this window was reloading.
+// Attach recorded turns in conversation order first, then deliver just the
+// unrecorded turns through the same ownership checks as a new host event.
+fn missed_replies(runs: Value, followed: &[String]) -> Vec<Value> {
+    let Value::Array(items) = runs else {
+        return vec![];
+    };
+    let known = followed.iter().map(String::as_str).collect::<HashSet<_>>();
+    items
+        .into_iter()
+        .filter(|run| {
+            run["job"] != true
+                && (run["peer"].is_object() || run["report"].is_object())
+                && run["conversationId"].is_string()
+                && run["runId"].as_str().is_some_and(|id| !known.contains(id))
+        })
+        .collect()
+}
+fn recover(
+    store: &mut Store,
+    host: &Client,
+    environment: &str,
+) -> Result<(Vec<String>, Vec<Value>), String> {
     let runs = call(host, "live_runs", json!({}))?;
     let attached: HashSet<(&str, &str)> = runs
         .as_array()
@@ -106,7 +134,8 @@ fn recover(store: &mut Store, host: &Client, environment: &str) -> Result<Vec<St
             }
         }
     }
-    Ok(follow)
+    let missed = missed_replies(runs, &follow);
+    Ok((follow, missed))
 }
 
 fn saved_chat(client: &Client, id: &str) -> Result<Chat, String> {
@@ -244,12 +273,29 @@ pub(super) fn worker(name: &str, run: impl FnOnce() + Send + 'static) -> Result<
 
 impl Native {
     pub fn start(tx: Sender<Signal>) -> Result<(), String> {
-        worker("open", move || {
-            let opened = Self::open(tx.clone()).map(Box::new);
-            emit(&tx, Signal::Opened(opened));
+        worker("host-events", move || {
+            let start = match Self::open(tx.clone()) {
+                Ok(start) => start,
+                Err(e) => {
+                    emit(&tx, Signal::Opened(Err(e)));
+                    return;
+                }
+            };
+            // Subscribe as soon as the client exists, but use one sender for
+            // these notifications. No host event may precede its workspace.
+            emit(&tx, Signal::Opened(Ok(Box::new(start.window))));
+            for item in start.missed {
+                emit(&tx, Signal::App("studio-peer-reply".into(), item));
+            }
+            for (name, value) in start.incoming {
+                if tx.try_send(Signal::App(name, value)).is_err() {
+                    return;
+                }
+            }
+            emit(&tx, Signal::Disconnected);
         })
     }
-    fn open(events: Sender<Signal>) -> Result<Opened, String> {
+    fn open(events: Sender<Signal>) -> Result<Startup, String> {
         let path =
             crate::profile_dir().ok_or("Set a separate Agent Studio 2.0 profile directory.")?;
         let installed = installed_verification();
@@ -288,7 +334,7 @@ impl Native {
         let installation = call(&client, "get_installation", json!({}))?;
         let (mut store, warning) = read_workspace(&client)?;
         let environment_id = install(&mut store, &installation)?;
-        let follow = recover(&mut store, &client, &environment_id)?;
+        let (follow, missed) = recover(&mut store, &client, &environment_id)?;
         store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
         let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
         let (writes, queue) = mpsc::channel();
@@ -325,28 +371,23 @@ impl Native {
             writer.shutdown();
             emit(&tx, Signal::Closed);
         })?;
-        let tx = events.clone();
-        worker("events", move || {
-            for (name, value) in incoming {
-                if tx.try_send(Signal::App(name, value)).is_err() {
-                    break;
-                }
-            }
-            emit(&tx, Signal::Disconnected);
-        })?;
         let native = Self {
             client,
             window,
             writes,
             events,
         };
-        Ok(Opened {
-            store,
-            drafts,
-            environment_id,
-            follow,
-            warning,
-            native,
+        Ok(Startup {
+            incoming,
+            missed,
+            window: Opened {
+                store,
+                drafts,
+                environment_id,
+                follow,
+                warning,
+                native,
+            },
         })
     }
     pub fn save(&self, patch: Patch) -> Result<(), String> {
@@ -418,5 +459,26 @@ impl Native {
             })();
             emit(&events, Signal::Finished(run_id, result));
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missed_replies;
+    use serde_json::json;
+
+    #[test]
+    fn replays_missed_peer_and_report_in_arrival_order_only() {
+        let peer = json!({"runId":"new","conversationId":"c","peer":{"text":"mail"}});
+        let report = json!({"runId":"later","conversationId":"c","report":{"text":"done"}});
+        let items = json!([
+            {"runId":"known","conversationId":"c","peer":{}},
+            peer,
+            {"runId":"normal","conversationId":"c"},
+            {"runId":"job","job":true,"conversationId":"c","peer":{}},
+            {"runId":"missing","peer":{}},
+            report,
+        ]);
+        assert_eq!(missed_replies(items, &["known".into()]), vec![peer, report]);
     }
 }

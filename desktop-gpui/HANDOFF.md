@@ -1,4 +1,4 @@
-# Working on the native desktop
+# Agent Studio 2.0 migration
 
 **Base and integration branch** · `2.0`
 
@@ -8,9 +8,11 @@
 
 ## Keep both lines usable
 
+Develop GPUI for desktop and mobile together. Keep the Svelte PWA in production throughout the migration. At the end, compare the installed GPUI and Svelte PWAs on the same iPhone. Check touch targets, scrolling, keyboard and text selection, rotation, offline launch and returning to a draft after backgrounding. Report the tradeoffs to the user, who decides whether to switch.
+
 | Line              | Purpose                                                                      |
 | ----------------- | ---------------------------------------------------------------------------- |
-| `2.0`             | Rust and GPUI desktop, its fixtures and the WebAssembly experiment            |
+| `2.0`             | Rust and GPUI desktop, the WebAssembly PWA preview and shared fixtures       |
 | `development`     | Ongoing 1.x improvements, fixes, the Tauri desktop and the Svelte mobile PWA |
 | `main` and `beta` | Existing release channels, used only for requested releases                  |
 

@@ -18,6 +18,7 @@ impl Fixture {
     pub fn start() -> Self {
         let mut child = Command::new("node")
             .arg("tests/fixture.mjs")
+            .arg("--pipe")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env_remove("AGENT_STUDIO_RELAY_TOKEN")
             .env_remove("AGENT_STUDIO_RELAY_DATA")

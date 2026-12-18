@@ -1,11 +1,11 @@
 // Real relay, entirely transient. No data folder, token, user profile or push service is inherited.
-import {createRelay} from '../../../relay/server.ts';
-import {randomBytes, randomUUID} from 'node:crypto';
-import {mkdtempSync, rmSync, mkdirSync} from 'node:fs';
-import {createServer, request} from 'node:http';
-import {basename, dirname, join, resolve} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
-import {once} from 'node:events';
+import { createRelay } from '../../../relay/server.ts';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { once } from 'node:events';
 
 const scratch = fileURLToPath(new URL('../target/', import.meta.url));
 const loopback = '127.0.0.1';
@@ -26,83 +26,123 @@ async function close(server) {
 
 // The GPUI static server can serve the WASM files through the same origin as the API. Forward
 // Host and Origin unchanged so that browser-session pairing keeps all the real origin checks.
-export async function fixture({serve, answer = 1, initiallyOffline = false, webServer} = {}) {
-  mkdirSync(scratch, {recursive:true});
-  const directory = mkdtempSync(join(scratch,'isolated-'));
+export async function fixture({ serve, answer = 1, initiallyOffline = false, webServer } = {}) {
+  mkdirSync(scratch, { recursive: true });
+  const directory = mkdtempSync(join(scratch, 'isolated-'));
   const key = randomBytes(32).toString('hex');
-  const api = () => createRelay({
-    directory,
-    token:key,
-    pushSender:async () => {throw new Error('This test must never notify a real device.')},
-    limits:{answer},
-  });
+  const api = () =>
+    createRelay({
+      directory,
+      token: key,
+      pushSender: async () => {
+        throw new Error('This test must never notify a real device.');
+      },
+      limits: { answer },
+    });
   let backend = api();
   let port = await listen(backend);
   let offline = initiallyOffline;
   let fault = '';
   const counts = new Map();
   const gateway = webServer ?? createServer();
-  gateway.on('request',async (req,res) => {
-    if (!req.url.startsWith('/v1/') && serve) return serve(req,res);
+  gateway.on('request', async (req, res) => {
+    if (!req.url.startsWith('/v1/') && serve) return serve(req, res);
     const route = req.method + ' ' + req.url.split('?')[0];
-    counts.set(route, (counts.get(route) ?? 0)+1);
-    if (offline) return res.writeHead(503, {'Content-Type':'application/json'}).end('{}');
-    if (fault==='legacy' && route==='GET /v1/state/manifest') return res.writeHead(404).end('{}');
-    if (fault==='conflict' && route==='POST /v1/state/patch') {
+    counts.set(route, (counts.get(route) ?? 0) + 1);
+    if (offline) return res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+    if (fault === 'legacy' && route === 'GET /v1/state/manifest')
+      return res.writeHead(404).end('{}');
+    if (fault === 'conflict' && route === 'POST /v1/state/patch') {
       fault = '';
       // Another local writer advances the real relay's revision while a patch is in flight.
-      const options={headers:{authorization:'Bearer '+key,'Content-Type':'application/json','x-environment-id':randomUUID()}};
-      const base='http://'+loopback+':'+port+'/v1/state/';
-      const {revision}=await (await fetch(base+'revision',options)).json();
-      const saved=await fetch(base+'patch',{...options,method:'POST',body:JSON.stringify({revision})});
+      const options = {
+        headers: {
+          authorization: 'Bearer ' + key,
+          'Content-Type': 'application/json',
+          'x-environment-id': randomUUID(),
+        },
+      };
+      const base = 'http://' + loopback + ':' + port + '/v1/state/';
+      const { revision } = await (await fetch(base + 'revision', options)).json();
+      const saved = await fetch(base + 'patch', {
+        ...options,
+        method: 'POST',
+        body: JSON.stringify({ revision }),
+      });
       if (!saved.ok) return res.writeHead(503).end('{}');
       await saved.arrayBuffer();
     }
-    const upstream = request({
-      hostname:loopback, port, path:req.url, headers:req.headers, method:req.method,
-      agent:false,
-    }, response => {
-      if (fault==='lose-draft' && route==='POST /v1/drafts/write') {
-        fault='';
-        response.resume();
-        response.on('end',()=>res.writeHead(503).end('{}'));
-        return;
-      }
-      if (fault==='omit-chat' && route==='POST /v1/state/chats') {
-        fault='';
-        let body='';
-        response.setEncoding('utf-8');
-        response.on('data',chunk=>{body+=chunk});
-        response.on('end',()=>res.writeHead(200).end(JSON.stringify({...JSON.parse(body),chats:[]})));
-        return;
-      }
-      res.writeHead(response.statusCode,response.headers);
-      response.pipe(res);
-    });
+    const upstream = request(
+      {
+        hostname: loopback,
+        port,
+        path: req.url,
+        headers: req.headers,
+        method: req.method,
+        agent: false,
+      },
+      (response) => {
+        if (fault === 'lose-draft' && route === 'POST /v1/drafts/write') {
+          fault = '';
+          response.resume();
+          response.on('end', () => res.writeHead(503).end('{}'));
+          return;
+        }
+        if (fault === 'omit-chat' && route === 'POST /v1/state/chats') {
+          fault = '';
+          let body = '';
+          response.setEncoding('utf-8');
+          response.on('data', (chunk) => {
+            body += chunk;
+          });
+          response.on('end', () =>
+            res.writeHead(200).end(JSON.stringify({ ...JSON.parse(body), chats: [] })),
+          );
+          return;
+        }
+        res.writeHead(response.statusCode, response.headers);
+        response.pipe(res);
+      },
+    );
     upstream.on('error', () => {
       if (!res.headersSent) res.writeHead(503);
       res.end();
     });
     req.pipe(upstream);
   });
-  const origin = 'http://' + loopback + ':' + (gateway.listening ? gateway.address().port : await listen(gateway));
+  const origin =
+    'http://' +
+    loopback +
+    ':' +
+    (gateway.listening ? gateway.address().port : await listen(gateway));
   return {
-    origin, key, counts,
-    get offline(){return offline},
-    set offline(value){offline=value},
-    set fault(value){fault=value},
-    async restart(){
+    origin,
+    key,
+    counts,
+    get offline() {
+      return offline;
+    },
+    set offline(value) {
+      offline = value;
+    },
+    set fault(value) {
+      fault = value;
+    },
+    async restart() {
       await close(backend);
       backend = api();
       port = await listen(backend);
     },
-    async close(){
+    async close() {
       await close(gateway);
       await close(backend);
-      if (dirname(resolve(directory)) !== resolve(scratch) || !basename(directory).startsWith('isolated-')) {
+      if (
+        dirname(resolve(directory)) !== resolve(scratch) ||
+        !basename(directory).startsWith('isolated-')
+      ) {
         throw new Error('Unexpected relay fixture directory');
       }
-      rmSync(directory, {recursive:true,force:true});
+      rmSync(directory, { recursive: true, force: true });
     },
   };
 }
@@ -110,12 +150,12 @@ export async function fixture({serve, answer = 1, initiallyOffline = false, webS
 // The same static file handler and gzip mode as the GPUI smoke test. Import from a test
 // script and call close() in finally. No proxy process or named workspace is left behind.
 export async function pwaFixture(options = {}) {
-  const {listen} = await import('../../web/serve.mjs');
+  const { listen } = await import('../../web/serve.mjs');
   const webServer = await listen(0, loopback);
   try {
     const [serve] = webServer.listeners('request');
     webServer.removeListener('request', serve);
-    return await fixture({...options,serve,webServer});
+    return await fixture({ ...options, serve, webServer });
   } catch (error) {
     await close(webServer);
     throw error;
@@ -125,40 +165,43 @@ export async function pwaFixture(options = {}) {
 // Multicomputer fixtures can post a synthetic fleet/chat, send a heartbeat or accept a
 // job. Always target the temporary relay created above, with an ephemeral device id.
 export function testDevice(relay, environment = randomUUID(), key = relay.key) {
-  const {origin} = relay;
+  const { origin } = relay;
   if (new URL(origin).hostname !== loopback) throw new Error('A test device runs on loopback only');
   const call = async (path, body, method = body === undefined ? 'GET' : 'POST') => {
     if (!/^v1\/[a-zA-Z0-9_/-]+$/.test(path)) throw new Error('Expected a v1 route');
     const response = await fetch(origin + '/' + path, {
-      method, redirect:'error',
-      headers:{
-        authorization:'Bearer '+key,
-        'content-type':'application/json',
-        'x-environment-id':environment,
-        'x-studio-images':'1'
+      method,
+      redirect: 'error',
+      headers: {
+        authorization: 'Bearer ' + key,
+        'content-type': 'application/json',
+        'x-environment-id': environment,
+        'x-studio-images': '1',
       },
-      body:body===undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!response.ok) throw new Error('Test relay request failed ('+response.status+')');
+    if (!response.ok) throw new Error('Test relay request failed (' + response.status + ')');
     return response.json();
   };
-  return {environment,call};
+  return { environment, call };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!process.argv.includes('--pipe') || process.stdout.isTTY)
+    throw new Error('Run this fixture through the automated checks.');
   // Only communicate with the parent test process over its private pipe.
   const relay = await fixture();
-  const write = response => process.stdout.write(JSON.stringify(response)+'\n');
-  write({origin:relay.origin, key:relay.key});
-  const {createInterface} = await import('node:readline');
-  const input = createInterface({input:process.stdin});
+  const write = (response) => process.stdout.write(JSON.stringify(response) + '\n');
+  write({ origin: relay.origin, key: relay.key });
+  const { createInterface } = await import('node:readline');
+  const input = createInterface({ input: process.stdin });
   try {
     for await (const line of input) {
       if (line === 'close') break;
       if (line === 'restart') await relay.restart();
       if (line === 'offline') relay.offline = true;
       if (line === 'online') relay.offline = false;
-      if (['legacy','conflict','lose-draft','omit-chat'].includes(line)) relay.fault = line;
+      if (['legacy', 'conflict', 'lose-draft', 'omit-chat'].includes(line)) relay.fault = line;
       if (line === 'reset') relay.counts.clear();
       write(Object.fromEntries(relay.counts));
     }

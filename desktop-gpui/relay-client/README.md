@@ -100,6 +100,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
 cargo test --locked
+node tests/browser.mjs
 ```
 
 The tests use `relay/server.ts` with a fresh directory and random key for each loopback relay. No installed profile, external relay, provider credentials or push service are used. The test gateway can drop a draft receipt, introduce a real competing write, simulate an older relay by hiding the manifest route, or return an incomplete page. For GPUI integration, run after building the PWA and import the helper in a Node test.
@@ -121,4 +122,6 @@ try {
 
 `pwaFixture` reuses the GPUI static handler with WASM MIME and gzip support. It forwards only same-origin `/v1/` calls to the private test relay. Session cookies and origin checks remain real. The default fixture deliberately pages one conversation at a time. Pass `{answer: 32_000_000}` for the ordinary relay budget.
 
-Native checks cover 20 unit tests and 10 real relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. Browser runtime verification, real provider delivery, physical iPhone behavior and production infrastructure remain separate from these checks.
+The browser check builds a WASM adapter around the same Rust library. It uses the pinned wasm-bindgen from the GPUI build, or `WASM_BINDGEN` pointing to that version. Chromium and WebKit run in fresh emulated mobile contexts. Each tests incorrect keys, session restore over server restarts, transient startup failure, a remote job with synthetic provider events, cancellation, image upload and validation, light chat hydration, multiline Unicode storage, a concurrent tab writing while offline, private workspace isolation, stale tabs, rotation and explicit sign-out. Neither browser submits a push or replays a job.
+
+Native checks cover 20 unit tests and 10 loopback relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.

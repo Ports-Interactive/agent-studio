@@ -1,0 +1,263 @@
+// A real wasm-bindgen build running on isolated Chromium and WebKit origins. No browser
+// profile, installed application, provider login, physical device or push service is used.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { fixture, testDevice } from './fixture.mjs';
+
+const cwd = fileURLToPath(new URL('../', import.meta.url));
+const out = join(cwd, 'target', 'browser-check');
+const run = (command, args) => execFileSync(command, args, { cwd, stdio: 'inherit' });
+if (!process.argv.includes('--built')) {
+  const installed = join(
+    cwd,
+    '..',
+    'target',
+    'web-tools',
+    'bin',
+    process.platform === 'win32' ? 'wasm-bindgen.exe' : 'wasm-bindgen',
+  );
+  const bindgen = process.env.WASM_BINDGEN ?? (existsSync(installed) ? installed : 'wasm-bindgen');
+  const target = 'wasm32-unknown-unknown';
+  run('cargo', ['build', '--locked', '--target', target, '--example', 'relay_browser']);
+  const root = JSON.parse(
+    execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version=1'], { cwd }),
+  ).target_directory;
+  run(bindgen, [
+    '--target',
+    'web',
+    '--out-dir',
+    out,
+    '--out-name',
+    'relay',
+    join(root, target, 'debug', 'examples', 'relay_browser.wasm'),
+  ]);
+}
+const files = new Map([
+  ['/', ['text/html', '<!doctype html><meta charset="utf-8"><title>Isolated relay tests</title>']],
+  ['/relay.js', ['text/javascript', readFileSync(join(out, 'relay.js'))]],
+  ['/relay_bg.wasm', ['application/wasm', readFileSync(join(out, 'relay_bg.wasm'))]],
+]);
+function serve(req, res) {
+  if (!files.has(req.url)) return res.writeHead(404).end();
+  const [mime, body] = files.get(req.url);
+  res
+    .writeHead(200, {
+      'content-type': mime,
+      'cache-control': 'no-store',
+      'content-security-policy':
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'",
+    })
+    .end(body);
+}
+
+const message = () => ({
+  id: randomUUID(),
+  role: 'assistant',
+  status: 'complete',
+  createdAt: new Date().toISOString(),
+  blocks: [
+    { type: 'activity', text: 'read fixture' },
+    { type: 'markdown', text: 'Answer 世界' },
+  ],
+});
+const chat = (title) => ({
+  id: randomUUID(),
+  title,
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  settings: { provider: 'codex', model: 'example', reasoning: 'medium', instructions: '' },
+  messages: [message()],
+});
+async function open(context, server) {
+  const page = await context.newPage();
+  await page.goto(server.origin);
+  await page.evaluate(async () => {
+    const wasm = await import('/relay.js');
+    await wasm.default();
+    window.openRelay = async (key) => {
+      try {
+        window.view = await wasm.open(key);
+        return 'ready';
+      } catch (error) {
+        return String(error);
+      }
+    };
+  });
+  return page;
+}
+const login = (page, key = '') => page.evaluate((key) => window.openRelay(key), key);
+const call = (page, method, ...args) =>
+  page.evaluate(([method, args]) => window.view[method](...args), [method, args]);
+const keys = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('studio-gpui.relay');
+        open.onerror = () => reject('open failed');
+        open.onsuccess = () => {
+          const db = open.result;
+          const op = db.transaction('workspace').objectStore('workspace').getAllKeys();
+          op.onsuccess = () => {
+            db.close();
+            resolve(op.result);
+          };
+          op.onerror = () => reject('read failed');
+        };
+      }),
+  );
+
+async function journey(engine) {
+  const server = await fixture({ serve });
+  let browser;
+  try {
+    browser = await engine.launch();
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    await ctx.route('**/*', (route) =>
+      new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
+    );
+    const host = testDevice(server);
+    const one = chat('One');
+    const two = chat('Two');
+    const connection = randomUUID();
+    const initial = { revision: 0, upsert: [one, two] };
+    await host.call('v1/state/patch', initial);
+    const a = await open(ctx, server);
+    assert.equal(await login(a), 'SignedOut');
+    assert.equal(await login(a, 'invalid-key'.repeat(4)), 'IncorrectKey');
+    assert.equal(await login(a, server.key), 'ready');
+    const device = await call(a, 'device');
+    assert.equal(await call(a, 'workspace'), 'owner');
+    assert.equal(await call(a, 'light'), true);
+    assert.equal(await call(a, 'poll'), 2);
+    assert.equal(await call(a, 'count'), 2);
+    assert.equal(await call(a, 'restored', one.id), true);
+    assert.equal(await call(a, 'picture'), true);
+    assert.equal(await a.evaluate(() => document.cookie), '');
+    assert.deepEqual(await a.evaluate(() => Object.keys(localStorage).sort()), [
+      'studio-gpui.device',
+      'studio-gpui.session',
+    ]);
+    assert.deepEqual(
+      await keys(a),
+      [':chat:' + one.id, ':chat:' + two.id, ':index', ':session'].sort(),
+    );
+    const status = {
+      environmentId: host.environment,
+      running: [],
+      connections: [
+        {
+          connectionId: connection,
+          installed: true,
+          auth: 'ready',
+          detail: 'Fixture',
+          version: null,
+        },
+      ],
+    };
+    await host.call('v1/heartbeat', status);
+    assert.equal(await call(a, 'beats', host.environment, connection), true);
+    const run = randomUUID();
+    await call(a, 'submit', run, host.environment, connection);
+    const [job] = await host.call('v1/jobs');
+    assert.equal(job.id, run);
+    const events = [{ kind: 'text', text: 'Reply 🌎' }];
+    const running = { status: 'running', events };
+    await host.call('v1/jobs/' + run, running, 'PUT');
+    assert.equal(await call(a, 'reply', run), 'Reply 🌎');
+    assert.equal(await call(a, 'cancel', run), true);
+    const stopped = await host.call('v1/jobs/' + run, { ...running, status: 'cancelled' }, 'PUT');
+    assert.equal(stopped.cancel, true);
+    assert.equal(server.counts.get('POST /v1/jobs'), 1);
+
+    const draft = 'chat:' + one.id;
+    const long = 'Hello 🌍\n'.repeat(16_384);
+    await call(a, 'edit', draft, long);
+    await call(a, 'save');
+    await call(a, 'poll');
+    await server.restart();
+    server.offline = true;
+    const b = await open(ctx, server);
+    assert.equal(await login(b), 'Http(503)');
+    assert.equal(await call(a, 'connected'), true);
+    server.offline = false;
+    assert.equal(await login(b), 'ready');
+    assert.equal(await call(b, 'device'), device);
+    assert.equal(await call(b, 'count'), 2);
+    assert.ok((await call(b, 'draft', draft)) === long);
+    const before = server.counts.get('POST /v1/state/chats');
+    await call(b, 'poll');
+    assert.equal(server.counts.get('POST /v1/state/chats'), before);
+    assert.equal(server.counts.get('POST /v1/jobs'), 1);
+
+    // A competing tab edits an unrelated conversation and draft while disconnected.
+    server.offline = true;
+    const first = chat('A offline');
+    const second = chat('B offline');
+    await call(a, 'put', JSON.stringify(first));
+    await call(a, 'edit', 'scratch:' + first.id, 'draft A');
+    await call(a, 'save');
+    await call(b, 'put', JSON.stringify(second));
+    await call(b, 'edit', 'scratch:' + second.id, 'draft B');
+    await call(b, 'save');
+    assert.equal(await call(b, 'count'), 4);
+    server.offline = false;
+    const c = await open(ctx, server);
+    assert.equal(await login(c), 'ready');
+    assert.equal(await call(c, 'pending'), true);
+    assert.equal(await call(c, 'draft', 'scratch:' + first.id), 'draft A');
+    assert.equal(await call(c, 'draft', 'scratch:' + second.id), 'draft B');
+    assert.equal(await call(c, 'count'), 4);
+    await call(c, 'poll');
+    assert.equal(await call(c, 'pending'), false);
+    const remote = await host.call('v1/state/manifest');
+    assert.equal(Object.keys(remote.chats).length, 4);
+    assert.equal(server.counts.get('GET /v1/state'), undefined);
+    assert.equal(server.counts.get('POST /v1/jobs'), 1);
+
+    // A new workspace must not see the previous one's chats or revive an old tab.
+    const privateUser = await host.call('v1/workspace-admin/workspaces', {
+      name: 'Isolated member',
+      role: 'member',
+    });
+    assert.equal(await login(c, privateUser.token), 'ready');
+    assert.equal(await call(c, 'workspace'), privateUser.workspace.id);
+    assert.equal(await call(c, 'count'), 0);
+    assert.equal(await call(c, 'draft', draft), undefined);
+    await a.waitForFunction(() => window.view.notified());
+    assert.equal(await call(a, 'connected'), false);
+    await assert.rejects(call(a, 'save'), /SignedOut/);
+    assert.deepEqual(await keys(c), [':session']);
+    await call(c, 'edit', 'scratch:' + first.id, 'member only');
+    await call(c, 'poll');
+    await host.call('v1/workspace-admin/workspaces/' + privateUser.workspace.id + '/rotate', {});
+    await assert.rejects(call(c, 'poll'), /SignedOut/);
+    assert.deepEqual(await keys(c), []);
+    assert.equal(await login(c), 'SignedOut');
+
+    assert.equal(await login(c, server.key), 'ready');
+    await call(c, 'poll');
+    assert.equal(await call(c, 'count'), 4);
+    assert.equal(await call(c, 'draft', 'scratch:' + first.id), 'draft A');
+    await call(c, 'disconnect');
+    assert.equal(await login(c), 'SignedOut');
+    assert.deepEqual(await keys(c), []);
+    await ctx.close();
+    console.log(
+      engine.name(),
+      'passed pairing, private sessions, jobs, offline caches and sign-out',
+    );
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+}
+for (const engine of [chromium, webkit]) await journey(engine);

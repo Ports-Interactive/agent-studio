@@ -115,6 +115,7 @@ impl Studio {
                 let ws = self.ws_mut();
                 ws.drafts.set(&key, String::new(), None, millis());
                 ws.views.remove(&id);
+                ws.clear_work(&id, cx);
                 ws.attachments.remove(&key);
                 ws.search_results.retain(|s| s != &id);
                 ws.track_limit(&id);

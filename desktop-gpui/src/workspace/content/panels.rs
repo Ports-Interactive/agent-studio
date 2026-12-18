@@ -46,7 +46,7 @@ impl Studio {
         let room = width - side - f32::from(zoom_px(32.)) - f32::from(control_px(440.));
         if room < minimum() { 0. } else { room }
     }
-    pub(in crate::workspace) fn layout_documents(&mut self, width: f32) -> f32 {
+    pub(in crate::workspace) fn layout_documents(&mut self, width: f32, agents: bool) -> f32 {
         let room = if self.ws().workflow_mode() {
             0.
         } else {
@@ -59,14 +59,20 @@ impl Studio {
         if ws.page != Page::Chats {
             return 0.;
         }
-        let Some(pane) = views.panes.get_mut(&ws.active) else {
-            return 0.;
-        };
-        if room == 0. {
-            views.cover = !pane.automatic || pane.cover_now;
-            return 0.;
+        if agents {
+            if room == 0. {
+                return 0.;
+            }
+        } else {
+            let Some(pane) = views.panes.get_mut(&ws.active) else {
+                return 0.;
+            };
+            if room == 0. {
+                views.cover = !pane.automatic || pane.cover_now;
+                return 0.;
+            }
+            pane.cover_now = false;
         }
-        pane.cover_now = false;
         (views
             .width
             .map(|w| w * zoom())

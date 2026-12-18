@@ -320,6 +320,8 @@ impl Studio {
                     self.warn(e, cx)
                 }
             }
+            "studio-background-work" => self.work_event(data, w, cx),
+            "studio-peer-reply" => self.peer_event(data, w, cx),
             "studio-account-update" => self.live_usage(&self.ws().environment.clone(), data, w, cx),
             "studio-sign-in" => self.sign_in_event(data, w, cx),
             "studio-show-window" => {

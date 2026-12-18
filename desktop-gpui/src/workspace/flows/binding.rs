@@ -138,6 +138,7 @@ impl Studio {
                     }
                 } else {
                     ws.store.remove(&id)?;
+                    ws.clear_work(&id, cx);
                 }
                 return Err(e);
             }

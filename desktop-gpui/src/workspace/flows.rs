@@ -357,10 +357,12 @@ impl Studio {
             Event::NeedChat(id) => self.supply_flow_chat(&id, cx),
             Event::DeleteChats(ids) => {
                 for id in ids {
-                    if self.ws().store.get(&id).is_some()
-                        && let Err(e) = self.ws_mut().store.remove(&id)
-                    {
-                        self.warn(e, cx);
+                    if self.ws().store.get(&id).is_some() {
+                        if let Err(e) = self.ws_mut().store.remove(&id) {
+                            self.warn(e, cx);
+                            continue;
+                        }
+                        self.ws_mut().clear_work(&id, cx);
                     }
                 }
                 self.flush(w, cx)

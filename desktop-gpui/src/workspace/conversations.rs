@@ -481,7 +481,12 @@ impl Studio {
             let Some(chat) = ws.store.owner(&id).and_then(|owner| ws.store.get(owner)) else {
                 return;
             };
-            let Some(message) = chat.running() else {
+            let Some(message) = chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.running() && m.run_id.as_deref() == Some(&id))
+            else {
                 return;
             };
             let connection = message

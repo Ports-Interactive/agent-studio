@@ -100,6 +100,16 @@ impl Studio {
             engine.reload(key);
         }
     }
+    pub(in crate::workspace) fn close_artifact_panel(
+        &mut self,
+        chat: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(key) = self.ws().content.panes.get(chat).map(|p| p.doc.key.clone()) {
+            self.close_document(&key, true, w, cx);
+        }
+    }
     pub(super) fn close_document(
         &mut self,
         key: &Key,
@@ -281,6 +291,9 @@ impl Studio {
             }
         }
         let chat = doc.key.chat.clone();
+        if !modal {
+            self.close_agent(&chat, cx);
+        }
         let views = &mut self.ws_mut().content;
         if modal && views.panes.get(&chat).is_some_and(|p| p.doc.key == doc.key) {
             self.set_presentation(&doc.key, true, w, cx);
@@ -314,11 +327,12 @@ impl Studio {
         }
         let chat = doc.key.chat.clone();
         let ws = self.ws();
-        if ws
-            .content
-            .dismissed
-            .get(&chat)
-            .is_some_and(|id| id == message)
+        if ws.work.history.read(cx).is_open(&chat)
+            || ws
+                .content
+                .dismissed
+                .get(&chat)
+                .is_some_and(|id| id == message)
         {
             return;
         }

@@ -59,6 +59,21 @@ impl Media {
     }
 }
 impl Studio {
+    pub(super) fn open_output_image(
+        &mut self,
+        image: Arc<Image>,
+        label: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = new_id();
+        let item = json!({"id":id,"name":label});
+        let media = &mut self.ws_mut().media;
+        media.remember(id, image, cx);
+        media.preview = Some(item);
+        self.overlay_focus.focus(w, cx);
+        cx.notify()
+    }
     fn finish_image_operation(&mut self, owner: &str) -> bool {
         let ws = self.ws_mut();
         let Some(count) = ws.uploads.get_mut(owner) else {
@@ -140,6 +155,11 @@ impl Studio {
             return;
         };
         self.load_thumbnails(message.list("images"), cx);
+        for item in message.list("steering") {
+            if let Some(images) = item["images"].as_array() {
+                self.load_thumbnails(images, cx)
+            }
+        }
     }
     fn load_thumbnails(&mut self, images: &[Value], cx: &mut Context<Self>) {
         for reference in images {

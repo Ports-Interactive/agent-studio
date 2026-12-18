@@ -167,6 +167,10 @@ impl Studio {
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
             (false, "escape") if self.drawer => self.drawer = false,
             (false, "escape") if self.ws().page == Page::Chats && self.escape_document(w, cx) => {}
+            (false, "escape") if self.ws().agent_open(cx) => {
+                self.close_agent(&self.ws().active, cx);
+                self.focus(w, cx);
+            }
             (false, "escape") if self.ws().page != Page::Chats => self.visit(Page::Chats, w, cx),
             (true, "n") => self.new_chat(None, w, cx),
             (true, "b") => self.toggle_nav(w, cx),
@@ -463,7 +467,14 @@ impl Studio {
         {
             root = root.capture_any_mouse_down(cx.listener(|s, _, _, _| s.reclaim_keyboard()));
         }
-        let width_doc = self.layout_documents(width);
+        let agents = self.ws().agent_open(cx);
+        let mut width_doc = self.layout_documents(width, agents);
+        let mut agent_panel = agents
+            .then(|| self.agent_panel(width_doc == 0., w, cx))
+            .flatten();
+        if agents && agent_panel.is_none() {
+            width_doc = 0.;
+        }
         if self.ws().ready && self.ws().error.is_none() {
             let screen_layer = self.shelf_layer(side > 0. || self.drawer, cx);
             if side > 0. {
@@ -508,6 +519,9 @@ impl Studio {
                 Page::Chats if ws.screen_open() => {
                     frame = frame.child(self.document_panel(true, cx))
                 }
+                Page::Chats if agent_panel.is_some() && width_doc == 0. => {
+                    frame = frame.children(agent_panel.take());
+                }
                 Page::Chats if ws.workflow_mode() => {
                     frame = frame.child(self.flow_page(available, w, cx))
                 }
@@ -534,11 +548,11 @@ impl Studio {
                         width_doc > 0.,
                         |d| {
                             d.child(self.document_divider(width_doc, cx)).child(
-                                col()
-                                    .w(px(width_doc))
-                                    .h_full()
-                                    .flex_none()
-                                    .child(self.document_panel(false, cx)),
+                                col().w(px(width_doc)).h_full().flex_none().child(
+                                    agent_panel
+                                        .take()
+                                        .unwrap_or_else(|| self.document_panel(false, cx)),
+                                ),
                             )
                         },
                     ));

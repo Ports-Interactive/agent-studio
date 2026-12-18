@@ -35,6 +35,7 @@ mod sidebar;
 mod usage;
 #[cfg(not(target_family = "wasm"))]
 mod window;
+mod work;
 
 pub(super) fn demo() -> bool {
     #[cfg(target_family = "wasm")]
@@ -176,6 +177,7 @@ pub(super) struct Workspace {
     expanded: HashSet<String>,
     attachments: HashMap<String, Vec<Value>>,
     media: media::Media,
+    work: work::Work,
     uploads: HashMap<String, usize>,
     nav_index: sidebar::Index,
     nav: sidebar::Navigator,
@@ -245,6 +247,7 @@ impl Workspace {
             expanded: HashSet::new(),
             attachments: HashMap::new(),
             media: Default::default(),
+            work: work::Work::new(w, cx),
             uploads: HashMap::new(),
             nav_index: Default::default(),
             nav: sidebar::Navigator::new(cx),
@@ -456,6 +459,7 @@ impl Studio {
                     self.start_screens(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
+                    self.restore_work(w, cx);
                     self.restore_limits(w, cx);
                     for id in follow {
                         self.dispatch(id, None, w, cx);
@@ -529,6 +533,7 @@ impl Studio {
                 let hydrated = result.and_then(|chat| self.ws_mut().store.hydrate(*chat));
                 self.flow_loaded(&id, &hydrated, w, cx);
                 self.time_ready(&id, hydrated.is_ok(), w, cx);
+                self.work_loaded(&id, hydrated.is_ok(), w, cx);
                 if hydrated.is_ok() {
                     self.ws_mut().track_limit(&id);
                     self.check_limits(w, cx);

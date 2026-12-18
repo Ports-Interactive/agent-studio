@@ -88,11 +88,11 @@ impl Workspace {
                 quota::limit_notes(c, now).join(" · "),
             ));
         }
-        if self.alerts.reports.monitored(now).contains(c.id.as_str()) {
+        if self.work.monitored.contains(&c.id) || self.alerts.reports.keeper(&c.id, now).is_some() {
             return glyph("radar", p.accent, "Monitoring");
         }
         let message = live?;
-        if message.get("rest").is_object() {
+        if message.get("resting")["until"].is_number() {
             return glyph("moon", p.sub, "Resting");
         }
         let mut right = row().gap(zoom_px(5.));

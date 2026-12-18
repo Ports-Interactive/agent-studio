@@ -137,7 +137,7 @@ impl Workspace {
             .filter(|(_, task)| !task.remote)
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":[],"accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true})));
+        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":self.work.monitored,"accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true})));
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn prepare_save(&mut self) {
@@ -362,6 +362,11 @@ impl Studio {
                     kept,
                     !cfg!(target_family = "wasm"),
                 )?;
+                for id in &remove {
+                    if ws.store.get(id).is_none() {
+                        ws.clear_work(id, cx);
+                    }
+                }
                 ws.drafts = next_drafts;
                 #[cfg(not(target_family = "wasm"))]
                 if changes_id > 0 {
@@ -447,7 +452,7 @@ impl Studio {
                     .map(str::to_owned)
                     .collect::<HashSet<_>>();
                 for env in items {
-                    if env.online {
+                    if env.online && env.environment_id != ws.environment {
                         ws.alerts.reports.hear(
                             &env.environment_id,
                             env.monitoring.iter().map(String::as_str),

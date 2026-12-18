@@ -48,6 +48,7 @@ impl Default for Alerts {
 impl Workspace {
     fn visible_conversation(&self, cx: &App) -> bool {
         self.page == Page::Chats
+            && !self.screen_open()
             && self.store.get(&self.active).is_some()
             && self
                 .flows
@@ -175,7 +176,13 @@ impl Studio {
                         .chain(f.starting.iter().map(String::as_str))
                 })
                 .collect(),
-            monitored: ws.alerts.reports.monitored(now),
+            monitored: ws
+                .alerts
+                .reports
+                .monitored(now)
+                .into_iter()
+                .chain(ws.work.monitored.iter().map(String::as_str))
+                .collect(),
             ..Signals::default()
         };
         let batch = ws.alerts.tracker.observe(ws.store.chats(), &signals, now);

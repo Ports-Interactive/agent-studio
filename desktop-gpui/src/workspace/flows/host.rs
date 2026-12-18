@@ -175,6 +175,7 @@ impl Studio {
                         if new {
                             self.ws_mut().flows.as_mut().unwrap().starting.remove(&id);
                             self.ws_mut().store.remove(&id)?;
+                            self.ws_mut().clear_work(&id, cx);
                         }
                         return Err(e);
                     }

@@ -1,0 +1,34 @@
+# Questions, approvals and MCP requests
+
+The native and WebAssembly chat and workflow surfaces can host the same `interview::Interview` entity. Each instance owns one request. The parent keeps the entity alive for that request across view changes, dismisses its popovers on navigation and drops it on sign-out. No form input enters preferences or the workspace.
+
+## Ownership and delivery
+
+Construct a form when the typed event or run document arrives. Only use an active target for a request belonging to that exact running reply. The examples below use a GPUI window and the parent view context.
+
+```rust
+let target = interview::Target::chat(&chat_id, &run_id, connection_id.as_deref());
+let form = cx.new(|cx| interview::Interview::new(target, request, w, cx)
+    .track_parent(scroll.clone())
+    .motion(motion));
+cx.subscribe_in(&form, w, |controller, entity, response: &interview::Response, w, cx| {
+    controller.answer(entity.downgrade(), response.clone(), w, cx);
+}).detach();
+```
+
+- Supply a JSON question request or the public MCP receipt. `Target::History` never loads or answers anything. `Target::Writing` displays an inert Claude draft. `Target::workflow(run_id)` accepts the shape returned by `studio_workflow::question_request`. Pass a trusted chat renderer to `.render_plan(|text, window, app| ...)` to use the full Markdown view in a plan.
+- Keep the entity per request, even offscreen. `set_request(target, value, w, cx)` updates its revision in place. `hide(cx)` dismisses open pickers. `close(cx)` withdraws an active request, discards the private body and invalidates every pending callback. Use `hidden()` when laying out answered questions. Preserve the answer in the originating message from its authoritative event just as in 1.x.
+- Check `response.ticket()` against the active chat, run, connection and request. For chat questions and MCP actions, `response.payload()` supplies the existing transport method and arguments. On `Response::OpenPage` open the validated URL directly in the user gesture with opener isolation in browsers. A successful open still needs Continue. For workflow questions, map `Response::AnswerChat` to `WorkflowAction::Answer`.
+- Return the exact ticket with `form.settle(&ticket, result, w, cx)`. The fetch result is the private MCP body. An acknowledgement can be `Ok(Value::Null)`. A failed submission preserves what the user entered. Each attempt has a distinct ticket. Recheck ownership on delivery. Never log or persist response arguments, URLs, private schema, messages or values.
+
+## Scope
+
+The implementation follows `QuestionForm.svelte`, `PlanApproval.svelte`, `ElicitationForm.svelte`, `questions.ts` and `elicitations.ts`. It supports one visible question at a time, arbitrary step jumps, radio and multiple answers, custom multiline answers, explicit skip, cancelled history, approvals for entering and leaving plan mode, and receipt-only history for MCP. Ctrl+Enter or Command+Enter submits a completed final page or a form. It never approves a plan or continues a URL. The field picker, arrow navigation, accessible roles, input titles and invalid-field focus use the shared GPUI controls.
+
+The Rust validator is the existing pure module in `src-tauri/src/providers/elicitation_schema.rs`. Both clients therefore check the same primitive values, numeric and Unicode length constraints, formats, regular expressions, named single and array choices, defaults and permitted URLs as the provider host. Nested named options in `oneOf` and `items.anyOf` are supported. Nested object-valued fields are rejected by that protocol. Private request details are fetched only on rendering a matching live receipt.
+
+## Verification
+
+Run `cargo test --release --locked -p studio-gpui --bin studio-gpui interview` in this directory. Eight model tests passed with synthetic requests, nested choices, old and foreign replies, interrupted pending actions, defaults and invalid URL cases.
+
+On December 18 the isolated development harness hosted the production views with synthetic requests and local acknowledgements. The harness was excluded from the product build. The Windows release executable ran on a hidden desktop at 150% scale with page changes, private form typing and a plan choice. Chromium ran through three pages including arrow selection, multiple answers, custom text, Ctrl+Enter, invalid field focus and a typed MCP submission. In narrow touch emulation, WebKit submitted a named choice, a default integer, a boolean, a checked option and non-ASCII text. Chromium kept Continue inert until an explicit simulated page open. Both browsers used WebGL2. No URL was visited. These checks do not establish physical iOS, provider, relay or workspace integration.

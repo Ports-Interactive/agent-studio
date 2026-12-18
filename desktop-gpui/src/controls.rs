@@ -21,13 +21,15 @@ pub fn button_height() -> Pixels {
 }
 
 fn focus_ring(style: StyleRefinement) -> StyleRefinement {
-    // Use a shadow so focusing an item never changes its measured geometry.
+    // An inset shadow follows the corners without changing layout. GPUI
+    // paints an outer shadow behind the whole control, which would flood
+    // transparent buttons with the ring color and obscure their labels.
     style.shadow(vec![BoxShadow {
         color: rgba(token_rgba("focus-ring")).into(),
         offset: Point::default(),
         blur_radius: px(0.),
         spread_radius: zoom_px(2.),
-        inset: false,
+        inset: true,
     }])
 }
 

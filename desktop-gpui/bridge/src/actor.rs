@@ -1,0 +1,913 @@
+//! One mutable replica per verified generation. A delayed network result cannot
+//! re-open a signed-out shell. Heartbeats and job streams run independently.
+#[cfg(not(target_family = "wasm"))]
+use crate::native::{sleep, spawn};
+#[cfg(target_family = "wasm")]
+use crate::viewer::{sleep, spawn};
+use crate::{
+    BridgeEvent, Command, Phase, Platform,
+    dispatch::{self, Running},
+};
+use async_channel::{Receiver, Sender};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+use studio_domain::{Chat, Patch};
+#[cfg(not(target_family = "wasm"))]
+use studio_relay::Job;
+use studio_relay::{Changes, Error, Relay, Replica, Result};
+
+pub(crate) struct Envelope {
+    pub generation: usize,
+    pub action: Action,
+}
+
+pub(crate) enum Action {
+    User(Box<Command>),
+    RetryRestore,
+    Failed(Error),
+    Poll,
+    SaveDrafts,
+    #[cfg(not(target_family = "wasm"))]
+    CheckJobs,
+    #[cfg(not(target_family = "wasm"))]
+    Incoming(Result<Vec<Job>>),
+}
+
+#[derive(Clone)]
+pub(crate) struct Gate {
+    generation: usize,
+    current: Arc<AtomicUsize>,
+    ended: Arc<AtomicBool>,
+    poll_pending: Arc<AtomicBool>,
+    out: Sender<BridgeEvent>,
+    send: Sender<Envelope>,
+}
+impl Gate {
+    pub fn active(&self) -> bool {
+        !self.ended.load(Ordering::Acquire)
+            && self.current.load(Ordering::Acquire) == self.generation
+            && !self.out.is_closed()
+    }
+    pub fn emit(&self, event: BridgeEvent) {
+        if self.active() {
+            let _ = self.out.try_send(event);
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub fn local(&self, event: BridgeEvent) {
+        // Desktop-owned replies keep streaming after going offline. Run ids remain unique.
+        let _ = self.out.try_send(event);
+    }
+    pub fn post(&self, action: Action) {
+        if self.active() {
+            let _ = self.send.try_send(Envelope {
+                generation: self.generation,
+                action,
+            });
+        }
+    }
+    pub fn poll(&self) {
+        if !self.poll_pending.swap(true, Ordering::AcqRel) {
+            self.post(Action::Poll)
+        }
+    }
+    fn after(&self, milliseconds: u32, action: Action) {
+        let gate = self.clone();
+        spawn(async move {
+            sleep(milliseconds).await;
+            gate.post(action);
+        });
+    }
+    fn phase(&self, phase: Phase, detail: impl Into<String>) {
+        self.emit(BridgeEvent::Connection {
+            phase,
+            detail: detail.into(),
+        })
+    }
+}
+
+pub(crate) fn start(
+    platform: Platform,
+    current: Arc<AtomicUsize>,
+    send: Sender<Envelope>,
+    receive: Receiver<Envelope>,
+    out: Sender<BridgeEvent>,
+) {
+    let actor = Actor {
+        platform,
+        current,
+        send,
+        out: out.clone(),
+        local: Local::default(),
+        advertise: Arc::new(Mutex::new(Value::Null)),
+        session: None,
+        running: Running::default(),
+        sequence: 0,
+    };
+    #[cfg(target_family = "wasm")]
+    spawn(actor.run(receive));
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let errors = out.clone();
+        if std::thread::Builder::new()
+            .name("studio-sync".into())
+            .spawn(move || {
+                match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .thread_name("studio-network")
+                    .build()
+                {
+                    Ok(runtime) => {
+                        runtime.block_on(actor.run(receive));
+                        runtime.shutdown_background();
+                    }
+                    Err(_) => {
+                        let _ = errors.try_send(BridgeEvent::Error(
+                            "Could not start the network worker.".into(),
+                        ));
+                    }
+                }
+            })
+            .is_err()
+        {
+            let _ = out.try_send(BridgeEvent::Error(
+                "Could not start the sync worker.".into(),
+            ));
+        }
+    }
+}
+
+#[derive(Default)]
+struct Local {
+    /// The previous *local* order. A partial server page is never evidence of a deletion.
+    known: HashSet<String>,
+    #[cfg(not(target_family = "wasm"))]
+    seed: Option<NativeSeed>,
+}
+#[cfg(not(target_family = "wasm"))]
+struct NativeSeed {
+    meta: Value,
+    chats: HashMap<String, Arc<Chat>>,
+    restore: HashMap<String, Arc<Vec<String>>>,
+}
+#[cfg(not(target_family = "wasm"))]
+impl NativeSeed {
+    fn update(&mut self, patch: &Patch, removed: &[String]) {
+        self.meta = patch.index.shared();
+        for id in removed {
+            self.chats.remove(id);
+            self.restore.remove(id);
+        }
+        for chat in &patch.upsert {
+            self.chats.insert(chat.id.clone(), chat.clone());
+            self.restore.remove(&chat.id);
+        }
+        self.restore.extend(patch.restore.clone());
+    }
+    async fn apply(&self, platform: &Platform, replica: &mut Replica) -> Result<()> {
+        replica.set_meta(self.meta.clone())?;
+        for (id, chat) in &self.chats {
+            let mut value = serde_json::to_value(chat).map_err(|_| Error::InvalidRequest)?;
+            if let Some(kept) = self.restore.get(id) {
+                platform.unlight(&mut value, kept).await?;
+            }
+            replica.put_chat(value)?;
+        }
+        let deleted: Vec<_> = replica
+            .chats()
+            .filter_map(|v| v["id"].as_str())
+            .filter(|id| !self.chats.contains_key(*id))
+            .map(str::to_owned)
+            .collect();
+        for id in deleted {
+            replica.delete_chat(&id)?;
+        }
+        Ok(())
+    }
+}
+impl Local {
+    fn track(&mut self, patch: &Patch, initial: bool) -> Result<Vec<String>> {
+        let ids: HashSet<_> = patch.order.iter().cloned().collect();
+        if ids.len() != patch.order.len()
+            || patch.upsert.iter().any(|c| !ids.contains(&c.id))
+            || (initial
+                && ids.len()
+                    != patch
+                        .upsert
+                        .iter()
+                        .map(|c| &c.id)
+                        .collect::<HashSet<_>>()
+                        .len())
+        {
+            return Err(Error::InvalidRequest);
+        }
+        let removed: Vec<String> = self.known.difference(&ids).cloned().collect();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if initial {
+                self.seed = Some(NativeSeed {
+                    meta: Value::Null,
+                    chats: HashMap::new(),
+                    restore: HashMap::new(),
+                });
+            }
+            if let Some(seed) = &mut self.seed {
+                seed.update(patch, &removed);
+            }
+        }
+        self.known = ids;
+        Ok(removed)
+    }
+    fn imported(&mut self, meta: &Option<Arc<Value>>, upsert: &[Arc<Chat>], remove: &[String]) {
+        for id in remove {
+            self.known.remove(id);
+        }
+        self.known.extend(upsert.iter().map(|c| c.id.clone()));
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(seed) = &mut self.seed {
+            if let Some(meta) = meta {
+                seed.meta = meta.as_ref().clone();
+            }
+            for id in remove {
+                seed.chats.remove(id);
+                seed.restore.remove(id);
+            }
+            for chat in upsert {
+                seed.chats.insert(chat.id.clone(), chat.clone());
+                seed.restore.remove(&chat.id);
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = meta;
+    }
+}
+
+struct Actor {
+    platform: Platform,
+    current: Arc<AtomicUsize>,
+    send: Sender<Envelope>,
+    out: Sender<BridgeEvent>,
+    local: Local,
+    advertise: Arc<Mutex<Value>>,
+    session: Option<Session>,
+    running: Running,
+    sequence: u64,
+}
+impl Actor {
+    fn gate(&self, generation: usize) -> Gate {
+        Gate {
+            generation,
+            current: self.current.clone(),
+            send: self.send.clone(),
+            out: self.out.clone(),
+            ended: Arc::default(),
+            poll_pending: Arc::default(),
+        }
+    }
+    async fn run(mut self, inbox: Receiver<Envelope>) {
+        while let Ok(Envelope { generation, action }) = inbox.recv().await {
+            let active = self.current.load(Ordering::Acquire) == generation;
+            let action = match action {
+                Action::RetryRestore if active => {
+                    self.open(generation, None).await;
+                    continue;
+                }
+                Action::User(command) => match *command {
+                    Command::Shutdown => break,
+                    Command::Presence(value) => {
+                        *self.advertise.lock().unwrap() = value;
+                        continue;
+                    }
+                    Command::Seed(patch) => {
+                        if let Err(error) = self.local.track(&patch, true) {
+                            self.gate(generation)
+                                .emit(BridgeEvent::Error(error.to_string()));
+                        }
+                        continue;
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    Command::Publish(ref patch) if !active => {
+                        let _ = self.local.track(patch, false);
+                        continue;
+                    }
+                    _ if !active => continue,
+                    Command::Restore => {
+                        self.open(generation, None).await;
+                        continue;
+                    }
+                    Command::Pair { origin, key } => {
+                        self.open(generation, Some((origin, key))).await;
+                        continue;
+                    }
+                    Command::Disconnect => {
+                        self.sign_out(generation).await;
+                        continue;
+                    }
+                    _ => Action::User(command),
+                },
+                _ if !active => continue,
+                action => action,
+            };
+            let Some(session) = self.session.as_mut() else {
+                let gate = self.gate(generation);
+                if let Action::User(command) = action {
+                    match *command {
+                        Command::Publish(patch) => {
+                            if let Err(error) = self.local.track(&patch, false) {
+                                gate.emit(BridgeEvent::Error(error.to_string()));
+                            }
+                            #[cfg(target_family = "wasm")]
+                            gate.emit(BridgeEvent::Error(Error::SignedOut.to_string()));
+                        }
+                        Command::Cancel(id) => {
+                            dispatch::cancel(&self.platform, &self.running, gate, None, id)
+                        }
+                        command => unavailable(&gate, command),
+                    }
+                }
+                continue;
+            };
+            let result = session
+                .handle(action, &mut self.local, &mut self.sequence)
+                .await;
+            if let Err(err) = result {
+                if err.session_ended() || !session.relay.is_connected() {
+                    session.gate.phase(Phase::Disconnected, err.to_string());
+                    self.session = None;
+                    #[cfg(target_family = "wasm")]
+                    {
+                        self.local = Local::default();
+                    }
+                } else {
+                    session.problem(err);
+                }
+            }
+        }
+    }
+    async fn open(&mut self, generation: usize, pair: Option<(String, String)>) {
+        self.session = None;
+        #[cfg(target_family = "wasm")]
+        {
+            self.local = Local::default();
+        }
+        let gate = self.gate(generation);
+        let restore = pair.is_none();
+        gate.phase(
+            if restore {
+                Phase::Restoring
+            } else {
+                Phase::Pairing
+            },
+            "",
+        );
+        match self.initialize(&gate, pair).await {
+            Ok(None) => gate.phase(Phase::Disconnected, ""),
+            Ok(Some(session)) => {
+                gate.emit(BridgeEvent::Ready {
+                    binding: session.relay.binding().clone(),
+                    environment_id: session.relay.environment().to_owned(),
+                });
+                gate.phase(Phase::Connected, "");
+                self.platform
+                    .listen(gate.clone(), session.relay.clone(), self.advertise.clone());
+                let relay = session.relay.clone();
+                self.session = Some(session);
+                #[cfg(target_family = "wasm")]
+                if let Some(session) = &mut self.session {
+                    let snapshot = Changes {
+                        meta: Some(Arc::new(session.replica.meta().clone())),
+                        upsert: session
+                            .replica
+                            .chats()
+                            .filter_map(|v| session.replica.chat_handle(v["id"].as_str()?))
+                            .collect(),
+                        drafts: session.replica.draft_file()["drafts"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                        ..Default::default()
+                    };
+                    if let Err(err) = session.deliver(snapshot, &mut self.local, &mut self.sequence)
+                    {
+                        gate.phase(Phase::Disconnected, err.to_string());
+                        self.session = None;
+                        return;
+                    }
+                }
+                spawn(async move {
+                    while gate.active() && relay.is_connected() {
+                        gate.poll();
+                        sleep(2500).await;
+                    }
+                });
+            }
+            Err(error) if restore && error.transient() => {
+                gate.phase(Phase::Reconnecting, error.to_string());
+                gate.after(2500, Action::RetryRestore);
+            }
+            Err(error) => gate.phase(Phase::Disconnected, error.to_string()),
+        }
+    }
+    async fn initialize(
+        &self,
+        gate: &Gate,
+        pair: Option<(String, String)>,
+    ) -> Result<Option<Session>> {
+        let Some(relay) = self.platform.connect(pair).await? else {
+            return Ok(None);
+        };
+        let replica = self.platform.replica(&relay).await?;
+        #[cfg(not(target_family = "wasm"))]
+        let replica = {
+            let mut replica = replica;
+            let seed = self.local.seed.as_ref().ok_or(Error::Storage)?;
+            seed.apply(&self.platform, &mut replica).await?;
+            replica
+        };
+        #[cfg(target_family = "wasm")]
+        let listener = {
+            let end = gate.clone();
+            relay.on_session_end(move || end.post(Action::Failed(Error::WorkspaceChanged)))?
+        };
+        let session = Session {
+            platform: self.platform.clone(),
+            gate: gate.clone(),
+            relay,
+            replica,
+            #[cfg(target_family = "wasm")]
+            _listener: listener,
+            #[cfg(not(target_family = "wasm"))]
+            incoming: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            checking: false,
+            #[cfg(not(target_family = "wasm"))]
+            ready_to_claim: false,
+            running: self.running.clone(),
+            waiting: 0,
+            dirty: None,
+            drafts: None,
+            draft_timer: false,
+            failure: None,
+        };
+        Ok(Some(session))
+    }
+    async fn sign_out(&mut self, generation: usize) {
+        let gate = self.gate(generation);
+        gate.phase(Phase::SigningOut, "");
+        #[cfg(target_family = "wasm")]
+        {
+            self.local = Local::default();
+        }
+        let result = if let Some(session) = self.session.take() {
+            session.relay.disconnect().await
+        } else {
+            self.platform.clear_pairing().await
+        };
+        gate.phase(
+            Phase::Disconnected,
+            result.err().map(|e| e.to_string()).unwrap_or_default(),
+        )
+    }
+}
+
+fn unavailable(gate: &Gate, command: Command) {
+    let message = Error::SignedOut.to_string();
+    gate.emit(match command {
+        Command::Hydrate(id) => BridgeEvent::HydrationFailed { id, error: message },
+        Command::Run(run) => BridgeEvent::Finished {
+            run_id: run.run_id,
+            result: Err(message),
+        },
+        Command::ReadImage { id, .. } => BridgeEvent::Image {
+            id,
+            result: Err(message),
+        },
+        Command::Request { id, .. } | Command::AttachImage { id, .. } => BridgeEvent::Response {
+            id,
+            result: Err(message),
+        },
+        _ => return,
+    })
+}
+
+struct Session {
+    platform: Platform,
+    gate: Gate,
+    relay: Relay,
+    replica: Replica,
+    running: Running,
+    waiting: u64,
+    dirty: Option<u64>,
+    drafts: Option<u64>,
+    draft_timer: bool,
+    failure: Option<Error>,
+    #[cfg(target_family = "wasm")]
+    _listener: studio_relay::SessionListener,
+    #[cfg(not(target_family = "wasm"))]
+    incoming: Vec<Job>,
+    #[cfg(not(target_family = "wasm"))]
+    checking: bool,
+    #[cfg(not(target_family = "wasm"))]
+    ready_to_claim: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.gate.ended.store(true, Ordering::Release);
+        self.relay.retire();
+    }
+}
+
+fn chat(value: Arc<Value>) -> Result<Arc<Chat>> {
+    let row: Chat =
+        studio_domain::decode(Arc::unwrap_or_clone(value)).map_err(|_| Error::InvalidResponse)?;
+    row.validate().map_err(|_| Error::InvalidResponse)?;
+    Ok(Arc::new(row))
+}
+
+impl Session {
+    fn problem(&mut self, err: Error) {
+        if self.failure.replace(err) == Some(err) {
+            return;
+        }
+        if err.transient() {
+            self.gate.phase(Phase::Reconnecting, err.to_string());
+        } else {
+            self.gate.emit(BridgeEvent::Error(err.to_string()));
+        }
+    }
+    fn deliver(&mut self, delta: Changes, local: &mut Local, sequence: &mut u64) -> Result<()> {
+        let Changes {
+            meta,
+            upsert,
+            remove,
+            drafts,
+            ..
+        } = delta;
+        let changed = meta.is_some() || !upsert.is_empty() || !remove.is_empty();
+        if !changed && drafts.is_empty() {
+            return Ok(());
+        }
+        if let Some(value) = &meta {
+            studio_domain::Meta::default()
+                .apply_shared(value)
+                .map_err(|_| Error::InvalidResponse)?;
+        }
+        let mut kept = HashMap::new();
+        let mut chats = Vec::new();
+        for value in upsert {
+            let row = chat(value)?;
+            let held = self.replica.kept_messages(&row.id);
+            if !held.is_empty() {
+                kept.insert(row.id.clone(), held);
+            }
+            chats.push(row);
+        }
+        local.imported(&meta, &chats, &remove);
+        let changes_id = if !cfg!(target_family = "wasm") && changed {
+            *sequence = sequence.saturating_add(1);
+            self.waiting = *sequence;
+            *sequence
+        } else {
+            0
+        };
+        self.gate.emit(BridgeEvent::Changes {
+            changes_id,
+            meta: meta.map(Arc::unwrap_or_clone),
+            upsert: chats,
+            remove,
+            drafts,
+            kept,
+        });
+        Ok(())
+    }
+    async fn persist(&mut self, local: &mut Local, sequence: &mut u64) -> Result<()> {
+        #[cfg(target_family = "wasm")]
+        {
+            self.replica.save(&self.relay).await?;
+            if let Some(rev) = self.dirty.take() {
+                self.gate.emit(BridgeEvent::Saved(rev));
+            }
+            if let Some(rev) = self.drafts.take() {
+                self.gate.emit(BridgeEvent::DraftsSaved(rev));
+            }
+            let other_tab = self.replica.drain_changes();
+            self.deliver(other_tab, local, sequence)?;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let _ = (local, sequence);
+            if self.waiting == 0 {
+                self.platform.checkpoint(&mut self.replica).await?;
+            }
+        }
+        Ok(())
+    }
+    async fn poll(&mut self, local: &mut Local, sequence: &mut u64) -> Result<bool> {
+        #[cfg(target_family = "wasm")]
+        self.persist(local, sequence).await?;
+        let result = self.replica.poll(&self.relay).await;
+        if !self.gate.active() {
+            return Err(Error::SignedOut);
+        }
+        let (delta, error) = match result {
+            Ok(delta) => (delta, None),
+            Err(e) => (self.replica.drain_changes(), Some(e)),
+        };
+        let mut more = delta.more;
+        let retry = delta.retry;
+        let missing = delta.missing_images.clone();
+        self.deliver(delta, local, sequence)?;
+        self.persist(local, sequence).await?;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if !missing.is_empty() {
+            self.platform.missing_images(&self.relay, &missing).await?;
+            more = true;
+        }
+        if self.failure.take().is_some() {
+            self.gate.phase(Phase::Connected, "");
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if !more {
+            self.ready_to_claim = true;
+            self.dispatch_incoming();
+        }
+        if more && retry {
+            sleep(75).await;
+        }
+        Ok(more)
+    }
+
+    async fn handle(
+        &mut self,
+        action: Action,
+        local: &mut Local,
+        sequence: &mut u64,
+    ) -> Result<()> {
+        let command = match action {
+            Action::User(command) => *command,
+            Action::RetryRestore => return Ok(()),
+            Action::Failed(err) => return Err(err),
+            Action::SaveDrafts => {
+                self.draft_timer = false;
+                Command::Flush
+            }
+            Action::Poll => {
+                self.gate.poll_pending.store(false, Ordering::Release);
+                if self.poll(local, sequence).await? {
+                    self.gate.poll();
+                }
+                return Ok(());
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Action::CheckJobs => {
+                if !self.checking && self.ready_to_claim {
+                    self.checking = true;
+                    let relay = self.relay.clone();
+                    let gate = self.gate.clone();
+                    spawn(async move {
+                        gate.post(Action::Incoming(relay.claim().await));
+                    });
+                }
+                return Ok(());
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Action::Incoming(jobs) => {
+                self.checking = false;
+                let jobs = jobs?;
+                if !jobs.is_empty() {
+                    self.incoming.extend(jobs);
+                    // The submitting device published the chat just before submitting.
+                    self.ready_to_claim = false;
+                    self.gate.poll();
+                }
+                return Ok(());
+            }
+        };
+        match command {
+            Command::Publish(patch) => {
+                let removed = local.track(&patch, false)?;
+                self.replica.set_meta(patch.index.shared())?;
+                let mut urgent = !removed.is_empty() || self.replica.pending_meta();
+                for id in removed {
+                    self.replica.delete_chat(&id)?;
+                }
+                for chat in &patch.upsert {
+                    let payload = serde_json::to_value(chat).map_err(|_| Error::InvalidRequest)?;
+                    #[cfg(not(target_family = "wasm"))]
+                    let payload = {
+                        let mut payload = payload;
+                        if let Some(kept) = patch.restore.get(&chat.id) {
+                            self.platform.unlight(&mut payload, kept).await?;
+                        }
+                        payload
+                    };
+                    if chat.active_run().is_some() && self.replica.chat(&chat.id).is_some() {
+                        self.replica.put_stream(payload, false)?;
+                    } else {
+                        urgent = true;
+                        self.replica.put_chat(payload)?;
+                    }
+                }
+                self.dirty = Some(patch.revision);
+                #[cfg(target_family = "wasm")]
+                self.persist(local, sequence).await?;
+                if urgent {
+                    self.gate.poll();
+                }
+            }
+            Command::SavedLocal(id) => {
+                if self.waiting != 0 && id == self.waiting {
+                    self.waiting = 0;
+                    self.persist(local, sequence).await?;
+                    #[cfg(not(target_family = "wasm"))]
+                    self.dispatch_incoming();
+                }
+            }
+            Command::Draft {
+                key,
+                text,
+                details,
+                updated_at,
+                revision,
+            } => {
+                self.replica.edit_draft(&key, &text, &details, updated_at)?;
+                self.drafts = Some(revision);
+                if !self.draft_timer {
+                    self.draft_timer = true;
+                    self.gate.after(800, Action::SaveDrafts);
+                }
+            }
+            Command::Flush => {
+                self.persist(local, sequence).await?;
+                self.gate.poll();
+            }
+            Command::Hydrate(id) => {
+                let result = self
+                    .replica
+                    .full_chat(&self.relay, &id)
+                    .await
+                    .and_then(chat);
+                match result {
+                    Ok(value) => self.gate.emit(BridgeEvent::Full(value)),
+                    Err(err) => {
+                        self.gate.emit(BridgeEvent::HydrationFailed {
+                            id,
+                            error: err.to_string(),
+                        });
+                        if err.session_ended() {
+                            return Err(err);
+                        }
+                    }
+                }
+            }
+            Command::Run(run) => {
+                let run_id = run.run_id.clone();
+                let id = run.chat.id.clone();
+                let outcome = async {
+                    let args = run.args()?;
+                    let fleet = &self.replica.meta()["fleet"];
+                    let target = studio_relay::job_target(fleet, "run", &args)
+                        .map_err(|e| e.to_string())?
+                        .to_owned();
+                    let execution = studio_relay::execution_host(fleet, &run.environment_id)
+                        .map_err(|e| e.to_string())?;
+                    if target != execution {
+                        return Err(Error::WrongHost.to_string());
+                    }
+                    if cfg!(target_family = "wasm") || target != self.relay.environment() {
+                        let payload = serde_json::to_value(&run.chat)
+                            .map_err(|_| Error::InvalidRequest.to_string())?;
+                        self.replica.put_chat(payload).map_err(|e| e.to_string())?;
+                        loop {
+                            let more = self
+                                .poll(local, sequence)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            if !self.replica.pending_chat(&id) && !self.replica.pending_meta() {
+                                break;
+                            }
+                            if !more {
+                                return Err(Error::Conflict.to_string());
+                            }
+                        }
+                        let chat = self
+                            .replica
+                            .chat(&id)
+                            .ok_or_else(|| Error::Conflict.to_string())?;
+                        dispatch::matching(chat, &args).map_err(|e| e.to_string())?;
+                    }
+                    dispatch::start(
+                        &self.platform,
+                        &self.running,
+                        &self.gate,
+                        &self.relay,
+                        &self.replica,
+                        dispatch::Operation {
+                            id: run_id.clone(),
+                            method: "run".into(),
+                            args,
+                        },
+                    )
+                }
+                .await;
+                if let Err(message) = outcome {
+                    self.gate.emit(BridgeEvent::Finished {
+                        run_id,
+                        result: Err(message),
+                    });
+                }
+            }
+            Command::Cancel(id) => dispatch::cancel(
+                &self.platform,
+                &self.running,
+                self.gate.clone(),
+                Some(self.relay.clone()),
+                id,
+            ),
+            Command::Request { id, method, args } => {
+                if method == "run" {
+                    self.gate.emit(BridgeEvent::Response {
+                        id,
+                        result: Err(Error::InvalidRequest.to_string()),
+                    });
+                } else if let Err(message) = dispatch::start(
+                    &self.platform,
+                    &self.running,
+                    &self.gate,
+                    &self.relay,
+                    &self.replica,
+                    dispatch::Operation {
+                        id: id.clone(),
+                        method,
+                        args,
+                    },
+                ) {
+                    self.gate.emit(BridgeEvent::Response {
+                        id,
+                        result: Err(message),
+                    });
+                }
+            }
+            Command::AttachImage { id, name, bytes } => {
+                let gate = self.gate.clone();
+                let relay = self.relay.clone();
+                spawn(async move {
+                    let result = relay.attach_image(&name, bytes).await;
+                    if let Err(e) = &result
+                        && e.session_ended()
+                    {
+                        gate.post(Action::Failed(*e));
+                    }
+                    gate.emit(BridgeEvent::Response {
+                        id,
+                        result: result.map_err(|e| e.to_string()),
+                    });
+                })
+            }
+            Command::ReadImage { id, hash } => {
+                let gate = self.gate.clone();
+                let relay = self.relay.clone();
+                spawn(async move {
+                    let result = relay.download_image(&hash).await;
+                    if let Err(e) = &result
+                        && e.session_ended()
+                    {
+                        gate.post(Action::Failed(*e));
+                    }
+                    gate.emit(BridgeEvent::Image {
+                        id,
+                        result: result.map_err(|e| e.to_string()),
+                    });
+                })
+            }
+            _ => return Err(Error::InvalidRequest),
+        }
+        Ok(())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    fn dispatch_incoming(&mut self) {
+        if self.waiting != 0 || !self.ready_to_claim {
+            return;
+        }
+        for job in self.incoming.drain(..) {
+            dispatch::accept(
+                &self.platform,
+                &self.running,
+                &self.gate,
+                &self.relay,
+                &self.replica,
+                job,
+            )
+        }
+    }
+}

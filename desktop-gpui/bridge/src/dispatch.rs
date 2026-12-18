@@ -1,0 +1,353 @@
+//! Remote operations carry their immutable UUID and a pinned execution environment.
+//! A lost reply is checked by id. Only reads are retried, never the submission.
+#[cfg(not(target_family = "wasm"))]
+use crate::native::{sleep, spawn};
+#[cfg(target_family = "wasm")]
+use crate::viewer::{sleep, spawn};
+use crate::{
+    BridgeEvent, Platform,
+    actor::{Action, Gate},
+};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+#[cfg(not(target_family = "wasm"))]
+use studio_relay::Job;
+use studio_relay::{Error, EventCursor, JobStatus, Relay, Replica, job_target};
+
+#[cfg(not(target_family = "wasm"))]
+mod host;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn remote_work_is_pinned_to_the_current_saved_reply() {
+        let agent = json!({"provider":"codex","connectionId":"one","model":"test"});
+        let chat = json!({"id":"conversation","messages":[{"id":"r","role":"assistant","status":"running","settings":agent,"runId":"run"}]});
+        let args = json!({"connectionId":"one","request":{"assistantId":"r","conversationId":"conversation","runId":"run","agent":agent}});
+        assert!(matching(&chat, &args).is_ok());
+        for (key, value) in [
+            ("runId", json!("other")),
+            ("assistantId", json!("other")),
+            ("conversationId", json!("other")),
+            ("historyRevision", json!(5)),
+            ("location", json!({"path":"elsewhere"})),
+            (
+                "agent",
+                json!({"provider":"codex","connectionId":"two","model":"test"}),
+            ),
+        ] {
+            let mut bad = args.clone();
+            bad["request"][key] = value;
+            assert_eq!(matching(&chat, &bad), Err(Error::Conflict));
+        }
+        let mut closed = chat;
+        closed["messages"][0]["status"] = "complete".into();
+        assert_eq!(matching(&closed, &args), Err(Error::Conflict));
+    }
+    #[test]
+    fn two_operations_cannot_share_a_live_id() {
+        let ids = Running::default();
+        let id = studio_domain::new_id();
+        let ticket = ids.start(&id).unwrap();
+        assert!(ids.start(&id).is_err());
+        drop(ticket);
+        assert!(ids.start(&id).is_ok());
+    }
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Running(Arc<Mutex<HashMap<String, Arc<Signal>>>>);
+struct Signal {
+    cancelled: AtomicBool,
+    #[cfg(not(target_family = "wasm"))]
+    changed: tokio::sync::Notify,
+}
+struct Ticket {
+    id: String,
+    signal: Arc<Signal>,
+    running: Running,
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.running.0.lock().unwrap().remove(&self.id);
+    }
+}
+impl Running {
+    fn start(&self, id: &str) -> Result<Ticket, String> {
+        studio_domain::uuid(id)?;
+        let mut active = self.0.lock().unwrap();
+        if active.contains_key(id) {
+            return Err("This operation is already running.".into());
+        }
+        let signal = Arc::new(Signal {
+            cancelled: AtomicBool::new(false),
+            #[cfg(not(target_family = "wasm"))]
+            changed: tokio::sync::Notify::new(),
+        });
+        active.insert(id.to_owned(), signal.clone());
+        Ok(Ticket {
+            id: id.to_owned(),
+            signal,
+            running: self.clone(),
+        })
+    }
+}
+
+pub(crate) fn matching(chat: &Value, args: &Value) -> studio_relay::Result<()> {
+    let req = &args["request"];
+    let last = chat["messages"]
+        .as_array()
+        .and_then(|list| list.last())
+        .ok_or(Error::Conflict)?;
+    let connection = &args["connectionId"];
+    if chat["id"] != req["conversationId"]
+        || req["agent"]["connectionId"] != *connection
+        || last["role"] != "assistant"
+        || last["status"] != "running"
+        || last["id"] != req["assistantId"]
+        || last["runId"] != req["runId"]
+        || last["settings"]["connectionId"] != *connection
+        || last["settings"]["provider"] != req["agent"]["provider"]
+        || last["settings"]["model"] != req["agent"]["model"]
+        || chat["historyRevision"].as_u64().unwrap_or(0)
+            != req["historyRevision"].as_u64().unwrap_or(0)
+        || (chat["location"]["path"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+            && chat["location"] != req["location"])
+        || (chat["location"]["path"].as_str().is_none_or(str::is_empty)
+            && !req["location"].is_null())
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+pub(crate) struct Operation {
+    pub id: String,
+    pub method: String,
+    pub args: Value,
+}
+pub(crate) fn start(
+    platform: &Platform,
+    running: &Running,
+    gate: &Gate,
+    relay: &Relay,
+    replica: &Replica,
+    op: Operation,
+) -> Result<(), String> {
+    let fleet = &replica.meta()["fleet"];
+    let target = job_target(fleet, &op.method, &op.args)
+        .map_err(|e| e.to_string())?
+        .to_owned();
+    let ticket = running.start(&op.id)?;
+    if target == relay.environment() {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            host::run(platform, gate, ticket, op, None);
+            return Ok(());
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = platform;
+            return Err(Error::WrongHost.to_string());
+        }
+    }
+    let gate = gate.clone();
+    let relay = relay.clone();
+    spawn(async move {
+        let result = remote(&gate, &relay, &ticket, &target, &op).await;
+        gate.emit(finished(op.id, op.method == "run", result));
+        gate.poll();
+    });
+    Ok(())
+}
+
+fn streamed(id: &str, run: bool, event: Value) -> BridgeEvent {
+    if run {
+        BridgeEvent::RunEvent {
+            run_id: id.into(),
+            event,
+        }
+    } else {
+        BridgeEvent::RequestEvent {
+            id: id.into(),
+            event,
+        }
+    }
+}
+fn finished(id: String, run: bool, result: Result<Value, String>) -> BridgeEvent {
+    if run {
+        BridgeEvent::Finished { run_id: id, result }
+    } else {
+        BridgeEvent::Response { id, result }
+    }
+}
+fn remote_error(gate: &Gate, e: Error) -> String {
+    if e.session_ended() || e.transient() {
+        gate.post(Action::Failed(e));
+    }
+    match e {
+        Error::Http(404) => {
+            "Request unavailable. Check the executing computer before retrying.".into()
+        }
+        _ => e.to_string(),
+    }
+}
+async fn remote(
+    gate: &Gate,
+    relay: &Relay,
+    ticket: &Ticket,
+    target: &str,
+    op: &Operation,
+) -> Result<Value, String> {
+    let run = op.method == "run";
+    if !gate.active() {
+        return Err(Error::SignedOut.to_string());
+    }
+    let mut first = match relay.submit(&op.id, target, &op.method, &op.args).await {
+        Ok(job) => Some(job),
+        // The server may have accepted the body before the reply was lost. Observe by
+        // original id even after a temporary outage, never send another provider request.
+        Err(e) if e.transient() => {
+            gate.post(Action::Failed(e));
+            None
+        }
+        Err(e) => return Err(remote_error(gate, e)),
+    };
+    let mut cursor = EventCursor::default();
+    loop {
+        if !gate.active() {
+            return Err(Error::SignedOut.to_string());
+        }
+        let changed = if let Some(job) = first.take() {
+            Ok(job)
+        } else if ticket.signal.cancelled.swap(false, Ordering::AcqRel) {
+            relay.cancel(&op.id).await
+        } else {
+            relay.job(&op.id).await
+        };
+        match changed {
+            Ok(job) => {
+                if job.source != relay.environment()
+                    || job.target != target
+                    || job.method != op.method
+                {
+                    return Err(Error::InvalidResponse.to_string());
+                }
+                for event in cursor.changed(&job) {
+                    gate.emit(streamed(&op.id, run, event.clone()));
+                }
+                match job.status {
+                    JobStatus::Complete => return Ok(job.result.unwrap_or_default()),
+                    JobStatus::Cancelled => return Ok("cancelled".into()),
+                    JobStatus::Error => {
+                        return Err(job.error.unwrap_or_else(|| "Remote request failed.".into()));
+                    }
+                    _ => {}
+                }
+            }
+            Err(e) if e.transient() => {
+                gate.post(Action::Failed(e));
+            }
+            Err(e) => return Err(remote_error(gate, e)),
+        }
+        sleep(700).await;
+    }
+}
+
+pub(crate) fn cancel(
+    platform: &Platform,
+    running: &Running,
+    gate: Gate,
+    relay: Option<Relay>,
+    id: String,
+) {
+    if let Some(signal) = running.0.lock().unwrap().get(&id) {
+        signal.cancelled.store(true, Ordering::Release);
+        #[cfg(not(target_family = "wasm"))]
+        signal.changed.notify_one();
+        return;
+    }
+    // After a reload this window may no longer have a ticket. A relay cancellation
+    // remains valid for a workspace member. Local-only runs stop through the host.
+    #[cfg(not(target_family = "wasm"))]
+    let client = platform.client.clone();
+    #[cfg(target_family = "wasm")]
+    let _ = platform;
+    spawn(async move {
+        #[cfg(not(target_family = "wasm"))]
+        if let Ok(runs) = crate::native::call(&client, "live_runs", serde_json::json!({})).await
+            && runs.as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|run| run["runId"] == id && run["ended"] != true)
+            })
+        {
+            if let Err(e) =
+                crate::native::call(&client, "cancel_run", serde_json::json!({"runId":id})).await
+            {
+                gate.emit(BridgeEvent::Error(e));
+            }
+            return;
+        }
+        if let Some(relay) = relay
+            && let Err(error) = relay.cancel(&id).await
+        {
+            gate.emit(BridgeEvent::Error(remote_error(&gate, error)));
+        }
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn accept(
+    platform: &Platform,
+    running: &Running,
+    gate: &Gate,
+    relay: &Relay,
+    replica: &Replica,
+    mut job: Job,
+) {
+    let authorized = job
+        .authorize(relay, &replica.meta()["fleet"])
+        .and_then(|_| {
+            if job.method == "run" {
+                let id = job.args["request"]["conversationId"]
+                    .as_str()
+                    .ok_or(Error::InvalidId)?;
+                matching(replica.chat(id).ok_or(Error::Conflict)?, &job.args)?;
+            }
+            Ok(())
+        });
+    let ticket = authorized
+        .map_err(|e| e.to_string())
+        .and_then(|_| running.start(&job.id));
+    match ticket {
+        Ok(ticket) => {
+            let op = Operation {
+                id: job.id.clone(),
+                method: job.method.clone(),
+                args: job.args.take(),
+            };
+            host::run(platform, gate, ticket, op, Some((relay.clone(), job)));
+        }
+        Err(error) => {
+            job.status = JobStatus::Error;
+            job.error = Some(error);
+            let relay = relay.clone();
+            let gate = gate.clone();
+            spawn(async move {
+                if let Err(err) = relay.update(&job).await {
+                    gate.post(Action::Failed(err));
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,199 @@
+//! Commands move through unbounded channels. The GPUI thread never waits on a host,
+//! storage or network operation.
+use async_channel::{Receiver, Sender};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use studio_domain::{Chat, Patch, Run};
+pub use studio_relay::{Binding, ConnectionStatus, Presence};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    Disconnected,
+    Restoring,
+    Pairing,
+    Connected,
+    Reconnecting,
+    SigningOut,
+}
+
+/// Never log commands. Pair contains a transient key and a Request may contain a sign-in code.
+pub enum Command {
+    Restore,
+    Pair {
+        origin: String,
+        key: String,
+    },
+    Disconnect,
+    /// The desktop's initial order, metadata and all current conversations.
+    Seed(Patch),
+    /// Subsequent local changes. Order always contains all currently loaded conversation ids.
+    Publish(Patch),
+    /// Desktop only. Acknowledge a nonzero Changes::changes_id, and every preceding one,
+    /// once the local workspace has persisted the imported conversations and metadata.
+    SavedLocal(u64),
+    Draft {
+        key: String,
+        text: String,
+        details: Value,
+        updated_at: u64,
+        revision: u64,
+    },
+    Flush,
+    /// Desktop only. v1 heartbeat connection statuses, running ids and supported host features.
+    Presence(Value),
+    Hydrate(String),
+    AttachImage {
+        id: String,
+        name: String,
+        bytes: Vec<u8>,
+    },
+    ReadImage {
+        id: String,
+        hash: String,
+    },
+    Run(Run),
+    Cancel(String),
+    /// A UUID unique to this operation, v1 RelayJob method (camelCase), and the fields of
+    /// src/lib/transport.ts routed(...). Never pass a native command name as a relay method.
+    Request {
+        id: String,
+        method: String,
+        args: Value,
+    },
+    Shutdown,
+}
+
+pub enum BridgeEvent {
+    Connection {
+        phase: Phase,
+        detail: String,
+    },
+    Ready {
+        binding: Binding,
+        environment_id: String,
+    },
+    Changes {
+        changes_id: u64,
+        meta: Option<Value>,
+        upsert: Vec<Arc<Chat>>,
+        remove: Vec<String>,
+        drafts: Vec<Value>,
+        kept: HashMap<String, Vec<String>>,
+    },
+    /// Viewer only, after local IndexedDB commit.
+    Saved(u64),
+    DraftsSaved(u64),
+    Presence(Vec<Presence>),
+    Full(Arc<Chat>),
+    HydrationFailed {
+        id: String,
+        error: String,
+    },
+    Follow {
+        chat_id: String,
+        run_id: String,
+    },
+    RunEvent {
+        run_id: String,
+        event: Value,
+    },
+    Finished {
+        run_id: String,
+        result: Result<Value, String>,
+    },
+    RequestEvent {
+        id: String,
+        event: Value,
+    },
+    Image {
+        id: String,
+        result: Result<Vec<u8>, String>,
+    },
+    Response {
+        id: String,
+        result: Result<Value, String>,
+    },
+    Error(String),
+}
+
+#[derive(Clone)]
+pub struct Bridge(Arc<Handle>);
+struct Handle {
+    send: Sender<crate::Envelope>,
+    generation: Arc<AtomicUsize>,
+}
+impl Handle {
+    fn send(&self, command: Command) -> Result<(), String> {
+        let generation = if matches!(
+            command,
+            Command::Restore | Command::Pair { .. } | Command::Disconnect | Command::Shutdown
+        ) {
+            self.generation
+                .fetch_add(1, Ordering::AcqRel)
+                .wrapping_add(1)
+        } else {
+            self.generation.load(Ordering::Acquire)
+        };
+        self.send
+            .try_send(crate::Envelope {
+                generation,
+                action: crate::Action::User(Box::new(command)),
+            })
+            .map_err(|_| "The workspace service has stopped.".to_owned())
+    }
+}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = self.send(Command::Shutdown);
+    }
+}
+impl Bridge {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn desktop(
+        client: studio_host::Client,
+        environment_id: String,
+        profile: std::path::PathBuf,
+    ) -> (Self, Receiver<BridgeEvent>) {
+        Self::start(crate::Platform {
+            client,
+            environment_id,
+            profile,
+            isolated: false,
+        })
+    }
+    /// QA only, for a host started with start_with_cli_dir. Pairing is in memory, restricted
+    /// to loopback, and bypasses the machine's protected credential service entirely.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn isolated(
+        client: studio_host::Client,
+        environment_id: String,
+        profile: std::path::PathBuf,
+    ) -> (Self, Receiver<BridgeEvent>) {
+        Self::start(crate::Platform {
+            client,
+            environment_id,
+            profile,
+            isolated: true,
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    pub fn viewer() -> (Self, Receiver<BridgeEvent>) {
+        Self::start(crate::Platform)
+    }
+    fn start(platform: crate::Platform) -> (Self, Receiver<BridgeEvent>) {
+        let (send, receive) = async_channel::unbounded();
+        let (events, stream) = async_channel::unbounded();
+        let generation = Arc::new(AtomicUsize::new(0));
+        crate::start(platform, generation.clone(), send.clone(), receive, events);
+        (Self(Arc::new(Handle { send, generation })), stream)
+    }
+    pub fn send(&self, command: Command) -> Result<(), String> {
+        self.0.send(command)
+    }
+}

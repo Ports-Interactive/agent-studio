@@ -144,7 +144,14 @@ impl Studio {
                 )
             })
     }
-    fn chat_message(&self, index: usize, width: f32, compact: bool, cx: &Context<Self>) -> Div {
+    fn chat_message(
+        &mut self,
+        index: usize,
+        width: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.ensure_message_images(index, cx);
         let ws = self.ws();
         let p = palette();
         let Some(chat) = ws.selected() else {
@@ -167,19 +174,10 @@ impl Studio {
         let text = message.text();
         if message.role == Role::User {
             if !message.list("images").is_empty() {
-                for image in message.list("images") {
-                    body = body.child(
-                        row()
-                            .justify_end()
-                            .w_full()
-                            .child(icon("image", 15., p.muted))
-                            .child(label(
-                                image["name"].as_str().unwrap_or("Image").to_owned(),
-                                12.,
-                                p.sub,
-                            )),
-                    );
-                }
+                body = body.child(
+                    self.image_strip(message.list("images"), None, cx)
+                        .mb(zoom_px(6.)),
+                );
             }
             if !text.is_empty() {
                 let bubble = div()

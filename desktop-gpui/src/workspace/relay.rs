@@ -26,7 +26,6 @@ pub(super) struct Link {
     #[cfg(not(target_family = "wasm"))]
     pending_drafts: Option<Drafts>,
     sent_drafts: u64,
-    images: HashMap<String, String>,
 }
 impl Link {
     pub(super) fn status(&self) -> Option<Phase> {
@@ -38,7 +37,7 @@ impl Link {
             .ok_or("Workspace service unavailable.")?
             .send(action)
     }
-    fn connected(&self) -> bool {
+    pub(super) fn connected(&self) -> bool {
         self.binding.is_some() && self.phase != Some(Phase::SigningOut)
     }
     fn send_drafts(&mut self, drafts: &Drafts) -> Result<bool, String> {
@@ -471,14 +470,10 @@ impl Studio {
                 }
             }
             Event::Response { id, result } => {
-                if let Some(owner) = self.ws_mut().link.images.remove(&id) {
-                    self.attached(owner, result, cx);
-                } else {
-                    self.signal(Signal::Result(id, result), w, cx);
-                }
+                self.signal(Signal::Result(id, result), w, cx);
             }
-            Event::Image { result, .. } => {
-                result?;
+            Event::Image { id, result } => {
+                self.loaded_image(id, result, cx);
             }
             Event::Error(e) => return Err(e),
         }

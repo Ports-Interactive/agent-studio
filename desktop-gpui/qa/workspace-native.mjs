@@ -13,6 +13,7 @@ import {
 import { resolve, join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const top = fileURLToPath(new URL('../', import.meta.url));
@@ -133,11 +134,18 @@ async function click(x, y) {
     window,
     state: { scale, width },
   } = frame;
-  const target = await desktop.click(
+  const point = [
     Math.round(window.x + (window.width - width * scale) / 2 + x * scale),
     Math.round(window.y + y * scale),
+  ];
+  const [hit] = await desktop.hit(...point);
+  assert.equal(hit?.window, handle, 'GPUI is occluded at ' + x + ', ' + y + ' by ' + hit?.class);
+  const target = await desktop.click(...point);
+  assert.equal(
+    target.window,
+    handle,
+    'Expected GPUI at ' + x + ', ' + y + ', received ' + target.class,
   );
-  assert.equal(target.window, handle);
 }
 async function start() {
   pid = await desktop.start(exe, out);
@@ -226,10 +234,109 @@ async function paired() {
     await relay.close();
   }
 }
+async function attachments() {
+  // Drive only this synthetic GPUI process and its own Windows common dialog.
+  // No keys, clipboard, screenshots or listings from other windows.
+  const data = readFileSync(resolve(top, '../static/icons/icon-192.png'));
+  const file = join(out, 'test-192.png');
+  writeFileSync(file, data);
+  await press('attach-image');
+  let dialog, edit, accept;
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    await pause(150);
+    dialog = (await desktop.windows(pid)).find(
+      (w) => w.visible && w.class === '#32770' && w.window !== handle,
+    );
+    if (!dialog) continue;
+    const items = (await desktop.children(dialog.window)).filter((c) => c.visible);
+    accept = items.find(
+      (c) =>
+        c.class === 'Button' && /^(Open|Abrir|Attach images)$/.test(c.title.replaceAll('&', '')),
+    );
+    edit = items
+      .filter((c) => c.class === 'Edit' && c.y > dialog.y + dialog.height / 2)
+      .sort((a, b) => b.y - a.y)[0];
+    if (accept && edit) break;
+  }
+  assert(
+    dialog && edit && accept,
+    'The native dialog should have a file name edit and Open action.',
+  );
+  execFileSync(
+    join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      join(top, 'qa/dialog.ps1'),
+      '-Parent',
+      String(process.pid),
+      '-Application',
+      String(pid),
+      '-Dialog',
+      String(dialog.window),
+      '-Field',
+      String(edit.window),
+      '-Button',
+      String(accept.window),
+      '-File',
+      file,
+    ],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+
+  await until(
+    (s) => s.attachments === 1 && !s.uploads && s.pictures === 1,
+    'Attach the selected native image',
+  );
+  // BM_CLICK does not reactivate the owner like a foreground mouse click.
+  await desktop.activate(handle);
+  assert(!(await desktop.windows(pid)).some((w) => w.visible && w.window === dialog.window));
+  const hash = createHash('sha256').update(data).digest('hex');
+  assert(!existsSync(join(profile, 'images', hash)), 'An unsent image must stay in memory');
+  await shot('attached');
+  await press('preview-0');
+  await until((s) => s.preview, 'Preview attachment');
+  await shot('preview');
+  await press('close-picture');
+  await until((s) => !s.preview, 'Dismiss native preview');
+  const {
+    window: win,
+    state: { scale, width },
+  } = frame;
+  // The hidden desktop can have an unrelated shell dialog at screen center.
+  // Stay within the top-left of this desktop and require a clear target.
+  assert(
+    await desktop.place(handle, 0, 0, Math.round(win.width + (920 - width) * scale), win.height),
+  );
+  await until(
+    (s) => Math.abs(s.width - 920) < 1 && s.controls.submit?.[0] < 920,
+    'Resize before sending',
+  );
+  await press('submit');
+  await until(
+    (s) => !s.draft && !s.attachments && !s.saving && s.outcome === 'complete',
+    'Native image-only send',
+  );
+  const item = saved().chats[0].messages[0].images[0];
+  assert.deepEqual(item, {
+    id: item.id,
+    hash,
+    bytes: data.length,
+    name: 'test-192.png',
+    mediaType: 'image/png',
+  });
+  assert.deepEqual(readFileSync(join(profile, 'images', hash)), data);
+  await shot('image-reply');
+  console.log('Native image picker, preview and original file round trip passed');
+}
 try {
   await start();
   await shot('welcome');
-  if (process.argv.includes('--paired')) {
+  if (process.argv.includes('--images')) {
+    await attachments();
+  } else if (process.argv.includes('--paired')) {
     await paired();
   } else if (!process.argv.includes('--start')) {
     await send('First message');
@@ -372,7 +479,7 @@ try {
     await shot('recovered');
   }
   await shutdown();
-  if (!process.argv.includes('--start') && !process.argv.includes('--paired')) {
+  if (!process.argv.some((arg) => ['--start', '--paired', '--images'].includes(arg))) {
     const original = saved().chats.find((c) => c.messages.length === 8);
     assert.equal(original.messages[2].blocks[0].text, 'Restored draft');
     assert.equal(original.messages[5].questions[0].status, 'answered');

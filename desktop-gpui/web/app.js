@@ -28,6 +28,42 @@ graphics.observe(document.body, { childList: true });
 
 const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1);
+let acceptFiles = false, acceptPaste = false, session = 0, drag = false;
+let notifyFiles = () => {};
+function dragging(active) {
+  if (active === drag) return;
+  drag = active;
+  notifyFiles(session, active ? 'over' : 'leave', []);
+}
+for (const kind of ['dragenter', 'dragover', 'drop']) {
+  window.addEventListener(kind, (event) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    // Never let a dropped file replace this page, even at the login screen.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (kind === 'drop') {
+      dragging(false);
+      if (acceptFiles) notifyFiles(session, 'drop', [...event.dataTransfer.files]);
+    } else {
+      event.dataTransfer.dropEffect = acceptFiles ? 'copy' : 'none';
+      dragging(acceptFiles);
+    }
+  }, true);
+}
+window.addEventListener('dragleave', (event) => {
+  if (!event.relatedTarget) dragging(false);
+}, true);
+window.addEventListener('dragend', () => dragging(false));
+window.addEventListener('blur', () => dragging(false));
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') dragging(false); }, true);
+window.addEventListener('paste', (event) => {
+  if (!acceptPaste || !event.clipboardData) return;
+  const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+  if (!files.length) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  notifyFiles(session, 'paste', files);
+}, true);
 window.studioHost = {
   standalone: () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
   online: () => navigator.onLine,
@@ -55,15 +91,33 @@ window.studioHost = {
     link.download = 'agent-studio-windows-x64-setup.exe';
     link.click();
   },
-  pick_images() {
-    return new Promise((resolve, reject) => {
+  observe_files(callback) {
+    notifyFiles = callback;
+  },
+  accept_files(current, enabled, paste) {
+    if (!enabled || session !== current) dragging(false);
+    session = current;
+    acceptFiles = enabled;
+    acceptPaste = paste;
+  },
+  async read_image(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const preview = new Image();
+      preview.src = url;
+      await preview.decode();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return file.arrayBuffer();
+  },
+  choose_images() {
+    return new Promise((resolve) => {
       const picker = document.createElement('input');
       picker.type = 'file';
       picker.multiple = true;
-      picker.accept = 'image/png,image/jpeg,image/webp,image/gif';
-      picker.onchange = () => Promise.all(Array.from(picker.files, async file => ({
-        name: file.name, data: await file.arrayBuffer()
-      }))).then(resolve, reject);
+      picker.accept = 'image/png,image/jpeg,image/webp';
+      picker.onchange = () => resolve([...picker.files]);
       picker.oncancel = () => resolve([]);
       picker.click();
     });

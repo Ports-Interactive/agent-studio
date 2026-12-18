@@ -81,6 +81,7 @@ impl Studio {
         ws.fresh = fresh.unwrap_or_default();
         ws.fresh.settings.get_or_insert(settings);
         ws.active = id.clone();
+        ws.media.preview = None;
         ws.select_default();
         ws.panel = None;
         ws.page = Page::Chats;
@@ -253,6 +254,21 @@ impl Studio {
             self.warn(e, cx);
             return;
         }
+        if steer
+            && !input.images.is_empty()
+            && self
+                .ws()
+                .selected()
+                .and_then(Conversation::running)
+                .and_then(|reply| reply.settings.as_ref())
+                .is_none_or(|s| s.provider != Provider::Codex)
+        {
+            self.warn("Queue images with the next message.", cx);
+            return;
+        }
+        if self.store_attachments(&key, &input, steer, w, cx) {
+            return;
+        }
         let ws = self.ws();
         if let Some(run) = ws.active_run().map(str::to_owned) {
             let from = ws.environment.clone();
@@ -262,16 +278,32 @@ impl Studio {
                 let connection = reply
                     .and_then(|m| m.settings.as_ref())
                     .and_then(|s| s.connection_id.clone());
+                let mut payload = json!({"id":new_id(),"text":text});
                 if !input.images.is_empty() {
-                    self.warn("Queue images with the next message.", cx);
-                    return;
+                    payload["images"] = json!(input.images);
                 }
-                self.request("steer_run",json!({"connectionId":connection,"runId":run,"input":{"id":new_id(),"text":text}}),w,cx,move|s,result,w,cx|{
-                    match result{
-                        Ok(_)=>if s.ws().drafts.text(&key)==text{s.consume(&key,w,cx);},
-                        Err(e)=>s.warn(e,cx)
-                    }
-                });
+                let images = input.images;
+                self.request(
+                    "steer_run",
+                    json!({"connectionId":connection,"runId":run,"input":payload}),
+                    w,
+                    cx,
+                    move |s, result, w, cx| match result {
+                        Ok(_) => {
+                            if s.ws().drafts.text(&key) == text
+                                && s.ws()
+                                    .attachments
+                                    .get(&key)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or_default()
+                                    == images
+                            {
+                                s.consume(&key, w, cx);
+                            }
+                        }
+                        Err(e) => s.warn(e, cx),
+                    },
+                );
                 return;
             }
             match self.ws_mut().store.enqueue(&id, input, &from, millis()) {

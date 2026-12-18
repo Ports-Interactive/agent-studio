@@ -7385,6 +7385,7 @@ dependencies = [
  "studio-bridge",
  "studio-domain",
  "studio-host",
+ "studio-relay",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",

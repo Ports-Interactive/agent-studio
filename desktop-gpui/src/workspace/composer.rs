@@ -161,7 +161,14 @@ impl Studio {
         } else {
             capital(&settings.reasoning)
         };
-        let steer = ws.active_run().is_some() && !self.compose.read(cx).value().trim().is_empty();
+        let steer = ws.active_run().is_some()
+            && (!self.compose.read(cx).value().trim().is_empty()
+                || ws.attachments.get(&ws.key()).is_some_and(|v| !v.is_empty())
+                    && ws
+                        .selected()
+                        .and_then(Conversation::running)
+                        .and_then(|m| m.settings.as_ref())
+                        .is_some_and(|settings| settings.provider == Provider::Codex));
         let mut tools = row()
             .h(control_px(32.))
             .flex_none()
@@ -346,36 +353,21 @@ impl Studio {
                     )),
             );
         }
-        if let Some(images) = ws.attachments.get(&key) {
-            for (index, image) in images.iter().enumerate() {
-                let owner = key.clone();
-                body = body.child(
-                    row()
-                        .child(icon("image", 16., p.accent))
-                        .child(
-                            label(
-                                image["name"].as_str().unwrap_or("Image").to_string(),
-                                12.,
-                                p.sub,
-                            )
-                            .min_w_0()
-                            .truncate(),
-                        )
-                        .child(self.symbol(
-                            format!("remove-{index}"),
-                            "Remove attachment",
-                            "x",
-                            cx,
-                            move |s, _, _| {
-                                if let Some(images) = s.ws_mut().attachments.get_mut(&owner)
-                                    && index < images.len()
-                                {
-                                    images.remove(index);
-                                }
-                            },
-                        )),
-                );
-            }
+        if let Some(images) = ws.attachments.get(&key).filter(|images| !images.is_empty()) {
+            body = body.child(
+                self.image_strip(images, Some(&key), cx)
+                    .max_h(zoom_px(142.))
+                    .id("pending-images")
+                    .overflow_y_scroll(),
+            );
+        }
+        if ws.uploads.get(&key).copied().unwrap_or_default() > 0 {
+            body = body.child(
+                row()
+                    .gap(zoom_px(6.))
+                    .child(spinning(self.motion, p.accent))
+                    .child(label("Preparing images?", 12., p.sub)),
+            );
         }
         let frame = col()
             .w_full()
@@ -462,54 +454,6 @@ impl Studio {
             }
         })
         .detach();
-    }
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn attach_path(
-        &mut self,
-        owner: String,
-        path: std::path::PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
-        let Some(native) = &self.ws().native else {
-            return;
-        };
-        let client = native.client.clone();
-        *self.ws_mut().uploads.entry(owner.clone()).or_default() += 1;
-        cx.spawn(async move |weak, app| {
-            let result = app
-                .background_executor()
-                .spawn(async move {
-                    let name = path
-                        .file_name()
-                        .ok_or("Missing image name.")?
-                        .to_string_lossy()
-                        .to_string();
-                    let bytes = std::fs::read(path).map_err(|_| "Could not open image.")?;
-                    let mut image = super::native::call(
-                        &client,
-                        "store_chat_image",
-                        Value::String(STANDARD.encode(bytes)),
-                    )?;
-                    image["name"] = json!(name);
-                    image["id"] = json!(new_id());
-                    Ok::<_, String>(image)
-                })
-                .await;
-            let _ = weak.update(app, |s, cx| s.attached(owner, result, cx));
-        })
-        .detach();
-    }
-    pub(super) fn attached(&mut self, owner: String, result: Reply, cx: &mut Context<Self>) {
-        let ws = self.ws_mut();
-        if let Some(n) = ws.uploads.get_mut(&owner) {
-            *n = n.saturating_sub(1);
-        }
-        match result {
-            Ok(image) => ws.attachments.entry(owner).or_default().push(image),
-            Err(e) => self.warn(e, cx),
-        }
-        cx.notify();
     }
 }
 pub(super) fn capital(raw: &str) -> String {

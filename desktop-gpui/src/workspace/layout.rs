@@ -94,6 +94,14 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ws().media.preview.is_some() {
+            if k.key == "escape" {
+                self.dismiss_image(w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         #[cfg(target_family = "wasm")]
         if self.install_open() {
             if k.key == "escape" {
@@ -104,6 +112,12 @@ impl Studio {
             return;
         }
         if !self.ws().ready {
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if k.modifiers.control && k.key == "v" && self.paste_images(w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
             return;
         }
         let ctrl = k.modifiers.control;
@@ -348,6 +362,7 @@ impl Studio {
             })
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.maintain_images(w, cx);
         let visible = w.fully_visible_bounds();
         let (width, height) = (
             f32::from(visible.size.width),
@@ -411,6 +426,7 @@ impl Studio {
             }
             match ws.page {
                 Page::Chats => {
+                    frame = self.file_target(frame, cx);
                     frame = frame
                         .child(self.chat_header(compact, cx))
                         .child(self.feed(available, compact, cx))
@@ -491,6 +507,9 @@ impl Studio {
         if self.install_open() {
             root = root.child(self.install_sheet(width, height, cx));
         }
+        if let Some(preview) = &self.ws().media.preview {
+            root = root.child(self.image_dialog(preview, width, height, cx));
+        }
         root = root.child(self.probe(w, cx));
         #[cfg(target_family = "wasm")]
         {
@@ -515,6 +534,8 @@ impl Studio {
             "panel":ws.panel.is_some(),"page":format!("{:?}",ws.page),"drawer":self.drawer,
             "messages":ws.selected().map_or(0,|c|c.messages.len()),"available":ws.statuses.values().filter(|v|v["auth"]=="ready").count(),
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
+            "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
+            "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
             ,"provider":ws.ready.then(||ws.settings().provider.id()),

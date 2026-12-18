@@ -28,8 +28,6 @@ extern "C" {
     pub(crate) fn inspecting() -> bool;
     #[wasm_bindgen(js_namespace = studioHost)]
     pub(crate) fn frame(json: &str);
-    #[wasm_bindgen(js_namespace = studioHost, catch)]
-    pub async fn pick_images() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_namespace = studioHost)]
     pub(crate) fn standalone() -> bool;
     #[wasm_bindgen(js_namespace = studioHost)]

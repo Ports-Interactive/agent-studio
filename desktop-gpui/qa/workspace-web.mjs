@@ -5,6 +5,9 @@ import { launch, phone } from './phone.mjs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 export async function exerciseViewer(desktop) {
   const { relay, out } = desktop;
@@ -76,6 +79,95 @@ export async function exerciseViewer(desktop) {
         'Type into composer',
         5500,
       );
+    };
+    const images = async (chat) => {
+      const relative = engine === chromium ? 'icon-192.png' : 'icon-512.png';
+      const file = fileURLToPath(new URL('../../static/icons/' + relative, import.meta.url));
+      const original = readFileSync(file);
+      const hash = createHash('sha256').update(original).digest('hex');
+      const writes = () => relay.counts.get('PUT /v1/images/' + hash) ?? 0;
+      const before = writes();
+      if ((await state()).controls.expand) await button('expand');
+      const chosen = page.waitForEvent('filechooser', { timeout: 8500 });
+      await button('attach-image');
+      await (await chosen).setFiles([file, file]);
+      await until(
+        (s) => s.attachments === 2 && s.uploads === 0 && s.pictures > 0,
+        'Multiple local attachments',
+      );
+      assert.equal(writes(), before);
+      await screen('attachments');
+      await button('preview-0');
+      await until((s) => s.preview, 'Open local image');
+      await screen('local-image');
+      await button('close-picture');
+      await button('remove-0');
+      await until((s) => s.attachments === 1, 'Remove one of two equal attachments');
+      const transfer = async (kind) =>
+        page.evaluate(
+          async ({ name, kind }) => {
+            const transfer = new DataTransfer();
+            transfer.items.add(
+              new File([await (await fetch('/' + name)).blob()], name, { type: 'image/png' }),
+            );
+            const event = new Event(kind, { bubbles: true, cancelable: true });
+            Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', {
+              value: transfer,
+            });
+            return !document.querySelector('canvas').dispatchEvent(event);
+          },
+          { name: relative, kind },
+        );
+      assert(await transfer('dragover'));
+      assert(await transfer('drop'));
+      await until((s) => s.attachments === 2 && !s.uploads, 'Drop');
+      assert(await transfer('paste'));
+      await until((s) => s.attachments === 3 && !s.uploads, 'Paste');
+      await button('remove-2');
+      await until((s) => s.attachments === 2, 'Remove paste');
+      assert.equal(writes(), before);
+      await button('submit');
+      await until(
+        (s) => !s.attachments && !s.saving && s.outcome === 'complete' && s.messages === 8,
+        'Image-only answer',
+        30000,
+      );
+      await screen('image-reply');
+      await desktop.until(
+        (s) => s.messages === 8 && !s.saving && s.outcome === 'complete',
+        'Persist image-only chat',
+        25000,
+      );
+      const saved = desktop.saved().chats.find((c) => c.id === chat.id);
+      const refs = saved.messages[6].images;
+      assert.equal(refs.length, 2);
+      assert.notEqual(refs[0].id, refs[1].id);
+      for (const ref of refs) {
+        assert.deepEqual(ref, {
+          hash,
+          id: ref.id,
+          name: relative,
+          mediaType: 'image/png',
+          bytes: original.length,
+        });
+      }
+      assert.equal(writes() - before, 1);
+      await desktop.until((s) => s.pictures >= 1, 'Native decoded image', 18000);
+      await desktop.press('image-' + refs[1].id);
+      await desktop.until((s) => s.preview, 'Full native preview');
+      await desktop.shot(name + '-native-preview');
+      await desktop.press('close-picture');
+      await page.reload();
+      await until((s) => s.ready && s.available === 4, 'Reload for image', 30000);
+      if ((await state()).messages !== 8) {
+        await button('open-nav');
+        await button('open-' + chat.id);
+      }
+      await until((s) => s.pictures > 0 && s.messages === 8, 'Restore image from hash');
+      await button('image-' + refs[0].id);
+      await screen('cached-preview');
+      await button('close-picture');
+      await until((s) => !s.preview, 'Close image');
     };
     try {
       await page.goto(relay.origin + '/?qa=1');
@@ -190,6 +282,7 @@ export async function exerciseViewer(desktop) {
         'No duplicate after reconnection',
         20000,
       );
+      await images(chat);
       const peer = await ctx.newPage();
       await peer.goto(relay.origin + '/?qa=1');
       await peer.waitForFunction(() => window.studioFrame?.ready);

@@ -15,6 +15,7 @@ mod commands;
 mod composer;
 mod conversations;
 mod layout;
+mod media;
 mod messages;
 #[cfg(not(target_family = "wasm"))]
 mod native;
@@ -151,6 +152,7 @@ pub(super) struct Workspace {
     views: HashMap<String, Chat>,
     expanded: HashSet<String>,
     attachments: HashMap<String, Vec<Value>>,
+    media: media::Media,
     uploads: HashMap<String, usize>,
     closed_groups: HashSet<String>,
     resting: bool,
@@ -210,6 +212,7 @@ impl Workspace {
             views: HashMap::new(),
             expanded: HashSet::new(),
             attachments: HashMap::new(),
+            media: Default::default(),
             uploads: HashMap::new(),
             closed_groups: HashSet::new(),
             resting: false,
@@ -350,7 +353,10 @@ impl Studio {
             });
         }
         #[cfg(target_family = "wasm")]
-        self.setup_bridge(w, cx);
+        {
+            self.setup_bridge(w, cx);
+            self.browser_files(w, cx);
+        }
         #[cfg(not(target_family = "wasm"))]
         cx.spawn_in(w, async move |view, app| {
             while let Ok(event) = receive.recv().await {

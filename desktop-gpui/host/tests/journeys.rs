@@ -52,6 +52,7 @@ fn main() {
     // Verify the child cannot inherit even a synthetic launcher secret.
     env::set_var("STUDIO_HOST_MUST_NOT_INHERIT", "synthetic");
     let area = tempfile::tempdir().unwrap();
+    startup_probe(area.path());
     let cli = area.path().join("cli fixtures");
     let profile = area.path().join("profile Á");
     fs::create_dir(&cli).unwrap();
@@ -190,6 +191,29 @@ fn call(host: &Client, command: &str, args: Value) -> Value {
 
 fn error(host: &Client, command: &str, args: Value) -> String {
     done(&host.request(command, args)).expect_err("expected an error")
+}
+
+fn startup_probe(area: &Path) {
+    let check = |profile: &Path, extra: &[&str]| {
+        std::process::Command::new(env::current_exe().unwrap())
+            .env("STUDIO_GPUI_PROFILE", profile)
+            .arg("--check-startup")
+            .args(extra)
+            .status()
+            .unwrap()
+            .code()
+    };
+    let profile = area.join("startup probe");
+    assert_eq!(check(&profile, &[]), Some(0));
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
+    let file = profile.join("installation.json");
+    fs::write(&file, "synthetic").unwrap();
+    assert_eq!(check(&profile, &[]), Some(0));
+    assert_eq!(check(&file, &[]), Some(1));
+    assert_eq!(check(Path::new("relative"), &[]), Some(1));
+    assert_eq!(check(&profile, &["extra"]), Some(1));
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "synthetic");
 }
 
 fn updates_unavailable(client: &Client, profile: &Path) {

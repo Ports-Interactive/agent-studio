@@ -14,6 +14,10 @@ When a caller already holds the serialized request, pass its UTF-8 bytes through
 
 ## Window integration
 
+Call desktop_profile() once on the startup worker before opening device preferences. An absolute STUDIO_GPUI_PROFILE always wins, including in QA. Windows defaults to the unredirected LocalAppData Known Folder under AgentStudio2/profile. Other systems use XDG_DATA_HOME or HOME/.local/share with the same suffix. This resolver refuses a populated foreign profile. The Windows storage probe runs before reading the marker and again before writing.
+
+The --check-startup helper performs only the physical directory check and exits with status 0 or 1. It neither creates an identity nor initializes the host. A positive check can leave a previously missing empty directory. Run this check only against a designated test profile in QA.
+
 1. At the beginning of native main, return when studio_host::run_helper() returns true. It also dispatches the Codex gate and Gemini WSL relay helpers.
 2. On a worker, create a Client with Client::start(root) or Client::start_with_cli_dir(root, directory) for QA. Both take borrowed Path values. An error is final for this profile choice. Never fall back to an installed workspace or another account.
 3. Subscribe once with client.events() for app-wide (name, value) events. Drive a worker receiving from client.request(command, args). Each Reply::Event contains a 1.x RunEvent, with its lowercase kind and original fields. A single Reply::Done contains the command result or an error. Dispatch events to the UI on its executor.

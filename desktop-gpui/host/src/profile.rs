@@ -96,6 +96,49 @@ fn ensure_dir(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn selected_profile() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("STUDIO_GPUI_PROFILE") {
+        let path = PathBuf::from(path);
+        return path.is_absolute().then_some(path);
+    }
+    // Environment variables inherited from a packaged parent can themselves
+    // refer to a redirected directory. Ask for the unredirected Known Folder.
+    #[cfg(windows)]
+    let root = crate::startup::data_root("AgentStudio2").ok()?;
+    #[cfg(not(windows))]
+    let root = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?
+        .join("AgentStudio2");
+    root.is_absolute().then(|| root.join("profile"))
+}
+
+pub(crate) fn startup_probe() -> Result<PathBuf, String> {
+    let root = selected_profile().ok_or(WRONG)?;
+    ensure_dir(&root)?;
+    Ok(root)
+}
+
+/// Resolve the separate desktop profile before loading device or appearance
+/// settings. A redirected path or a populated unmarked destination cannot be
+/// treated as a GPUI profile. The writer validates it again when opening it.
+pub fn desktop_profile() -> Option<PathBuf> {
+    let root = startup_probe().ok()?;
+    inspected(root)
+}
+
+fn inspected(root: PathBuf) -> Option<PathBuf> {
+    let marker = root.join(MARKER);
+    if marker.try_exists().ok()? {
+        if !plain(&marker, false) || fs::read_to_string(marker).ok()?.trim() != FORMAT {
+            return None;
+        }
+    } else if fs::read_dir(&root).ok()?.next().is_some() {
+        return None;
+    }
+    Some(root)
+}
+
 /// A profile can link individual settings to another account. It cannot redirect
 /// the account directory or an ancestor into a different workspace.
 pub(super) fn create_account(path: &Path) -> std::io::Result<()> {
@@ -428,6 +471,21 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_the_window_refuses_foreign_settings_before_the_writer_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_owned();
+        assert_eq!(inspected(root.clone()), Some(root.clone()));
+        fs::write(root.join("workspace.json"), b"foreign").unwrap();
+        assert_eq!(inspected(root.clone()), None);
+        fs::write(root.join(MARKER), "old").unwrap();
+        assert_eq!(inspected(root.clone()), None);
+        fs::write(root.join(MARKER), FORMAT).unwrap();
+        assert_eq!(inspected(root.clone()), Some(root.clone()));
+        assert_eq!(fs::read(root.join("workspace.json")).unwrap(), b"foreign");
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    }
+
     #[test]
     fn only_empty_or_explicitly_compatible_profiles_can_be_opened() {
         assert_eq!(prepare(Path::new("")).unwrap_err(), WRONG);

@@ -22,6 +22,7 @@ mod services;
 mod wire;
 
 pub use client::{Client, Reply};
+pub use profile::desktop_profile;
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
 // user's HTML into the privileged parent or register native commands on the frame.
 pub use artifacts::{response as artifact_response, BOOTSTRAP, FRAME_CSP, PAGE_CSP};
@@ -137,6 +138,12 @@ pub fn run_helper() -> bool {
     let Some(mode) = args.next() else {
         return false;
     };
+    if mode == "--check-startup" {
+        // This entry point is also used by the Windows launcher. Probe only
+        // the intended directory, before any profile, CLI or window opens.
+        let ok = args.next().is_none() && profile::startup_probe().is_ok();
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if mode == reservations::codex_gate::GATE_ARG {
         std::process::exit(reservations::codex_gate::gate_main());
     }

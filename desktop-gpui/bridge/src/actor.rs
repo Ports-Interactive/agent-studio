@@ -98,8 +98,10 @@ pub(crate) fn start(
     send: Sender<Envelope>,
     receive: Receiver<Envelope>,
     out: Sender<BridgeEvent>,
+    sessions: Arc<Mutex<crate::api::Sessions>>,
 ) {
     let actor = Actor {
+        sessions,
         platform,
         current,
         send,
@@ -250,6 +252,7 @@ impl Local {
 }
 
 struct Actor {
+    sessions: Arc<Mutex<crate::api::Sessions>>,
     platform: Platform,
     current: Arc<AtomicUsize>,
     send: Sender<Envelope>,
@@ -370,6 +373,12 @@ impl Actor {
         match self.initialize(&gate, pair).await {
             Ok(None) => gate.phase(Phase::Disconnected, ""),
             Ok(Some(session)) => {
+                {
+                    let mut listeners = self.sessions.lock().unwrap();
+                    if gate.active() {
+                        listeners.install(generation, &session.relay);
+                    }
+                }
                 gate.emit(BridgeEvent::Ready {
                     binding: session.relay.binding().clone(),
                     environment_id: session.relay.environment().to_owned(),
@@ -437,6 +446,7 @@ impl Actor {
             relay.on_session_end(move || end.post(Action::Failed(Error::WorkspaceChanged)))?
         };
         let session = Session {
+            sessions: self.sessions.clone(),
             platform: self.platform.clone(),
             gate: gate.clone(),
             relay,
@@ -498,6 +508,7 @@ fn unavailable(gate: &Gate, command: Command) {
 }
 
 struct Session {
+    sessions: Arc<Mutex<crate::api::Sessions>>,
     platform: Platform,
     gate: Gate,
     relay: Relay,
@@ -522,6 +533,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.gate.ended.store(true, Ordering::Release);
         self.relay.retire();
+        self.sessions.lock().unwrap().remove(self.gate.generation);
     }
 }
 

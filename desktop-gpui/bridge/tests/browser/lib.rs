@@ -9,12 +9,19 @@ use wasm_bindgen::prelude::*;
 pub struct Viewer {
     bridge: Bridge,
     events: async_channel::Receiver<E>,
+    sessions: async_channel::Receiver<Option<studio_bridge::Relay>>,
 }
 
 #[wasm_bindgen]
 pub fn viewer() -> Viewer {
     let (bridge, events) = Bridge::viewer();
-    Viewer { bridge, events }
+    let sessions = bridge.sessions();
+    assert!(sessions.try_recv().unwrap().is_none());
+    Viewer {
+        bridge,
+        events,
+        sessions,
+    }
 }
 
 #[wasm_bindgen]
@@ -92,6 +99,28 @@ impl Viewer {
 
     pub async fn next(&self) -> Result<String, String> {
         let event = self.events.recv().await.map_err(|_| "Closed")?;
+        if matches!(event, E::Ready { .. }) {
+            let session = self
+                .sessions
+                .try_recv()
+                .map_err(|_| "No session")?
+                .ok_or("Missing binding")?;
+            assert!(session.is_connected());
+        }
+        if matches!(
+            event,
+            E::Connection {
+                phase: studio_bridge::Phase::SigningOut,
+                ..
+            }
+        ) {
+            assert!(
+                self.sessions
+                    .try_recv()
+                    .map_err(|_| "Missing sign out")?
+                    .is_none()
+            );
+        }
         let event = match event {
             E::Connection { phase, detail } => {
                 json!({"kind":"phase","value":format!("{phase:?}"),"detail":detail})

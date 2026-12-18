@@ -11,6 +11,8 @@ Add `studio-bridge = { path = "bridge" }` on both targets. There are no feature 
 - A `Draft` carries the editor key, text, mention or scratch details, monotonic timestamp and local revision. A clear has empty text. The bridge returns shared timestamps on receipt, including clears. Desktop saves the separate draft file. On web `DraftsSaved` follows durable local writes. Send `Flush` when backgrounded. `Error` surfaces failed operations.
 - Use `Shutdown` when stopping the network worker. An ordinary shutdown retains the pairing. `Disconnect` signs out.
 
+`bridge.sessions()` returns an independent subscription for services such as workflows. The channel sends the currently verified Relay, or None, then each replacement. The previous session and its clones retire synchronously on a change. Discard private service state on None, including any agent commands waiting for a response.
+
 ## Commands and events
 
 Desktop sends the latest v1 status in `Presence`, using `connections`, `running`, `monitoring`, `features`, `queues`, `repositories`, `start` and `accountUpdates` as supported. Browser heartbeats advertise no execution capability. Match the pinned connection to the owning computer, including a WSL environment's `discoveredOn`. Require that exact account's verified ready status before adding a reply.

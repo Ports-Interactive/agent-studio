@@ -108,6 +108,9 @@ mod platform {
         let full = store.patch().unwrap();
         save(&client, &mut store, None);
         let (bridge, events) = Bridge::isolated(client.clone(), environment.clone(), root);
+        let sessions = bridge.sessions();
+        assert!(sessions.try_recv().unwrap().is_none());
+        let mut observed = None;
         bridge.send(C::Seed(full)).unwrap();
         bridge.send(C::Presence(json!({"connections":[{"connectionId":connection,"installed":true,"auth":"ready","detail":"Fixture","version":"1.2.3"}],"running":[]}))).unwrap();
         bridge
@@ -170,9 +173,19 @@ mod platform {
             match event {
                 E::Ready { environment_id, .. } => {
                     assert_eq!(environment_id, environment);
+                    let session = sessions.try_recv().unwrap().unwrap();
+                    assert_eq!(session.environment(), environment);
+                    assert!(session.is_connected());
+                    let late = bridge.sessions().try_recv().unwrap().unwrap();
+                    assert_eq!(session.binding(), late.binding());
+                    observed = Some(session);
                     print(json!({"kind":"ready"}));
                 }
                 E::Connection { phase, detail } => {
+                    if phase == studio_bridge::Phase::SigningOut {
+                        assert!(sessions.try_recv().unwrap().is_none());
+                        assert!(!observed.take().unwrap().is_connected());
+                    }
                     print(json!({"kind":"phase","value":format!("{phase:?}"),"detail":detail}))
                 }
                 E::Error(message) => print(json!({"kind":"error","message":message})),

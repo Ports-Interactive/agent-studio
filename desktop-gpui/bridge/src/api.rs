@@ -5,12 +5,12 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
 use studio_domain::{Chat, Patch, Run};
-pub use studio_relay::{Binding, ConnectionStatus, Presence};
+pub use studio_relay::{Binding, ConnectionStatus, Presence, Relay};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -124,9 +124,45 @@ pub enum BridgeEvent {
 
 #[derive(Clone)]
 pub struct Bridge(Arc<Handle>);
+#[derive(Default)]
+pub(crate) struct Sessions {
+    active: Option<(usize, Relay)>,
+    listeners: Vec<Sender<Option<Relay>>>,
+}
+impl Sessions {
+    fn listen(&mut self) -> Receiver<Option<Relay>> {
+        let (send, receive) = async_channel::unbounded();
+        let _ = send.try_send(self.active.as_ref().map(|(_, relay)| relay.clone()));
+        self.listeners.retain(|s| !s.is_closed());
+        self.listeners.push(send);
+        receive
+    }
+    pub fn clear(&mut self) {
+        if let Some((_, relay)) = self.active.take() {
+            relay.retire();
+            self.listeners.retain(|s| s.try_send(None).is_ok());
+        }
+    }
+    pub fn install(&mut self, generation: usize, relay: &Relay) {
+        self.clear();
+        self.active = Some((generation, relay.clone()));
+        self.listeners
+            .retain(|s| s.try_send(Some(relay.clone())).is_ok());
+    }
+    pub fn remove(&mut self, generation: usize) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(id, _)| *id == generation)
+        {
+            self.clear();
+        }
+    }
+}
 struct Handle {
     send: Sender<crate::Envelope>,
     generation: Arc<AtomicUsize>,
+    sessions: Arc<Mutex<Sessions>>,
 }
 impl Handle {
     fn send(&self, command: Command) -> Result<(), String> {
@@ -134,9 +170,13 @@ impl Handle {
             command,
             Command::Restore | Command::Pair { .. } | Command::Disconnect | Command::Shutdown
         ) {
-            self.generation
+            let mut listeners = self.sessions.lock().unwrap();
+            let next = self
+                .generation
                 .fetch_add(1, Ordering::AcqRel)
-                .wrapping_add(1)
+                .wrapping_add(1);
+            listeners.clear();
+            next
         } else {
             self.generation.load(Ordering::Acquire)
         };
@@ -190,8 +230,29 @@ impl Bridge {
         let (send, receive) = async_channel::unbounded();
         let (events, stream) = async_channel::unbounded();
         let generation = Arc::new(AtomicUsize::new(0));
-        crate::start(platform, generation.clone(), send.clone(), receive, events);
-        (Self(Arc::new(Handle { send, generation })), stream)
+        let sessions = Arc::default();
+        crate::start(
+            platform,
+            generation.clone(),
+            send.clone(),
+            receive,
+            events,
+            Arc::clone(&sessions),
+        );
+        (
+            Self(Arc::new(Handle {
+                send,
+                generation,
+                sessions,
+            })),
+            stream,
+        )
+    }
+    /// Subscribe a workspace-scoped service. Each subscriber receives the current verified
+    /// session (or None), then every replacement. A transition retires the previous session
+    /// immediately, before the sign-out request can wait on the network.
+    pub fn sessions(&self) -> Receiver<Option<Relay>> {
+        self.0.sessions.lock().unwrap().listen()
     }
     pub fn send(&self, command: Command) -> Result<(), String> {
         self.0.send(command)

@@ -64,6 +64,21 @@ impl Session {
             self.servers.error = "Wait for the reply to finish.".into();
             return;
         }
+        if let Mcp::Authenticate { name } = &action {
+            use super::super::Status;
+            let status = self
+                .peek()
+                .and_then(|scan| {
+                    scan.entries
+                        .iter()
+                        .find(|entry| entry.kind == Kind::Mcps && entry.name == *name)
+                })
+                .map_or(Status::Unknown, |entry| entry.status);
+            if self.servers.status(name, status) == Status::Disabled {
+                self.servers.error = "Enable the server before signing in.".into();
+                return;
+            }
+        }
         if matches!(action, Mcp::Callback { .. })
             && !self
                 .servers

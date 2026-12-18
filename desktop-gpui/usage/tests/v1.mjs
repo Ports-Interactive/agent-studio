@@ -22,6 +22,7 @@ const resets = await lib('limit-resets');
 const spend = await lib('spend');
 const replies = await lib('limit-replies');
 const claude = await lib('claude-costs');
+const limits = await lib('limit-use');
 
 function read(chat) {
   const reader = replies.createReplyReader()([chat]);
@@ -34,6 +35,22 @@ function read(chat) {
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'estimate': {
+      const parts=[];
+      const live=test.live.map((snapshot)=>({connectionId:snapshot.connectionId,provider:snapshot.provider,snapshot}));
+      const e=limits.estimateLimitUse(test.records,limits.accountKeys(test.fleet),live,test.now/1000,parts);
+      const rows = Array.from(e.byChat,([id,uses])=>[id,limits.limitRows(limits.limitTotals(uses))]);
+      return {
+        estimate:{
+          byRun:Object.fromEntries(e.byRun),
+          byChat:Object.fromEntries(e.byChat),
+          weights:Object.fromEntries(Array.from(e.weights,([id,m])=>[id,Object.fromEntries(m)]))
+        },
+        rows:Object.fromEntries(rows),
+        parts:parts.map(p=>({...p,record:p.record.run})),
+        shares:Array.from(e.byChat,([id,uses])=>[id,limits.windowShare(uses,'claude:work',test.bar)]),
+      };
+    }
     case 'own':
       return claude.ownCosts(test.replies);
     case 'spend':

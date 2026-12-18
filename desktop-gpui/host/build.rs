@@ -251,6 +251,14 @@ fn mirror(from: &Path, to: &Path) {
                     assert_eq!(text.matches("at.file()").count(), 1);
                     text = text.replace("at.file()", "crate::source_file(at.file())");
                 }
+                Some("notifications.rs") => {
+                    // The page names interim messages independently of a run's terminal
+                    // event. Keep this authorization narrower than the other receipt kinds.
+                    replace_once(&mut text,"event == \"terminal\"",
+                        "event == \"terminal\" || (self.kind == Kind::Complete && event.strip_prefix(\"message:\").is_some_and(crate::receipts::message_key))");
+                    replace_once(&mut text, "fn validate(&self) -> Result<(), String> {",
+                        "pub(super) fn validate(&self) -> Result<(), String> {");
+                },
                 Some("providers.rs") => {
                     text=text.replace("\r\n","\n");
                     installed_commands(&mut text);

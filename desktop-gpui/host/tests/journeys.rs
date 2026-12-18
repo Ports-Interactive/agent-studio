@@ -84,7 +84,15 @@ fn main() {
         .iter()
         .all(|s| s["installed"] == false));
     assert!(error(&host, "check_cli_updates", json!({})).contains("isolated"));
-    for command in ["relay_request", "site_icon", "upload_chat_images"] {
+    for command in [
+        "relay_request",
+        "site_icon",
+        "upload_chat_images",
+        "desktop_notification",
+        "set_desktop_notifications",
+        "shut_down_computer",
+        "set_shutdown_watch",
+    ] {
         assert!(error(&host, command, json!({})).contains("isolated"));
     }
     assert!(error(&host, "unregistered", json!({})).contains("Unrecognized"));

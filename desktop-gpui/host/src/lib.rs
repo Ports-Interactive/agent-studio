@@ -16,6 +16,7 @@ mod client;
 mod installed;
 mod ipc;
 mod profile;
+mod receipts;
 mod runtime;
 mod services;
 mod wire;

@@ -1,6 +1,7 @@
 use super::*;
 use studio_domain::{Account, Block, Connection, Environment};
 use studio_relay::ConnectionStatus;
+mod mission;
 
 const NOW: u64 = 1_800_000_000_000;
 
@@ -148,6 +149,7 @@ impl Scene {
         let (request, args) = self.take(d, method);
         let id = if method == "startChat" {
             let id = text(&args["id"]).to_owned();
+            self.world.order.push(id.clone());
             let chat = Chat {
                 id: id.clone(),
                 settings: studio_domain::decode(args["settings"].clone()).unwrap(),

@@ -126,9 +126,17 @@ impl<'a> Host<'a> {
             });
         }
         let Some(c) = connection else {
+            let may = self.candidates(env, settings.provider, |_| true);
+            let login = may
+                .iter()
+                .find(|c| self.auth(c).is_some_and(|a| a.auth == "login"));
             return Err(Blocked {
                 reason: if settings.connection_id.is_some() {
                     "Its account is no longer connected".into()
+                } else if let Some(c) = login {
+                    format!("{} needs sign-in", self.account_name(&c.id))
+                } else if let Some(c) = may.first() {
+                    format!("Waiting for {}", self.account_name(&c.id))
                 } else {
                     format!(
                         "No {} account on {}",
@@ -166,13 +174,12 @@ impl<'a> Host<'a> {
         Ok(())
     }
 
-    pub fn least_used(
+    fn candidates(
         &self,
-        settings: &Settings,
-        location: Option<&Location>,
-        excluded: &[String],
-    ) -> (Option<String>, Vec<String>) {
-        let env = location.map_or(self.local, Location::target);
+        env: &str,
+        provider: Provider,
+        filter: impl Fn(&Connection) -> bool,
+    ) -> Vec<&Connection> {
         let fleet = self.fleet();
         let here = fleet
             .connections
@@ -181,7 +188,7 @@ impl<'a> Host<'a> {
                 c.environment_id == env
                     && fleet
                         .account(&c.account_id)
-                        .is_some_and(|a| a.provider == settings.provider)
+                        .is_some_and(|a| a.provider == provider)
             })
             .collect::<Vec<_>>();
         let prefs = &self.world.meta.preferences;
@@ -190,7 +197,17 @@ impl<'a> Host<'a> {
         } else {
             HashSet::new()
         };
-        let mut eligible = workflow_candidates(&here, &left, |c| {
+        workflow_candidates(&here, &left, filter)
+    }
+    pub fn least_used(
+        &self,
+        settings: &Settings,
+        location: Option<&Location>,
+        excluded: &[String],
+    ) -> (Option<String>, Vec<String>) {
+        let env = location.map_or(self.local, Location::target);
+        let fleet = self.fleet();
+        let mut eligible = self.candidates(env, settings.provider, |c| {
             !excluded.contains(&c.id)
                 && self
                     .auth(c)

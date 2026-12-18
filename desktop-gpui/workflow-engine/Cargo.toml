@@ -46,3 +46,7 @@ harness=false
 [[test]]
 name="runtime"
 harness=false
+
+[[test]]
+name="tools"
+harness=false

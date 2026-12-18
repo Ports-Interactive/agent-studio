@@ -11,6 +11,7 @@ const NUDGE: u64 = 150;
 #[derive(Default)]
 pub(super) struct Runtime {
     pub wake: u64,
+    pub tools: tools::Tools,
     owned: BTreeMap<String, Owned>,
     catalogue: Catalogue,
 }
@@ -88,6 +89,9 @@ impl Runtime {
         if !context.world.loaded || context.out.is_closed() || !service.ready {
             return;
         }
+        if let Err(e) = self.tools.process(context, service, &self.catalogue).await {
+            context.error(e);
+        }
         let now = service.now();
         let Some(store) = service.store.as_mut().filter(|s| s.is_current()) else {
             return;
@@ -128,7 +132,6 @@ impl Runtime {
                         && s.active()
                         && !self.owned.contains_key(id)
                         && s.pending != Some(true)
-                        && s.mode.as_deref() != Some("dynamic")
                         && eligible(&host, s, index.leases.get(id)))
                     .then_some(id.clone())
                 })
@@ -154,11 +157,7 @@ impl Runtime {
                 .and_then(|d| d.ok_or("This run is no longer saved.".into()))
                 .and_then(|doc| Ok((doc.run()?, doc.revision)));
             let (run, revision) = match result {
-                Ok((run, revision))
-                    if run.active() && run.mode == "static" && run.pending.is_none() =>
-                {
-                    (run, revision)
-                }
+                Ok((run, revision)) if run.active() && run.pending != Some(true) => (run, revision),
                 skipped => {
                     if let Err(e) = skipped {
                         context.error(e);
@@ -216,6 +215,7 @@ impl Runtime {
             context.error(e);
             return;
         }
+        let definitions = self.tools.definitions(store).await;
         {
             let host = Host::new(
                 &context.world,
@@ -229,7 +229,10 @@ impl Runtime {
                 .filter(|e| !e.suspended && millis() < e.expires)
             {
                 entry.driver.tick(&host);
+                self.tools.run_calls(&host, &mut entry.driver, &definitions);
             }
+            self.tools
+                .check_owners(index, |id| self.owned.contains_key(id));
         }
         let mut retired = vec![];
         for (id, entry) in &mut self.owned {
@@ -255,6 +258,7 @@ impl Runtime {
                     }
                 }
             }
+            self.tools.committed(&mut entry.driver);
             match entry.dispatch(store, context).await {
                 Ok(again) => {
                     changed |= again;
@@ -274,6 +278,7 @@ impl Runtime {
         for id in retired {
             self.owned.remove(&id);
         }
+        self.tools.deliver(context);
         if changed {
             if let Err(e) = service.refresh(context).await {
                 context.error(e);

@@ -553,11 +553,14 @@ fn valid(kind: &str, v: &mut Value) -> bool {
 /// Interpret settings without rewriting the original record. Old invalid configurations
 /// read with that step's defaults, as they do in the 1.x editor.
 pub fn node_config(kind: &str, raw: &Value) -> Result<Value, String> {
+    parse_node(kind, raw)?.map_or_else(|| defaults(kind), Ok)
+}
+pub(crate) fn parse_node(kind: &str, raw: &Value) -> Result<Option<Value>, String> {
     let mut config = defaults(kind)?;
     if valid_overlay(&mut config, raw) && valid(kind, &mut config) {
-        Ok(config)
+        Ok(Some(config))
     } else {
-        defaults(kind)
+        Ok(None)
     }
 }
 fn node_issue(node: &WorkflowNode, message: String, blocking: bool) -> GraphIssue {

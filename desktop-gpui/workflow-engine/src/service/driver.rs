@@ -5,11 +5,15 @@ use crate::summary::{list, string, text};
 use studio_domain::{Location, Message, Properties, Provider, Role, Settings, Status, iso, new_id};
 
 mod agents;
+mod calls;
 mod host;
+mod mission;
 mod screens;
+mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
+pub(super) use calls::{Choice, Folder, ToolAnswer};
 pub(super) use host::{Catalogue, Host};
 
 pub(super) enum Effect {
@@ -60,6 +64,9 @@ pub(super) struct Driver {
     pub dirty: bool,
     pub now: u64,
     pub effects: Vec<Effect>,
+    mission: mission::Coordination,
+    callbacks: HashMap<String, calls::Callback>,
+    pub tool_answers: Vec<ToolAnswer>,
     pending: HashMap<String, Pending>,
     answers: Vec<(String, Result<Value, String>)>,
     refresh: HashSet<String>,
@@ -80,6 +87,9 @@ impl Driver {
             dirty: false,
             events: vec![],
             effects: vec![],
+            mission: Default::default(),
+            callbacks: Default::default(),
+            tool_answers: vec![],
             pending: Default::default(),
             answers: vec![],
             refresh: Default::default(),
@@ -140,6 +150,9 @@ impl Driver {
             event.node_id = Some(self.run.activations[i].node_id.clone());
             event.activation_id = Some(self.run.activations[i].id.clone());
         }
+        if self.run.mode == "dynamic" {
+            self.mission.remember(&event);
+        }
         self.events.push(event);
         self.change();
     }
@@ -191,12 +204,14 @@ impl Driver {
         self.effects.push(Effect::Call { id, method, args });
     }
     pub fn answer(&mut self, id: &str, result: Result<Value, String>) {
-        if self.pending.contains_key(id) {
+        if self.owns_request(id) {
             self.answers.push((id.into(), result));
         }
     }
     pub fn owns_request(&self, id: &str) -> bool {
         self.pending.contains_key(id)
+            || self.mission.requests.contains_key(id)
+            || self.callbacks.contains_key(id)
     }
     fn busy(&self, index: usize) -> bool {
         self.pending
@@ -205,6 +220,17 @@ impl Driver {
     }
     fn apply_answers(&mut self, host: &Host<'_>) {
         for (id, result) in std::mem::take(&mut self.answers) {
+            if let Some(callback) = self.callbacks.remove(&id) {
+                if let Some(request) = self.mission.requests.remove(&id) {
+                    self.mission_reply(host, request, result.clone());
+                }
+                self.reply_to_tool(callback, result);
+                continue;
+            }
+            if let Some(request) = self.mission.requests.remove(&id) {
+                self.mission_reply(host, request, result);
+                continue;
+            }
             let Some(pending) = self.pending.remove(&id) else {
                 continue;
             };
@@ -350,6 +376,8 @@ impl Driver {
         if self.run.status == "running" && self.run.mode == "static" {
             self.tick_static(host);
             self.update_detail();
+        } else if self.run.active() && self.run.mode == "dynamic" {
+            self.tick_mission(host);
         }
     }
 

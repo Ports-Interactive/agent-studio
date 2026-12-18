@@ -23,6 +23,8 @@ mod documents;
 mod driver;
 #[cfg(not(target_family = "wasm"))]
 mod runtime;
+#[cfg(not(target_family = "wasm"))]
+mod tools;
 type Sessions = Receiver<Option<Relay>>;
 type Envelope = (usize, WorkflowAction);
 const REFRESH_MS: u64 = 10_000;
@@ -66,15 +68,11 @@ impl WorkflowService {
         let (input, commands) = async_channel::unbounded();
         let (out, events) = async_channel::unbounded();
         let generation = Arc::new(AtomicUsize::new(0));
-        let task = serve(
-            platform,
-            sessions,
-            commands,
-            generation.clone(),
-            out.clone(),
-        );
+        let epoch = generation.clone();
+        let sender = out.clone();
+        let task = move || serve(platform, sessions, commands, epoch, sender);
         #[cfg(target_family = "wasm")]
-        wasm_bindgen_futures::spawn_local(task);
+        wasm_bindgen_futures::spawn_local(task());
         #[cfg(not(target_family = "wasm"))]
         {
             let errors = out.clone();
@@ -86,7 +84,7 @@ impl WorkflowService {
                         .build()
                     {
                         Ok(runtime) => {
-                            runtime.block_on(task);
+                            runtime.block_on(task());
                             runtime.shutdown_background();
                         }
                         Err(_) => {
@@ -272,6 +270,11 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                 #[cfg(not(target_family = "wasm"))]
                 WorkflowAction::HostResult { id, result } => {
                     runtime.answer(&id, result);
+                    Ok(())
+                }
+                #[cfg(not(target_family = "wasm"))]
+                WorkflowAction::Tool(signal) => {
+                    runtime.tools.poke(&signal);
                     Ok(())
                 }
                 WorkflowAction::Sync(patch) => {

@@ -19,6 +19,9 @@ mod events;
 mod glyph_cache;
 #[cfg(target_family = "wasm")]
 mod http_client;
+// Modified by Agent Studio. See PATCHES.md for IME selection handling.
+#[cfg(target_family = "wasm")]
+mod ime_edit;
 #[cfg(target_family = "wasm")]
 mod ime_mirror;
 #[cfg(target_family = "wasm")]

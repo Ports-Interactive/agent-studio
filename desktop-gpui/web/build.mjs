@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildSurfaces } from '../surfaces/assets.mjs';
+import { buildAlerts, includePush, integrity } from '../alerts/build.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const target = 'wasm32-unknown-unknown';
@@ -85,14 +86,22 @@ const worker = readFileSync('web/sw.js', 'utf8').replace(
   JSON.stringify(Object.values(fonts)),
 );
 const hash = createHash('sha256').update(worker);
+const alerts = await buildAlerts(includePush());
+writeFileSync(join(out, 'app.js'), alerts.page + readFileSync(join(out, 'app.js'), 'utf8'));
+const program = worker + alerts.worker;
+hash.update(alerts.worker);
+const resources = {};
 for (const file of files) {
   const bytes = readFileSync(join(out, file));
+  resources[file] = integrity(file, bytes);
   hash.update(file).update(bytes);
   if (/\.(js|wasm)$/.test(file)) writeFileSync(join(out, file + '.gz'), gzipSync(bytes));
 }
 writeFileSync(
   join(out, 'sw.js'),
-  worker.replace('__VERSION__', hash.digest('hex')).replace('__RESOURCES__', JSON.stringify(files)),
+  program
+    .replace('__VERSION__', hash.digest('hex'))
+    .replace('__RESOURCES__', JSON.stringify(resources)),
 );
 writeFileSync(join(out, 'sw.js.gz'), gzipSync(readFileSync(join(out, 'sw.js'))));
 console.log('Built', out);

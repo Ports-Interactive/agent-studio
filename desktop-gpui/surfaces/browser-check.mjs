@@ -9,6 +9,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { buildSurfaces, headers, policies } from './assets.mjs';
+import { integrity } from '../alerts/build.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 process.chdir(here);
@@ -36,10 +37,17 @@ run(tool, [
 resources.add('browser.js');
 resources.add('browser_bg.wasm');
 resources.add('index.html');
+writeFileSync(
+  join(output, 'index.html'),
+  '<meta name="viewport" content="width=device-width,initial-scale=1"><body><script type="module">import init,{Browser} from "./browser.js"; await init();window.driver=new Browser()</script>',
+);
+const assets = Object.fromEntries(
+  [...resources].map((name) => [name, integrity(name, readFileSync(join(output, name)))]),
+);
 const worker = readFileSync('../web/sw.js', 'utf8')
   .replace('__VERSION__', 'test')
   .replace('__FONT_FILES__', '[]')
-  .replace('__RESOURCES__', JSON.stringify([...resources]));
+  .replace('__RESOURCES__', JSON.stringify(assets));
 writeFileSync(join(output, 'sw.js'), worker);
 
 function image(width, height) {
@@ -161,10 +169,6 @@ const host = createServer((request, response) => {
   });
   response.end(readFileSync(join(output, file)));
 });
-writeFileSync(
-  join(output, 'index.html'),
-  '<meta name="viewport" content="width=device-width,initial-scale=1"><body><script type="module">import init,{Browser} from "./browser.js"; await init();window.driver=new Browser()</script>',
-);
 await new Promise((ok, fail) => host.once('error', fail).listen(0, '127.0.0.1', ok));
 const origin = 'http://127.0.0.1:' + host.address().port;
 const runId = '7be36a76-96ba-4c31-b9c6-3923b434873d';

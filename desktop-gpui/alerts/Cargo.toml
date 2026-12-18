@@ -6,6 +6,12 @@ publish = false
 
 [workspace]
 
+[[example]]
+name = "alerts_browser"
+path = "tests/browser/lib.rs"
+crate-type = ["cdylib"]
+required-features = ["relay"]
+
 [features]
 default = ["relay"]
 relay = ["dep:studio-relay"]

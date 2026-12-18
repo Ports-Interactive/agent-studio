@@ -2,6 +2,8 @@
 //!
 //! Read the current chats without serializing the workspace. None of the tracker
 //! caches or timers belongs in saved conversations, exports or synchronization.
+#[cfg(all(feature = "relay", target_family = "wasm"))]
+pub mod browser;
 mod content;
 mod delivery;
 mod notice;

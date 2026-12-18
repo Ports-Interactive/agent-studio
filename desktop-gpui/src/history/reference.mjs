@@ -15,12 +15,20 @@ const files = await lib('file-changes');
 const delegation = await lib('subagents');
 const background = await lib('background-work');
 const activity = await lib('activity-groups');
+const output = await lib('tool-output');
 
 const { placedSteering } = await lib('steering');
 const { toolDisplayStatus } = await lib('activity');
 
 function oracle({ kind, messages, folder, reply, tools, children, options, frames, message }) {
   switch (kind) {
+    case 'transcript':
+      return [
+        output.toolOutputSchema.safeParse(options.record).success,
+        output.imageLabel(options.image),
+        output.outputLines(options.record.stdout.text).length,
+        output.outputLines(options.record.stderr.text).length,
+      ];
     case 'delegation': {
       const { inherited, carried, earlier } = delegation.carriedSubagents(messages);
       const host = background.heardBackgroundWork(options.snapshot, options.at);

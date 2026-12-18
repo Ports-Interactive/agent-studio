@@ -26,7 +26,7 @@ pub(super) enum Kind {
     Renamed,
 }
 impl Kind {
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "added" => Self::Added,
             "deleted" => Self::Deleted,
@@ -47,7 +47,8 @@ impl Kind {
 
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize))]
-#[cfg_attr(test, serde(rename_all = "camelCase"))]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Hunk {
     pub old_start: u64,
     pub old_lines: u64,

@@ -6,7 +6,7 @@ use std::{
 };
 use studio_domain::Message;
 
-fn reference(cases: &[Value]) -> Vec<Value> {
+pub(super) fn reference(cases: &[Value]) -> Vec<Value> {
     let mut process = Command::new("node")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),

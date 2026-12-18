@@ -60,11 +60,15 @@ impl Entry {
             return Cow::Borrowed("");
         };
         let text = output_text(output, reply);
-        let first = text
-            .lines()
-            .map(str::trim)
-            .find(|s| !s.is_empty())
-            .unwrap_or_default();
+        let mut lines = text.lines().map(str::trim).filter(|s| !s.is_empty());
+        let mut first = lines.next().unwrap_or_default();
+        // A pretty-printed object or array otherwise offers just one opening
+        // bracket as the entire preview. The expanded output remains exact.
+        if matches!(first, "{" | "[") {
+            first = lines
+                .find(|s| !matches!(*s, "{" | "[" | "}" | "]"))
+                .unwrap_or(first);
+        }
         if matches!(first, "" | "{}" | "[]") {
             Cow::Borrowed("")
         } else {
@@ -281,6 +285,28 @@ mod tests {
         assert_eq!(output_text(&output, |_| Some(&chat)), "hello");
         output.text = Some(String::new());
         assert_eq!(output_text(&output, |_| Some(&chat)), "");
+    }
+    #[test]
+    fn collapsed_json_shows_the_first_value_and_preserves_the_expanded_text() {
+        let step = StepOutput {
+            json: Some(serde_json::json!({"city":"São Paulo"})),
+            ..Default::default()
+        };
+        let run = WorkflowRun {
+            activations: vec![Activation {
+                id: "start".into(),
+                status: "done".into(),
+                output: Some(step.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let entries = timeline(&run, &[]);
+        assert_eq!(entries[0].line(&run, |_| None), r#""city": "São Paulo""#);
+        assert_eq!(
+            output_text(&step, |_| None),
+            "{\n  \"city\": \"São Paulo\"\n}"
+        );
     }
     #[test]
     fn events_belong_to_the_visible_worker_or_its_parent_task() {

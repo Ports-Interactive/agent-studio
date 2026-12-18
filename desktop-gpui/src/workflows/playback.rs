@@ -440,18 +440,28 @@ impl Workflows {
             }
         }
         Some(
-            div()
+            col()
                 .id("workflow-waiting")
                 .role(Role::Group)
                 .aria_label("Waiting for you")
+                .relative()
                 .w_full()
-                .max_h(relative(0.58))
+                // Touch answers are a full control high. On a phone leave
+                // space for the form's actions above the scrolling history.
+                .max_h(relative(if touch_controls() { 0.8 } else { 0.58 }))
                 .flex_none()
-                .track_scroll(&self.playback.at)
-                .overflow_y_scroll()
                 .border_b_1()
                 .border_color(rgb(palette().line))
-                .child(body),
+                .child(
+                    div()
+                        .id("workflow-response-scroll")
+                        .w_full()
+                        .min_h_0()
+                        .track_scroll(&self.playback.at)
+                        .overflow_y_scroll()
+                        .child(body),
+                )
+                .child(base::Scrollbar::vertical(&self.playback.at)),
         )
     }
     pub(super) fn history_panel(

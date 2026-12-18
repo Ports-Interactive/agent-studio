@@ -1,3 +1,4 @@
+// Modified by Agent Studio. See PATCHES.md for WebKit presentation.
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
@@ -87,6 +88,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) touch_tap_candidate: Cell<Option<(i32, Point<Pixels>)>>,
     mql_handle: RefCell<Option<MqlHandle>>,
     pending_physical_size: Cell<Option<(u32, u32)>>,
+    webkit_gl: Option<web_sys::WebGl2RenderingContext>,
+    webkit_present_pending: Cell<bool>,
     raf_id: Cell<Option<i32>>,
     raf_function: RefCell<Option<js_sys::Function>>,
 }
@@ -171,6 +174,24 @@ impl WebWindow {
         };
         let renderer = WgpuRenderer::new_from_surface(context, surface, renderer_config)?;
 
+        // The Windows WebKit port can leave the previous WebGL blit on
+        // screen indefinitely after rendering stops. Keep the workaround
+        // off other platforms and the WebGPU path.
+        let nav = browser_window.navigator();
+        let webkit_gl = if context.backend() == gpui_renderer_wgpu::WgpuBackend::Gl
+            && nav.platform().is_ok_and(|name| name.starts_with("Win"))
+            && js_sys::Reflect::get(&nav, &JsValue::from_str("vendor"))
+                .is_ok_and(|vendor| vendor == "Apple Computer, Inc.")
+        {
+            canvas
+                .get_context("webgl2")
+                .ok()
+                .flatten()
+                .and_then(|gl| gl.dyn_into().ok())
+        } else {
+            None
+        };
+
         let touch_input = browser_window
             .match_media("(pointer: coarse)")
             .ok()
@@ -227,6 +248,8 @@ impl WebWindow {
             touch_tap_candidate: Cell::new(None),
             mql_handle: RefCell::new(None),
             pending_physical_size: Cell::new(None),
+            webkit_gl,
+            webkit_present_pending: Cell::new(false),
             raf_id: Cell::new(None),
             raf_function: RefCell::new(None),
         });
@@ -456,6 +479,7 @@ impl WebWindowInner {
             // (e.g. views invalidated during draw) schedule the next request
             // instead of being swallowed.
             this.raf_id.set(None);
+            let pending = this.webkit_present_pending.take();
             this.with_callback(
                 |callbacks| &mut callbacks.request_frame,
                 |callback| {
@@ -467,6 +491,14 @@ impl WebWindowInner {
                     })
                 },
             );
+            // One idle callback after a burst. A zero mask changes no
+            // pixels, but lets WebKit composite the last completed blit.
+            // No second scene, GPU wait, or persistent frame loop.
+            if pending && !this.webkit_present_pending.get()
+                && let Some(gl) = &this.webkit_gl
+            {
+                gl.clear(0);
+            }
         });
 
         let js_func: js_sys::Function =
@@ -1014,7 +1046,11 @@ impl PlatformWindow for WebWindow {
             drop(state);
         }
 
-        self.inner.state.borrow_mut().renderer.draw(scene);
+        let painted = self.inner.state.borrow_mut().renderer.draw(scene);
+        if painted && self.inner.webkit_gl.is_some() {
+            self.inner.webkit_present_pending.set(true);
+            self.inner.wake_frame_loop();
+        }
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

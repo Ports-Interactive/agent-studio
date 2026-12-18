@@ -11,3 +11,11 @@ The hidden textarea mirrors a window around a GPUI selection. The old input list
 * The mirror’s window, deferred synchronization, composition path, input configuration and focus policy are unchanged.
 
 Run `cargo test --release --locked --test web_ime` in `desktop-gpui` for the original case, Unicode edits and selection round trips. Then run `node web/build.mjs` and `node qa/appearance-web.mjs` for real Chromium and WebKit edits on isolated loopback origins. Remove the patch when these regressions pass with the upstream implementation. Reapply the tests to the upstream edit decoder when removing this directory.
+
+## Present the last frame on Windows WebKit
+
+On the WebGL2 backend of the Windows WebKit port, changing from Graphite to Light could leave the canvas visibly dark until the next input. The rendered framebuffer already held white (255) where the screenshot still showed graphite (22). Another empty animation callback or GL flush did not present it.
+
+`src/window.rs` now coalesces a single follow-up through the existing animation callback after drawing. A zero-mask GL clear changes no pixels and lets WebKit composite the latest blit. A new GPUI presentation in that callback supersedes the pending clear. The code observes the existing canvas context only for the Windows WebKit WebGL backend. The manifest enables the WebGl2RenderingContext bindings. Other browsers, physical iOS and WebGPU retain their own presentation path.
+
+`qa/appearance-web.mjs` samples actual PNG pixels from fresh contexts, including the phone viewport on Windows WebKit. Remove this workaround when changing the theme with one tap consistently presents the final image there without further input.

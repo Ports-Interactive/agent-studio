@@ -187,6 +187,8 @@ features = [
     "RequestRedirect",
     "Response",
     "WheelEvent",
+    # Modified by Agent Studio. See PATCHES.md for WebKit presentation.
+    "WebGl2RenderingContext",
     "Window",
 ]
 

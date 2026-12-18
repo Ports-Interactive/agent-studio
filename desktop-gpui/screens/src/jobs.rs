@@ -109,6 +109,83 @@ pub struct Chunk {
     pub text: String,
 }
 
+#[derive(Debug, Clone)]
+struct Part {
+    start: usize,
+    chunk: Chunk,
+}
+
+/// Replace the visible text after this UTF-8 offset with the given suffix.
+/// Progress redraws can reach back past interleaved output from another stream.
+/// The offset is in displayed text, independent of the host's byte cursor.
+pub struct LogUpdate<'a> {
+    pub after: usize,
+    parts: &'a [Part],
+    offset: usize,
+}
+
+impl LogUpdate<'_> {
+    pub fn chunks(&self) -> impl Iterator<Item = (Stream, &str)> {
+        self.parts.iter().enumerate().filter_map(|(i, p)| {
+            let offset = if i == 0 { self.offset } else { 0 };
+            let text = &p.chunk.text[offset..];
+            (!text.is_empty()).then_some((p.chunk.stream, text))
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Buffer {
+    parts: Vec<Part>,
+    changed: Option<(usize, usize)>,
+}
+
+impl Buffer {
+    fn mark(&mut self, index: usize, offset: usize) {
+        let cursor = (index, offset);
+        if self.changed.is_none_or(|old| cursor < old) {
+            self.changed = Some(cursor);
+        }
+    }
+
+    fn append(&mut self, stream: Stream, text: &str) -> usize {
+        if self
+            .parts
+            .last()
+            .is_none_or(|last| last.chunk.stream != stream)
+        {
+            self.parts.push(Part {
+                start: self
+                    .parts
+                    .last()
+                    .map_or(0, |last| last.start + last.chunk.text.len()),
+                chunk: Chunk {
+                    stream,
+                    text: String::new(),
+                },
+            });
+        }
+        let i = self.parts.len() - 1;
+        self.mark(i, self.parts[i].chunk.text.len());
+        self.parts[i].chunk.text.push_str(text);
+        i
+    }
+
+    fn erase(&mut self, line: &mut Vec<usize>) {
+        let Some(&first) = line.first() else { return };
+        for index in line.drain(..) {
+            let text = &mut self.parts[index].chunk.text;
+            text.truncate(text.rfind('\n').map_or(0, |at| at + 1));
+        }
+        self.mark(first, self.parts[first].chunk.text.len());
+        let mut start = self.parts[first].start;
+        for part in &mut self.parts[first..] {
+            part.start = start;
+            start += part.chunk.text.len();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 enum Escape {
     #[default]
@@ -129,35 +206,21 @@ struct Parser {
 }
 
 impl Parser {
-    fn flush(&mut self, chunks: &mut Vec<Chunk>, stream: Stream, text: &mut String) {
+    fn flush(&mut self, chunks: &mut Buffer, stream: Stream, text: &mut String) {
         if text.is_empty() {
             return;
         }
-        if chunks.last().is_none_or(|last| last.stream != stream) {
-            chunks.push(Chunk {
-                stream,
-                text: String::new(),
-            });
-        }
-        let i = chunks.len() - 1;
+        let i = chunks.append(stream, text);
         if text.contains('\n') {
             self.line.clear();
         }
         if !text.ends_with('\n') && self.line.last() != Some(&i) {
             self.line.push(i);
         }
-        chunks[i].text.push_str(text);
         text.clear();
     }
 
-    fn erase(&mut self, chunks: &mut [Chunk]) {
-        for index in self.line.drain(..) {
-            let text = &mut chunks[index].text;
-            text.truncate(text.rfind('\n').map_or(0, |at| at + 1));
-        }
-    }
-
-    fn feed(&mut self, chunks: &mut Vec<Chunk>, chunk: Chunk) {
+    fn feed(&mut self, chunks: &mut Buffer, chunk: Chunk) {
         let stream = chunk.stream;
         let mut plain = String::new();
         for ch in chunk.text.chars() {
@@ -174,7 +237,7 @@ impl Parser {
                 (Escape::Text, _) => {
                     if self.carriage && ch != '\n' {
                         self.flush(chunks, stream, &mut plain);
-                        self.erase(chunks);
+                        chunks.erase(&mut self.line);
                     }
                     self.carriage = ch == '\r';
                     if !ch.is_control() || matches!(ch, '\t' | '\n') {
@@ -192,7 +255,7 @@ impl Parser {
 /// A log is the window's plain text view. Script output is never interpreted.
 #[derive(Debug, Clone, Default)]
 pub struct Log {
-    chunks: Vec<Chunk>,
+    chunks: Buffer,
     stdout: Parser,
     stderr: Parser,
 }
@@ -206,7 +269,22 @@ impl Log {
     }
 
     pub fn chunks(&self) -> impl Iterator<Item = &Chunk> {
-        self.chunks.iter().filter(|chunk| !chunk.text.is_empty())
+        self.chunks
+            .parts
+            .iter()
+            .map(|p| &p.chunk)
+            .filter(|chunk| !chunk.text.is_empty())
+    }
+
+    /// Acknowledge the latest display changes, retaining all output for copy.
+    pub fn take_update(&mut self) -> Option<LogUpdate<'_>> {
+        let (index, offset) = self.chunks.changed.take()?;
+        let parts = &self.chunks.parts[index..];
+        Some(LogUpdate {
+            after: parts[0].start + offset,
+            parts,
+            offset,
+        })
     }
 
     pub fn text(&self) -> String {

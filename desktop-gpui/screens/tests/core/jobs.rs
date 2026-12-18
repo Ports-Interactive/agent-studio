@@ -5,6 +5,77 @@ fn job(n: u32, state: &str) -> Value {
     json!({"id":id(n),"label":format!("Job {n}"),"keep":true,"state":state,"startedAt":"1970-01-01T00:00:01.000Z","bytes":0})
 }
 
+#[test]
+fn output_updates_keep_verified_byte_offsets_through_interleaved_progress_and_escapes() {
+    use Stream::*;
+    let events = [
+        (Stdout, "Vídeo 🧩\nfirst 0%"),
+        (Stderr, "⚠ started"),
+        (Stdout, "\rfirst 1%"),
+        (Stderr, "\rwarning\n"),
+        (Stdout, "\r"),
+        (Stderr, "\u{1b}[33msecond\u{1b}[0m\n"),
+        (Stdout, "first 2%\r\n"),
+        (Stdout, "last\n"),
+        (Stderr, "silent\u{1b}]"),
+        (Stdout, "final line"),
+        (Stderr, "title\u{7}"),
+        (Stderr, "\rreset\n"),
+    ];
+    for batch in 1..=events.len() {
+        let mut log = Log::default();
+        let mut result = String::new();
+        let mut streams = Vec::new();
+        for slice in events.chunks(batch) {
+            for &(stream, text) in slice {
+                log.push(Chunk {
+                    stream,
+                    text: text.into(),
+                });
+            }
+            if let Some(update) = log.take_update() {
+                assert!(result.is_char_boundary(update.after));
+                result.truncate(update.after);
+                streams.truncate(update.after);
+                for (stream, text) in update.chunks() {
+                    streams.extend(std::iter::repeat_n(stream, text.len()));
+                    result.push_str(text);
+                }
+            }
+            assert!(log.take_update().is_none());
+            assert_eq!(result, log.text());
+            assert_eq!(
+                streams,
+                log.chunks()
+                    .flat_map(|c| std::iter::repeat_n(c.stream, c.text.len()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            result,
+            "Vídeo 🧩\nwarning\nsecond\nfirst 2%\nlast\nfinal linereset\n"
+        );
+    }
+}
+
+#[test]
+fn appending_one_byte_after_a_large_log_never_replays_unchanged_text() {
+    let mut app = panel();
+    let text = "line\n".repeat(200_000);
+    let (initial, _, _) = take(&mut app);
+    app.complete(initial, Ok(output(51, "running", 2_000_000, &text)), 500);
+    let update = app.take_output_update().unwrap();
+    assert_eq!(update.after, 0);
+    assert_eq!(update.chunks().next().unwrap().1.len(), text.len());
+    let (next, _, _) = take(&mut app);
+    app.complete(next, Ok(output(51, "done", 2_000_100, "x")), 600);
+    let update = app.take_output_update().unwrap();
+    assert_eq!(update.after, text.len());
+    assert_eq!(update.chunks().collect::<Vec<_>>(), [(Stream::Stdout, "x")]);
+    app.close_jobs();
+    assert!(app.take_output_update().is_none());
+}
+
 fn panel() -> Library {
     let mut app = loaded();
     app.show_jobs("desktop", &id(107)).unwrap();

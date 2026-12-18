@@ -8,5 +8,5 @@ mod types;
 
 pub use controller::{Effect, Library, Ticket};
 pub use gesture::{Drag, Gesture, Pointer};
-pub use jobs::{Chunk, Job, JobState, Jobs, Log, Stream};
+pub use jobs::{Chunk, Job, JobState, Jobs, Log, LogUpdate, Stream};
 pub use types::{Computer, Destination, Edit, Group, Item, Kind, Row, Screen, Shelf};

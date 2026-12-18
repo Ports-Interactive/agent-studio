@@ -46,6 +46,8 @@ Pass `change(computer, edit)` one of the following after applying applicable UI 
 
 `show_jobs(computer, id)` starts a list and follows the selected log. `jobs()` returns panel state, errors, the selected job, ordered stdout and stderr chunks, running count and output revision. Use `select_job` to change the visible job. Each output read sends `peek: true` so a transient job remains available to its page. Preserve reading position with `distance_from_end(pixels)` and `Jobs::follows_end()`. Only append or scroll when the revision changes. ANSI and terminal title sequences are suppressed. Streamed carriage returns redraw only their own stream.
 
+For virtualized output call `take_output_update()` on the UI's controller. Clear the display when the selected job changes. Keep the unchanged prefix up to `update.after` bytes and append each `(stream, text)` from `update.chunks()`. A carriage return can replace a previous progress line without erasing another stream. These offsets apply only to the visible text. The remote cursor and full stored output remain unchanged.
+
 `start_action` starts a declared action. The host checks parameters and shell execution. `stop(job)` cancels a running job, and `forget(job)` removes a finished one. Closing a panel only detaches the reader. `suspend(true)` suspends visible polling when the app backgrounds. `suspend(false)` resumes from the last cursor. The jobs list refreshes every two seconds while open and online. Nothing schedules reads for a closed panel.
 
 ## Verification

@@ -9,6 +9,12 @@ impl Library {
         self.jobs.as_ref()
     }
 
+    /// Consume a display update for the selected job. When the selection
+    /// changes, clear the previous display before applying the next update.
+    pub fn take_output_update(&mut self) -> Option<crate::LogUpdate<'_>> {
+        self.jobs.as_mut()?.output.take_update()
+    }
+
     pub fn show_jobs(&mut self, computer: &str, id: &str) -> Result<(), String> {
         let shelf = self.shelf(computer).ok_or(OFFLINE)?;
         if !shelf.computer.online {

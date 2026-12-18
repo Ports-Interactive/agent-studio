@@ -55,7 +55,7 @@ pub fn checked_label(checked_at: u64, now: u64) -> String {
     format!("Checked {}", at.strftime(pattern))
 }
 
-fn group(n: &str) -> String {
+pub(crate) fn group(n: &str) -> String {
     let mut output = String::with_capacity(n.len() + n.len() / 3);
     for (index, digit) in n.chars().enumerate() {
         if index > 0 && (n.len() - index).is_multiple_of(3) {

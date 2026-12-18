@@ -26,6 +26,8 @@ const limits = await lib('limit-use');
 const costs = await lib('cost-report');
 const tools = await lib('tool-presentation');
 const files = await lib('file-changes');
+const time = await lib('time-report');
+const { formatReplyTime } = await lib('replies');
 
 function read(chat) {
   const reader = replies.createReplyReader()([chat]);
@@ -38,6 +40,16 @@ function read(chat) {
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'timeLabel':
+      return [formatReplyTime(test.ms),time.timeMark(test.ms),time.timeTicks(test.ms,test.most),time.timeShare(test.ms/100000)];
+    case 'timeKinds':
+      return [time.timeKinds.map(key=>[key,time.timeKindNames[key],time.timeKindHints[key],time.kindFamily[key]]),time.timeFamilies.map(key=>[key,time.timeFamilyNames[key]])];
+    case 'time': {
+      const report=time.timeReport(test.messages,{folder:test.folder});
+      return [report,time.hasTimeDetails(report),time.measurementsText(report.measurements),time.requestsText(report),
+        time.makeupText(report.families),report.agents.map(time.agentOutcome),report.ran.map(time.timedCallCount),
+        time.timeReportMarkdown(report,{title:test.title,scope:test.scope,rows:test.rows})];
+    }
     case 'command':
       return [tools.primaryCommand(test.command),tools.commandKind(test.command)];
     case 'file':

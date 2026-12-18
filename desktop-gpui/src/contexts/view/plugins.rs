@@ -105,7 +105,7 @@ impl Contexts {
                 16.,
                 if check { p.accent } else { p.muted },
             ))
-            .child(label(name, 13., p.sub).min_w_0());
+            .child(label(name, 12., p.sub).min_w_0());
         col()
             .w_full()
             .min_w_0()
@@ -114,7 +114,7 @@ impl Contexts {
             .items_start()
             .child(label(
                 "Can use this account’s paid usage.",
-                13.,
+                12.,
                 token("warning"),
             ))
             .child(self.field(Field::Budget, !mutable, cx))
@@ -210,7 +210,7 @@ impl Contexts {
             .border_color(rgba(token_rgba("border")))
             .child(
                 strip()
-                    .child(title(plugin.name.clone(), 13., p.txt).min_w_0())
+                    .child(title(plugin.name.clone(), 12., p.txt).min_w_0())
                     .child(muted(plugin.version.clone()))
                     .child(muted(status)),
             )
@@ -223,7 +223,7 @@ impl Contexts {
                 col().w_full().pl(zoom_px(12.)).children(
                     details
                         .iter()
-                        .map(|line| label(format!("•  {line}"), 13., p.sub).min_w_0()),
+                        .map(|line| label(format!("•  {line}"), 12., p.sub).min_w_0()),
                 ),
             );
         }
@@ -232,7 +232,7 @@ impl Contexts {
             item = item
                 .child(label(
                     format!("Uninstall {} from this CLI profile?", plugin.name),
-                    13.,
+                    12.,
                     p.txt,
                 ))
                 .child(
@@ -278,7 +278,7 @@ impl Contexts {
             .children(error(&plugins.error));
         if !plugins.notice.is_empty() {
             body = body.child(
-                label(plugins.notice.clone(), 13., p.sub)
+                label(plugins.notice.clone(), 12., p.sub)
                     .id("plugin-status")
                     .role(Role::Status)
                     .my(zoom_px(6.)),

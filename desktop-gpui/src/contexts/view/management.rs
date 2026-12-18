@@ -63,7 +63,7 @@ impl Contexts {
     }
     fn server_form(&self, editable: bool, cx: &Context<Self>) -> Div {
         let mut body = card()
-            .child(title("Add to this CLI profile", 13., palette().txt))
+            .child(title("Add to this CLI profile", 12., palette().txt))
             .child(muted("Only add servers you trust."))
             .child(self.field(Field::Name, !editable, cx));
         if let Some(picker) = self.editors.picker.as_ref() {
@@ -74,7 +74,7 @@ impl Contexts {
                     .my(zoom_px(5.))
                     .w_full()
                     .child(
-                        label("Server transport", 13., palette().sub)
+                        label("Server transport", 12., palette().sub)
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
@@ -114,7 +114,7 @@ impl Contexts {
             palette().muted
         };
         let mut operation = card().child(
-            label(result.message.clone(), 13., color)
+            label(result.message.clone(), 12., color)
                 .min_w_0()
                 .id("operation-status")
                 .role(Role::Status),
@@ -241,12 +241,12 @@ impl Contexts {
         let p = palette();
         let mut item = card().child(
             strip()
-                .child(title(name.to_owned(), 13., p.txt).min_w_0())
+                .child(title(name.to_owned(), 12., p.txt).min_w_0())
                 .child(muted(scope.to_owned()))
                 .child(muted(status.label())),
         );
         if !detail.is_empty() {
-            item = item.child(label(detail.to_owned(), 13., p.muted).min_w_0())
+            item = item.child(label(detail.to_owned(), 12., p.muted).min_w_0())
         }
         if name == "agent_studio" {
             return item;
@@ -309,7 +309,7 @@ impl Contexts {
                 card()
                     .child(label(
                         "Clear this server’s saved sign-in for this profile?",
-                        13.,
+                        12.,
                         p.txt,
                     ))
                     .child(

@@ -31,11 +31,11 @@ pub(super) fn strip() -> Div {
         .gap_y(zoom_px(5.))
 }
 pub(super) fn muted(value: impl Into<SharedString>) -> Div {
-    label(value, 12., palette().muted).min_w_0()
+    label(value, 11., palette().muted).min_w_0()
 }
 pub(super) fn error(message: &str) -> Option<Stateful<Div>> {
     (!message.is_empty()).then(|| {
-        label(message.to_owned(), 13., token("danger"))
+        label(message.to_owned(), 12., token("danger"))
             .p(zoom_px(10.))
             .my(zoom_px(6.))
             .id("context-error")
@@ -158,7 +158,7 @@ impl Contexts {
                 13.,
                 p.sub,
             ))
-            .child(label(name, 13., p.sub).min_w_0().flex_shrink(1.));
+            .child(label(name, 12., p.sub).min_w_0().flex_shrink(1.));
         self.bind(d, id, true, cx, f)
     }
     pub(super) fn checked_time(&self, ms: u64) -> String {

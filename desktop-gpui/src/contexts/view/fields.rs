@@ -195,7 +195,7 @@ impl Contexts {
     pub(super) fn field(&self, key: Field, locked: bool, _cx: &Context<Self>) -> Div {
         let p = palette();
         let name = key.label(self.editors.stdio());
-        let size = ControlSize::Size(ui_px(14.));
+        let size = ControlSize::Size(ui_px(if touch_controls() { 16. } else { 13. }));
         let mut holder = col()
             .relative()
             .min_w_0()
@@ -207,7 +207,7 @@ impl Contexts {
             .px(zoom_px(10.))
             .py(zoom_px(5.))
             .justify_center()
-            .min_h(control_px(if touch_controls() { 40. } else { 34. }))
+            .min_h(control_px(if touch_controls() { 41. } else { 37. }))
             .children(self.at(key.id()));
         if let Some(edit) = self.editors.items.get(&key) {
             let element = match edit {
@@ -239,7 +239,7 @@ impl Contexts {
             .w_full()
             .gap(zoom_px(6.))
             .my(zoom_px(5.))
-            .child(label(name, 13., p.sub).font_weight(FontWeight::MEDIUM))
+            .child(label(name, 12., p.sub).font_weight(FontWeight::MEDIUM))
             .child(holder)
     }
 }

@@ -5,13 +5,13 @@ fn code(id: impl Into<ElementId>, value: String) -> Div {
         .min_w_0()
         .font_family(code_font())
         .font_features(code_features())
-        .text_size(ui_px(12.))
-        .line_height(ui_px(18.))
+        .text_size(ui_px(11.))
+        .line_height(ui_px(14.))
         .text_color(rgb(palette().sub))
         .child(base::SelectableText::new(id, value))
 }
 fn empty(message: String) -> Div {
-    label(message, 14., palette().muted)
+    label(message, 13., palette().muted)
         .w_full()
         .min_w_0()
         .px(zoom_px(4.))
@@ -55,12 +55,12 @@ impl Contexts {
                     .child(
                         title(
                             format!("{} · {}", selected.computer_name, selected.account_name),
-                            13.,
+                            12.,
                             p.txt,
                         )
                         .min_w_0(),
                     )
-                    .child(label(execution.to_owned(), 13., p.muted).min_w_0()),
+                    .child(label(execution.to_owned(), 12., p.muted).min_w_0()),
             )
             .child(code("context-folder", location.to_owned()))
             .children(data.map(|s| {
@@ -68,7 +68,7 @@ impl Contexts {
                     .w_full()
                     .items_start()
                     .gap(zoom_px(4.))
-                    .child(label("Profile:", 13., p.muted).flex_none())
+                    .child(label("Profile:", 12., p.muted).flex_none())
                     .child(code("context-profile", s.profile.clone()).flex_1())
             }))
     }
@@ -87,7 +87,7 @@ impl Contexts {
                     } else {
                         "Large instruction files"
                     },
-                    13.,
+                    12.,
                     p.txt,
                 )
                 .flex_1()
@@ -107,7 +107,7 @@ impl Contexts {
                     .gap_x(zoom_px(8.))
                     .gap_y(zoom_px(2.))
                     .child(
-                        label(warning.name.clone(), 13., p.txt)
+                        label(warning.name.clone(), 12., p.txt)
                             .font_family(code_font())
                             .id(("context-warning", i))
                             .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
@@ -118,10 +118,10 @@ impl Contexts {
                             format_bytes(warning.bytes),
                             compact_tokens(warning.tokens())
                         ),
-                        13.,
+                        12.,
                         p.sub,
                     ))
-                    .children(warning.cut.map(|v| label(v.text(), 13., tone))),
+                    .children(warning.cut.map(|v| label(v.text(), 12., tone))),
             );
         }
         files = files.child(
@@ -266,9 +266,9 @@ impl Contexts {
         let p = palette();
         let mut name = strip()
             .gap_x(zoom_px(8.))
-            .child(title(entry.name.clone(), 14., p.txt).min_w_0())
+            .child(title(entry.name.clone(), 13., p.txt).min_w_0())
             .child(
-                label(entry.scope.clone(), 11., p.muted)
+                label(entry.scope.clone(), 10., p.muted)
                     .px(zoom_px(7.))
                     .line_height(ui_px(17.))
                     .font_weight(FontWeight::MEDIUM)
@@ -283,7 +283,7 @@ impl Contexts {
         name = name.child(fill_space()).child(
             label(
                 entry.status.label(),
-                12.,
+                11.,
                 if entry.status == Status::Reported {
                     token("success")
                 } else {
@@ -388,7 +388,7 @@ impl Contexts {
                     .w_full()
                     .gap(zoom_px(10.))
                     .child(
-                        title("Recorded native instructions", 13., p.txt)
+                        title("Recorded native instructions", 12., p.txt)
                             .flex_1()
                             .min_w_0(),
                     )
@@ -419,7 +419,7 @@ impl Contexts {
             return body;
         };
         if !prompt.notice.is_empty() {
-            body = body.child(label(prompt.notice.clone(), 13., p.muted).py(zoom_px(10.)))
+            body = body.child(label(prompt.notice.clone(), 12., p.muted).py(zoom_px(10.)))
         }
         body = body.child(muted(format!(
             "Checked {} · {}",

@@ -158,7 +158,7 @@ impl Contexts {
                 .gap(zoom_px(6.))
                 .flex_none()
                 .child(
-                    crate::appearance::label(label, 13., palette().sub)
+                    crate::appearance::label(label, 12., palette().sub)
                         .font_weight(FontWeight::MEDIUM),
                 )
                 .child(
@@ -256,8 +256,8 @@ impl Contexts {
                 .track_focus(&self.tabs[i])
                 .aria_selected(active)
                 .rounded(px(0.))
-                .text_size(ui_px(if tiny { 12. } else { 13. }))
-                .line_height(ui_px(19.))
+                .text_size(ui_px(if tiny { 11. } else { 12. }))
+                .line_height(ui_px(16.))
                 .font_weight(FontWeight::MEDIUM)
                 .px(zoom_px(if tiny {
                     4.
@@ -289,7 +289,7 @@ impl Contexts {
                         .bg(rgba(p.hover))
                         .px(zoom_px(5.))
                         .flex_none()
-                        .child(label(n, 11., p.muted).line_height(ui_px(16.))),
+                        .child(label(n, 10., p.muted).line_height(ui_px(16.))),
                 );
             }
             tabs = tabs.child(

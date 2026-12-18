@@ -49,6 +49,8 @@ pub struct Picker {
     footer_focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     keys: Option<Subscription>,
+    completion: Option<WeakEntity<TextareaState>>,
+    suggesting: bool,
 }
 
 impl Picker {
@@ -107,11 +109,43 @@ impl Picker {
             footer_focus: cx.focus_handle(),
             bounds: Default::default(),
             keys: None,
+            completion: None,
+            suggesting: false,
         }
     }
     pub fn field(mut self, value: bool) -> Self {
         self.field = value;
         self
+    }
+    /// Attach to the editor's box instead of rendering a trigger. The editor
+    /// keeps focus and its IME. Forward its keys to `handle_key` before
+    /// dispatching submit and editing shortcuts.
+    pub fn completion(mut self, input: &Entity<TextareaState>) -> Self {
+        self.completion = Some(input.downgrade());
+        self.fallback = false;
+        self
+    }
+    /// The editor has already filtered and ranked this list. Replace it in
+    /// place so a late catalog can preserve the active item by identity.
+    pub fn suggestions(
+        &mut self,
+        heading: impl Into<SharedString>,
+        empty: impl Into<SharedString>,
+        options: Vec<Choice>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.completion.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        if !editor.focus_handle(cx).is_focused(w) || editor.read(cx).is_composing() {
+            self.dismiss(cx);
+            return;
+        }
+        self.label = heading.into();
+        self.empty = empty.into();
+        self.set_options(options, "", cx);
+        self.show(w, cx);
     }
     pub fn searchable(mut self, value: bool) -> Self {
         self.searchable = value;
@@ -237,7 +271,7 @@ impl Picker {
         self.options.selected.as_ref()
     }
     pub fn is_open(&self) -> bool {
-        self.keys.is_some()
+        self.keys.is_some() || self.suggesting
     }
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
@@ -261,6 +295,12 @@ impl Picker {
         self.scroll = UniformListScrollHandle::new();
         let id = self.selected().map(|c| c.id.clone());
         self.refilter(id.as_deref());
+        if self.completion.is_some() {
+            self.suggesting = true;
+            cx.emit(Opened);
+            cx.notify();
+            return;
+        }
         self.focus.focus(w, cx);
         if self.searchable {
             self.search.update(cx, |input, cx| {
@@ -284,13 +324,15 @@ impl Picker {
     }
     /// Close without restoring focus, e.g. on navigation or an outside click.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.keys.take().is_some() {
+        if self.keys.take().is_some() || std::mem::take(&mut self.suggesting) {
             cx.notify();
         }
     }
     pub fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
-        self.focus.focus(w, cx);
+        if self.completion.is_none() {
+            self.focus.focus(w, cx);
+        }
     }
     fn choose(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
         if !self.is_open() || self.disabled {
@@ -333,6 +375,34 @@ impl Picker {
         }
         let key = k.key.as_str();
         let was_open = self.is_open();
+        if let Some(input) = &self.completion {
+            if !was_open || k.modifiers.shift {
+                return false;
+            }
+            let Some(editor) = input.upgrade() else {
+                self.dismiss(cx);
+                return false;
+            };
+            if !editor.focus_handle(cx).is_focused(w) || editor.read(cx).is_composing() {
+                self.dismiss(cx);
+                return false;
+            }
+            match key {
+                "escape" => self.dismiss(cx),
+                "enter" | "tab" => self.confirm(w, cx),
+                "up" | "down" | "pageup" | "pagedown" => {
+                    self.options.step(key);
+                    self.reveal();
+                    cx.notify();
+                }
+                // Horizontal arrows, Home/End and ordinary typing belong
+                // to the editor. Caret changes will supply a fresh query.
+                _ => return false,
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         let in_search = self.searchable && self.search.read(cx).focus_handle(cx).is_focused(w);
         let in_footer = self.footer_focus.is_focused(w);
         if !was_open && !self.focus.is_focused(w) {
@@ -608,7 +678,11 @@ impl Picker {
         if c.disabled {
             return item.opacity(0.45);
         }
+        let expected = c.id.clone();
         item.cursor_pointer()
+            .when(self.completion.is_some(), |item| {
+                item.on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            })
             .on_mouse_move(cx.listener(move |s, _, _, cx| {
                 if s.options.highlight != Some(index) {
                     s.options.highlight = Some(index);
@@ -617,7 +691,9 @@ impl Picker {
             }))
             .active(|d| d.bg(rgba(palette().active)))
             .on_click(cx.listener(move |s, _, w, cx| {
-                s.choose(index, w, cx);
+                if s.options.get(index).is_some_and(|item| item.id == expected) {
+                    s.choose(index, w, cx);
+                }
                 cx.stop_propagation();
             }))
     }
@@ -631,7 +707,11 @@ impl Picker {
         let start = visible.origin + point(margin, margin);
         let end = visible.bottom_right() - point(margin, margin);
         let width = ui_px(self.wide)
-            .max(bounds.size.width)
+            .max(if self.suggesting {
+                px(0.)
+            } else {
+                bounds.size.width
+            })
             .min(end.x - start.x)
             .max(px(1.));
         let stacked = self
@@ -644,6 +724,8 @@ impl Picker {
             + px(2.)
             + if self.searchable {
                 button_height() + gap
+            } else if self.suggesting {
+                ui_px(22.) + gap
             } else {
                 px(0.)
             }
@@ -674,7 +756,7 @@ impl Picker {
         };
         let y = if !enough {
             start.y
-        } else if below < height && above > below {
+        } else if (self.suggesting && above >= height) || (below < height && above > below) {
             bounds.top() - gap - height
         } else {
             bounds.bottom() + gap
@@ -702,7 +784,16 @@ impl Picker {
                     s.dismiss(cx);
                 }
             }));
-        if self.searchable {
+        if self.suggesting {
+            popup = popup.child(
+                row()
+                    .h(ui_px(22.))
+                    .px(zoom_px(9.))
+                    .w_full()
+                    .flex_none()
+                    .child(label(self.label.clone(), 12., p.muted).truncate()),
+            );
+        } else if self.searchable {
             popup = popup.child(
                 row().h(button_height()).flex_none().w_full().child(
                     div().flex_1().min_w_0().child(
@@ -795,6 +886,27 @@ impl Picker {
 }
 impl Render for Picker {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.completion.is_some() {
+            let open = self.is_open();
+            let bounds = self.bounds.clone();
+            let measured = bounds.get().size.width > px(0.);
+            return div()
+                .absolute()
+                .inset_0()
+                .child(
+                    canvas(
+                        move |at, w, _| {
+                            if bounds.replace(at) != at && open {
+                                w.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .when(open && measured, |d| d.child(self.popover(w, cx)));
+        }
         div()
             .min_w_0()
             .relative()

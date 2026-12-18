@@ -1,0 +1,117 @@
+{
+  "at": 1770000000000,
+  "cores": 32,
+  "cpu": {
+    "total": 47.5,
+    "studio": 18.3
+  },
+  "memory": {
+    "total": 68719476736,
+    "used": 22548578304,
+    "studio": 8589934592
+  },
+  "gpu": {
+    "total": 22,
+    "studio": 4.8
+  },
+  "history": [
+    [1769999987000, 31, 15, 21474836480, 7516192768, null, null],
+    [1769999989500, 41, 24, 21474836480, 8589934592, 13, 2],
+    [1769999993000, 39, 21, 22548578304, 8589934592, 31, 4],
+    [1770000000000, 47.5, 18.3, 22548578304, 8589934592, 22, 4.8]
+  ],
+  "details": {
+    "owners": [
+      {
+        "owner": {
+          "chat": "app"
+        },
+        "studio": true,
+        "processes": 9,
+        "cpu": 11.5,
+        "memory": 3221225472,
+        "gpu": 4.8,
+        "gpuMemory": 1073741824,
+        "ended": 4,
+        "programs": [
+          {
+            "name": "cargo.exe",
+            "processes": 2,
+            "cpu": 9.1,
+            "memory": 2147483648
+          },
+          {
+            "name": "Ubuntu",
+            "distribution": "Ubuntu",
+            "processes": 7,
+            "cpu": 2.4,
+            "memory": 1073741824,
+            "gpu": 3.7,
+            "gpuMemory": 1073741824
+          }
+        ]
+      },
+      {
+        "owner": "app",
+        "studio": true,
+        "processes": 2,
+        "cpu": 6.8,
+        "memory": 5368709120,
+        "ended": 0,
+        "programs": []
+      },
+      {
+        "owner": "user",
+        "studio": false,
+        "processes": 9,
+        "cpu": 28,
+        "memory": 8589934592,
+        "gpu": 17.2,
+        "ended": 0,
+        "programs": [
+          {
+            "name": "Editor",
+            "processes": 9,
+            "cpu": 28,
+            "memory": 8589934592
+          }
+        ]
+      },
+      {
+        "owner": {
+          "session": "codex"
+        },
+        "studio": false,
+        "processes": 1,
+        "cpu": 1.2,
+        "memory": 3221225472,
+        "ended": 0,
+        "programs": []
+      }
+    ],
+    "adapters": [
+      {
+        "name": "Graphics adapter",
+        "utilization": 22,
+        "studio": 4.8,
+        "engines": [
+          {
+            "kind": "3D",
+            "utilization": 22
+          },
+          {
+            "kind": "VideoDecode",
+            "utilization": 5.8
+          },
+          {
+            "kind": "Compute",
+            "utilization": 9
+          }
+        ],
+        "memoryUsed": 4294967296,
+        "memoryTotal": 17179869184,
+        "studioMemory": 1073741824
+      }
+    ]
+  }
+}

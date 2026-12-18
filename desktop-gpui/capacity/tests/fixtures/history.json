@@ -1,0 +1,164 @@
+[
+  {
+    "id": "measure",
+    "conversationId": "bench",
+    "purpose": "Measure startup time",
+    "minutes": 2,
+    "askedAt": 1769999114000,
+    "openedAt": 1769999220000,
+    "endedAt": 1769999298000,
+    "endedBy": "released",
+    "waitedMs": 106000,
+    "windowMs": 78000,
+    "lullMs": 72000,
+    "contaminated": true,
+    "ranBeside": [
+      {
+        "conversationId": "ui",
+        "label": "Automated checks",
+        "ms": 38000
+      },
+      {
+        "owner": {
+          "session": "claude-cli"
+        },
+        "name": "Claude",
+        "ms": 28000,
+        "cpuAverage": 1.2,
+        "cpuPeak": 4.3
+      }
+    ],
+    "blockers": [
+      {
+        "conversationId": "data",
+        "label": "handing over",
+        "ms": 25000
+      },
+      {
+        "conversationId": "game",
+        "label": "`cargo test`",
+        "ms": 62000
+      }
+    ],
+    "others": [
+      {
+        "conversationId": "data",
+        "label": "Testing data",
+        "ms": 20000
+      }
+    ],
+    "idle": [
+      {
+        "conversationId": "agent",
+        "label": "Monitor",
+        "ms": 4000
+      }
+    ],
+    "held": {
+      "chats": 2,
+      "ms": 58000,
+      "refused": 1,
+      "causes": [
+        {
+          "conversationId": "engine",
+          "label": "Rust build",
+          "ms": 45000
+        },
+        {
+          "conversationId": "map",
+          "label": "Renderer",
+          "ms": 13000
+        }
+      ]
+    },
+    "asks": [
+      {
+        "conversationId": "data",
+        "readMs": 6000,
+        "endedMs": 25000,
+        "ended": "handed over",
+        "programs": [
+          {
+            "name": "Studio preview",
+            "outcome": "closed"
+          }
+        ]
+      }
+    ],
+    "stopped": [
+      {
+        "by": "data",
+        "conversationId": "agent",
+        "background": true,
+        "programs": [
+          {
+            "name": "Compiler",
+            "outcome": "ended"
+          }
+        ]
+      }
+    ],
+    "frozen": [
+      {
+        "conversationId": "tests",
+        "name": "node.exe",
+        "processes": 3
+      }
+    ],
+    "machine": {
+      "samples": 45,
+      "cpuAverage": 17.2,
+      "cpuPeak": 32.1,
+      "holderAverage": 4.9,
+      "insideWsl": true,
+      "othersAverage": 8.8,
+      "othersPeak": 13,
+      "memoryTotal": 68719476736,
+      "memoryUsedPeak": 55124381696,
+      "memoryAvailableLeast": 13308248064,
+      "programs": [
+        {
+          "name": "cargo.exe",
+          "owner": {
+            "chat": "game"
+          },
+          "processes": 4,
+          "cpuAverage": 3.1,
+          "cpuPeak": 6.7,
+          "memoryPeak": 73323392
+        },
+        {
+          "name": "Renderer",
+          "owner": "user",
+          "processes": 1,
+          "cpuAverage": 2.1,
+          "cpuPeak": 4.2,
+          "memoryPeak": 1073741824
+        }
+      ]
+    }
+  },
+  {
+    "id": "older",
+    "conversationId": "engine",
+    "purpose": "Check serial build",
+    "askedAt": 1769999010000,
+    "endedAt": 1769999049000,
+    "endedBy": "reply"
+  },
+  {
+    "id": "turn",
+    "kind": "turn",
+    "conversationId": "land",
+    "name": "the landing of team/site",
+    "landing": true,
+    "purpose": "Publish the sidebar",
+    "askedAt": 1769999640000,
+    "grantedAt": 1769999710000,
+    "endedAt": 1769999766000,
+    "endedBy": "train",
+    "waitedMs": 70000,
+    "heldMs": 56000,
+    "waiting": 2
+  }
+]

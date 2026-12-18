@@ -1,0 +1,337 @@
+{
+  "revision": 31,
+  "reservations": [
+    {
+      "id": "bench",
+      "conversationId": "bench",
+      "purpose": "Compare frame times",
+      "scope": "gpu",
+      "phase": "draining",
+      "askedAt": 1769999820000,
+      "holdsAt": 1769999880000,
+      "minutes": 4.5,
+      "waitingFor": [
+        {
+          "conversationId": "app",
+          "label": "`cargo build` · web app",
+          "since": 1769999879000
+        },
+        {
+          "conversationId": "game",
+          "label": "handing over",
+          "handOver": true,
+          "since": 1769999968000
+        }
+      ],
+      "held": 3
+    },
+    {
+      "id": "measure2",
+      "conversationId": "map",
+      "purpose": "Measure startup",
+      "scope": "computer",
+      "phase": "queued",
+      "askedAt": 1769999924000,
+      "waitingFor": [],
+      "held": 0
+    }
+  ],
+  "turns": [
+    {
+      "id": "publish",
+      "conversationId": "land",
+      "name": "the landing of team/site",
+      "landing": true,
+      "purpose": "Publish the sidebar",
+      "askedAt": 1769999831000,
+      "grantedAt": 1769999835000,
+      "stalledAt": 1769999949000
+    },
+    {
+      "id": "review",
+      "conversationId": "review",
+      "name": "the landing of team/site",
+      "landing": true,
+      "purpose": "Ship search",
+      "askedAt": 1769999917000
+    },
+    {
+      "id": "named",
+      "conversationId": "data",
+      "name": "Fixtures",
+      "landing": false,
+      "purpose": "Regenerate sample data",
+      "askedAt": 1769999883000,
+      "grantedAt": 1769999890000,
+      "keptUntil": 1770000090000
+    },
+    {
+      "id": "named2",
+      "conversationId": "seed",
+      "name": "fixtures",
+      "landing": false,
+      "purpose": "Check offline backups",
+      "askedAt": 1769999981000
+    }
+  ],
+  "waiting": ["ui", "phone", "agent"],
+  "waits": [
+    {
+      "conversationId": "ui",
+      "label": "`npm run check`",
+      "since": 1769999940000
+    },
+    {
+      "conversationId": "phone",
+      "label": "`npm run test`",
+      "since": 1769999916000
+    },
+    {
+      "conversationId": "agent",
+      "label": "Run `cargo check`",
+      "since": 1769999997700
+    }
+  ],
+  "slots": [
+    {
+      "conversationId": "bridge",
+      "label": "`cargo test --all`",
+      "weight": "build",
+      "since": 1769999925000,
+      "why": "slots"
+    },
+    {
+      "conversationId": "engine",
+      "label": "`cargo build --release`",
+      "weight": "build",
+      "since": 1769999926000,
+      "why": "line"
+    },
+    {
+      "conversationId": "stats",
+      "label": "`node tests/ui.mjs`",
+      "weight": "run",
+      "since": 1769999929000,
+      "why": "room",
+      "need": 2147483648
+    },
+    {
+      "conversationId": "small",
+      "label": "`cargo check`",
+      "weight": "light",
+      "since": 1769999945000,
+      "why": "memory",
+      "need": 1536000000
+    },
+    {
+      "conversationId": "free",
+      "label": "`node tests/desktop.mjs`",
+      "weight": "run",
+      "since": 1769999992000,
+      "granted": true
+    }
+  ],
+  "buildSlots": 4,
+  "builds": {
+    "running": [
+      {
+        "conversationId": "app",
+        "label": "Build web app"
+      },
+      {
+        "label": "rustc.exe"
+      },
+      {
+        "conversationId": "train:team/site",
+        "label": "Pipeline"
+      }
+    ],
+    "slots": 4,
+    "available": 1111111111
+  },
+  "works": [
+    {
+      "conversationId": "app",
+      "weight": "build",
+      "label": "Build the shell `cargo build`",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "waitedMs": 83000
+    },
+    {
+      "conversationId": "game",
+      "weight": "run",
+      "label": "`pnpm test`",
+      "since": 1769999935000,
+      "bytes": 4294967296,
+      "run": "tests"
+    },
+    {
+      "conversationId": "game",
+      "weight": "run",
+      "label": "Run a scene",
+      "since": 1769999999998,
+      "bytes": 4294967296,
+      "run": "editor",
+      "waitedMs": 8000
+    },
+    {
+      "conversationId": "kit",
+      "weight": "light",
+      "label": "`cd packages && cargo check`",
+      "since": 1769999999000,
+      "bytes": 4294967296
+    },
+    {
+      "conversationId": "app",
+      "weight": "run",
+      "label": "`pnpm test`",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "run": "tests"
+    },
+    {
+      "conversationId": "workflow:w1:j1",
+      "weight": "run",
+      "label": "`pnpm game`",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "run": "game"
+    },
+    {
+      "conversationId": "screen:s1:j1",
+      "weight": "run",
+      "label": "`pnpm view`",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "run": "tests"
+    },
+    {
+      "conversationId": "train:team/site",
+      "weight": "build",
+      "label": "Land branches",
+      "since": 1769999898000,
+      "bytes": 4294967296
+    }
+  ],
+  "trains": [
+    {
+      "id": "train:team/site",
+      "repository": "team/site",
+      "startedAt": 1769999973000,
+      "cars": [
+        {
+          "id": "design",
+          "conversationId": "design",
+          "purpose": "Check all changes",
+          "branch": "fix/search",
+          "sha": "eb7294c",
+          "queuedAt": 1769999930000,
+          "riding": true
+        },
+        {
+          "id": "docs",
+          "conversationId": "docs",
+          "purpose": "Check all changes",
+          "branch": "feat/layout",
+          "sha": "eb7294c",
+          "queuedAt": 1769999930000,
+          "riding": true
+        },
+        {
+          "id": "tests",
+          "conversationId": "tests",
+          "purpose": "Check all changes",
+          "branch": "feat/tests",
+          "sha": "eb7294c",
+          "queuedAt": 1769999930000,
+          "riding": false
+        },
+        {
+          "id": "models",
+          "conversationId": "models",
+          "purpose": "Check all changes",
+          "branch": "feat/models",
+          "sha": "eb7294c",
+          "queuedAt": 1769999930000,
+          "riding": false
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": 1,
+      "from": "bench",
+      "to": "ui",
+      "sentAt": 1769999998500,
+      "handOver": true
+    },
+    {
+      "id": 2,
+      "from": "ui",
+      "to": "game",
+      "sentAt": 1769999994000
+    },
+    {
+      "id": 3,
+      "from": "app",
+      "to": "game",
+      "sentAt": 1769999999700
+    }
+  ],
+  "grants": [
+    {
+      "conversationId": "app",
+      "weight": "build",
+      "since": 1769999898000,
+      "bytes": 4294967296
+    },
+    {
+      "conversationId": "game",
+      "weight": "run",
+      "since": 1769999935000,
+      "bytes": 4294967296,
+      "label": "`pnpm test`"
+    },
+    {
+      "conversationId": "game",
+      "weight": "run",
+      "since": 1769999999998,
+      "bytes": 4294967296
+    },
+    {
+      "conversationId": "kit",
+      "weight": "light",
+      "since": 1769999999000,
+      "bytes": 4294967296,
+      "label": "`cd packages && cargo check`"
+    },
+    {
+      "conversationId": "app",
+      "weight": "run",
+      "since": 1769999898000,
+      "bytes": 4294967296
+    },
+    {
+      "conversationId": "workflow:w1:j1",
+      "weight": "run",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "label": "`pnpm game`"
+    },
+    {
+      "conversationId": "screen:s1:j1",
+      "weight": "run",
+      "since": 1769999898000,
+      "bytes": 4294967296
+    },
+    {
+      "conversationId": "train:team/site",
+      "weight": "build",
+      "since": 1769999898000,
+      "bytes": 4294967296,
+      "label": "Land branches"
+    }
+  ]
+}

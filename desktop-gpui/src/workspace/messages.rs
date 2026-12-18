@@ -402,8 +402,36 @@ impl Studio {
         controls = controls
             .child(self.disclosure(time_key, time, expanded, cx))
             .children(requests);
+        if !message.running() {
+            let id = chat.id.clone();
+            let reply = message.id.clone();
+            controls = controls.child(
+                self.symbol(
+                    format!("time-report-{reply}"),
+                    "Time report",
+                    "chart-no-axes-gantt",
+                    cx,
+                    move |s, w, cx| s.show_times(&id, Some(reply.clone()), w, cx),
+                )
+                .size(control_px(26.)),
+            );
+        }
         let usage = message.get("usage");
         if expanded {
+            if let Some(r) = &self.ws().reports {
+                let uses = message
+                    .run_id
+                    .as_deref()
+                    .map_or(&[][..], |id| r.estimates.run(id));
+                for total in studio_usage::limit_totals(uses) {
+                    body = body.child(
+                        row()
+                            .gap(zoom_px(9.))
+                            .child(label(total.name(true), 12., p.muted))
+                            .child(label(total.value(), 12., p.sub)),
+                    );
+                }
+            }
             for (k, title_text) in [
                 ("input", "Input"),
                 ("output", "Output"),

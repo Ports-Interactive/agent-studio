@@ -35,8 +35,30 @@ export async function exerciseViewer(desktop) {
     const screen = async (stage) => {
       await page.waitForTimeout(280);
       const path = join(out, name + '-' + stage + '.png');
-      await page.screenshot({ path, scale: 'css' });
-      console.log(name, stage);
+      // An event reaching Rust doesn't prove the GPU presented a frame. Wait
+      // for the compositor without injecting an input that might fix a blank.
+      const deadline = Date.now() + 5500;
+      let blank = 0;
+      for (;;) {
+        const screenshot = await page.screenshot({ path, scale: 'css' });
+        const painted = await page.evaluate(async (png) => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + png;
+          await image.decode();
+          const node = document.createElement('canvas');
+          node.width = image.width;
+          node.height = image.height;
+          const brush = node.getContext('2d');
+          brush.drawImage(image, 0, 0);
+          const { data } = brush.getImageData(0, 0, image.width, image.height);
+          return new Set(new Uint32Array(data.buffer)).size > 16;
+        }, screenshot.toString('base64'));
+        if (painted) break;
+        blank++;
+        assert(Date.now() < deadline, name + ' ' + stage + ' stayed blank');
+        await pause(150);
+      }
+      console.log(name, stage, blank ? 'compositor retries ' + blank : '');
     };
     const until = async (predicate, what, ms = 18000) => {
       const start = Date.now();
@@ -276,6 +298,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (desktop.sample) {
+        const { reports } = await import('./reports.mjs');
+        await reports({sample:desktop.sample, until, press:button, state, shot:screen, page, name});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--prose')) {
         const chat = desktop.saved().chats[0];
         if (!ready.messages) {

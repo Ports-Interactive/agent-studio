@@ -93,6 +93,7 @@ impl Studio {
                 && ws.panel.is_none()
                 && !self.drawer
                 && ws.media.preview.is_none()
+                && !ws.time_overlay()
                 && ws.content.grid.borrow().visible.contains(&key)
         }) else {
             engine.complete(id, Err("The viewer is closed.".into()));

@@ -376,6 +376,7 @@ impl Studio {
                     self.start_viewers(w, cx);
                     self.start_flows(w, cx);
                     self.start_usage(w, cx);
+                    self.start_reports(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
                     self.restore_limits(w, cx);
@@ -401,7 +402,12 @@ impl Studio {
                     self.ws().workflow_catalog(cx);
                 }
                 #[cfg(target_family = "wasm")]
-                self.ws().workflow_chats(&charts, cx);
+                {
+                    self.ws().workflow_chats(&charts, cx);
+                    if !first && (!charts.is_empty() || meta.is_some() || !remove.is_empty()) {
+                        self.ws_mut().report_changes(&charts, cx)
+                    }
+                }
                 self.reconcile_flow(w, cx);
                 self.reconcile_interviews(w, cx);
                 if alerts && !first {

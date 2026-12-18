@@ -12,7 +12,7 @@ mod view;
 
 #[derive(Default)]
 pub(super) struct Usage {
-    readings: UsageReadings,
+    pub(super) readings: UsageReadings,
     plans: continuation::Plans,
     shown: ShownLimits,
     pending: HashMap<String, Poll>,
@@ -268,6 +268,7 @@ impl Studio {
             connection_id: id.to_string(),
             snapshot: json!(snapshot),
         });
+        ws.report_changes(&[], cx);
         self.persist_usage(cx);
     }
 

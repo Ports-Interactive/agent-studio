@@ -95,8 +95,11 @@ impl Studio {
                 ws.store.saved(rev);
                 if let Some(patch) = ws.sync.committed.take() {
                     ws.workflow_chats(&patch.upsert, cx);
+                    ws.report_changes(&patch.upsert, cx);
                     #[cfg(not(target_family = "wasm"))]
-                    if let Err(e) = ws.workflow_action(studio_workflow::WorkflowAction::Sync(patch))
+                    if ws.flows.is_some()
+                        && let Err(e) =
+                            ws.workflow_action(studio_workflow::WorkflowAction::Sync(patch))
                     {
                         ws.warning = Some(e);
                     }
@@ -133,7 +136,7 @@ impl Studio {
         {
             let rev = patch.revision;
             ws.sync.saving = Some(rev);
-            if ws.flows.is_some() {
+            if ws.flows.is_some() || ws.reports.is_some() {
                 ws.sync.committed = Some(patch.clone());
             }
             #[cfg(not(target_family = "wasm"))]

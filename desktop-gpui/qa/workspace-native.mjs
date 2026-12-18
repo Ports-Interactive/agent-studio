@@ -44,6 +44,12 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+let sample;
+if(process.argv.includes('--reports')) {
+  assert(!fixture,'Requires a new QA profile');
+  const {addReports}=await import('./reports.mjs');
+  sample=addReports(profile);
+}
 const panic = join(out, 'panic.txt');
 const env = Object.fromEntries(
   [
@@ -374,6 +380,10 @@ async function paired() {
       const { nativeUsage } = await import('./usage.mjs');
       await nativeUsage({ profile, press, until, send, shot, saved });
     }
+    if(sample) {
+      const {reports}=await import('./reports.mjs');
+      await reports({sample,until,press,state:()=>frame.state,click,input,shot});
+    }
     let navigation;
     if (process.argv.includes('--navigation')) {
       const { nativeNavigation }=await import('./navigation.mjs');
@@ -389,7 +399,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation });
+    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample });
   } finally {
     await relay.close();
   }
@@ -850,6 +860,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--reports') ||
     process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
     process.argv.includes('--paired-limits') ||
@@ -1009,6 +1020,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--reports',
         '--prose',
         '--alerts',
         '--paired-limits',

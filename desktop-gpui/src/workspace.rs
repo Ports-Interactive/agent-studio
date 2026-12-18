@@ -11,6 +11,7 @@ use studio_domain::{
     Properties, Provider, Run as Dispatch, RunOptions, Scratch, Settings, Status, Store, Update,
     decode, millis, new_id,
 };
+mod accounting;
 mod commands;
 mod composer;
 mod content;
@@ -85,6 +86,7 @@ enum Signal {
 enum Page {
     #[default]
     Chats,
+    Cost,
     Connections,
     Settings,
 }
@@ -154,6 +156,7 @@ pub(super) struct Workspace {
     loading: HashSet<String>,
     statuses: HashMap<String, Value>,
     models: HashMap<String, Vec<Value>>,
+    reports: Option<accounting::Accounting>,
     usage: usage::Usage,
     alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
@@ -222,6 +225,7 @@ impl Workspace {
             loading: HashSet::new(),
             statuses: HashMap::new(),
             models: HashMap::new(),
+            reports: None,
             usage: usage::Usage::default(),
             alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
@@ -448,6 +452,7 @@ impl Studio {
                     self.load_preferences(cx);
                     self.setup_bridge(w, cx);
                     self.start_usage(w, cx);
+                    self.start_reports(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
                     self.restore_limits(w, cx);
@@ -522,6 +527,7 @@ impl Studio {
                 self.ws_mut().loading.remove(&id);
                 let hydrated = result.and_then(|chat| self.ws_mut().store.hydrate(*chat));
                 self.flow_loaded(&id, &hydrated, w, cx);
+                self.time_ready(&id, hydrated.is_ok(), w, cx);
                 if hydrated.is_ok() {
                     self.ws_mut().track_limit(&id);
                     self.check_limits(w, cx);

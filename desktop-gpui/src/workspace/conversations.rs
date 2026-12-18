@@ -77,6 +77,7 @@ impl Studio {
         if self.ws().page == Page::Settings {
             self.leave_appearance(cx);
         }
+        self.exit_reports(w, cx);
         let previous = self.ws().active.clone();
         if previous != id {
             self.select_document_chat(&id);

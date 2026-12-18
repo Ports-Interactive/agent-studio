@@ -126,6 +126,7 @@ impl Studio {
                     ws.usage.shown = previous;
                 }
                 ws.usage.cache = Some(store);
+                ws.report_changes(&[], cx);
                 if ws.usage.dirty {
                     s.persist_usage(cx);
                 }

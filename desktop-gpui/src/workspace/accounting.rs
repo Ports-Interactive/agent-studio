@@ -1,0 +1,302 @@
+//! One ordered report stream per workspace. All expensive attribution and
+//! time-series work is owned by studio-usage, on a thread or Web Worker.
+use super::*;
+use crate::reports::{Event as UiEvent, Page as ReportPage, Reports};
+use studio_usage::{
+    LimitUseEstimate, ReportAction as Job, ReportEvent as ResultEvent, ReportWorker,
+};
+
+pub(super) struct Accounting {
+    pub(super) view: Entity<Reports>,
+    worker: ReportWorker,
+    revision: u64,
+    queued: HashSet<String>,
+    pending: bool,
+    sent: u64,
+    pub(super) estimates: LimitUseEstimate,
+    time: Option<String>,
+    waiting: Option<(String, Option<String>)>,
+}
+impl Workspace {
+    pub(super) fn time_overlay(&self) -> bool {
+        self.reports.as_ref().is_some_and(|r| r.time.is_some())
+    }
+    fn submit_reports(&mut self) -> Result<(), String> {
+        let Some(r) = self.reports.as_mut() else {
+            return Ok(());
+        };
+        r.revision += 1;
+        let changed = r
+            .queued
+            .drain()
+            .filter_map(|id| self.store.snapshot(&id))
+            .collect();
+        r.pending = false;
+        r.worker.send(Job::Sync {
+            id: r.revision,
+            changed,
+            order: self.store.order().to_vec(),
+            fleet: Arc::new(self.store.meta.fleet.clone()),
+            live: self.usage.readings.raw().values().cloned().collect(),
+            now_ms: millis(),
+        })?;
+        r.sent = r.revision;
+        Ok(())
+    }
+    /// Coalesce successive saves of a streaming reply. Do not drop LimitChanges
+    /// received while waiting, including deltas from earlier sync revisions.
+    pub(super) fn report_changes(&mut self, items: &[Arc<Conversation>], cx: &mut Context<Studio>) {
+        let Some(r) = self.reports.as_mut() else {
+            return;
+        };
+        for c in items {
+            r.queued.insert(c.id.clone());
+            if r.time.as_deref() == Some(c.id.as_str())
+                && let Some(chat) = self.store.snapshot(&c.id)
+            {
+                r.view.update(cx, |v, cx| v.update_chat(chat, cx))
+            }
+        }
+        if r.pending {
+            return;
+        }
+        r.pending = true;
+        let id = r.view.entity_id();
+        let sent = r.sent;
+        cx.spawn(async move |weak, app| {
+            app.background_executor()
+                .timer(Duration::from_millis(280))
+                .await;
+            let _ = weak.update(app, |s, cx| {
+                if s.ws()
+                    .reports
+                    .as_ref()
+                    .is_some_and(|r| r.view.entity_id() == id && r.pending && r.sent == sent)
+                    && let Err(e) = s.ws_mut().submit_reports()
+                {
+                    s.warn(e, cx)
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Studio {
+    pub(super) fn start_reports(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (worker, out) = match ReportWorker::new() {
+            Ok(v) => v,
+            Err(e) => return self.warn(e, cx),
+        };
+        let probe = self.ws().inspect.clone();
+        let view = cx.new(|cx| {
+            let v = Reports::new(w, cx);
+            if let Some(mark) = probe {
+                v.inspect(move |id| mark.bounds(id.into()).into_any_element(), cx)
+            } else {
+                v
+            }
+        });
+        let instance = view.entity_id();
+        cx.subscribe_in(&view, w, move |s, _, event: &UiEvent, w, cx| {
+            if s.ws()
+                .reports
+                .as_ref()
+                .is_some_and(|r| r.view.entity_id() == instance)
+            {
+                s.report_request(event.clone(), w, cx)
+            }
+        })
+        .detach();
+        let queued = self.ws().store.order().iter().cloned().collect();
+        self.ws_mut().reports = Some(Accounting {
+            view,
+            worker,
+            queued,
+            revision: 0,
+            pending: false,
+            sent: 0,
+            estimates: Default::default(),
+            time: None,
+            waiting: None,
+        });
+        if let Err(e) = self.ws_mut().submit_reports() {
+            self.warn(e, cx)
+        }
+        cx.spawn(async move |weak, app| {
+            while let Ok(event) = out.recv().await {
+                let keep = weak.update(app, |s, cx| {
+                    let Some(r) = s
+                        .ws_mut()
+                        .reports
+                        .as_mut()
+                        .filter(|r| r.view.entity_id() == instance)
+                    else {
+                        return false;
+                    };
+                    match event {
+                        ResultEvent::Limits { id, changes } => {
+                            changes.apply(&mut r.estimates);
+                            if id == r.sent {
+                                r.view.update(cx, |v, cx| v.refresh(cx))
+                            }
+                        }
+                        ResultEvent::Error { id, message } if id < 1 << 63 => s.warn(message, cx),
+                        event => r.view.update(cx, |v, cx| v.accept(event, cx)),
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn report_request(&mut self, event: UiEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let (id, job) = match event {
+            UiEvent::Closed => {
+                if let Some(r) = &mut self.ws_mut().reports {
+                    r.time = None;
+                    r.waiting = None;
+                }
+                if self.ws().page == Page::Cost {
+                    self.visit(Page::Chats, w, cx)
+                }
+                cx.notify();
+                return;
+            }
+            UiEvent::Flash(text) => {
+                self.warn(text, cx);
+                return;
+            }
+            UiEvent::Cost {
+                id,
+                choices,
+                plot_width,
+            } => {
+                let colors = self
+                    .ws()
+                    .store
+                    .meta
+                    .list("accountColors")
+                    .iter()
+                    .filter_map(|v| {
+                        Some((
+                            v["accountId"].as_str()?.to_string(),
+                            v["color"].as_str()?.to_string(),
+                        ))
+                    })
+                    .collect();
+                (
+                    id,
+                    Job::Cost {
+                        id,
+                        choices,
+                        colors,
+                        plot_width,
+                    },
+                )
+            }
+            UiEvent::Time { id, chat, reply_id } => (id, Job::Time { id, chat, reply_id }),
+        };
+        if let Some(r) = &self.ws().reports
+            && let Err(message) = r.worker.send(job)
+        {
+            r.view
+                .update(cx, |v, cx| v.accept(ResultEvent::Error { id, message }, cx))
+        }
+    }
+    pub(super) fn exit_reports(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.ws_mut().reports {
+            r.waiting = None;
+            r.time = None;
+            if r.view.read(cx).page() != ReportPage::Closed {
+                r.view.update(cx, |v, cx| v.close(w, cx));
+            }
+        }
+    }
+    pub(super) fn show_costs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ws().reports.is_none() {
+            return self.warn("Report worker unavailable.", cx);
+        }
+        if let Err(e) = self.ws_mut().submit_reports() {
+            return self.warn(e, cx);
+        }
+        self.ws()
+            .reports
+            .as_ref()
+            .unwrap()
+            .view
+            .update(cx, |v, cx| v.show_cost(w, cx));
+    }
+    pub(super) fn time_ready(
+        &mut self,
+        id: &str,
+        loaded: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(r) = &mut self.ws_mut().reports else {
+            return;
+        };
+        if r.waiting.as_ref().is_some_and(|(key, _)| key == id)
+            && let Some((_, reply)) = r.waiting.take()
+            && loaded
+        {
+            self.show_times(id, reply, w, cx)
+        }
+    }
+    pub(super) fn show_times(
+        &mut self,
+        id: &str,
+        reply: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ws().active != id || self.ws().page != Page::Chats {
+            return;
+        }
+        let Some(chat) = self.ws().store.snapshot(id) else {
+            return;
+        };
+        if reply
+            .as_ref()
+            .is_some_and(|key| !chat.messages.iter().any(|m| m.id == *key))
+        {
+            return;
+        }
+        let light = self.ws().store.is_light(id);
+        let Some(r) = &mut self.ws_mut().reports else {
+            return self.warn("Report worker unavailable.", cx);
+        };
+        if light {
+            r.waiting = Some((id.into(), reply));
+            return self.hydrate(id.into(), cx);
+        }
+        r.time = Some(id.into());
+        r.view.update(cx, |v, cx| v.show_time(chat, reply, w, cx));
+        self.stop_scroll();
+        cx.notify();
+    }
+    pub(super) fn cost_view(&self, cx: &Context<Self>) -> Div {
+        let mut body = col().size_full().min_h_0().child(
+            row()
+                .w_full()
+                .flex_none()
+                .px(zoom_px(14.))
+                .pt(zoom_px(6.))
+                .justify_end()
+                .child(
+                    self.symbol("exit-cost", "Close cost report", "x", cx, |s, w, cx| {
+                        s.visit(Page::Chats, w, cx)
+                    }),
+                ),
+        );
+        if let Some(report) = &self.ws().reports {
+            body = body.child(col().w_full().min_h_0().flex_1().child(report.view.clone()))
+        }
+        body
+    }
+}

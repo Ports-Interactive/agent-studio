@@ -23,9 +23,11 @@ pub mod device_prefs;
 mod engine;
 pub mod history;
 pub mod interview;
+pub mod library;
 mod preview;
 pub mod prose;
 mod reasoning;
+pub mod reports;
 #[cfg(not(target_family = "wasm"))]
 mod resources;
 mod scroll;

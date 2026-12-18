@@ -66,6 +66,9 @@ impl Studio {
     }
     pub(super) fn visit(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         let previous = self.ws().page;
+        if page != previous || self.ws().time_overlay() {
+            self.exit_reports(w, cx)
+        }
         if page != previous && previous == Page::Chats {
             self.hide_interviews(cx);
         }
@@ -90,6 +93,7 @@ impl Studio {
                 self.overlay_focus.focus(w, cx);
                 self.refresh_accounts(w, cx);
             }
+            Page::Cost => self.show_costs(w, cx),
             Page::Settings => self.enter_appearance(w, cx),
         }
         cx.notify();
@@ -136,9 +140,21 @@ impl Studio {
             return;
         }
         #[cfg(not(target_family = "wasm"))]
-        if k.modifiers.control && k.key == "v" && self.paste_images(w, cx) {
+        if k.modifiers.control
+            && k.key == "v"
+            && !self.ws().time_overlay()
+            && self.paste_images(w, cx)
+        {
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if self.ws().time_overlay()
+            || (self.ws().page == Page::Cost
+                && self.ws().panel.is_none()
+                && !self.drawer
+                && k.key == "escape")
+        {
             return;
         }
         let ctrl = k.modifiers.control;
@@ -193,6 +209,7 @@ impl Studio {
         let name = match ws.page {
             Page::Connections => "Connections",
             Page::Settings => "Settings",
+            Page::Cost => "Cost report",
             Page::Chats if ws.workflow_mode() => ws
                 .workflow_view()
                 .and_then(|v| v.read(cx).current())
@@ -519,6 +536,7 @@ impl Studio {
                 Page::Settings => {
                     frame = frame.child(self.appearance_panel(available - 2., high - 2., cx))
                 }
+                Page::Cost => frame = frame.child(self.cost_view(cx)),
                 Page::Connections => frame = frame.child(self.accounts(available, w, cx)),
             }
             middle = middle.child(frame);
@@ -551,6 +569,11 @@ impl Studio {
             }
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
+            }
+            if self.ws().time_overlay()
+                && let Some(r) = &self.ws().reports
+            {
+                root = root.child(div().absolute().inset_0().occlude().child(r.view.clone()));
             }
             root = root
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
@@ -635,6 +658,7 @@ impl Studio {
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
         let report=probe.as_ref().map(|_|json!({
+            "reports":ws.reports.as_ref().map(|r|r.view.read(cx).report()),
             "workflows":ws.workflow_view().map(|v|v.read(cx).report()),
             "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),
             "error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),

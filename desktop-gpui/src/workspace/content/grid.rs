@@ -207,8 +207,11 @@ impl Studio {
                     )),
             );
         }
-        let mut blocked =
-            self.drawer || ws.panel.is_some() || ws.media.preview.is_some() || self.drag != 0;
+        let mut blocked = self.drawer
+            || ws.panel.is_some()
+            || ws.media.preview.is_some()
+            || self.drag != 0
+            || ws.time_overlay();
         #[cfg(target_family = "wasm")]
         {
             blocked |= self.install_open();

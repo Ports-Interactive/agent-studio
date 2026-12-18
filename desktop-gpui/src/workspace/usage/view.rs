@@ -429,13 +429,19 @@ impl Studio {
             }
         }
         panel = panel.child(info);
-        panel.child(row().w_full().justify_end().child(self.pill(
-            "refresh-usage",
-            "Refresh",
-            false,
-            cx,
-            Self::refresh_usage,
-        )))
+        panel.child(
+            row()
+                .w_full()
+                .justify_between()
+                .flex_wrap()
+                .gap(zoom_px(4.))
+                .child(
+                    self.pill("cost-report", "Cost report", false, cx, |s, w, cx| {
+                        s.visit(Page::Cost, w, cx)
+                    }),
+                )
+                .child(self.pill("refresh-usage", "Refresh", false, cx, Self::refresh_usage)),
+        )
     }
 }
 fn pair(key: &'static str, value: String) -> Div {

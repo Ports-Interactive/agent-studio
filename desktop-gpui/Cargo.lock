@@ -7422,6 +7422,7 @@ dependencies = [
  "studio-host",
  "studio-platform",
  "studio-relay",
+ "studio-screens",
  "studio-surfaces",
  "studio-usage",
  "studio-workflow",
@@ -7506,6 +7507,17 @@ dependencies = [
  "web-sys",
  "web-time",
  "zeroize",
+]
+
+[[package]]
+name = "studio-screens"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "icu_normalizer",
+ "icu_properties",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

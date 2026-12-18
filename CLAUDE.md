@@ -11,8 +11,6 @@ Start in the `2.0` checkout or its assigned task worktree. Check `git status -sb
 - Keep the offline preview runnable. Use fixtures or a separate test profile. Leave installed workspaces, providers, credentials and running apps alone. Keep file, process and network waits off the window thread.
 - Run `node desktop-gpui/verify.mjs` from the repository root on Windows for the final native candidate. Exercise changed UI in the real window. For browser changes, build the PWA and run [the browser checks](desktop-gpui/README.md#browser-checks). Run both sets for shared code. Changes reaching 1.x also need [the applicable 1.x checks](docs/DEVELOPMENT.md#checks-before-a-push). Report what ran on a device, in emulation or with simulated data.
 
-Keep this migration section aligned in `AGENTS.md` and `CLAUDE.md`.
-
 ## Shared product rules and 1.x implementation
 
 Tauri 2 desktop app with Svelte 5, TypeScript, and a static SvelteKit frontend.

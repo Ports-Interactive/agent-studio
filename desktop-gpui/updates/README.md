@@ -41,6 +41,7 @@ cargo fmt --check
 cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings
 node verify.mjs
+node verify.mjs --optimized
 ```
 
 Windows tests cover 18 scenarios including synthetic legacy and prehashed minisign signatures generated with a disposable in-memory key, modified files, forged comments, wrong keys, rollback attempts, channel cancellation, progress, automatic intervals on a virtual clock, active-work races, idle quit, transient failures, settings and Windows invocation arguments. A compatibility test passes synthetic packages to the existing `scripts/release.ts` staging function and verifies every supported target against its actual manifest. Tests inject in-memory release responses and a recording installer. They never contact a production feed or execute a real installer. Unix platform code and real signed bundle upgrades require separate platform and release verification. No installer, release, deployment or update configuration change is authorized by these checks.
@@ -48,6 +49,8 @@ Windows tests cover 18 scenarios including synthetic legacy and prehashed minisi
 ## Portable package smoke
 
 `node verify.mjs` also builds the native host test harness, creates an archive clearly labelled as a startup fixture, extracts it, verifies each file by SHA-256 and runs only the packaged `--check-startup` helper against fresh synthetic directories, invalid paths and a pre-existing sentinel. This verifies the actual host helper without launching a desktop, session or installer.
+
+The `--optimized` check repeats these probes against a release-mode host. The packager checks for a contiguous `--check-startup` marker before it executes anything. Rust can otherwise fold the argument comparison into shorter constants and trigger `Build must support standalone --check-startup` on a working release binary. Keep the full marker referenced by the runtime comparison and run both checks when changing startup or packaging.
 
 After building the desktop, the following commands package a local GPUI build from the repository root. Omit the binary path to use the release-mode build.
 

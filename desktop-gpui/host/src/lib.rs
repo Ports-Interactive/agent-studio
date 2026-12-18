@@ -129,6 +129,11 @@ mod window_recovery {
 include!(concat!(env!("OUT_DIR"), "/legacy/src-tauri/src/entry.rs"));
 
 const HELPER: &str = "--studio-native-host";
+// package.mjs checks for this complete marker before it will run a build.
+// A release optimizer can otherwise fold an OsString comparison into two
+// overlapping immediate words, removing the contiguous byte sequence.
+#[used]
+static STARTUP_PROBE: &str = "--check-startup";
 #[cfg(unix)]
 const DOWNLOADS: &str = "--studio-native-downloads";
 
@@ -138,7 +143,7 @@ pub fn run_helper() -> bool {
     let Some(mode) = args.next() else {
         return false;
     };
-    if mode == "--check-startup" {
+    if mode == std::hint::black_box(STARTUP_PROBE) {
         // This entry point is also used by the Windows launcher. Probe only
         // the intended directory, before any profile, CLI or window opens.
         let ok = args.next().is_none() && profile::startup_probe().is_ok();

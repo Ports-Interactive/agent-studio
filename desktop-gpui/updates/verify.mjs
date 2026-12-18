@@ -1,4 +1,4 @@
-// Native test harness and QA package. No release build, signing or installation.
+// Native test harness and QA package. No signing, installation or publishing.
 import { spawnSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,9 +24,11 @@ for (const command of [
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
-const harness = (await build()).get('journeys');
+const optimized = process.argv.includes('--optimized');
+const harness = (await build({ optimized })).get('journeys');
 const preview = await packagePreview(harness, true);
 console.log(
   'Verified isolated startup fixture archive, contents and probe outcomes.',
+  optimized ? 'Optimized' : 'Debug',
   preview.sha256,
 );

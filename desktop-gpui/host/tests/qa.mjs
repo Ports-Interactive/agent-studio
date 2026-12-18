@@ -62,11 +62,12 @@ function environment(dir) {
   };
 }
 
-export async function build({ check = false } = {}) {
+export async function build({ check = false, optimized = false } = {}) {
   const buildTemp = join(cwd, "target", "tmp");
   await mkdir(buildTemp, { recursive: true });
   const env = { ...process.env, TEMP: buildTemp, TMP: buildTemp, TMPDIR: buildTemp };
   const args = ["test", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+  if (optimized) args.push("--release");
   if (check) {
     await execute("cargo", ["fmt", "--all", "--check"], env);
     await execute("cargo", ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"], env);

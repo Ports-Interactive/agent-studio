@@ -41,6 +41,7 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 heck = "0.5"
 
 [dev-dependencies]
+studio-domain = { path = "../domain" }
 tokio = { version = "1", features = ["test-util"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

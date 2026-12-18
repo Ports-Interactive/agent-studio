@@ -150,6 +150,23 @@ pub(super) fn test_synthetic_home() {
     }
     let args = json!({"providers":["codex","claude","gemini"]});
     let workspace = call(&host, bootstrap, args.clone());
+    // Round-trip through the actual GPUI workspace parser. A workspace that
+    // storage faithfully preserves can still be missing required preferences.
+    let store = studio_domain::Store::open(workspace.clone()).expect("valid desktop workspace");
+    for provider in studio_domain::Provider::ALL {
+        let settings = store.meta.defaults_for(provider);
+        let connection = store
+            .meta
+            .fleet
+            .validate_selection(&settings, None)
+            .unwrap();
+        assert_eq!(
+            connection.id,
+            workspace["preferences"]["connectionByProvider"][provider.id()]
+        );
+        assert_eq!(connection.profile, "existing");
+        assert_eq!(connection.environment_id, local["id"]);
+    }
     assert!(error(&host, bootstrap, args).contains("already initialized"));
     assert_eq!(
         workspace["fleet"]["computers"][0]["id"],

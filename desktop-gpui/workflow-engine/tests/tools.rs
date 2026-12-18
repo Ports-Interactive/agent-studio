@@ -10,6 +10,9 @@ mod common;
 #[path = "tools/cli.rs"]
 mod cli;
 #[cfg(not(target_family = "wasm"))]
+#[path = "tools/pipe.rs"]
+mod pipe;
+#[cfg(not(target_family = "wasm"))]
 fn main() {
     if cli::fixture() || studio_host::run_helper() {
         return;
@@ -44,21 +47,27 @@ mod platform {
             Reply::Event(_) => panic!("unexpected event"),
         }
     }
-    struct Harness {
-        client: Client,
+    pub(super) struct Harness {
+        pub client: Client,
+        pub bridge: Option<studio_bridge::Bridge>,
         diagnostic: std::path::PathBuf,
-        store: Store,
-        service: Option<WorkflowService>,
+        pub store: Store,
+        pub service: Option<WorkflowService>,
         active: HashMap<String, Receiver<Reply>>,
         sessions: HashMap<String, Value>,
         releases: Vec<Value>,
         answers: Vec<String>,
     }
     impl Harness {
-        fn sync(&mut self) {
+        pub fn sync(&mut self) {
             if let Some(patch) = self.store.patch() {
                 call(&self.client, "save_workspace_patch", patch.args());
                 self.store.saved(patch.revision);
+                if let Some(bridge) = &self.bridge {
+                    bridge
+                        .send(studio_bridge::Command::Publish(patch.clone()))
+                        .unwrap();
+                }
                 if let Some(service) = &self.service {
                     service.send(A::Sync(patch)).unwrap();
                 }
@@ -79,7 +88,7 @@ mod platform {
             self.active.insert(run.run_id.clone(), receiver);
             json!({"replyId":id})
         }
-        fn poll(&mut self) {
+        pub fn poll(&mut self) {
             let mut done = vec![];
             for (run, rx) in &self.active {
                 while let Ok(reply) = rx.try_recv() {
@@ -129,7 +138,7 @@ mod platform {
                 false
             });
         }
-        fn update(&mut self, update: U) {
+        pub fn update(&mut self, update: U) {
             match update {
                 U::Host { id, method, args } => {
                     let response = match method.as_str() {
@@ -168,11 +177,11 @@ mod platform {
                         })
                         .unwrap();
                 }
-                U::Alert { run_id, alert } if alert.kind == "question" => {
+                U::Alert { run_id, alert } if self.bridge.is_none() && alert.kind == "question" => {
                     let request = self.service.as_ref().unwrap();
                     request.send(A::Watch(vec![run_id])).unwrap();
                 }
-                U::Opened(doc) => {
+                U::Opened(doc) if self.bridge.is_none() => {
                     let body = doc.doc.run().unwrap();
                     if let Some(q) = body.questions.iter().find(|q| q.status == "pending") {
                         self.service
@@ -193,7 +202,6 @@ mod platform {
         }
     }
     pub(super) async fn exercise() {
-        let mut relay = Fixture::start();
         let temp = tempfile::Builder::new()
             .prefix("qa-workflow-tools-")
             .tempdir_in("target")
@@ -214,6 +222,7 @@ mod platform {
         store.mark_all();
         let mut harness = Harness {
             client: client.clone(),
+            bridge: None,
             diagnostic: dir.join("fixture-failure.txt"),
             store,
             service: None,
@@ -222,6 +231,17 @@ mod platform {
             releases: vec![],
             answers: vec![],
         };
+        if std::env::args().any(|s| s == "--pipe") {
+            return super::pipe::paired(
+                harness,
+                temp.path().join("profile"),
+                local,
+                connection,
+                caller,
+            )
+            .await;
+        }
+        let mut relay = Fixture::start();
         let signals = client.events();
         harness.run(&caller, "Trial parent agent");
         // The first call predates the service. Recovery must read the authoritative

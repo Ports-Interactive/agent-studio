@@ -14,7 +14,10 @@ async function deliver(id, title, valid) {
   const body = JSON.stringify({ title });
   const signature = createHmac('sha256', signing).update(body).digest('hex');
   const response = await fetch(url, {
-    method: 'POST', redirect: 'error', body, headers: {
+    method: 'POST',
+    redirect: 'error',
+    body,
+    headers: {
       'content-type': 'application/json',
       'x-github-delivery': id,
       'x-hub-signature-256': valid ? 'sha256=' + signature : 'invalid',

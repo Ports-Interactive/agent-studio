@@ -36,6 +36,14 @@ web-sys={version="0.3",features=["Window","Storage"]}
 [target.'cfg(not(target_family="wasm"))'.dev-dependencies]
 tempfile="3"
 
+[dev-dependencies]
+studio-bridge={path="../bridge"}
+
+[[example]]
+name="workflow_browser"
+path="tests/browser/lib.rs"
+crate-type=["cdylib"]
+
 [[test]]
 name="storage"
 harness=false

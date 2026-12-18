@@ -38,6 +38,7 @@ pub type BlockSurfaceRenderFn = dyn Fn(&mut Window, &mut App) -> Div + Send + Sy
 // Agent Studio: let hosts decorate links and code without replacing the
 // selectable Markdown text. See PATCHES.md.
 type LinkPrefixFn = dyn Fn(&str, &mdast::Node) -> Option<MarkdownNode> + Send + Sync;
+type TreeFilterFn = dyn Fn(&mut mdast::Node, &str) -> bool + Send + Sync;
 type CodeSurfaceFn =
     dyn Fn(&CodeBlock, Div, &mut Window, &mut App) -> AnyElement + Send + Sync;
 
@@ -259,6 +260,7 @@ pub struct MarkdownExtensions {
     pub(crate) preserve_soft_breaks: bool,
     pub(crate) disable_images: bool,
     pub(crate) link_prefix: Option<Arc<LinkPrefixFn>>,
+    pub(crate) filter_tree: Option<Arc<TreeFilterFn>>,
     pub(crate) code_surface: Option<Arc<CodeSurfaceFn>>,
     block_parsers: Vec<Arc<MarkdownBlockParserFn>>,
     block_renderers: HashMap<SharedString, Arc<MarkdownBlockRenderFn>>,
@@ -270,6 +272,18 @@ pub struct MarkdownExtensions {
 }
 
 impl MarkdownExtensions {
+    /// Filter a parsed Markdown tree before links, images and custom
+    /// renderers are resolved. Receives the original Markdown fragment.
+    /// Return true if the filter needs the preceding blocks on append.
+    pub fn filter_tree<F>(mut self, filter: F) -> Self
+    where
+        F: Fn(&mut mdast::Node, &str) -> bool + Send + Sync + 'static,
+    {
+        self.filter_tree = Some(Arc::new(filter));
+        self.bump_revision();
+        self
+    }
+
     /// Render a soft line ending as a visible break, as in GFM chat clients.
     pub fn soft_breaks(mut self, preserve: bool) -> Self {
         self.preserve_soft_breaks = preserve;
@@ -480,6 +494,7 @@ impl MarkdownExtensions {
             && self.preserve_soft_breaks == other.preserve_soft_breaks
             && self.disable_images == other.disable_images
             && self.link_prefix.is_some() == other.link_prefix.is_some()
+            && self.filter_tree.is_some() == other.filter_tree.is_some()
             && self.block_parsers.len() == other.block_parsers.len()
             && self.block_renderers.len() == other.block_renderers.len()
             && self.inline_parsers.len() == other.inline_parsers.len()

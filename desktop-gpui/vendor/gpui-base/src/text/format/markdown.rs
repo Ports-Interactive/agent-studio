@@ -90,7 +90,14 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
     prose.constructs.math_text = false;
     prose.constructs.math_flow = false;
     flatten_unclaimed_math(&mut root, source, &prose, cx);
-    Ok(ast_to_document(source, root, cx))
+    let context = cx
+        .markdown_extensions
+        .filter_tree
+        .as_ref()
+        .is_some_and(|filter| filter(&mut root, source));
+    let mut document = ast_to_document(source, root, cx);
+    document.filter_requires_context = context;
+    Ok(document)
 }
 
 /// Math parsing is on by default, so prose that merely contains two dollar
@@ -1721,6 +1728,7 @@ fn ast_to_document(source: &str, mut root: mdast::Node, cx: &mut NodeContext) ->
         source: source.to_string().into(),
         blocks: Arc::new(blocks),
         footnotes,
+        filter_requires_context: false,
     }
 }
 

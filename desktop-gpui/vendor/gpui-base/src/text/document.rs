@@ -25,6 +25,8 @@ pub(crate) struct ParsedDocument {
     /// defines one is numbered and paired as a whole, so text appended to it
     /// is parsed together with the rest rather than from the last block.
     pub(crate) footnotes: Option<Arc<HashMap<SharedString, Span>>>,
+    /// A host tree filter needs the source before the last block on append.
+    pub(crate) filter_requires_context: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -90,7 +92,7 @@ impl ParsedDocument {
     /// with all of it rather than from its last block: its footnotes are
     /// paired with their references and numbered across the whole source.
     pub(crate) fn parses_whole(&self) -> bool {
-        self.footnotes.is_some()
+        self.footnotes.is_some() || self.filter_requires_context
     }
 
     /// The source a footnote link's target was drawn from, for a link to

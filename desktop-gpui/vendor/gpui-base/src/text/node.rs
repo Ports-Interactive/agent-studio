@@ -5354,6 +5354,7 @@ mod tests {
         };
         let document = crate::text::document::ParsedDocument {
             source: source.into(),
+            filter_requires_context: false,
             footnotes: None,
             blocks: Arc::new(vec![block.clone()]),
         };
@@ -7449,6 +7450,7 @@ mod tests {
 
         let document = ParsedDocument {
             source: source.into(),
+            filter_requires_context: false,
             footnotes: None,
             blocks: vec![
                 BlockNode::Paragraph(selected_paragraph("start")),
@@ -7496,6 +7498,7 @@ mod tests {
 
         let document = ParsedDocument {
             source: source.into(),
+            filter_requires_context: false,
             footnotes: None,
             blocks: vec![
                 BlockNode::Paragraph(selected_paragraph("before")),
@@ -7518,6 +7521,7 @@ mod tests {
         // it, is not enclosed and is dropped.
         let document = ParsedDocument {
             source: String::new().into(),
+            filter_requires_context: false,
             footnotes: None,
             blocks: vec![
                 BlockNode::Paragraph(selected_paragraph("before")),
@@ -7589,6 +7593,7 @@ mod tests {
         // copied Markdown re-renders with the same structure.
         let document = ParsedDocument {
             source: String::new().into(),
+            filter_requires_context: false,
             footnotes: None,
             blocks: vec![
                 BlockNode::Heading {

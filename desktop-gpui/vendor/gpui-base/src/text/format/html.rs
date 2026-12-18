@@ -116,6 +116,7 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
 
     Ok(ParsedDocument {
         source: source.to_string().into(),
+        filter_requires_context: false,
         footnotes: None,
         blocks: Arc::new(vec![node]),
     })
@@ -1425,6 +1426,7 @@ mod tests {
             node,
             ParsedDocument {
                 source: html.to_string().into(),
+                filter_requires_context: false,
                 footnotes: None,
                 blocks: Arc::new(vec![BlockNode::Paragraph(Paragraph {
                     span: None,
@@ -1447,6 +1449,7 @@ mod tests {
             node,
             ParsedDocument {
                 source: html.to_string().into(),
+                filter_requires_context: false,
                 footnotes: None,
                 blocks: Arc::new(vec![BlockNode::Paragraph(Paragraph {
                     span: None,

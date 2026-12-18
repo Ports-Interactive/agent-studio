@@ -1,0 +1,203 @@
+# Feature parity
+
+The behavior under test is Agent Studio 1.5.9 as present at `a77256d`. Each line covers both clients unless it names a platform. A test named in the reference column is a **requirement**, never evidence of a passing 2.0 check. [Trace index](REFERENCE.md) maps the complete suite, native command table and event vocabulary to the source. [Status](MIGRATION-STATUS.md) tracks the integrated branch and qualifications.
+
+| State | Meaning |
+| --- | --- |
+| Pending | No integrated 2.0 path established |
+| In progress | Some code or an experimental path exists. See the outstanding part in the last column |
+| Implemented | Wired into the application, awaiting required tests |
+| Tested | Specific checks passed for the scope recorded. Provider, device and visual coverage are separate |
+| Visually verified | The specified rendered state was inspected against 1.x. This does not certify other states |
+| Blocked | A named external dependency is required to verify or finish this item |
+
+References below use module basenames under [src/lib](../src/lib), [components](../src/lib/components), [src-tauri/src](../src-tauri/src), [relay](../relay) and [tests](../tests). The [root page](../src/routes/+page.svelte) owns navigation and orchestrates the first four. Names in the spec column resolve to `tests/<name>.spec.ts` or a same-named unit test. Each section names dependencies shared by its rows.
+
+## A. Lifecycle, persistence and domain
+
+Depends on process isolation, stable identifiers and the portable v3 schema. See [Performance](../docs/PERFORMANCE.md) and [Diagnostics](../docs/DIAGNOSTICS.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| A01 | Desktop boots straight to chat with safe root, distinct installation and session, no live data fallback | main.rs, startup.rs, installation | installation | In progress | Only offline launch in preview |
+| A02 | Load v1 and v2, migrate agent settings, backup before conversion, reject unsupported formats | domain, workspace_file.rs | domain, workspace | Pending | — |
+| A03 | v4 manifest, immutable chat files, patch staging, flush, replace, recover missing chat from checkpoint | chat_files.rs, workspace_file.rs, parts.rs | desktop-storage, saved-parts | Pending | — |
+| A04 | Light projections, hydrate only active work, reconcile before saving, never erase unshown data | kept-work, light.rs, saved.rs | light-desktop, kept-work, light-store | Pending | — |
+| A05 | Portable export with images, missing-file accounting, omit local credentials and private runtime data | transport, chat_images.rs | workspace, images | Pending | — |
+| A06 | Read-only single chat and multi-chat transcripts, partial replies, multipart text, inert tools, no source mutation | domain, imports.rs | imports | In progress | transcript.rs projects Markdown and counts |
+| A07 | CLI history import by account, Claude desktop organizations, Codex and Claude native continuation | imports, ImportChats, imports/ | imports | Pending | — |
+| A08 | One running reply per chat, concurrent chats, independent cancellation, no lost order or stale events | activity, runner.rs, protocol.rs | concurrent-chats, activity | In progress | Preview uses a timer and a fixed answer |
+| A09 | New run settings snapshot, stable identity, hidden-chat dispatch, final checkpoint, scoped errors | domain, transport, runner.rs | reply-turns, workspace | Pending | — |
+| A10 | Live feed reattach, replay deduplication, handle abandoned and interrupted runs without cancelling remote work | reply_feed.rs, domain | reload-keeps-replies, abandoned-replies | Pending | — |
+| A11 | Timing and usage revisions, saving paced by work, changed chat only, no whole workspace on hot paths | change-marks, chat-bytes, chat-snapshots | performance, performance-guards | Pending | — |
+| A12 | Run error boundaries, child process failure, stalled requests, retry without duplicating side effects | panics.rs, calls.rs, window-answers | window-answers, window-health | Pending | — |
+| A13 | New title and recognized folder icon generation, cancellation, fallbacks and deduplication | titles.rs, folder_icons.rs | folder-icons, workspace | Pending | — |
+| A14 | Validate locations and account ownership before starting or restoring, persistent Standalone folders | standalone.rs, locations | standalone, locations | Pending | — |
+| A15 | Background work, Monitor state, inherited runs, idle waits and takeover without duplicate turns | background-work, monitored-chats, take_over.rs | background-work, monitored-chats, take-over | Pending | — |
+| A16 | Inter-chat messages, spontaneous CLI reports, late arrivals, handoff and lifecycle | peer-replies, parked.rs | peer-replies | Pending | — |
+| A17 | Typed events for all host records and unknown-compatible fields, replay-safe terminal state | activity, domain, protocol.rs | activity, replies | Pending | — |
+
+## B. Providers and execution
+
+Depends on A01, A08–A14 and the native command or relay route. See [Sessions](../docs/NATIVE-SESSIONS.md), [Context](../docs/CONTEXT.md) and [Shared context](../docs/SHARED-CONTEXT.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| B01 | CLI inspection, installation, availability, native executable resolution and login checks by profile | providers.rs, cli_queries.rs, FleetManager | installation, account-sign-in | Pending | — |
+| B02 | Connections by computer and environment, create, manage, rename here or everywhere, disconnect safely | fleet, locations, AccountControls | workspace, federation | Pending | — |
+| B03 | Account identities, automatic color allocation, custom color, merge changes and keep old clients working | account-colors, AccountMark | account-colors | Pending | — |
+| B04 | Sign-in pages, callbacks, Claude code, remote device code, replace or cancel pending login | sign_in.rs, sign-in, ConnectionDialog | account-sign-in, remote-sign-in | Pending | — |
+| B05 | Codex app-server initialize, thread start, turn input, tools, follow-up, resume, fork and interrupt | providers/codex_chat.rs, runner.rs | parked-processes, concurrent-chats | Pending | — |
+| B06 | Codex Persistent mode, rest, Up Next, peer messages and wakes from steering | persistent-mode, providers/up_next.rs | persistent-mode | In progress | Reasoning slider shows a demo stop |
+| B07 | Codex goals set, pause, resume, clear and inline review targets, transitions and errors | codex-goals, GoalBar, providers/codex_goals.rs | codex-goals | Pending | — |
+| B08 | Claude streaming JSON, hooks, interrupted controls, plan mode, native workflows and background SDK tools | providers.rs, providers/claude_settings.rs | claude-settings, hooks, work-features | Pending | — |
+| B09 | Gemini ACP prompt and follow-up, thought, steering, cancellation, quota, plan artifact, forms and MCP | providers/gemini_acp.rs, providers/gemini_mcp.rs | gemini-acp | Pending | — |
+| B10 | Provider-specific account isolation, shared settings and memory roots, retained transcripts | profiles.rs, linking.rs, retention.rs, shared_context.rs | claude-sharing, fleet | Pending | — |
+| B11 | Parked processes, native session reuse and invalidation, graceful close, retention and native session loss | pool.rs, providers/sessions.rs, leases.rs | parked-processes, reload-keeps-replies | Pending | — |
+| B12 | Remember agent per computer, switch next reply on same agent and scope, preserve parked run and verified transcript | AccountChanges, domain, providers/sessions.rs | remembered-agent, reply-turns | Pending | — |
+| B13 | Per-connection model discovery, model defaults, reported mismatch, actual requested effort levels | models, models.rs, replies, reasoning | model-marks, reasoning, reroutes | In progress | Static example models |
+| B14 | Fast capability and switching, Claude fallback and thinking budget, apply only to next reply | claude-options, ChatInstructions | claude-fast-fallback, claude-settings | In progress | Demo adjusts playback rate only |
+| B15 | Provider-specific and workspace instructions, no leakage to restricted title and usage queries | claude-instructions, codex-instructions | claude-instructions, codex-instructions | Pending | — |
+| B16 | Structured output schema editor, validation, native response, failure, preserve exact JSON | structured-output, structured_output.rs | structured-output | Pending | — |
+| B17 | Manual, automatic and idle compaction, defaults, actual threshold and prompt cache, preserve guidance | compaction, idle-compact, after_compaction.rs | compaction, idle-compact, auto-compact-defaults | Pending | — |
+| B18 | Inventory with scope and stale response protection, instruction size warning, dismissal and truncation | context, ModelContext, instruction-size | instruction-size, context | Pending | — |
+| B19 | Native instruction inspection on demand, local host binding only, transient and cleared on change | native_instructions.rs, NativeInstructions | native-instructions | Pending | — |
+| B20 | Plugins and skills inspect, install, toggle, temporary roots, remove and trusted evaluation | plugins, plugins.rs, PluginManagement | plugins | Pending | — |
+| B21 | MCP inventory, manage, OAuth, reconnect, callback, live toggles, scoped secrets, cancellation | mcp, mcp.rs, McpManagement | mcp | Pending | — |
+| B22 | WSL discovery, installation, paths, selected computer, profile bridging and owned process cancellation | wsl.rs, lending.rs, locations | wsl-setup, federation | Pending | — |
+| B23 | Sub-agent task and result, child messages and identity, calls, live status, model and resumptions | subagents, SubagentPanel, protocol/activity/subagents.rs | subagent-panel, subagent-detail | Pending | — |
+
+## C. Conversation navigation and input
+
+Depends on A, provider capability data and design primitives. See [Capabilities](../docs/CAPABILITIES.md), [Mobile](../docs/MOBILE.md) and [Design system](../docs/DESIGN-SYSTEM.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| C01 | Sidebar sections, counts, search in messages and names, collapse, resize, back and keyboard navigation | locations, SidebarResize, SidebarEmpty | workspace, chat-card | In progress | Preview shell and search |
+| C02 | Group Active by computer and folder, History by app start and date, keep selections across tabs | app-sessions, locations | history-sessions | In progress | Two demo tabs |
+| C03 | Move to History, select neighbor in folder, valid send restores, running guard, menu and touch delete | ConversationContextMenu, locations | move-to-history, history-sessions | In progress | Preview Archive action |
+| C04 | Pins and snoozes, due cards, reminders, reset, deletion and sync | pins, snoozes | pins, snooze | In progress | Single preview pin |
+| C05 | Drag, keyboard and long-press reordering of chats, pins, folders and computers with synced ranks | sidebar-order, reorder | reorder | Pending | — |
+| C06 | Status priority, model print and account frame, pending and unread distinctions, running clock, limits | row-icon, chat-uses, finished-chats | sidebar-marks, finished-chats | In progress | Basic preview glyphs |
+| C07 | Live marks, message wires, reservation and workflow wait status, motion and no idle work | sidebar-motion, MessageFlights | sidebar-motion, motion | Pending | — |
+| C08 | Scratch chats retain draft settings, separate plus and per-folder shortcuts, discard and recover | drafts, locations | drafts, remembered-agent | In progress | Per-tab text in memory |
+| C09 | Folder browser and direct navigation, breadcrumbs, hidden and recent, path errors and selected host | folders, FolderBrowser, folders.rs | folder-browser, standalone | Pending | — |
+| C10 | Chat toolbar, overflow and settings preservation, keyboard and responsive pickers | ToolbarActions, ChoicePicker, ChatInstructions | composer-pickers, mobile-layout | In progress | Static toolbar choices |
+| C11 | Reasoning slider, label collision, deliberate Persistent, keyboard Home and End, multiple scales | ChoiceSlider, ReasoningLevel | reasoning-slider, reasoning | In progress | reasoning.rs offline interaction |
+| C12 | Editable composer, newline and send, undo, selection, growth, focus and collapsed phone toolbar | mobileViewport, composer in page | composer-growth, composer-rest, composer-stop | In progress | GPUI input, no rest state |
+| C13 | Local saved drafts with conflict-safe keys, restoration on focus and relaunch, no image bytes | drafts, drafts.rs | drafts, drafts-viewer | Pending | — |
+| C14 | Queue, automatic dispatch on success, hold on error or stop, retrieve draft with metadata | queue, QueuedMessages in page | queue, queued-messages-viewer | In progress | Demo starts next even on stop |
+| C15 | Steer current reply, pending and failed decisions, distinct bubbles, images and reply history | steering, providers/steering.rs | steering | Pending | — |
+| C16 | Slash shortcut and skill selection, keyboard completion, literal arguments, preserve failed commands | commands, ComposerCommands | commands | Pending | — |
+| C17 | File and app mentions, identity, account-scoped discovery, stale completions, retry | mentions, mentions.rs | mentions | Pending | — |
+| C18 | Template library CRUD, validation and stale edit, multiline repeated fields, preview and append | input-templates, InputTemplates | input-templates | In progress | Only example queries |
+| C19 | Attach, drop and paste images, previews and removal, image-only turns, hash store, migration and sync | images, ImageAttachments, chat_images.rs | images, workspace | Pending | — |
+| C20 | Branch checkout, stash and WIP, worktree starts, cancellation, room check, restore and remove | chat-worktrees, WorktreeDialog, worktrees/ | worktrees | Pending | — |
+| C21 | Side-by-side runs, snapshot isolation, repetitions, sequential or parallel, compare, pick, apply and clean | comparisons, ComparisonView, worktrees.rs | comparisons | Pending | — |
+| C22 | Fork history, inherited native turns, rewind and restore, retry, file Undo conflict and confirmation | forks, rewind, undo.rs | forks, rewind | Pending | — |
+| C23 | Preserve per-chat place and panel, fresh versus read state, return focus after menu and dialog dismissal | chat-places, chat-recall, side-panels | chat-places, side-panels | In progress | Per-chat preview scroll and chart state |
+
+## D. Rendering and conversation actions
+
+Depends on A08, A17 and C10. See [Plans](../docs/PLAN-MODE.md), [Capabilities](../docs/CAPABILITIES.md) and [Screens](../docs/SCREENS.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| D01 | Virtual scrolling, stable range, pause on manual scroll, resize and switch, tail follow and send glide | virtual-space, seen-end, wheel-focus | chat-scroll, chat-follow, chat-end, chat-virtual-space | In progress | scroll.rs and chat.rs, preview-only range checks |
+| D02 | Chat card, readable typography, welcome, timestamps and day dividers | MessageView, chat-days | chat-card, chat-days | In progress | No day grouping |
+| D03 | Safe Markdown including tables, links, site icons, highlights and streaming fences | markdown, link-marks, site_icons.rs | markdown, site-icons | In progress | GPUI Markdown view |
+| D04 | Code block Copy and correct local console Run, remote refusal, finish fence first, safe characters | code-blocks, console.rs | code-blocks | Pending | — |
+| D05 | Text selection and clipboard across blocks, virtual rows and jumps, accessible navigation | MessageView, virtual-space | chat-scroll, window-scroll | In progress | GPUI selectable prose |
+| D06 | Live activity and reasoning, progress, interim messages, disclosure grouping, clock and unconfirmed outcomes | activity, activity-groups, ToolActivity | live-activity, tool-progress, work-history | In progress | Only three preview steps |
+| D07 | Tool input, output, result details and media on demand, calls and hooks, process working folder | tool-presentation, ToolResult, tool_output.rs | tool-output, hooks | Pending | — |
+| D08 | File summaries, memory edits, revisioned hunks, inline and side by side diffs, paths and line counts | file-changes, FileChanges, DiffTable | file-changes | Pending | — |
+| D09 | Pending questions and drafts, async and blocking, multiple fields, navigation, retry, cancellation and receipts | questions, question-drafts, QuestionForm | questions, question-drafts | Pending | — |
+| D10 | MCP elicitation, typed fields and validation, URL actions, decline, expiry, transient answers | elicitations, ElicitationForm | elicitations | Pending | — |
+| D11 | Build and Plan, progress updates, proposed plan, request changes, approve and implementation choices | plans, proposed-plans, PlanApproval, ImplementPlan | plan-mode, proposed-plans | In progress | Preview mode label |
+| D12 | Collapsed footer, elapsed and cumulative time, workflow and background controls, failed states | ReplyFooter, BackgroundWork, NativeWorkflowPanel | work-features, reply-turns | Pending | — |
+| D13 | Named HTML and SVG cards, explicit tool records, CSP, isolated panel, reload, source, download and revision | artifacts, artifact-records, ArtifactViewer | artifact-cards, csp | In progress | Only a trusted bundled chart |
+| D14 | Auto-open behavior, no focus theft, panel versus modal, suppression on close, resize and remember scrolling | side-panels, page-scroll, PanelResize | artifact-opens, side-panels | In progress | Only demo panel |
+| D15 | Published artifacts, Claude in-app browser profiles, session separation, retry and explicit external opening | published-artifacts, claude_pages.rs, ClaudePageViewer | published-artifacts, claude-pages | Pending | — |
+| D16 | Interactive visuals, markers, theme, sandbox, responsive canvas and expansion | visualizations, VisualizationView, frame-look | visualizations | Pending | — |
+| D17 | Sent files and groups, markers, viewport loading, full-screen viewer, original bytes and future kinds | sent-files, shown-files.svelte, FileViewer | sent-files, shown-files, file-viewer | Pending | — |
+| D18 | Images, zoom, pan and fit, shared comparison gestures and free mode | image-zoom, CompareView, ViewedImage | compare-files, image-zoom | Pending | — |
+| D19 | glTF, GLB, OBJ, STL, FBX, textures, animation, lighting, synchronized cameras and fallback views | model-viewer, model-scene, ModelStage | model-viewer, model-texture | Pending | — |
+| D20 | CSV, TSV, XLSX grid, sheets and Markdown documents, video, audio, seek and playback | tables, TableGrid, DocumentView, VideoView, AudioView | tables, shown-files, file-viewer | Pending | — |
+| D21 | Reusable screens, grouped tree, save and reopen, revisions, drag, context menus and host selection | screens, screen-groups, ScreenTree, screens.rs | screens, screen-groups, screens-viewer | Pending | — |
+| D22 | Screen preview sandbox, restricted actions, MCP discovery and calls, job logs, cancellation and reload | screen-preview, ScreenJobs, screens/ | screens, screens-viewer | Pending | — |
+
+## E. Synchronization and Viewer
+
+Depends on A03, A08, B04 and strict ownership. See [Private workspaces](../docs/PRIVATE-WORKSPACES.md), [Computers](../docs/MULTI-COMPUTER.md), [Mobile](../docs/MOBILE.md) and [Notifications](../docs/NOTIFICATIONS.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| E01 | Same-origin sign-in before mounting, HttpOnly session, retry transient errors, sign-out, expiry and cross-tab invalidation | WorkspaceLogin, transport, sessions | private-workspaces, mobile | Pending | — |
+| E02 | Desktop pair, persist through OS protection, identity binding, disconnect wins, verify server replacement | relay.rs, relay/credentials.rs | federation, private-workspaces | Pending | — |
+| E03 | Workspace administration, single admin, member isolation, create, rename, rotate and disable, stale role | WorkspaceAdministration, workspaces | workspace-admin, relay-workspaces | Pending | — |
+| E04 | CAS, revision-only polls, manifest, meta, partial reads, patch retries, initial sync and restart | incremental-sync, sync_state.rs, saved-state | first-sync, incremental-sync, relay-saved-state | Pending | — |
+| E05 | Concurrent same-run changes, independent settings, true conflict copies, legacy omissions, deletion and stale checkpoints | sync, change-marks | viewer-sync-conflicts, sync | Pending | — |
+| E06 | Light authenticated IndexedDB cache, atomic saved and pending marks, per-chat hydration and cross-tab isolation | browser-store, browser-workspace, light-chats | viewer-storage, viewer-light-chats | Pending | — |
+| E07 | Remote jobs, presence, host claims, leases, checkpoints, cancellation, no offline replay or rerouting | transport, server, relay.rs | federation, relay | Pending | — |
+| E08 | Remote tool retrieval, model, context, folders, actions, remote sign-in controls and WSL host selection | transport, locations, server | screens-viewer, remote-sign-in, mobile | Pending | — |
+| E09 | Draft exchange, old-client fallback, concurrent edits and tombstones, blur and background flush | draft-exchange, relay/drafts | drafts-viewer, draft-exchange, relay-drafts | Pending | — |
+| E10 | Image upload, type and integrity validation, sync gating and old-client fallback | images, relay/images, chat_images.rs | images, relay | Pending | — |
+| E11 | Install, standalone navigation, update, cache policy, safe offline launch, desktop download availability | InstallOptions, service-worker, downloads | mobile, downloads, service-worker | In progress | Static demo manifest and offline cache |
+| E12 | Mobile drawer gestures, safe areas, rotation, software keyboard, paste, caret and touch inertia | drawerSwipe, mobileViewport | mobile-layout, mobile, drawerSwipe | In progress | Web preview touch and viewport handlers |
+| E13 | Mobile alert opt-in, subscription, session revocation, urgent delivery, badge, close stale alerts and route clicks | push, service-worker, PushNotifications | notifications, push, notification-worker | Pending | — |
+| E14 | Foreground leases, read timestamps, unseen activity and cross-device deduplication | notifications, transport | pending-chats, notifications | Pending | — |
+| E15 | Compare both installed PWAs on same physical iPhone, restore after lock, rotation, memory pressure and touch input | MOBILE.md, README.md | mobile | Blocked | Physical device and owner decision required |
+
+## F. Workflows, reservations and resource management
+
+Depends on A, B, D09, D21, E04 and E07. See [Workflows](../docs/WORKFLOWS.md), [Reservations](../docs/RESERVATIONS.md), [Comparisons](../docs/COMPARISONS.md) and [Worktrees](../docs/WORKTREES.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| F01 | Workflow mode, separate chat and agent defaults, convert from chat, graph and history, read-only run chats | WorkflowView, workflow-preferences, workflow-view | workflows | In progress | Only scripted graph |
+| F02 | Graph pan, zoom, fit, automatic layout, branches and joins, edges, edit, context menu, keyboard navigation | WorkflowCanvas, WorkflowInspector, workflow-layout | workflow-layout, workflows | In progress | Fixed preview pan and zoom |
+| F03 | Static graph validation, trigger, condition, loop, merge, wait, set, notify, confirm, ask, end, template evaluation | workflow-model, workflow-engine, workflow-templates | workflow-engine, workflow-model, workflow-templates | Pending | — |
+| F04 | Agent, message, read chat, screen, screen data and actions, command parameters, nested workflow, retries and errors | workflow-engine, workflow-tools | workflow-tools, workflow-followups | Pending | — |
+| F05 | Manual, scheduled, chat, computer, webhook, workflow, usage reset and watch starts, hours and overlaps | workflow-schedule, workflow-triggers, workflow-watch | workflow-triggers, workflow-watch | Pending | — |
+| F06 | Dynamic orchestrator and tasks, plans, spawning, waits, cross-host events, questions, follow-up and completion | workflow-mission, workflow-prompts | workflow-mission, workflow-followups | Pending | — |
+| F07 | Persistent definitions, history, revision merge and tombstones, local versus relay store, driver lease and failover | workflow-store, workflow-merge, workflow_files.rs | workflow-store, workflow-relay, workflow-merge | Pending | — |
+| F08 | Agent tools, deferred status replies, incoming calls, pause, resume, stop, account and offline waits, alerts | workflow-client.svelte, workflow_calls.rs | workflows, workflow-tools | Pending | — |
+| F09 | Presets and review follow-ups, scoped keys and draft review approval | workflow-presets, workflow-usage | workflow-presets, workflow-followups | Pending | — |
+| F10 | CPU, RAM and GPU meters, visible sampling, separate app usage, detail, history and jobs | ResourceTracker, ResourcesDialog, resources.rs | resources, resource-usage | In progress | Live Windows process meters only |
+| F11 | Reservation status, holds, measurement, scope, waits and history, turn persistence, safe program controls | pc-reservations, ReservationsDialog, reservations.rs | reservations, pc-reservations | Pending | — |
+| F12 | Memory grants, build slots, leases, train, wait cards, running work and chat handover | reservations/, PcHoldCard, PcActiveCard | reservations, sidebar-marks | Pending | — |
+
+## G. Usage, cost and time
+
+Depends on B and the activity ledger. See [Usage](../docs/USAGE.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| G01 | Measured context, prompt cache, model-specific limits, sparse readings, staleness and per-device cache | usage, live-usage, usage-cache | agent-usage, live-usage, usage-cache | Pending | — |
+| G02 | Pace by daily bands, trend arrows, scoped reset bars, budget, expanded usage and credit details | pace, QuotaBars, UsagePanel | pace, credits, shown-limits | Pending | — |
+| G03 | Least-used account selection, per-computer participation and aggregate pool readings | account-balance, PoolUsage, NewChatSettings | account-balance | Pending | — |
+| G04 | Limit reached, switch, automatic continuation after reset, cancellation, held and dismissed cards, stale merges | usage-limits, auto-continue, limit-resets | usage-limits, usage-limits-viewer, auto-continue | Pending | — |
+| G05 | Token and cost accounting by reply, session deltas, credits and unknowns, actual parent versus child usage | spend, claude-costs, codex_usage.rs | chat-spend, spend, claude-costs | Pending | — |
+| G06 | Estimated limit share per reply, working-time weighting, period rates, off-thread incremental analysis | limit-use, limit-thread, limit-replies | limit-use | Pending | — |
+| G07 | Cost report period and comparison, account and model filters, columns, hour heatmap and accessible values | CostReport, cost-report | cost-report | Pending | — |
+| G08 | Time report, ledger, timeline, steps, waits, child work, longest calls, unknown gaps and copy | time-report, time-spent, protocol/time_spent.rs | time-report | Pending | — |
+
+## H. Appearance and platform
+
+Depends on shared primitives and platform adapters. See [Design](../docs/DESIGN-SYSTEM.md), [Background](../docs/BACKGROUND.md), [Windows](../docs/WINDOWS-STARTUP.md) and [Updates](../docs/UPDATES.md).
+
+| ID | Required behavior | Reference | Specs | State | 2.0 evidence or gap |
+| --- | --- | --- | --- | --- | --- |
+| H01 | Brand, surfaces, typography, spacing, icons and prints, compact geometry, hover and press, overlays, shadows | theme.css, styles.css, BrandMark, ModelIcon | appearance, model-marks | In progress | Partial preview palette and Geist |
+| H02 | Dark, Light, System, built-ins, custom contrast, theme import, export and persistence | themes, AppearanceSettings, ThemePicker | themes, appearance-settings | In progress | Accent choices only |
+| H03 | Font roles and families, installed discovery, sizing, spacing, code ligatures, widths, zoom and corners | fonts, appearance.svelte, appearance.rs | fonts, appearance | In progress | Only chat size |
+| H04 | Motion and reduced motion, fade, glide, sidebar states and keyboard and touch feedback | sidebar-motion, dialog-backdrop | motion, sidebar-motion | In progress | Preview animations preference |
+| H05 | High DPI, compact layout, fold and resize, keyboard focus, assistive labels, escape and context menus | ChoicePicker, PanelResize, styles.css | mobile-layout, composer-pickers, chat-card | In progress | Limited keyboard coverage |
+| H06 | Settings navigation, Connections and report pages, per-device settings, retain draft, version and About | SettingsPage, AboutSettings | about, workspace | In progress | Preview popup only |
+| H07 | Native title bar, drag, minimum size, fullscreen and window controls, second launch, startup recovery | WindowTitlebar, startup.rs, window_recovery.rs | background, window-health | In progress | GPUI window and controls |
+| H08 | Tray background operation, reopen, quit, reload without ending replies and safe process ownership | tray.rs, reload_key.rs, BackgroundSettings | background, reload-keeps-replies | Pending | — |
+| H09 | Shutdown watch, busy and wait sources, cancel, countdown, awake state and dry-run enforcement in tests | shutdown-watch, shutdown.rs, ShutdownCountdown | shutdown-watch | Pending | — |
+| H10 | Desktop alerts, mute, chime, pending badge, click-through and receipt deduplication | notifications.rs, badges.rs, DesktopNotifications | desktop-notifications, notifications | Pending | — |
+| H11 | Diagnostics, panic details, watchdog, memory pressure, recovery, process isolation and platform failures | watchdog.rs, window_health.rs, memory.rs | window-health, window-answers | Pending | — |
+| H12 | Packaging assets and independent build, signed updater compatibility, release channels, CLI updater and About | updates.rs, cli_updates.rs, AboutSettings | app-updates, cli-updates, release | Pending | No installation, updater mutation, publishing or deployment |
+| H13 | Native and browser CPU, GPU, memory, frame, stream, idle, background, launch and regression budgets | PERFORMANCE.md, tests/large-workspace.ts | performance, performance-guards | In progress | Staging isolated builds |

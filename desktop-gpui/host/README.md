@@ -76,8 +76,12 @@ In Codex chats a normal prompt replies with Codex answer. These extra scenarios 
 
 The local sign-in fixture waits until cancelled. The remote device-code fixture sends an in-process completion. The host refuses external browser launches in QA. These are protocol tests and never authenticate a real account.
 
+Claude QA reports an authenticated synthetic account, resolves the Opus, Sonnet, Fable and Haiku aliases to version 5 and reports 14.5% usage over five hours and 37% over a week. Its sign-in accepts test#test-state. A normal turn replies with Claude answer. The [hold] and /compact cases above are supported.
+
 ## Verification record
 
 Windows, 2026-12-18, native host 1655e03 with the temporary-directory adjustment. Formatting and Clippy passed, 1,023 unit tests passed, 82 upstream opt-in tests were ignored and the OS Credential Manager test was filtered as described above. Process journeys passed for profile identity and exclusion, reload, missing providers, unknown commands, whole and staged v3 saves, stale reads, light conversations, drafts, images, sandbox resources, export, sync baseline, workflow files, account mismatch and Codex text streaming with a CLI fixture.
 
 The extended Codex fixture journey also passed on Windows. It covered paged models, usage windows, isolated account discovery, device-code sign-in completion, cancellation of a waiting sign-in, private context metadata, reservation settings, Plan and Fast mode, reasoning levels and Persistent mode. It continued a chat on its parked CLI, released it and resumed the same native thread in a new process. It checked a native fork at the selected turn and manual compaction. Concurrent turns covered duplicate rejection, reload, replay, wrong-account steering refusal, successful steering, interruption, a failed turn, a question, a validated MCP form and a workflow request answered by the window. No website was opened or contacted.
+
+The Claude stream-json journey passed on Windows for account identity, alias resolution, usage, remote code sign-in with a mismatched-state refusal, Plan and Build, stdin prompt attribution and replay, parked model switching, release and native resume, compaction, steering and cancellation. The staged workspace generator and refusal to overwrite it were tested separately.

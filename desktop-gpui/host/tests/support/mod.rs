@@ -32,7 +32,11 @@ pub fn workspace(installation: &Value) -> Value {
     });
     let mut preferences = json!({"lastProvider":"codex","connectionByProvider":{},
         "modelByProvider":{"codex":"fixture"},"reasoningByProvider":{"codex":{"fixture":"medium"}}});
-    for (provider, name) in [("codex", "Codex QA"), ("codex", "Codex secondary")] {
+    for (provider, name) in [
+        ("codex", "Codex QA"),
+        ("codex", "Codex secondary"),
+        ("claude", "Claude QA"),
+    ] {
         let account = crate::id();
         let connection = crate::id();
         fleet["accounts"].as_array_mut().unwrap().push(json!({
@@ -103,6 +107,7 @@ pub fn fixture() -> bool {
         return true;
     }
     match cli {
+        "claude" => claude::run(&args),
         "codex" if args.iter().any(|arg| arg == "app-server") => codex::run(),
         "codex" if args.iter().any(|arg| arg == "login") => println!("Logged in using ChatGPT"),
         "codex" if args.iter().any(|arg| arg == "features") => println!(),
@@ -148,4 +153,5 @@ pub fn records(dir: &Path, method: &str) -> Vec<Value> {
         .collect()
 }
 
+mod claude;
 mod codex;

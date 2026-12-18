@@ -1,6 +1,9 @@
 //! A real Client, service process and CLI pipes, using only synthetic workspaces and
 //! protocol fixtures. This executable is also the helper process under test.
+#[path = "claude/journey.rs"]
+mod claude;
 mod support;
+use claude::claude_journey;
 
 use serde_json::{json, Value};
 use std::{
@@ -440,6 +443,10 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     assert_ne!(branch["threadId"], first["threadId"]);
     assert_eq!(branch["from"], first["threadId"]);
     assert_eq!(branch["lastTurnId"], first["turnId"]);
+    let claude = workspace["preferences"]["connectionByProvider"]["claude"]
+        .as_str()
+        .unwrap();
+    claude_journey(host, claude, &root.join("profiles/claude").join(claude));
 }
 
 fn broadcast(events: &Receiver<(String, Value)>, expected: &str) -> Value {
@@ -516,8 +523,14 @@ fn continuation(last: &Value, text: &str) -> Value {
     let request = &mut next["request"];
     request["lastReply"] = json!({"runId":request["runId"]});
     request["runId"] = json!(id());
+    let answer = match request["agent"]["provider"].as_str().unwrap() {
+        "codex" => "Codex answer",
+        "claude" => "Claude answer",
+        "gemini" => "Gemini answer",
+        _ => unreachable!(),
+    };
     let messages = request["messages"].as_array_mut().unwrap();
-    messages.push(json!({"role":"assistant","text":"Codex answer"}));
+    messages.push(json!({"role":"assistant","text":answer}));
     messages.push(json!({"role":"user","text":text}));
     next
 }
@@ -529,6 +542,41 @@ fn until(stream: &Receiver<Reply>, kind: &str) -> Value {
             Reply::Event(event) if event["kind"] == kind => return event,
             Reply::Event(event) => seen.push(event),
             Reply::Done(answer) => panic!("expected {kind}, got {answer:?}, after {seen:?}"),
+        }
+    }
+}
+
+fn steer_and_stop(host: &Client, provider: &str, connection: &str) {
+    for steer in [true, false] {
+        let run = request(provider, &id(), connection, "[hold]");
+        let run_id = &run["request"]["runId"];
+        let stream = host.request("run_agent", run.clone());
+        loop {
+            match next(&stream) {
+                Reply::Event(event) if event["text"] == "Waiting for input" => break,
+                Reply::Event(_) => {}
+                Reply::Done(result) => panic!("expected an active {provider} run, got {result:?}"),
+            }
+        }
+        if steer {
+            let input = json!({"id":id(),"text":"Go on"});
+            call(
+                host,
+                "steer_run",
+                json!({"runId":run_id,"connectionId":connection,"input":input}),
+            );
+            let events = complete(stream);
+            assert!(
+                events.iter().any(|e| e["steering"]["id"] == input["id"]),
+                "{events:?}"
+            );
+        } else {
+            call(
+                host,
+                "cancel_run",
+                json!({"runId":run_id,"waitForCompletion":true}),
+            );
+            finish(stream, "cancelled");
         }
     }
 }

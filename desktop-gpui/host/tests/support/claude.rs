@@ -1,0 +1,202 @@
+//! A standalone stream-json and sign-in fixture. Every action stays on stdin/stdout.
+use super::{record, send};
+use crate::id;
+use serde_json::{json, Value};
+use std::{
+    env,
+    io::{self, BufRead, Write},
+    process,
+};
+
+const CONFIG: &str = "CLAUDE_CONFIG_DIR";
+
+fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|pair| pair[0] == name)
+        .map(|pair| pair[1].as_str())
+}
+
+fn auth(action: &str) {
+    match action {
+        "status" => send(
+            json!({"loggedIn":true,"email":"claude@example.invalid","orgId":"df7d6408-5ea6-4299-92c1-5870eb8a2dc8"}),
+        ),
+        "login" => {
+            // Even local mode only writes the fake URL, and never opens a browser.
+            let remote = env::var("BROWSER").ok().as_deref() == Some("true");
+            record(CONFIG, json!({"method":"login","remote":remote}));
+            println!(
+                "Sign in at: https://login.example.invalid/authorize?code=true&state=test-state"
+            );
+            io::stdout().flush().unwrap();
+            let mut line = String::new();
+            io::stdin().read_line(&mut line).unwrap();
+            if line.trim() == "test#test-state" {
+                println!("Login successful.");
+            } else {
+                eprintln!("Login failed.");
+                process::exit(1);
+            }
+        }
+        _ => process::exit(2),
+    }
+}
+
+struct Session {
+    session: String,
+    mode: String,
+    model: String,
+    resumed: bool,
+    waiting: bool,
+}
+
+impl Session {
+    fn init(args: &[String]) -> Self {
+        let resume = option(args, "--resume");
+        let session = option(args, "--session-id")
+            .or(resume)
+            .map(str::to_owned)
+            .unwrap_or_else(id);
+        let mode = option(args, "--permission-mode")
+            .unwrap_or("bypassPermissions")
+            .to_owned();
+        let model = resolved(option(args, "--model").unwrap_or("opus"));
+        Self {
+            session,
+            mode,
+            model,
+            resumed: resume.is_some(),
+            waiting: false,
+        }
+    }
+
+    fn control(&mut self, value: &Value) {
+        let request = &value["request"];
+        let method = request["subtype"].as_str().unwrap_or("");
+        let response = match method {
+            "initialize" => json!({
+                "models":[
+                    {"value":"default","resolvedModel":"claude-opus-5","supportsFastMode":true},
+                    {"value":"opus","resolvedModel":"claude-opus-5","supportsFastMode":true},
+                    {"value":"sonnet","resolvedModel":"claude-sonnet-5","supportsFastMode":false},
+                    {"value":"haiku","resolvedModel":"claude-haiku-5"},
+                    {"value":"fable","resolvedModel":"claude-fable-5"}
+                ],
+                "commands":[{"name":"rewrite","description":"Test command","argumentHint":"notes"}],
+                "fast_mode_state":"off"
+            }),
+            "get_context_usage" => {
+                json!({"model":self.model,"rawMaxTokens":400000,"maxTokens":400000,
+                "autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment"})
+            }
+            "get_usage" => json!({"rate_limits":{
+                "five_hour":{"utilization":14.5,"resets_at":"2030-01-01T00:00:00Z"},
+                "seven_day":{"utilization":37,"resets_at":"2030-01-05T00:00:00Z"}
+            }}),
+            "set_model" => {
+                self.model = resolved(request["model"].as_str().unwrap_or("opus"));
+                json!({})
+            }
+            "mcp_status" => json!({"mcpServers":[]}),
+            _ => json!({}),
+        };
+        send(
+            json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":response}}),
+        );
+        if method == "interrupt" && self.waiting {
+            self.waiting = false;
+            send(
+                json!({"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":""}),
+            );
+        }
+    }
+
+    fn assistant(&self, text: &str) {
+        send(
+            json!({"type":"assistant","parent_tool_use_id":null,"session_id":self.session,
+            "message":{"role":"assistant","id":id(),"model":self.model,"content":[{"type":"text","text":text}],
+                "usage":{"input_tokens":30,"output_tokens":4}}}),
+        );
+    }
+
+    fn user(&mut self, value: &Value) {
+        if value["shouldQuery"] == false {
+            send(
+                json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}),
+            );
+            return;
+        }
+        let input = &value["message"]["content"];
+        let text = input
+            .as_str()
+            .or_else(|| input[0]["text"].as_str())
+            .unwrap_or("");
+        record(
+            CONFIG,
+            json!({"method":"user","session":self.session,"resumed":self.resumed,
+            "model":self.model,"mode":self.mode,"receivedInitial":text.contains("CLI TEST MESSAGE 1"),
+            "human":value["origin"]["kind"]=="human","steer":self.waiting}),
+        );
+        if text.starts_with("/compact") {
+            send(json!({"type":"system","subtype":"status","status":"compacting"}));
+            send(
+                json!({"type":"system","subtype":"compact_boundary","uuid":id(),
+                "compact_metadata":{"trigger":"manual","pre_tokens":90000,"post_tokens":5000}}),
+            );
+            send(
+                json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}),
+            );
+            return;
+        }
+        if !self.waiting {
+            send(
+                json!({"type":"system","subtype":"init","session_id":self.session,
+                "permissionMode":self.mode,"model":self.model,"parent_tool_use_id":null}),
+            );
+        }
+        if value["uuid"].is_string() {
+            let mut replay = value.clone();
+            replay["isReplay"] = json!(true);
+            send(replay);
+        }
+        if text.contains("[hold]") {
+            self.assistant("Waiting for input");
+            self.waiting = true;
+            return;
+        }
+        self.waiting = false;
+        self.assistant("Claude answer");
+        send(
+            json!({"type":"result","subtype":"success","session_id":self.session,
+            "is_error":false,"num_turns":1,"result":"Claude answer",
+            "usage":{"input_tokens":30,"output_tokens":4},"modelUsage":{(self.model.clone()):{"contextWindow":400000}},
+            "total_cost_usd":0.001}),
+        );
+    }
+}
+
+fn resolved(alias: &str) -> String {
+    if alias.starts_with("claude-") {
+        alias.into()
+    } else {
+        format!("claude-{alias}-5")
+    }
+}
+
+pub fn run(args: &[String]) {
+    if args.first().is_some_and(|arg| arg == "auth") {
+        return auth(&args[1]);
+    }
+    if !args.iter().any(|arg| arg == "stream-json") {
+        process::exit(2);
+    }
+    let mut session = Session::init(args);
+    for line in io::stdin().lock().lines() {
+        let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        match value["type"].as_str() {
+            Some("control_request") => session.control(&value),
+            Some("user") => session.user(&value),
+            _ => {}
+        }
+    }
+}

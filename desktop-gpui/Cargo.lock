@@ -2600,8 +2600,6 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -4032,6 +4030,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -4716,6 +4716,12 @@ dependencies = [
  "mime",
  "unicase",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"
@@ -7447,6 +7453,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "studio-updates",
  "syn 2.0.119",
  "tauri-winrt-notification",
  "tempfile",
@@ -7480,6 +7487,7 @@ dependencies = [
 name = "studio-relay"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "js-sys",
  "reqwest",
  "serde",
@@ -7513,6 +7521,22 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "wry",
+]
+
+[[package]]
+name = "studio-updates"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

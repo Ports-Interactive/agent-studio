@@ -16,6 +16,7 @@ exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "sur
 # Keep selected prefixes and suffixes intact. See vendor/gpui_platform_web/PATCHES.md.
 [patch.crates-io]
 gpui_platform_web = { path = "vendor/gpui_platform_web" }
+gpui-base = { path = "vendor/gpui-base" }
 
 [dependencies]
 studio-domain = { path = "domain" }

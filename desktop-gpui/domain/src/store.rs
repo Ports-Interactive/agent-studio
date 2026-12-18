@@ -705,7 +705,11 @@ impl Store {
                 chat.extra.insert("archived".into(), Value::Bool(false));
             }
             chat.extra.remove("rewind");
-            chat.messages.push(Arc::new(input.message(at)));
+            let mut message = input.message(at);
+            if options.workflow_input {
+                message.extra.insert("sentBy".into(), json!("workflow"));
+            }
+            chat.messages.push(Arc::new(message));
         }
         if !options.idle {
             chat.updated_at = iso(at);
@@ -731,6 +735,14 @@ impl Store {
         })
     }
     pub fn start_queued(&mut self, item_id: &str, at: u64) -> Result<Run, String> {
+        self.start_queued_with(item_id, RunOptions::default(), at)
+    }
+    pub fn start_queued_with(
+        &mut self,
+        item_id: &str,
+        options: RunOptions,
+        at: u64,
+    ) -> Result<Run, String> {
         let item = self
             .meta
             .queued_messages
@@ -741,7 +753,7 @@ impl Store {
         let run = self.start(
             &item.conversation_id.clone(),
             Some(Input::from(item)),
-            RunOptions::default(),
+            options,
             at,
         )?;
         self.unqueue(item_id);

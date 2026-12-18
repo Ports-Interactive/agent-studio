@@ -62,6 +62,88 @@ fn send(s: &mut Store, id: &str) -> Run {
         .unwrap()
 }
 #[test]
+fn driver_turns_are_attributed_and_the_next_human_turn_keeps_its_own_scope() {
+    let (mut s, id, other) = fixture();
+    let from = s
+        .get(&id)
+        .unwrap()
+        .location
+        .as_ref()
+        .unwrap()
+        .environment_id
+        .clone();
+    s.edit(&id)
+        .unwrap()
+        .settings
+        .extra
+        .insert("persistent".into(), json!(true));
+    let mission = json!({"runId":new_id(),"role":"orchestrator"});
+    let driver = RunOptions {
+        mission: Some(mission.clone()),
+        workflow_input: true,
+        ..Default::default()
+    };
+    let first = s
+        .start(
+            &id,
+            Some(Input::from("Questions for the next meeting")),
+            driver,
+            0,
+        )
+        .unwrap();
+    assert_eq!(first.chat.messages[0].string("sentBy"), "workflow");
+    assert!(
+        !first
+            .chat
+            .running()
+            .unwrap()
+            .settings
+            .as_ref()
+            .unwrap()
+            .flag("persistent")
+    );
+    assert!(first.chat.settings.flag("persistent"));
+    assert_eq!(first.request().unwrap()["mission"], mission);
+    let queued = s
+        .enqueue(&id, Input::from("Invite the team"), &from, 1)
+        .unwrap();
+    assert!(s.start_queued(&queued, 2).is_err());
+    assert_eq!(s.queue(&id).count(), 1);
+    assert!(
+        s.finish(&first.run_id, Status::Complete, None, None, 3)
+            .is_some()
+    );
+    let next = s
+        .start_queued_with(
+            &queued,
+            RunOptions {
+                mission: Some(mission.clone()),
+                ..Default::default()
+            },
+            4,
+        )
+        .unwrap();
+    assert_eq!(next.request().unwrap()["mission"], mission);
+    assert_eq!(next.chat.messages[2].text(), "Invite the team");
+    assert!(next.chat.messages[2].get("sentBy").is_null());
+    assert_eq!(s.queue(&id).count(), 0);
+    let assistant = s
+        .start(
+            &other,
+            Some(Input::from("Change step two")),
+            RunOptions {
+                workflow_assistant: true,
+                ..Default::default()
+            },
+            5,
+        )
+        .unwrap();
+    assert_eq!(assistant.request().unwrap()["workflowAssistant"], true);
+    assert!(assistant.request().unwrap().get("mission").is_none());
+    assert!(!assistant.chat.messages[0].extra.contains_key("sentBy"));
+}
+
+#[test]
 fn codex_proposal_requires_the_completed_last_turn_and_an_explicit_action() {
     let (mut store, id, other) = fixture();
     for chat in [&id, &other] {

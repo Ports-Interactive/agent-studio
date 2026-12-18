@@ -217,6 +217,8 @@ pub struct RunOptions {
     pub review: Option<Value>,
     pub mission: Option<Value>,
     pub workflow_assistant: bool,
+    /// The workflow driver supplied this turn rather than the chat's author.
+    pub workflow_input: bool,
     pub takeover: Option<Value>,
 }
 impl Meta {

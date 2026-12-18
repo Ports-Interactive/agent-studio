@@ -836,6 +836,10 @@ try {
     await content();
   } else if (process.argv.includes('--plans')) {
     await plans();
+  } else if (process.argv.includes('--limits')) {
+    assert(!fixture, 'Requires a fresh profile');
+    const { limits } = await import('./limits.mjs');
+    await limits({ profile, shot, send, press, type, start, shutdown, saved, until });
   } else if (process.argv.includes('--forms')) {
     await forms();
   } else if (process.argv.includes('--images')) {
@@ -1005,6 +1009,7 @@ try {
         '--images',
         '--window',
         '--forms',
+        '--limits',
         '--plans',
         '--content',
         '--paired-content',

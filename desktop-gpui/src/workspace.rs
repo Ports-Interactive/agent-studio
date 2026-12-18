@@ -15,6 +15,7 @@ mod commands;
 mod composer;
 mod content;
 mod conversations;
+mod dates;
 mod flows;
 mod interviews;
 mod layout;
@@ -133,6 +134,7 @@ struct SyncState {
 
 pub(super) struct Workspace {
     instance: String,
+    calendar: dates::Calendar,
     store: Store,
     drafts: Drafts,
     #[cfg(not(target_family = "wasm"))]
@@ -198,6 +200,7 @@ impl Workspace {
         let inspect = probe::Probe::start();
         Self {
             instance: new_id(),
+            calendar: dates::Calendar::default(),
             store: Store::default(),
             drafts: Drafts::default(),
             #[cfg(not(target_family = "wasm"))]
@@ -362,6 +365,9 @@ impl Studio {
     }
     pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(w, |s, w, cx| {
+            if w.is_window_active() {
+                s.ws_mut().calendar = dates::Calendar::default();
+            }
             s.read_alerts(true, w, cx);
             if !w.is_window_active() {
                 s.end_split(true, cx);
@@ -437,6 +443,7 @@ impl Studio {
                     self.start_usage(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
+                    self.restore_limits(w, cx);
                     for id in follow {
                         self.dispatch(id, None, w, cx);
                     }
@@ -508,6 +515,10 @@ impl Studio {
                 self.ws_mut().loading.remove(&id);
                 let hydrated = result.and_then(|chat| self.ws_mut().store.hydrate(*chat));
                 self.flow_loaded(&id, &hydrated, w, cx);
+                if hydrated.is_ok() {
+                    self.ws_mut().track_limit(&id);
+                    self.check_limits(w, cx);
+                }
                 match hydrated {
                     Err(e) => self.warn(e, cx),
                     Ok(()) => {

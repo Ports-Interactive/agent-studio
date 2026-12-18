@@ -311,6 +311,15 @@ impl Studio {
         else {
             return;
         };
+        self.release_parked(id, closed, w, cx)
+    }
+    pub(in crate::workspace) fn release_parked(
+        &mut self,
+        id: &str,
+        closed: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(conn) = self
             .ws()
             .store

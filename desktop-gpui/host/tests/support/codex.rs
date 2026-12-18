@@ -134,6 +134,19 @@ impl Server {
             params["rateLimits"]["primary"]["usedPercent"] = json!(43);
             self.update("account/rateLimits/updated", params);
             self.finish();
+        } else if latest.contains("[limit]") {
+            let error = json!({
+                "message":"You've hit your usage limit. Try again at Dec 24, 2099 3:05 PM.",
+                "codexErrorInfo":"usageLimitExceeded", "additionalDetails":null
+            });
+            self.update(
+                "error",
+                json!({"turnId":self.turn,"willRetry":false,"error":error}),
+            );
+            self.update(
+                "turn/completed",
+                json!({"turn":{"id":self.turn,"status":"failed","error":error}}),
+            );
         } else if latest.contains("[failure]") {
             self.end("failed");
         } else if planning && latest.contains("[plan]") {

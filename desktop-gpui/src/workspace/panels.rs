@@ -117,42 +117,11 @@ impl Studio {
                 ws.views.remove(&id);
                 ws.attachments.remove(&key);
                 ws.search_results.retain(|s| s != &id);
+                ws.track_limit(&id);
+                self.observe_alerts(w, cx);
                 self.reconcile_interviews(w, cx);
             }
             _ => return,
-        }
-        self.dismiss_panel(w, cx);
-        self.flush(w, cx);
-    }
-    fn toggle_mark(&mut self, key: &str, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let ws = self.ws_mut();
-        if let Some(chat) = ws.store.get(id) {
-            let mut items = ws.store.meta.list(key).to_vec();
-            if items.iter().any(|v| v["conversationId"] == id) {
-                items.retain(|v| v["conversationId"] != id);
-            } else {
-                let mut item = json!({"conversationId":id,"at":domain::iso(millis())});
-                if key == "snoozes"
-                    && let Some(m) = chat.messages.last()
-                {
-                    item["lastMessageId"] = json!(m.id);
-                }
-                items.push(item);
-            }
-            ws.store
-                .meta_mut()
-                .extra
-                .insert(key.into(), Value::Array(items));
-        }
-        self.dismiss_panel(w, cx);
-        self.flush(w, cx);
-    }
-    fn move_chat(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(c) = self.ws_mut().store.edit(id) {
-            let archived = !c.archived();
-            c.extra.insert("archived".into(), json!(archived));
-            self.history = archived;
-            self.observe_alerts(w, cx);
         }
         self.dismiss_panel(w, cx);
         self.flush(w, cx);
@@ -213,14 +182,20 @@ impl Studio {
             ));
             for (key, on, off, glyph) in [
                 ("pins", "Pin", "Unpin", "pin"),
-                ("snoozes", "Snooze", "Unsnooze", "moon"),
+                ("snoozes", "Snooze", "Cancel snooze", "moon"),
             ] {
-                let active = ws
-                    .store
-                    .meta
-                    .list(key)
-                    .iter()
-                    .any(|v| v["conversationId"] == id);
+                if key == "snoozes" && c.running().is_some() {
+                    continue;
+                }
+                let active = if key == "snoozes" {
+                    ws.store.snooze(id, 0).is_some()
+                } else {
+                    ws.store
+                        .meta
+                        .list(key)
+                        .iter()
+                        .any(|v| v["conversationId"] == id)
+                };
                 let id = id.to_owned();
                 list = list.child(self.line_button(
                     key.into(),
@@ -231,19 +206,17 @@ impl Studio {
                     move |s, w, cx| s.toggle_mark(key, &id, w, cx),
                 ));
             }
-            let chat = id.to_owned();
-            list = list.child(self.line_button(
-                "move".into(),
-                if c.archived() {
-                    "Move to Active"
-                } else {
-                    "Move to History"
-                },
-                "archive",
-                false,
-                cx,
-                move |s, w, cx| s.move_chat(&chat, w, cx),
-            ));
+            if !c.archived() && c.running().is_none() {
+                let chat = id.to_owned();
+                list = list.child(self.line_button(
+                    "move".into(),
+                    "Move to History",
+                    "archive",
+                    false,
+                    cx,
+                    move |s, w, cx| s.archive_chat(&chat, false, w, cx),
+                ));
+            }
         }
         let remove = id.to_owned();
         list.child(self.line_button(

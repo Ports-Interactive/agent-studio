@@ -7,11 +7,13 @@ use studio_usage::{
     UsageSnapshot, usage_key,
 };
 mod cache;
+pub(super) mod continuation;
 mod view;
 
 #[derive(Default)]
 pub(super) struct Usage {
     readings: UsageReadings,
+    plans: continuation::Plans,
     shown: ShownLimits,
     pending: HashMap<String, Poll>,
     errors: HashMap<String, (String, String)>,

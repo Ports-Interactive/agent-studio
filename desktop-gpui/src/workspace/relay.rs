@@ -378,6 +378,7 @@ impl Studio {
                     self.start_usage(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
+                    self.restore_limits(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
                     if before != replacement {
@@ -404,6 +405,7 @@ impl Studio {
                 self.reconcile_flow(w, cx);
                 self.reconcile_interviews(w, cx);
                 if alerts && !first {
+                    self.restore_limits(w, cx);
                     self.read_alerts(false, w, cx);
                     self.observe_alerts(w, cx);
                 }

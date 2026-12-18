@@ -1,6 +1,8 @@
 use super::*;
 use studio_domain::Block;
 
+mod movement;
+
 #[derive(Clone)]
 enum Entry {
     Group(String, String),

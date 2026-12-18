@@ -150,6 +150,7 @@ impl Studio {
                     if s.ws().panel.as_ref()==Some(&Panel::SignIn(id.clone())){s.dismiss_panel(w,cx);}
                 }
                 s.account_info(id,w,cx);
+                s.check_limits(w,cx);
             }
         });
     }

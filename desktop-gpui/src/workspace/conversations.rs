@@ -183,6 +183,9 @@ impl Studio {
         ws.warning = None;
         self.capture_draft(cx);
         self.update_hint(w, cx);
+        if changed || changed_model {
+            self.check_limits(w, cx);
+        }
         self.flush(w, cx);
         let id = self.ws().connection().to_owned();
         if self.ws().authenticated(&id) {
@@ -393,6 +396,10 @@ impl Studio {
     ) {
         let id = run.chat.id.clone();
         let run_id = run.run_id.clone();
+        self.ws_mut().track_limit(&id);
+        if !self.ws().store.meta.list("snoozes").is_empty() {
+            self.ws_mut().store.set_snooze(&id, None);
+        }
         self.allow_pages(&id);
         self.ws_mut().warning = None;
         if self.ws().active == id {
@@ -660,6 +667,10 @@ impl Studio {
             for item in mine.iter().rev() {
                 self.take_back(item, w, cx);
             }
+        }
+        if status == Status::Error {
+            self.ws_mut().plan_limit(&owner, cx);
+            self.check_limits(w, cx);
         }
         self.read_alerts(false, w, cx);
         self.observe_alerts(w, cx);

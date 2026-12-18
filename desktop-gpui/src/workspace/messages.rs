@@ -136,6 +136,7 @@ impl Studio {
             } else {
                 10.
             }));
+        body = body.children(ws.calendar.divider(chat, index));
         let text = message.text();
         if message.role == Role::User {
             if !message.list("images").is_empty() {
@@ -182,15 +183,7 @@ impl Studio {
                     .h(control_px(if compact { 26. } else { 28. }))
                     .gap(zoom_px(9.))
                     .child(title(name.clone(), 13., p.txt).min_w_0().truncate())
-                    .child(label(
-                        message
-                            .created_at
-                            .get(11..16)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        11.,
-                        p.dim,
-                    )),
+                    .child(label(ws.calendar.time(&message.created_at), 11., p.dim)),
             );
             if ws.loading.contains(&ws.active) && ws.store.is_light(&ws.active) {
                 details = details.child(label("Loading work…", 12., p.muted));
@@ -222,6 +215,7 @@ impl Studio {
                     details = details.child(label("Stopped", 12., p.muted));
                 }
             }
+            details = details.children(self.limit_controls(chat, message, cx));
             details = details.child(self.reply_footer(chat, index, message, cx));
             body = body.child(
                 row()

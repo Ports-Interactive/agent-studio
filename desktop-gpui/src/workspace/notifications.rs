@@ -69,7 +69,8 @@ impl Workspace {
         }
         match (old.messages.last(), chat.messages.last()) {
             (Some(a), Some(b)) => {
-                a.id != b.id
+                a.get("autoContinue") != b.get("autoContinue")
+                    || a.id != b.id
                     || a.run_id != b.run_id
                     || a.status != b.status
                     || a.list("interim").len() != b.list("interim").len()

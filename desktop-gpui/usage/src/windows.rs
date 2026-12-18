@@ -63,12 +63,12 @@ pub fn limit_slot(window: &LimitWindow) -> LimitSlot {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn device_zone() -> TimeZone {
+pub fn device_zone() -> TimeZone {
     TimeZone::system()
 }
 
 #[cfg(target_family = "wasm")]
-pub(crate) fn device_zone() -> TimeZone {
+pub fn device_zone() -> TimeZone {
     // Jiff's system detection does not see the browser's IANA setting.
     let options = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new())
         .resolved_options();

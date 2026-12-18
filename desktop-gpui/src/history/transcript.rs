@@ -151,6 +151,7 @@ impl View<'_, '_> {
             .child(note(reason).text_color(rgb(token("danger"))).flex_1())
             .child(
                 button(id, "Retry")
+                    .children(self.history.mark(&scope, "Retry"))
                     .child(icon("rotate-ccw", 12., palette().sub))
                     .child("Retry")
                     .on_click(self.cx.listener(move |state, _, _, cx| {
@@ -210,6 +211,7 @@ impl View<'_, '_> {
                             id("open"),
                             format!("Open image {}, {label}", info.index.saturating_add(1)),
                         )
+                        .children(self.history.mark(&scope, "Image"))
                         .p_0()
                         .min_h(px(0.))
                         .w(size.width)
@@ -302,6 +304,9 @@ impl View<'_, '_> {
         };
         let output = transcript(fetched.as_ref()).or_else(|| transcript(preview.as_ref()));
         let mut card = body()
+            .when(output.is_some(), |d| {
+                d.children(self.history.mark(&self.scope, "Recorded"))
+            })
             .bg(rgb(token("code-bg")))
             .rounded(radius(8.))
             .border_1()

@@ -1,16 +1,67 @@
 use super::*;
 use gpui_kit::base::SelectableText;
-use studio_domain::{Block, Message, Role};
+use studio_domain::{Message, Role};
 
-fn elapsed(ms: u64) -> String {
-    if ms < 60_000 {
-        format!("{:.1}s", ms as f64 / 1000.)
-    } else if ms < 3_600_000 {
-        format!("{}m {}s", ms / 60000, ms / 1000 % 60)
+#[derive(Clone, Copy)]
+struct Turn<'a> {
+    chat: &'a Conversation,
+    message: &'a Message,
+    index: usize,
+    compact: bool,
+}
+
+fn fresh(iso: &str) -> bool {
+    domain::timestamp(iso).is_some_and(|at| millis().abs_diff(at) < 1500)
+}
+
+fn notice_line(glyph: &str, text: String) -> Div {
+    let p = palette();
+    row()
+        .min_w_0()
+        .gap(zoom_px(6.))
+        .child(icon(glyph, 13., p.muted))
+        .child(label(text, 12., p.muted).min_w_0())
+}
+
+/// Workflow transcripts include machine-readable conversation ids in their
+/// event lines. Omit them only in the collapsed title.
+fn workflow_update(text: &str) -> String {
+    let heading = |line: &str| matches!(line.trim(), "[Workflow update]" | "[Mission update]");
+    let mut events = text
+        .lines()
+        .skip_while(|line| !heading(line))
+        .skip(1)
+        .take_while(|line| line.starts_with("- "));
+    let first = events
+        .next()
+        .or_else(|| text.lines().find(|l| !l.trim().is_empty() && !heading(l)))
+        .unwrap_or("Update");
+    let mut name = first
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '#'))
+        .to_owned();
+    let mut offset = 0;
+    while let Some(i) = name[offset..].find('(') {
+        let start = offset + i;
+        let end = start + 38;
+        if let Some(part) = name.get(start..end)
+            && part.ends_with(')')
+            && domain::uuid(&part[1..37]).is_ok()
+        {
+            offset = name[..start].trim_end().len();
+            name.replace_range(offset..end, "");
+        } else {
+            offset = start + 1;
+        }
+    }
+    let more = events.count();
+    let name = name.trim();
+    if more > 0 {
+        format!("{name} · {more} more")
     } else {
-        format!("{}h {}m {}s", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60)
+        name.to_owned()
     }
 }
+
 pub(super) use crate::prose::markdown;
 
 impl Studio {
@@ -118,7 +169,6 @@ impl Studio {
         self.ensure_message_images(index, cx);
         let forms = self.interview_rows(index, w, cx);
         let ws = self.ws();
-        let p = palette();
         let Some(chat) = ws.selected() else {
             return div();
         };
@@ -137,364 +187,554 @@ impl Studio {
                 10.
             }));
         body = body.children(ws.calendar.divider(chat, index));
-        let text = message.text();
+        let turn = Turn {
+            chat,
+            index,
+            message,
+            compact,
+        };
         if message.role == Role::User {
-            if !message.list("images").is_empty() {
-                body = body.child(
-                    self.image_strip(message.list("images"), None, cx)
-                        .mb(zoom_px(6.)),
-                );
-            }
-            if !text.is_empty() {
-                let bubble = div()
-                    .bg(rgb(token("bubble-bg")))
-                    .text_color(rgb(token("bubble-text")))
-                    .font_family(chat_font())
-                    .border_1()
-                    .border_color(rgba(token_rgba("bubble-border")))
-                    .rounded(radius(18.))
-                    .rounded_br(radius(6.))
-                    .px(zoom_px(15.))
-                    .py(zoom_px(10.))
-                    .text_size(px(self.chat_size))
-                    .line_height(px(self.chat_size * (line_spacing() - 0.1)))
-                    .max_w(relative(0.88))
-                    .child(
-                        SelectableText::new(format!("prompt-{id}"), text)
-                            .document_order(index as u64)
-                            .selection_color(rgba(token_rgba("selection")).into()),
-                    );
-                body = body.child(row().w_full().justify_end().child(bubble));
-            }
+            let fade = self.motion && fresh(&message.created_at);
+            body = body.child(appear(
+                self.prompt_row(turn, cx),
+                format!("user-arrive-{id}"),
+                fade,
+            ));
         } else {
-            let settings = message.settings.as_ref().unwrap_or(&chat.settings);
-            let author = message
-                .get("authorName")
-                .as_str()
-                .unwrap_or(settings.provider.name());
-            let model = message.get("modelName").as_str().unwrap_or(&settings.model);
-            let name = if model.is_empty() {
-                author.to_owned()
-            } else {
-                format!("{author} · {model}")
-            };
-            let mut details = col().flex_1().min_w_0().gap(zoom_px(8.)).child(
-                row()
-                    .h(control_px(if compact { 26. } else { 28. }))
-                    .gap(zoom_px(9.))
-                    .child(title(name.clone(), 13., p.txt).min_w_0().truncate())
-                    .child(label(ws.calendar.time(&message.created_at), 11., p.dim)),
-            );
-            if ws.loading.contains(&ws.active) && ws.store.is_light(&ws.active) {
-                details = details.child(label("Loading work…", 12., p.muted));
-            }
-            let has_work = message
-                .blocks
-                .iter()
-                .any(|b| !matches!(b.as_ref(), Block::Markdown { .. }));
-            if has_work || message.running() {
-                let key = format!("history-{id}");
-                let expanded = message.running() || ws.expanded.contains(&key);
-                if !message.running() {
-                    details =
-                        details.child(self.disclosure(key, "Work history".into(), expanded, cx));
-                }
-                if expanded {
-                    details = details.child(self.activity_rows(message, compact, cx));
-                }
-            }
-            details = details.children(self.message_parts(message, &text, None, compact, cx));
-            details = details.children(forms);
-            if !message.running() {
-                if let Some(error) = message.get("usageLimit")["text"]
-                    .as_str()
-                    .or_else(|| message.get("error").as_str())
-                {
-                    details = details.child(label(error.to_owned(), 13., p.orange).w_full());
-                } else if message.status == Status::Cancelled {
-                    details = details.child(label("Stopped", 12., p.muted));
-                }
-            }
-            details = details.children(self.limit_controls(chat, message, cx));
-            details = details.child(self.reply_footer(chat, index, message, cx));
-            body = body.child(
-                row()
-                    .items_start()
-                    .gap(zoom_px(if compact { 10. } else { 14. }))
-                    .w_full()
-                    .child(model_mark(
-                        &name,
-                        settings.provider.id(),
-                        None,
-                        if compact {
-                            MarkShape::PhoneTile
-                        } else {
-                            MarkShape::Tile
-                        },
-                    ))
-                    .child(details),
-            );
+            body = body.child(self.reply_rows(turn, forms, w, cx));
         }
         center().w_full().child(body)
     }
-    fn disclosure(
+    fn bubble(
         &self,
-        key: String,
-        name: String,
-        expanded: bool,
+        id: &str,
+        index: usize,
+        text: String,
+        images: &[Value],
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let p = palette();
-        self.action(key.clone(), name.clone(), cx, move |s, _, _| {
-            if !s.ws_mut().expanded.remove(&key) {
-                s.ws_mut().expanded.insert(key.clone());
-            }
-        })
-        .h(control_px(25.))
-        .gap(zoom_px(6.))
-        .px(zoom_px(3.))
-        .child(icon(
-            if expanded {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            },
-            12.,
-            p.dim,
-        ))
-        .child(label(name, 11.5, p.muted))
-    }
-    fn activity_rows(&self, message: &Message, compact: bool, cx: &Context<Self>) -> Div {
-        let mut rows = col().w_full().gap(zoom_px(5.));
-        let p = palette();
-        let mut work = 0;
-        for (i, block) in message.blocks.iter().enumerate() {
-            if matches!(block.as_ref(), Block::Markdown { .. }) {
-                continue;
-            }
-            let key = format!("work-{}-{i}", message.id);
-            work += 1;
-            match block.as_ref() {
-                Block::Reasoning { text, .. } => {
-                    rows = rows.child(
-                        row()
-                            .items_start()
-                            .w_full()
-                            .gap(zoom_px(7.))
-                            .child(icon("brain", 14., p.muted))
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    markdown(
-                                        key,
-                                        text.clone(),
-                                        compact,
-                                        self.chat_size * 0.93,
-                                        false,
-                                    )
-                                    .text_color(rgb(p.sub)),
-                                ),
-                            ),
-                    );
-                }
-                Block::Activity {
-                    tool: Some(t),
-                    text,
-                    ..
-                } => {
-                    let expanded = self.ws().expanded.contains(&key);
-                    let status = t["status"].as_str().unwrap_or("unknown");
-                    let name = t["detail"]
-                        .as_str()
-                        .or_else(|| t["command"].as_str())
-                        .filter(|d| !d.is_empty())
-                        .map_or_else(|| text.clone(), |detail| format!("{text} · {detail}"));
-                    let tint = if matches!(status, "error" | "blocked") {
-                        p.alert
-                    } else {
-                        p.sub
-                    };
-                    rows = rows.child(
-                        self.action(key.clone(), name.clone(), cx, move |s, _, _| {
-                            if !s.ws_mut().expanded.remove(&key) {
-                                s.ws_mut().expanded.insert(key.clone());
-                            }
-                        })
-                        .w_full()
-                        .gap(zoom_px(7.))
-                        .child(icon("terminal", 14., tint))
-                        .child(label(name, 12., tint).min_w_0().flex_1().truncate())
-                        .when_some(t["elapsedMs"].as_u64(), |d, n| {
-                            d.child(label(elapsed(n), 11., p.dim))
-                        }),
-                    );
-                    if expanded {
-                        for field in ["command", "input", "detail"] {
-                            if let Some(value) = t[field].as_str() {
-                                rows = rows.child(
-                                    div()
-                                        .p(zoom_px(7.))
-                                        .bg(rgb(p.sunken))
-                                        .rounded(radius(6.))
-                                        .text_size(code_px(12.))
-                                        .font_family(code_font())
-                                        .child(SelectableText::new(
-                                            format!("{}-{i}-{field}", message.id),
-                                            value.to_owned(),
-                                        )),
-                                );
-                            }
-                        }
-                    }
-                }
-                Block::Activity { text, .. } if block.progress_id().is_some() => {
-                    rows = rows.children(self.message_parts(message, text, Some(i), compact, cx));
-                }
-                Block::Activity { text, .. } => {
-                    rows = rows.child(
-                        markdown(key, text.clone(), compact, self.chat_size * 0.94, false)
-                            .text_color(rgb(p.sub)),
-                    )
-                }
-                Block::Markdown { .. } => {}
-            }
+    ) -> Div {
+        let mut body = col().w_full().min_w_0();
+        if !images.is_empty() {
+            body = body.child(self.image_strip(images, None, cx).mb(zoom_px(6.)));
         }
-        if message.running() && work == 0 && message.blocks.is_empty() {
-            rows = rows.child(
-                row()
-                    .gap(zoom_px(7.))
-                    .child(spinning(self.motion, p.accent))
-                    .child(label("Working…", 12., p.muted)),
+        if !text.is_empty() {
+            let bubble = div()
+                .bg(rgb(token("bubble-bg")))
+                .text_color(rgb(token("bubble-text")))
+                .font_family(chat_font())
+                .border_1()
+                .border_color(rgba(token_rgba("bubble-border")))
+                .rounded(radius(18.))
+                .rounded_br(radius(6.))
+                .px(zoom_px(15.))
+                .py(zoom_px(10.))
+                .text_size(px(self.chat_size))
+                .line_height(px(self.chat_size * (line_spacing() - 0.1)))
+                .max_w(relative(0.88))
+                .child(
+                    SelectableText::new(format!("prompt-{id}"), text)
+                        .document_order(index as u64)
+                        .selection_color(rgba(token_rgba("selection")).into()),
+                );
+            body = body.child(row().w_full().justify_end().child(bubble));
+        }
+        body
+    }
+    fn prompt_row(&self, turn: Turn<'_>, cx: &Context<Self>) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let m = turn.message;
+        let text = m.text();
+        if m.string("sentBy") == "limit" {
+            return notice_line(
+                "timer-reset",
+                "Continued after the usage limit reset".into(),
             );
         }
-        rows
+        if m.flag("idleCompact") {
+            return notice_line(
+                "fold-vertical",
+                "Compacted before the prompt cache expired".into(),
+            );
+        }
+        if m.get("fromWork").is_object() {
+            let glyph = match m.get("fromWork")["kind"].as_str() {
+                Some("monitor") => "activity",
+                Some("command") => "square-terminal",
+                _ => "layers",
+            };
+            return notice_line(glyph, text);
+        }
+        let workflow = m.string("sentBy") == "workflow";
+        let sender = m.get("fromChat");
+        if !sender.is_object() && !workflow {
+            return self.bubble(&m.id, turn.index, text, m.list("images"), cx);
+        }
+        let sent = ws.calendar.time(&m.created_at);
+        let mut head = row().w_full().gap(zoom_px(9.)).min_w_0();
+        let mut show_text = true;
+        let mut detail = col().flex_1().min_w_0().gap(zoom_px(5.));
+        if workflow {
+            head = head.child(title("Workflow", 13., p.txt));
+        } else if let Some(origin) = sender["chatId"].as_str().and_then(|id| ws.store.get(id)) {
+            let id = origin.id.clone();
+            head = head.child(
+                self.action(
+                    format!("peer-{}", m.id),
+                    origin.title.clone(),
+                    cx,
+                    move |s, w, cx| s.select_chat(&id, w, cx),
+                )
+                .min_w_0()
+                .max_w(relative(0.8))
+                .child(title(origin.title.clone(), 13., p.txt).truncate().min_w_0()),
+            );
+        } else {
+            head = head.child(
+                title(
+                    sender["name"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("Another chat")
+                        .to_owned(),
+                    13.,
+                    p.txt,
+                )
+                .min_w_0()
+                .truncate(),
+            );
+        }
+        detail = detail.child(head.child(label(sent, 11., p.dim)));
+        if workflow {
+            let key = format!("update-{}", m.id);
+            show_text = ws.expanded.contains(&key);
+            let summary = workflow_update(&text);
+            detail = detail.child(
+                self.action(key.clone(), summary.clone(), cx, move |s, _, _| {
+                    if !s.ws_mut().expanded.remove(&key) {
+                        s.ws_mut().expanded.insert(key.clone());
+                    }
+                })
+                .aria_expanded(show_text)
+                .max_w_full()
+                .gap(zoom_px(5.))
+                .child(icon(
+                    if show_text {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    13.,
+                    p.muted,
+                ))
+                .child(label(summary, 12., p.sub).min_w_0().truncate()),
+            );
+        }
+        if show_text {
+            detail = detail.child(
+                div()
+                    .w_full()
+                    .font_family(chat_font())
+                    .text_size(px(self.chat_size))
+                    .line_height(px(self.chat_size * line_spacing()))
+                    .child(
+                        SelectableText::new(format!("inbox-{}", m.id), text)
+                            .document_order(turn.index as u64)
+                            .selection_color(rgba(token_rgba("selection")).into()),
+                    ),
+            );
+        }
+        row()
+            .items_start()
+            .w_full()
+            .gap(zoom_px(9.))
+            .child(
+                center()
+                    .size(control_px(25.))
+                    .bg(rgb(p.layer))
+                    .rounded(radius(7.))
+                    .child(icon(if workflow { "workflow" } else { "mail" }, 15., p.sub)),
+            )
+            .child(detail)
+    }
+
+    fn reply_rows(
+        &self,
+        turn: Turn<'_>,
+        mut forms: Vec<Div>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Turn {
+            chat,
+            index,
+            message,
+            compact,
+        } = turn;
+        let ws = self.ws();
+        let p = palette();
+        let settings = message.settings.as_ref().unwrap_or(&chat.settings);
+        let style = crate::history::Style {
+            compact,
+            size: self.chat_size,
+            motion: self.motion,
+        };
+        let mut reply = ws.work.history.update(cx, |h, cx| {
+            if message.running() {
+                h.writing(&chat.id, &message.id, ws.forms.writing(message));
+            }
+            h.reply(chat, index, style, w, cx)
+        });
+        let name = domain::replies::reply_model_name(message);
+        let mut mismatch = domain::replies::reply_model_mismatch(message);
+        let mut body = col().w_full().min_w_0().gap(zoom_px(12.));
+        let owner = settings
+            .connection_id
+            .as_ref()
+            .and_then(|id| ws.store.meta.fleet.owner(id));
+        if let Some(previous) = chat.messages[..index]
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant)
+            .and_then(|m| m.settings.as_ref())
+            && let Some(notice) =
+                domain::replies::switch_notice(previous, message, owner.map(|a| a.name.as_str()))
+        {
+            body = body.child(notice_line("arrow-left-right", notice));
+        }
+        let mut delivery = Some(domain::content::Delivery::new(message));
+        let count = reply.parts.len();
+        for (i, part) in std::mem::take(&mut reply.parts).into_iter().enumerate() {
+            let last = i + 1 == count;
+            let fade = self.motion && part.since.as_deref().is_some_and(fresh);
+            let key = format!("{}-{}", message.id, part.key);
+            if let Some(steer) = part.steer {
+                let at = ws.calendar.within(&message.created_at, steer.at.as_deref());
+                let heading = row()
+                    .justify_end()
+                    .gap(zoom_px(6.))
+                    .child(label("You", 11., p.sub))
+                    .child(label(at, 11., p.dim))
+                    .child(icon("ship-wheel", 13., p.muted))
+                    .child(label("Steer", 11., p.muted));
+                let bubble = self.bubble(
+                    &format!("steer-{}", steer.id),
+                    index,
+                    steer.text,
+                    &steer.images,
+                    cx,
+                );
+                body = body.child(appear(
+                    col().w_full().gap(zoom_px(5.)).child(heading).child(bubble),
+                    format!("steer-arrive-{key}"),
+                    fade,
+                ));
+            }
+            if !part.heading {
+                continue;
+            }
+            let at = part
+                .sent
+                .as_ref()
+                .and_then(|s| s.at.as_deref())
+                .or(part.since.as_deref());
+            let time = ws.calendar.within(&message.created_at, at);
+            let mut head = row()
+                .h(control_px(if compact { 26. } else { 28. }))
+                .min_w_0()
+                .gap(zoom_px(9.))
+                .child(title(name.clone(), 13., p.txt).min_w_0().truncate())
+                .child(label(time, 11., p.dim));
+            if last && message.running() {
+                head = head.child(if message.get("resting")["until"].is_number() {
+                    icon("moon", 14., p.sub)
+                } else if studio_alerts::requests_attention(message) {
+                    icon("message-circle-question-mark", 14., p.orange)
+                } else {
+                    spinning(self.motion, p.accent)
+                });
+            }
+            let mut details = col().flex_1().min_w_0().gap(zoom_px(8.)).child(head);
+            if let Some(change) = mismatch.take() {
+                let warning = notice_line(
+                    "circle-alert",
+                    format!("Ran {} instead of {}", change.ran, change.picked),
+                )
+                .id(SharedString::from(format!("model-{key}")));
+                details = details.child(warning.when_some(change.reason, |d, reason| {
+                    d.tooltip(move |w, cx| Tooltip::new(reason).build(w, cx))
+                }));
+            }
+            if ws.loading.contains(&chat.id) && ws.store.is_light(&chat.id) {
+                details = details.child(label("Loading work…", 12., p.muted));
+            }
+            for item in part.rows {
+                match item {
+                    crate::history::Row::View(d) => details = details.child(d),
+                    crate::history::Row::Progress { index, text } => {
+                        details = details.children(self.message_parts(
+                            chat,
+                            message,
+                            domain::content::progress(&text, message.running()),
+                            &format!("progress:{index}"),
+                            compact,
+                            cx,
+                        ));
+                    }
+                    crate::history::Row::Reservation => {
+                        details =
+                            details.child(notice_line("clock", "Waiting for the computer".into()))
+                    }
+                }
+            }
+            if let Some(sent) = part.sent {
+                let rows = delivery
+                    .as_mut()
+                    .expect("delivery before answer")
+                    .sent(&sent.text);
+                details = details.children(self.message_parts(
+                    chat,
+                    message,
+                    rows,
+                    &format!("progress-sent:{}", sent.index),
+                    compact,
+                    cx,
+                ));
+            }
+            if last {
+                let rows = delivery
+                    .take()
+                    .expect("one answer")
+                    .finish(&reply.answer, message.running());
+                details = details
+                    .children(self.message_parts(chat, message, rows, "answer", compact, cx))
+                    .children(std::mem::take(&mut forms));
+                if !message.running() {
+                    if let Some(error) = message.get("usageLimit")["text"]
+                        .as_str()
+                        .or_else(|| message.get("error").as_str())
+                    {
+                        details = details.child(label(error.to_owned(), 13., p.orange).w_full());
+                    } else if message.status == Status::Cancelled {
+                        details = details.child(label("Stopped", 12., p.muted));
+                    }
+                }
+                details = details.children(self.limit_controls(chat, message, cx));
+                details = details.child(self.reply_footer(turn, &mut reply, cx));
+            }
+            let marked = row()
+                .items_start()
+                .gap(zoom_px(if compact { 10. } else { 14. }))
+                .w_full()
+                .child(model_mark(
+                    &name,
+                    settings.provider.id(),
+                    None,
+                    if compact {
+                        MarkShape::PhoneTile
+                    } else {
+                        MarkShape::Tile
+                    },
+                ))
+                .child(details);
+            body = body.child(appear(marked, format!("reply-arrive-{key}"), fade));
+        }
+        body
     }
     fn reply_footer(
         &self,
-        chat: &Conversation,
-        index: usize,
-        message: &Message,
+        turn: Turn<'_>,
+        reply: &mut crate::history::Reply,
         cx: &Context<Self>,
     ) -> Div {
-        let mut controls = row().flex_wrap().gap(zoom_px(8.));
-        let mut body = col().w_full().mt(zoom_px(3.));
+        let Turn { chat, message, .. } = turn;
         let p = palette();
-        let time_key = format!("time-{}", message.id);
-        let expanded = self.ws().expanded.contains(&time_key);
+        let mut controls = row().min_w_0().w_full().flex_wrap().gap(zoom_px(4.));
         let requests = self.expand_interviews(message, cx);
-        let time = if !requests.is_empty() {
-            "Waiting for input".to_owned()
-        } else if message.running() {
-            if message.get("resting")["until"].is_number() {
-                "Resting".into()
-            } else {
-                "Working".into()
+        let expanded = reply.usage_open;
+        if message.running() {
+            if !requests.is_empty() {
+                controls = controls
+                    .child(label("Waiting for input", 12., p.muted))
+                    .children(requests);
+            } else if let Some(until) = message.get("resting")["until"]
+                .as_u64()
+                .filter(|v| *v > millis())
+            {
+                let until = self.ws().calendar.session_title(until, millis(), true);
+                controls = controls.child(notice_line("moon", format!("Resting until {until}")));
+            } else if message.blocks.is_empty() {
+                controls = controls.child(label("Working…", 12., p.muted));
             }
-        } else if let Some(n) = message.get("durationMs").as_u64() {
-            let total: u64 = chat.messages[..=index]
-                .iter()
-                .filter(|r| r.role == Role::Assistant && !r.running())
-                .filter_map(|m| m.get("durationMs").as_u64())
-                .sum();
-            format!("{} · {} total", elapsed(n), elapsed(total))
         } else {
-            "Time unavailable".into()
-        };
-        controls = controls
-            .child(self.disclosure(time_key, time, expanded, cx))
-            .children(requests);
-        if !message.running() {
+            let duration = message.get("durationMs").as_u64();
+            let total = reply.duration_ms;
+            let time = match (duration, total) {
+                (Some(d), Some(total)) => format!(
+                    "{} · {} total",
+                    studio_usage::format_reply_time(d),
+                    studio_usage::format_reply_time(total)
+                ),
+                (None, Some(total)) => format!(
+                    "Time unavailable · {} total",
+                    studio_usage::format_reply_time(total)
+                ),
+                _ => "Time unavailable".into(),
+            };
             let id = chat.id.clone();
-            let reply = message.id.clone();
+            let msg = message.id.clone();
+            controls = controls.child(
+                self.action(format!("time-{msg}"), time.clone(), cx, move |s, _, cx| {
+                    s.ws()
+                        .work
+                        .history
+                        .update(cx, |v, cx| v.toggle_usage(&id, &msg, cx));
+                })
+                .aria_expanded(expanded)
+                .h(control_px(25.))
+                .gap(zoom_px(4.))
+                .px(zoom_px(3.))
+                .child(icon(
+                    if expanded {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    },
+                    12.,
+                    p.dim,
+                ))
+                .child(icon("clock", 13., p.muted))
+                .child(label(time, 11., p.muted)),
+            );
+            let id = chat.id.clone();
+            let msg = message.id.clone();
             controls = controls.child(
                 self.symbol(
-                    format!("time-report-{reply}"),
+                    format!("time-report-{msg}"),
                     "Time report",
                     "chart-no-axes-gantt",
                     cx,
-                    move |s, w, cx| s.show_times(&id, Some(reply.clone()), w, cx),
+                    move |s, w, cx| s.show_times(&id, Some(msg.clone()), w, cx),
                 )
                 .size(control_px(26.)),
             );
         }
-        let usage = message.get("usage");
+        controls = controls.children(std::mem::take(&mut reply.toggles));
+        let mut result = col()
+            .w_full()
+            .min_w_0()
+            .gap(zoom_px(5.))
+            .child(controls)
+            .children(reply.panel.take());
         if expanded {
-            if let Some(r) = &self.ws().reports {
-                let uses = message
-                    .run_id
-                    .as_deref()
-                    .map_or(&[][..], |id| r.estimates.run(id));
+            result = result.child(self.reply_usage(turn, reply.missing_times, cx));
+        }
+        result
+    }
+    fn reply_usage(&self, turn: Turn<'_>, missing: usize, _cx: &Context<Self>) -> Div {
+        let Turn {
+            chat,
+            message,
+            index,
+            ..
+        } = turn;
+        let p = palette();
+        let mut body = col()
+            .w_full()
+            .min_w_0()
+            .gap(zoom_px(4.))
+            .px(zoom_px(12.))
+            .py(zoom_px(10.))
+            .rounded(radius(10.))
+            .bg(rgb(p.sheet))
+            .border_1()
+            .border_color(rgb(p.line));
+        let mut entries = Vec::new();
+        let mut entry = |name: &str, value: String| {
+            entries.push(
+                row()
+                    .w_full()
+                    .min_w_0()
+                    .gap(zoom_px(9.))
+                    .child(label(name.to_owned(), 12., p.muted).min_w_0())
+                    .child(fill_space())
+                    .child(label(value, 12., p.sub).min_w_0()),
+            )
+        };
+        if !message.string("executionLabel").is_empty() {
+            entry("Account", message.string("executionLabel").to_owned());
+        }
+        if missing != 0 {
+            entry("Times unavailable", missing.to_string());
+        }
+        if let Some(r) = &self.ws().reports {
+            let own = message
+                .run_id
+                .as_deref()
+                .map_or(&[][..], |id| r.estimates.run(id));
+            for (group, uses) in [("Reply", own), ("Chat", r.estimates.chat(&chat.id))] {
                 for total in studio_usage::limit_totals(uses) {
-                    body = body.child(
-                        row()
-                            .gap(zoom_px(9.))
-                            .child(label(total.name(true), 12., p.muted))
-                            .child(label(total.value(), 12., p.sub)),
-                    );
+                    entry(&format!("{group} · {}", total.name(true)), total.value());
                 }
-            }
-            for (k, title_text) in [
-                ("input", "Input"),
-                ("output", "Output"),
-                ("cachedInput", "Cached input"),
-                ("reasoningOutput", "Reasoning"),
-                ("costUsd", "Cost in USD"),
-            ] {
-                if usage[k].is_number() {
-                    body = body.child(
-                        row()
-                            .gap(zoom_px(9.))
-                            .child(label(title_text, 12., p.muted))
-                            .child(label(usage[k].to_string(), 12., p.sub)),
-                    );
-                }
-            }
-            if !message.string("executionLabel").is_empty() {
-                body = body.child(label(
-                    message.string("executionLabel").to_owned(),
-                    12.,
-                    p.muted,
-                ));
             }
         }
-        if let Some(steps) = message.get("plan")["steps"]
-            .as_array()
-            .filter(|steps| !steps.is_empty())
+        let provider = message.settings.as_ref().unwrap_or(&chat.settings).provider;
+        let previous = chat.messages[..index]
+            .iter()
+            .rev()
+            .filter(|m| m.role == Role::Assistant)
+            .map(|m| m.get("usage"))
+            .find(|u| !u["input"].is_null());
+        let usage = message.get("usage");
+        let counters = studio_usage::reply_tokens(provider, usage, previous);
+        for (name, value) in [
+            ("Input", counters.input),
+            ("Output", counters.output),
+            ("Cached input", counters.cached_input),
+            ("Reasoning", counters.reasoning_output),
+        ] {
+            if let Some(value) = value {
+                entry(name, value.to_string());
+            }
+        }
+        if provider != Provider::Claude
+            && let Some(cost) = usage["costUsd"].as_f64()
         {
-            let key = format!("plan-{}", message.id);
-            let open = self.ws().expanded.contains(&key);
-            let done = steps
-                .iter()
-                .filter(|s| s["status"] == "completed" || s["status"] == "complete")
-                .count();
-            controls = controls.child(self.disclosure(
-                key,
-                format!("Plan {done}/{}", steps.len()),
-                open,
-                cx,
-            ));
-            if open {
-                for step in steps {
-                    body = body.child(
-                        row()
-                            .gap(zoom_px(8.))
-                            .child(icon(
-                                if step["status"] == "completed" {
-                                    "circle-check"
-                                } else {
-                                    "circle"
-                                },
-                                14.,
-                                p.accent,
-                            ))
-                            .child(label(
-                                step["title"].as_str().unwrap_or("").to_owned(),
-                                12.,
-                                p.sub,
-                            )),
-                    );
-                }
+            entry("Reply cost", format!("${cost:.4}"));
+        }
+        for (field, name) in [
+            ("replyCredits", "Reply credits"),
+            ("sessionCredits", "Session credits"),
+        ] {
+            if let Some(cost) = usage[field].as_f64() {
+                entry(name, format!("{cost:.4}"));
             }
         }
-        col().w_full().child(controls).child(body)
+        if let Some(changes) = studio_usage::account_changes(message) {
+            if let Some(credits) = changes.credits {
+                entry("Account credits", format!("{credits:+.4}"));
+            }
+            if let Some((currency, extra)) = changes.extra {
+                entry("Account extra usage", format!("{extra:+.2} {currency}"));
+            }
+        }
+        if entries.is_empty() {
+            body = body.child(label("Usage unavailable.", 12., p.muted));
+        }
+        body.children(entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn workflow_summaries_keep_the_first_event_without_routing_ids() {
+        let lines = "[Workflow update]\n- Read the report (3bcdd9a2-7f66-41f4-95b4-3ee8f35a0114)\n- Confirm figures\n\n## Reply";
+        assert_eq!(super::workflow_update(lines), "Read the report · 1 more");
+        assert_eq!(
+            super::workflow_update("[Mission update]\n\n## (new) Review"),
+            "(new) Review"
+        );
+        assert_eq!(super::workflow_update("## 直す (実験)"), "直す (実験)");
     }
 }

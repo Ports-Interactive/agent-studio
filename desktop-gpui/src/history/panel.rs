@@ -221,6 +221,7 @@ impl View<'_, '_> {
         let chat = self.chat.id.clone();
         let back = position.back.clone();
         let close = button("close-agent", "Close sub-agent")
+            .children(self.history.mark(&self.scope, "CloseAgent"))
             .when_some(position.close.as_ref(), |d, focus| d.track_focus(focus))
             .size(control_px(if self.style.compact { 40. } else { 32. }))
             .flex_none()

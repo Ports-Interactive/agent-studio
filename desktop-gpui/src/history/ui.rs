@@ -185,6 +185,7 @@ impl View<'_, '_> {
         let scope = self.scope.clone();
         button(SharedString::from(scope.id(&format!("{key:?}"))), label)
             .aria_expanded(expanded)
+            .children(self.history.mark(&scope, &key))
             .on_click(self.cx.listener(move |state, _, _, cx| {
                 cx.stop_propagation();
                 state.toggle(&scope, key.clone(), cx);
@@ -195,6 +196,7 @@ impl View<'_, '_> {
         scope.agent = Some(id.into());
         let selected = self.active() == Some(&scope);
         button(SharedString::from(scope.id("open")), format!("Open {name}"))
+            .children(self.history.mark(&scope, "Agent"))
             .aria_expanded(selected)
             .justify_start()
             .w_full()

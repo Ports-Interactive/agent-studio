@@ -337,6 +337,7 @@ impl View<'_, '_> {
             format!("{title} {count}"),
         )
         .aria_expanded(open)
+        .children(self.history.mark(&scope, &key))
         .max_w_full()
         .justify_start()
         .px(zoom_px(4.))

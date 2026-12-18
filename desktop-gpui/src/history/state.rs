@@ -98,6 +98,7 @@ impl Readers {
 
 #[derive(Default)]
 pub struct History {
+    probe: Option<Rc<dyn Fn(String) -> gpui_kit::AnyElement>>,
     chats: HashMap<String, ChatState>,
     pub(super) cache: results::Cache,
     pub(super) diffs: files::Diffs,
@@ -108,6 +109,28 @@ pub struct History {
 impl History {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self::default()
+    }
+    pub fn with_probe(mut self, probe: impl Fn(String) -> gpui_kit::AnyElement + 'static) -> Self {
+        self.probe = Some(Rc::new(probe));
+        self
+    }
+    pub(super) fn mark(
+        &self,
+        scope: &Scope,
+        name: impl std::fmt::Debug,
+    ) -> Option<gpui_kit::AnyElement> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let probe = self.probe.as_ref()?;
+        let event = format!("{name:?}");
+        let mut h = DefaultHasher::new();
+        scope.hash(&mut h);
+        event.hash(&mut h);
+        let key = event
+            .trim_matches('"')
+            .split('(')
+            .next()
+            .unwrap_or_default();
+        Some(probe(format!("work-{key}-{:x}", h.finish())))
     }
     pub(super) fn ticket(&mut self) -> u64 {
         self.serial = self.serial.wrapping_add(1);
@@ -179,6 +202,13 @@ impl History {
         cx.emit(Event::Opened { chat_id });
         self.changed(&scope, cx);
     }
+    /// A disk or relay snapshot can replace the middle of a chat
+    /// with no change in length, first or last message ID.
+    pub fn invalidate(&mut self, chat_id: &str) {
+        if let Some(chat) = self.chats.get_mut(chat_id) {
+            chat.handovers = Default::default();
+        }
+    }
     pub fn forget(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         self.chats.remove(chat_id);
         self.cache.forget(chat_id);
@@ -190,6 +220,7 @@ impl History {
         // for the same ids must never replace a new session's result.
         let serial = self.ticket();
         *self = Self {
+            probe: self.probe.take(),
             serial,
             ..Default::default()
         };

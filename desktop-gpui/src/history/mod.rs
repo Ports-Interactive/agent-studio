@@ -99,6 +99,8 @@ pub struct Reply {
     pub toggles: Vec<AnyElement>,
     pub panel: Option<Div>,
     pub usage_open: bool,
+    pub duration_ms: Option<u64>,
+    pub missing_times: usize,
     pub has_reservation: bool,
 }
 
@@ -174,6 +176,8 @@ impl History {
         };
         let mut reply = Reply {
             answer: work.answer,
+            duration_ms: view.handovers.durations[index].0,
+            missing_times: view.handovers.durations[index].1,
             ..Default::default()
         };
         let len = work.sections.len();

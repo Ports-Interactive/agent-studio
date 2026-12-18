@@ -344,6 +344,9 @@ impl Studio {
                 let first = !ws.ready;
                 let selected = ws.active.clone();
                 let changed = upsert.iter().any(|c| c.id == selected);
+                for chat in &upsert {
+                    ws.work.history.update(cx, |h, _| h.invalidate(&chat.id));
+                }
                 let alerts = meta.is_some()
                     || !remove.is_empty()
                     || upsert.iter().any(|c| ws.changes_alert(c));

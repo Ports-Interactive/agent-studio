@@ -41,6 +41,7 @@ pub(super) struct Handovers {
     inherited: HashMap<usize, Vec<usize>>,
     earlier: HashSet<usize>,
     pub latest: Option<usize>,
+    pub durations: Vec<(Option<u64>, usize)>,
     origins: HashMap<usize, Origin>,
     length: usize,
 }
@@ -59,7 +60,16 @@ impl Handovers {
         let mut origins = HashMap::new();
         let mut ids = None;
         let mut latest = None;
+        let (mut duration, mut missing) = (None, 0usize);
+        let mut durations = Vec::with_capacity(messages.len());
         for (index, m) in messages.iter().enumerate() {
+            if m.role == Role::Assistant && !m.running() {
+                match m.get("durationMs").as_u64() {
+                    Some(t) => duration = Some(t.saturating_add(duration.unwrap_or_default())),
+                    None => missing += 1,
+                }
+            }
+            durations.push((duration, missing));
             if m.role == Role::Assistant {
                 latest = Some(index);
             }
@@ -96,6 +106,7 @@ impl Handovers {
             inherited,
             earlier,
             latest,
+            durations,
             origins,
             length: messages.len(),
         }

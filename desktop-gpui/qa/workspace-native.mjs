@@ -28,7 +28,7 @@ const target = JSON.parse(
     cwd: top,
   }),
 ).target_directory;
-const exe = resolve(target, 'release', 'studio-gpui.exe');
+const exe = resolve(target, process.argv.includes('--debug') ? 'debug' : 'release', 'studio-gpui.exe');
 const fixture = process.argv.find((a) => /^--fixture=desktop-\d+$/.test(a));
 const dir = fixture
   ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
@@ -394,6 +394,11 @@ async function paired() {
     if(sample) {
       const {reports}=await import('./reports.mjs');
       await reports({sample,until,press,state:()=>frame.state,click,input,shot});
+    }
+    if(process.argv.includes('--history')){
+      const {seedHistory,history}=await import('./history.mjs');
+      await seedHistory({press,until,send,saved});
+      await history({press,until,shot,state:()=>frame.state,saved});
     }
     let navigation;
     if (process.argv.includes('--navigation')) {
@@ -871,6 +876,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
     process.argv.includes('--prose') ||
@@ -1032,6 +1038,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--history',
         '--screens',
         '--reports',
         '--prose',

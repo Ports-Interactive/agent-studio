@@ -122,6 +122,44 @@ impl Server {
             .unwrap_or_default();
         if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
+        } else if latest.contains("[history]") {
+            let command = id();
+            self.update(
+                "item/started",
+                json!({"item":{"id":command,
+                "type":"commandExecution","command":"npm test","status":"inProgress"}}),
+            );
+            self.update(
+                "item/commandExecution/outputDelta",
+                json!({"itemId":command,
+                "delta":"Checking rail connections\n"}),
+            );
+            self.update("item/completed",json!({"item":{"id":command,
+                "type":"commandExecution","command":"npm test","status":"completed",
+                "exitCode":0,"durationMs":634,
+                "aggregatedOutput":"Checking rail connections\nDeparture 08:45 · São Paulo\nAll routes confirmed."}}));
+            self.update("turn/plan/updated",json!({"explanation":"Confirm the departure.",
+                "plan":[{"step":"Read the timetable","status":"completed"},{"step":"Check transfers","status":"completed"}]}));
+            self.update("item/completed",json!({"item":{"id":id(),"type":"fileChange",
+                "status":"completed","changes":[{"path":"src/timetable.ts","kind":{"type":"update"},
+                "diff":"@@ -1 +1 @@\n-export const train = '08:30';\n+export const train = '08:45';\n"}]}}));
+            self.message("Departure moved to **08:45**.", "final_answer");
+            self.end("completed");
+        } else if latest.contains("[delegation]") {
+            let child = id();
+            self.update("item/completed", json!({"item":{"id":id(),
+                "type":"collabAgentToolCall","tool":"spawnAgent","senderThreadId":self.thread,
+                "receiverThreadIds":[child],"status":"completed","model":"gpt-5.4",
+                "prompt":"Check the new timetable.","agentsStates":{(child.clone()):{"status":"running"}}}}));
+            self.update(
+                "item/completed",
+                json!({"item":{"id":id(),
+                "type":"collabAgentToolCall","tool":"wait","receiverThreadIds":[child],
+                "status":"completed","agentsStates":{(child.clone()):{"status":"completed",
+                "message":"The new train leaves at 08:45. All transfers are available."}}}}),
+            );
+            self.message("The route is confirmed.", "final_answer");
+            self.end("completed");
         } else if latest.contains("[prose]") {
             self.message(
                 "### Check the profile\n\nA **local** test with [the guide](https://example.invalid/guide).\n\n| Name | State |\n| --- | --- |\n| Atlas | Ready |\n\n```powershell\n$city = 'São Paulo'\nWrite-Output $city\n```\n\nKeep `Atlas` selected.",

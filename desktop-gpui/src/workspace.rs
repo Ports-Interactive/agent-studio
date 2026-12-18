@@ -247,7 +247,7 @@ impl Workspace {
             expanded: HashSet::new(),
             attachments: HashMap::new(),
             media: Default::default(),
-            work: work::Work::new(w, cx),
+            work: work::Work::new(w, cx, inspect.clone()),
             uploads: HashMap::new(),
             nav_index: Default::default(),
             nav: sidebar::Navigator::new(cx),
@@ -310,18 +310,7 @@ impl Workspace {
         self.model_list().iter().find(|m| m["id"] == *name)
     }
     fn model_label(&self) -> String {
-        let settings = self.settings();
-        self.model()
-            .and_then(|m| m["name"].as_str())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| {
-                if settings.model.is_empty() {
-                    "CLI default"
-                } else {
-                    &settings.model
-                }
-            })
-            .to_owned()
+        domain::replies::selected_model_name(&self.settings().model, self.model_list())
     }
     fn effort_list(&self) -> Vec<String> {
         self.model()
@@ -534,6 +523,7 @@ impl Studio {
                 self.flow_loaded(&id, &hydrated, w, cx);
                 self.time_ready(&id, hydrated.is_ok(), w, cx);
                 self.work_loaded(&id, hydrated.is_ok(), w, cx);
+                self.ws().work.history.update(cx, |h, _| h.invalidate(&id));
                 if hydrated.is_ok() {
                     self.ws_mut().track_limit(&id);
                     self.check_limits(w, cx);

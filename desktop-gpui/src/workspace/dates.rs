@@ -30,6 +30,22 @@ impl Calendar {
             .map(|date| self.dates.zoned(&date, DateStyle::Time))
             .unwrap_or_default()
     }
+    pub(super) fn within(&self, start: &str, iso: Option<&str>) -> String {
+        let Some(when) = iso
+            .and_then(domain::timestamp)
+            .and_then(|ms| self.local(ms))
+        else {
+            return String::new();
+        };
+        let time = self.dates.zoned(&when, DateStyle::Time);
+        if domain::timestamp(start)
+            .and_then(|ms| self.local(ms))
+            .is_some_and(|d| d.date() != when.date())
+        {
+            return format!("{}, {time}", self.dates.zoned(&when, DateStyle::MonthDay));
+        }
+        time
+    }
     pub(super) fn day(&self, date: &Zoned, now: &Zoned) -> String {
         let days = now
             .date()

@@ -29,6 +29,22 @@ fn origin(receipt: &Value) -> [Value; 3] {
 }
 
 impl Book {
+    pub(super) fn writing(&self, m: &Message) -> impl Iterator<Item = String> {
+        m.run_id
+            .as_ref()
+            .and_then(|id| self.drafts.get(id))
+            .into_iter()
+            .flatten()
+            .filter(|d| d["closed"] != true)
+            .filter_map(|d| d["id"].as_str().map(|id| format!("claude:{id}")))
+            .filter(|id| {
+                !m.blocks
+                    .iter()
+                    .filter_map(|b| b.tool())
+                    .any(|t| t["id"] == *id && t["status"] != "running")
+            })
+    }
+
     pub(super) fn replace_draft(&mut self, run: &str, id: &str) {
         let drafts = self.drafts.entry(run.to_owned()).or_default();
         if let Some(previous) = drafts.iter_mut().find(|d| d["id"] == id) {

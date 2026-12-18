@@ -46,29 +46,20 @@ impl Workspace {
 impl Studio {
     pub(in crate::workspace) fn message_parts(
         &self,
+        chat: &Conversation,
         m: &Message,
-        text: &str,
-        progress: Option<usize>,
+        rows: Vec<Part>,
+        tag: &str,
         compact: bool,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(chat) = self.ws().selected() else {
-            return vec![];
-        };
         let p = palette();
-        let tag = progress
-            .map(|i| format!("progress:{i}"))
-            .unwrap_or_else(|| "answer".into());
-        let rows = if progress.is_some() {
-            parts::progress(text, m.running())
-        } else {
-            parts::answer(m, text)
-        };
+        let progress = tag.starts_with("progress:");
         let mut result = Vec::with_capacity(rows.len());
         for (n, part) in rows.into_iter().enumerate() {
             let body = match part {
                 Part::Text(text) => {
-                    let size = if progress.is_some() {
+                    let size = if progress {
                         self.chat_size * 0.94
                     } else {
                         self.chat_size
@@ -81,7 +72,7 @@ impl Studio {
                         self.motion && m.running(),
                         self.ws().console(chat),
                     )
-                    .when(progress.is_some(), |d| d.text_color(rgb(p.sub)))
+                    .when(progress, |d| d.text_color(rgb(p.sub)))
                 }
                 Part::Fence(index, page) => self.page_card(
                     Document::page(&chat.id, page_key(m, &format!("{tag}:{index}")), page),
@@ -158,7 +149,7 @@ impl Studio {
                                 move |s, w, cx| s.read_screen(&connection, &record_id, w, cx),
                             )
                         }
-                        _ => self.file_cards(m, record, connection, cx),
+                        _ => self.file_cards(chat, m, record, connection, cx),
                     }
                 }
             };
@@ -283,15 +274,13 @@ impl Studio {
 
     fn file_cards(
         &self,
+        chat: &Conversation,
         m: &Message,
         record: &Value,
         connection: String,
         cx: &Context<Self>,
     ) -> Div {
         let p = palette();
-        let Some(chat) = self.ws().selected() else {
-            return div();
-        };
         let id = record["id"].as_str().unwrap_or_default();
         let Some(env) = self
             .ws()

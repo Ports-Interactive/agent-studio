@@ -74,8 +74,19 @@ struct Record {
     tool: String,
 }
 impl Work {
-    pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
-        let history = cx.new(History::new);
+    pub(super) fn new(
+        w: &mut Window,
+        cx: &mut Context<Studio>,
+        probe: Option<probe::Probe>,
+    ) -> Self {
+        let history = cx.new(|cx| {
+            let history = History::new(cx);
+            if let Some(probe) = probe {
+                history.with_probe(move |id| probe.bounds(id.into()).into_any_element())
+            } else {
+                history
+            }
+        });
         let owner = history.entity_id();
         cx.subscribe_in(&history, w, move |s, _, event: &Event, w, cx| {
             if s.ws().work.history.entity_id() == owner {

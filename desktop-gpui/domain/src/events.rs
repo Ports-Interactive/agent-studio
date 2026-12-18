@@ -312,6 +312,14 @@ impl Activity {
         }
         index
     }
+    pub(crate) fn later(&mut self, message: &mut Message, outcome: crate::Outcome) -> Update {
+        match outcome {
+            crate::Outcome::Tool { tool } => self.tool(message, tool),
+            crate::Outcome::Workflow { native_workflows } => {
+                changed(newer(message, "nativeWorkflows", native_workflows))
+            }
+        }
+    }
     pub fn apply(&mut self, message: &mut Message, event: Event) -> Update {
         if !message.running() || message.run_id.as_deref() != Some(self.run.as_str()) {
             return Update::Ignored;

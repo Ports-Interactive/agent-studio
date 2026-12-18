@@ -48,4 +48,10 @@ node desktop-gpui/host/verify.mjs
 
 This runs formatting, Clippy with warnings as errors, compiles the original service tests and runs them with a clean environment and temporary home. Keep fixture directories outside a repository. The context and worktree tests intentionally search ancestors for project files. The upstream opt-in tests remain opt-in. The ordinary Windows Credential Manager round-trip test also requires a disposable OS account and is compiled but excluded from this local invocation.
 
+On Windows the runner selects a temporary directory on the same drive as this checkout when the OS disk differs. Set STUDIO_HOST_QA_TEMP to another disposable parent folder if needed. The physical-destination guard rejects the abbreviated 8.3 path Windows sometimes returns for TEMP. Resolve its full name before creating a QA profile.
+
 The journeys executable launches actual helper processes. Its disposable provider binaries speak synthetic JSONL over real pipes. To stage the same fixtures for an isolated window test, invoke the built journeys executable with --stage and an empty directory. Use Client::start_with_cli_dir pointing at it. The test executables are never linked into the desktop.
+
+## Verification record
+
+Windows, 2026-12-18, native host 1655e03 with the temporary-directory adjustment. Formatting and Clippy passed, 1,023 unit tests passed, 82 upstream opt-in tests were ignored and the OS Credential Manager test was filtered as described above. Process journeys passed for profile identity and exclusion, reload, missing providers, unknown commands, whole and staged v3 saves, stale reads, light conversations, drafts, images, sandbox resources, export, sync baseline, workflow files, account mismatch and Codex text streaming with a CLI fixture.

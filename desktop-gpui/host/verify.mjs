@@ -3,8 +3,8 @@
 // settings, login data, sign-in environment, a user's git config or an OS temp path.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { delimiter, dirname, join, parse } from "node:path";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -62,15 +62,24 @@ function environment(dir) {
   };
 }
 
-await execute("cargo", ["fmt", "--all", "--check"]);
-await execute("cargo", ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"]);
-await execute("cargo", ["test", "--locked", "--no-run", "--message-format=json-render-diagnostics"], process.env, true);
+const buildTemp = join(cwd, "target", "tmp");
+await mkdir(buildTemp, { recursive: true });
+const buildEnv = { ...process.env, TEMP: buildTemp, TMP: buildTemp, TMPDIR: buildTemp };
+await execute("cargo", ["fmt", "--all", "--check"], buildEnv);
+await execute("cargo", ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"], buildEnv);
+await execute("cargo", ["test", "--locked", "--no-run", "--message-format=json-render-diagnostics"], buildEnv, true);
 for (const name of ["studio_host", "journeys"]) {
   const test = binaries.get(name);
   if (!test) throw new Error("Did not build " + name);
-  // Use the system's temporary volume. Several inherited tests explicitly need to be
-  // outside any git tree and outside every project's instruction search path.
-  const temp = await mkdtemp(join(tmpdir(), "studio-host-qa-"));
+  // Several inherited tests explicitly need to be outside any git tree and outside
+  // every project's instruction search path. Prefer the checkout volume to a cramped
+  // Windows system drive when this checkout has its own drive.
+  // A short 8.3 TEMP path and its full physical name are intentionally different to
+  // the desktop's redirection guard. Always request the full physical path in QA.
+  const disk = parse(cwd).root;
+  const differentDisk = windows && disk.toLowerCase() !== parse(tmpdir()).root.toLowerCase();
+  const base = process.env.STUDIO_HOST_QA_TEMP || (differentDisk ? disk : tmpdir());
+  const temp = await mkdtemp(join(await realpath(base), "studio-host-qa-"));
   try {
     const env = environment(temp);
     await Promise.all([env.APPDATA, env.LOCALAPPDATA, env.HOME].map(dir => mkdir(dir)));

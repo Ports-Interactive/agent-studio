@@ -7364,6 +7364,7 @@ dependencies = [
 name = "studio-domain"
 version = "0.1.0"
 dependencies = [
+ "markdown",
  "serde",
  "serde_json",
  "time",
@@ -7391,6 +7392,7 @@ dependencies = [
  "studio-host",
  "studio-platform",
  "studio-relay",
+ "studio-surfaces",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7469,6 +7471,26 @@ dependencies = [
  "web-sys",
  "web-time",
  "zeroize",
+]
+
+[[package]]
+name = "studio-surfaces"
+version = "2.0.0-dev.1"
+dependencies = [
+ "async-channel",
+ "base64 0.22.1",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "webview2-com",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "wry",
 ]
 
 [[package]]

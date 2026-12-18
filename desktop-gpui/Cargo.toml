@@ -15,6 +15,7 @@ gpui_platform_web = { path = "vendor/gpui_platform_web" }
 
 [dependencies]
 studio-domain = { path = "domain" }
+studio-surfaces = { path = "surfaces" }
 studio-bridge = { path = "bridge" }
 studio-relay = { path = "relay-client" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

@@ -1,5 +1,5 @@
 //! Presentation values separate estimates from provider-reported costs.
-use crate::{UsageSnapshot, pace::DAY, reset_time, windows::device_zone};
+use crate::{DateLabels, DateStyle, UsageSnapshot, pace::DAY, reset_time, windows::device_zone};
 use jiff::{Timestamp, Zoned};
 use serde::Serialize;
 use serde_json::Value;
@@ -19,12 +19,13 @@ pub(crate) fn local(time: u64) -> Option<Zoned> {
 pub(crate) fn clock(time: u64, now: u64) -> Option<String> {
     let at = local(time)?;
     let today = local(now)?;
-    let pattern = if at.date() == today.date() {
-        "%H:%M"
+    let labels = DateLabels::default();
+    let clock = labels.zoned(&at, DateStyle::Time24);
+    Some(if at.date() == today.date() {
+        clock
     } else {
-        "%A, %H:%M"
-    };
-    Some(at.strftime(pattern).to_string())
+        format!("{}, {clock}", labels.zoned(&at, DateStyle::Weekday))
+    })
 }
 
 pub fn reset_label(value: &Value, now: u64) -> String {
@@ -45,14 +46,17 @@ pub fn checked_label(checked_at: u64, now: u64) -> String {
     let (Some(at), Some(today)) = (local(time), local(now)) else {
         return "Not checked".into();
     };
-    let pattern = if at.date() == today.date() {
-        "%H:%M"
-    } else if now.saturating_sub(time) < 6 * DAY {
-        "%A, %H:%M"
+    let labels = DateLabels::default();
+    let clock = labels.zoned(&at, DateStyle::PaddedTime);
+    if at.date() == today.date() {
+        return format!("Checked {clock}");
+    }
+    let style = if now.saturating_sub(time) < 6 * DAY {
+        DateStyle::Weekday
     } else {
-        "%b %-d, %H:%M"
+        DateStyle::MonthDay
     };
-    format!("Checked {}", at.strftime(pattern))
+    format!("Checked {}, {clock}", labels.zoned(&at, style))
 }
 
 pub(crate) fn group(n: &str) -> String {

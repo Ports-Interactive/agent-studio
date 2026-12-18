@@ -9,6 +9,10 @@ use std::{cell::RefCell, collections::HashMap};
 pub enum DateStyle {
     Hour,
     Time,
+    /// Two-digit hour in the device's preferred hour cycle.
+    PaddedTime,
+    /// Two-digit 00..23 hour even where a 12-hour clock is preferred.
+    Time24,
     TimeWithSeconds,
     ShortWeekday,
     Weekday,
@@ -72,6 +76,16 @@ impl DateLabels {
                     .format(civil.timestamp().as_millisecond())
             });
             if let Some(label) = label {
+                // Windows can ship older punctuation. British and Australian
+                // weekday headings match the browser's day-first spelling.
+                #[cfg(windows)]
+                let label = if style == DateStyle::WeekdayMonthDay
+                    && matches!(self.locale.as_str(), "en-GB" | "en-AU")
+                {
+                    label.replacen(", ", " ", 1)
+                } else {
+                    label
+                };
                 return label.replace(['\u{202f}', '\u{a0}'], " ");
             }
         }
@@ -139,6 +153,7 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
         match style {
             Hour => at.strftime("%H").to_string(),
             Time => at.strftime("%-H:%M").to_string(),
+            PaddedTime | Time24 => at.strftime("%H:%M").to_string(),
             TimeWithSeconds => at.strftime("%-H:%M:%S").to_string(),
             ShortWeekday => format!("{}.", weekday.chars().take(3).collect::<String>()),
             Weekday => weekday.into(),
@@ -153,6 +168,8 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
         at.strftime(match style {
             Hour => "%-I %p",
             Time => "%-I:%M %p",
+            PaddedTime => "%I:%M %p",
+            Time24 => "%H:%M",
             TimeWithSeconds => "%-I:%M:%S %p",
             ShortWeekday => "%a",
             Weekday => "%A",
@@ -217,6 +234,8 @@ mod platform {
             let skeleton = match style {
                 Hour => "j",
                 Time => "jm",
+                PaddedTime => "jjmm",
+                Time24 => "HHmm",
                 TimeWithSeconds => "jms",
                 ShortWeekday => "EEE",
                 Weekday => "EEEE",
@@ -245,7 +264,7 @@ mod platform {
                         dtpg,
                         skeleton.as_ptr(),
                         skeleton.len() as i32,
-                        if matches!(style, Time | TimeWithSeconds) {
+                        if matches!(style, Time | TimeWithSeconds | PaddedTime | Time24) {
                             UDATPG_MATCH_HOUR_FIELD_LENGTH
                         } else {
                             UDATPG_MATCH_NO_OPTIONS
@@ -310,6 +329,12 @@ mod platform {
             let fields: &[(&str, &str)] = match style {
                 Hour => &[("hour", "numeric")],
                 Time => &[("hour", "numeric"), ("minute", "2-digit")],
+                PaddedTime => &[("hour", "2-digit"), ("minute", "2-digit")],
+                Time24 => &[
+                    ("hour", "2-digit"),
+                    ("minute", "2-digit"),
+                    ("hourCycle", "h23"),
+                ],
                 TimeWithSeconds => &[
                     ("hour", "numeric"),
                     ("minute", "2-digit"),

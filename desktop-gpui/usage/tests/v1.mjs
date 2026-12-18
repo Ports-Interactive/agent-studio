@@ -40,6 +40,27 @@ function read(chat) {
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'locale': {
+      const {ms,locale}=test;
+      const when=new Date(ms);
+      const fields=[
+        {hour:'numeric'}, {hour:'numeric',minute:'2-digit'},
+        {hour:'2-digit',minute:'2-digit'}, {hour:'2-digit',minute:'2-digit',hourCycle:'h23'},
+        {hour:'numeric',minute:'2-digit',second:'2-digit'},
+        {weekday:'short'},{weekday:'long'},
+        {month:'short',day:'numeric'},{weekday:'long',month:'short',day:'numeric'},
+        {month:'short'},{month:'long',year:'numeric'},
+        {month:'short',day:'numeric',year:'numeric'}, {month:'numeric',day:'numeric',year:'numeric'}
+      ];
+      return fields.map(options=>new Intl.DateTimeFormat(locale,{...options,timeZone:'UTC'}).format(when).replace(/[\u00a0\u202f]/g,' '));
+    }
+    case 'usageDate': {
+      const {zone,now,ms}=test;
+      process.env.TZ=zone;
+      const labels=[usage.checkedLabel(ms/1000,now),usage.resetLabel(ms/1000,now),auto.continueLabel(new Date(ms).toISOString(),now)];
+      process.env.TZ='UTC';
+      return labels;
+    }
     case 'timeLabel':
       return [formatReplyTime(test.ms),time.timeMark(test.ms),time.timeTicks(test.ms,test.most),time.timeShare(test.ms/100000)];
     case 'timeKinds':

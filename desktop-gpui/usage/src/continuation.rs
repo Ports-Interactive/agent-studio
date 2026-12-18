@@ -1,8 +1,8 @@
 //! Plan an automatic continuation. Only the native executor applies the
 //! returned actions, and only while the same conversation and account remain.
 use crate::{
-    SETTLE, UsageSnapshot, display::local, exhausted_until, limited_reply, named_reset, pace::DAY,
-    windows::date_ms,
+    DateLabels, DateStyle, SETTLE, UsageSnapshot, display::local, exhausted_until, limited_reply,
+    named_reset, pace::DAY, windows::date_ms,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -304,11 +304,19 @@ pub fn continue_label(at: &str, now: u64) -> String {
     let (Some(date), Some(today)) = (local(time), local(now)) else {
         return waiting.into();
     };
-    let clock = date.strftime("%H:%M");
+    let labels = DateLabels::default();
+    let clock = labels.zoned(&date, DateStyle::Time);
     if date.date() == today.date() {
         return format!("Continues at {clock}");
     }
-    let day = date.strftime(if time - now < 6 * DAY { "%A" } else { "%b %-d" });
+    let day = labels.zoned(
+        &date,
+        if time - now < 6 * DAY {
+            DateStyle::Weekday
+        } else {
+            DateStyle::MonthDay
+        },
+    );
     format!("Continues {day} at {clock}")
 }
 pub fn limit_notes(chat: &Chat, now: u64) -> Vec<String> {

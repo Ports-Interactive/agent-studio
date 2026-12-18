@@ -6,6 +6,7 @@ mod editor;
 mod menu;
 mod output;
 mod probe;
+mod sidebar;
 mod tree;
 
 use crate::{
@@ -78,6 +79,9 @@ pub struct Library {
     visible: bool,
     suspended: bool,
     compact: bool,
+    embedded: bool,
+    layer: bool,
+    after_list: Option<(String, String, bool)>,
     current: Option<(String, String)>,
     pending: HashMap<Ticket, Purpose>,
     opening: Option<(String, String)>,
@@ -150,6 +154,9 @@ impl Library {
             visible: false,
             suspended: false,
             compact: false,
+            embedded: false,
+            layer: false,
+            after_list: None,
             current: None,
             pending: HashMap::new(),
             opening: None,
@@ -219,6 +226,7 @@ impl Library {
 
     pub fn set_current(&mut self, current: Option<(String, String)>, cx: &mut Context<Self>) {
         if self.current != current {
+            self.after_list = None;
             self.current = current;
             cx.notify();
         }
@@ -250,6 +258,7 @@ impl Library {
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
+        self.after_list = None;
         self.cancel_drag();
         self.menu = None;
         self.editor = None;

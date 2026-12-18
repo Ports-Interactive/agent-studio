@@ -166,7 +166,7 @@ impl Studio {
     pub(in crate::workspace) fn document_over_chat(&self, cx: &Context<Self>) -> Option<Div> {
         let ws = self.ws();
         let views = &ws.content;
-        if ws.page != Page::Chats {
+        if ws.page != Page::Chats || ws.screen_open() {
             return None;
         }
         let modal = views.modal.is_some();
@@ -241,6 +241,9 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(p.line))
             .child(title(name, 13., p.txt).flex_1().min_w_0().truncate());
+        if matches!(doc.data, Content::Screen { .. }) {
+            bar = self.screen_bar(bar, doc, cx);
+        }
         if let Some(page) = &doc.page {
             let show = pane.source;
             let source = page.source.clone();

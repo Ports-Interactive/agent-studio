@@ -453,6 +453,7 @@ impl Studio {
                     self.setup_bridge(w, cx);
                     self.start_usage(w, cx);
                     self.start_reports(w, cx);
+                    self.start_screens(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
                     self.restore_limits(w, cx);

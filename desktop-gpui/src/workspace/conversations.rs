@@ -78,6 +78,10 @@ impl Studio {
             self.leave_appearance(cx);
         }
         self.exit_reports(w, cx);
+        if self.ws().screen_open() {
+            self.escape_document(w, cx);
+        }
+        self.leave_shelf(cx);
         let previous = self.ws().active.clone();
         if previous != id {
             self.select_document_chat(&id);

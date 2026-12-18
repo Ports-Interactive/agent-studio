@@ -294,6 +294,9 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if active && self.ws().shelf_tab().is_some() {
+            self.leave_shelf(cx);
+        }
         let Some(f) = &self.ws().flows else { return };
         if active == f.active {
             self.visit(Page::Chats, w, cx);

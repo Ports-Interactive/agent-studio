@@ -251,6 +251,28 @@ pub enum Content {
 }
 
 impl Content {
+    /// GPUI and the browser must agree whether opening this content starts
+    /// another load. Saved values evolve inside a mounted Screen independently
+    /// of the last snapshot received from storage.
+    pub fn same_page(&self, next: &Self) -> bool {
+        match (self, next) {
+            (
+                Self::Screen {
+                    environment,
+                    detail,
+                    shell,
+                    ..
+                },
+                Self::Screen {
+                    environment: e,
+                    detail: d,
+                    shell: s,
+                    ..
+                },
+            ) => environment == e && detail == d && shell == s,
+            _ => self == next,
+        }
+    }
     pub(crate) fn background(&self) -> bool {
         #[cfg(windows)]
         {

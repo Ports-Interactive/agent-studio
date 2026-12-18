@@ -380,6 +380,17 @@ async function paired() {
       const { nativeUsage } = await import('./usage.mjs');
       await nativeUsage({ profile, press, until, send, shot, saved });
     }
+    if(process.argv.includes('--screens')){
+      const {screens}=await import('./screens.mjs');
+      await screens({press,until,shot,state:()=>frame.state,send,hide:async()=>{
+        await until(s=>!s.viewer.visible && !s.viewer.modal,'Close screen');
+        const deadline=Date.now()+5000;
+        while((await desktop.children(handle)).some(w=>w.visible && w.class==='WRY_WEBVIEW')){
+          assert(Date.now()<deadline,'Screen still captures input');
+          await pause(25);
+        }
+      }});
+    }
     if(sample) {
       const {reports}=await import('./reports.mjs');
       await reports({sample,until,press,state:()=>frame.state,click,input,shot});
@@ -860,6 +871,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
     process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
@@ -1020,6 +1032,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--screens',
         '--reports',
         '--prose',
         '--alerts',

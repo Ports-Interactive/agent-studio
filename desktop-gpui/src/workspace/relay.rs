@@ -377,6 +377,7 @@ impl Studio {
                     self.start_flows(w, cx);
                     self.start_usage(w, cx);
                     self.start_reports(w, cx);
+                    self.start_screens(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
                     self.restore_limits(w, cx);
@@ -398,6 +399,9 @@ impl Studio {
                     }
                 }
                 self.ws_mut().select_default();
+                if !first && meta.is_some() {
+                    self.ws().screen_hosts(cx);
+                }
                 if first || meta.is_some() || !remove.is_empty() {
                     self.ws().workflow_catalog(cx);
                 }
@@ -483,6 +487,9 @@ impl Studio {
                             .is_none_or(|old| old.online != p.online || old.features != p.features)
                     });
                 ws.link.computers = map;
+                if dirty {
+                    ws.screen_hosts(cx)
+                }
                 if let Some(f) = &ws.flows {
                     f.service.send(studio_workflow::WorkflowAction::Presence(
                         ws.link.computers.values().cloned().collect(),

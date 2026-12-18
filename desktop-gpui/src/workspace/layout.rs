@@ -66,6 +66,9 @@ impl Studio {
     }
     pub(super) fn visit(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         let previous = self.ws().page;
+        if previous == Page::Chats && self.ws().screen_open() {
+            self.escape_document(w, cx);
+        }
         if page != previous || self.ws().time_overlay() {
             self.exit_reports(w, cx)
         }
@@ -136,7 +139,7 @@ impl Studio {
             cx.stop_propagation();
             return;
         }
-        if !self.ws().ready {
+        if !self.ws().ready || self.ws().library_overlay() {
             return;
         }
         #[cfg(not(target_family = "wasm"))]
@@ -188,6 +191,8 @@ impl Studio {
                     .filter(|_| self.ws().workflow_mode())
                 {
                     view.update(cx, |v, cx| v.focus_search(w, cx))
+                } else if let Some(view) = self.ws().shelf_tab() {
+                    view.update(cx, |v, cx| v.focus(w, cx))
                 } else {
                     self.search.update(cx, |e, cx| e.focus(w, cx));
                 }
@@ -210,6 +215,7 @@ impl Studio {
             Page::Connections => "Connections",
             Page::Settings => "Settings",
             Page::Cost => "Cost report",
+            Page::Chats if ws.screen_open() => "Screens",
             Page::Chats if ws.workflow_mode() => ws
                 .workflow_view()
                 .and_then(|v| v.read(cx).current())
@@ -459,6 +465,7 @@ impl Studio {
         }
         let width_doc = self.layout_documents(width);
         if self.ws().ready && self.ws().error.is_none() {
+            let screen_layer = self.shelf_layer(side > 0. || self.drawer, cx);
             if side > 0. {
                 root = root
                     .child(self.navigation(side, w, cx))
@@ -498,6 +505,9 @@ impl Studio {
             }
             frame = frame.children(self.flow_notice(cx));
             match ws.page {
+                Page::Chats if ws.screen_open() => {
+                    frame = frame.child(self.document_panel(true, cx))
+                }
                 Page::Chats if ws.workflow_mode() => {
                     frame = frame.child(self.flow_page(available, w, cx))
                 }
@@ -567,6 +577,7 @@ impl Studio {
                             .child(self.navigation((width - 44.).min(320.), w, cx)),
                     );
             }
+            root = root.children(screen_layer);
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
@@ -658,6 +669,7 @@ impl Studio {
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
         let report=probe.as_ref().map(|_|json!({
+            "screens":ws.shelf_view().map(|v|v.read(cx).report()),
             "reports":ws.reports.as_ref().map(|r|r.view.read(cx).report()),
             "workflows":ws.workflow_view().map(|v|v.read(cx).report()),
             "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),

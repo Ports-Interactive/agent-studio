@@ -472,14 +472,7 @@ impl<F: Factory> Controller<F> {
                     return true;
                 }
                 if let Some(slot) = self.slots.get_mut(&key) {
-                    // A screen's live values are updated by Save. Opening it
-                    // again with the values from its first read must not
-                    // replace the mounted page or discard those updates.
-                    let same_screen = matches!((&*slot.content,&*content), (
-                        Content::Screen { environment,detail,shell,.. },
-                        Content::Screen { environment:e,detail:d,shell:s,.. }
-                    ) if e==environment && d==detail && s==shell);
-                    if !same_screen && slot.content != content {
+                    if !slot.content.same_page(&content) {
                         slot.content = content;
                         slot.scroll.clear();
                         self.reload(&key);

@@ -19,9 +19,14 @@ pub fn screen() -> Value {
     };
     json!({
         "title":"Locations","description":"Visited cities","group":["Maps","Cities"],
-        "html":r#"<button id="probe">Read count</button><output></output><script>
+        "html":r#"<button id="probe">Read count</button><button id="keep">Keep job</button><output></output><script>
         const result = document.querySelector('output');
-        document.querySelector('button').onclick = async () => {
+        document.querySelector('#keep').onclick = async event => {
+          const button = event.target;
+          await studio.start('count');
+          button.textContent='Kept';
+        };
+        document.querySelector('#probe').onclick = async () => {
           const answer = await studio.json('count');
           result.textContent = String(answer.count);
           await studio.save('total', answer.count);

@@ -13,6 +13,7 @@ mod actions;
 mod cards;
 mod grid;
 mod panels;
+mod shelf;
 
 #[derive(PartialEq)]
 struct Document {
@@ -58,6 +59,7 @@ impl Pane {
 
 #[derive(Default)]
 pub(super) struct Viewers {
+    shelf: shelf::Shelf,
     engine: Option<Rc<Surfaces>>,
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,
@@ -88,12 +90,16 @@ impl Studio {
     ) {
         let ws = self.ws();
         let Some(doc) = ws.content.document(&key).filter(|_| {
-            ws.active == key.chat
+            (ws.active == key.chat
+                || ws.content.modal.as_ref().is_some_and(|pane| {
+                    pane.doc.key == key && matches!(pane.doc.data, Content::Screen { .. })
+                }))
                 && ws.page == Page::Chats
                 && ws.panel.is_none()
                 && !self.drawer
                 && ws.media.preview.is_none()
                 && !ws.time_overlay()
+                && !ws.library_overlay()
                 && ws.content.grid.borrow().visible.contains(&key)
         }) else {
             engine.complete(id, Err("The viewer is closed.".into()));

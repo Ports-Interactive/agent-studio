@@ -121,6 +121,10 @@ impl Studio {
         };
         if let Some(closed) = closed {
             views.leave(key);
+            let screen = matches!(closed.doc.data, Content::Screen { .. });
+            if screen && let Some(view) = self.ws().shelf_view() {
+                view.update(cx, |v, cx| v.set_current(None, cx))
+            }
             if dismiss
                 && matches!(
                     closed.doc.data,
@@ -129,7 +133,7 @@ impl Studio {
             {
                 self.suppress_reopening(&key.chat);
             }
-            if self.ws().active == key.chat && self.ws().page == Page::Chats {
+            if (screen || self.ws().active == key.chat) && self.ws().page == Page::Chats {
                 self.focus(w, cx);
             }
             cx.notify();
@@ -241,32 +245,12 @@ impl Studio {
                 if s.ws().active != chat || s.ws().page != Page::Chats {
                     return;
                 }
-                let name = detail["title"].as_str().unwrap_or("Screen").to_owned();
-                let location = domain::Location {
-                    computer_id: env.computer_id,
-                    environment_id: env.id.clone(),
-                    path: detail["project"].as_str().unwrap_or_default().to_owned(),
-                    ..Default::default()
-                };
-                let shell = if env.platform == "windows" {
-                    "powershell"
-                } else {
-                    "bash"
-                };
-                let result = result.and_then(|mut payload| {
-                    Content::screen(env.id, detail, payload["values"].take(), shell)
-                });
                 match result {
-                    Ok(data) => s.show_document(
-                        Rc::new(Document {
-                            key: Key::new(chat, format!("screen:{id}")),
-                            title: name,
-                            connection,
-                            data,
-                            page: None,
-                            location: Some(location),
-                        }),
-                        true,
+                    Ok(mut payload) => s.present_screen(
+                        &env.id,
+                        detail,
+                        payload["values"].take(),
+                        Some(&connection),
                         w,
                         cx,
                     ),
@@ -282,7 +266,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if doc.key.chat != self.ws().active {
+        if doc.key.chat != self.ws().active && !matches!(doc.data, Content::Screen { .. }) {
             return;
         }
         self.ws_mut().content.pending.remove(&doc.key.chat);

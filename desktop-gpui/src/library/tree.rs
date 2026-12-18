@@ -659,6 +659,9 @@ impl Render for Library {
         if !self.visible {
             return div().into_any_element();
         }
+        if self.layer {
+            return div().children(self.render_dialog(w, cx)).into_any_element();
+        }
         self.settle_focus(w, cx);
         let rows = uniform_list(
             "screen-list",
@@ -690,11 +693,13 @@ impl Render for Library {
             .font_family(interface_font())
             .text_color(rgb(palette().txt))
             .gap(zoom_px(10.))
-            .px(zoom_px(if self.compact { 10. } else { 18. }))
+            .when(!self.embedded, |d| {
+                d.px(zoom_px(if self.compact { 10. } else { 18. }))
+            })
             .when(!self.compact, |d| {
                 d.py(zoom_px(14.)).child(self.heading(cx))
             })
-            .child(self.search_bar(cx))
+            .when(!self.embedded, |d| d.child(self.search_bar(cx)))
             .child(pane)
             .capture_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.key != "escape" || s.overlay_visible() {

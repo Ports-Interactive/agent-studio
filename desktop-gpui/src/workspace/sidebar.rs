@@ -113,6 +113,10 @@ impl Studio {
         if let Some(view) = ws.workflow_view().filter(|_| ws.workflow_mode()) {
             sidebox = sidebox.child(crate::workflows::sidebar(view, cx));
         } else {
+            let library = ws.shelf_tab();
+            let search = library
+                .map(|v| v.read(cx).search_input())
+                .unwrap_or(&self.search);
             sidebox = sidebox.child(
                 row()
                     .flex_none()
@@ -128,10 +132,14 @@ impl Studio {
                     .child(icon("search", 14., p.dim))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.search)
+                            Input::new(search)
                                 .appearance(false)
                                 .with_size(ControlSize::Size(ui_px(13.)))
-                                .aria_label("Search conversations"),
+                                .aria_label(if library.is_some() {
+                                    "Search screens"
+                                } else {
+                                    "Search conversations"
+                                }),
                         ),
                     ),
             );
@@ -145,9 +153,10 @@ impl Studio {
                 .h(control_px(if touch_controls() { 44. } else { 32. }))
                 .p(zoom_px(2.));
             for (mode, name, count) in [(false, "Active", active), (true, "History", archived)] {
-                let current = self.history == mode;
+                let current = library.is_none() && self.history == mode;
                 tabs = tabs.child(
                     self.action(name, name, cx, move |s, w, cx| {
+                        s.leave_shelf(cx);
                         s.history = mode;
                         s.nav_cursor(0, false);
                         s.ws().nav.focus.focus(w, cx);
@@ -165,96 +174,141 @@ impl Studio {
                     .child(label(count.to_string(), 11., p.dim)),
                 );
             }
-            sidebox = sidebox.child(tabs);
-            let mut active_runs = false;
-            if let Some(view) = ws.workflow_view()
-                && !self.history
-                && ws.query.is_empty()
-            {
-                for summary in view.read(cx).active_runs() {
-                    let id = summary.id.clone();
-                    let name = summary.title.clone();
-                    active_runs = true;
-                    sidebox = sidebox.child(
-                        self.action(
-                            format!("active-flow-{id}"),
-                            name.clone(),
-                            cx,
-                            move |s, w, cx| {
-                                if let Some(v) = s.ws().workflow_view() {
-                                    v.update(cx, |v, cx| v.open(&id, w, cx))
-                                }
-                            },
-                        )
-                        .w_full()
-                        .h(control_px(35.))
-                        .px(zoom_px(7.))
-                        .gap(zoom_px(8.))
-                        .child(icon("workflow", 15., p.sub))
-                        .child(label(name, 13., p.txt).truncate().flex_1().min_w_0())
-                        .child(crate::workflows::run_mark(summary, millis())),
-                    );
-                }
+            if let Some(view) = ws.shelf_view() {
+                let current = library.is_some();
+                let count = view.read(cx).count();
+                let wide = side >= f32::from(ui_px(303.));
+                tabs = tabs.child(
+                    self.action("Screens", "Screens", cx, Self::open_shelf)
+                        .h_full()
+                        .w(if wide {
+                            ui_px(89.)
+                        } else if count.is_some() {
+                            ui_px(42.)
+                        } else {
+                            ui_px(32.)
+                        })
+                        .min_w_0()
+                        .justify_center()
+                        .gap(zoom_px(5.))
+                        .rounded(radius(6.))
+                        .when(current, |d| {
+                            d.bg(rgb(p.fill)).border_1().border_color(rgb(p.strong))
+                        })
+                        .child(icon(
+                            "layout-dashboard",
+                            14.,
+                            if current { p.txt } else { p.muted },
+                        ))
+                        .when(wide, |d| {
+                            d.child(title("Screens", 12., if current { p.txt } else { p.muted }))
+                        })
+                        .when_some(count, |d, n| {
+                            d.child(label(n.to_string(), 11., p.dim).truncate())
+                        }),
+                );
             }
-            if entries.rows.is_empty() && active_runs {
-                sidebox = sidebox.child(div().flex_1())
-            } else if entries.rows.is_empty() {
-                let line = if !ws.query.is_empty() {
-                    "No matches"
-                } else if self.history {
-                    "No history"
-                } else {
-                    "No active conversations"
-                };
+            sidebox = sidebox.child(tabs);
+            if let Some(view) = library {
                 sidebox = sidebox.child(
                     col()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .mt(zoom_px(7.))
+                        .child(view.clone()),
+                );
+            } else {
+                let mut active_runs = false;
+                if let Some(view) = ws.workflow_view()
+                    && !self.history
+                    && ws.query.is_empty()
+                {
+                    for summary in view.read(cx).active_runs() {
+                        let id = summary.id.clone();
+                        let name = summary.title.clone();
+                        active_runs = true;
+                        sidebox = sidebox.child(
+                            self.action(
+                                format!("active-flow-{id}"),
+                                name.clone(),
+                                cx,
+                                move |s, w, cx| {
+                                    if let Some(v) = s.ws().workflow_view() {
+                                        v.update(cx, |v, cx| v.open(&id, w, cx))
+                                    }
+                                },
+                            )
+                            .w_full()
+                            .h(control_px(35.))
+                            .px(zoom_px(7.))
+                            .gap(zoom_px(8.))
+                            .child(icon("workflow", 15., p.sub))
+                            .child(label(name, 13., p.txt).truncate().flex_1().min_w_0())
+                            .child(crate::workflows::run_mark(summary, millis())),
+                        );
+                    }
+                }
+                if entries.rows.is_empty() && active_runs {
+                    sidebox = sidebox.child(div().flex_1())
+                } else if entries.rows.is_empty() {
+                    let line = if !ws.query.is_empty() {
+                        "No matches"
+                    } else if self.history {
+                        "No history"
+                    } else {
+                        "No active conversations"
+                    };
+                    sidebox = sidebox.child(
+                        col()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .items_center()
+                            .pt(zoom_px(44.))
+                            .gap(zoom_px(10.))
+                            .child(
+                                center()
+                                    .size(control_px(36.))
+                                    .rounded(radius(10.))
+                                    .bg(rgb(p.sheet))
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .child(icon("message-square", 16., p.muted)),
+                            )
+                            .child(label(line, 12., p.sub)),
+                    );
+                } else {
+                    let entity = cx.entity();
+                    sidebox = sidebox.child(
+                        uniform_list(
+                            "conversation-rows",
+                            entries.rows.len(),
+                            move |indices, _, app| {
+                                entity.update(app, |s, cx| {
+                                    indices
+                                        .filter_map(|index| {
+                                            entries
+                                                .rows
+                                                .get(index)
+                                                .map(|entry| s.row_entry(entry, index, cx))
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                            },
+                        )
+                        .track_scroll(&ws.nav.scroll[self.history as usize])
+                        .track_focus(&ws.nav.focus)
+                        .tab_index(0)
+                        .on_key_down(
+                            cx.listener(|s, e: &KeyDownEvent, w, cx| s.navigation_key(e, w, cx)),
+                        )
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .items_center()
-                        .pt(zoom_px(44.))
-                        .gap(zoom_px(10.))
-                        .child(
-                            center()
-                                .size(control_px(36.))
-                                .rounded(radius(10.))
-                                .bg(rgb(p.sheet))
-                                .border_1()
-                                .border_color(rgb(p.line))
-                                .child(icon("message-square", 16., p.muted)),
-                        )
-                        .child(label(line, 12., p.sub)),
-                );
-            } else {
-                let entity = cx.entity();
-                sidebox = sidebox.child(
-                    uniform_list(
-                        "conversation-rows",
-                        entries.rows.len(),
-                        move |indices, _, app| {
-                            entity.update(app, |s, cx| {
-                                indices
-                                    .filter_map(|index| {
-                                        entries
-                                            .rows
-                                            .get(index)
-                                            .map(|entry| s.row_entry(entry, index, cx))
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                        },
-                    )
-                    .track_scroll(&ws.nav.scroll[self.history as usize])
-                    .track_focus(&ws.nav.focus)
-                    .tab_index(0)
-                    .on_key_down(
-                        cx.listener(|s, e: &KeyDownEvent, w, cx| s.navigation_key(e, w, cx)),
-                    )
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .mt(zoom_px(7.)),
-                );
+                        .mt(zoom_px(7.)),
+                    );
+                }
             }
         }
         let foot = row()

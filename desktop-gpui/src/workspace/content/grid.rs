@@ -86,10 +86,14 @@ impl Grid {
         }
         let key = &doc.key;
         let slot = self.slots.entry(key.clone()).or_default();
-        let changed = slot.doc.as_ref().is_none_or(|old| old != &doc);
+        let changed = slot
+            .doc
+            .as_ref()
+            .is_none_or(|old| !Rc::ptr_eq(old, &doc) && !old.data.same_page(&doc.data));
+        // Update request routing even if the web document is still current.
+        slot.doc = Some(doc.clone());
         if changed {
             let opened = engine.open(key.clone(), doc.data.clone());
-            slot.doc = Some(doc.clone());
             slot.error = opened.err();
             slot.loaded = false;
             slot.bounds = None;
@@ -157,7 +161,8 @@ impl Studio {
                 target["errors"] = json!(
                     grid.slots
                         .iter()
-                        .filter(|(k, item)| k.chat == active && item.error.is_some())
+                        .filter(|(k, item)| (k.chat == active || grid.visible.contains(*k))
+                            && item.error.is_some())
                         .count()
                 );
                 target["frames"] = json!(
@@ -211,7 +216,8 @@ impl Studio {
             || ws.panel.is_some()
             || ws.media.preview.is_some()
             || self.drag != 0
-            || ws.time_overlay();
+            || ws.time_overlay()
+            || ws.library_overlay();
         #[cfg(target_family = "wasm")]
         {
             blocked |= self.install_open();

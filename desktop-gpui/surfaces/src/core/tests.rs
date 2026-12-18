@@ -55,6 +55,25 @@ fn screen() -> Content {
     .unwrap()
 }
 
+#[test]
+fn saved_values_keep_screen_ready_but_content_or_host_changes_reload() {
+    let original = screen();
+    let mut saved = screen();
+    if let Content::Screen { values, .. } = &mut saved {
+        *values = json!({"total":3});
+    }
+    assert!(original.same_page(&saved));
+    if let Content::Screen { detail, .. } = &mut saved {
+        detail.html.push('!');
+    }
+    assert!(!original.same_page(&saved));
+    let mut remote = screen();
+    if let Content::Screen { environment, .. } = &mut remote {
+        *environment = "remote".into();
+    }
+    assert!(!original.same_page(&remote));
+}
+
 fn send(cx: &mut Test, session: &Session, mut data: Value) {
     data["token"] = json!(session.token);
     cx.handle(Command::Input(session.clone(), data.to_string()));

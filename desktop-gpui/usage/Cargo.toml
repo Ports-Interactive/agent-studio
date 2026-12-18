@@ -6,7 +6,27 @@ publish = false
 
 [workspace]
 
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[[example]]
+name = "usage_worker"
+path = "worker/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "usage_browser"
+path = "tests/browser/lib.rs"
+crate-type = ["cdylib"]
+
+[target.'cfg(not(target_family="wasm"))'.dev-dependencies]
+futures-lite = "2"
+
 [dependencies]
+async-channel = "2.5"
 studio-domain = { path = "../domain" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -17,6 +37,9 @@ jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-sy
 
 [target.'cfg(target_family="wasm")'.dependencies]
 js-sys = "0.3"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Event", "MessageEvent", "Worker", "WorkerOptions", "WorkerType"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61",features=["Win32_Globalization","Win32_Foundation"]}

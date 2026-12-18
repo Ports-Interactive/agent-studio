@@ -223,6 +223,35 @@ impl LimitEstimator {
     pub fn remove(&mut self, id: &str) -> bool {
         self.chats.remove(id).is_some()
     }
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.chats.retain(|id, _| keep(id));
+    }
+    pub(crate) fn has_open(&self) -> bool {
+        self.chats
+            .values()
+            .any(|chat| chat.records.iter().any(|record| record.end.is_none()))
+    }
+    pub(crate) fn cost_facts(
+        &mut self,
+        order: &[String],
+        fleet: &Fleet,
+        live: &[UsageSnapshot],
+        now_ms: u64,
+    ) -> crate::CostFacts {
+        let records = self.records(order);
+        let mut parts = Vec::new();
+        // Reuse the verified model weights learned in estimate(). The hourly
+        // allocation is materialized only when the cost page is requested.
+        self.fits
+            .calculate(&records, fleet, live, now_ms, Some(&mut parts));
+        crate::CostFacts::from_parts(
+            &records,
+            fleet,
+            now_ms,
+            &crate::CostCalendar::default(),
+            &parts,
+        )
+    }
     pub fn current(&self) -> &LimitUseEstimate {
         &self.current
     }

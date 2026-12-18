@@ -19,7 +19,7 @@ pub struct Scratch {
     #[serde(flatten)]
     pub extra: Fields,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub key: String,
@@ -115,6 +115,7 @@ pub struct Drafts {
     cleared: HashMap<String, (u64, Option<u64>)>,
     stamp: u64,
     revision: u64,
+    edited: HashMap<String, u64>,
 }
 impl Drafts {
     pub fn open(mut data: Value, now: u64) -> Result<Self, String> {
@@ -197,6 +198,7 @@ impl Drafts {
         let extra = old.map(|d| d.extra.clone()).unwrap_or_default();
         self.stamp = self.stamp.saturating_add(1).max(now);
         self.revision += 1;
+        self.edited.insert(key.to_owned(), self.revision);
         if text.is_empty() {
             self.items.remove(key);
             self.cleared.insert(key.into(), (self.stamp, shared));
@@ -228,13 +230,21 @@ impl Drafts {
         if self.known_at(&key) > at {
             return Ok(false);
         }
+        let shared = entry["shared"].as_u64().filter(|stamp| *stamp <= at);
+        self.edited.remove(&key);
         if entry["cleared"] == true {
+            if self.cleared.get(&key) == Some(&(at, shared)) {
+                return Ok(false);
+            }
             self.items.remove(&key);
-            self.cleared.insert(key, (at, Some(at)));
+            self.cleared.insert(key, (at, shared));
         } else {
-            entry["shared"] = json!(at);
+            entry["shared"] = json!(shared);
             let mut item: Draft = decode(entry)?;
             item.normalize()?;
+            if self.get(&key) == Some(&item) {
+                return Ok(false);
+            }
             self.cleared.remove(&key);
             self.items.insert(key, Arc::new(item));
         }
@@ -263,6 +273,31 @@ impl Drafts {
             data["cleared"] = Value::Array(cleared);
         }
         data
+    }
+    /// Only user edits go to the bridge. Imported drafts and acknowledged clears
+    /// already belong to the replica. Sending another edit would advance its clock.
+    pub fn edits_after(&self, after: u64) -> Vec<Draft> {
+        let mut changes = self
+            .edited
+            .iter()
+            .filter(|(_, revision)| **revision > after)
+            .filter_map(|(key, _)| {
+                if let Some(item) = self.get(key) {
+                    return Some(item.clone());
+                }
+                let &(updated_at, shared) = self.cleared.get(key)?;
+                Some(Draft {
+                    key: key.clone(),
+                    text: String::new(),
+                    updated_at,
+                    shared,
+                    extra: Fields::new(),
+                    scratch: None,
+                })
+            })
+            .collect::<Vec<_>>();
+        changes.sort_by_key(|d| d.updated_at);
+        changes
     }
 }
 #[cfg(test)]

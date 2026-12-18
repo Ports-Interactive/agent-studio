@@ -13,6 +13,9 @@ pub struct Store {
     order: Vec<String>,
     chats: HashMap<String, Arc<Chat>>,
     dirty: HashMap<String, u64>,
+    // A desktop persists incoming changes too. Only local changes travel out again.
+    incoming: HashMap<String, u64>,
+    local: u64,
     revision: u64,
     saved: u64,
     live: HashMap<String, Active>,
@@ -223,8 +226,157 @@ impl Store {
     }
     pub fn mark_all(&mut self) {
         self.revision += 1;
+        self.local = self.revision;
         self.dirty
             .extend(self.order.iter().cloned().map(|id| (id, self.revision)));
+    }
+    pub fn seed(&self) -> Patch {
+        Patch {
+            revision: self.revision,
+            index: self.meta.clone(),
+            order: self.order.clone(),
+            upsert: self.order.iter().map(|id| self.chats[id].clone()).collect(),
+            restore: self.kept.clone(),
+        }
+    }
+    /// Return only the changes which originated in this client, preserving the
+    /// authoritative order so removals need no tombstone on the wire.
+    pub fn outgoing(&self) -> Option<Patch> {
+        if self.local <= self.saved {
+            return None;
+        }
+        let mut patch = self.patch()?;
+        let local = |id: &str| self.incoming.get(id) != self.dirty.get(id);
+        patch.upsert.retain(|chat| local(&chat.id));
+        patch.restore.retain(|id, _| local(id));
+        Some(patch)
+    }
+    /// Receive a validated replica delta. Check the whole transaction first, so
+    /// invalid metadata or a malformed row cannot leave a partial replacement.
+    pub fn receive(
+        &mut self,
+        meta: Option<&Value>,
+        rows: Vec<Arc<Chat>>,
+        remove: &[String],
+        mut kept: HashMap<String, Vec<String>>,
+        persist: bool,
+    ) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for c in &rows {
+            c.validate()?;
+            if !ids.insert(c.id.as_str()) {
+                return Err("Duplicate incoming conversation.".into());
+            }
+        }
+        for id in remove {
+            uuid(id)?;
+            if !ids.insert(id.as_str()) {
+                return Err("Conflicting conversation changes.".into());
+            }
+        }
+        let next = if let Some(shared) = meta {
+            let mut next = self.meta.as_ref().clone();
+            next.apply_shared(shared)?;
+            Some(next)
+        } else {
+            None
+        };
+        if persist && (next.is_some() || !rows.is_empty() || !remove.is_empty()) {
+            self.revision += 1;
+        }
+        if let Some(next) = next {
+            self.meta = Arc::new(next);
+        }
+        let busy = self
+            .live
+            .values()
+            .map(|live| live.chat_id.clone())
+            .collect::<HashSet<_>>();
+        let local =
+            |s: &Self, id: &str| s.unsaved_chat(id) && s.incoming.get(id) != s.dirty.get(id);
+        for id in remove {
+            if local(self, id) || busy.contains(id) {
+                continue;
+            }
+            self.chats.remove(id);
+            self.kept.remove(id);
+            self.dirty.remove(id);
+            self.incoming.remove(id);
+        }
+        if !remove.is_empty() {
+            self.order.retain(|id| self.chats.contains_key(id));
+        }
+        for row in rows {
+            let id = &row.id;
+            // When the actor is still saving a local revision, its later publication
+            // performs conflict resolution. A remote snapshot cannot replace an active
+            // reducer's indexes or roll back its stream.
+            if local(self, id) || busy.contains(id) {
+                continue;
+            }
+            if !self.chats.contains_key(id) {
+                self.order.push(id.clone());
+            }
+            if let Some(work) = kept.remove(id).filter(|items| !items.is_empty()) {
+                self.kept.insert(id.clone(), Arc::new(work));
+            } else {
+                self.kept.remove(id);
+            }
+            if persist {
+                self.dirty.insert(id.clone(), self.revision);
+                self.incoming.insert(id.clone(), self.revision);
+            }
+            self.chats.insert(id.clone(), row);
+        }
+        Ok(())
+    }
+    pub fn desktop_session(&mut self, env: &str, session: &Value) -> Result<(), String> {
+        let id = session["id"].as_str().ok_or("No app session.")?;
+        uuid(env)?;
+        uuid(id)?;
+        let at = session["startedAt"].as_u64().ok_or("Unknown app start.")?;
+        let mut sessions = self.meta.list("appSessions").to_vec();
+        if session["reloaded"] == true || sessions.iter().any(|s| s["id"] == id) {
+            return Ok(());
+        }
+        let sort = |a: &Value, b: &Value| {
+            a["startedAt"]
+                .as_str()
+                .cmp(&b["startedAt"].as_str())
+                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        };
+        sessions.sort_by(sort);
+        let mut used = HashSet::new();
+        let mut archive = Vec::new();
+        for chat in self.chats() {
+            let start = chat.messages.last().map_or(&chat.created_at, |m| {
+                std::cmp::max(&m.created_at, &chat.created_at)
+            });
+            let after = sessions
+                .partition_point(|s| s["startedAt"].as_str().is_some_and(|t| t <= start.as_str()));
+            if let Some(i) = after.checked_sub(1) {
+                used.insert(sessions[i]["id"].clone());
+            }
+            let waiting = chat.messages.last().is_some_and(|m| {
+                let plan = m.get("autoContinue");
+                plan.is_object() && plan["off"] != true && plan["held"] != true
+            });
+            if !chat.archived() && !waiting && chat.running().is_none() {
+                archive.push(chat.id.clone());
+            }
+        }
+        for id in archive {
+            if let Some(chat) = self.edit(&id) {
+                chat.extra.insert("archived".into(), json!(true));
+            }
+        }
+        sessions.retain(|s| s["environmentId"] != env || used.contains(&s["id"]));
+        sessions.push(json!({"id":id,"environmentId":env,"startedAt":iso(at)}));
+        sessions.sort_by(sort);
+        self.meta_mut()
+            .extra
+            .insert("appSessions".into(), Value::Array(sessions));
+        Ok(())
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -250,11 +402,13 @@ impl Store {
     pub fn edit(&mut self, id: &str) -> Option<&mut Chat> {
         let entry = self.chats.get_mut(id)?;
         self.revision += 1;
+        self.local = self.revision;
         self.dirty.insert(id.into(), self.revision);
         Some(Arc::make_mut(entry))
     }
     pub fn meta_mut(&mut self) -> &mut Meta {
         self.revision += 1;
+        self.local = self.revision;
         Arc::make_mut(&mut self.meta)
     }
     pub fn patch(&self) -> Option<Patch> {
@@ -281,6 +435,7 @@ impl Store {
         }
         self.saved = self.saved.max(revision);
         self.dirty.retain(|_, rev| *rev > self.saved);
+        self.incoming.retain(|_, rev| *rev > self.saved);
     }
     pub fn export(&self) -> Result<Value, String> {
         if !self.kept.is_empty() {
@@ -364,6 +519,7 @@ impl Store {
         let id = chat.id.clone();
         self.load(chat, Vec::new())?;
         self.revision += 1;
+        self.local = self.revision;
         self.dirty.insert(id, self.revision);
         Ok(())
     }
@@ -375,6 +531,7 @@ impl Store {
         self.order.retain(|k| k != id);
         self.chats.remove(id);
         self.dirty.remove(id);
+        self.incoming.remove(id);
         self.kept.remove(id);
         let meta = self.meta_mut();
         if let Some(queue) = &mut meta.queued_messages {
@@ -599,6 +756,7 @@ impl Store {
         let result = live.activity.apply(Arc::make_mut(message), event);
         if result.persisted() {
             self.revision += 1;
+            self.local = self.revision;
             self.dirty.insert(live.chat_id.clone(), self.revision);
         }
         result

@@ -24,6 +24,8 @@ const replies = await lib('limit-replies');
 const claude = await lib('claude-costs');
 const limits = await lib('limit-use');
 const costs = await lib('cost-report');
+const tools = await lib('tool-presentation');
+const files = await lib('file-changes');
 
 function read(chat) {
   const reader = replies.createReplyReader()([chat]);
@@ -36,6 +38,14 @@ function read(chat) {
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'command':
+      return [tools.primaryCommand(test.command),tools.commandKind(test.command)];
+    case 'file':
+      return [tools.fileLanguage(test.path),tools.fileTypeIcon(test.path),files.relativeFilePath(test.path,test.base??undefined)];
+    case 'base':
+      return files.fileChangeBase(test.paths,test.folder??undefined);
+    case 'tool':
+      return [tools.toolVisual(test.tool,test.options),tools.connectedTool(test.tool),tools.claudeAiArtifactTitle(test.tool),tools.publishesClaudeAiArtifact(test.tool)];
     case 'costLabels': {
       const {n}=test;
       return [

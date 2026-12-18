@@ -13,10 +13,9 @@ pub fn compare(inputs: Vec<(Value, Value)>) {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
+    let stdin = child.stdin.take().unwrap();
     let cases = inputs.iter().map(|(case, _)| case).collect::<Vec<_>>();
-    serde_json::to_writer(&mut stdin, &cases).unwrap();
-    drop(stdin);
+    serde_json::to_writer(stdin, &cases).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "1.x cannot run");
     let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();

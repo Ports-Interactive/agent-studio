@@ -33,3 +33,7 @@ web-sys={version="0.3",features=["Window","Storage"]}
 
 [target.'cfg(not(target_family="wasm"))'.dev-dependencies]
 tempfile="3"
+
+[[test]]
+name="storage"
+harness=false

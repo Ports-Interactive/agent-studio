@@ -372,6 +372,7 @@ impl Studio {
                 if first {
                     ws.error = None;
                     ws.ready = true;
+                    self.install_prose(w, cx);
                     self.start_viewers(w, cx);
                     self.start_flows(w, cx);
                     self.start_usage(w, cx);

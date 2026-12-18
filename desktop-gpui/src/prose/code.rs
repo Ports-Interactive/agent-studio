@@ -395,20 +395,24 @@ pub(super) fn surface(
             let run = state.clone();
             let target = console.clone();
             controls = controls.child(
-                button(Some(shell), &data.run, touch, !cx.reduce_motion()).on_click(
-                    move |_, _, cx| {
+                button(Some(shell), &data.run, touch, !cx.reduce_motion())
+                    .relative()
+                    .children(icons::control(cx, "run-code"))
+                    .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         run.update(cx, |s, cx| s.run(&target, shell, cx));
-                    },
-                ),
+                    }),
             );
         }
         let copy = state.clone();
         controls = controls.child(
-            button(None, &data.copy, touch, !cx.reduce_motion()).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                copy.update(cx, |s, cx| s.copy(cx));
-            }),
+            button(None, &data.copy, touch, !cx.reduce_motion())
+                .relative()
+                .children(icons::control(cx, "copy-code"))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    copy.update(cx, |s, cx| s.copy(cx));
+                }),
         );
         body = body.child(controls);
     }

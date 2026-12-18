@@ -66,6 +66,7 @@ impl Cache {
 struct Session {
     requests: Sender<Request>,
     cache: Option<Cache>,
+    control: Option<Box<dyn Fn(&'static str) -> gpui_kit::AnyElement>>,
 }
 impl Global for Session {}
 
@@ -76,8 +77,16 @@ pub fn install(cx: &mut App, requests: Sender<Request>) {
     cx.set_global(Session {
         requests,
         cache: None,
+        control: None,
     });
     cx.refresh_windows();
+}
+/// The isolated application probe records control bounds only.
+pub fn inspect(cx: &mut App, control: impl Fn(&'static str) -> gpui_kit::AnyElement + 'static) {
+    cx.global_mut::<Session>().control = Some(Box::new(control));
+}
+pub(super) fn control(cx: &App, key: &'static str) -> Option<gpui_kit::AnyElement> {
+    cx.try_global::<Session>()?.control.as_ref().map(|f| f(key))
 }
 pub fn site_icons(enabled: bool, cx: &mut App) {
     let Some(session) = cx.try_global::<Session>() else {

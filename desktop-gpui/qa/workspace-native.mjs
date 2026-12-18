@@ -359,6 +359,17 @@ async function paired() {
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const relay = await pwaFixture();
   try {
+    if (process.argv.includes('--prose')) {
+      await send('[prose]');
+      await until(
+        (s) => s.outcome === 'complete' && !s.saving && s.controls['copy-code'],
+        'Selectable reply with code actions',
+      );
+      assert(!frame.state.controls['run-code'], 'QA profile must not open an external console');
+      await shot('prose');
+      const body = saved().chats[0].messages[1].blocks.find((block) => block.type === 'markdown');
+      assert(body?.text.includes("Write-Output $city"));
+    }
     if (process.argv.includes('--usage')) {
       const { nativeUsage } = await import('./usage.mjs');
       await nativeUsage({ profile, press, until, send, shot, saved });
@@ -830,6 +841,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
@@ -986,6 +998,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--prose',
         '--alerts',
         '--usage',
         '--paired',

@@ -7405,11 +7405,14 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "gpui-kit",
+ "html5ever 0.27.0",
  "image",
  "jiff 0.2.46",
  "js-sys",
+ "markdown",
  "regex",
  "reqwest",
+ "resvg",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7545,6 +7548,7 @@ dependencies = [
 name = "studio-usage"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "indexmap",
  "jiff 0.2.46",
  "js-sys",
@@ -7554,6 +7558,9 @@ dependencies = [
  "studio-domain",
  "sys-locale",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows-sys 0.61.2",
 ]
 

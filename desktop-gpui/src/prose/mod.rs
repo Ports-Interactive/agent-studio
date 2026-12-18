@@ -9,7 +9,7 @@ mod sanitize;
 mod syntax;
 
 pub use console::{Console, Shell};
-pub use icons::{clear, install, site_icons};
+pub use icons::{clear, inspect, install, site_icons};
 pub use syntax::highlight;
 
 use crate::appearance::*;

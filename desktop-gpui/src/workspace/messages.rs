@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::base::{SelectableText, TextView, TextViewMotion};
+use gpui_kit::base::SelectableText;
 use studio_domain::{Block, Message, Role};
 
 fn elapsed(ms: u64) -> String {
@@ -11,52 +11,7 @@ fn elapsed(ms: u64) -> String {
         format!("{}h {}m {}s", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60)
     }
 }
-pub(super) fn markdown(id: String, text: String, compact: bool, size: f32, streaming: bool) -> Div {
-    let p = palette();
-    let motion = if streaming {
-        TextViewMotion::default()
-            .with_stream_fade(Duration::from_millis(195))
-            .with_stream_fade_stagger(Duration::from_millis(12))
-    } else {
-        TextViewMotion::default()
-    };
-    let view = TextView::markdown(id, text)
-        .style(rich(p.accent, compact))
-        .motion(motion)
-        .selectable(true)
-        .scrollable(false)
-        .on_link_click(|url, _, _, cx| {
-            if (url.starts_with("https://") || url.starts_with("http://"))
-                && !url.chars().any(char::is_control)
-            {
-                cx.open_url(url);
-            }
-        })
-        .image_source(|_| ImageSource::from("icons/file.svg"))
-        .code_block_actions(|block, _, _| {
-            let code = block.code();
-            center()
-                .id("copy")
-                .aria_label("Copy code")
-                .size(control_px(26.))
-                .rounded(radius(6.))
-                .cursor_pointer()
-                .hover(|d| d.bg(rgba(palette().active)))
-                .child(icon("copy", 13., palette().muted))
-                .tooltip(|w, cx| Tooltip::new("Copy code").build(w, cx))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
-                })
-        });
-    div()
-        .w_full()
-        .min_w_0()
-        .text_size(px(size))
-        .line_height(px(size * line_spacing()))
-        .font_family(chat_font())
-        .text_color(rgb(p.prose))
-        .child(view)
-}
+pub(super) use crate::prose::markdown;
 
 impl Studio {
     pub(super) fn feed(&self, width: f32, compact: bool, cx: &Context<Self>) -> Div {

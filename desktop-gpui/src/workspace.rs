@@ -26,6 +26,7 @@ mod notifications;
 mod panels;
 mod persistence;
 mod probe;
+mod prose;
 mod relay;
 mod settings;
 mod sidebar;
@@ -131,6 +132,7 @@ struct SyncState {
 }
 
 pub(super) struct Workspace {
+    instance: String,
     store: Store,
     drafts: Drafts,
     #[cfg(not(target_family = "wasm"))]
@@ -195,6 +197,7 @@ impl Workspace {
         }
         let inspect = probe::Probe::start();
         Self {
+            instance: new_id(),
             store: Store::default(),
             drafts: Drafts::default(),
             #[cfg(not(target_family = "wasm"))]
@@ -427,6 +430,7 @@ impl Studio {
                     ws.warning = warning;
                     ws.ready = true;
                     self.attach_window(w, cx);
+                    self.install_prose(w, cx);
                     self.start_viewers(w, cx);
                     self.load_preferences(cx);
                     self.setup_bridge(w, cx);

@@ -4,6 +4,7 @@
 mod cache;
 mod drafts;
 mod history;
+mod icons;
 mod images;
 mod jobs;
 mod light;

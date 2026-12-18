@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildSurfaces } from '../surfaces/assets.mjs';
+import { buildUsage } from '../usage/assets.mjs';
 import { buildAlerts, includePush, integrity } from '../alerts/build.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
@@ -80,6 +81,7 @@ for (const name of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) {
 // Static programs only. The app supplies content at runtime over the private
 // frame channel, so neither a document nor a chat is in the install manifest.
 files.push(...(await buildSurfaces(out)));
+files.push(...buildUsage(out, bindgen));
 files.push('studio.js', 'studio_bg.wasm');
 const worker = readFileSync('web/sw.js', 'utf8').replace(
   '__FONT_FILES__',

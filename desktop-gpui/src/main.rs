@@ -23,6 +23,7 @@ pub mod device_prefs;
 mod engine;
 pub mod interview;
 mod preview;
+pub mod prose;
 mod reasoning;
 #[cfg(not(target_family = "wasm"))]
 mod resources;

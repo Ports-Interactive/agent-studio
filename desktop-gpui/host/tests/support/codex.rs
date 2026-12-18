@@ -122,6 +122,12 @@ impl Server {
             .unwrap_or_default();
         if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
+        } else if latest.contains("[prose]") {
+            self.message(
+                "### Check the profile\n\nA **local** test with [the guide](https://example.invalid/guide).\n\n| Name | State |\n| --- | --- |\n| Atlas | Ready |\n\n```powershell\n$city = 'São Paulo'\nWrite-Output $city\n```\n\nKeep `Atlas` selected.",
+                "final_answer",
+            );
+            self.end("completed");
         } else if latest.contains("[usage-live]") {
             let mut params = limits();
             params["rateLimits"]["limitId"] = json!("codex");

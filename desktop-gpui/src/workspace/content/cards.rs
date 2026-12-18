@@ -73,12 +73,13 @@ impl Studio {
                     } else {
                         self.chat_size
                     };
-                    messages::markdown(
+                    crate::prose::render(
                         format!("reply-{}-{tag}-{n}", m.id),
                         text,
                         compact,
                         size,
                         self.motion && m.running(),
+                        self.ws().console(chat),
                     )
                     .when(progress.is_some(), |d| d.text_color(rgb(p.sub)))
                 }

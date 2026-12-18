@@ -276,6 +276,35 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--prose')) {
+        const chat = desktop.saved().chats[0];
+        if (!ready.messages) {
+          await button('open-nav');
+          await button('open-' + chat.id);
+        }
+        const rendered = await until(
+          (s) => s.outcome === 'complete' && s.controls['copy-code'],
+          'Restored selectable Markdown',
+        );
+        assert(!rendered.controls['run-code']);
+        await screen('prose');
+        await page.evaluate(() => {
+          window.copiedCode = [];
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText: async (text) => window.copiedCode.push(text) },
+          });
+        });
+        await button('copy-code');
+        await page.waitForFunction(() => window.copiedCode.length > 0);
+        assert.deepEqual(await page.evaluate(() => window.copiedCode), [
+          "$city = 'São Paulo'\nWrite-Output $city",
+        ]);
+        await screen('code-copied');
+        assert.deepEqual(errors, []);
+        console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
+        continue;
+      }
       if (process.argv.includes('--alerts')) {
         const { viewerAlerts } = await import('./notifications.mjs');
         await viewerAlerts({ desktop, page, button, until, screen, ready, name });

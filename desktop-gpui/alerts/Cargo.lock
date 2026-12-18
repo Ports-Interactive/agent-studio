@@ -1075,6 +1075,7 @@ dependencies = [
 name = "studio-usage"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "indexmap",
  "jiff",
  "js-sys",
@@ -1084,6 +1085,9 @@ dependencies = [
  "studio-domain",
  "sys-locale",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows-sys 0.61.2",
 ]
 

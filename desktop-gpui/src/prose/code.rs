@@ -310,6 +310,30 @@ fn button(action: Option<Shell>, status: &Status, touch: bool, motion: bool) -> 
         .child(name)
 }
 
+/// An explicit clipboard action on inert content such as command transcripts.
+/// It shares code-block selection feedback but can never offer Run.
+pub fn copy_button(
+    id: SharedString,
+    label: &'static str,
+    text: SharedString,
+    w: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let state = w.use_keyed_state(id.clone(), cx, |_, cx| Block::new(text.clone(), cx));
+    if state.read(cx).text != text {
+        state.update(cx, |s, _| s.sync(text));
+    }
+    let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
+    let control = button(None, &state.read(cx).copy, touch, !cx.reduce_motion())
+        .aria_label(label)
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            state.update(cx, |s, cx| s.copy(cx));
+        });
+    div().id(id).flex_none().child(control)
+}
+
 pub(super) fn surface(
     id: &SharedString,
     source: &str,

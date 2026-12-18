@@ -38,6 +38,10 @@ fn site(href: &str) -> Option<Site> {
     })
 }
 
+pub(super) fn web_link(href: &str) -> Option<String> {
+    site(href).map(|page| page.href)
+}
+
 pub(super) fn address(href: &str) -> Option<String> {
     if let Some(page) = site(href) {
         return Some(page.href);

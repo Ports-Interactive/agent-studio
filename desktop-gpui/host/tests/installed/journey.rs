@@ -142,6 +142,7 @@ pub(super) fn test_synthetic_home() {
         .unwrap()
         .is_empty());
     let local = call(&host, "get_installation", json!({}));
+    updates_unavailable(&host, &root);
     assert_eq!(local["name"], "Local");
     let bootstrap = "prepare_installed_workspace";
     for invalid in [json!([]), json!(["other"]), json!(["codex", "codex"])] {

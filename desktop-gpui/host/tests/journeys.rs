@@ -57,6 +57,7 @@ fn main() {
     fs::create_dir(&cli).unwrap();
     let host = Client::start_with_cli_dir(&profile, &cli).unwrap();
     assert!(host.connected());
+    updates_unavailable(&host, &profile);
     assert_ne!(host.process_id(), std::process::id());
     assert!(Client::start_with_cli_dir(&profile, &cli)
         .err()
@@ -109,6 +110,7 @@ fn main() {
     let native_profile = area.path().join("native");
     let native = Client::start(&native_profile).unwrap();
     assert!(call(&native, "load_workspace", json!({})).is_null());
+    updates_unavailable(&native, &native_profile);
     native.shutdown();
     assert!(Client::start_with_cli_dir(&native_profile, &cli)
         .err()
@@ -188,6 +190,28 @@ fn call(host: &Client, command: &str, args: Value) -> Value {
 
 fn error(host: &Client, command: &str, args: Value) -> String {
     done(&host.request(command, args)).expect_err("expected an error")
+}
+
+fn updates_unavailable(client: &Client, profile: &Path) {
+    let status = call(client, "app_update_status", json!({}));
+    assert_eq!(status["phase"], "unavailable");
+    assert_eq!(status["channel"], "stable");
+    assert!(status["currentVersion"].is_string());
+    assert_eq!(status, call(client, "check_app_update", json!({})));
+    assert!(!error(client, "set_app_update_channel", json!({"channel":"beta"})).is_empty());
+    for relaunch in [true, false] {
+        assert!(
+            error(client, "install_app_update", json!({"relaunch":relaunch})).contains("No update")
+        );
+    }
+    for command in [
+        "_app_update_active",
+        "_prepare_verified_app_update",
+        "_resume_after_app_update",
+    ] {
+        assert!(error(client, command, json!({})).contains("Unrecognized"));
+    }
+    assert!(!profile.join("updates.json").exists());
 }
 
 fn id() -> String {

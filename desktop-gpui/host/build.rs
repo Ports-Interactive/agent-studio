@@ -347,6 +347,21 @@ fn main() {
         write(&build.join(name), fs::read(root.join(name)).unwrap());
     }
     mirror(&src, &target);
+    // Shutdown permanently rejects later MCP calls. A failed installer must
+    // leave the running desktop usable, so share only the retirement body.
+    let calls = target.join("screens/mcp.rs");
+    let source = fs::read_to_string(&calls).unwrap();
+    let cancel = "self.closing.cancel();";
+    assert_eq!(
+        source.matches(cancel).count(),
+        1,
+        "Review screen session retirement"
+    );
+    let source = source.replace(cancel, &format!(
+        "{cancel}\n        self.retire_for_update().await;\n    }}\n    pub(crate) async fn retire_for_update(&self) {{"
+    ));
+    syn::parse_file(&source).expect("screen session retirement");
+    write(&calls, source);
     let text = fs::read_to_string(src.join("lib.rs")).unwrap();
     let lib = syn::parse_file(&text).unwrap();
     let mut registry = Registry::default();

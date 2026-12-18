@@ -1,6 +1,7 @@
 //! GPUI-side interface. Only start and shutdown wait, and both belong on a worker.
 //! Sending moves the arguments into a channel. Separate threads encode requests and
 //! decode responses so a long tool output never blocks the window or another run.
+pub(crate) mod updates;
 use crate::{
     profile,
     wire::{self, Frame, Request},
@@ -82,11 +83,14 @@ enum Arguments {
 }
 
 struct Connection {
-    requests: Arc<Mutex<Option<Sender<Request<Arguments>>>>>,
+    requests: Outgoing,
     incoming: Shared,
     reader: Mutex<Option<thread::JoinHandle<()>>>,
+    updates: Arc<studio_updates::Updates>,
     pid: u32,
 }
+
+type Outgoing = Arc<Mutex<Option<Sender<Request<Arguments>>>>>;
 
 #[derive(Clone)]
 pub struct Client(Arc<Connection>);
@@ -135,11 +139,17 @@ impl Client {
         let incoming = Shared::default();
         let (tx, rx) = mpsc::channel::<Request<Arguments>>();
         let requests = Arc::new(Mutex::new(Some(tx)));
+        let updates = updates::start(&root, mode, &requests, &incoming);
+        let updater = updates.clone();
         let writer_state = incoming.clone();
         thread::Builder::new()
             .name("studio-host-input".into())
             .spawn(move || {
                 for Request { id, command, args } in rx {
+                    if updates::handles(&command) {
+                        updates::request(&updater, &writer_state, id, &command, args);
+                        continue;
+                    }
                     let sent = match args {
                         Arguments::Value(args) => {
                             wire::write(&mut input, &Request { id, command, args })
@@ -189,6 +199,7 @@ impl Client {
             requests,
             incoming,
             reader: Mutex::new(Some(reader)),
+            updates,
             pid,
         })))
     }
@@ -206,9 +217,23 @@ impl Client {
     }
 
     fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
+        if updates::private(command) {
+            let (send, receive) = mpsc::channel();
+            let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));
+            return receive;
+        }
+        Self::enqueue(&self.0.requests, &self.0.incoming, command, args)
+    }
+
+    fn enqueue(
+        requests: &Outgoing,
+        incoming: &Shared,
+        command: &str,
+        args: Arguments,
+    ) -> Receiver<Reply> {
         let (send, receive) = mpsc::channel();
-        let requests = self.0.requests.lock().unwrap();
-        let mut incoming = self.0.incoming.lock().unwrap();
+        let requests = requests.lock().unwrap();
+        let mut incoming = incoming.lock().unwrap();
         if let Some(outbound) = requests.as_ref().filter(|_| !incoming.closed) {
             incoming.next += 1;
             let id = incoming.next;
@@ -251,6 +276,7 @@ impl Client {
     /// Wait for submitted saves, owned replies, screen jobs, MCP sessions and parked
     /// CLIs to finish their shutdown protocol before reusing the profile.
     pub fn shutdown(&self) {
+        self.0.updates.stop();
         self.0.requests.lock().unwrap().take();
         let mut reader = self.0.reader.lock().unwrap();
         if let Some(reader) = reader.take() {

@@ -1,6 +1,7 @@
 //! The child owns its Tokio runtime, CLI sessions, account registry and writer lock.
 //! There are no host services in the WebAssembly target.
 use crate::{
+    client::updates,
     ipc, panics, profile,
     wire::{self, Frame, Payload, Request},
     AppHandle, Manager,
@@ -21,6 +22,7 @@ fn ordered(command: &str) -> bool {
     matches!(
         command,
         "open_workspace"
+            | updates::PREPARE
             | "prepare_installed_workspace"
             | "load_workspace"
             | "read_workspace_chats"
@@ -92,6 +94,13 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
         return crate::dispatch(ipc::Invocation::raw(app, id, command, args)).await;
     }
     let args = serde_json::from_str::<Value>(args.get()).map_err(|_| "Invalid native arguments")?;
+    if updates::private(&command) {
+        if isolated || crate::installed::active() || crate::server::active() {
+            return Err("Updates are unavailable in this profile.".into());
+        }
+        return updates::child(&app, &command).await.map(Payload::Json);
+    }
+    let _admission = updates::admit(&command)?;
     if crate::installed::active() {
         crate::installed::validate(&command, &args)?;
         if command == "prepare_installed_workspace" {

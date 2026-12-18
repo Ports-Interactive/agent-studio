@@ -498,6 +498,7 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     );
 
     concurrency(host, &connection);
+    reload_with_active_feed(host, &connection);
     interactive(host, &connection);
     pages::journey(host, &connection, root);
     let mut compact = continuation(&third, "/compact");
@@ -744,6 +745,39 @@ fn concurrency(host: &Client, connection: &str) {
         }
     }
     assert!(host.connected());
+}
+
+fn reload_with_active_feed(host: &Client, connection: &str) {
+    let chat = id();
+    let before = call(host, "app_session", json!({}));
+    call(host, "native_window", json!({"visible":true,"chat":chat}));
+    let start = request("codex", &chat, connection, "[hold] rebuild");
+    let run_id = start["request"]["runId"].clone();
+    let stream = host.request("run_agent", start);
+    assert_eq!(until(&stream, "progress")["text"], "Waiting for input");
+    assert!(error(host, "native_reload", json!({"preserveFeeds":"yes"})).contains("preserveFeeds"));
+    call(host, "native_reload", json!({"preserveFeeds":true}));
+    let after = call(host, "app_session", json!({}));
+    assert_eq!(after["reloaded"], true);
+    assert_eq!(after["chat"], chat);
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["startedAt"], before["startedAt"]);
+    let steering = id();
+    call(
+        host,
+        "steer_run",
+        json!({"runId":run_id,"connectionId":connection,"input":{"id":steering,"text":"Go on"}}),
+    );
+    // Do not subscribe through follow_run. The original channel must still
+    // receive every event after the fresh GPUI view appears.
+    let events = complete(stream);
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "steering" && e["steering"]["id"] == steering));
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "text" && e["text"] == "Codex answer"));
+    assert!(events.iter().all(|e| e["text"] != "Waiting for input"));
 }
 
 fn interactive(host: &Client, connection: &str) {

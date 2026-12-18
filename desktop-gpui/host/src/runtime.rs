@@ -102,14 +102,26 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
             Ok(Payload::Json(Value::Null))
         }
         "native_reload" => {
-            app.state::<crate::runner::Runs>().reloaded();
+            let preserve = match args.get("preserveFeeds") {
+                Some(Value::Bool(preserve)) => *preserve,
+                None => false,
+                _ => return Err("Invalid preserveFeeds setting".into()),
+            };
             crate::watchdog::page_started();
-            for token in crate::plugins::active_tokens() {
-                token.cancel();
+            if preserve {
+                // GPUI can reconstruct its views without replacing the controller.
+                // The original renderer's workers still own their run channels,
+                // pending plugin calls and MCP operations.
+                crate::APP_SESSION_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                app.state::<crate::runner::Runs>().reloaded();
+                for token in crate::plugins::active_tokens() {
+                    token.cancel();
+                }
+                app.state::<crate::mcp::Management>()
+                    .sweep(&app, true)
+                    .await;
             }
-            app.state::<crate::mcp::Management>()
-                .sweep(&app, true)
-                .await;
             Ok(Payload::Json(Value::Null))
         }
         _ => {

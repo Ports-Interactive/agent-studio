@@ -1,0 +1,158 @@
+//! Agent Studio's native services, shared with the existing desktop.
+//!
+//! Call [run_helper] at the top of the desktop's main function, before opening a window.
+//! [Client::start] launches the same executable in a separate, explicitly scoped process.
+//! A run's [Reply::Event] messages precede its one [Reply::Done] on the returned channel.
+
+// The shared services name the framework that provided these interfaces in the 1.x
+// desktop. Here they resolve to Rust state, channels, URL parsing and Tokio. Neither
+// Tauri nor a renderer is linked into the host.
+extern crate self as tauri;
+extern crate self as tauri_plugin_opener;
+pub use http;
+pub use url::Url;
+
+mod client;
+mod ipc;
+mod profile;
+mod runtime;
+mod services;
+mod wire;
+
+pub use client::{Client, Reply};
+// The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
+// user's HTML into the privileged parent or register native commands on the frame.
+pub use artifacts::{response as artifact_response, BOOTSTRAP, FRAME_CSP, PAGE_CSP};
+use ipc::Channel;
+use services::{AppHandle, Emitter, Manager, OpenerExt, Runtime, State};
+
+mod async_runtime {
+    use std::{future::Future, sync::OnceLock};
+    use tokio::runtime::Handle;
+    pub use tokio::task::JoinHandle;
+
+    static HOST: OnceLock<Handle> = OnceLock::new();
+
+    pub fn install(handle: &Handle) {
+        HOST.set(handle.clone()).expect("one runtime per process");
+    }
+
+    /// System callbacks, job monitors and blocking workers can dispatch outside an async
+    /// context. Keep the host's executor available to those threads too.
+    fn handle() -> Handle {
+        if let Ok(current) = Handle::try_current() {
+            return current;
+        }
+        #[cfg(test)]
+        if HOST.get().is_none() {
+            // Some inherited tests start the broker from a normal test thread.
+            static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+            return RUNTIME
+                .get_or_init(|| tokio::runtime::Runtime::new().unwrap())
+                .handle()
+                .clone();
+        }
+        HOST.get().expect("native runtime is running").clone()
+    }
+
+    pub fn spawn<F: Future + Send + 'static>(task: F) -> JoinHandle<F::Output>
+    where
+        F::Output: Send + 'static,
+    {
+        handle().spawn(task)
+    }
+    pub fn spawn_blocking<F, T>(work: F) -> JoinHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        handle().spawn_blocking(work)
+    }
+}
+
+/// Diagnostics should identify the source file, without embedding a build machine's
+/// checkout, user name, Cargo cache, target directory or profile path.
+fn source_file(path: &str) -> &str {
+    path.rsplit_once("/legacy/src-tauri/")
+        .map(|(_, file)| file)
+        .unwrap_or_else(|| path.rsplit(['/', '\\']).next().unwrap_or(path))
+}
+
+mod tray {
+    use crate::{AppHandle, Emitter};
+    pub fn show_window(app: &AppHandle) {
+        let _ = app.emit("studio-show-window", ());
+    }
+}
+
+mod appearance {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/legacy/src-tauri/src/appearance.rs"
+    ));
+    #[test]
+    fn font_list_keeps_family_names_and_spacing() {
+        let fonts = listed(fontconfig(
+            "Mono Family\t100\nSans Family\t0\nMono Family\t0\n",
+        ));
+        assert_eq!(fonts.len(), 2);
+        assert_eq!(fonts[0].family, "Mono Family");
+        assert!(fonts[0].mono);
+        assert!(!fonts[1].mono);
+    }
+}
+mod window_health {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/legacy/src-tauri/src/window_health.rs"
+    ));
+}
+mod watchdog {
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/legacy/src-tauri/src/watchdog.rs"
+    ));
+}
+mod window_recovery {
+    #[cfg(test)]
+    include!(concat!(
+        env!("OUT_DIR"),
+        "/legacy/src-tauri/src/window_recovery.rs"
+    ));
+    pub fn shown(app: &crate::AppHandle) -> bool {
+        app.visible()
+    }
+}
+include!(concat!(env!("OUT_DIR"), "/legacy/src-tauri/src/entry.rs"));
+
+const HELPER: &str = "--studio-native-host";
+
+/// Returns false for a normal GUI launch. Helper processes must never open a window.
+pub fn run_helper() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    let Some(mode) = args.next() else {
+        return false;
+    };
+    if mode == reservations::codex_gate::GATE_ARG {
+        std::process::exit(reservations::codex_gate::gate_main());
+    }
+    if mode == providers::gemini_mcp::RELAY_ARG {
+        std::process::exit(providers::gemini_mcp::relay_main());
+    }
+    if mode != HELPER {
+        return false;
+    }
+    let root = args.next().map(std::path::PathBuf::from);
+    let cli = args.next().map(std::path::PathBuf::from);
+    let result = match (root, args.next()) {
+        (Some(root), None) => runtime::serve(root, cli),
+        _ => Err("Invalid native host arguments".to_owned()),
+    };
+    if let Err(error) = result {
+        let _ = wire::write(
+            &mut std::io::stdout().lock(),
+            &wire::Frame::Started(Err(error)),
+        );
+    }
+    true
+}

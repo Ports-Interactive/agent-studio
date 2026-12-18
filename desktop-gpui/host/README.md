@@ -1,0 +1,51 @@
+# Native services for Agent Studio 2.0
+
+The desktop links this crate as a native-only path dependency. The GPUI WebAssembly build uses the relay transport. Keep both transports on the v3 workspace schema and the RunEvent JSON format.
+
+## How it works
+
+The window starts its own executable as a child in an explicit profile. No Tauri or WebView runtime is involved. The child owns the Tokio runtime, save queue, installation data, provider processes, sign-in state, reservation broker, MCP sessions, worktree records, local workflow files, screen jobs and relay connection. Process isolation allows changing the CLI home and executable search path without mutating a GPUI thread's environment. A Windows lock or Unix advisory lock remains open for the lifetime of this writer.
+
+The build imports the Rust service modules directly from this checkout's src-tauri/src. It also imports the embedded shell scripts, agent guidance, icon catalog, notification sound and fixed artifact bootstrap. The 1.x sources are read-only. The projection in build.rs uses the registered command paths and Rust signatures to generate the dispatch table in Cargo's build output. Changed argument types are checked when the corresponding production functions compile. A missing registration target, unrecognized raw response or changed isolation hook stops the build.
+
+The compatibility boundary is narrow. Calls obtain shared service state from the child, validated arguments from Serde and an event channel scoped to the request. File, process and network work stays in the host. Serialization, request writes and response reads run on worker threads. Storage calls reach a single FIFO queue. Other calls can run concurrently, including cancellation and steering while a run waits for input. The child supports replay through live_runs and follow_run. Dropping the last Client closes its input and cleans up owned work.
+
+## Window integration
+
+1. At the beginning of native main, return when studio_host::run_helper() returns true. It also dispatches the Codex gate and Gemini WSL relay helpers.
+2. On a worker, create a Client with Client::start(root) or Client::start_with_cli_dir(root, directory) for QA. Both take borrowed Path values. An error is final for this profile choice. Never fall back to an installed workspace or another account.
+3. Subscribe once with client.events() for app-wide (name, value) events. Drive a worker receiving from client.request(command, args). Each Reply::Event contains a 1.x RunEvent, with its lowercase kind and original fields. A single Reply::Done contains the command result or an error. Dispatch events to the UI on its executor.
+4. Save before sending. A provider command sees the fleet saved in the workspace. An isolated connection has profile set to "isolated" and sharedContext set to "none" when sharing is off. Its environmentId names get_installation's id. Pass the exact connectionId to detection, sign-in, usage, model discovery and run_agent.
+5. On window reload, send native_reload, read app_session and follow live_runs. On visibility or open chat changes send native_window with visible and optional chat. On quit, call client.shutdown() on a worker and wait for it before opening the same profile again.
+
+The COMMANDS constant lists the 107 imported handlers. Use the argument names and response shapes of the corresponding 1.x commands in src/lib/transport.ts, with these adaptations.
+
+| Operation | Contract |
+| --- | --- |
+| open_workspace, read_workspace_chats, read_saved_chats | Open as fresh, whole or parts. Read by ids. The response is parsed JSON. Light reads retain kept message ids for restore. |
+| save_workspace, save_workspace_patch | Whole v3 workspace or a patch with index, order, upsert and optional staged and restore. stage_workspace_chats sends save and upsert first. |
+| open_sync_state, read_sync_state_chats, read_checkpoint_chats, close_sync_state, save_sync_state | Checkpoint reads also return parsed JSON. The write takes value and optional order, upsert or staged. |
+| store_chat_image, read_chat_image, read_tool_output_model_file | Write image bytes as one base64 string or byte array. Binary responses are base64 strings. |
+| native_resource | Arguments are scheme, path and optional range. The three private resource schemes studio-artifact, studio-image and studio-file return status, headers and base64 body. Preserve headers including CSP and Content-Range. The static artifact_response(path) is also available locally. |
+| run_agent | Pass request and connectionId, optionally job for relay jobs. The client's channel takes the place of onEvent. Use cancel_run with runId to stop. Leaving a chat alone keeps its response active. |
+| native_window, native_reload | Host-specific lifecycle commands. Notification clicks emit studio-show-window followed by studio-notification-open. |
+
+## Isolation and limits
+
+- Select a new empty directory or a previously initialized 2.0 profile whose .studio-gpui marker contains agent-studio/2. A populated unmarked directory is refused. The root contains workspace.json, its per-chat files, drafts.json, installation.json, home, isolated account profiles, exports and the remaining 1.x local data. Use only a trusted profile. This is isolation of storage and process settings, not a sandbox for user-selected project folders, commands or tools.
+- The child starts with an allowlist of operating-system variables, fresh HOME, USERPROFILE, APPDATA, LOCALAPPDATA, CODEX_HOME, CLAUDE_CONFIG_DIR and temporary directories under the profile. No inherited provider secrets, session settings or automatic updater starts. The profile path namespaces local pairing and WSL state. Moving a profile requires re-pairing.
+- The QA constructor accepts one directory of trusted disposable executables. Missing CLIs stay unavailable. It blocks managed WSL account resolution, updater commands, relay pairing, OS power commands, external consoles and desktop notifications. Windows shared-file linking uses the profile's ordinary permissions. If permission is missing, keep reference sharing or enable Developer Mode. The installed app's UAC helper is unavailable here.
+- The GPUI owner implements window/tray behavior, badges, web content surfaces, window diagnostics, restart and update UI. The old window entry point, WebView lifecycle, updater and elevated installed-profile startup are deliberately outside this native adapter.
+- Real providers, paid model turns, credentials, OS prompts, physical devices and production relay access are outside synthetic QA. Running an inherited unit test or an emulated CLI does not verify them.
+
+## Checks
+
+From the repository root run the following on Windows.
+
+```powershell
+node desktop-gpui/host/verify.mjs
+```
+
+This runs formatting, Clippy with warnings as errors, compiles the original service tests and runs them with a clean environment and temporary home. Keep fixture directories outside a repository. The context and worktree tests intentionally search ancestors for project files. The upstream opt-in tests remain opt-in. The ordinary Windows Credential Manager round-trip test also requires a disposable OS account and is compiled but excluded from this local invocation.
+
+The journeys executable launches actual helper processes. Its disposable provider binaries speak synthetic JSONL over real pipes. To stage the same fixtures for an isolated window test, invoke the built journeys executable with --stage and an empty directory. Use Client::start_with_cli_dir pointing at it. The test executables are never linked into the desktop.

@@ -1,0 +1,74 @@
+[package]
+name = "studio-host"
+version = "2.0.0-dev.1"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[test]]
+name = "journeys"
+path = "tests/journeys.rs"
+harness = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+toml = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "fs", "time", "sync", "macros", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+base64 = "0.22"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+http = "1"
+url = "2"
+open = "5"
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "wav"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+calamine = "0.37"
+csv = "1.4"
+encoding_rs = "0.8"
+
+[build-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+heck = "0.5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+notify-rust = { version = "4.18.0", features = ["preview-macos-un"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7.3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials",
+    "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Com",
+    "Win32_System_IO", "Win32_System_Registry", "Win32_Storage_FileSystem",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Power",
+    "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus", "Win32_System_Performance",
+    "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Accessibility", "Win32_System_StationsAndDesktops"
+] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization",
+    "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_System_Com",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+winreg = "0.55"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 2
+incremental = true

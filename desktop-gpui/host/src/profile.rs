@@ -1,0 +1,265 @@
+//! The desktop never borrows the parent's CLI login, HOME or application identity.
+//!
+//! The caller chooses a profile explicitly. A 1.x data directory has no marker and is
+//! refused before any of its contents are opened. The lock is held by the process that
+//! writes the files, so even a second installation cannot start a competing writer.
+use std::{
+    env,
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+};
+const MARKER: &str = ".studio-gpui";
+const FORMAT: &str = "agent-studio/2";
+const WRONG: &str = "Choose a new directory or an existing Agent Studio 2.0 profile.";
+const BUSY: &str = "This Agent Studio 2.0 profile is already open.";
+const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
+static FIXTURES: OnceLock<PathBuf> = OnceLock::new();
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(windows)]
+pub(super) fn scoped() -> bool {
+    ROOT.get().is_some()
+}
+
+pub(super) fn cli_directory() -> Option<&'static Path> {
+    FIXTURES.get().map(PathBuf::as_path)
+}
+
+fn plain(path: &Path, directory: bool) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    if directory {
+        meta.is_dir()
+    } else {
+        meta.is_file()
+    }
+}
+
+fn ensure_dir(root: &Path) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(|_| CANNOT_OPEN)?;
+    if !plain(root, true) {
+        return Err(WRONG.into());
+    }
+    #[cfg(windows)]
+    crate::startup::verify_profile(root)?;
+    Ok(())
+}
+
+pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {
+    let root = std::path::absolute(root).map_err(|_| CANNOT_OPEN)?;
+    ensure_dir(&root)?;
+    let marker = root.join(MARKER);
+    if !marker.exists() {
+        if fs::read_dir(&root)
+            .map_err(|_| CANNOT_OPEN)?
+            .next()
+            .is_some()
+        {
+            return Err(WRONG.into());
+        }
+        let mut file = File::create_new(&marker).map_err(|_| CANNOT_OPEN)?;
+        file.write_all(FORMAT.as_bytes())
+            .and_then(|_| file.sync_all())
+            .map_err(|_| CANNOT_OPEN)?;
+    }
+    if !plain(&marker, false) || fs::read_to_string(marker).map_err(|_| WRONG)?.trim() != FORMAT {
+        return Err(WRONG.into());
+    }
+    for directory in [
+        "home",
+        "tmp",
+        "roaming",
+        "local",
+        "home/.codex",
+        "home/.claude",
+        "home/.gemini",
+    ] {
+        ensure_dir(&root.join(directory))?;
+    }
+    Ok(root)
+}
+
+/// Explicit, non-secret variables needed by the OS and session. Do not copy the parent's
+/// environment wholesale, even temporarily. In particular it may contain API keys or
+/// instructions that redirect a provider's user data to another computer's login.
+fn basic_environment(command: &mut Command) {
+    command.env_clear();
+    for name in [
+        "SystemRoot",
+        "WINDIR",
+        "COMSPEC",
+        "COMPUTERNAME",
+        "HOSTNAME",
+        "OS",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROCESSOR_IDENTIFIER",
+        "NUMBER_OF_PROCESSORS",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "ProgramData",
+        "CommonProgramFiles",
+        "CommonProgramFiles(x86)",
+        "CommonProgramW6432",
+        "USERDOMAIN",
+        "USERNAME",
+        "USER",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+}
+
+fn executable_path() -> Result<OsString, String> {
+    let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|path| path.is_absolute())
+        .collect();
+    // CLI locations are executable search paths only. Neither directory becomes HOME.
+    if let Some(home) = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")) {
+        let home = PathBuf::from(home);
+        paths.extend([home.join(".local/bin"), home.join(".cargo/bin")]);
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        paths.extend([
+            local.join("Programs/OpenAI/Codex/bin"),
+            local.join("agy/bin"),
+        ]);
+    }
+    if let Some(roaming) = env::var_os("APPDATA") {
+        paths.push(PathBuf::from(roaming).join("npm"));
+    }
+    env::join_paths(paths).map_err(|_| "Invalid native executable search path".into())
+}
+
+fn environment(root: &Path) -> Vec<(&'static str, PathBuf)> {
+    let home = root.join("home");
+    vec![
+        ("USERPROFILE", home.clone()),
+        ("HOME", home.clone()),
+        ("CODEX_HOME", home.join(".codex")),
+        ("CLAUDE_CONFIG_DIR", home.join(".claude")),
+        ("XDG_CONFIG_HOME", home.join(".config")),
+        ("XDG_CACHE_HOME", home.join(".cache")),
+        ("XDG_DATA_HOME", home.join(".local/share")),
+        ("APPDATA", root.join("roaming")),
+        ("LOCALAPPDATA", root.join("local")),
+        ("TMP", root.join("tmp")),
+        ("TEMP", root.join("tmp")),
+        ("TMPDIR", root.join("tmp")),
+    ]
+}
+
+pub(super) fn configure(
+    command: &mut Command,
+    root: &Path,
+    cli_dir: Option<&Path>,
+) -> Result<(), String> {
+    basic_environment(command);
+    command
+        .current_dir(root)
+        .arg(crate::HELPER)
+        .arg(root)
+        .envs(environment(root))
+        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("PATH", executable_path()?);
+    if let Some(dir) = cli_dir {
+        let dir = std::path::absolute(dir).map_err(|_| "Cannot locate the CLI fixtures")?;
+        if !dir.is_dir() {
+            return Err("No CLI fixture directory".to_owned());
+        }
+        command.arg(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    Ok(())
+}
+
+/// Called before any workspace or CLI service starts. A manual invocation outside the
+/// isolated child context cannot produce a host.
+pub(super) fn enter(root: &Path, cli_dir: Option<PathBuf>) -> Result<File, String> {
+    if !root.is_absolute()
+        || environment(root)
+            .into_iter()
+            .any(|(key, target)| env::var_os(key).as_deref() != Some(target.as_os_str()))
+    {
+        return Err("The native host needs a dedicated profile".to_owned());
+    }
+    if let Some(dir) = cli_dir {
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err("Cannot open the CLI fixture directory".into());
+        }
+        FIXTURES
+            .set(dir)
+            .map_err(|_| "CLI fixtures are already set")?;
+    }
+    let root = prepare(root)?;
+    let path = root.join("host.lock");
+    if path.exists() && !plain(&path, false) {
+        return Err(WRONG.into());
+    }
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| CANNOT_OPEN)?;
+    lock.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => BUSY,
+        _ => CANNOT_OPEN,
+    })?;
+    ROOT.set(root).map_err(|_| "A profile is already open")?;
+    Ok(lock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_empty_or_explicitly_compatible_profiles_can_be_opened() {
+        let fresh = tempfile::tempdir().unwrap();
+        let root = fresh.path();
+        fs::write(root.join("workspace.json"), b"untouched").unwrap();
+        assert_eq!(prepare(root).unwrap_err(), WRONG);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        assert_eq!(fs::read(root.join("workspace.json")).unwrap(), b"untouched");
+        fs::write(root.join(MARKER), "someone else").unwrap();
+        assert_eq!(prepare(root).unwrap_err(), WRONG);
+        let profile = tempfile::tempdir().unwrap();
+        prepare(profile.path()).unwrap();
+        fs::write(profile.path().join("workspace.json"), b"saved").unwrap();
+        prepare(profile.path()).unwrap();
+        assert_eq!(
+            fs::read(profile.path().join("workspace.json")).unwrap(),
+            b"saved"
+        );
+    }
+}

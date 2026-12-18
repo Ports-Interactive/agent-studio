@@ -1,0 +1,380 @@
+//! Compile the production Rust services without compiling a desktop WebView.
+//!
+//! Keep the 1.x checkout byte-for-byte unchanged. The build tree mirrors its Rust modules,
+//! embedded scripts and assets. Only the entry point, command attributes and desktop-specific
+//! dependencies change. Dispatch is generated from the registered command signatures, so
+//! type changes are checked by the compiler and a missing adapter stops the build.
+use heck::ToLowerCamelCase;
+use proc_macro2::TokenStream;
+use quote::quote;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    ops::Range,
+    path::{Path, PathBuf},
+};
+use syn::{
+    parse::Parser, punctuated::Punctuated, spanned::Spanned, visit::Visit, FnArg, Item, ItemFn,
+    Pat, Token, Type,
+};
+
+const DESKTOP: &[&str] = &[
+    "appearance",
+    "badges",
+    "claude_pages",
+    "page_guard",
+    "reload_key",
+    "tray",
+    "updates",
+    "watchdog",
+    "window_health",
+    "window_recovery",
+];
+
+const EXTRA: &[&str] = &[
+    "src-tauri/agent-studio-chat.md",
+    "src-tauri/sounds/agent-chime.wav",
+    "src/lib/artifact-preview.html",
+    "src/lib/folder-icons.json",
+];
+
+#[derive(Default)]
+struct Registry {
+    paths: BTreeMap<String, syn::Path>,
+}
+
+impl Visit<'_> for Registry {
+    fn visit_macro(&mut self, node: &syn::Macro) {
+        if node
+            .path
+            .segments
+            .last()
+            .is_some_and(|p| p.ident == "generate_handler")
+        {
+            let list = Punctuated::<syn::Path, Token![,]>::parse_terminated
+                .parse2(node.tokens.clone())
+                .expect("1.x command registry");
+            for path in list {
+                let module = path.segments.first().unwrap().ident.to_string();
+                let name = path.segments.last().unwrap().ident.to_string();
+                if DESKTOP.contains(&module.as_str()) && name != "installed_fonts" {
+                    continue;
+                }
+                assert!(self.paths.insert(name, path).is_none(), "duplicate command");
+            }
+        }
+    }
+}
+
+fn is_command(attr: &syn::Attribute) -> bool {
+    attr.path().segments.len() == 2
+        && attr.path().segments[0].ident == "tauri"
+        && attr.path().segments[1].ident == "command"
+}
+
+#[derive(Default)]
+struct ResponseType(bool);
+
+impl Visit<'_> for ResponseType {
+    fn visit_type_path(&mut self, ty: &syn::TypePath) {
+        let mut segments = ty.path.segments.iter().rev();
+        self.0 |= segments.next().is_some_and(|s| s.ident == "Response")
+            && segments.next().is_some_and(|s| s.ident == "ipc");
+        syn::visit::visit_type_path(self, ty);
+    }
+}
+
+/// A command takes its state, stream and raw body from this request. Other arguments have
+/// the same camelCase spelling and Rust deserializer as in the first desktop.
+fn dispatch(path: &syn::Path, function: &ItemFn) -> TokenStream {
+    let name = function.sig.ident.to_string();
+    assert!(
+        function.sig.asyncness.is_some(),
+        "synchronous command: {name}"
+    );
+    let mut inputs = vec![];
+    let mut response = quote! { and_then(crate::ipc::json) };
+    for argument in &function.sig.inputs {
+        let FnArg::Typed(input) = argument else {
+            panic!("unsupported self in {name}")
+        };
+        let Pat::Ident(field) = &*input.pat else {
+            panic!("unbound input in {name}")
+        };
+        let Type::Path(ty) = &*input.ty else {
+            panic!("unsupported command argument in {name}")
+        };
+        let key = field.ident.to_string().to_lower_camel_case();
+        let kind = ty.path.segments.last().unwrap().ident.to_string();
+        inputs.push(match kind.as_str() {
+            "AppHandle" => quote!(app.clone()),
+            "State" => quote!(app.state()),
+            "Call" => quote!(cx.call()),
+            "Channel" => quote!(cx.channel()),
+            "Request" if ty.path.segments.iter().any(|s| s.ident == "ipc") => quote!(cx.request()?),
+            _ => quote!(cx.argument(#key)?),
+        });
+    }
+    let mut binary = ResponseType::default();
+    binary.visit_return_type(&function.sig.output);
+    if binary.0 {
+        response = match name.as_str() {
+            "read_workspace_chats"
+            | "read_saved_chats"
+            | "read_sync_state_chats"
+            | "read_checkpoint_chats" => quote! { and_then(crate::ipc::Response::parsed) },
+            "read_chat_image" | "read_tool_output_model_file" => {
+                quote! { map(crate::ipc::Response::base64) }
+            }
+            _ => panic!("A binary response needs an explicit transport: {name}"),
+        };
+    }
+    quote! {
+        #name => {
+            Box::pin(#path(#(#inputs),*)).await.#response
+        }
+    }
+}
+
+fn write(path: &Path, bytes: impl AsRef<[u8]>) {
+    if fs::read(path).is_ok_and(|previous| previous == bytes.as_ref()) {
+        return;
+    }
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+// Preserve line numbers in imported modules. Diagnostics and panics then point at the
+// same lines in the source tree. Only actual macro attributes are removed, never code
+// examples, strings or tests which happen to name them.
+fn omit(source: &str, ranges: Vec<Range<usize>>) -> String {
+    let mut result = String::new();
+    let mut at = 0;
+    for range in ranges {
+        result.push_str(&source[at..range.start]);
+        result.extend(source[range.clone()].matches('\n').map(|_| '\n'));
+        at = range.end;
+    }
+    result.push_str(&source[at..]);
+    result
+}
+
+fn without_commands(source: &str, file: &syn::File) -> String {
+    let mut omit_ranges = vec![];
+    for item in &file.items {
+        if let Item::Fn(f) = item {
+            for attr in f.attrs.iter().filter(|a| is_command(a)) {
+                assert!(
+                    matches!(attr.meta, syn::Meta::Path(_)),
+                    "review new command options"
+                );
+                omit_ranges.push(attr.span().byte_range());
+            }
+        }
+    }
+    let mut result = source.to_owned();
+    for range in omit_ranges.into_iter().rev() {
+        result.replace_range(range, "/* Registered by studio-host. */");
+    }
+    result
+}
+
+fn guard(text: &mut String, name: &str, check: &str) {
+    let parsed = syn::parse_file(text).unwrap();
+    let mut matches = parsed.items.iter().filter_map(|item| match item {
+        Item::Fn(f) if f.sig.ident == name => Some(f),
+        _ => None,
+    });
+    let function = matches
+        .next()
+        .unwrap_or_else(|| panic!("Missing boundary {name}"));
+    assert!(matches.next().is_none(), "Duplicate boundary {name}");
+    let at = function.block.brace_token.span.open().byte_range().end;
+    text.insert_str(at, check);
+}
+
+fn mirror(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let file = entry.path();
+        let output = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            mirror(&file, &output);
+        } else if file.extension().is_some_and(|s| s == "rs") {
+            let mut text = fs::read_to_string(&file).unwrap();
+            // The original tests inspect their own source, the original manifest and fixtures.
+            text = text.replace(
+                "env!(\"CARGO_MANIFEST_DIR\")",
+                "env!(\"STUDIO_BACKEND_DIR\")",
+            );
+            if text.contains("tauri::command") {
+                text = without_commands(&text, &syn::parse_file(&text).unwrap());
+            }
+            // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
+            // distributions too, since a WSL launch would bypass the native search path.
+            match file.file_name().and_then(|n| n.to_str()) {
+                Some("panics.rs") => {
+                    assert_eq!(text.matches("at.file()").count(), 1);
+                    text = text.replace("at.file()", "crate::source_file(at.file())");
+                }
+                Some("providers.rs") => guard(&mut text, "search_dirs", " if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; }"),
+                Some("profiles.rs") => guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() { return Err(\"No WSL in an isolated CLI test\".into()); }"),
+                Some("folders.rs") => guard(&mut text, "environment_distribution", " if crate::profile::cli_directory().is_some() && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }"),
+                // The 1.x elevated process calculates *installed* LocalAppData. An isolated
+                // profile can link with its own permissions or use reference sharing only.
+                Some("linking.rs") => guard(&mut text, "request_permission", " if crate::profile::scoped() { return Err(\"Windows did not grant file links. Enable Developer Mode to share these files.\".into()); }"),
+                _ => (),
+            }
+            write(&output, text);
+        } else if file.extension().is_some_and(|s| s == "sh") {
+            write(&output, fs::read(&file).unwrap());
+        }
+    }
+}
+
+/// Keep only the independent part of a service that also owns the old window.
+fn select(source: &Path, output: &Path, stem: &str, imports: &str, names: &[&str]) {
+    let mut wanted = names.iter().copied().collect::<BTreeSet<_>>();
+    let text = fs::read_to_string(source.join(format!("{stem}.rs"))).unwrap();
+    let text = without_commands(&text, &syn::parse_file(&text).unwrap());
+    let file = syn::parse_file(&text).unwrap();
+    let mut result = imports.to_owned();
+    for item in file.items {
+        let ident = match &item {
+            Item::Fn(f) => &f.sig.ident,
+            Item::Const(c) => &c.ident,
+            Item::Static(s) => &s.ident,
+            Item::Struct(s) => &s.ident,
+            _ => continue,
+        };
+        let id = ident.to_string();
+        if !names.contains(&id.as_str()) {
+            continue;
+        }
+        wanted.remove(id.as_str());
+        result.push('\n');
+        if stem == "watchdog" && matches!(id.as_str(), "SILENCE" | "DUMP_TIME") {
+            // The feed's retention tests check these against desktop recovery timings.
+            result.push_str("#[cfg(test)]\n");
+        }
+        result.push_str(&text[item.span().byte_range()]);
+    }
+    assert!(wanted.is_empty(), "Missing in {stem}: {wanted:?}");
+    write(&output.join(format!("{stem}.rs")), result);
+}
+
+fn main() {
+    let root = Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let src = root.join("src-tauri/src");
+    let build = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("legacy");
+    let target = build.join("src-tauri/src");
+    println!("cargo:rerun-if-changed={}", src.display());
+    println!(
+        "cargo:rustc-env=STUDIO_BACKEND_DIR={}",
+        root.join("src-tauri").display()
+    );
+    for name in EXTRA {
+        println!("cargo:rerun-if-changed={}", root.join(name).display());
+        write(&build.join(name), fs::read(root.join(name)).unwrap());
+    }
+    mirror(&src, &target);
+    let text = fs::read_to_string(src.join("lib.rs")).unwrap();
+    let lib = syn::parse_file(&text).unwrap();
+    let mut registry = Registry::default();
+    registry.visit_file(&lib);
+    assert!(!registry.paths.is_empty(), "1.x registry is missing");
+    let mut parsed = BTreeMap::new();
+    let mut arms = String::new();
+    for (name, path) in &registry.paths {
+        let source = if path.segments.len() == 1 {
+            &lib
+        } else {
+            let module = path.segments.first().unwrap().ident.to_string();
+            parsed.entry(module.clone()).or_insert_with(|| {
+                syn::parse_file(&fs::read_to_string(src.join(format!("{module}.rs"))).unwrap())
+                    .unwrap()
+            })
+        };
+        let function = source
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Fn(f) if f.sig.ident == name.as_str() && f.attrs.iter().any(is_command) => {
+                    Some(f)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("No matching command definition for {name}"));
+        arms.push_str(&dispatch(path, function).to_string());
+        arms.push('\n');
+    }
+    // Keep the actual command bodies, validators, locks and cleanup routines.
+    let remove = lib
+        .items
+        .iter()
+        .filter(|item| match item {
+            Item::Fn(f) => f.sig.ident == "run",
+            Item::Mod(m) => DESKTOP.contains(&m.ident.to_string().as_str()),
+            Item::Use(u) => matches!(&u.tree, syn::UseTree::Path(p) if p.ident == "tauri"),
+            _ => false,
+        })
+        .map(|item| item.span().byte_range())
+        .collect();
+    let selected = omit(&text, remove);
+    let mut entry = without_commands(&selected, &syn::parse_file(&selected).unwrap());
+    // These modules also contain the 1.x installed-profile and service entry points.
+    // Keep their own tests intact. The scoped host deliberately never calls them.
+    for (module, lints) in [
+        ("startup", "dead_code, unused_imports"),
+        ("linking", "dead_code"),
+        ("server", "dead_code"),
+    ] {
+        let declaration = format!("mod {module};");
+        assert_eq!(entry.matches(&declaration).count(), 1);
+        entry = entry.replace(&declaration, &format!("#[allow({lints})] {declaration}"));
+    }
+    let names = registry.paths.keys();
+    entry.push_str(&quote!(pub const COMMANDS: &[&str] = &[#(#names),*];).to_string());
+    entry.push_str("\nasync fn dispatch(mut cx: crate::ipc::Invocation) -> Result<serde_json::Value,String> {\nlet app = cx.app.clone();\nmatch cx.name.as_str() {\n");
+    entry.push_str(&arms);
+    entry.push_str("_ => Err(\"Unrecognized native command\".into()),\n}\n}\n");
+    write(&target.join("entry.rs"), entry);
+
+    select(
+        &src,
+        &target,
+        "appearance",
+        "use serde::{Serialize,Deserialize}; use std::collections::BTreeMap;",
+        &[
+            "Font",
+            "UNREADABLE",
+            "installed_fonts",
+            "listed",
+            "installed",
+            "family",
+            "fontconfig",
+            "LIST_FONTS",
+        ],
+    );
+    select(&src, &target, "watchdog", "use serde::Serialize; use std::{path::Path,sync::{Mutex,PoisonError},time::Duration}; use crate::window_health;", &[
+        "OPEN_CHAT", "REOPEN", "set_open_chat", "page_started", "reopen_chat", "SILENCE", "DUMP_TIME",
+        "KEEP_REPORTS", "prune", "is_report", "save", "millis", "now_ms", "rfc3339", "stamp",
+    ]);
+    select(
+        &src,
+        &target,
+        "window_recovery",
+        "use std::time::Duration;",
+        &["ANSWER", "ENDING", "LONGEST"],
+    );
+    select(&src, &target, "window_health", "", &["RECORD"]);
+
+    // Reuse the physical-destination guard with the explicit profile directory. The
+    // 1.x public entry point computes an installed app's LocalAppData path instead.
+    let startup_path = target.join("startup.rs");
+    let mut startup = fs::read_to_string(&startup_path).unwrap();
+    assert_eq!(startup.matches("fn verify_root(").count(), 1);
+    startup = startup.replace("fn verify_root(", "pub(super) fn verify_root(");
+    startup.push_str("\n#[cfg(windows)] pub(crate) fn verify_profile(root: &std::path::Path) -> Result<(), &'static str> { windows::verify_root(root) }\n");
+    write(&startup_path, startup);
+}

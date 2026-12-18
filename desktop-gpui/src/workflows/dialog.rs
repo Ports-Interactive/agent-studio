@@ -478,7 +478,7 @@ impl Workflows {
         let mut body = col().gap(zoom_px(14.)).w_full().min_w_0().pb(zoom_px(4.));
         let name = self.current().map_or("", |s| &s.title);
         let name = name.to_owned();
-        let mut form = self.modal_fields.form(Scope::Dialog, w, cx);
+        let mut form = self.modal_fields.form(Scope::Dialog, &self.marks, w, cx);
         let (heading, action) = match dialog {
             Dialog::Start {
                 trigger,
@@ -607,8 +607,10 @@ impl Workflows {
             } else {
                 ButtonKind::Primary
             },
-        );
-        let cancel = text_button("workflow-cancel", "Cancel", ButtonKind::Secondary);
+        )
+        .children(self.marks.at("confirm"));
+        let cancel = text_button("workflow-cancel", "Cancel", ButtonKind::Secondary)
+            .children(self.marks.at("cancel"));
         let close = glyph_button("close-workflow-dialog", "Close", "x");
         let frame = col()
             .id("workflow-dialog")

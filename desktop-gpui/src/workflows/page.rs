@@ -114,12 +114,12 @@ impl Workflows {
             .gap(zoom_px(10.))
             .when(go_back, |d| {
                 d.child(
-                    glyph_button("back-flow", "Back to the workflow", "arrow-left").on_click(
-                        cx.listener(|s, _, w, cx| {
+                    glyph_button("back-flow", "Back to the workflow", "arrow-left")
+                        .on_click(cx.listener(|s, _, w, cx| {
                             s.navigate(&s.page.root.clone(), true, w, cx);
                             s.show(cx)
-                        }),
-                    ),
+                        }))
+                        .children(self.marks.at("back")),
                 )
             })
             .when(!go_back, |d| {
@@ -220,7 +220,8 @@ impl Workflows {
             .flex_none();
         let compact = sizes.narrow;
         if self.drafts.contains_key(&self.page.id) {
-            let button = control("run", "Run", "play", true, compact, false);
+            let button =
+                control("run", "Run", "play", true, compact, false).children(self.marks.at("run"));
             let blocked = self.issues.iter().any(|i| i.blocking);
             bar = bar
                 .child(if blocked {
@@ -233,6 +234,7 @@ impl Workflows {
                 })
                 .child(
                     glyph_button("workflow-settings", "Workflow settings", "settings-2")
+                        .children(self.marks.at("settings"))
                         .when(self.page.pane == Pane::Definition, |d| d.bg(rgb(p.fill)))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.panel(
@@ -256,10 +258,13 @@ impl Workflows {
                 let paused = data.run.status == "paused";
                 let pause = if paused {
                     control("resume", "Resume", "circle-play", false, compact, false)
+                        .children(self.marks.at("resume"))
                 } else {
                     control("pause", "Pause", "circle-pause", false, compact, false)
+                        .children(self.marks.at("pause"))
                 };
-                let stop = control("stop", "Stop", "circle-stop", false, compact, false);
+                let stop = control("stop", "Stop", "circle-stop", false, compact, false)
+                    .children(self.marks.at("stop"));
                 bar = bar
                     .child(if busy {
                         inert(pause)
@@ -274,7 +279,8 @@ impl Workflows {
                         stop.on_click(cx.listener(|s, _, w, cx| s.dialog(Dialog::Stop, w, cx)))
                     });
             } else {
-                let delete = glyph_button("delete-run", "Delete this run", "trash");
+                let delete = glyph_button("delete-run", "Delete this run", "trash")
+                    .children(self.marks.at("delete-run"));
                 bar = bar.child(if busy {
                     inert(delete)
                 } else {
@@ -292,6 +298,7 @@ impl Workflows {
                     compact,
                     open,
                 )
+                .children(self.marks.at("history"))
                 .when(waiting > 0, |d| {
                     d.relative().child(
                         center()
@@ -393,6 +400,7 @@ impl Workflows {
         Some(if save.is_some() {
             notice.child(
                 text_button("retry-save", "Retry", ButtonKind::Secondary)
+                    .children(self.marks.at("retry"))
                     .on_click(cx.listener(|s, _, _, cx| s.save(&s.page.id.clone(), cx))),
             )
         } else if self.error.is_empty() {
@@ -427,7 +435,7 @@ impl Render for Workflows {
         let history = matches!(self.page.pane, Pane::History(_));
         let sizes = Sizes::layout(wide, self.size.side, history, f32::from(ui_px(1.)));
         let draft = self.drafts.get(&self.page.id);
-        let mut form = self.fields.form(Scope::Page, w, cx);
+        let mut form = self.fields.form(Scope::Page, &self.marks, w, cx);
         let name = draft.map(|d| {
             form.text(
                 Edit::Name,

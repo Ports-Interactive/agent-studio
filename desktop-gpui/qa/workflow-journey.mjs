@@ -1,0 +1,274 @@
+// Imported by the paired workspace QA on its isolated desktop. The only
+// execution target is the fixture's real workflow driver. No provider step,
+// shell, trigger scheduler, production profile or public relay is involved.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { chromium, webkit } from 'playwright';
+import { testDevice } from '../relay-client/tests/fixture.mjs';
+import { launch, phone } from './phone.mjs';
+
+const destination = 'São Paulo';
+const name = 'Travel checklist';
+
+export function travelChecklist() {
+  const now = new Date().toISOString();
+  const actor = { kind: 'user' };
+  const step = (key, type, title, x, y, config) => ({
+    id: key,
+    key,
+    type,
+    title,
+    position: { x, y },
+    config,
+    onError: 'stop',
+    retries: 0,
+    retryDelay: 30,
+    notes: '',
+  });
+  const edge = (source, target, sourcePort = 'out') => ({
+    id: randomUUID(),
+    source,
+    target,
+    sourcePort,
+  });
+  return {
+    name,
+    description: '',
+    createdAt: now,
+    updatedAt: now,
+    createdBy: actor,
+    updatedBy: actor,
+    runsOn: '',
+    elsewhere: true,
+    graph: {
+      nodes: [
+        step('start', 'start', 'Manual', 144, 0, {
+          trigger: 'manual',
+          inputs: [
+            {
+              name: 'city',
+              label: 'Destination',
+              default: destination,
+              multiline: false,
+            },
+          ],
+        }),
+        step('route', 'ask', 'Choose a route', 144, 160, {
+          header: 'Route',
+          question: 'How should we get to {{input.city}}?',
+          choices: ['Train', 'Bus', 'Plane'],
+          multiple: false,
+        }),
+        step('approve', 'confirm', 'Approve the route', 144, 320, {
+          header: 'Approval',
+          question: 'Continue to {{input.city}} by {{route.output}}?',
+          approve: 'Approve',
+          reject: 'Reject',
+        }),
+        step('finish', 'end', 'Share itinerary', 0, 480, {
+          status: 'completed',
+          output: 'Route confirmed to {{input.city}} by {{route.output}}.',
+        }),
+        step('later', 'end', 'Try again later', 288, 480, {
+          status: 'completed',
+          output: 'Rejected',
+        }),
+      ],
+      edges: [
+        edge('start', 'route'),
+        edge('route', 'approve'),
+        edge('approve', 'finish', 'approved'),
+        edge('approve', 'later', 'rejected'),
+      ],
+    },
+  };
+}
+
+export async function seedWorkflow(relay) {
+  assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const device = testDevice(relay);
+  const index = await device.call('v1/workflows/list', { since: 0 });
+  assert.equal(index.docs.length, 0, 'This journey needs a fresh disposable relay');
+  const id = randomUUID();
+  await device.call(
+    'v1/workflows/' + id,
+    {
+      kind: 'definition',
+      body: travelChecklist(),
+      events: [],
+      expected: null,
+    },
+    'PUT',
+  );
+  return { device, id, seen: new Set() };
+}
+
+export function verifyTrip(run, approved) {
+  assert.equal(run.mode, 'static');
+  assert.equal(run.status, 'completed');
+  assert.equal(run.inputs.city, destination);
+  assert.deepEqual(
+    run.questions.map((q) => q.status),
+    ['answered', 'answered'],
+  );
+  assert.deepEqual(
+    run.questions.map((q) => q.answers[0].values),
+    [['Train'], [approved ? 'Approve' : 'Reject']],
+  );
+  assert.deepEqual(
+    run.activations.map((a) => a.nodeId),
+    ['start', 'route', 'approve', approved ? 'finish' : 'later'],
+  );
+  assert.equal(run.activations[1].output.text, 'Train');
+  assert.equal(run.activations[2].output.port, approved ? 'approved' : 'rejected');
+  assert.equal(
+    run.activations[3].output.text,
+    approved ? 'Route confirmed to ' + destination + ' by Train.' : 'Rejected',
+  );
+}
+
+async function receipt({ device, id, seen }, approved) {
+  const list = await device.call('v1/workflows/list', { since: 0 });
+  const runs = list.docs.filter((d) => d.kind === 'run' && !seen.has(d.id));
+  assert.equal(runs.length, 1, 'A single new run, including after viewer reconnects');
+  const runId = runs[0].id;
+  const response = await device.call('v1/workflows/read', { ids: [runId], events: { [runId]: 0 } });
+  const run = response.docs[0].body;
+  assert.equal(run.definition.id, id);
+  verifyTrip(run, approved);
+  seen.add(runId);
+}
+
+export async function workflowRun({ until, press, shot }, approved) {
+  const wait = (test, reason) =>
+    until(
+      (state) => {
+        const wf = state.workflows;
+        if (!wf) return false;
+        assert(!JSON.stringify(wf).includes(name) && !JSON.stringify(wf).includes(destination));
+        return test(wf, state.controls || {});
+      },
+      reason,
+      45000,
+    );
+  await wait((w, c) => w.count > 0 && c['flow-item-0'], 'Workflow list');
+  await press('flow-item-0');
+  await wait(
+    (w, c) => w.visible && !w.error && w.editing && w.steps === 5 && !w.issues && c['flow-card-1'],
+    'Five valid steps',
+  );
+  await shot('workflow-graph');
+  await press('flow-card-1');
+  await wait(
+    (w, c) => w.panel === 'step' && c['flow-step-title'] && c['flow-step-question'],
+    'Open Ask settings by clicking the graph',
+  );
+  await shot('workflow-editor');
+  await press('flow-close-settings');
+  await wait((w, c) => w.panel === 'closed' && c['flow-run'], 'Leave the step settings');
+  await press('flow-run');
+  await wait((w, c) => w.modal && c['flow-confirm'], 'Manual inputs');
+  await shot('workflow-inputs');
+  await press('flow-confirm');
+  await wait(
+    (w, c) =>
+      !w.modal &&
+      w.status === 'running' &&
+      w.questions === 1 &&
+      w.answers === 0 &&
+      c['flow-answer-0'],
+    'Wait for the first question',
+  );
+  await shot('workflow-ask');
+  await press('flow-answer-0');
+  await press('flow-submit-answers');
+  const choice = approved ? 'flow-approve' : 'flow-reject';
+  await wait(
+    (w, c) => w.questions === 1 && w.answers === 1 && c[choice],
+    'Ask before taking a branch',
+  );
+  await shot('workflow-confirm');
+  await press(choice);
+  await wait(
+    (w) =>
+      !w.error &&
+      w.status === 'completed' &&
+      w.questions === 0 &&
+      w.answers === 2 &&
+      w.activations === 4,
+    'Complete the selected branch',
+  );
+  await shot('workflow-history');
+}
+
+async function viewer(engine, relay, out, check, approve) {
+  const browser = await launch(engine);
+  try {
+    const context = await browser.newContext(phone);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.name));
+    const until = async (test, reason, ms = 30000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        const s = await page.evaluate(() => window.studioFrame);
+        assert.deepEqual(errors, []);
+        if (s && test(s)) return s;
+        await pause(80);
+      }
+      throw Error(engine.name() + ' ' + reason);
+    };
+    const press = async (key) => {
+      const frame = await until((s) => s.controls?.[key], 'Locate ' + key);
+      const [x, y, w, h] = frame.controls[key];
+      assert(w > 0 && h > 0);
+      const { width, height } = page.viewportSize();
+      assert(
+        x + w / 2 >= 0 && x + w / 2 < width && y + h / 2 >= 0 && y + h / 2 < height,
+        'Inside the phone viewport: ' + key,
+      );
+      await page.touchscreen.tap(x + w / 2, y + h / 2);
+      await pause(140);
+    };
+    const shot = async (stage) => {
+      await pause(280);
+      await page.screenshot({
+        path: join(out, engine.name() + '-' + stage + '.png'),
+        scale: 'css',
+      });
+    };
+    await page.goto(relay.origin + '/?qa=1');
+    const login = await until(
+      (s) => !s.ready && s.controls?.pair,
+      'Disposable viewer sign-in',
+      45000,
+    );
+    const [x, y, w] = login.controls.pair;
+    await page.touchscreen.tap(x + w / 2, y - 29);
+    await page.keyboard.insertText(relay.key);
+    await pause(200);
+    await press('pair');
+    await until((s) => s.ready && s.controls?.['open-nav'], 'Verified viewer');
+    await press('open-nav');
+    await press('nav-workflow');
+    await workflowRun({ until, press, shot }, approve);
+    await receipt(check, approve);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function exerciseWorkflows({ relay, out, until, press, shot }) {
+  const check = await seedWorkflow(relay);
+  await press('nav-workflow');
+  await workflowRun({ until, press, shot }, true);
+  await receipt(check, true);
+  await press('nav-agent');
+  for (const engine of [chromium, webkit]) {
+    if (process.env.STUDIO_TEST_WEB && process.env.STUDIO_TEST_WEB !== engine.name()) continue;
+    await viewer(engine, relay, out, check, engine === webkit);
+  }
+}

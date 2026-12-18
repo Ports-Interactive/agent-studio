@@ -19,6 +19,7 @@ mod inspector;
 mod navigation;
 mod page;
 mod playback;
+mod probe;
 mod sidebar;
 mod updates;
 pub use navigation::{conversion, driver_button, welcome};
@@ -136,6 +137,7 @@ struct PageSize {
     drag: Option<(f32, f32)>,
 }
 pub struct Workflows {
+    marks: probe::Marks,
     prefs: Preferences,
     remembered: bool,
     catalog: Arc<Catalog>,
@@ -243,6 +245,7 @@ impl Workflows {
         })
         .detach();
         Self {
+            marks: probe::Marks::default(),
             prefs: Preferences::default(),
             remembered: false,
             catalog: Arc::default(),

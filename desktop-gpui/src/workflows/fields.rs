@@ -66,12 +66,14 @@ impl Fields {
     pub fn form<'a, 'b>(
         &'a mut self,
         scope: Scope,
+        marks: &'a probe::Marks,
         w: &'a mut Window,
         cx: &'a mut Context<'b, Workflows>,
     ) -> Form<'a, 'b> {
         self.shown.clear();
         Form {
             scope,
+            marks,
             fields: self,
             w,
             cx,
@@ -98,6 +100,7 @@ impl Fields {
     }
 }
 pub(super) struct Form<'a, 'b> {
+    pub marks: &'a probe::Marks,
     pub fields: &'a mut Fields,
     pub scope: Scope,
     pub w: &'a mut Window,
@@ -270,6 +273,14 @@ impl Form<'_, '_> {
         self.fields.shown.insert(key.clone());
         let old = self.fields.items.get(&key);
         let name = t.label.to_string();
+        let mark = match &key {
+            Edit::Step(StepEdit::Title) => self.marks.at("step-title"),
+            Edit::Step(StepEdit::Value(k)) if k == "question" => self.marks.at("step-question"),
+            Edit::Name => self.marks.at("name"),
+            Edit::Title => self.marks.at("note-title"),
+            Edit::Body => self.marks.at("note-body"),
+            _ => None,
+        };
         // gpui-component scales Size::Size to 7/8 for input text.
         let font = if t.inline {
             ui_px(16.)
@@ -418,11 +429,15 @@ impl Form<'_, '_> {
                 .ml(-px(8.))
                 .justify_center()
                 .font_weight(FontWeight::SEMIBOLD)
+                .relative()
+                .children(mark)
                 .child(element);
         }
         group(
             t.label,
             frame(t.invalid)
+                .relative()
+                .children(mark)
                 .when(t.mono, |d| d.font_family(code_font()))
                 .child(element),
         )

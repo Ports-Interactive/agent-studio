@@ -114,6 +114,7 @@ impl Playback {
         key: String,
         target: Target,
         request: Value,
+        marks: &probe::Marks,
         w: &mut Window,
         cx: &mut Context<Workflows>,
     ) {
@@ -124,7 +125,8 @@ impl Playback {
         }
         let in_workflow = matches!(target, Target::Workflow { .. });
         let form = cx.new(|cx| {
-            Interview::new(target, request, w, cx)
+            marks
+                .form(Interview::new(target, request, w, cx))
                 .motion(!cx.reduce_motion())
                 .track_parent(self.at.clone())
         });
@@ -177,6 +179,7 @@ impl Playback {
         &mut self,
         data: &Data,
         chats: &HashMap<String, Arc<Chat>>,
+        marks: &probe::Marks,
         w: &mut Window,
         cx: &mut Context<Workflows>,
     ) {
@@ -197,7 +200,14 @@ impl Playback {
                 } else {
                     Target::History
                 };
-                self.ensure_form(format!("run:{}", q.id), target, question_request(q), w, cx);
+                self.ensure_form(
+                    format!("run:{}", q.id),
+                    target,
+                    question_request(q),
+                    marks,
+                    w,
+                    cx,
+                );
             }
         }
         let mut seen = HashSet::new();
@@ -239,7 +249,7 @@ impl Playback {
                         named = true;
                     }
                     let key = format!("{}:{run}:{kind}:{}", chat.id, string(&q["id"]));
-                    self.ensure_form(key, target.clone(), q.clone(), w, cx);
+                    self.ensure_form(key, target.clone(), q.clone(), marks, w, cx);
                 }
             }
         }
@@ -310,7 +320,7 @@ impl Workflows {
         {
             self.need_chat(&agent.conversation_id, cx);
         }
-        self.playback.sync(&data, &self.chats, w, cx);
+        self.playback.sync(&data, &self.chats, &self.marks, w, cx);
         self.playback.scroll.remeasure();
         self.live_tick(cx);
     }
@@ -348,7 +358,13 @@ impl Workflows {
             let id = q.id.clone();
             let choice = text.clone();
             let unique = SharedString::from(format!("decision-{}-{kind:?}", id));
-            let button = text_button(unique, text.clone(), kind);
+            let button = text_button(unique, text.clone(), kind).children(self.marks.at(
+                if matches!(kind, ButtonKind::Primary) {
+                    "approve"
+                } else {
+                    "reject"
+                },
+            ));
             buttons = buttons.child(if !active || self.playback.deciding.contains(&id) {
                 inert(button)
             } else {
@@ -445,7 +461,7 @@ impl Workflows {
     ) -> Option<AnyElement> {
         let data = self.data.clone()?;
         if self.playback.sync {
-            self.playback.sync(&data, &self.chats, w, cx);
+            self.playback.sync(&data, &self.chats, &self.marks, w, cx);
         }
         let p = palette();
         let filter = self.page.pane.selected();
@@ -486,6 +502,7 @@ impl Workflows {
         }
         let header = header.child(
             glyph_button("close-history", "Close the history", "x")
+                .children(self.marks.at("close-history"))
                 .on_click(cx.listener(|s, _, _, cx| s.panel(Pane::Closed, cx))),
         );
         let entity = cx.entity();
@@ -707,6 +724,7 @@ impl Workflows {
                 row()
                     .child(
                         command("notes", "Notes", ButtonKind::Quiet)
+                            .children(self.marks.at("notes"))
                             .min_h(controls::button_height())
                             .gap(zoom_px(6.))
                             .aria_expanded(self.playback.notes)

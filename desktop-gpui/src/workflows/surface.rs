@@ -77,6 +77,7 @@ struct Drag {
     multi: bool,
 }
 pub(super) struct Surface {
+    pub(super) marks: super::probe::Marks,
     owner: String,
     scene: Rc<Scene>,
     view: Viewport,
@@ -104,6 +105,7 @@ impl EventEmitter<Action> for Surface {}
 impl Surface {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            marks: super::probe::Marks::default(),
             owner: String::new(),
             scene: Rc::default(),
             view: Viewport::default(),
@@ -835,8 +837,12 @@ impl Render for Surface {
                     .graph
                     .cards
                     .iter()
-                    .filter(|c| visible.intersects(c.bounds()))
-                    .map(|card| self.card_view(card, visible, cx)),
+                    .enumerate()
+                    .filter(|(_, c)| visible.intersects(c.bounds()))
+                    .map(|(i, card)| {
+                        self.card_view(card, visible, cx)
+                            .children(self.marks.item("card", i))
+                    }),
             );
             if self.editable
                 && let Some(id) = self.edge.as_ref()

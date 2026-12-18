@@ -1,0 +1,75 @@
+//! Opt-in hit geometry for the disposable desktop and browser journeys.
+//! Keys are fixed or positional. Do not expose document IDs, names,
+//! configuration, errors, answers, destinations or conversation text.
+use super::*;
+use std::rc::Rc;
+
+#[derive(Clone, Default)]
+pub(super) struct Marks(Option<Rc<dyn Fn(String) -> AnyElement>>);
+impl Marks {
+    pub fn at(&self, name: &'static str) -> Option<AnyElement> {
+        self.0.as_ref().map(|mark| mark(format!("flow-{name}")))
+    }
+    pub fn item(&self, kind: &'static str, i: usize) -> Option<AnyElement> {
+        self.0.as_ref().map(|mark| mark(format!("flow-{kind}-{i}")))
+    }
+    pub fn form(&self, form: Interview) -> Interview {
+        if let Some(mark) = self.0.clone() {
+            form.inspect(move |id| mark(format!("flow-{id}")))
+        } else {
+            form
+        }
+    }
+}
+
+impl Workflows {
+    pub fn inspect(
+        mut self,
+        mark: impl Fn(String) -> AnyElement + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.marks = Marks(Some(Rc::new(mark)));
+        self.surface.update(cx, |s, _| s.marks = self.marks.clone());
+        self.sidebar.update(cx, |s, _| s.marks = self.marks.clone());
+        self
+    }
+    pub fn report(&self) -> Value {
+        if self.marks.0.is_none() {
+            return Value::Null;
+        }
+        let draft = self.drafts.get(&self.page.id);
+        let run = self.data.as_ref().map(|d| &d.run);
+        let state = match run.map(|r| r.status.as_str()) {
+            Some("completed") => "completed",
+            Some("paused") => "paused",
+            Some("running") => "running",
+            Some("failed") => "failed",
+            Some("cancelled") => "cancelled",
+            Some(_) => "other",
+            None => "",
+        };
+        let panel = match self.page.pane {
+            Pane::Closed => "closed",
+            Pane::Step(_) => "step",
+            Pane::Definition => "definition",
+            Pane::History(_) => "history",
+        };
+        json!({
+            "visible":self.page.visible,
+            "count":self.registry.index.summaries.len(),
+            "editing":draft.is_some(),
+            "steps":draft.map(|d|d.body.graph.nodes.len()),
+            "issues":self.issues.len(),
+            "pending":self.busy(),
+            "revision":draft.map(|d|d.revision),
+            "panel":panel,
+            "modal":self.modal.is_some(),
+            "error":!self.error.is_empty()||!self.service_error.is_empty()||draft.is_some_and(|d|d.error.is_some()),
+            "status":state,
+            "dynamic":run.is_some_and(|r|r.mode=="dynamic"),
+            "activations":run.map_or(0,|r|r.activations.len()),
+            "questions":run.map_or(0,|r|r.questions.iter().filter(|q|q.status=="pending").count()),
+            "answers":run.map_or(0,|r|r.questions.iter().filter(|q|q.status=="answered").count()),
+        })
+    }
+}

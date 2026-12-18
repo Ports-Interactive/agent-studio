@@ -291,6 +291,7 @@ impl Step<'_> {
             .font_family(code_font())
             .text_color(rgb(color))
             .child(format!("{{{{{path}}}}}"))
+            .children(form.marks.item("insert", i))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 w.prevent_default();
                 cx.stop_propagation()
@@ -478,6 +479,7 @@ pub(super) fn render(
         format!("Close {name} settings"),
         "x",
     )
+    .children(form.marks.at("close-settings"))
     .on_click(form.cx.listener(|s, _, _, cx| s.panel(Pane::Closed, cx)));
     let frame = col()
         .id("workflow-inspector")

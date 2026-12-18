@@ -21,6 +21,7 @@ pub fn sidebar(view: &Entity<Workflows>, cx: &App) -> Entity<Sidebar> {
 pub(super) struct Selected(pub String);
 impl EventEmitter<Selected> for Sidebar {}
 pub struct Sidebar {
+    pub(super) marks: super::probe::Marks,
     source: Arc<Registry>,
     query: Entity<InputState>,
     ids: Vec<String>,
@@ -71,6 +72,7 @@ impl Sidebar {
         })
         .detach();
         Self {
+            marks: super::probe::Marks::default(),
             source: Arc::default(),
             query,
             ids: vec![],
@@ -126,6 +128,7 @@ impl Sidebar {
         let hint = summary.title.clone();
         let selected = id.clone();
         command(("library", i), summary.title.clone(), ButtonKind::Quiet)
+            .children(self.marks.item("item", i))
             .w_full()
             .relative()
             .h(control_px(if touch_controls() { 44. } else { 31. }))
@@ -178,6 +181,8 @@ impl Render for Sidebar {
             .detach();
         }
         let search = row()
+            .relative()
+            .children(self.marks.at("search"))
             .w_full()
             .min_h(control_px(if touch_controls() { 44. } else { 32. }))
             .gap(zoom_px(6.))

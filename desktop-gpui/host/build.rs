@@ -218,7 +218,20 @@ fn mirror(from: &Path, to: &Path) {
                     text = text.replace("at.file()", "crate::source_file(at.file())");
                 }
                 Some("providers.rs") => guard(&mut text, "search_dirs", " if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; }"),
-                Some("profiles.rs") => guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() { return Err(\"No WSL in an isolated CLI test\".into()); }"),
+                Some("profiles.rs") => {
+                    guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() { return Err(\"No WSL in an isolated CLI test\".into()); }");
+                    guard(&mut text, "configure", " crate::profile::configure_login(command, provider);");
+                    let create="std::fs::create_dir_all(&path).map_err(|_| \"Cannot prepare account profile\")";
+                    assert_eq!(text.matches(create).count(), 2, "Review account storage changes");
+                    text=text.replace(create,"crate::profile::create_account(&path).map_err(|_| \"Cannot prepare account profile\")");
+                },
+                Some("machine.rs") if file.ends_with("reservations/machine.rs") => {
+                    // Account for the GPUI window and its children alongside the host,
+                    // after a more specific chat or job association has had priority.
+                    let check="if current.pid == app {";
+                    assert_eq!(text.matches(check).count(),1,"Review process ownership changes");
+                    text=text.replace(check,"if current.pid == app || crate::profile::owns_window(current.pid) {");
+                },
                 Some("folders.rs") => guard(&mut text, "environment_distribution", " if crate::profile::cli_directory().is_some() && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }"),
                 // The 1.x elevated process calculates *installed* LocalAppData. An isolated
                 // profile can link with its own permissions or use reference sharing only.

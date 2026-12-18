@@ -151,8 +151,8 @@ fn write_frames(frames: mpsc::Receiver<Frame>) {
     }
 }
 
-pub(super) fn serve(root: PathBuf, fixtures: Option<PathBuf>) -> Result<(), String> {
-    let _profile_lock = profile::enter(&root, fixtures)?;
+pub(super) fn serve(root: PathBuf, window: u32, fixtures: Option<PathBuf>) -> Result<(), String> {
+    let _profile_lock = profile::enter(&root, window, fixtures)?;
     panics::install(root.join("diagnostics"));
     crate::server::init();
     let runtime = tokio::runtime::Builder::new_multi_thread()

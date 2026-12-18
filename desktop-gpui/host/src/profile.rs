@@ -21,10 +21,27 @@ const BUSY: &str = "This Agent Studio 2.0 profile is already open.";
 const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
 static FIXTURES: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
+static WINDOW: OnceLock<u32> = OnceLock::new();
 
-#[cfg(windows)]
 pub(super) fn scoped() -> bool {
     ROOT.get().is_some()
+}
+
+/// The helper manages CLI processes but its parent owns the window, renderer,
+/// dialogs and any web content surfaces. Attribute both to the application.
+pub(super) fn owns_window(pid: u32) -> bool {
+    WINDOW.get().is_some_and(|window| *window == pid)
+}
+
+/// Codex profiles with an explicit account directory already force file storage
+/// in profiles::configure. Apply the same rule to the isolated computer default.
+pub(super) fn configure_login(command: &mut tokio::process::Command, provider: &str) {
+    if scoped() && provider == "codex" {
+        let profile = crate::profiles::current();
+        if profile.provider != provider || profile.root.is_none() {
+            command.args(["-c", "cli_auth_credentials_store=\"file\""]);
+        }
+    }
 }
 
 pub(super) fn cli_directory() -> Option<&'static Path> {
@@ -60,6 +77,45 @@ fn ensure_dir(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A profile can link individual settings to another account. It cannot redirect
+/// the account directory or an ancestor into a different workspace.
+pub(super) fn create_account(path: &Path) -> std::io::Result<()> {
+    let Some(root) = ROOT.get() else {
+        return fs::create_dir_all(path);
+    };
+    let refused = || std::io::Error::new(std::io::ErrorKind::InvalidInput, WRONG);
+    let relative = path.strip_prefix(root).map_err(|_| refused())?;
+    let mut current = root.clone();
+    for component in relative.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(refused());
+        };
+        current.push(part);
+        if let Err(error) = fs::create_dir(&current) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+        }
+        if !plain(&current, true) {
+            return Err(refused());
+        }
+    }
+    Ok(())
+}
+
+fn validate_top_level(root: &Path) -> Result<(), String> {
+    // Only a handful of indexes, settings and directory entries. Never walk per-
+    // chat files or provider configuration on startup.
+    for entry in fs::read_dir(root).map_err(|_| CANNOT_OPEN)? {
+        let entry = entry.map_err(|_| CANNOT_OPEN)?;
+        let kind = entry.file_type().map_err(|_| CANNOT_OPEN)?;
+        if !plain(&entry.path(), kind.is_dir()) {
+            return Err(WRONG.into());
+        }
+    }
+    Ok(())
+}
+
 /// Never use an account selected in a QA workspace to start an installed CLI, or hand
 /// a user's signed-in account to a fixture. Write this only after taking the writer lock.
 fn bind_mode(root: &Path, isolated: bool) -> Result<(), String> {
@@ -80,6 +136,9 @@ fn bind_mode(root: &Path, isolated: bool) -> Result<(), String> {
 }
 
 pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {
+    if root.as_os_str().is_empty() {
+        return Err(WRONG.into());
+    }
     let root = std::path::absolute(root).map_err(|_| CANNOT_OPEN)?;
     ensure_dir(&root)?;
     let marker = root.join(MARKER);
@@ -153,7 +212,30 @@ fn basic_environment(command: &mut Command) {
     }
 }
 
-fn executable_path() -> Result<OsString, String> {
+fn executable_path(fixtures: Option<&Path>) -> Result<OsString, String> {
+    if let Some(dir) = fixtures {
+        // Even a subprocess invoked by a fixture must not discover an installed
+        // provider on the launcher's PATH. The OS, PowerShell and git remain usable.
+        let mut paths = vec![dir.to_path_buf()];
+        #[cfg(windows)]
+        {
+            if let Some(system) = env::var_os("SystemRoot") {
+                let system = PathBuf::from(system);
+                paths.extend([
+                    system.join("System32"),
+                    system.join("System32/WindowsPowerShell/v1.0"),
+                    system,
+                ]);
+            }
+            if let Some(programs) = env::var_os("ProgramFiles") {
+                let programs = PathBuf::from(programs);
+                paths.extend([programs.join("Git/cmd"), programs.join("PowerShell/7")]);
+            }
+        }
+        #[cfg(not(windows))]
+        paths.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+        return env::join_paths(paths).map_err(|_| "Invalid fixture search path".into());
+    }
     let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|path| path.is_absolute())
         .collect();
@@ -203,17 +285,22 @@ pub(super) fn configure(
         .current_dir(root)
         .arg(crate::HELPER)
         .arg(root)
+        .arg(std::process::id().to_string())
         .envs(environment(root))
         .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .env("DISABLE_AUTOUPDATER", "1")
-        .env("PATH", executable_path()?);
+        .env("DISABLE_AUTOUPDATER", "1");
     if let Some(dir) = cli_dir {
+        if dir.as_os_str().is_empty() {
+            return Err("No CLI fixture directory".into());
+        }
         let dir = std::path::absolute(dir).map_err(|_| "Cannot locate the CLI fixtures")?;
-        if !dir.is_dir() {
+        if !plain(&dir, true) {
             return Err("No CLI fixture directory".to_owned());
         }
-        command.arg(dir);
+        command.env("PATH", executable_path(Some(&dir))?).arg(dir);
+    } else {
+        command.env("PATH", executable_path(None)?);
     }
     #[cfg(windows)]
     {
@@ -225,8 +312,10 @@ pub(super) fn configure(
 
 /// Called before any workspace or CLI service starts. A manual invocation outside the
 /// isolated child context cannot produce a host.
-pub(super) fn enter(root: &Path, cli_dir: Option<PathBuf>) -> Result<File, String> {
+pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Result<File, String> {
     if !root.is_absolute()
+        || window == 0
+        || window == std::process::id()
         || environment(root)
             .into_iter()
             .any(|(key, target)| env::var_os(key).as_deref() != Some(target.as_os_str()))
@@ -257,7 +346,9 @@ pub(super) fn enter(root: &Path, cli_dir: Option<PathBuf>) -> Result<File, Strin
         std::fs::TryLockError::WouldBlock => BUSY,
         _ => CANNOT_OPEN,
     })?;
+    validate_top_level(&root)?;
     bind_mode(&root, cli_directory().is_some())?;
+    WINDOW.set(window).map_err(|_| "A window is already open")?;
     ROOT.set(root).map_err(|_| "A profile is already open")?;
     Ok(lock)
 }
@@ -267,6 +358,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_empty_or_explicitly_compatible_profiles_can_be_opened() {
+        assert_eq!(prepare(Path::new("")).unwrap_err(), WRONG);
         let fresh = tempfile::tempdir().unwrap();
         let root = fresh.path();
         fs::write(root.join("workspace.json"), b"untouched").unwrap();
@@ -282,6 +374,38 @@ mod tests {
         assert_eq!(
             fs::read(profile.path().join("workspace.json")).unwrap(),
             b"saved"
+        );
+    }
+
+    #[test]
+    fn the_first_writer_binds_a_profile_to_its_provider_mode() {
+        for isolated in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            bind_mode(dir.path(), isolated).unwrap();
+            bind_mode(dir.path(), isolated).unwrap();
+            assert!(bind_mode(dir.path(), !isolated).is_err());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_cannot_redirect_a_workspace_index_or_its_data() {
+        let area = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::write(elsewhere.path().join("other.json"), b"private").unwrap();
+        for (source, target) in [
+            (elsewhere.path().join("other.json"), "workspace.json"),
+            (elsewhere.path().to_owned(), "chats"),
+        ] {
+            let link = area.path().join(target);
+            std::os::unix::fs::symlink(source, &link).unwrap();
+            assert!(validate_top_level(area.path()).is_err());
+            fs::remove_file(link).unwrap();
+        }
+        assert_eq!(
+            fs::read(elsewhere.path().join("other.json")).unwrap(),
+            b"private"
         );
     }
 }

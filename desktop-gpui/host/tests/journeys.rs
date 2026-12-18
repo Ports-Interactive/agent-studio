@@ -101,8 +101,47 @@ fn main() {
         "Queued"
     );
     providers(&host, &installation, &profile);
-    host.shutdown();
+    shutdown(&host, &profile, &cli);
     println!("Passed native service journeys with synthetic profiles and CLI fixtures.");
+}
+
+fn shutdown(host: &Client, profile: &Path, cli: &Path) {
+    let defaults = call(host, "detect_providers", json!({}));
+    assert!(
+        defaults
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == "codex" && entry["auth"] == "ready"),
+        "{defaults}"
+    );
+    let workspace = call(host, "load_workspace", json!({}));
+    let connection = workspace["preferences"]["connectionByProvider"]["codex"]
+        .as_str()
+        .unwrap();
+    let held = host.request("run_agent", request("codex", &id(), connection, "[hold]"));
+    assert_eq!(until(&held, "progress")["text"], "Waiting for input");
+    let mut saves = vec![];
+    for value in ["first", "second", "final"] {
+        let drafts = json!({"version":1,"drafts":[{"key":"new","text":value,"updatedAt":10}]});
+        saves.push(host.request("save_drafts", json!({"drafts":drafts})));
+    }
+    let observer = host.clone();
+    host.shutdown();
+    assert!(!observer.connected());
+    for save in saves {
+        done(&save).expect("save before shutdown");
+    }
+    finish(held, "cancelled");
+    observer.shutdown();
+    let restarted = Client::start_with_cli_dir(profile, cli).unwrap();
+    assert_eq!(call(&restarted, "live_runs", json!({})), json!([]));
+    assert_eq!(
+        call(&restarted, "load_drafts", json!({}))["drafts"][0]["text"],
+        "final"
+    );
+    assert_eq!(call(&restarted, "load_workspace", json!({})), workspace);
+    restarted.shutdown();
 }
 
 fn next(receiver: &Receiver<Reply>) -> Reply {

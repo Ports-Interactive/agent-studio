@@ -103,6 +103,17 @@ pub fn fixture() -> bool {
     let _ = home();
     let args: Vec<_> = env::args().skip(1).collect();
     assert!(!args.iter().any(|arg| arg.contains("CLI TEST MESSAGE")));
+    if cli == "codex" {
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-c", "cli_auth_credentials_store=\"file\""]));
+        let executable = env::current_exe().unwrap();
+        let path = env::var_os("PATH").unwrap();
+        assert_eq!(
+            env::split_paths(&path).next().as_deref(),
+            executable.parent()
+        );
+    }
     if args.iter().any(|arg| arg == "--version") {
         println!("{cli} 1.2.3");
         return true;

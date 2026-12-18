@@ -143,9 +143,10 @@ pub fn run_helper() -> bool {
         return false;
     }
     let root = args.next().map(std::path::PathBuf::from);
+    let window = args.next().and_then(|id| id.to_str()?.parse::<u32>().ok());
     let cli = args.next().map(std::path::PathBuf::from);
-    let result = match (root, args.next()) {
-        (Some(root), None) => runtime::serve(root, cli),
+    let result = match (root, window, args.next()) {
+        (Some(root), Some(window), None) => runtime::serve(root, window, cli),
         _ => Err("Invalid native host arguments".to_owned()),
     };
     if let Err(error) = result {

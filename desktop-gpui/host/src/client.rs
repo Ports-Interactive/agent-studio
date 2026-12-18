@@ -60,8 +60,14 @@ impl Incoming {
                 }
             }
             Frame::Broadcast { name, value } => {
-                self.subscribers
-                    .retain(|target| target.send((name.clone(), value.clone())).is_ok());
+                if let [target] = self.subscribers.as_slice() {
+                    if target.send((name, value)).is_err() {
+                        self.subscribers.clear();
+                    }
+                } else {
+                    self.subscribers
+                        .retain(|target| target.send((name.clone(), value.clone())).is_ok());
+                }
             }
             Frame::Closed | Frame::Started(_) => self.close(),
         }
@@ -71,7 +77,7 @@ impl Incoming {
 type Shared = Arc<Mutex<Incoming>>;
 
 struct Connection {
-    requests: Mutex<Option<Sender<Request>>>,
+    requests: Arc<Mutex<Option<Sender<Request>>>>,
     incoming: Shared,
     reader: Mutex<Option<thread::JoinHandle<()>>>,
     pid: u32,
@@ -116,6 +122,7 @@ impl Client {
         }
         let incoming = Shared::default();
         let (tx, rx) = mpsc::channel::<Request>();
+        let requests = Arc::new(Mutex::new(Some(tx)));
         let writer_state = incoming.clone();
         thread::Builder::new()
             .name("studio-host-input".into())
@@ -130,6 +137,9 @@ impl Client {
             })
             .map_err(|_| FAILED)?;
         let reader_state = incoming.clone();
+        // The reader can close the input after a bad frame without itself keeping
+        // the host alive when the last window drops its client.
+        let input_end = Arc::downgrade(&requests);
         let reader = thread::Builder::new()
             .name("studio-host-output".into())
             .spawn(move || {
@@ -141,12 +151,15 @@ impl Client {
                     }
                 }
                 reader_state.lock().unwrap().close();
+                if let Some(requests) = input_end.upgrade() {
+                    requests.lock().unwrap().take();
+                }
                 drop(output);
                 let _ = child.wait();
             })
             .map_err(|_| FAILED)?;
         Ok(Client(Arc::new(Connection {
-            requests: Mutex::new(Some(tx)),
+            requests,
             incoming,
             reader: Mutex::new(Some(reader)),
             pid,

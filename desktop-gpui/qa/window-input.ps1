@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][int]$Parent,
   [Parameter(Mandatory)][int]$Application,
   [Parameter(Mandatory)][long]$Window,
-  [Parameter(Mandatory)][ValidateSet('wheel','reload','right','left','end','home','escape','enter','down','up','tab','new','search','backspace','comma')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('wheel','reload','right','left','end','home','escape','enter','down','up','tab','new','search','backspace','comma','altup','altdown','menu','drag')][string]$Action,
   [int]$X=0,[int]$Y=0,[int]$Delta=0
 )
 $ErrorActionPreference='Stop'
@@ -36,7 +36,7 @@ public static class FixtureInput {
     IntPtr result;
     if(SendMessageTimeout(h,msg,(IntPtr)wp,(IntPtr)lp,2,3000,out result)==IntPtr.Zero) throw new Exception("No answer from GPUI.");
   }
-  public static void Input(int parent,int application,IntPtr window,int x,int y,int delta,int key,bool ctrl) {
+  public static void Input(int parent,int application,IntPtr window,int x,int y,int delta,int key,bool ctrl,bool alt,bool shift) {
     IntPtr desktop=OpenDesktop("agent-studio-qa-"+parent,0,false,0xC1);
     if(desktop==IntPtr.Zero)throw new Exception("Missing QA desktop.");
     Exception failure=null;
@@ -49,6 +49,22 @@ public static class FixtureInput {
         uint id=GetWindowThreadProcessId(window,out pid);
         StringBuilder title=new StringBuilder(128);
         if(!found||id==0||pid!=application||!IsWindowVisible(window)||GetWindowText(window,title,128)==0||title.ToString()!="[GPUI workspace]") throw new Exception("Not a GPUI test window.");
+        if(key==-1){
+          SetThreadDpiAwarenessContext((IntPtr)(-4));
+          Point pt=new Point{x=x,y=y};
+          if(!ScreenToClient(window,ref pt))throw new Exception("No drag target.");
+          int start=(pt.x&65535)|(pt.y<<16);
+          Send(window,0x200,0,start);
+          Thread.Sleep(75);
+          Send(window,0x201,1,start);
+          for(int i=1;i<=12;i++){
+            Thread.Sleep(20);
+            Send(window,0x200,1,(pt.x&65535)|((pt.y+delta*i/12)<<16));
+          }
+          Thread.Sleep(40);
+          Send(window,0x202,0,(pt.x&65535)|((pt.y+delta)<<16));
+          return;
+        }
         if(key==0){
           SetThreadDpiAwarenessContext((IntPtr)(-4));
           Point pt=new Point{x=x,y=y};
@@ -65,6 +81,8 @@ public static class FixtureInput {
           if(!GetKeyboardState(saved))throw new Exception("Keyboard unavailable.");
           byte[] state=new byte[256];
           if(ctrl){state[0x11]=0x80;state[0xA2]=0x80;}
+          if(alt){state[0x12]=0x80;state[0xA4]=0x80;}
+          if(shift){state[0x10]=0x80;state[0xA0]=0x80;}
           state[key]=0x80;
           if(!SetKeyboardState(state))throw new Exception("No keyboard state.");
           int flags = 1 | ((int)MapVirtualKey((uint)key,0)<<16);
@@ -86,5 +104,5 @@ public static class FixtureInput {
   }
 }
 '@
-$keys=@{wheel=0;reload=82;right=39;left=37;end=35;home=36;escape=27;enter=13;down=40;up=38;tab=9;new=78;search=70;backspace=8;comma=188}
-[FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma'))
+$keys=@{wheel=0;reload=82;right=39;left=37;end=35;home=36;escape=27;enter=13;down=40;up=38;tab=9;new=78;search=70;backspace=8;comma=188;altup=38;altdown=40;menu=121;drag=-1}
+[FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma'),$Action -in @('altup','altdown'),$Action -eq 'menu')

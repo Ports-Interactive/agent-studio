@@ -334,7 +334,12 @@ impl Studio {
             .w_full()
             .gap(zoom_px(8.))
             .flex_wrap()
-            .child(icon("clock", 14., p.muted))
+            .child(super::super::sidebar::limit_mark(
+                quota::limit_wait(message, Some(chat.settings.provider))
+                    .as_ref()
+                    .map_or(100, |wait| quota::limit_left(wait, now)),
+                14.,
+            ))
             .child(label(text, 12., p.sub));
         if !worker {
             if due(chat, now) {

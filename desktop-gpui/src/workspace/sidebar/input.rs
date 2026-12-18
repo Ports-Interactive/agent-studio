@@ -1,0 +1,155 @@
+use super::*;
+
+pub(in crate::workspace) struct Navigator {
+    pub(super) focus: FocusHandle,
+    pub(super) scroll: [UniformListScrollHandle; 2],
+    pub(super) index: usize,
+    pub(super) keyboard: bool,
+    pub(super) clock: std::cell::Cell<Option<u64>>,
+    pub(super) drag: Option<drag::Drag>,
+}
+impl Navigator {
+    pub(in crate::workspace) fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            scroll: std::array::from_fn(|_| UniformListScrollHandle::new()),
+            index: 0,
+            keyboard: false,
+            clock: Default::default(),
+            drag: None,
+        }
+    }
+}
+impl Studio {
+    pub(in crate::workspace) fn nav_report(&self, w: &Window) -> Value {
+        let nav = &self.ws().nav;
+        json!({"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"history":self.history})
+    }
+    pub(super) fn toggle_section(&mut self, key: &str, cx: &mut Context<Self>) {
+        let ws = self.ws_mut();
+        if !ws.closed_groups.remove(key) {
+            ws.closed_groups.insert(key.to_string());
+        }
+        ws.nav_index.clear();
+        cx.notify();
+    }
+    pub(super) fn navigation_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &e.keystroke;
+        if k.modifiers.platform || k.modifiers.control || self.ws().panel.is_some() {
+            return;
+        }
+        let list = self.ws().navigation_rows(self.history, cx);
+        if list.rows.is_empty() {
+            return;
+        }
+        let current = self.ws().nav.index.min(list.rows.len() - 1);
+        let row = &list.rows[current];
+        let mut next = current;
+        match k.key.as_str() {
+            "up" | "down" if k.modifiers.alt && !k.modifiers.shift => {
+                self.move_row(current, if k.key == "up" { -1 } else { 1 }, true, w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            "up" => next = next.saturating_sub(1),
+            "down" => next = (next + 1).min(list.rows.len() - 1),
+            "home" => next = 0,
+            "end" => next = list.rows.len() - 1,
+            "left" | "right" if matches!(row, Entry::Group { .. }) => {
+                if self.ws().closed_groups.contains(row.id()) == (k.key == "right") {
+                    self.toggle_section(row.id(), cx)
+                }
+            }
+            "enter" | "space" => {
+                if matches!(row, Entry::Group { .. }) {
+                    self.toggle_section(row.id(), cx)
+                } else {
+                    self.select_chat(row.id(), w, cx)
+                }
+            }
+            "f10" | "contextmenu"
+                if (k.key != "f10" || k.modifiers.shift)
+                    && matches!(row, Entry::Group { .. })
+                    && self.nav_moves(row.id(), cx).is_some() =>
+            {
+                self.show_panel(Panel::Order(row.id().into()), w, cx)
+            }
+            "f10" | "contextmenu"
+                if (k.key != "f10" || k.modifiers.shift)
+                    && matches!(row, Entry::Conversation { .. } | Entry::Scratch(_)) =>
+            {
+                self.show_panel(Panel::Chat(row.id().into()), w, cx)
+            }
+            _ => return,
+        }
+        self.nav_cursor(next, true);
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+    pub(super) fn nav_cursor(&mut self, index: usize, keyboard: bool) {
+        let history = self.history;
+        let nav = &mut self.ws_mut().nav;
+        nav.index = index;
+        nav.keyboard = keyboard;
+        if keyboard {
+            nav.scroll[history as usize].scroll_to_item(index, ScrollStrategy::Nearest)
+        }
+    }
+    pub(super) fn move_row(
+        &mut self,
+        index: usize,
+        step: isize,
+        keyboard: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.ws();
+        if !ws.query.is_empty() {
+            return;
+        }
+        let list = ws.navigation_rows(self.history, cx);
+        let Some(row) = list.rows.get(index) else {
+            return;
+        };
+        let Some((space, scope, id)) = row.movement() else {
+            return;
+        };
+        let peers = list
+            .rows
+            .iter()
+            .filter_map(|e| e.movement())
+            .filter(|(s, p, _)| *s == space && *p == scope)
+            .map(|(_, _, id)| id.to_owned())
+            .collect::<Vec<_>>();
+        let Some(at) = peers.iter().position(|key| key == id) else {
+            return;
+        };
+        let to = at.saturating_add_signed(step).min(peers.len() - 1);
+        if self
+            .ws_mut()
+            .store
+            .sidebar_move(space, &peers, id, to, millis())
+        {
+            let next = self.ws().navigation_rows(self.history, cx);
+            if let Some(idx) = next
+                .rows
+                .iter()
+                .position(|e| e.movement() == Some((space, scope, id)))
+            {
+                self.nav_cursor(idx, keyboard);
+                if keyboard {
+                    self.ws().nav.focus.focus(w, cx)
+                }
+            }
+            self.flush(w, cx);
+            cx.notify()
+        }
+    }
+}

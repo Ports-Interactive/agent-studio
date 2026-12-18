@@ -167,6 +167,28 @@ impl Studio {
                 d.bg(rgba(p.active)).child(icon("check", 14., p.accent))
             })
     }
+    fn position_actions(&self, mut list: Div, id: &str, cx: &Context<Self>) -> Div {
+        let Some((idx, len)) = self.nav_moves(id, cx) else {
+            return list;
+        };
+        for (enabled, step, key, text, glyph) in [
+            (idx > 0, -1, "move-up", "Move up", "arrow-up"),
+            (idx + 1 < len, 1, "move-down", "Move down", "arrow-down"),
+        ] {
+            if enabled {
+                let chat = id.to_string();
+                list = list.child(self.line_button(
+                    key.into(),
+                    text,
+                    glyph,
+                    false,
+                    cx,
+                    move |s, w, cx| s.nav_shift(&chat, step, w, cx),
+                ))
+            }
+        }
+        list
+    }
     fn actions_for_chat(&self, id: &str, cx: &Context<Self>) -> Div {
         let mut list = col().w_full().gap(zoom_px(2.));
         let ws = self.ws();
@@ -218,11 +240,12 @@ impl Studio {
                 ));
             }
         }
+        list = self.position_actions(list, id, cx);
         let remove = id.to_owned();
         list.child(self.line_button(
             "delete".into(),
             "Delete",
-            "trash-2",
+            "trash",
             false,
             cx,
             move |s, w, cx| s.show_panel(Panel::Remove(remove.clone()), w, cx),
@@ -387,6 +410,7 @@ impl Studio {
             ),
             Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
             Panel::Configure => ("Chat settings", editor("Instructions"), 540.),
+            Panel::Order(key) => ("Move", self.position_actions(col().w_full(), key, cx), 238.),
             Panel::Chat(id) => ("Conversation", self.actions_for_chat(id, cx), 276.),
             Panel::Rename(_) => ("Rename conversation", editor("Title"), 424.),
             Panel::Remove(_) => (

@@ -47,11 +47,27 @@ impl Studio {
                 .h_full()
                 .justify_center()
                 .gap(zoom_px(5.))
+                .when(touch_controls(), |d| {
+                    d.child(icon(
+                        if flow { "workflow" } else { "bot" },
+                        14.,
+                        if selected { p.txt } else { p.muted },
+                    ))
+                })
                 .rounded_none()
                 .when(selected, |d| d.border_b_2().border_color(rgb(p.accent)))
                 .child(title(name, 12., if selected { p.txt } else { p.sub }));
             if !flow && ws.alerts.pending > 0 {
-                tab = tab.child(title(ws.alerts.pending.to_string(), 11., p.orange));
+                tab = tab.child(
+                    title(ws.alerts.pending.to_string(), 10., p.bg)
+                        .min_w(control_px(17.))
+                        .h(control_px(17.))
+                        .line_height(control_px(17.))
+                        .text_center()
+                        .px(zoom_px(4.))
+                        .rounded_full()
+                        .bg(rgb(p.alert)),
+                );
             }
             if flow && let Some(view) = ws.workflow_view() {
                 let (count, waiting) = view.read(cx).badge();

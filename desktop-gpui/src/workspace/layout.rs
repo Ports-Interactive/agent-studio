@@ -143,6 +143,7 @@ impl Studio {
         }
         let ctrl = k.modifiers.control;
         match (ctrl, k.key.as_str()) {
+            (false, "escape") if self.cancel_nav_press(cx) => {}
             (false, "escape") if self.drag == 3 => self.end_split(true, cx),
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
             (false, "escape") if self.drawer => self.drawer = false,
@@ -652,7 +653,7 @@ impl Studio {
             "alerts":{"pending":ws.alerts.pending,"unseen":ws.alerts.tracker.unread().keys().collect::<Vec<_>>()},
             "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
             "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
-            "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,
+            "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,"navigation":self.nav_report(w),
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
             ,"provider":ws.ready.then(||ws.settings().provider.id()),
             "plan":ws.ready && ws.settings().flag("planMode"),"fast":ws.ready && ws.settings().flag("fastMode"),

@@ -374,6 +374,11 @@ async function paired() {
       const { nativeUsage } = await import('./usage.mjs');
       await nativeUsage({ profile, press, until, send, shot, saved });
     }
+    let navigation;
+    if (process.argv.includes('--navigation')) {
+      const { nativeNavigation }=await import('./navigation.mjs');
+      navigation=await nativeNavigation({send,press,until,input,shot,saved,state:()=>frame.state});
+    }
     await pairDesktop(relay);
     if (process.argv.includes('--workflow-dynamic')) {
       const { dynamic } = await import('./workflow-chat.mjs');
@@ -384,7 +389,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, send, saved, shot });
+    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation });
   } finally {
     await relay.close();
   }
@@ -847,6 +852,8 @@ try {
   } else if (
     process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
+    process.argv.includes('--paired-limits') ||
+    process.argv.includes('--navigation') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
     process.argv.includes('--paired-content') ||
@@ -1004,6 +1011,8 @@ try {
         '--start',
         '--prose',
         '--alerts',
+        '--paired-limits',
+        '--navigation',
         '--usage',
         '--paired',
         '--images',

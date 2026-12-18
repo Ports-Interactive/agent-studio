@@ -305,6 +305,18 @@ export async function exerciseViewer(desktop) {
         console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
         continue;
       }
+      if (process.argv.includes('--navigation')) {
+        const { viewerNavigation } = await import('./navigation.mjs');
+        await viewerNavigation({ desktop, page, button, until, screen, ready, name });
+        assert.deepEqual(errors, []);
+        continue;
+      }
+      if (process.argv.includes('--paired-limits')) {
+        const { viewerLimits } = await import('./limits.mjs');
+        await viewerLimits({ desktop, page, button, until, screen, ready, name });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--alerts')) {
         const { viewerAlerts } = await import('./notifications.mjs');
         await viewerAlerts({ desktop, page, button, until, screen, ready, name });

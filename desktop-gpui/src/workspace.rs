@@ -95,6 +95,7 @@ enum Panel {
     Models,
     Effort,
     Chat(String),
+    Order(String),
     Add(Provider),
     Rename(String),
     Remove(String),
@@ -173,6 +174,8 @@ pub(super) struct Workspace {
     attachments: HashMap<String, Vec<Value>>,
     media: media::Media,
     uploads: HashMap<String, usize>,
+    nav_index: sidebar::Index,
+    nav: sidebar::Navigator,
     closed_groups: HashSet<String>,
     resting: bool,
     query: String,
@@ -239,6 +242,8 @@ impl Workspace {
             attachments: HashMap::new(),
             media: Default::default(),
             uploads: HashMap::new(),
+            nav_index: Default::default(),
+            nav: sidebar::Navigator::new(cx),
             closed_groups: HashSet::new(),
             resting: false,
             query: String::new(),
@@ -367,9 +372,11 @@ impl Studio {
         cx.observe_window_activation(w, |s, w, cx| {
             if w.is_window_active() {
                 s.ws_mut().calendar = dates::Calendar::default();
+                s.ws().nav_index.clear();
             }
             s.read_alerts(true, w, cx);
             if !w.is_window_active() {
+                s.cancel_nav_press(cx);
                 s.end_split(true, cx);
                 s.end_document_resize(true, cx);
                 s.finish_sidebar(true, cx);

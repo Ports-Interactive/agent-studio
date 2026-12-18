@@ -235,6 +235,7 @@ impl Studio {
                             s.workflow_alert(run_id, alert, w, cx)
                         }
                         update => {
+                            s.ws().nav_index.clear();
                             if matches!(update, UpdateEvent::Clear) {
                                 if let Some(f) = &mut s.ws_mut().flows {
                                     f.held.clear();

@@ -205,7 +205,7 @@ impl Studio {
             .and_then(|c| ws.store.meta.fleet.environment(&c.environment_id))
             .cloned()
         else {
-            self.warn("This screen?s computer is no longer in Connections.", cx);
+            self.warn("This screen’s computer is no longer in Connections.", cx);
             return;
         };
         let chat = ws.active.clone();

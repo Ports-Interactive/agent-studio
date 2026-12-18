@@ -75,7 +75,22 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
   assert.equal(resumed.messages[2].blocks[0].text, 'Continue where you left off.');
   assert.equal(get(off).messages.length, 2);
   assert.equal(get(held).messages.length, 2);
+  await until(
+    (s) => s.controls['reminder-resume-' + held] && s.controls['reminder-open-' + held],
+    'Show due reset and snooze at the top of Active',
+  );
   await shot('continued');
+  await press('reminder-open-' + held);
+  await until(
+    (s) => s.controls['continue-' + second] && s.controls['reminder-open-' + held],
+    'Open from reminder without clearing it',
+  );
+  await press('again-' + held);
+  await until(
+    (s) =>
+      !s.saving && !s.controls['reminder-open-' + held] && s.controls['reminder-resume-' + held],
+    'Snooze again without erasing the limit reminder',
+  );
   await press('History');
   await press('open-' + held);
   await until((s) => s.controls['continue-' + second], 'Show held reset');
@@ -103,4 +118,58 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
   console.log(
     'Planned limit, cancellation, held reminder, manual and automatic continuation, two restarts, draft preservation passed',
   );
+}
+
+export async function viewerLimits({ desktop, button, until, screen, name }) {
+  const before = new Set(desktop.saved().chats.map((c) => c.id));
+  await desktop.press('nav-add');
+  await desktop.until((s) => !s.messages && !s.draft, 'Create chat for ' + name);
+  await desktop.send('Across computers ' + name + ' [limit]');
+  await desktop.until(
+    (s) =>
+      !s.running &&
+      !s.saving &&
+      s.outcome === 'error' &&
+      Object.keys(s.controls).some((k) => k.startsWith('cancel-auto-')),
+    'Await planned continuation on desktop',
+  );
+  const chat = desktop.saved().chats.find((c) => !before.has(c.id));
+  const reply = chat.messages[1];
+  assert(reply.autoContinue.at);
+  await button('open-nav');
+  await until((s) => s.controls['open-' + chat.id], 'Phone lists the limited chat');
+  await screen('limited-active');
+  await button('open-' + chat.id);
+  const cancel = 'cancel-auto-' + reply.id;
+  await until(
+    (s) => s.outcome === 'error' && s.controls[cancel] && !s.drawer,
+    'Phone reads usage limit',
+  );
+  await screen('limited');
+  await button(cancel);
+  await until((s) => !s.controls[cancel] && !s.saving, 'Cancel on phone');
+  await desktop.until(
+    (s) => !s.controls[cancel] && !s.saving && s.outcome === 'error',
+    'Return cancellation to the owning desktop',
+  );
+  const saved = desktop.saved().chats.find((c) => c.id === chat.id);
+  assert.equal(saved.messages.length, 2);
+  assert.equal(saved.messages[1].autoContinue.off, true);
+  await button('open-nav');
+  await button('archive-' + chat.id);
+  await until((s) => !s.drawer || !s.controls['open-' + chat.id], 'Move to history');
+  await desktop.until(
+    (s) => !s.saving && !s.controls['open-' + chat.id],
+    'Desktop receives the move',
+  );
+  assert.equal(desktop.saved().chats.find((c) => c.id === chat.id).archived, true);
+  await button('History');
+  await button('open-' + chat.id);
+  await until(
+    (s) => s.messages === 2 && !s.controls[cancel] && !s.drawer,
+    'Phone reopens the cancelled chat',
+  );
+  await button('open-nav');
+  await screen('limited-history');
+  console.log(name, 'paired GPUI cancellation, archive and History reopen passed');
 }

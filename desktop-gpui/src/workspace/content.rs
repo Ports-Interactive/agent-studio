@@ -132,7 +132,7 @@ impl Studio {
                 }) else {
                     engine.complete(
                         id,
-                        Err("This screen?s computer is no longer in Connections.".into()),
+                        Err("This screen’s computer is no longer in Connections.".into()),
                     );
                     return;
                 };

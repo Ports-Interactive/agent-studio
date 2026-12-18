@@ -63,6 +63,17 @@ impl Workspace {
                 .then(b.updated_at.cmp(&a.updated_at))
                 .then(a.id.cmp(&b.id))
         });
+        let split = chats.partition_point(|chat| pins.contains_key(chat.id.as_str()));
+        domain::OrderIndex::new(&self.store.meta, domain::OrderSpace::Pinned).arrange(
+            &mut chats[..split],
+            |c| &c.id,
+            |_| false,
+        );
+        domain::OrderIndex::new(&self.store.meta, domain::OrderSpace::Chats).arrange(
+            &mut chats[split..],
+            |c| &c.id,
+            |_| false,
+        );
         let find = |filtered: bool| {
             let list = chats
                 .iter()
@@ -152,10 +163,9 @@ impl Studio {
                     .as_str()
                     .cmp(&b["conversationId"].as_str())
             });
-            ws.store
-                .meta_mut()
-                .extra
-                .insert("pins".into(), Value::Array(items));
+            let meta = ws.store.meta_mut();
+            meta.remove_rank(domain::OrderSpace::Pinned, id);
+            meta.extra.insert("pins".into(), Value::Array(items));
         }
         self.dismiss_panel(w, cx);
         self.flush(w, cx);

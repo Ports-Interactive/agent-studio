@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0c0c0e" />
+    <meta name="apple-mobile-web-app-title" content="Studio GPUI" />
+    <title>Agent Studio 2.0 · GPUI</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="icon" href="./icon-192.png" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #0c0c0e;
+        color-scheme: dark;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        font: 14px system-ui;
+        color: #b4b4bb;
+        text-align: center;
+        padding: 20px;
+        background: #0c0c0e;
+      }
+      #boot button {
+        background: #c4e88c;
+        color: #172107;
+        border: none;
+        font: inherit;
+        border-radius: 9px;
+        padding: 9px 18px;
+      }
+      #chart {
+        position: fixed;
+        z-index: 1;
+        border: 0;
+      }
+      input,
+      textarea {
+        font-size: 16px !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot" role="status">
+      <img width="64" height="64" src="./icon-192.png" alt="" />
+      <span>Opening Agent Studio…</span>
+      <button hidden>Reload</button>
+    </div>
+    <iframe id="chart" sandbox="allow-scripts" title="Language breakdown" hidden></iframe>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

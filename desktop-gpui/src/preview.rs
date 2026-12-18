@@ -1,11 +1,15 @@
 use super::*;
+#[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
+#[cfg(not(target_family = "wasm"))]
 use wry::raw_window_handle::{HasWindowHandle, WindowHandle as NativeHandle};
+#[cfg(not(target_family = "wasm"))]
 use wry::{
     Rect, WebContext, WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
 };
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 pub(super) struct Pane {
     web: Option<WebView>,
@@ -14,6 +18,7 @@ pub(super) struct Pane {
     visible: bool,
     loading: Option<Rc<()>>,
 }
+#[cfg(not(target_family = "wasm"))]
 impl Pane {
     pub(super) fn visible_rect(&self) -> Option<(i32, i32, i32, i32)> {
         self.rect.filter(|_| self.visible)
@@ -135,6 +140,51 @@ impl Pane {
         }
     }
 }
+#[cfg(target_family = "wasm")]
+#[derive(Default)]
+pub(super) struct Pane {
+    web: Option<()>,
+    error: Option<String>,
+    rect: Option<(i32, i32, i32, i32)>,
+}
+
+#[cfg(target_family = "wasm")]
+impl Pane {
+    pub(super) fn place(
+        &mut self,
+        panel: f32,
+        width: f32,
+        height: f32,
+        hidden: bool,
+        origin: Point<Pixels>,
+        data: &Catalog,
+    ) {
+        if panel <= 0. || hidden {
+            if self.rect.take().is_some() {
+                browser::chart(0, 0, 0, 0);
+            }
+            return;
+        }
+        if self.web.is_none() {
+            self.reload(data);
+        }
+        let bounds = (
+            (f32::from(origin.x) + width - panel - 10.).round() as i32,
+            (f32::from(origin.y) + 100.).round() as i32,
+            (panel - 4.).round() as i32,
+            (height - 121.).round() as i32,
+        );
+        if self.rect != Some(bounds) {
+            self.rect = Some(bounds);
+            browser::chart(bounds.0, bounds.1, bounds.2, bounds.3);
+        }
+    }
+    pub(super) fn reload(&mut self, data: &Catalog) {
+        browser::set_chart(&data.html());
+        self.web = Some(());
+    }
+}
+
 impl Studio {
     pub fn panel(&self, width: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let source = self.chat().source;

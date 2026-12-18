@@ -18,6 +18,34 @@ impl Studio {
                 }),
             )
     }
+    pub(super) fn phone_header(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let chat = self.chat();
+        row()
+            .h(px(48.))
+            .flex_none()
+            .px(px(9.))
+            .gap(px(7.))
+            .child(self.tool("menu", "panel-left", "Conversations", Act::Side, w, cx))
+            .child(mark(18., self.accent))
+            .child(
+                title(
+                    if self.workflow {
+                        workflow::NAME.to_owned()
+                    } else {
+                        chat.title.clone()
+                    },
+                    13.,
+                    TXT,
+                )
+                .min_w_0()
+                .flex_1()
+                .truncate(),
+            )
+            .when(!self.workflow && !chat.turns.is_empty(), |d| {
+                d.child(self.tool("first", "arrow-up", "First message", Act::Start, w, cx))
+            })
+            .child(self.tool("new-mobile", "plus", "New conversation", Act::New, w, cx))
+    }
     pub fn topbar(&self, hidden: bool, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut top = row()
             .h(px(44.))
@@ -55,6 +83,9 @@ impl Studio {
                     .child(div().size(px(6.)).bg(rgb(self.accent)).rounded_full())
                     .child(label("Offline preview", 11., MUTED)),
             );
+        if cfg!(target_family = "wasm") {
+            return top;
+        }
         for (id, area, glyph, op) in [
             ("min", WindowControlArea::Min, "minus", Act::Min),
             ("max", WindowControlArea::Max, "square", Act::Max),
@@ -337,7 +368,9 @@ impl Studio {
             }
             pane = pane.child(search).child(toggle).child(list);
         }
-        pane.child(rule()).child(self.meters(w, cx)).child(
+        #[cfg(not(target_family = "wasm"))]
+        let pane = pane.child(rule()).child(self.meters(w, cx));
+        pane.child(
             row()
                 .h(px(53.))
                 .flex_none()
@@ -379,7 +412,16 @@ impl Studio {
     pub fn toolbar(&self, width: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut bar = row().px(px(14.)).h(px(48.)).flex_none().gap(px(2.));
         for (id, name, glyph, which) in [
-            ("computer", "Desktop", "laptop", Popup::About),
+            (
+                "computer",
+                if cfg!(target_family = "wasm") {
+                    "Browser"
+                } else {
+                    "Desktop"
+                },
+                "laptop",
+                Popup::About,
+            ),
             ("folder", "agent-studio", "folder", Popup::Folder),
             (
                 "provider",
@@ -512,20 +554,32 @@ impl Studio {
                     .child(icon("undo-2", 13., MUTED)),
             );
         }
-        let mut tools = row()
-            .h(px(32.))
-            .gap(px(2.))
-            .w_full()
-            .flex_none()
-            .child(self.picker(
-                "mode",
-                if c.plan { "Plan" } else { "Build" },
-                if c.plan { "list-checks" } else { "book-open" },
-                Popup::Mode,
-                c.plan,
-                cx,
-            ));
-        if width > 555. {
+        let mut tools =
+            row()
+                .h(px(32.))
+                .gap(px(2.))
+                .w_full()
+                .flex_none()
+                .child(if Self::compact(w) {
+                    self.tool(
+                        "mode",
+                        if c.plan { "list-checks" } else { "hammer" },
+                        if c.plan { "Plan" } else { "Build" },
+                        Act::Popup(Popup::Mode),
+                        w,
+                        cx,
+                    )
+                } else {
+                    self.picker(
+                        "mode",
+                        if c.plan { "Plan" } else { "Build" },
+                        if c.plan { "list-checks" } else { "book-open" },
+                        Popup::Mode,
+                        c.plan,
+                        cx,
+                    )
+                });
+        if width > 555. || Self::compact(w) && width >= 342. {
             tools = tools.child(self.tool(
                 "attach",
                 "paperclip",
@@ -535,7 +589,7 @@ impl Studio {
                 cx,
             ));
         }
-        if width > 555. {
+        if width > 555. || Self::compact(w) && width >= 354. {
             tools = tools.child(self.tool("fast", "zap", "Fast playback", Act::Fast, w, cx));
         }
         tools = tools
@@ -548,7 +602,16 @@ impl Studio {
                 cx,
             ))
             .child(fill_space())
-            .child(self.picker("model", MODELS[c.model], "cpu", Popup::Model, false, cx));
+            .child(if Self::compact(w) && width < 355. {
+                self.hit("model", Act::Popup(Popup::Model), cx)
+                    .h(px(32.))
+                    .gap(px(4.))
+                    .px(px(5.))
+                    .child(face(c.model, false))
+                    .child(icon("chevron-down", 12., MUTED))
+            } else {
+                self.picker("model", MODELS[c.model], "cpu", Popup::Model, false, cx)
+            });
         let anchor = self.slider.anchor.clone();
         let caption = if c.effort == 5 {
             "∞"
@@ -560,7 +623,21 @@ impl Studio {
             self.hit("effort", Act::Popup(Popup::Effort), cx)
                 .size(px(32.))
                 .justify_center()
-                .child(icon("brain", 16., self.accent))
+                .flex_col()
+                .gap(px(2.))
+                .child(icon("brain", 15., self.accent))
+                .child(if c.effort == 5 {
+                    center().child(icon("infinity", 10., self.accent))
+                } else {
+                    let count = reasoning::levels(c.model).len() - usize::from(c.model == 0);
+                    row().gap(px(1.)).children((0..count).map(|ix| {
+                        div().w(px(3.)).h(px(2.)).bg(rgb(if ix <= c.effort {
+                            self.accent
+                        } else {
+                            STRONG
+                        }))
+                    }))
+                })
                 .tooltip(move |w, cx| Tooltip::new(caption).build(w, cx))
         } else {
             self.picker(
@@ -648,17 +725,28 @@ impl Studio {
             .child(
                 div()
                     .w_full()
-                    .min_h(px(if f32::from(w.viewport_size().height) < 720. {
-                        48.
-                    } else {
-                        77.
-                    }))
+                    .min_h(px(
+                        if Self::compact(w) || f32::from(w.viewport_size().height) < 720. {
+                            48.
+                        } else {
+                            77.
+                        },
+                    ))
                     .px(px(5.))
                     .pt(px(4.))
                     .child(input),
             )
             .child(tools.child(send));
         holder = holder.child(editor);
+        if Self::compact(w) {
+            return center()
+                .w_full()
+                .flex_none()
+                .px(px(8.))
+                .pb(px(8.))
+                .pt(px(4.))
+                .child(holder);
+        }
         let lengths = [
             (
                 "Conversation",
@@ -753,6 +841,7 @@ impl Studio {
         } else {
             198.
         };
+        let wide = f32::min(wide, (width - 20.).max(1.));
         let x = if modal {
             (width - wide) / 2.
         } else {
@@ -772,9 +861,12 @@ impl Studio {
         } else {
             height - 108. - items.len() as f32 * 35.
         };
+        let y = y.max(4.);
         let mut boxx = col()
             .id("popup")
             .w(px(wide))
+            .max_h(px((height - y - 4.).max(1.)))
+            .overflow_y_scroll()
             .p(px(if modal { 19. } else { 5. }))
             .gap(px(3.))
             .rounded(px(12.))
@@ -834,6 +926,7 @@ impl Studio {
                 )
                 .child(rule());
             match m.which {
+                #[cfg(not(target_family = "wasm"))]
                 Popup::Resources => {
                     boxx = boxx.child(self.resource_details());
                 }
@@ -904,7 +997,15 @@ impl Studio {
                         .h(px(54.))
                         .gap(px(10.))
                         .child(icon("laptop", 17., MUTED))
-                        .child(title("Desktop", 13., TXT))
+                        .child(title(
+                            if cfg!(target_family = "wasm") {
+                                "Browser"
+                            } else {
+                                "Desktop"
+                            },
+                            13.,
+                            TXT,
+                        ))
                         .child(fill_space())
                         .child(label("Offline preview", 12., self.accent));
                     let examples = self

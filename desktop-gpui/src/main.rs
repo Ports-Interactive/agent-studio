@@ -8,13 +8,20 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
 mod appearance;
 mod backdrop;
+#[cfg(target_family = "wasm")]
+mod browser;
 mod chat;
 mod engine;
 mod preview;
 mod reasoning;
+#[cfg(not(target_family = "wasm"))]
 mod resources;
 mod scroll;
 mod shell;
@@ -96,6 +103,7 @@ struct Studio {
     search: Entity<InputState>,
     history: bool,
     collapsed: bool,
+    drawer: bool,
     side: f32,
     drag: u8,
     menu: Option<Menu>,
@@ -116,11 +124,15 @@ struct Studio {
     panes: [scroll::PaneScroll; 3],
     slider: reasoning::Slider,
     backdrop: backdrop::Backdrop,
+    #[cfg(not(target_family = "wasm"))]
     resources: resources::Resources,
     overlay_focus: FocusHandle,
     session: usize,
 }
 impl Studio {
+    fn compact(w: &Window) -> bool {
+        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) < 700.
+    }
     fn chat(&self) -> &Chat {
         &self.chats[self.selected]
     }
@@ -190,6 +202,7 @@ impl Studio {
             search,
             history: false,
             collapsed: false,
+            drawer: false,
             side: 244.,
             drag: 0,
             menu: None,
@@ -210,6 +223,7 @@ impl Studio {
             panes: Default::default(),
             slider: reasoning::Slider::default(),
             backdrop: backdrop::Backdrop::default(),
+            #[cfg(not(target_family = "wasm"))]
             resources: resources::Resources::default(),
             overlay_focus: cx.focus_handle(),
             session: 0,
@@ -217,8 +231,12 @@ impl Studio {
         for i in 0..s.chats.len() {
             s.watch(i, cx);
         }
+        #[cfg(not(target_family = "wasm"))]
         Self::start_meters(w, cx);
-        s.focus(w, cx);
+        if !Self::compact(w) {
+            s.focus(w, cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
         if let Some(path) = std::env::args_os().nth(1) {
             s.open_file(Some(path.into()), cx);
         }
@@ -231,7 +249,11 @@ impl Studio {
         });
     }
     fn focus(&self, w: &mut Window, cx: &mut Context<Self>) {
-        self.compose.update(cx, |d, cx| d.focus(w, cx));
+        if Self::compact(w) {
+            self.overlay_focus.focus(w, cx);
+        } else {
+            self.compose.update(cx, |d, cx| d.focus(w, cx));
+        }
     }
     fn write(&self, text: String, w: &mut Window, cx: &mut Context<Self>) {
         self.compose.update(cx, |d, cx| {
@@ -253,6 +275,7 @@ impl Studio {
         self.current().draft = self.compose.read(cx).value().to_string();
         self.slider.reset();
         self.selected = i;
+        self.drawer = false;
         self.workflow = false;
         self.folder_closed = false;
         self.history = self.chat().archived;
@@ -260,6 +283,9 @@ impl Studio {
         self.session += 1;
         self.hovered = None;
         self.write(self.chat().draft.clone(), w, cx);
+        if Self::compact(w) {
+            self.overlay_focus.focus(w, cx);
+        }
         self.hint(w, cx);
         self.stop_scroll();
         cx.notify();
@@ -348,6 +374,9 @@ impl Studio {
         self.stop_scroll();
         self.slider.reset();
         let old = self.menu.take().map(|m| m.which);
+        if !matches!(a, Act::Side | Act::History(_) | Act::Folder) {
+            self.drawer = false;
+        }
         match a {
             Act::Dismiss => {
                 if !self.workflow {
@@ -364,6 +393,10 @@ impl Studio {
                 cx,
             ),
             Act::Pick(i) => self.switch(i, w, cx),
+            Act::Side if Self::compact(w) => {
+                self.drawer = !self.drawer;
+                self.overlay_focus.focus(w, cx);
+            }
             Act::Side => self.collapsed = !self.collapsed,
             Act::Pin => self.current().pinned = !self.chat().pinned,
             Act::Archive => {
@@ -465,6 +498,8 @@ impl Studio {
                 let turn = &mut self.current().turns[i];
                 turn.opened ^= b;
                 self.chat().scroll.remeasure_items(i..i + 1);
+                #[cfg(target_family = "wasm")]
+                self.chat().bar.invalidate();
             }
             Act::Fork(i) => {
                 let turns = self.chat().turns[..=i].to_vec();
@@ -572,6 +607,7 @@ impl Studio {
                 "," => Act::Popup(Popup::Settings),
                 "f" | "k" => {
                     self.collapsed = false;
+                    self.drawer = Self::compact(w);
                     self.workflow = false;
                     self.menu = None;
                     self.folder_closed = false;
@@ -589,7 +625,7 @@ impl Studio {
                 _ => return,
             }
         } else if key == "escape" {
-            if self.menu.is_some() {
+            if self.menu.is_some() || self.drawer {
                 Act::Dismiss
             } else if self.workflow {
                 Act::Workflow
@@ -643,6 +679,7 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let on = match op {
+            Act::Popup(Popup::Mode) => self.chat().plan,
             Act::Pin => self.chat().pinned,
             Act::Fast => self.chat().fast,
             _ => false,
@@ -702,15 +739,22 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(w.viewport_size().width);
-        let height = f32::from(w.viewport_size().height);
-        let sidebar = if self.collapsed {
+        let visible = w.fully_visible_bounds();
+        let compact = Self::compact(w);
+        let width = f32::from(visible.size.width);
+        let height = f32::from(visible.size.height);
+        if !compact {
+            self.drawer = false;
+        }
+        let sidebar = if compact || self.collapsed {
             0.
         } else {
             self.side.min(width * 0.34)
         };
         let panel = if self.workflow || self.chat().page.is_none() {
             0.
+        } else if compact {
+            (width - 24.).max(0.)
         } else if self.wide || width - sidebar < 875. {
             width - sidebar - 18.
         } else {
@@ -722,7 +766,8 @@ impl Render for Studio {
         self.advance_panes(w);
         self.sync_backdrop(w, cx);
         let modal = self.menu.as_ref().is_some_and(|m| m.which.modal());
-        let cover = !self.backdrop.pending && (modal || self.menu.is_some() && main < 350.);
+        let cover =
+            !self.backdrop.pending && (modal || self.drawer || self.menu.is_some() && main < 350.);
         // Present one frame of the sharp chart before hiding the child HWND.
         let hold = modal && !self.backdrop.primed && self.backdrop.chart.is_some();
         if hold {
@@ -734,7 +779,10 @@ impl Render for Studio {
             width,
             height,
             self.chat().source || (cover && !hold),
+            #[cfg(target_family = "wasm")]
+            visible.origin,
             &self.data,
+            #[cfg(not(target_family = "wasm"))]
             cx,
         );
         let mut content = row()
@@ -762,15 +810,16 @@ impl Render for Studio {
                 .border_color(rgb(LINE))
                 .rounded(px(12.))
                 .overflow_hidden()
-                .child(self.toolbar(main, w, cx))
-                .child(rule())
-                .child(self.messages(cx))
+                .when(!compact, |d| {
+                    d.child(self.toolbar(main, w, cx)).child(rule())
+                })
+                .child(self.messages(compact, cx))
                 .child(self.composer(main, w, cx));
             content = content.child(mid);
         }
         if panel > 0. {
             content = content
-                .child(self.grip(2, cx))
+                .when(!compact, |d| d.child(self.grip(2, cx)))
                 .child(self.panel(panel, w, cx));
         }
         let mut root = row()
@@ -816,9 +865,24 @@ impl Render for Studio {
                 .h_full()
                 .flex_1()
                 .min_w_0()
-                .child(self.topbar(sidebar == 0., w, cx))
+                .child(if compact {
+                    self.phone_header(w, cx)
+                } else {
+                    self.topbar(sidebar == 0., w, cx)
+                })
                 .child(content),
         );
+        if self.drawer {
+            root = root.child(self.shade(cx).bg(rgba(0x00000083))).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .occlude()
+                    .child(self.sidebar((width - 44.).min(314.), w, cx)),
+            );
+        }
         if self.menu.is_none() {
             root = root.child(self.pane_wheel(cx));
         }
@@ -889,10 +953,23 @@ impl Render for Studio {
                     ),
             );
         }
+        #[cfg(target_family = "wasm")]
+        {
+            root = root.child(self.web_frame(cx));
+            div().size_full().bg(rgb(NAV)).child(
+                root.absolute()
+                    .left(visible.origin.x)
+                    .top(visible.origin.y)
+                    .w(visible.size.width)
+                    .h(visible.size.height),
+            )
+        }
+        #[cfg(not(target_family = "wasm"))]
         root
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() {
     if let Some(path) = std::env::var_os("STUDIO_PREVIEW_LOG") {
         std::panic::set_hook(Box::new(move |panic| {
@@ -934,4 +1011,9 @@ fn main() {
                 .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+#[cfg(target_family = "wasm")]
+fn main() {
+    browser::start();
 }

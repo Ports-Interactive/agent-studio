@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::base::{SelectableText, TextView, TextViewMotion};
 impl Studio {
-    pub fn messages(&self, cx: &mut Context<Self>) -> Div {
+    pub fn messages(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let c = self.chat();
         let host = col()
             .relative()
@@ -22,13 +22,17 @@ impl Studio {
         }
         let entity = cx.entity();
         let feed = list(c.scroll.clone(), move |ix, _, cx| {
-            entity.update(cx, |s, cx| s.message(ix, cx).into_any_element())
+            entity.update(cx, |s, cx| s.message(ix, compact, cx).into_any_element())
         })
         .size_full();
         let jump = !c.scroll.is_following_tail();
+        #[cfg(target_family = "wasm")]
+        let bar = c.bar.element(self.chat_size, c.run.is_some());
+        #[cfg(not(target_family = "wasm"))]
+        let bar = base::Scrollbar::vertical(&c.scroll);
         host.child(feed)
             .child(self.scroll_input(cx))
-            .child(base::Scrollbar::vertical(&c.scroll))
+            .child(bar)
             .when(jump, |divv| {
                 divv.child(
                     center().absolute().bottom(px(3.)).left_0().right_0().child(
@@ -46,7 +50,7 @@ impl Studio {
                 )
             })
     }
-    fn message(&self, ix: usize, cx: &mut Context<Self>) -> Div {
+    fn message(&self, ix: usize, compact: bool, cx: &mut Context<Self>) -> Div {
         let c = self.chat();
         let turn = &c.turns[ix];
         let run = if ix + 1 == c.turns.len() {
@@ -119,7 +123,12 @@ impl Studio {
             head = head.child(fill_space()).child(label("Stopped", 12., MUTED));
         }
         block = block.child(head);
-        let mut result = col().w_full().pl(px(38.)).min_w_0().pt(px(5.)).gap(px(9.));
+        let mut result = col()
+            .w_full()
+            .pl(px(if compact { 4. } else { 38. }))
+            .min_w_0()
+            .pt(px(5.))
+            .gap(px(9.));
         let show_history = (turn.opened & 1 != 0) ^ run.is_some();
         let history = self
             .hit(("work", ix), Act::Expand(ix, 1), cx)
@@ -196,7 +205,7 @@ impl Studio {
                 TextViewMotion::default()
             };
             let content = TextView::markdown(format!("reply-{id}"), turn.reply.clone())
-                .style(rich(acc))
+                .style(rich(acc, compact))
                 .motion(motion)
                 .selectable(true)
                 .scrollable(false)
@@ -288,7 +297,7 @@ impl Studio {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(23.))
+            .px(px(if compact { 10. } else { 23. }))
             .child(block)
             .when(ix + 1 == c.turns.len(), |d| d.pb(px(11.)))
     }

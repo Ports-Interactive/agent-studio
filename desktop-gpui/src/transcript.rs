@@ -4,7 +4,9 @@
 use super::*;
 use crate::state::Exchange;
 use serde::Deserialize;
-use std::{io::BufReader, path::PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::io::BufReader;
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 struct FileRoot {
@@ -137,12 +139,14 @@ fn parse(reader: impl std::io::Read) -> Result<Vec<Projection>, String> {
         Ok(views)
     }
 }
+#[cfg(not(target_family = "wasm"))]
 fn read(path: PathBuf) -> Result<Vec<Projection>, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     parse(BufReader::new(file))
 }
 impl Studio {
     pub fn open_file(&self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
         let picker = path.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -152,32 +156,45 @@ impl Studio {
             })
         });
         cx.spawn(async move |weak, app| {
-            let chosen = if let Some(p) = path {
-                p
-            } else {
-                let Some(pick) = picker else { return };
-                match pick.await {
-                    Ok(Ok(Some(mut files))) => {
-                        if let Some(p) = files.pop() {
-                            p
-                        } else {
+            #[cfg(not(target_family = "wasm"))]
+            let docs = {
+                let chosen = if let Some(p) = path {
+                    p
+                } else {
+                    let Some(pick) = picker else { return };
+                    match pick.await {
+                        Ok(Ok(Some(mut files))) => {
+                            if let Some(p) = files.pop() {
+                                p
+                            } else {
+                                return;
+                            }
+                        }
+                        Ok(Ok(None)) => return,
+                        _ => {
+                            let _ = weak.update(app, |s, cx| {
+                                s.flash("Could not open file picker", cx);
+                                cx.notify();
+                            });
                             return;
                         }
                     }
-                    Ok(Ok(None)) => return,
-                    _ => {
-                        let _ = weak.update(app, |s, cx| {
-                            s.flash("Could not open file picker", cx);
-                            cx.notify();
-                        });
-                        return;
-                    }
+                };
+                app.background_executor()
+                    .spawn(async move { read(chosen) })
+                    .await
+            };
+            #[cfg(target_family = "wasm")]
+            let docs = {
+                let _ = path;
+                match browser::open_transcript().await {
+                    Ok(value) => match value.as_string() {
+                        Some(text) => parse(text.as_bytes()),
+                        None => return,
+                    },
+                    Err(_) => Err("Could not read transcript".to_owned()),
                 }
             };
-            let docs = app
-                .background_executor()
-                .spawn(async move { read(chosen) })
-                .await;
             let _ = weak.update_in(app, |s, w, cx| match docs {
                 Ok(views) => {
                     let mut id = 0;

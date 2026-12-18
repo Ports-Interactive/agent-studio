@@ -1,6 +1,6 @@
-# Agent Studio 2.0 · GPUI desktop
+# Agent Studio 2.0 · GPUI preview
 
-The Windows preview is a standalone Rust workspace. To pick up an assignment, see [the handoff](HANDOFF.md). The Svelte mobile PWA and Tauri 1.x app remain in the repository.
+The Windows and [browser previews](#browser-and-pwa-preview) share a standalone Rust workspace. To pick up an assignment, see [the handoff](HANDOFF.md). The Svelte mobile PWA and Tauri 1.x app remain in the repository.
 
 ## Run
 
@@ -21,7 +21,42 @@ cargo run --release --locked -- "Sample conversation.json"
 
 The executable is `studio-gpui.exe` in Cargo's release directory. It embeds the demo data, fonts, icons and chart. The preview can run alongside the installed app. There is no server to start.
 
-## Verify
+## Browser and PWA preview
+
+The same Rust chat, composer, pickers, Markdown and workflow also build for WebAssembly. The browser supplies the canvas, file picker, clipboard and a sandboxed frame for the bundled chart. Use a browser with WebGPU or WebGL 2. Windows resource meters and the native backdrop capture stay on Windows. This is a local experiment with sample data. It has no sign-in or relay connection. Reloading resets chats and drafts.
+
+Run from the repository root with Node.js 24 and Rustup. The build installs the matching wasm-bindgen CLI under Cargo's target directory on first use. It writes a static site to `desktop-gpui/target/web/`.
+
+```powershell
+Set-Location desktop-gpui
+rustup target add wasm32-unknown-unknown
+node web/build.mjs
+node web/serve.mjs
+```
+
+Open [the local preview](http://127.0.0.1:4382/). Use the top-left button on small screens for **Long chat** and **Workflow**. The paperclip opens a local transcript. The service worker caches the app and bundled examples. Close all preview tabs after rebuilding so the updated worker can activate.
+
+To test on an iPhone, serve that directory on its own trusted HTTPS origin reachable from the phone. Keep it separate from the 1.x PWA. The preview server accepts `GPUI_HOST` (the computer's LAN address), `GPUI_CERT` and `GPUI_KEY` (paths to trusted TLS certificate and key files outside the site), and optional `GPUI_PORT`. It binds only to loopback by default. On a static host, serve WebAssembly as `application/wasm` and set `Content-Encoding: gzip` when returning the precompressed files.
+
+In Safari, open the site, use **Share → Add to Home Screen**, launch it, then reopen it offline. Test a swipe in Long chat, the software keyboard, text selection handles, copy and paste, rotation, and returning to a draft after locking the phone. A page that iOS discards will restart with sample data. Desktop WebKit emulation cannot verify these device behaviors.
+
+### Browser checks
+
+Build the site first. From the repository root, install the test dependencies once with `npm ci` and `npx playwright install chromium webkit`. Then run the checks in the Rust workspace.
+
+```powershell
+Set-Location desktop-gpui
+cargo clippy --release --locked --target wasm32-unknown-unknown -- -D warnings
+node qa/web.mjs
+```
+
+The tests use fresh origins, a 390 × 844 touch viewport and a 340 px narrow layout. Both engines open the chart, navigate the long list, change reasoning, edit a draft, resize the viewport, stream a local answer, open Workflow, import the sample transcript and relaunch with the server stopped. Chromium also checks a swipe, clipboard, undo, freeze and resume, and installability diagnostics. The tests inspect screenshots for visible content and save them in `artifacts/gpui/`.
+
+Windows Playwright WebKit 26.6 produced blank screenshots after changing the backing width of a WebGL 2 canvas. A plain canvas clearing to green reproduced this without GPUI. On Windows the WebKit test opens the narrower layout on a fresh navigation. Chromium tests a live width change and restoration. Both exercise the reduced height with the editor focused. Keep rotation on the physical device checklist.
+
+For a dedicated measurement run, reserve the computer in Agent Studio first, run `node qa/measure-web.mjs` from this directory, then release it. The script reports medians from three fresh contexts per browser on loopback. Launch time ends when the first GPUI frame clears the splash. The second load uses the offline cache. List timing starts on touch and ends at the next animation frame with the long chat laid out. Memory covers WebAssembly linear memory only, excluding browser and graphics allocations. Both scripts use `?qa=1` for frame state and memory size. They never read chat text through that interface.
+
+## Verify the Windows preview
 
 From the repository root, run the native checks with Node.js 24. Only Node built-ins and the repository's Windows desktop helper are used. No npm install is needed.
 
@@ -66,7 +101,9 @@ The app never connects to a provider, runs tools, syncs data or modifies the mai
 
 ## Scrolling and resources
 
-The chat measures the turns at the current width before scrolling, caches their heights, and draws the visible area with a small margin. New text, text size changes and changes to the available width update the measurements. This trades some extra work when opening or resizing a long transcript for a stable scrollbar. The mouse wheel eases into place, and precise pixel input passes through directly.
+On Windows, the chat measures the turns at the current width before scrolling, caches their heights, and draws the visible area with a small margin. New text, text size changes and changes to the available width update the measurements. This trades some extra work when opening or resizing a long transcript for a stable scrollbar. The mouse wheel eases into place, and precise pixel input passes through directly.
+
+The browser measures the visible turns and estimates the remaining height at the current width. It keeps the scrollbar range stable as GPUI learns the actual row sizes. This avoids building every Markdown view on the browser thread before the chat appears.
 
 CPU uses changes in Windows system and process time. Memory shows physical memory in use and the preview process working set. GPU reports the busiest engine across the computer and the busiest engine for this process. Preview totals cover the main process only. Separate WebView2 processes contribute to the PC totals.
 

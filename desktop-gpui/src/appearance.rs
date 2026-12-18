@@ -135,7 +135,7 @@ pub fn init_fonts(cx: &mut App) {
         theme.mono_font_size = px(12.5);
     });
 }
-pub fn rich(accent: u32) -> base::TextViewStyle {
+pub fn rich(accent: u32, compact: bool) -> base::TextViewStyle {
     base::TextViewStyle::default()
         .with_dark(true)
         .with_foreground(rgb(PROSE).into())
@@ -165,7 +165,11 @@ pub fn rich(accent: u32) -> base::TextViewStyle {
                 .bg(rgb(LAYER))
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .with_table_cell(StyleRefinement::default().px(px(13.)).py(px(6.)))
+        .with_table_cell(
+            StyleRefinement::default()
+                .px(px(if compact { 6. } else { 13. }))
+                .py(px(6.)),
+        )
         .with_heading(|_| {
             StyleRefinement::default()
                 .font_weight(FontWeight::SEMIBOLD)

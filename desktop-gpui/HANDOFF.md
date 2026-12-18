@@ -2,7 +2,7 @@
 
 **Base and integration branch** · `2.0`
 
-**Project** · [desktop-gpui](README.md) on Windows x64
+**Project** · [desktop-gpui](README.md) on Windows x64 and an experimental [browser build](README.md#browser-and-pwa-preview)
 
 **First milestone** · Replay a complete chat turn through typed Rust events, keeping the current offline demo usable. This is a suggested starting point. The user chooses which assignments to start.
 
@@ -10,7 +10,7 @@
 
 | Line              | Purpose                                                                      |
 | ----------------- | ---------------------------------------------------------------------------- |
-| `2.0`             | Rust and GPUI desktop, including its fixtures and native checks              |
+| `2.0`             | Rust and GPUI desktop, its fixtures and the WebAssembly experiment            |
 | `development`     | Ongoing 1.x improvements, fixes, the Tauri desktop and the Svelte mobile PWA |
 | `main` and `beta` | Existing release channels, used only for requested releases                  |
 
@@ -31,6 +31,8 @@ Keep commits scoped to the assignment. Bring completed tasks back to `2.0` one a
 
 The CPU, RAM and GPU readings in [resources.rs](src/resources.rs) are live Windows counters. The [workflow](src/workflow.rs) is a visual simulation. Model and reasoning choices demonstrate UI state. The [chart](src/preview.rs) is the only Wry/WebView2 surface. The preview has no CLI login, provider run, tool execution, durable storage, relay or updater connection.
 
+[browser.rs](src/browser.rs) starts the same GPUI window on the web. [web/](web/) hosts the installable offline preview on its own origin. The experiment shares Rust UI and example state with the desktop. Keep Windows dependencies behind target checks and exercise both builds after changes to shared code.
+
 Keep the mobile PWA and its [transport](../src/lib/transport.ts) intact. Use [the 1.x protocol](../src-tauri/src/protocol.rs) as the reference for event semantics. Its types still depend on host modules. Keep new domain logic independent of both UI frameworks and make it testable with synthetic data. Use explicit test directories for persistence experiments. Never migrate or write into a live workspace during preview development.
 
 ## Independent starter assignments
@@ -48,4 +50,4 @@ After offline replay works, a useful next task is to adapt one provider behind t
 
 ## Validate and hand back
 
-Run `node desktop-gpui/verify.mjs` from the repository root. Also exercise changed behavior in the [actual preview](README.md#try-it). For changes reaching 1.x, run the [applicable 1.x checks](../docs/DEVELOPMENT.md#checks-before-a-push). Keep captures in ignored `artifacts/` and use sample data. Report the branch and commit, changed behavior, exact checks run and what remains simulated or unverified. A passing demo does not establish live-provider or PWA compatibility.
+Run `node desktop-gpui/verify.mjs` from the repository root. Also exercise changed behavior in the [actual preview](README.md#try-it). For browser or shared changes, run the [browser checks](README.md#browser-checks) too. For changes reaching 1.x, run the [applicable 1.x checks](../docs/DEVELOPMENT.md#checks-before-a-push). Keep captures in ignored `artifacts/` and use sample data. Report the branch and commit, changed behavior, exact checks run and what remains simulated or unverified. A passing demo does not establish live-provider support or compatibility with an installed iPhone PWA.

@@ -33,7 +33,7 @@ impl Glide {
         old - self.left
     }
 }
-fn limits(list: &ListState) -> (f32, f32) {
+pub(super) fn limits(list: &ListState) -> (f32, f32) {
     let max = f32::from(list.max_offset_for_scrollbar().y).max(0.);
     let pos = -f32::from(list.scroll_px_offset_for_scrollbar().y);
     (pos.clamp(0., max), max)
@@ -142,7 +142,7 @@ impl Studio {
     pub(super) fn scroll_input(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let list = self.chat().scroll.clone();
-        let active = self.menu.is_none();
+        let active = self.menu.is_none() && !self.drawer;
         let inspect = std::env::var_os("STUDIO_QA_SCROLL").is_some();
         canvas(
             |_, _, _| (),

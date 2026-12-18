@@ -212,9 +212,15 @@ struct Layout {
 impl Layout {
     fn new(area: f32, h: f32, flow: &Flow) -> Self {
         let z = flow.zoom;
-        let width = (((area - 40.) / 3.).min(((area - 96.) / 3.).clamp(133., 246.)) * z).max(123.);
+        let width = if area < 430. {
+            ((area - 32.) / 3. * z).max(64.)
+        } else {
+            (((area - 40.) / 3.).min(((area - 96.) / 3.).clamp(133., 246.)) * z).max(123.)
+        };
         let height = (((h - 101.) / 4.).clamp(63., 100.) * z).max(58.);
-        let dx = (width + ((area - 3. * width) / 4.).clamp(14., 64.) * z).min(336. * z);
+        let dx = (width
+            + ((area - 3. * width) / 4.).clamp(if area < 430. { 6. } else { 14. }, 64.) * z)
+            .min(336. * z);
         let dy = (((h - 54. - height / z) / 3.).clamp(83., 175.) * z).max(height + 14.);
         let cx = area / 2. + f32::from(flow.pan.x);
         let cy = h / 2. + f32::from(flow.pan.y);
@@ -398,6 +404,9 @@ impl Studio {
             rgb(STRONG)
         };
         let mut top = row()
+            .when(layout.width < 123. && layout.height >= 80., |d| {
+                d.flex_col().items_start()
+            })
             .gap(px(if narrow { 5. } else { 9. }))
             .child(
                 center()
@@ -507,7 +516,7 @@ impl Studio {
         }
         let done = STEPS.iter().filter(|s| t >= s.end).count();
         let layout = Layout::new(area, height - 108., &self.flow);
-        let header = row()
+        let mut header = row()
             .flex_none()
             .h(px(64.))
             .px(px(13.))
@@ -580,6 +589,60 @@ impl Studio {
                 w,
                 cx,
             ));
+        if area < 480. {
+            header = row()
+                .flex_none()
+                .h(px(64.))
+                .px(px(9.))
+                .gap(px(6.))
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(title(
+                            self.flow.label(t),
+                            13.,
+                            if running { self.accent } else { TXT },
+                        ))
+                        .child(
+                            label(format!("{done} of 6 steps · {t:.0}s"), 11.5, MUTED).truncate(),
+                        ),
+                )
+                .child(self.tool(
+                    "toggle",
+                    if running { "pause" } else { "play" },
+                    if running { "Pause" } else { "Play" },
+                    Act::Flow(Action::Toggle),
+                    w,
+                    cx,
+                ))
+                .when(t < END && !self.flow.stopped, |d| {
+                    d.child(self.tool(
+                        "stop",
+                        "circle-stop",
+                        "Stop",
+                        Act::Flow(Action::Stop),
+                        w,
+                        cx,
+                    ))
+                })
+                .child(self.tool(
+                    "replay",
+                    "rotate-ccw",
+                    "Restart simulation",
+                    Act::Flow(Action::Replay),
+                    w,
+                    cx,
+                ))
+                .child(self.tool(
+                    "back",
+                    "message-square-text",
+                    "Back to chat",
+                    Act::Workflow,
+                    w,
+                    cx,
+                ));
+        }
         let mut scene = div()
             .relative()
             .w_full()
@@ -673,8 +736,10 @@ impl Studio {
                 .flex_1()
                 .truncate(),
             )
-            .child(icon("play", 13., DIM))
-            .child(label("Simulation", 11.5, MUTED));
+            .when(area > 400., |d| {
+                d.child(icon("play", 13., DIM))
+                    .child(label("Simulation", 11.5, MUTED))
+            });
         col()
             .h_full()
             .flex_1()

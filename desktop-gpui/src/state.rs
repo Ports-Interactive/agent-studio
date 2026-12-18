@@ -61,6 +61,8 @@ pub(super) struct Chat {
     pub title: String,
     pub turns: Vec<Exchange>,
     pub scroll: ListState,
+    #[cfg(target_family = "wasm")]
+    pub bar: browser::WebScroll,
     pub draft: String,
     pub run: Option<Run>,
     pub queue: VecDeque<String>,
@@ -75,13 +77,17 @@ pub(super) struct Chat {
 }
 impl Chat {
     pub fn new(label: impl Into<String>, model: usize, turns: Vec<Exchange>) -> Self {
-        // GPUI measures each turn at the current width once. Its sum tree keeps
-        // those sizes while painting only the viewport and overscan.
-        let scroll = ListState::new(turns.len(), ListAlignment::Top, px(360.)).measure_all();
+        let scroll = ListState::new(turns.len(), ListAlignment::Top, px(360.));
+        // The desktop can measure the complete list up front. On the single
+        // browser thread, size the scrollbar from a sample after first layout.
+        #[cfg(not(target_family = "wasm"))]
+        let scroll = scroll.measure_all();
         scroll.set_follow_mode(FollowMode::Tail);
         Self {
             title: label.into(),
             turns,
+            #[cfg(target_family = "wasm")]
+            bar: browser::WebScroll::new(scroll.clone()),
             scroll,
             draft: String::new(),
             run: None,

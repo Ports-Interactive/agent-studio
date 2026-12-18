@@ -21,10 +21,11 @@ fn main() {
         data,
     )
     .unwrap();
-    #[cfg(windows)]
-    winresource::WindowsResource::new()
-        .set_icon("assets/studio.ico")
-        .set("FileDescription", "Agent Studio 2.0 · GPUI Preview")
-        .compile()
-        .unwrap();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("assets/studio.ico")
+            .set("FileDescription", "Agent Studio 2.0 · GPUI Preview")
+            .compile()
+            .unwrap();
+    }
 }

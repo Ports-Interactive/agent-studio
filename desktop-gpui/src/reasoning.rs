@@ -133,8 +133,8 @@ impl Studio {
         let chosen = self.chat().effort;
         let last = labels.len() - 1;
         let anchor = self.slider.anchor.get();
-        let panel = (PADDING * 2. + last as f32 * 69.).min(width - 16.);
-        let left = (f32::from(anchor.right()) - panel).clamp(8., width - panel - 8.);
+        let panel = (PADDING * 2. + last as f32 * 69.).min((width - 16.).max(1.));
+        let left = (f32::from(anchor.right()) - panel).clamp(8., (width - panel - 8.).max(8.));
         let y = (f32::from(anchor.top()) - 85.).max(8.);
         let start = left + PADDING;
         let gap = (panel - PADDING * 2.) / last as f32;
@@ -198,13 +198,29 @@ impl Studio {
                         .bg(rgb(if i as f32 <= x { self.accent } else { DIM })),
                 )
                 .child(
-                    label(name, 11.5, if active { TXT } else { MUTED })
-                        .absolute()
-                        .left(px(at - 36.))
-                        .top(px(44.))
-                        .w(px(72.))
-                        .text_center()
-                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)),
+                    if gap < 60. && name == "Persistent" {
+                        center().h(px(17.)).child(icon(
+                            "infinity",
+                            16.,
+                            if active { TXT } else { MUTED },
+                        ))
+                    } else {
+                        label(
+                            if gap < 60. && name == "Extra high" {
+                                "XHigh"
+                            } else {
+                                name
+                            },
+                            if gap < 52. { 10. } else { 11.5 },
+                            if active { TXT } else { MUTED },
+                        )
+                    }
+                    .absolute()
+                    .left(px(at - 36.))
+                    .top(px(44.))
+                    .w(px(72.))
+                    .text_center()
+                    .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)),
                 );
         }
         slider = slider.child(

@@ -20,44 +20,6 @@ impl Studio {
         self.overlay_focus.focus(w, cx);
         cx.notify();
     }
-    pub(in crate::workspace) fn login(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let p = palette();
-        let ws = self.ws();
-        let card = col()
-            .w(px(f32::from(ui_px(370.)).min((width - 36.).max(1.))))
-            .flex_none()
-            .gap(zoom_px(22.))
-            .p(zoom_px(22.))
-            .bg(rgb(p.sheet))
-            .border_1()
-            .border_color(rgb(p.line))
-            .rounded(radius(16.))
-            .shadow_lg()
-            .child(
-                center().gap(zoom_px(10.)).child(mark(26., p.accent)).child(
-                    row()
-                        .child(title("agent", 21., p.txt))
-                        .child(label("studio", 21., p.muted)),
-                ),
-            )
-            .child(self.relay_panel(cx))
-            .when_some(ws.error.clone(), |d, e| d.child(label(e, 13., p.orange)))
-            .when(browser::install_ready(), |d| {
-                d.child(self.pill("install", "Install app", false, cx, |_, _, _| {
-                    browser::install()
-                }))
-            });
-        center().size_full().bg(rgb(p.bg)).child(
-            col()
-                .id("viewer-sign-in")
-                .w_full()
-                .max_h(px(height))
-                .overflow_y_scroll()
-                .items_center()
-                .py(zoom_px(18.))
-                .child(card),
-        )
-    }
     pub(in crate::workspace) fn pick_images(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
         let owner = self.ws().key();
         let session = self.ws().environment.clone();

@@ -57,7 +57,11 @@ console.log('Verified all', count, 'model prints.');
 
 for (const icon of ['pipette', 'trash', 'import', 'copy-plus', 'clipboard-copy',
   'list-plus', 'image', 'images', 'command', 'reply', 'pencil', 'message-square',
-  'circle-alert', 'code', 'square-check']) {
+  'circle-alert', 'code', 'square-check', 'key-round', 'eye-off', 'smartphone',
+  'wifi-off', 'share', 'map-pin', 'bookmark', 'bell-off', 'grip', 'file-plus',
+  'panel-left-close', 'circle-question-mark', 'globe-lock', 'triangle', 'radio', 'circle-user',
+  'git-merge', 'arrow-down-to-line', 'file-diff', 'text-cursor-input',
+  'folder-plus', 'chevrons-down', 'binary']) {
   const input = read('../../node_modules/@lucide/svelte/dist/icons/' + icon + '.svelte');
   const { node } = JSON.parse(input.match(/const iconData = (.+);/)[1]);
   const head = read('../assets/icons/plus.svg').split('>')[0] + '>';

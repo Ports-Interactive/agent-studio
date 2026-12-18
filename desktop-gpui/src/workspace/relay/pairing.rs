@@ -20,7 +20,11 @@ impl Workspace {
 }
 impl Studio {
     pub(in crate::workspace) fn discard_secret(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| InputState::new(w, cx).masked(true));
+        let field = cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("Enter your private workspace key")
+        });
         cx.subscribe_in(&field, w, |s, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 s.accept_panel(w, cx);
@@ -33,6 +37,16 @@ impl Studio {
     }
     pub(in crate::workspace) fn pair(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws();
+        #[cfg(target_family = "wasm")]
+        if !browser::online()
+            || self.install_open()
+            || matches!(
+                ws.link.phase,
+                None | Some(Phase::Restoring | Phase::Reconnecting)
+            )
+        {
+            return;
+        }
         if ws.link.connected() || matches!(ws.link.phase, Some(Phase::SigningOut | Phase::Pairing))
         {
             return;

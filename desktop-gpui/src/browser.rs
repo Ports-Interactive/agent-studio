@@ -31,9 +31,17 @@ extern "C" {
     #[wasm_bindgen(js_namespace = studioHost, catch)]
     pub async fn pick_images() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_namespace = studioHost)]
-    pub(crate) fn install_ready() -> bool;
+    pub(crate) fn standalone() -> bool;
     #[wasm_bindgen(js_namespace = studioHost)]
-    pub(crate) fn install();
+    pub(crate) fn mobile() -> bool;
+    #[wasm_bindgen(js_namespace = studioHost)]
+    pub(crate) fn online() -> bool;
+    #[wasm_bindgen(js_namespace = studioHost, catch)]
+    pub(crate) fn has_installer() -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(js_namespace = studioHost, catch)]
+    pub(crate) fn install() -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(js_namespace = studioHost)]
+    pub(crate) fn windows_download();
 }
 
 pub(super) fn start() {

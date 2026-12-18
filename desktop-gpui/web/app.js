@@ -26,11 +26,34 @@ const graphics = new MutationObserver(() => {
 });
 graphics.observe(document.body, { childList: true });
 
+const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+  (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1);
 window.studioHost = {
-  install_ready: () => !!installRequest,
+  standalone: () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
+  online: () => navigator.onLine,
+  mobile: () => mobile,
   install() {
-    installRequest?.prompt();
+    if (!installRequest) return Promise.resolve(false);
+    const request = installRequest;
     installRequest = undefined;
+    return request.prompt().then(() => true);
+  },
+  async has_installer() {
+    if (mobile) return false;
+    const response = await fetch('/downloads/manifest.json', {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error('Desktop downloads unavailable.');
+    const value = await response.json();
+    if (typeof value?.windows !== 'boolean') throw new Error('Desktop downloads unavailable.');
+    return value.windows;
+  },
+  windows_download() {
+    if (mobile) return;
+    const link = document.createElement('a');
+    link.href = '/downloads/agent-studio-windows-x64-setup.exe';
+    link.download = 'agent-studio-windows-x64-setup.exe';
+    link.click();
   },
   pick_images() {
     return new Promise((resolve, reject) => {

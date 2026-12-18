@@ -470,6 +470,16 @@ impl Studio {
                     )
                 }),
             );
+        #[cfg(target_family = "wasm")]
+        let foot = foot.when(!browser::standalone(), |d| {
+            d.child(fill_space()).child(self.symbol(
+                "install",
+                "Install app",
+                "download",
+                cx,
+                Self::show_install,
+            ))
+        });
         sidebox.child(foot)
     }
 }

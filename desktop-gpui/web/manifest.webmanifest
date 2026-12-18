@@ -1,12 +1,12 @@
 {
   "id": "./",
-  "name": "Agent Studio 2.0 · GPUI Preview",
-  "short_name": "Studio GPUI",
+  "name": "Agent Studio Viewer",
+  "short_name": "Studio Viewer",
   "display": "standalone",
   "scope": "./",
   "start_url": "./",
-  "background_color": "#0c0c0e",
-  "theme_color": "#0c0c0e",
+  "background_color": "#111113",
+  "theme_color": "#111113",
   "icons": [
     { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }

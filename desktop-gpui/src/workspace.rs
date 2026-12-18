@@ -162,7 +162,11 @@ pub(super) struct Workspace {
 impl Workspace {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         let field = cx.new(|cx| InputState::new(w, cx));
-        let key_field = cx.new(|cx| InputState::new(w, cx).masked(true));
+        let key_field = cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("Enter your private workspace key")
+        });
         for entity in [&field, &key_field] {
             cx.subscribe_in(entity, w, |s, _, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {

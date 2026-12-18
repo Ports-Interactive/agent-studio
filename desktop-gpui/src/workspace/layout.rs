@@ -94,6 +94,15 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        if self.install_open() {
+            if k.key == "escape" {
+                self.close_install(w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if !self.ws().ready {
             return;
         }
@@ -475,8 +484,12 @@ impl Studio {
             }
             #[cfg(target_family = "wasm")]
             {
-                root = root.child(self.login(width, height, cx));
+                root = root.child(self.login(width, height, w, cx));
             }
+        }
+        #[cfg(target_family = "wasm")]
+        if self.install_open() {
+            root = root.child(self.install_sheet(width, height, cx));
         }
         root = root.child(self.probe(w, cx));
         #[cfg(target_family = "wasm")]
@@ -496,7 +509,8 @@ impl Studio {
         let ws = self.ws();
         let probe = ws.inspect.clone();
         let report=probe.as_ref().map(|_|json!({
-            "ready":ws.ready,"error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
+            "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),
+            "error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
             "saving":ws.saving()||ws.store.unsaved(),"running":ws.running.len(),"chats":ws.store.order().len(),
             "panel":ws.panel.is_some(),"page":format!("{:?}",ws.page),"drawer":self.drawer,
             "messages":ws.selected().map_or(0,|c|c.messages.len()),"available":ws.statuses.values().filter(|v|v["auth"]=="ready").count(),

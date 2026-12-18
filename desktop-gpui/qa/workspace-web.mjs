@@ -51,7 +51,10 @@ export async function exerciseViewer(desktop) {
       await page.touchscreen.tap(x + w / 2, y + h / 2);
     };
     const login = async (key) => {
-      const frame = await until((s) => !s.ready && s.controls?.pair, 'Login page');
+      const frame = await until(
+        (s) => !s.ready && s.relay === 'Disconnected' && s.controls?.pair,
+        'Login page',
+      );
       assert(!frame.controls.submit && !frame.controls['open-nav']);
       const [x, y, w] = frame.controls.pair;
       await page.touchscreen.tap(x + w / 2, y - 29);
@@ -76,8 +79,19 @@ export async function exerciseViewer(desktop) {
     };
     try {
       await page.goto(relay.origin + '/?qa=1');
-      await until((s) => s.controls?.pair, 'First signed-out frame', 45000);
+      await until(
+        (s) => s.relay === 'Disconnected' && s.controls?.pair,
+        'First signed-out frame',
+        45000,
+      );
       await screen('login');
+      await button('install');
+      await button('install-viewer');
+      await screen('install');
+      assert(!(await state()).controls['windows-installer']);
+      await button('close-install');
+      await button('toggle-key');
+      await button('toggle-key');
       const bad = page.waitForResponse(
         (r) =>
           r.request().method() === 'POST' &&
@@ -87,7 +101,10 @@ export async function exerciseViewer(desktop) {
       );
       await login('bad-fixture-input'.repeat(3));
       await bad;
-      await until((s) => !s.ready && s.controls.pair, 'Reject bad workspace key');
+      await until(
+        (s) => !s.ready && s.relay === 'Disconnected' && s.controls.pair,
+        'Reject bad workspace key',
+      );
       assert.equal((await state()).chats, 0);
       await login(relay.key);
       const ready = await until(
@@ -131,6 +148,52 @@ export async function exerciseViewer(desktop) {
         'Receive completed desktop turn',
       );
       await screen('synced');
+      const draft = 'Hold on ' + name;
+      await type(draft);
+      await desktop.until((s) => s.draft === draft.length, 'Desktop received phone draft', 18000);
+      relay.offline = true;
+      try {
+        await page.reload();
+        const blocked = await until(
+          (s) => !s.ready && s.relay === 'Reconnecting',
+          '503 response during session restore',
+          30000,
+        );
+        assert.equal(blocked.chats, 0);
+        assert(!blocked.controls.submit && !blocked.controls['open-nav']);
+        await screen('recovering');
+      } finally {
+        relay.offline = false;
+      }
+      await until(
+        (s) => s.ready && s.chats === ready.chats + 1 && s.available === 4,
+        'Restore verified workspace automatically',
+        35000,
+      );
+      if ((await state()).messages !== 4) {
+        await button('open-nav');
+        await button('open-' + chat.id);
+      }
+      await until(
+        (s) => s.messages === 4 && s.draft === draft.length,
+        'Hydrate selected chat and draft',
+      );
+      await screen('restored');
+      await button('submit');
+      await until(
+        (s) => !s.draft && s.messages === 6 && s.outcome === 'complete',
+        'Complete restored draft',
+        30000,
+      );
+      await desktop.until(
+        (s) => !s.draft && !s.saving && s.messages === 6 && s.outcome === 'complete',
+        'No duplicate after reconnection',
+        20000,
+      );
+      const peer = await ctx.newPage();
+      await peer.goto(relay.origin + '/?qa=1');
+      await peer.waitForFunction(() => window.studioFrame?.ready);
+      await page.bringToFront();
       await button('open-nav');
       await until((s) => s.drawer, 'Phone navigation');
       await screen('drawer');
@@ -139,13 +202,29 @@ export async function exerciseViewer(desktop) {
       await screen('connections');
       await button('relay-configure');
       await button('sign-out');
-      const cleared = await until((s) => !s.ready && s.controls.pair, 'Sign out');
+      const cleared = await until(
+        (s) => !s.ready && s.relay === 'Disconnected' && s.controls.pair,
+        'Sign out',
+      );
       assert.equal(cleared.chats, 0);
       assert.equal(cleared.draft, 0);
       assert.equal(cleared.messages, 0);
       assert(!cleared.controls.submit && !cleared.panel);
+      await peer.bringToFront();
+      await peer.waitForFunction(
+        () =>
+          window.studioFrame?.relay === 'Disconnected' &&
+          !window.studioFrame.ready &&
+          !window.studioFrame.chats &&
+          !window.studioFrame.draft,
+      );
+      await peer.close();
+      await page.bringToFront();
       await page.reload();
-      await until((s) => !s.ready && s.controls.pair, 'Remain signed out on reload');
+      await until(
+        (s) => !s.ready && s.relay === 'Disconnected' && s.controls.pair,
+        'Remain signed out on reload',
+      );
       assert.deepEqual(errors, []);
       console.log(name, 'passed paired GPUI');
     } catch (e) {

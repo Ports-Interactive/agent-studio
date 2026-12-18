@@ -6,10 +6,14 @@ use studio_bridge::{Binding, Bridge, BridgeEvent as Event, Command, Phase, Prese
 use studio_domain::Patch;
 mod pairing;
 #[cfg(target_family = "wasm")]
+mod signed_out;
+#[cfg(target_family = "wasm")]
 mod viewer;
 
 #[derive(Default)]
 pub(super) struct Link {
+    #[cfg(target_family = "wasm")]
+    install: signed_out::Install,
     bridge: Option<Bridge>,
     phase: Option<Phase>,
     detail: String,
@@ -25,6 +29,9 @@ pub(super) struct Link {
     images: HashMap<String, String>,
 }
 impl Link {
+    pub(super) fn status(&self) -> Option<Phase> {
+        self.phase
+    }
     pub(super) fn send(&self, action: Command) -> Result<(), String> {
         self.bridge
             .as_ref()

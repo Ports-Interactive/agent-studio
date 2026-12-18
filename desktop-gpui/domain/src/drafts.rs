@@ -1,0 +1,317 @@
+//! Device drafts live outside the exported workspace. A clean scratch choice
+//! exists in memory until the user starts typing or switches away.
+use crate::{Fields, Location, Settings, decode, new_id, uuid};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc};
+
+const CLEARED_KEPT: u64 = 30 * 24 * 60 * 60 * 1000;
+
+#[derive(Default, Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scratch {
+    pub computer_id: String,
+    pub created_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Settings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+    #[serde(flatten)]
+    pub extra: Fields,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub key: String,
+    pub text: String,
+    pub updated_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scratch: Option<Scratch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<u64>,
+    #[serde(flatten)]
+    pub extra: Fields,
+}
+impl Draft {
+    pub fn id(&self) -> &str {
+        self.key
+            .split_once(':')
+            .map(|(_, id)| id)
+            .unwrap_or_default()
+    }
+    pub fn title(&self) -> String {
+        self.text
+            .lines()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(120)
+            .collect()
+    }
+    pub fn details(&self) -> Value {
+        let mut details = Value::Object(self.extra.clone());
+        if let Some(s) = &self.scratch {
+            details["scratch"] = json!(s);
+        }
+        details
+    }
+    fn normalize(&mut self) -> Result<(), String> {
+        self.extra
+            .retain(|k, _| matches!(k.as_str(), "mentions" | "mentionScope" | "staleMentions"));
+        let Some((prefix, id)) = self.key.split_once(':') else {
+            return Err("Invalid draft key.".into());
+        };
+        match prefix {
+            "chat" => {
+                uuid(id)?;
+                self.scratch = None;
+            }
+            "scratch" => {
+                uuid(id)?;
+                self.scratch.get_or_insert_with(|| Scratch {
+                    created_at: self.updated_at,
+                    ..Scratch::default()
+                });
+            }
+            "folder" | "computer" => {
+                let mut scratch = Scratch {
+                    computer_id: id.into(),
+                    created_at: self.updated_at,
+                    ..Scratch::default()
+                };
+                if prefix == "folder" {
+                    let mut parts = id.splitn(4, '/');
+                    let (Some(computer), Some(execution), Some(environment), Some(path)) =
+                        (parts.next(), parts.next(), parts.next(), parts.next())
+                    else {
+                        return Err("Invalid saved folder.".into());
+                    };
+                    uuid(computer)?;
+                    uuid(execution)?;
+                    uuid(environment)?;
+                    scratch.computer_id = computer.into();
+                    scratch.location = Some(Location {
+                        computer_id: computer.into(),
+                        environment_id: environment.into(),
+                        execution_environment_id: (execution != environment)
+                            .then(|| execution.into()),
+                        path: path.into(),
+                        extra: Fields::new(),
+                    });
+                }
+                self.key = format!("scratch:{}", new_id());
+                self.scratch = Some(scratch);
+            }
+            _ => return Err("Unknown draft key.".into()),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct Drafts {
+    items: HashMap<String, Arc<Draft>>,
+    cleared: HashMap<String, (u64, Option<u64>)>,
+    stamp: u64,
+    revision: u64,
+}
+impl Drafts {
+    pub fn open(mut data: Value, now: u64) -> Result<Self, String> {
+        let mut drafts = Self::default();
+        if data.is_null() {
+            return Ok(drafts);
+        }
+        if data["version"] != 1 {
+            return Err("Unsupported draft format.".into());
+        }
+        for item in data["drafts"]
+            .as_array_mut()
+            .ok_or("Invalid drafts.")?
+            .drain(..)
+        {
+            let mut draft: Draft = decode(item)?;
+            let original = draft.key.clone();
+            draft.normalize()?;
+            if draft.key != original {
+                drafts.revision += 1;
+            }
+            if !draft.text.is_empty()
+                && drafts
+                    .get(&draft.key)
+                    .is_none_or(|v| v.updated_at < draft.updated_at)
+            {
+                drafts.stamp = drafts.stamp.max(draft.updated_at);
+                drafts.items.insert(draft.key.clone(), Arc::new(draft));
+            }
+        }
+        for entry in data["cleared"].as_array().into_iter().flatten() {
+            let (Some(key), Some(at)) = (entry["key"].as_str(), entry["updatedAt"].as_u64()) else {
+                continue;
+            };
+            if now.saturating_sub(at) > CLEARED_KEPT || drafts.known_at(key) > at {
+                continue;
+            }
+            drafts.stamp = drafts.stamp.max(at);
+            drafts.items.remove(key);
+            drafts
+                .cleared
+                .insert(key.into(), (at, entry["shared"].as_u64()));
+        }
+        Ok(drafts)
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    fn known_at(&self, key: &str) -> u64 {
+        self.get(key)
+            .map(|d| d.updated_at)
+            .or_else(|| self.cleared.get(key).map(|v| v.0))
+            .unwrap_or_default()
+    }
+    pub fn get(&self, key: &str) -> Option<&Draft> {
+        self.items.get(key).map(Arc::as_ref)
+    }
+    pub fn text(&self, key: &str) -> &str {
+        self.get(key).map(|d| d.text.as_str()).unwrap_or_default()
+    }
+    pub fn scratches(&self) -> impl Iterator<Item = &Draft> {
+        self.items
+            .values()
+            .filter(|d| d.scratch.is_some())
+            .map(Arc::as_ref)
+    }
+    pub fn latest(&self) -> Option<&Draft> {
+        self.scratches().max_by_key(|d| d.updated_at)
+    }
+    pub fn set(&mut self, key: &str, text: String, scratch: Option<Scratch>, now: u64) -> bool {
+        let old = self.get(key);
+        if old.is_none_or(|d| d.text.is_empty()) && text.is_empty()
+            || old.is_some_and(|d| d.text == text && d.scratch == scratch)
+        {
+            return false;
+        }
+        let shared = old
+            .and_then(|d| d.shared)
+            .or_else(|| self.cleared.get(key).and_then(|v| v.1));
+        let extra = old.map(|d| d.extra.clone()).unwrap_or_default();
+        self.stamp = self.stamp.saturating_add(1).max(now);
+        self.revision += 1;
+        if text.is_empty() {
+            self.items.remove(key);
+            self.cleared.insert(key.into(), (self.stamp, shared));
+        } else {
+            self.cleared.remove(key);
+            self.items.insert(
+                key.into(),
+                Arc::new(Draft {
+                    key: key.into(),
+                    text,
+                    updated_at: self.stamp,
+                    scratch,
+                    shared,
+                    extra,
+                }),
+            );
+        }
+        true
+    }
+    /// Relay conflict resolution occurs before delivery. Local attachments are
+    /// held by the editor and never travel with these entries.
+    pub fn received(&mut self, mut entry: Value) -> Result<bool, String> {
+        let Some(key) = entry["key"].as_str().map(str::to_string) else {
+            return Err("Invalid draft.".into());
+        };
+        let Some(at) = entry["updatedAt"].as_u64() else {
+            return Err("Invalid draft time.".into());
+        };
+        if self.known_at(&key) > at {
+            return Ok(false);
+        }
+        if entry["cleared"] == true {
+            self.items.remove(&key);
+            self.cleared.insert(key, (at, Some(at)));
+        } else {
+            entry["shared"] = json!(at);
+            let mut item: Draft = decode(entry)?;
+            item.normalize()?;
+            self.cleared.remove(&key);
+            self.items.insert(key, Arc::new(item));
+        }
+        self.revision += 1;
+        self.stamp = self.stamp.max(at);
+        Ok(true)
+    }
+    pub fn saved(&self, now: u64) -> Value {
+        let mut items = self.items.values().collect::<Vec<_>>();
+        items.sort_by(|a, b| (&b.updated_at, &b.key).cmp(&(&a.updated_at, &a.key)));
+        let mut data = json!({"version":1,"drafts":items});
+        let mut cleared = self
+            .cleared
+            .iter()
+            .filter(|(_, pair)| now.saturating_sub(pair.0) <= CLEARED_KEPT)
+            .map(|(key, (at, shared))| {
+                let mut record = json!({"key":key,"updatedAt":at});
+                if let Some(known) = shared {
+                    record["shared"] = json!(known);
+                }
+                record
+            })
+            .collect::<Vec<_>>();
+        if !cleared.is_empty() {
+            cleared.sort_by_key(|item| std::cmp::Reverse(item["updatedAt"].as_u64()));
+            data["cleared"] = Value::Array(cleared);
+        }
+        data
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scratch_scope_and_clear_survive_an_older_clock() {
+        let mut d = Drafts::default();
+        let a = format!("scratch:{}", new_id());
+        let b = format!("chat:{}", new_id());
+        d.set(&a, " A\nB".into(), Some(Scratch::default()), 900);
+        d.set(&b, "reply".into(), None, 100);
+        assert_eq!(d.latest().unwrap().title(), "A");
+        let mut stored = d.saved(0);
+        assert_eq!(stored["drafts"][0]["key"], b);
+        stored["drafts"][0]["images"] = json!(["not saved"]);
+        let mut restored = Drafts::open(stored, 100).unwrap();
+        assert!(!restored.saved(100).to_string().contains("images"));
+        restored.set(&a, "".into(), None, 101);
+        assert!(restored.latest().is_none());
+        assert!(
+            !restored
+                .received(json!({"key":a,"updatedAt":901,"text":"obsolete"}))
+                .unwrap()
+        );
+        let reopened = Drafts::open(restored.saved(102), 102).unwrap();
+        assert_eq!(reopened.text(&a), "");
+        assert_eq!(reopened.text(&b), "reply");
+        assert!(reopened.saved(CLEARED_KEPT + 2000).get("cleared").is_none());
+    }
+    #[test]
+    fn migrate_paths_with_slashes_without_merging_new_chats() {
+        let sys = new_id();
+        let env = new_id();
+        let old = json!({"version":1,"drafts":[{"key":format!("folder:{sys}/{env}/{env}//home/me/src"),"text":"A","updatedAt":2},{"key":format!("computer:{sys}"),"text":"B","updatedAt":1}]});
+        let drafts = Drafts::open(old, 3).unwrap();
+        assert_eq!(drafts.scratches().count(), 2);
+        let first = drafts.latest().unwrap();
+        assert!(first.key.starts_with("scratch:"));
+        assert_eq!(
+            first
+                .scratch
+                .as_ref()
+                .unwrap()
+                .location
+                .as_ref()
+                .unwrap()
+                .path,
+            "/home/me/src"
+        );
+    }
+}

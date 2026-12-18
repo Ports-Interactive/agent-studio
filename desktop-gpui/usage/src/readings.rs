@@ -55,6 +55,42 @@ pub struct UsageReadings {
 }
 
 impl UsageReadings {
+    /// A cache read can finish after the first live update. In that case the
+    /// entire connection belongs to the new session, even on other models.
+    pub fn restore_missing(&mut self, cached: Self) {
+        let present = self
+            .readings
+            .values()
+            .filter_map(|v| v.connection_id.clone())
+            .collect::<HashSet<_>>();
+        for (key, value) in cached.readings {
+            if value.kept
+                && let Some(id) = value.connection_id.as_ref()
+                && !present.contains(id)
+                && !self.latest.contains_key(id)
+            {
+                self.readings.entry(key).or_insert(value);
+            }
+        }
+    }
+
+    /// Removing an account must also discard its live revision gate. A
+    /// replacement connection starts with its own identity and session.
+    pub fn retain_connections(&mut self, known: &HashMap<String, Provider>) -> bool {
+        let n = self.readings.len();
+        self.readings.retain(|_, s| {
+            s.connection_id.as_ref().and_then(|id| known.get(id)) == Some(&s.provider)
+        });
+        let current = self
+            .readings
+            .values()
+            .filter_map(|s| s.connection_id.as_ref())
+            .collect::<HashSet<_>>();
+        self.latest.retain(|id, _| current.contains(id));
+        self.retired.retain(|(id, _)| current.contains(id));
+        self.readings.len() != n
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

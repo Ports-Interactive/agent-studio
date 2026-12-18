@@ -3,7 +3,6 @@ use super::*;
 
 mod connections;
 mod folder;
-mod question;
 
 impl Studio {
     pub(super) fn dismiss_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -50,7 +49,6 @@ impl Studio {
                     .unwrap_or_default();
                 self.browse(path, w, cx);
             }
-            Panel::Question(id) => self.prepare_questions(&id, w, cx),
             Panel::Accounts | Panel::Usage => self.refresh_accounts(w, cx),
             Panel::Models if self.ws().model_list().is_empty() => {
                 self.account_info(self.ws().connection().to_owned(), w, cx)
@@ -118,6 +116,7 @@ impl Studio {
                 ws.views.remove(&id);
                 ws.attachments.remove(&key);
                 ws.search_results.retain(|s| s != &id);
+                self.reconcile_interviews(w, cx);
             }
             _ => return,
         }
@@ -445,7 +444,7 @@ impl Studio {
                 ("Resources", details, 540.)
             }
             Panel::Folder => ("Choose a folder", self.folder_view(width, cx), 794.),
-            Panel::Question(id) => ("Questions", self.question_view(id, cx), 536.),
+            Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
         };
         let manage = matches!(panel, Panel::Folder);
         let card = col()

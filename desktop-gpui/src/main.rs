@@ -21,6 +21,7 @@ mod chat;
 pub mod controls;
 pub mod device_prefs;
 mod engine;
+pub mod interview;
 mod preview;
 mod reasoning;
 #[cfg(not(target_family = "wasm"))]

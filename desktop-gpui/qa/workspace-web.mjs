@@ -80,6 +80,73 @@ export async function exerciseViewer(desktop) {
         5500,
       );
     };
+    const forms = async (chat) => {
+      const saved = () => desktop.saved().chats.find((c) => c.id === chat.id);
+      await type('[question]');
+      await button('submit');
+      await until((s) => s.controls['answer-0'] && !s.saving, 'Remote question');
+      await button('answer-0');
+      await screen('question');
+      await button('submit-answers');
+      await until((s) => s.outcome === 'complete' && s.messages === 10, 'Answered');
+      await desktop.until(
+        (s) => s.messages === 10 && s.outcome === 'complete' && !s.saving,
+        'Remote answer saved',
+      );
+      const receipt = saved().messages[9].questions[0];
+      assert.equal(receipt.status, 'answered');
+      assert.deepEqual(receipt.response.answers, [{ id: 'paint', values: ['Blue'] }]);
+      await type('[form]');
+      await button('submit');
+      const form = await until((s) => s.controls['interview-field-0'], 'Private form from host');
+      const [x, y, width, height] = form.controls['interview-field-0'];
+      await page.touchscreen.tap(x + width / 2, y + height - 16);
+      await page.keyboard.insertText('Horizon');
+      await screen('form');
+      assert.equal((await state()).draft, 0);
+      await button('interview-accept');
+      await until(
+        (s) => s.messages === 12 && s.outcome === 'complete' && !s.saving,
+        'Submit to originating connection',
+      );
+      await desktop.until(
+        (s) => s.messages === 12 && s.outcome === 'complete' && !s.saving,
+        'Remote form saved',
+      );
+      const result = saved();
+      assert.equal(result.messages[11].elicitations[0].status, 'accepted');
+      assert(!/Horizon|Enter a project|requestedSchema/.test(JSON.stringify(result)));
+      await screen('resolved');
+      await type('[plan]');
+      if (!(await state()).plan) await button('plan-mode');
+      await until((s) => s.plan, 'Select Plan');
+      await button('submit');
+      await until(
+        (s) => s.messages === 14 && s.controls['implement-plan'] && !s.saving,
+        'Completed remote plan',
+      );
+      const draft = 'Keep this draft';
+      await type(draft);
+      await screen('proposal');
+      await button('implement-plan');
+      await until(
+        (s) =>
+          s.messages === 16 &&
+          !s.plan &&
+          s.draft === draft.length &&
+          s.outcome === 'complete' &&
+          !s.saving,
+        'Build the plan with draft still in composer',
+      );
+      await desktop.until(
+        (s) => s.messages === 16 && s.outcome === 'complete' && !s.saving,
+        'Save Build turn on originating computer',
+      );
+      const messages = saved().messages;
+      assert.equal(messages[14].blocks[0].text, 'Please implement the plan.');
+      assert(messages[13].settings.planMode && !messages[15].settings.planMode);
+      await screen('implementation');
+    };
     const images = async (chat) => {
       const relative = engine === chromium ? 'icon-192.png' : 'icon-512.png';
       const file = fileURLToPath(new URL('../../static/icons/' + relative, import.meta.url));
@@ -88,6 +155,10 @@ export async function exerciseViewer(desktop) {
       const writes = () => relay.counts.get('PUT /v1/images/' + hash) ?? 0;
       const before = writes();
       if ((await state()).controls.expand) await button('expand');
+      await until(
+        (s) => s.models > 0 && s.controls['fast-mode'] && s.controls['attach-image'],
+        'Restore model capabilities',
+      );
       const chosen = page.waitForEvent('filechooser', { timeout: 8500 });
       await button('attach-image');
       await (await chosen).setFiles([file, file]);
@@ -283,6 +354,7 @@ export async function exerciseViewer(desktop) {
         20000,
       );
       await images(chat);
+      await forms(chat);
       const peer = await ctx.newPage();
       await peer.goto(relay.origin + '/?qa=1');
       await peer.waitForFunction(() => window.studioFrame?.ready);

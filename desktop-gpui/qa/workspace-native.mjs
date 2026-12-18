@@ -363,6 +363,139 @@ async function paired() {
     await relay.close();
   }
 }
+async function plans() {
+  const plan = async () => {
+    if (!frame.state.plan) await press('plan-mode');
+    await until((s) => s.plan && !s.saving, 'Select Plan mode');
+  };
+  const next = async () => {
+    await press('nav-add');
+    await until((s) => !s.messages && !s.draft, 'New chat');
+  };
+  const prompt = (text) => saved().chats.find((c) => c.messages[0]?.blocks[0]?.text === text);
+  await plan();
+  await send('[plan]');
+  await until(
+    (s) => !s.running && s.controls['implement-plan'] && !s.saving && s.messages === 2,
+    'Review a finished proposal',
+  );
+  const proposal = prompt('[plan]').messages[1].proposedPlans[0];
+  assert(proposal.complete);
+  assert.equal(
+    proposal.text,
+    '# Review changes\n\n1. Inspect the saved draft.\n2. Verify the result.',
+  );
+  const draft = 'Keep this draft';
+  await click(603, 593);
+  await type(draft);
+  await shot('proposal');
+  await press('implement-plan');
+  await until(
+    (s) => s.messages === 4 && !s.plan && s.outcome === 'complete' && !s.saving,
+    'Implement in Build mode',
+  );
+  assert(!frame.state.controls['implement-plan']);
+  assert.equal(frame.state.draft, draft.length);
+  const chat = prompt('[plan]');
+  assert(chat.messages[1].settings.planMode && !chat.messages[3].settings.planMode);
+  assert.equal(chat.messages[2].blocks[0].text, 'Please implement the plan.');
+  await shot('implementation');
+  await next();
+  await plan();
+  await send('[partial-plan]');
+  await until(
+    (s) => !s.running && s.outcome === 'error' && !s.saving,
+    'Incomplete plan failed without an implementation action',
+  );
+  assert(!frame.state.controls['implement-plan']);
+  assert.equal(prompt('[partial-plan]').messages[1].proposedPlans[0].complete, false);
+  await shot('partial');
+  const { fleet } = saved().meta;
+  const account = fleet.accounts.find((a) => a.provider === 'claude');
+  const connection = fleet.connections.find((c) => c.accountId === account.id);
+  for (const decision of ['Approve', 'Decline', 'Stop']) {
+    await next();
+    if (frame.state.provider !== 'claude') {
+      await press('location-2');
+      await press('agent-' + connection.id);
+    }
+    await until((s) => s.provider === 'claude' && !s.panel && s.models > 0, 'Use Claude');
+    await plan();
+    const request = '[approval] ' + decision;
+    await send(request);
+    await until(
+      (s) => s.questions === 1 && s.controls['interview-yes'] && s.controls['interview-no'],
+      'Claude requests approval',
+    );
+    await shot('review-' + decision);
+    await press(
+      decision === 'Stop' ? 'submit' : decision === 'Approve' ? 'interview-yes' : 'interview-no',
+    );
+    await until(
+      (s) =>
+        !s.running && s.outcome === (decision === 'Stop' ? 'cancelled' : 'complete') && !s.saving,
+      'Settle ' + decision,
+    );
+    assert(!frame.state.controls['interview-yes'] && !frame.state.controls['interview-no']);
+    const reply = prompt(request).messages[1];
+    const receipt = reply.questions[0];
+    assert.equal(receipt.planApproval.action, 'exit');
+    if (decision === 'Stop') assert.equal(receipt.status, 'cancelled');
+    else {
+      assert.equal(receipt.status, 'answered');
+      assert.deepEqual(receipt.response.answers, [{ id: 'approval', values: [decision] }]);
+      const expected =
+        decision === 'Approve' ? 'Plan approved.' : 'What should change in the plan?';
+      assert(reply.blocks.some((b) => b.type === 'markdown' && b.text === expected));
+    }
+    await shot('plan-' + decision);
+  }
+}
+
+async function forms() {
+  const awayAndBack = async (id) => {
+    await press('nav-add');
+    await until((s) => !s.messages && !s.draft, 'Leave the unanswered chat');
+    await press('open-' + id);
+    await until((s) => s.messages && s.running, 'Return while waiting for input');
+  };
+  await send('[question]');
+  await until((s) => s.questions === 1 && s.controls['answer-0'] && !s.saving, 'Receive request');
+  const id = saved().chats[0].id;
+  await press('answer-0');
+  await awayAndBack(id);
+  await shot('question-recalled');
+  await press('submit-answers');
+  await until(
+    (s) => !s.panel && !s.running && s.messages === 2 && s.outcome === 'complete' && !s.saving,
+    'Return original answer after changing chat',
+  );
+  const receipt = saved().chats[0].messages[1].questions[0];
+  assert.equal(receipt.status, 'answered');
+  assert.deepEqual(receipt.response.answers, [{ id: 'paint', values: ['Blue'] }]);
+  assert(!frame.state.controls['submit-answers']);
+  await send('[form]');
+  await until((s) => s.controls['interview-field-0'] && !s.saving, 'Read the private form');
+  await press('interview-accept');
+  await shot('required-field');
+  const [x, y, width, height] = frame.state.controls['interview-field-0'];
+  await click(x + width / 2, y + height - 15);
+  assert(await desktop.type(handle, 'Horizon', 18));
+  await awayAndBack(id);
+  await until((s) => s.controls['interview-field-0'], 'Return to form');
+  await shot('form-recalled');
+  assert.equal(frame.state.draft, 0);
+  await press('interview-accept');
+  await until(
+    (s) => !s.running && s.messages === 4 && s.outcome === 'complete' && !s.saving,
+    'Accept form after returning to chat',
+  );
+  await shot('resolved-form');
+  const result = saved();
+  assert.equal(result.chats[0].messages[3].elicitations[0].status, 'accepted');
+  assert(!/Horizon|Enter a project|requestedSchema/.test(JSON.stringify(result)));
+}
+
 async function attachments() {
   // Drive only this synthetic GPUI process and its own Windows common dialog.
   // No keys, clipboard, screenshots or listings from other windows.
@@ -466,6 +599,10 @@ try {
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
   if (process.argv.includes('--window')) {
     await windowJourney();
+  } else if (process.argv.includes('--plans')) {
+    await plans();
+  } else if (process.argv.includes('--forms')) {
+    await forms();
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (process.argv.includes('--paired')) {
@@ -501,8 +638,10 @@ try {
     );
     await send('[question]');
     await until((s) => s.questions === 1, 'Receive question', 7500);
+    await until((s) => s.controls['answer-0'], 'Inline choices');
+    await shot('inline-question');
     await press(/^answer-[a-f0-9-]{36}$/);
-    await until((s) => s.controls['submit-answers'], 'Question choices', 4500);
+    await until((s) => s.panel && s.controls['submit-answers'], 'Question choices', 4500);
     await shot('question');
     await press('answer-0');
     await press('submit-answers');
@@ -611,7 +750,11 @@ try {
     await shot('recovered');
   }
   await shutdown();
-  if (!process.argv.some((arg) => ['--start', '--paired', '--images', '--window'].includes(arg))) {
+  if (
+    !process.argv.some((arg) =>
+      ['--start', '--paired', '--images', '--window', '--forms', '--plans'].includes(arg),
+    )
+  ) {
     const original = saved().chats.find((c) => c.messages.length === 8);
     assert.equal(original.messages[2].blocks[0].text, 'Restored draft');
     assert.equal(original.messages[5].questions[0].status, 'answered');

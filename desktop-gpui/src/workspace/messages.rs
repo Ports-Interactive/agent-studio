@@ -11,7 +11,7 @@ fn elapsed(ms: u64) -> String {
         format!("{}h {}m {}s", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60)
     }
 }
-fn markdown(id: String, text: String, compact: bool, size: f32, streaming: bool) -> Div {
+pub(super) fn markdown(id: String, text: String, compact: bool, size: f32, streaming: bool) -> Div {
     let p = palette();
     let motion = if streaming {
         TextViewMotion::default()
@@ -105,12 +105,12 @@ impl Studio {
         let entity = cx.entity();
         let state = &self.chat().scroll;
         let feed_id = ws.active.clone();
-        let items = list(state.clone(), move |ix, _, app| {
+        let items = list(state.clone(), move |ix, w, app| {
             entity.update(app, |s, cx| {
                 if s.ws().active != feed_id {
                     return div().into_any_element();
                 }
-                s.chat_message(ix, width, compact, cx).into_any_element()
+                s.chat_message(ix, width, compact, w, cx).into_any_element()
             })
         })
         .size_full();
@@ -149,9 +149,11 @@ impl Studio {
         index: usize,
         width: f32,
         compact: bool,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         self.ensure_message_images(index, cx);
+        let forms = self.interview_rows(index, w, cx);
         let ws = self.ws();
         let p = palette();
         let Some(chat) = ws.selected() else {
@@ -245,23 +247,6 @@ impl Studio {
                     details = details.child(self.activity_rows(message, compact, cx));
                 }
             }
-            for plan in message.list("proposedPlans") {
-                if let Some(plan_text) = plan["text"].as_str() {
-                    details = details.child(
-                        markdown(
-                            format!("plan-{id}-{}", plan["id"]),
-                            plan_text.into(),
-                            compact,
-                            self.chat_size,
-                            false,
-                        )
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .rounded(radius(10.))
-                        .p(zoom_px(12.)),
-                    );
-                }
-            }
             if !text.is_empty() {
                 details = details.child(markdown(
                     format!("reply-{id}"),
@@ -271,20 +256,7 @@ impl Studio {
                     self.motion && message.running(),
                 ));
             }
-            for q in message
-                .list("questions")
-                .iter()
-                .filter(|q| q["status"] == "pending" && message.running())
-            {
-                let key = q["id"].as_str().unwrap_or_default().to_owned();
-                details = details.child(self.pill(
-                    format!("answer-{key}"),
-                    "Answer questions",
-                    true,
-                    cx,
-                    move |s, w, cx| s.show_panel(Panel::Question(key.clone()), w, cx),
-                ));
-            }
+            details = details.children(forms);
             if !message.running() {
                 if let Some(error) = message.get("usageLimit")["text"]
                     .as_str()
@@ -456,7 +428,10 @@ impl Studio {
         let p = palette();
         let time_key = format!("time-{}", message.id);
         let expanded = self.ws().expanded.contains(&time_key);
-        let time = if message.running() {
+        let requests = self.expand_interviews(message, cx);
+        let time = if !requests.is_empty() {
+            "Waiting for input".to_owned()
+        } else if message.running() {
             if message.get("resting")["until"].is_number() {
                 "Resting".into()
             } else {
@@ -472,7 +447,9 @@ impl Studio {
         } else {
             "Time unavailable".into()
         };
-        controls = controls.child(self.disclosure(time_key, time, expanded, cx));
+        controls = controls
+            .child(self.disclosure(time_key, time, expanded, cx))
+            .children(requests);
         let usage = message.get("usage");
         if expanded {
             for (k, title_text) in [

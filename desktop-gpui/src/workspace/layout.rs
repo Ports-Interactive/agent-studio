@@ -66,6 +66,9 @@ impl Studio {
     }
     pub(super) fn visit(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         let previous = self.ws().page;
+        if page != previous && previous == Page::Chats {
+            self.hide_interviews(cx);
+        }
         if previous == Page::Settings && page != previous {
             self.leave_appearance(cx);
         }
@@ -558,6 +561,7 @@ impl Studio {
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
             ,"provider":ws.ready.then(||ws.settings().provider.id()),
+            "plan":ws.ready && ws.settings().flag("planMode"),"fast":ws.ready && ws.settings().flag("fastMode"),
             "outcome":ws.selected().and_then(|c|c.messages.last()).map(|m|m.status),
             "questions":ws.selected().and_then(Conversation::running).map_or(0,|m|m.list("questions").iter().filter(|v|v["status"]=="pending").count())
         }));

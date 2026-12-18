@@ -76,6 +76,9 @@ impl Studio {
             self.leave_appearance(cx);
         }
         let previous = self.ws().active.clone();
+        if previous != id {
+            self.hide_interviews(cx);
+        }
         let settings = self.ws().store.meta.settings();
         let ws = self.ws_mut();
         ws.fresh = fresh.unwrap_or_default();
@@ -515,11 +518,34 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let request = matches!(
+            &event,
+            RunEvent::Question { .. }
+                | RunEvent::Elicitation { .. }
+                | RunEvent::ProposedPlan { .. }
+        );
+        let replaced = match &event {
+            RunEvent::Question { draft, .. } => draft.clone(),
+            _ => None,
+        };
         let update = self.ws_mut().store.apply(id, event);
         if update == Update::Ignored {
             return;
         }
-        if update.persisted() && update != Update::Clock {
+        if let Some(draft) = replaced {
+            self.ws_mut().forms.replace_draft(id, &draft);
+        }
+        if let Update::QuestionDraft {
+            details: Some(draft),
+            ..
+        } = &update
+        {
+            self.ws_mut().forms.accept_draft(id, draft.clone());
+        }
+        if request && update.persisted() {
+            self.reconcile_interviews(w, cx);
+            self.flush(w, cx);
+        } else if update.persisted() && update != Update::Clock {
             self.schedule_save(w, cx);
         }
         if matches!(update, Update::SkillsChanged)
@@ -540,6 +566,7 @@ impl Studio {
         let Some(task) = ws.running.remove(run_id) else {
             return;
         };
+        ws.forms.finish(run_id);
         #[cfg(not(target_family = "wasm"))]
         ws.advertise();
         let (status, error) = match result {
@@ -583,6 +610,7 @@ impl Studio {
                 self.take_back(item, w, cx);
             }
         }
+        self.reconcile_interviews(w, cx);
         if self.ws().active == owner {
             self.update_hint(w, cx);
             self.refresh_rows(false);

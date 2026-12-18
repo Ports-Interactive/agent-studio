@@ -611,6 +611,35 @@ impl Store {
         options: RunOptions,
         at: u64,
     ) -> Result<Run, String> {
+        self.start_message(id, input, options, false, at)
+    }
+
+    /// Only an explicit click on the newest complete Codex proposal changes
+    /// the following reply to Build. The composer is independent of this turn.
+    pub fn implement_plan(&mut self, id: &str, reply: &str, at: u64) -> Result<Run, String> {
+        if self
+            .get(id)
+            .is_none_or(|chat| !chat.implementable_plan(reply))
+        {
+            return Err("This plan is no longer the latest reply.".into());
+        }
+        self.start_message(
+            id,
+            Some(Input::from("Please implement the plan.")),
+            RunOptions::default(),
+            true,
+            at,
+        )
+    }
+
+    fn start_message(
+        &mut self,
+        id: &str,
+        input: Option<Input>,
+        options: RunOptions,
+        implementation: bool,
+        at: u64,
+    ) -> Result<Run, String> {
         let chat = self.get(id).ok_or("Chat unavailable.")?;
         if chat.running().is_some() {
             return Err("Reply already running.".into());
@@ -634,6 +663,9 @@ impl Store {
         let connection_id = conn.id.clone();
         let environment_id = self.meta.fleet.host_of(&conn.environment_id).to_owned();
         let mut settings = chat.settings.clone();
+        if implementation {
+            settings.extra.remove("planMode");
+        }
         if options.mission.is_some() {
             settings.extra.remove("persistent");
         }
@@ -656,6 +688,9 @@ impl Store {
             );
         }
         let chat = self.edit(id).expect("selected");
+        if implementation {
+            chat.settings.extra.remove("planMode");
+        }
         if let Some(input) = input {
             if chat.title.is_empty() {
                 let title = input.text.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -79,6 +79,7 @@ pub enum Event {
     },
     Question {
         question: Value,
+        draft: Option<String>,
     },
     QuestionDraft {
         draft: Option<String>,
@@ -500,7 +501,7 @@ impl Activity {
                 }
                 changed(current(m, &elicitation) && merge(m, "elicitations", elicitation))
             }
-            Question { question } => changed(merge(m, "questions", question)),
+            Question { question, .. } => changed(merge(m, "questions", question)),
             Visualization { visualization } => changed(merge(m, "visualizations", visualization)),
             Artifact {
                 artifact,

@@ -14,6 +14,7 @@ use studio_domain::{
 mod commands;
 mod composer;
 mod conversations;
+mod interviews;
 mod layout;
 mod media;
 mod messages;
@@ -151,9 +152,7 @@ pub(super) struct Workspace {
     field: Entity<InputState>,
     key_field: Entity<InputState>,
     folder: Value,
-    answers: HashMap<String, Vec<String>>,
-    question_steps: HashMap<String, usize>,
-    answer_fields: HashMap<String, Entity<InputState>>,
+    forms: interviews::Book,
     active: String,
     fresh: Scratch,
     views: HashMap<String, Chat>,
@@ -215,9 +214,7 @@ impl Workspace {
             active: String::new(),
             fresh: Scratch::default(),
             folder: Value::Null,
-            answers: HashMap::new(),
-            question_steps: HashMap::new(),
-            answer_fields: HashMap::new(),
+            forms: Default::default(),
             views: HashMap::new(),
             expanded: HashSet::new(),
             attachments: HashMap::new(),

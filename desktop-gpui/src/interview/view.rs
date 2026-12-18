@@ -20,6 +20,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 type PlanRenderer = Box<dyn Fn(&str, &mut Window, &mut App) -> AnyElement>;
+type ProbeRenderer = Box<dyn Fn(String) -> AnyElement>;
 enum Widget {
     Text(Entity<InputState>),
     Select(Entity<Picker>),
@@ -35,6 +36,7 @@ pub struct Interview {
     heading: FocusHandle,
     fields: Vec<Widget>,
     plan: Option<PlanRenderer>,
+    probe: Option<ProbeRenderer>,
     scroll: Option<ScrollHandle>,
     anchors: Vec<ScrollAnchor>,
     expanded: bool,
@@ -50,6 +52,7 @@ impl Interview {
             heading: cx.focus_handle(),
             fields: Vec::new(),
             plan: None,
+            probe: None,
             scroll: None,
             anchors: Vec::new(),
             expanded: true,
@@ -68,6 +71,11 @@ impl Interview {
     }
     pub fn motion(mut self, enabled: bool) -> Self {
         self.motion = enabled;
+        self
+    }
+    /// Only optional geometry markers. Never expose a title, answer or private schema.
+    pub(crate) fn inspect(mut self, mark: impl Fn(String) -> AnyElement + 'static) -> Self {
+        self.probe = Some(Box::new(mark));
         self
     }
     pub fn track_parent(mut self, scroll: ScrollHandle) -> Self {
@@ -416,13 +424,22 @@ impl Interview {
         enabled: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        text_button(id, text, style).flex_none().map(|d| {
-            if self.state.editable() && enabled {
-                d.on_click(cx.listener(move |s, _, w, cx| s.send(action, w, cx)))
-            } else {
-                inert(d).opacity(0.5)
-            }
-        })
+        text_button(id, text, style)
+            .flex_none()
+            .when_some(self.probe.as_ref(), |d, mark| {
+                d.child(mark(if id == "send" {
+                    "submit-answers".into()
+                } else {
+                    format!("interview-{id}")
+                }))
+            })
+            .map(|d| {
+                if self.state.editable() && enabled {
+                    d.on_click(cx.listener(move |s, _, w, cx| s.send(action, w, cx)))
+                } else {
+                    inert(d).opacity(0.5)
+                }
+            })
     }
     fn question_view(&self, q: &Questions, cx: &Context<Self>) -> Div {
         let p = palette();
@@ -574,6 +591,9 @@ impl Interview {
                 for (i, opt) in item.options.iter().enumerate() {
                     let checked = selected.contains(&opt.label);
                     let mut choice = command(("option", i), opt.label.clone(), ButtonKind::Quiet)
+                        .when_some(self.probe.as_ref(), |d, mark| {
+                            d.child(mark(format!("answer-{i}")))
+                        })
                         .w_full()
                         .items_start()
                         .justify_start()
@@ -869,6 +889,9 @@ impl Interview {
         }
         content
             .id(("mcp-field", index))
+            .when_some(self.probe.as_ref(), |d, mark| {
+                d.child(mark(format!("interview-field-{index}")))
+            })
             .anchor_scroll(self.anchors.get(index).cloned())
     }
     fn mcp(&self, server: &str, body: Option<&Private>, cx: &Context<Self>) -> Div {

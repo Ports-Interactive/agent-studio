@@ -370,6 +370,7 @@ impl Studio {
                     }
                 }
                 self.ws_mut().select_default();
+                self.reconcile_interviews(w, cx);
                 self.update_hint(w, cx);
                 self.flush(w, cx);
                 if first || meta.is_some() {

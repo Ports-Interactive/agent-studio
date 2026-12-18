@@ -1,0 +1,496 @@
+//! Bind one rendered form to one public receipt. Widget contents (including
+//! private MCP fields) stay in the entity and never enter the domain model.
+use super::*;
+use interview::{Interview, Response, Target, Ticket};
+use studio_domain::Message;
+
+#[derive(Default)]
+pub(super) struct Book {
+    forms: HashMap<Key, Entry>,
+    drafts: HashMap<String, Vec<Value>>,
+}
+#[derive(Eq, Hash, PartialEq, Clone)]
+struct Key {
+    chat: String,
+    message: String,
+    kind: &'static str,
+    request: String,
+}
+struct Entry {
+    form: Entity<Interview>,
+    target: Target,
+    revision: u64,
+    state: String,
+    origin: [Value; 3],
+}
+
+fn origin(receipt: &Value) -> [Value; 3] {
+    ["runId", "mode", "serverName"].map(|k| receipt[k].clone())
+}
+
+impl Book {
+    pub(super) fn replace_draft(&mut self, run: &str, id: &str) {
+        let drafts = self.drafts.entry(run.to_owned()).or_default();
+        if let Some(previous) = drafts.iter_mut().find(|d| d["id"] == id) {
+            previous["revision"] = json!(
+                previous["revision"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_add(1)
+            );
+            previous["closed"] = json!(true);
+            previous["questions"] = json!([]);
+        } else {
+            drafts.push(json!({"id":id,"revision":1,"questions":[],"closed":true}));
+        }
+    }
+    pub(super) fn accept_draft(&mut self, run: &str, mut draft: Value) {
+        let Some(id) = draft["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(rev) = draft["revision"].as_u64().filter(|v| *v > 0) else {
+            return;
+        };
+        let Some(questions) = draft["questions"].as_array_mut() else {
+            return;
+        };
+        for (i, q) in questions.iter_mut().enumerate() {
+            if !q.is_object() {
+                return;
+            }
+            q["id"] = json!(format!("q{}", i + 1));
+        }
+        let drafts = self.drafts.entry(run.to_owned()).or_default();
+        if let Some(prev) = drafts.iter_mut().find(|d| d["id"] == id) {
+            if prev["closed"] != true && rev > prev["revision"].as_u64().unwrap_or_default() {
+                *prev = draft;
+            }
+        } else {
+            drafts.push(draft);
+        }
+    }
+    pub(super) fn finish(&mut self, run: &str) {
+        self.drafts.remove(run);
+    }
+}
+impl Workspace {
+    fn form_target(&self, chat: &str, m: &Message, receipt: &Value) -> Target {
+        let Some(run) = m
+            .run_id
+            .as_deref()
+            .filter(|_| m.running() && receipt["status"] == "pending")
+        else {
+            return Target::History;
+        };
+        let conn = m.settings.as_ref().and_then(|v| v.connection_id.as_deref());
+        let Some(id) = conn.filter(|id| self.store.meta.fleet.connection(id).is_some()) else {
+            return Target::History;
+        };
+        if self
+            .running
+            .get(run)
+            .is_some_and(|task| task.stopping || task.connection != id)
+            || self.local(id) && self.store.owner(run) != Some(chat)
+            || self.store.get(chat).and_then(Conversation::active_run) != Some(run)
+        {
+            return Target::History;
+        }
+        Target::chat(chat, run, Some(id))
+    }
+    fn matches_form(&self, key: &Key, entry: &Entry) -> bool {
+        let Some(m) = self
+            .store
+            .get(&key.chat)
+            .and_then(Conversation::running)
+            .filter(|m| m.id == key.message)
+        else {
+            return false;
+        };
+        if key.kind == "writing" {
+            return m
+                .run_id
+                .as_deref()
+                .and_then(|run| self.forms.drafts.get(run))
+                .is_some_and(|list| {
+                    list.iter()
+                        .any(|v| v["id"] == key.request && v["closed"] != true)
+                });
+        }
+        m.list(key.kind).iter().any(|r| {
+            r["id"] == key.request
+                && r["revision"] == entry.revision
+                && r["status"] == entry.state
+                && origin(r) == entry.origin
+                && self.form_target(&key.chat, m, r) == entry.target
+        })
+    }
+    fn valid_answer(&self, key: &Key, ticket: &Ticket) -> bool {
+        if self.sync.closing || !self.ready || self.error.is_some() {
+            return false;
+        }
+        let Some(entry) = self.forms.forms.get(key) else {
+            return false;
+        };
+        key.chat == ticket.conversation_id
+            && key.request == ticket.request_id
+            && entry.revision == ticket.revision
+            && entry.target
+                == Target::chat(
+                    &ticket.conversation_id,
+                    &ticket.run_id,
+                    ticket.connection_id.as_deref(),
+                )
+            && self.matches_form(key, entry)
+    }
+    fn panel_form(&self, id: &str) -> Option<&Entry> {
+        let message = self.selected()?.running()?;
+        self.forms.forms.iter().find_map(|(key, e)| {
+            (key.chat == self.active
+                && key.message == message.id
+                && key.request == id
+                && matches!(&e.target, Target::Chat { .. }))
+            .then_some(e)
+        })
+    }
+}
+
+impl Studio {
+    pub(super) fn expanded_form(&self, id: &str) -> Div {
+        col()
+            .w_full()
+            .min_w_0()
+            .when_some(self.ws().panel_form(id), |d, entry| {
+                d.child(entry.form.clone())
+            })
+    }
+    pub(super) fn hide_interviews(&mut self, cx: &mut Context<Self>) {
+        let active = self.ws().active.clone();
+        self.ws_mut().forms.forms.retain(|key, entry| {
+            if key.chat != active {
+                return true;
+            }
+            entry.form.update(cx, |v, cx| v.hide(cx));
+            matches!(entry.target, Target::Chat { .. })
+        });
+    }
+    pub(super) fn reconcile_interviews(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        let stale = ws
+            .forms
+            .forms
+            .iter()
+            .filter(|(key, entry)| match &entry.target {
+                Target::History => ws.active != key.chat || ws.store.get(&key.chat).is_none(),
+                _ => !ws.matches_form(key, entry),
+            })
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in stale {
+            if let Some(old) = self.ws_mut().forms.forms.remove(&key) {
+                old.form.update(cx, |form, cx| form.close(cx));
+            }
+        }
+        if let Some(Panel::Question(id)) = &self.ws().panel
+            && self.ws().panel_form(id).is_none()
+        {
+            self.dismiss_panel(w, cx);
+        }
+    }
+    fn deliver_answer(
+        &mut self,
+        key: Key,
+        form: Entity<Interview>,
+        response: &Response,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ticket = response.ticket().clone();
+        if !form.read(cx).current(&ticket) {
+            return;
+        }
+        if !self.ws().valid_answer(&key, &ticket) {
+            form.update(cx, |f, cx| f.close(cx));
+            self.reconcile_interviews(w, cx);
+            return;
+        }
+        #[cfg(target_family = "wasm")]
+        if let Response::OpenPage { url, .. } = response {
+            let result = web_sys::window()
+                .ok_or("Page unavailable.".to_string())
+                .and_then(|win| {
+                    win.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer")
+                        .map(|_| Value::Null)
+                        .map_err(|_| "Could not open page.".to_owned())
+                });
+            form.update(cx, |f, cx| f.settle(&ticket, result, w, cx));
+            return;
+        }
+        let complete = matches!(
+            response,
+            Response::AnswerChat { .. } | Response::Elicitation { .. }
+        );
+        let (command, args) = response.payload();
+        let handle = form.downgrade();
+        self.request(command, args, w, cx, move |s, result, w, cx| {
+            let Some(form) = handle.upgrade().filter(|f| f.read(cx).current(&ticket)) else {
+                return;
+            };
+            if !s.ws().valid_answer(&key, &ticket) {
+                form.update(cx, |f, cx| f.close(cx));
+                return;
+            }
+            let accepted = result.is_ok() && complete;
+            form.update(cx, |f, cx| f.settle(&ticket, result, w, cx));
+            if accepted
+                && s.ws().active == key.chat
+                && s.ws().panel == Some(Panel::Question(key.request))
+            {
+                s.dismiss_panel(w, cx);
+            }
+            cx.notify();
+        });
+    }
+    fn ensure_form(
+        &mut self,
+        m: &Message,
+        kind: &'static str,
+        receipt: &Value,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let id = receipt["id"].as_str()?.to_string();
+        let ws = self.ws();
+        let key = Key {
+            chat: ws.active.clone(),
+            message: m.id.clone(),
+            kind,
+            request: id.clone(),
+        };
+        let target = if kind == "writing" {
+            Target::Writing
+        } else {
+            ws.form_target(&key.chat, m, receipt)
+        };
+        let active = matches!(&target, Target::Chat { .. });
+        let revision = receipt["revision"].as_u64().unwrap_or_default();
+        let status = receipt["status"].as_str().unwrap_or_default();
+        let form = if let Some(entry) = self.ws_mut().forms.forms.get_mut(&key) {
+            if entry.target != target
+                || entry.revision != revision
+                || entry.state != status
+                || entry.origin != origin(receipt)
+            {
+                entry.form.update(cx, |f, cx| {
+                    f.set_request(target.clone(), receipt.clone(), w, cx)
+                });
+                entry.revision = revision;
+                entry.target = target;
+                entry.state = status.to_owned();
+                entry.origin = origin(receipt);
+            }
+            entry.form.clone()
+        } else {
+            let motion = self.motion;
+            let probe = self.ws().inspect.clone();
+            let render_id = format!("approval-{}-{id}", m.id);
+            let form = cx.new(|cx| {
+                let mut form = Interview::new(target.clone(), receipt.clone(), w, cx)
+                    .render_plan(move |text, w, _| {
+                        messages::markdown(
+                            render_id.clone(),
+                            text.to_owned(),
+                            Self::compact(w),
+                            chat_px(15.).into(),
+                            false,
+                        )
+                        .into_any_element()
+                    })
+                    .motion(motion);
+                if let Some(probe) = probe {
+                    form = form.inspect(move |key| probe.bounds(key.into()).into_any_element());
+                }
+                form
+            });
+            let owner = key.clone();
+            cx.subscribe_in(&form, w, move |s, form, r: &Response, w, cx| {
+                s.deliver_answer(owner.clone(), form.clone(), r, w, cx)
+            })
+            .detach();
+            self.ws_mut().forms.forms.insert(
+                key,
+                Entry {
+                    form: form.clone(),
+                    target,
+                    revision,
+                    state: status.to_owned(),
+                    origin: origin(receipt),
+                },
+            );
+            form
+        };
+        if form.read(cx).hidden() {
+            return None;
+        }
+        let expanded = self.ws().panel == Some(Panel::Question(id.clone())) && active;
+        Some(col().w_full().min_w_0().when(!expanded, |d| d.child(form)))
+    }
+    pub(super) fn expand_interviews(&self, m: &Message, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        if !m.running() {
+            return Vec::new();
+        }
+        m.list("questions")
+            .iter()
+            .chain(m.list("elicitations"))
+            .filter_map(|r| {
+                let id = r["id"].as_str()?.to_owned();
+                let entry = self.ws().panel_form(&id)?;
+                if !entry.form.read(cx).active()
+                    || self.ws().panel == Some(Panel::Question(id.clone()))
+                {
+                    return None;
+                }
+                Some(self.symbol(
+                    format!("answer-{id}"),
+                    "Expand request",
+                    "maximize-2",
+                    cx,
+                    move |s, w, cx| s.show_panel(Panel::Question(id.clone()), w, cx),
+                ))
+            })
+            .collect()
+    }
+    pub(super) fn interview_rows(
+        &mut self,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let mut out = Vec::new();
+        let Some(m) = self
+            .ws()
+            .selected()
+            .and_then(|c| c.messages.get(index))
+            .cloned()
+        else {
+            return out;
+        };
+        if m.role != domain::Role::Assistant {
+            return out;
+        }
+        for q in m.list("questions") {
+            if q["status"] == "answered" && !q["planApproval"].is_object() {
+                continue;
+            }
+            out.extend(self.ensure_form(&m, "questions", q, w, cx));
+        }
+        if m.running()
+            && let Some(drafts) = m
+                .run_id
+                .as_ref()
+                .and_then(|run| self.ws().forms.drafts.get(run))
+                .cloned()
+        {
+            for draft in drafts.iter().filter(|d| d["closed"] != true) {
+                let id = format!("claude:{}", draft["id"].as_str().unwrap_or_default());
+                if m.blocks
+                    .iter()
+                    .filter_map(|b| b.tool())
+                    .any(|t| t["id"] == id && t["status"] != "running")
+                {
+                    continue;
+                }
+                out.extend(self.ensure_form(&m, "writing", draft, w, cx));
+            }
+        }
+        for plan in m.list("proposedPlans") {
+            if let Some(body) = plan["text"].as_str() {
+                let text = messages::markdown(
+                    format!("proposal-{}-{}", m.id, plan["id"]),
+                    body.to_string(),
+                    Self::compact(w),
+                    self.chat_size,
+                    self.motion && m.running(),
+                );
+                out.push(interview::proposed_plan(
+                    text,
+                    plan["complete"] == true && plan["truncated"] != true,
+                    m.running(),
+                ));
+            }
+        }
+        if !m.list("proposedPlans").is_empty()
+            && self
+                .ws()
+                .selected()
+                .is_some_and(|c| c.implementable_plan(&m.id))
+            && self.check_send(&self.ws().active).is_ok()
+        {
+            let id = self.ws().active.clone();
+            let reply = m.id.clone();
+            out.push(
+                row()
+                    .flex_wrap()
+                    .gap(zoom_px(10.))
+                    .child(title("Implement this plan?", 13., palette().txt))
+                    .child(self.pill(
+                        "implement-plan",
+                        "Yes, implement this plan",
+                        true,
+                        cx,
+                        move |s, w, cx| {
+                            if s.ws().active != id {
+                                return;
+                            }
+                            match s.check_send(&id).and_then(|_| {
+                                s.ws_mut().store.implement_plan(&id, &reply, millis())
+                            }) {
+                                Ok(run) => s.start_send(run, false, w, cx),
+                                Err(e) => s.warn(e, cx),
+                            }
+                        },
+                    )),
+            );
+        }
+        for r in m.list("elicitations") {
+            out.extend(self.ensure_form(&m, "elicitations", r, w, cx));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Book;
+    use serde_json::json;
+
+    #[test]
+    fn question_drafts_are_ephemeral_ordered_and_run_scoped() {
+        let mut forms = Book::default();
+        let value = |revision| {
+            json!({"id":"call","revision":revision,
+            "questions":[{"question":"Choose"}]})
+        };
+        forms.accept_draft("a", value(2));
+        forms.accept_draft("b", value(1));
+        forms.accept_draft("a", value(1));
+        assert_eq!(forms.drafts["a"][0]["revision"], 2);
+        assert_eq!(forms.drafts["a"][0]["questions"][0]["id"], "q1");
+        forms.replace_draft("a", "call");
+        forms.accept_draft("a", value(4));
+        assert_eq!(
+            forms.drafts["a"][0],
+            json!({"id":"call", "revision":3,
+                "questions":[],"closed":true})
+        );
+        assert_eq!(forms.drafts["b"][0]["revision"], 1);
+        forms.finish("a");
+        assert!(!forms.drafts.contains_key("a"));
+        forms.replace_draft("other", "call");
+        forms.accept_draft("other", value(3));
+        assert_eq!(forms.drafts["other"][0]["closed"], true);
+    }
+}

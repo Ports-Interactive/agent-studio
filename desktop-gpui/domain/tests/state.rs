@@ -61,6 +61,54 @@ fn send(s: &mut Store, id: &str) -> Run {
     s.start(id, Some(Input::from("Hello")), RunOptions::default(), 2)
         .unwrap()
 }
+#[test]
+fn codex_proposal_requires_the_completed_last_turn_and_an_explicit_action() {
+    let (mut store, id, other) = fixture();
+    for chat in [&id, &other] {
+        store
+            .edit(chat)
+            .unwrap()
+            .settings
+            .extra
+            .insert("planMode".into(), json!(true));
+        let run = send(&mut store, chat);
+        let reply = run.chat.running().unwrap().id.clone();
+        let proposal =
+            json!({"id":new_id(),"revision":1,"text":"Review and change","complete":true});
+        store.apply(
+            &run.run_id,
+            Event::ProposedPlan {
+                proposed_plan: proposal,
+            },
+        );
+        assert!(store.implement_plan(chat, &reply, 4).is_err());
+        store.finish(&run.run_id, Status::Complete, None, None, 5);
+        assert!(store.implement_plan(chat, "older", 6).is_err());
+        assert!(store.get(chat).unwrap().settings.flag("planMode"));
+        if *chat == other {
+            assert!(store.implement_plan(chat, &reply, 7).is_err());
+            continue;
+        }
+        let actual = store.implement_plan(chat, &reply, 7).unwrap();
+        assert_eq!(actual.chat.messages[2].text(), "Please implement the plan.");
+        assert!(
+            actual.chat.messages[1]
+                .settings
+                .as_ref()
+                .unwrap()
+                .flag("planMode")
+        );
+        assert!(!actual.chat.settings.flag("planMode"));
+        assert!(
+            !actual.chat.messages[3]
+                .settings
+                .as_ref()
+                .unwrap()
+                .flag("planMode")
+        );
+        assert!(store.implement_plan(chat, &reply, 8).is_err());
+    }
+}
 fn event(v: Value) -> Event {
     decode(v).unwrap()
 }

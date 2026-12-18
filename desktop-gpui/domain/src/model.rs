@@ -496,6 +496,21 @@ impl Chat {
     pub fn active_run(&self) -> Option<&str> {
         self.running()?.run_id.as_deref()
     }
+    pub fn implementable_plan(&self, reply: &str) -> bool {
+        self.settings.provider == Provider::Codex
+            && self.messages.last().is_some_and(|m| {
+                m.id == reply
+                    && m.role == Role::Assistant
+                    && m.status == Status::Complete
+                    && m.settings
+                        .as_ref()
+                        .is_some_and(|s| s.provider == Provider::Codex && s.flag("planMode"))
+                    && m.list("proposedPlans").iter().any(|plan| {
+                        plan["complete"] == true
+                            && plan["text"].as_str().is_some_and(|v| !v.trim().is_empty())
+                    })
+            })
+    }
     pub fn archived(&self) -> bool {
         self.flag("archived")
     }

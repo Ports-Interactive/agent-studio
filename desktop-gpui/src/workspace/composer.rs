@@ -213,6 +213,9 @@ impl Studio {
                     d.bg(rgba(p.active)).border_1().border_color(rgb(p.accent))
                 }),
             );
+        } else if !ws.models.contains_key(ws.connection()) && ws.authenticated(ws.connection()) {
+            // Keep attachment and template targets still until model capabilities arrive.
+            tools = tools.child(div().size(control_px(32.)).flex_none());
         }
         tools = tools
             .child(self.symbol(

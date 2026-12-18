@@ -1,0 +1,43 @@
+[package]
+name = "studio-surfaces"
+version = "2.0.0-dev.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+async-channel = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+uuid = { version = "1", features = ["v4", "js"] }
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"
+] }
+base64 = "0.22"
+
+[target.'cfg(target_family="wasm")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Location", "Document", "HtmlElement", "HtmlIFrameElement", "Element",
+    "Node", "CssStyleDeclaration", "EventTarget", "MessageEvent",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile = "3"
+
+[[example]]
+name = "browser"
+crate-type = ["cdylib"]
+
+[profile.dev]
+debug = 0

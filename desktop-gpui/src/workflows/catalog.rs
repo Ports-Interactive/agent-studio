@@ -42,11 +42,13 @@ impl ChatInfo {
     pub fn of(chat: &Chat, hidden: bool) -> Self {
         let reply = chat.messages.last().filter(|m| m.running());
         let asking = reply.is_some_and(|reply| {
-            reply
-                .extra
-                .get("questions")
-                .and_then(Value::as_array)
-                .is_some_and(|qs| qs.iter().any(|q| q["status"] == "pending"))
+            ["questions", "elicitations"].iter().any(|key| {
+                reply
+                    .extra
+                    .get(*key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|qs| qs.iter().any(|q| q["status"] == "pending"))
+            })
         });
         let activity = reply.map(|reply| {
             if asking {
@@ -379,13 +381,16 @@ mod tests {
     }
     #[test]
     fn viewer_prefers_online_server_and_excludes_wsl() {
-        let mut meta = Meta::default();
-        meta.fleet=studio_domain::decode(json!({"computers":[],"connections":[],"accounts":[],"environments":[
+        let fleet=studio_domain::decode(json!({"computers":[],"connections":[],"accounts":[],"environments":[
             {"id":"guest","name":"Ubuntu","computerId":"e","platform":"wsl","discoveredOn":"local"},
             {"id":"local","name":"PC","computerId":"e","platform":"windows"},
             {"id":"box","name":"First","computerId":"s","platform":"linux"},
             {"id":"cloud","name":"Second","computerId":"s2","platform":"linux"}
         ]})).unwrap();
+        let meta = Meta {
+            fleet,
+            ..Default::default()
+        };
         let c = Catalog::from_meta(&meta, "", |id| id != "box", |id| id != "local");
         assert_eq!(c.default_driver, "cloud");
         assert_eq!(c.drivers().count(), 3);

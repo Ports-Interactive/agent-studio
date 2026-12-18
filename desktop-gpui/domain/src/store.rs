@@ -417,6 +417,40 @@ impl Store {
         self.dirty.insert(id.into(), self.revision);
         Some(Arc::make_mut(entry))
     }
+    /// Swap a validated history prepared on a worker. The snapshot pins the
+    /// source, so an edit, incoming sync, hydration or a new reply in the
+    /// meantime invalidates the operation. Keep the original Arc for rollback
+    /// without cloning a large serialized rewind suffix on the window thread.
+    pub fn replace_idle(
+        &mut self,
+        expected: &Arc<Chat>,
+        replacement: Arc<Chat>,
+    ) -> Result<(), String> {
+        let id = &expected.id;
+        if self.is_light(id) {
+            return Err("Loading saved work.".into());
+        }
+        let entry = self.chats.get_mut(id).ok_or("Chat unavailable.")?;
+        if !Arc::ptr_eq(entry, expected)
+            || replacement.id != *id
+            || replacement.settings != expected.settings
+            || replacement.location != expected.location
+        {
+            return Err("The conversation changed. Try again.".into());
+        }
+        if self.live.values().any(|run| run.chat_id == *id)
+            || expected.running().is_some()
+            || replacement.running().is_some()
+        {
+            return Err("Wait for the reply to finish.".into());
+        }
+        *entry = replacement;
+        self.navigation += 1;
+        self.revision += 1;
+        self.local = self.revision;
+        self.dirty.insert(id.clone(), self.revision);
+        Ok(())
+    }
     pub fn meta_mut(&mut self) -> &mut Meta {
         self.navigation += 1;
         self.revision += 1;
@@ -856,5 +890,74 @@ impl Fleet {
         self.environment(id)
             .and_then(|env| env.get("discoveredOn").as_str())
             .unwrap_or(id)
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    #[test]
+    fn compare_and_swap_keeps_history_snapshots_and_rollback_local() {
+        let mut store = Store::default();
+        let chat = Chat::new(Settings::default(), None, 1);
+        let id = chat.id.clone();
+        store.load(chat, vec![]).unwrap();
+        let original = store.snapshot(&id).unwrap();
+        let mut next = (*original).clone();
+        next.extra.insert("historyRevision".into(), json!(1));
+        let next = Arc::new(next);
+        let nav = store.navigation_revision();
+        store.replace_idle(&original, next.clone()).unwrap();
+        assert!(store.navigation_revision() > nav);
+        let saved = store.outgoing().unwrap();
+        assert!(Arc::ptr_eq(&saved.upsert[0], &next));
+        assert_eq!(saved.upsert.len(), 1);
+        let revision = store.revision();
+        assert!(store.replace_idle(&original, next.clone()).is_err());
+        assert_eq!(store.revision(), revision);
+        store.replace_idle(&next, original.clone()).unwrap();
+        store.saved(saved.revision);
+        assert!(Arc::ptr_eq(&store.outgoing().unwrap().upsert[0], &original));
+        assert_eq!(saved.upsert[0].get("historyRevision"), 1);
+        store.edit(&id).unwrap().title = "Changed while saving".into();
+        assert!(store.replace_idle(&original, next).is_err());
+        assert_eq!(store.get(&id).unwrap().title, "Changed while saving");
+    }
+
+    #[test]
+    fn replacement_cannot_change_owners_or_overwrite_live_or_partial_chats() {
+        let mut store = Store::default();
+        let mut chat = Chat::new(Settings::default(), None, 1);
+        let id = chat.id.clone();
+        store.load(chat.clone(), vec![]).unwrap();
+        let before = store.snapshot(&id).unwrap();
+        let other = Chat::new(Settings::default(), None, 2);
+        assert!(store.replace_idle(&before, Arc::new(other)).is_err());
+        let mut switched = chat.clone();
+        switched.settings.connection_id = Some(new_id());
+        assert!(store.replace_idle(&before, Arc::new(switched)).is_err());
+        let reply = Message::reply(chat.settings.clone(), 3);
+        let message = reply.id.clone();
+        chat.messages.push(Arc::new(reply));
+        let live = Arc::new(chat.clone());
+        assert!(store.replace_idle(&before, live.clone()).is_err());
+        store
+            .receive(None, vec![live.clone()], &[], Default::default(), false)
+            .unwrap();
+        assert!(store.replace_idle(&live, before.clone()).is_err());
+        Arc::make_mut(&mut chat.messages[0]).finish(Status::Complete, None, None);
+        let light = Arc::new(chat);
+        store
+            .receive(
+                None,
+                vec![light.clone()],
+                &[],
+                [(id, vec![message])].into(),
+                false,
+            )
+            .unwrap();
+        assert!(store.replace_idle(&light, before).is_err());
+        assert!(!store.unsaved());
     }
 }

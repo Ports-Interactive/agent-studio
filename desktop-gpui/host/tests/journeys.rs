@@ -2,6 +2,8 @@
 //! protocol fixtures. This executable is also the helper process under test.
 #[path = "claude/journey.rs"]
 mod claude;
+#[path = "installed/journey.rs"]
+mod installed;
 mod support;
 use claude::claude_journey;
 #[path = "gemini/journey.rs"]
@@ -35,6 +37,14 @@ fn main() {
         }
         Some("--prepare") => {
             support::prepare(Path::new(&args.next().expect("new test folder")));
+            return;
+        }
+        Some("--terminal-fixture") => {
+            installed::test_synthetic_home();
+            return;
+        }
+        Some("--check-terminal-fixture") => {
+            installed::spawn();
             return;
         }
         _ => {}
@@ -107,6 +117,7 @@ fn main() {
     );
     providers(&host, &installation, &profile);
     shutdown(&host, &profile, &cli);
+    installed::spawn();
     println!("Passed native service journeys with synthetic profiles and CLI fixtures.");
 }
 

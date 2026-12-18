@@ -13,6 +13,7 @@ pub use http;
 pub use url::Url;
 
 mod client;
+mod installed;
 mod ipc;
 mod profile;
 mod runtime;

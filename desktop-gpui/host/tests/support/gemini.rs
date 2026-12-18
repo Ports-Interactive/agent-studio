@@ -10,7 +10,11 @@ use std::{
 };
 
 pub fn run(args: &[String]) {
-    assert_eq!(env::var("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").unwrap(), "1");
+    if super::installed() {
+        assert!(env::var_os("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").is_none());
+    } else {
+        assert_eq!(env::var("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").unwrap(), "1");
+    }
     assert_eq!(env::var("AGY_CLI_DISABLE_AUTO_UPDATE").unwrap(), "true");
     let relative = args
         .iter()
@@ -103,6 +107,9 @@ impl Agent {
         match method {
             "initialize" => answer(rpc, json!({"protocolVersion":1})),
             "session/new" | "session/resume" => {
+                if super::installed() {
+                    assert_eq!(params["mcpServers"], json!([]));
+                }
                 if method == "session/resume" {
                     self.session = params["sessionId"].as_str().unwrap().to_owned();
                 }
@@ -117,6 +124,9 @@ impl Agent {
                 self.update(json!({"sessionUpdate":"usage_update","used":0,"size":1048576}));
             }
             "session/set_mode" | "session/set_model" => {
+                if super::installed() && method == "session/set_mode" {
+                    assert_eq!(params["modeId"], "plan");
+                }
                 assert_eq!(params["sessionId"], self.session);
                 record_at(
                     &self.root,

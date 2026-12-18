@@ -1,4 +1,5 @@
-//! The desktop never borrows the parent's CLI login, HOME or application identity.
+//! The host has its own HOME and application identity. The explicit installed CLI
+//! verification mode restores the default terminal home only in provider processes.
 //!
 //! The caller chooses a profile explicitly. A 1.x data directory has no marker and is
 //! refused before any of its contents are opened. The lock is held by the process that
@@ -16,6 +17,7 @@ const MARKER: &str = ".studio-gpui";
 const FORMAT: &str = "agent-studio/2";
 const QA: &str = ".studio-qa";
 const NATIVE: &str = ".studio-native";
+const INSTALLED: &str = ".studio-installed-clis";
 const WRONG: &str = "Choose a new directory or an existing Agent Studio 2.0 profile.";
 const BUSY: &str = "This Agent Studio 2.0 profile is already open.";
 const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
@@ -36,6 +38,9 @@ pub(super) fn owns_window(pid: u32) -> bool {
 /// Codex profiles with an explicit account directory already force file storage
 /// in profiles::configure. Apply the same rule to the isolated computer default.
 pub(super) fn configure_login(command: &mut tokio::process::Command, provider: &str) {
+    if crate::installed::configure_login(command, provider) {
+        return;
+    }
     if scoped() && provider == "codex" {
         let profile = crate::profiles::current();
         if profile.provider != provider || profile.root.is_none() {
@@ -118,13 +123,39 @@ fn validate_top_level(root: &Path) -> Result<(), String> {
 
 /// Never use an account selected in a QA workspace to start an installed CLI, or hand
 /// a user's signed-in account to a fixture. Write this only after taking the writer lock.
-fn bind_mode(root: &Path, isolated: bool) -> Result<(), String> {
-    let (expected, other) = if isolated { (QA, NATIVE) } else { (NATIVE, QA) };
-    if root.join(other).try_exists().map_err(|_| CANNOT_OPEN)? {
-        return Err("Choose a separate profile for isolated CLI testing.".into());
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Private,
+    Fixtures,
+    Installed,
+}
+
+fn bind_mode(root: &Path, mode: Mode) -> Result<(), String> {
+    let expected = match mode {
+        Mode::Private => NATIVE,
+        Mode::Fixtures => QA,
+        Mode::Installed => INSTALLED,
+    };
+    for other in [NATIVE, QA, INSTALLED] {
+        if expected != other && root.join(other).try_exists().map_err(|_| CANNOT_OPEN)? {
+            return Err("Choose a separate profile for each CLI mode.".into());
+        }
     }
     let marker = root.join(expected);
     if !marker.try_exists().map_err(|_| CANNOT_OPEN)? {
+        if mode == Mode::Installed {
+            // An older, unclassified directory might contain imports or session bindings
+            // from elsewhere. Only a fresh profile can opt in.
+            for entry in fs::read_dir(root).map_err(|_| CANNOT_OPEN)? {
+                let name = entry.map_err(|_| CANNOT_OPEN)?.file_name();
+                if !matches!(
+                    name.to_str(),
+                    Some(MARKER | "home" | "tmp" | "roaming" | "local" | "host.lock")
+                ) {
+                    return Err("Choose a new separate profile for installed CLIs.".into());
+                }
+            }
+        }
         File::create_new(&marker)
             .and_then(|file| file.sync_all())
             .map_err(|_| CANNOT_OPEN)?;
@@ -278,6 +309,7 @@ fn environment(root: &Path) -> Vec<(&'static str, PathBuf)> {
 pub(super) fn configure(
     command: &mut Command,
     root: &Path,
+    mode: Mode,
     cli_dir: Option<&Path>,
 ) -> Result<(), String> {
     basic_environment(command);
@@ -290,6 +322,9 @@ pub(super) fn configure(
         .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env("DISABLE_AUTOUPDATER", "1");
+    if mode == Mode::Installed {
+        crate::installed::select(command, root)?;
+    }
     if let Some(dir) = cli_dir {
         if dir.as_os_str().is_empty() {
             return Err("No CLI fixture directory".into());
@@ -322,14 +357,20 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
     {
         return Err("The native host needs a dedicated profile".to_owned());
     }
-    if let Some(dir) = cli_dir {
+    let mode = if cli_dir.as_deref() == Some(Path::new(crate::installed::ARG)) {
+        crate::installed::enter(root)?;
+        Mode::Installed
+    } else if let Some(dir) = cli_dir {
         if !dir.is_absolute() || !dir.is_dir() {
             return Err("Cannot open the CLI fixture directory".into());
         }
         FIXTURES
             .set(dir)
             .map_err(|_| "CLI fixtures are already set")?;
-    }
+        Mode::Fixtures
+    } else {
+        Mode::Private
+    };
     let root = prepare(root)?;
     let path = root.join("host.lock");
     if path.exists() && !plain(&path, false) {
@@ -347,7 +388,7 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
         _ => CANNOT_OPEN,
     })?;
     validate_top_level(&root)?;
-    bind_mode(&root, cli_directory().is_some())?;
+    bind_mode(&root, mode)?;
     WINDOW.set(window).map_err(|_| "A window is already open")?;
     ROOT.set(root).map_err(|_| "A profile is already open")?;
     Ok(lock)
@@ -379,13 +420,21 @@ mod tests {
 
     #[test]
     fn the_first_writer_binds_a_profile_to_its_provider_mode() {
-        for isolated in [true, false] {
+        let modes = [Mode::Private, Mode::Fixtures, Mode::Installed];
+        for mode in modes {
             let dir = tempfile::tempdir().unwrap();
-            bind_mode(dir.path(), isolated).unwrap();
-            bind_mode(dir.path(), isolated).unwrap();
-            assert!(bind_mode(dir.path(), !isolated).is_err());
+            bind_mode(dir.path(), mode).unwrap();
+            bind_mode(dir.path(), mode).unwrap();
+            for other in modes {
+                if other != mode {
+                    assert!(bind_mode(dir.path(), other).is_err());
+                }
+            }
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         }
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("native-sessions")).unwrap();
+        assert!(bind_mode(dir.path(), Mode::Installed).is_err());
     }
 
     #[cfg(unix)]

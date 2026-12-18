@@ -104,15 +104,20 @@ pub fn fixture() -> bool {
     let args: Vec<_> = env::args().skip(1).collect();
     assert!(!args.iter().any(|arg| arg.contains("CLI TEST MESSAGE")));
     if cli == "codex" {
-        assert!(args
-            .windows(2)
-            .any(|pair| pair == ["-c", "cli_auth_credentials_store=\"file\""]));
+        assert_eq!(
+            args.windows(2)
+                .any(|pair| pair == ["-c", "cli_auth_credentials_store=\"file\""]),
+            !installed()
+        );
         let executable = env::current_exe().unwrap();
         let path = env::var_os("PATH").unwrap();
         assert_eq!(
             env::split_paths(&path).next().as_deref(),
             executable.parent()
         );
+    }
+    if installed() {
+        crate::installed::check_launch(cli, &args);
     }
     if args.iter().any(|arg| arg == "--version") {
         println!("{cli} 1.2.3");
@@ -142,14 +147,27 @@ fn home() -> std::path::PathBuf {
     home
 }
 
+fn installed() -> bool {
+    home().parent().unwrap().join(".terminal-fixture").is_file()
+}
+
 /// Only synthetic protocol metadata. Never capture message bodies, command arguments
 /// or credentials. Each profile's log proves which connection and process served it.
 fn record(config: &str, entry: Value) {
-    let dir = std::path::PathBuf::from(env::var_os(config).unwrap());
+    let dir = if installed() {
+        assert!(env::var_os(config).is_none());
+        home().join(match config {
+            "CODEX_HOME" => ".codex",
+            "CLAUDE_CONFIG_DIR" => ".claude",
+            _ => panic!("unknown synthetic config"),
+        })
+    } else {
+        std::path::PathBuf::from(env::var_os(config).unwrap())
+    };
     record_at(&dir, entry);
 }
 
-fn record_at(dir: &Path, mut entry: Value) {
+pub(super) fn record_at(dir: &Path, mut entry: Value) {
     assert!(dir.starts_with(home().parent().unwrap()));
     entry["pid"] = json!(std::process::id());
     let mut file = fs::OpenOptions::new()

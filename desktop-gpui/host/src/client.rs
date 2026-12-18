@@ -94,19 +94,26 @@ pub struct Client(Arc<Connection>);
 impl Client {
     /// Open a dedicated profile. This does not detect, update or launch any provider.
     pub fn start(root: &Path) -> Result<Self, String> {
-        Self::spawn(root, None)
+        Self::spawn(root, profile::Mode::Private, None)
+    }
+
+    /// An explicit, separate workspace for verifying terminal accounts with the installed
+    /// providers. Only the CLI processes get the terminal's default home. Never call this
+    /// as a fallback for a failed private profile or QA fixture.
+    pub fn start_with_installed_clis(root: &Path) -> Result<Self, String> {
+        Self::spawn(root, profile::Mode::Installed, None)
     }
 
     /// Open an isolated QA profile. All provider lookups use this one directory of
     /// trusted test executables. Omitted CLIs are reported as unavailable.
     pub fn start_with_cli_dir(root: &Path, directory: &Path) -> Result<Self, String> {
-        Self::spawn(root, Some(directory))
+        Self::spawn(root, profile::Mode::Fixtures, Some(directory))
     }
 
-    fn spawn(root: &Path, cli: Option<&Path>) -> Result<Self, String> {
+    fn spawn(root: &Path, mode: profile::Mode, cli: Option<&Path>) -> Result<Self, String> {
         let root = profile::prepare(root)?;
         let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
-        profile::configure(&mut command, &root, cli)?;
+        profile::configure(&mut command, &root, mode, cli)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -219,6 +219,13 @@ impl Server {
                 answer(json!({"data":[],"plugins":[],"marketplaces":[],"nextCursor":null}))
             }
             "thread/start" | "thread/resume" | "thread/fork" => {
+                if super::installed() {
+                    assert_eq!(params["approvalPolicy"], "never");
+                    assert_eq!(params["sandbox"], "read-only");
+                    if method == "thread/start" {
+                        assert_eq!(params["dynamicTools"], json!([]));
+                    }
+                }
                 if method == "thread/resume" {
                     self.thread = params["threadId"].as_str().unwrap().into();
                 }

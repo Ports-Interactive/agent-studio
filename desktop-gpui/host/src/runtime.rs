@@ -21,6 +21,7 @@ fn ordered(command: &str) -> bool {
     matches!(
         command,
         "open_workspace"
+            | "prepare_installed_workspace"
             | "load_workspace"
             | "read_workspace_chats"
             | "read_saved_chats"
@@ -49,6 +50,9 @@ fn ordered(command: &str) -> bool {
 
 async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
     let Request { command, id, args } = request;
+    if crate::installed::active() && !crate::installed::allows(&command) {
+        return Err("Unavailable in an installed CLI test".into());
+    }
     let isolated = profile::cli_directory().is_some();
     if isolated
         && matches!(
@@ -88,6 +92,14 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
         return crate::dispatch(ipc::Invocation::raw(app, id, command, args)).await;
     }
     let args = serde_json::from_str::<Value>(args.get()).map_err(|_| "Invalid native arguments")?;
+    if crate::installed::active() {
+        crate::installed::validate(&command, &args)?;
+        if command == "prepare_installed_workspace" {
+            return crate::installed::prepare_workspace(app, &args)
+                .await
+                .map(Payload::Json);
+        }
+    }
     if isolated && command == "sign_in" && args["provider"] == "gemini" {
         return Err("Unavailable in an isolated CLI test".into());
     }

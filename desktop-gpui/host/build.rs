@@ -193,6 +193,40 @@ fn guard(text: &mut String, name: &str, check: &str) {
     text.insert_str(at, check);
 }
 
+/// Protect the installed-account verification boundary in the projection. Fail closed
+/// if an upstream provider changes the command or permission decisions being guarded.
+fn replace_once(text: &mut String, from: &str, to: &str) {
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "Review provider boundary {from:?}"
+    );
+    *text = text.replace(from, to);
+}
+
+fn installed_commands(text: &mut String) {
+    guard(text,"search_dirs"," if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; } else if crate::installed::active() { return crate::installed::search_dirs(); }");
+    guard(text,"resolve"," if crate::installed::active() && !crate::installed::account(provider) { return Err(\"Choose a local terminal account.\".into()); }");
+    replace_once(text, "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> {",
+        "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> { if crate::installed::active() && self.provider == \"claude\" && self.wsl.is_none() { return crate::installed::renewal_lock(); }");
+    for signature in [
+        "fn capabilities(&self, studio_tools: bool) -> String {",
+        "pub fn gemini_system_prompt(&self, studio_tools: bool) -> String {",
+    ] {
+        replace_once(text,signature,&format!("{signature} if crate::installed::active() {{ return crate::installed::GUIDANCE.into(); }}"));
+    }
+    // Keep the existing compiler-checked session IDs, stdin transport, cwd and
+    // decoder. Replace only the parts opting in to tools and external actions.
+    replace_once(text, "if request.tools_enabled() {\n                // The CLI's own feature defaults",
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"codex\", runtime)?; } else if request.tools_enabled() {\n                // The CLI's own feature defaults");
+    replace_once(text, "if request.tools_enabled() {\n                c.args([\n                    \"--replay-user-messages\",",
+        "if request.tools_enabled() && !crate::installed::active() {\n                c.args([\n                    \"--replay-user-messages\",");
+    replace_once(text, "if request.tools_enabled() {\n                if request.agent.plan_mode {",
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"claude\", runtime)?; } else if request.tools_enabled() {\n                if request.agent.plan_mode {");
+    replace_once(text, "if request.uses_gemini_acp() {\n                // A chat's session",
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"gemini\", runtime)?; } else if request.uses_gemini_acp() {\n                // A chat's session");
+}
+
 fn mirror(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -217,9 +251,23 @@ fn mirror(from: &Path, to: &Path) {
                     assert_eq!(text.matches("at.file()").count(), 1);
                     text = text.replace("at.file()", "crate::source_file(at.file())");
                 }
-                Some("providers.rs") => guard(&mut text, "search_dirs", " if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; }"),
+                Some("providers.rs") => {
+                    text=text.replace("\r\n","\n");
+                    installed_commands(&mut text);
+                },
+                Some("codex_chat.rs") => {
+                    replace_once(&mut text, "\"sandbox\":\"danger-full-access\",\"ephemeral\":true,\"dynamicTools\":dynamic_tools(request, direct_waits)});",
+                        "\"sandbox\":\"danger-full-access\",\"ephemeral\":true,\"dynamicTools\":dynamic_tools(request, direct_waits)}); if crate::installed::active() { params[\"sandbox\"] = json!(\"read-only\"); params[\"approvalPolicy\"] = json!(\"never\"); params[\"dynamicTools\"] = json!([]); }");
+                },
+                Some("gemini_acp.rs") => {
+                    guard(&mut text,"agent_request"," if crate::installed::active() && value[\"method\"] == \"session/request_permission\" { return json!({\"jsonrpc\":\"2.0\",\"id\":value[\"id\"],\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}); }");
+                    replace_once(&mut text,"let servers: Vec<Value> = server","let servers: Vec<Value> = server.as_ref().filter(|_| !crate::installed::active())");
+                    replace_once(&mut text,"let mode = if request.agent.plan_mode","let mode = if crate::installed::active() || request.agent.plan_mode");
+                },
                 Some("profiles.rs") => {
-                    guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() { return Err(\"No WSL in an isolated CLI test\".into()); }");
+                    guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() || crate::installed::active() { return Err(\"No WSL in an isolated CLI test\".into()); }");
+                    replace_once(&mut text,"let root = match connection[\"profile\"].as_str() {",
+                    "if crate::installed::active() && (connection[\"profile\"] != \"existing\" || !connection[\"sharedContextConnectionId\"].is_null() || distribution.is_some()) { return Err(\"Choose a local terminal account.\".into()); } let root = match connection[\"profile\"].as_str() {");
                     guard(&mut text, "configure", " crate::profile::configure_login(command, provider);");
                     let create="std::fs::create_dir_all(&path).map_err(|_| \"Cannot prepare account profile\")";
                     assert_eq!(text.matches(create).count(), 2, "Review account storage changes");
@@ -232,7 +280,7 @@ fn mirror(from: &Path, to: &Path) {
                     assert_eq!(text.matches(check).count(),1,"Review process ownership changes");
                     text=text.replace(check,"if current.pid == app || crate::profile::owns_window(current.pid) {");
                 },
-                Some("folders.rs") => guard(&mut text, "environment_distribution", " if crate::profile::cli_directory().is_some() && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }"),
+                Some("folders.rs") => guard(&mut text, "environment_distribution", " if (crate::profile::cli_directory().is_some() || crate::installed::active()) && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }"),
                 // The 1.x elevated process calculates *installed* LocalAppData. An isolated
                 // profile can link with its own permissions or use reference sharing only.
                 Some("linking.rs") => guard(&mut text, "request_permission", " if crate::profile::scoped() { return Err(\"Windows did not grant file links. Enable Developer Mode to share these files.\".into()); }"),

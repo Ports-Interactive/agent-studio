@@ -31,6 +31,7 @@ mod shell;
 mod state;
 mod transcript;
 mod workflow;
+pub mod workflows;
 mod workspace;
 use appearance::*;
 use engine::Catalog;

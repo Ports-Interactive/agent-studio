@@ -11,7 +11,7 @@ verify-installed = []
 [workspace]
 members = ["domain"]
 default-members = [".", "domain"]
-exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts"]
+exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts", "updates", "screens"]
 
 # Keep selected prefixes and suffixes intact. See vendor/gpui_platform_web/PATCHES.md.
 [patch.crates-io]
@@ -19,6 +19,9 @@ gpui_platform_web = { path = "vendor/gpui_platform_web" }
 
 [dependencies]
 studio-domain = { path = "domain" }
+studio-usage = { path = "usage" }
+studio-workflow = { path = "workflow-engine" }
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 studio-surfaces = { path = "surfaces" }
 studio-bridge = { path = "bridge" }
 studio-relay = { path = "relay-client" }

@@ -173,3 +173,4 @@ pub fn records(dir: &Path, method: &str) -> Vec<Value> {
 mod claude;
 mod codex;
 mod gemini;
+pub mod pages;

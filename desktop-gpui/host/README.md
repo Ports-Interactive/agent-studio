@@ -75,6 +75,12 @@ In Codex chats a normal prompt replies with Codex answer. These extra scenarios 
 | [question] | Requests a color. Choose Blue. |
 | [form] | Requests a project through MCP elicitation. Enter Horizon. |
 | [workflow] | Calls workflow_list and waits for the window to respond. |
+| [visual] | Publishes an inline interactive visualization twice with the same ID, using the second revision for the final answer. |
+| [artifact] | Creates an interactive self-contained Atlas page in the test home and shows it through show_artifact. |
+| [screen] | Saves Locations in Maps / Cities with a button that runs a named action and saves a counter. |
+| [files] | Sends a PNG, Markdown document, CSV table and OBJ model in one group. |
+| [compare] | Sends two PNG files labelled Before and After in a comparison. |
+| [models] | Compares two different OBJ meshes. |
 | [failure] | Ends the turn with a provider failure. |
 | /compact | Use the manual compaction action on a bound chat. The fixture sends completion markers. |
 
@@ -97,3 +103,5 @@ The Gemini journey passed on Windows using a synthetic agy executable. It exerci
 The combined Windows verification after the isolation and shutdown changes passed formatting, Clippy, 1,024 unit tests and the process journeys. The 82 opt-in tests and one Windows credential test remain outside the run. Closing a host with a held reply and three queued draft writes cancelled the reply and preserved the last submitted draft. Reopening the profile found no live reply and restored the workspace. Default and explicitly selected Codex fixture launches both checked file-backed login selection.
 
 The raw transport journey submits malformed requests, a staged multiline save with more than 8 MB of UTF-8 text, a queued read and an older byte-array restore in the same process. It checks every byte of the large message after the read and every pre-existing conversation after the restore. The Windows run passed formatting, Clippy, 1,026 unit tests and all synthetic process journeys with the same opt-in and credential test exclusions.
+
+The extended Codex tool journey passed on Windows. It confirmed visualization revisions, kept image, document, table and model reads, image and model comparison groups, valid and invalid byte ranges, HTML artifact events and exact non-overwriting downloads in the disposable profile. It also saved a screen, ran a harmless JSON-printing action both directly and as a kept job, followed its output, listed and forgot it, rejected a missing action and saved and deleted a screen value. These are process and data checks. They do not verify preview screenshots or the GPUI controls.

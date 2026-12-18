@@ -6,6 +6,8 @@ mod support;
 use claude::claude_journey;
 #[path = "gemini/journey.rs"]
 mod gemini;
+#[path = "pages/journey.rs"]
+mod pages;
 
 use serde_json::{json, Value};
 use std::{
@@ -497,6 +499,7 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
 
     concurrency(host, &connection);
     interactive(host, &connection);
+    pages::journey(host, &connection, root);
     let mut compact = continuation(&third, "/compact");
     compact["request"]["compact"] = json!(true);
     let events = complete(host.request("run_agent", compact));

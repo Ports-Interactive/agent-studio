@@ -80,6 +80,17 @@ impl Server {
         send(json!({"id":key,"method":method,"params":params}));
     }
 
+    fn dynamic(&self, key: &str, tool: &str, arguments: Value) {
+        let namespace = (!matches!(tool, "visualize" | "send_files")).then_some("agent_studio");
+        self.ask(
+            key,
+            "item/tool/call",
+            json!({
+                "namespace":namespace,"tool":tool,"arguments":arguments,"callId":id(),
+            }),
+        );
+    }
+
     fn scenario(&self, input: &Value) {
         let latest = input
             .as_array()
@@ -103,6 +114,32 @@ impl Server {
                 "mode":"form","serverName":"fixture","message":"Enter a project",
                 "requestedSchema":{"type":"object","properties":{"project":{"type":"string"}},"required":["project"]}
             }));
+        } else if latest.contains("[visual]") {
+            self.dynamic(
+                "version-one",
+                "visualize",
+                json!({
+                    "id":"sample","title":"Color","html":"<p>Preparing</p>"
+                }),
+            );
+        } else if latest.contains("[artifact]") {
+            let path = super::home().join(format!("{}.html", id()));
+            std::fs::write(&path, super::pages::PAGE).unwrap();
+            self.dynamic(
+                "published",
+                "show_artifact",
+                json!({
+                    "id":"atlas","title":"Atlas","path":path,
+                }),
+            );
+        } else if latest.contains("[screen]") {
+            self.dynamic("screen", "save_screen", super::pages::screen());
+        } else if latest.contains("[files]") {
+            self.dynamic("files", "send_files", super::pages::files(false));
+        } else if latest.contains("[compare]") {
+            self.dynamic("pair", "compare_files", super::pages::files(true));
+        } else if latest.contains("[models]") {
+            self.dynamic("models", "compare_files", super::pages::models());
         } else if latest.contains("[workflow]") {
             self.ask(
                 "workflow",
@@ -218,6 +255,41 @@ impl Server {
                     "form" => {
                         assert_eq!(result["action"], "accept");
                         assert_eq!(result["content"]["project"], "Horizon");
+                    }
+                    "version-one" => {
+                        assert_eq!(result["success"], true);
+                        self.dynamic(
+                            "version-two",
+                            "visualize",
+                            json!({
+                                "id":"sample","title":"Color","html":super::pages::VISUAL
+                            }),
+                        );
+                        return;
+                    }
+                    key
+                    @ ("version-two" | "published" | "screen" | "files" | "pair" | "models") => {
+                        if result["success"] != true {
+                            self.message(
+                                result["contentItems"][0]["text"]
+                                    .as_str()
+                                    .unwrap_or("Tool failed"),
+                                "commentary",
+                            );
+                            self.end("failed");
+                            return;
+                        }
+                        let marker = match key {
+                            "version-two" => "<!-- visualize:sample -->",
+                            "published" => "<!-- artifact:atlas -->",
+                            "files" => "<!-- files:sample -->",
+                            "pair" => "<!-- files:pair -->",
+                            "models" => "<!-- files:models -->",
+                            _ => "Screen saved.",
+                        };
+                        self.message(&format!("Ready.\n\n{marker}"), "final_answer");
+                        self.end("completed");
+                        return;
                     }
                     "workflow" => assert_eq!(result["success"], true),
                     unexpected => panic!("Unexpected response {unexpected}"),

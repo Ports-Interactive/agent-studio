@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../target/web/', import.meta.url));
 const types = {
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
   '.js': 'text/javascript',
   '.wasm': 'application/wasm',
   '.html': 'text/html; charset=utf-8',
@@ -24,7 +26,8 @@ function serve(req, res) {
   )
     return res.writeHead(404).end();
   const gzip =
-    /\.(js|wasm)$/.test(file) && /(^|,)\s*gzip\s*(,|$)/i.test(req.headers['accept-encoding'] ?? '');
+    /\.(js|wasm|ttf|otf)$/.test(file) &&
+    /(^|,)\s*gzip\s*(,|$)/i.test(req.headers['accept-encoding'] ?? '');
   const source = join(root, file + (gzip ? '.gz' : ''));
   const stat = statSync(source, { throwIfNoEntry: false });
   if (!stat?.isFile()) return res.writeHead(404).end();

@@ -1,3 +1,5 @@
+import { appearanceHost } from './appearance.js';
+
 const boot = document.getElementById('boot');
 const preview = document.getElementById('chart');
 const inspect = new URLSearchParams(location.search).has('qa');
@@ -19,6 +21,7 @@ const graphics = new MutationObserver(() => {
 graphics.observe(document.body, { childList: true });
 
 window.studioHost = {
+  ...appearanceHost,
   inspecting: () => inspect,
   frame(snapshot) {
     if (inspect) window.studioFrame = JSON.parse(snapshot);

@@ -3,7 +3,34 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0c0c0e" />
+    <meta name="theme-color" content="#111113" />
+    <script>
+      // Match the saved background before the canvas exists. A malformed
+      // value cannot inject a style, URL or third-party resource.
+      (() => {
+        let light = false;
+        let saved;
+        try {
+          const mode = localStorage.getItem('agent-studio.theme');
+          light =
+            mode === 'light' ||
+            (mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+          const looks = JSON.parse(localStorage.getItem('agent-studio.opening-looks') ?? '{}');
+          saved = looks[light ? 'light' : 'dark'];
+        } catch {}
+        const valid =
+          Array.isArray(saved) &&
+          /^(dark|light)$/.test(saved[0]) &&
+          typeof saved[1] === 'string' &&
+          /^#[0-9a-f]{6}$/i.test(saved[1]);
+        const [base, bg] = valid ? saved : light ? ['light', '#ffffff'] : ['dark', '#111113'];
+        const root = document.documentElement;
+        root.dataset.theme = base;
+        root.style.colorScheme = base;
+        root.style.setProperty('--bg', bg);
+        document.querySelector('meta[name="theme-color"]').content = bg;
+      })();
+    </script>
     <meta name="apple-mobile-web-app-title" content="Studio GPUI" />
     <title>Agent Studio 2.0 · GPUI</title>
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -17,8 +44,7 @@
         height: 100%;
         overflow: hidden;
         overscroll-behavior: none;
-        background: #0c0c0e;
-        color-scheme: dark;
+        background: var(--bg, #111113);
       }
       #boot {
         position: fixed;
@@ -30,10 +56,13 @@
         justify-content: center;
         gap: 14px;
         font: 14px system-ui;
-        color: #b4b4bb;
+        color: var(--boot-ink, #b4b4bb);
         text-align: center;
         padding: 20px;
-        background: #0c0c0e;
+        background: var(--bg, #111113);
+      }
+      html[data-theme='light'] #boot {
+        color: var(--boot-ink, #44444b);
       }
       #boot button {
         background: #c4e88c;

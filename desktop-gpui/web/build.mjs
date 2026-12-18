@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -47,12 +54,32 @@ execFileSync(
 );
 const files = ['index.html', 'app.js', 'manifest.webmanifest'];
 for (const name of files) copyFileSync('web/' + name, join(out, name));
+// Optional faces stay outside the Wasm binary and the install manifest.
+// Fingerprinted URLs preserve the offline cache across unrelated app updates.
+const fonts = {};
+for (const name of readdirSync('assets/fonts').sort()) {
+  if (!/\.(ttf|otf)$/.test(name)) continue;
+  const bytes = readFileSync(join('assets/fonts', name));
+  const id = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  const file = 'font-' + id + '-' + name;
+  fonts[name] = file;
+  writeFileSync(join(out, file), bytes);
+  writeFileSync(join(out, file + '.gz'), gzipSync(bytes));
+}
+writeFileSync(
+  join(out, 'appearance.js'),
+  readFileSync('web/appearance.js', 'utf8').replace('__FONT_FILES__', JSON.stringify(fonts)),
+);
+files.push('appearance.js');
 for (const name of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) {
   copyFileSync('../static/icons/' + name, join(out, name));
   files.push(name);
 }
 files.push('studio.js', 'studio_bg.wasm');
-const worker = readFileSync('web/sw.js', 'utf8');
+const worker = readFileSync('web/sw.js', 'utf8').replace(
+  '__FONT_FILES__',
+  JSON.stringify(Object.values(fonts)),
+);
 const hash = createHash('sha256').update(worker);
 for (const file of files) {
   const bytes = readFileSync(join(out, file));

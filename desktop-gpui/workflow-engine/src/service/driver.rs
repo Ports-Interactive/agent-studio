@@ -8,7 +8,7 @@ mod agents;
 mod calls;
 mod host;
 mod mission;
-mod screens;
+pub(super) mod screens;
 mod state;
 mod steps;
 #[cfg(test)]

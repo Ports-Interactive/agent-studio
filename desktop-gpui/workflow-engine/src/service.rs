@@ -22,9 +22,13 @@ mod documents;
 #[cfg(not(target_family = "wasm"))]
 mod driver;
 #[cfg(not(target_family = "wasm"))]
+mod history;
+#[cfg(not(target_family = "wasm"))]
 mod runtime;
 #[cfg(not(target_family = "wasm"))]
 mod tools;
+#[cfg(not(target_family = "wasm"))]
+mod triggers;
 type Sessions = Receiver<Option<Relay>>;
 type Envelope = (usize, WorkflowAction);
 const REFRESH_MS: u64 = 10_000;
@@ -278,6 +282,8 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                     Ok(())
                 }
                 WorkflowAction::Sync(patch) => {
+                    #[cfg(not(target_family = "wasm"))]
+                    runtime.mark(&patch);
                     context.world.sync(patch);
                     Ok(())
                 }
@@ -333,6 +339,8 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
 
 #[derive(Default)]
 struct Documents {
+    #[cfg(not(target_family = "wasm"))]
+    history: Option<history::History>,
     store: Option<WorkflowStore>,
     index: Arc<WorkflowIndex>,
     watched: BTreeSet<String>,

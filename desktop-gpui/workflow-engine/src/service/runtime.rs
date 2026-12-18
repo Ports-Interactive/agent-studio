@@ -12,6 +12,7 @@ const NUDGE: u64 = 150;
 pub(super) struct Runtime {
     pub wake: u64,
     pub tools: tools::Tools,
+    automatic: triggers::Automatic,
     owned: BTreeMap<String, Owned>,
     catalogue: Catalogue,
 }
@@ -24,7 +25,7 @@ struct Owned {
     uncertain: bool,
 }
 
-fn eligible(host: &Host<'_>, summary: &WorkflowSummary, lease: Option<&Lease>) -> bool {
+pub(super) fn eligible(host: &Host<'_>, summary: &WorkflowSummary, lease: Option<&Lease>) -> bool {
     if let Some(lease) = lease {
         if lease.holder == host.local {
             return true;
@@ -69,12 +70,17 @@ fn accepted(result: LeaseResult, local: &str) -> Option<u64> {
 }
 
 impl Runtime {
+    pub fn mark(&mut self, patch: &Patch) {
+        self.automatic.mark(patch);
+    }
     pub fn nudge(&mut self) {
         self.wake = self.wake.min(millis().saturating_add(NUDGE));
     }
     pub fn answer(&mut self, id: &str, result: Result<Value, String>) {
         if let Some(entry) = self.owned.values_mut().find(|e| e.driver.owns_request(id)) {
             entry.driver.answer(id, result);
+        } else {
+            self.automatic.answer(id, result);
         }
     }
     pub async fn close(&mut self, service: &mut Documents) {
@@ -91,6 +97,14 @@ impl Runtime {
         }
         if let Err(e) = self.tools.process(context, service, &self.catalogue).await {
             context.error(e);
+        }
+        match self
+            .automatic
+            .check(context, service, &self.catalogue)
+            .await
+        {
+            Ok(next) => self.wake = self.wake.min(next),
+            Err(e) => context.error(e),
         }
         let now = service.now();
         let Some(store) = service.store.as_mut().filter(|s| s.is_current()) else {

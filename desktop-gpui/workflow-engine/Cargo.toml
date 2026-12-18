@@ -23,6 +23,7 @@ sha2="0.11"
 uuid={version="1",features=["v4","js"]}
 
 [target.'cfg(not(target_family="wasm"))'.dependencies]
+studio-alerts={path="../alerts",default-features=false}
 studio-host={path="../host"}
 tokio={version="1",features=["rt-multi-thread","time","sync","net","macros"]}
 
@@ -49,4 +50,8 @@ harness=false
 
 [[test]]
 name="tools"
+harness=false
+
+[[test]]
+name="triggers"
 harness=false

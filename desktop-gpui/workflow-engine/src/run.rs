@@ -103,11 +103,30 @@ pub fn static_run(
     now: u64,
     trigger: Option<RunTrigger>,
 ) -> Result<WorkflowRun, String> {
-    let def = doc.definition()?;
+    static_snapshot(
+        (&doc.id, doc.revision),
+        doc.definition()?,
+        inputs,
+        driver,
+        actor,
+        now,
+        trigger,
+    )
+}
+
+pub(crate) fn static_snapshot(
+    (id, revision): (&str, u64),
+    def: WorkflowDefinition,
+    inputs: BTreeMap<String, String>,
+    driver: RunDriverChoice,
+    actor: Value,
+    now: u64,
+    trigger: Option<RunTrigger>,
+) -> Result<WorkflowRun, String> {
     let mut run = start("static", def.name.clone(), driver, actor, now);
     run.definition = Some(DefinitionRef {
-        id: doc.id.clone(),
-        revision: doc.revision,
+        id: id.to_owned(),
+        revision,
         name: def.name,
     });
     let starts: Vec<_> = def

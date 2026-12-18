@@ -137,6 +137,13 @@ impl WorkflowStore {
             Backend::Local(_) => true,
         }
     }
+    pub(crate) fn relay(&self) -> Option<&Relay> {
+        match &self.0 {
+            Backend::Remote(relay) => Some(relay),
+            #[cfg(not(target_family = "wasm"))]
+            Backend::Local(_) => None,
+        }
+    }
     pub async fn list(&mut self, since: u64) -> Result<ListResult, String> {
         match &mut self.0 {
             Backend::Remote(relay) => relay.workflow_list(since).await.map_err(relay_error),

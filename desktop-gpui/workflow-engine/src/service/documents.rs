@@ -1,7 +1,5 @@
 //! Incremental lists and histories. A view asks for the events following its own cursor.
 use super::*;
-#[cfg(not(target_family = "wasm"))]
-use crate::store::{read_file, write_file};
 
 fn alert_time(s: &str) -> Option<u64> {
     s.parse::<jiff::Timestamp>()
@@ -19,6 +17,8 @@ impl Documents {
         let mut service = Self::default();
         let remote = selected.filter(|s| s.initial_revision().workflows.is_some());
         #[cfg(not(target_family = "wasm"))]
+        let mut migrated = false;
+        #[cfg(not(target_family = "wasm"))]
         let local = WorkflowStore::desktop(
             context.platform.client.clone(),
             context.environment().into(),
@@ -31,13 +31,11 @@ impl Documents {
                     let mut relay = relay;
                     #[cfg(not(target_family = "wasm"))]
                     match local {
-                        Ok(mut source) => {
-                            if let Err(e) = Self::migrate(&mut source, &mut relay).await {
-                                context.error(format!(
-                                    "Cannot move local workflows to the relay. {e}"
-                                ));
-                            }
-                        }
+                        Ok(mut source) => match Self::migrate(&mut source, &mut relay).await {
+                            Ok(changed) => migrated = changed,
+                            Err(e) => context
+                                .error(format!("Cannot move local workflows to the relay. {e}")),
+                        },
                         Err(e) => context.error(e),
                     }
                     service.store = Some(relay)
@@ -56,8 +54,20 @@ impl Documents {
             .as_ref()
             .map_or("unavailable", WorkflowStore::mode);
         Arc::make_mut(&mut service.index).mode = mode.into();
-        if service.store.is_some() {
-            match Self::seen_alerts(context).await {
+        if let Some(store) = service.store.as_ref() {
+            #[cfg(not(target_family = "wasm"))]
+            match history::History::load(context, store, migrated).await {
+                Ok(mut history) => {
+                    service.seen.clone_from(&history.record.alert_receipts);
+                    if let Err(e) = history.save(context).await {
+                        context.error(e);
+                    }
+                    service.history = Some(history);
+                }
+                Err(e) => context.error(e),
+            }
+            #[cfg(target_family = "wasm")]
+            match Self::seen_alerts(store).await {
                 Ok(records) => service.seen = records,
                 Err(e) => context.error(e),
             }
@@ -66,8 +76,13 @@ impl Documents {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    async fn migrate(source: &mut WorkflowStore, relay: &mut WorkflowStore) -> Result<(), String> {
-        for summary in source.list(0).await?.docs {
+    async fn migrate(
+        source: &mut WorkflowStore,
+        relay: &mut WorkflowStore,
+    ) -> Result<bool, String> {
+        let docs = source.list(0).await?.docs;
+        let moved = !docs.is_empty();
+        for summary in docs {
             let id = summary.id;
             let mut read = source
                 .read(
@@ -109,7 +124,7 @@ impl Documents {
                 return Err("The local copy changed meanwhile.".into());
             }
         }
-        Ok(())
+        Ok(moved)
     }
     pub(super) fn now(&self) -> u64 {
         millis().saturating_add_signed(self.offset)
@@ -255,46 +270,34 @@ impl Documents {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    async fn memory(context: &Context) -> Result<Value, String> {
-        let Some(data) = read_file(&context.platform.client, "triggers.json").await? else {
-            return Ok(json!({"version":1,"watches":{},"runs":{},"queue":[]}));
+    async fn save_receipts(&mut self, context: &Context) -> Result<(), String> {
+        let Some(history) = &mut self.history else {
+            return Err("The workflow history is unavailable.".into());
         };
-        let state: Value = serde_json::from_str(&data)
-            .map_err(|_| "The workflow trigger history is unreadable.")?;
-        if state["version"] != 1 {
-            return Err("Unsupported trigger history.".into());
-        }
-        Ok(state)
-    }
-    #[cfg(not(target_family = "wasm"))]
-    async fn seen_alerts(context: &Context) -> Result<HashSet<String>, String> {
-        let memory = Self::memory(context).await?;
-        Ok(memory
-            .get("alertReceipts")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default())
-    }
-    #[cfg(not(target_family = "wasm"))]
-    async fn save_receipts(&self, context: &Context) -> Result<(), String> {
-        let mut memory = Self::memory(context).await?;
-        memory["alertReceipts"] = json!(self.seen);
-        write_file(&context.platform.client, "triggers.json", &memory).await
+        history.record.alert_receipts.clone_from(&self.seen);
+        history.dirty = true;
+        history.save(context).await
     }
     #[cfg(target_family = "wasm")]
-    async fn seen_alerts(_: &Context) -> Result<HashSet<String>, String> {
-        Ok(web_sys::window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(ALERTS).ok().flatten())
+    async fn seen_alerts(store: &WorkflowStore) -> Result<HashSet<String>, String> {
+        let relay = store.relay().ok_or("No workflow session.")?;
+        Ok(relay
+            .read_preference(ALERTS)
+            .await
+            .map_err(|e| e.to_string())?
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default())
     }
     #[cfg(target_family = "wasm")]
     async fn save_receipts(&self, _: &Context) -> Result<(), String> {
-        let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-            return Err("Local storage is unavailable.".into());
-        };
-        storage
-            .set_item(ALERTS, &json!(self.seen).to_string())
-            .map_err(|_| "Cannot save notification receipts.".into())
+        let relay = self
+            .store
+            .as_ref()
+            .and_then(WorkflowStore::relay)
+            .ok_or("No workflow session.")?;
+        relay
+            .write_preference(ALERTS, Some(&json!(self.seen).to_string()))
+            .await
+            .map_err(|e| e.to_string())
     }
 }

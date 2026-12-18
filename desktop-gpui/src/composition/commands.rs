@@ -275,7 +275,9 @@ pub(super) enum Outcome<'a> {
 pub(super) fn goal(rest: &str) -> Result<Value, String> {
     Ok(match rest.trim() {
         "" => {
-            return Err("Describe the goal after /goal, or use /goal resume or /goal clear.".into());
+            return Err(
+                "Describe the goal after /goal, or use /goal resume or /goal clear.".into(),
+            );
         }
         action @ ("resume" | "clear") => json!({"action":action}),
         objective => json!({"action":"set","objective":objective}),

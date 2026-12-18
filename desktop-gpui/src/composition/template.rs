@@ -56,7 +56,7 @@ pub(super) fn edit(
     was: Option<&Template>,
     next: Option<Template>,
 ) -> Result<Value, String> {
-    let mut items = library(rows)?;
+    let items = library(rows)?;
     let id = was
         .or(next.as_ref())
         .ok_or("Choose a template.")?
@@ -69,17 +69,21 @@ pub(super) fn edit(
                 .into(),
         );
     }
+    // Preserve extension data written by newer clients and leave the
+    // order and payload of every untouched template intact.
+    let mut output = rows.to_vec();
     if let Some(item) = next {
         item.validate()?;
         if let Some(index) = index {
-            items[index] = item;
+            output[index]["name"] = Value::String(item.name);
+            output[index]["body"] = Value::String(item.body);
         } else {
-            items.push(item);
+            output.push(json!(item));
         }
     } else if let Some(index) = index {
-        items.remove(index);
+        output.remove(index);
     }
-    Ok(json!(items))
+    Ok(Value::Array(output))
 }
 
 #[derive(Debug, Default)]

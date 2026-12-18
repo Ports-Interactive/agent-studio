@@ -1,0 +1,714 @@
+//! Conversation editor and action row. Model, Reasoning and Send form one
+//! group, while a narrow tool row uses the same stamp and level marks as 1.x.
+use super::delivery::SendState;
+use super::*;
+use crate::controls::{self, ButtonKind};
+use domain::replies::reasoning_name;
+
+pub(super) fn measure(text: &str, size: f32, w: &Window) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: font(interface_font()),
+        color: rgb(palette().txt).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        w.text_system()
+            .shape_line(text.to_owned().into(), ui_px(size), &[run], None)
+            .width(),
+    )
+    .ceil()
+}
+fn dim(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+    button.when(!enabled, |d| d.opacity(0.48).cursor_default().tab_index(-1))
+}
+fn fast_tip(ws: &Workspace) -> String {
+    let Some(model) = ws.model() else {
+        return "Fast mode".into();
+    };
+    match model["fastModeBlocked"].as_str() {
+        Some("free") => "Fast mode requires a paid subscription".into(),
+        Some("extra_usage_disabled") => "Fast mode requires usage credits".into(),
+        Some("preference") => "Fast mode has been disabled by your organization".into(),
+        _ => model["fastModeDetail"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|v| format!("Fast mode · {v}"))
+            .unwrap_or_else(|| "Fast mode · Costs more usage".into()),
+    }
+}
+fn action_size(phone: bool) -> Pixels {
+    if phone { zoom_px(44.) } else { control_px(32.) }
+}
+fn tool_size(b: Stateful<Div>, phone: bool) -> Stateful<Div> {
+    if phone {
+        b.flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(zoom_px(27.))
+            .max_w(zoom_px(44.))
+            .h(zoom_px(44.))
+    } else {
+        b.size(action_size(false)).flex_none()
+    }
+}
+impl Studio {
+    pub(super) fn composer_button(
+        &self,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let session = self.session;
+        controls::command(id.clone(), name, ButtonKind::Quiet)
+            .relative()
+            .when_some(self.ws().inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds(id))
+            })
+            .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                if s.session == session {
+                    run(s, w, cx);
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+    }
+    fn submit_button(&self, state: SendState, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let p = palette();
+        let stop = state.stop;
+        let name = if state.stopping {
+            "Stopping…"
+        } else if stop {
+            "Stop response"
+        } else if state.busy && !state.direct {
+            "Queue message"
+        } else {
+            "Send message"
+        };
+        let tip = if !stop && state.direct {
+            "Send to the running reply"
+        } else if !stop && state.busy {
+            "Send after this reply"
+        } else {
+            name
+        };
+        let enabled = if stop { !state.stopping } else { state.send };
+        let session = self.session;
+        let kind = if stop {
+            ButtonKind::Secondary
+        } else if enabled {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Quiet
+        };
+        let mut button = controls::command("submit", name, kind)
+            .relative()
+            .size(action_size(phone))
+            .flex_none()
+            .rounded(radius(11.))
+            .when_some(self.ws().inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds("submit".into()))
+            })
+            .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
+        if !enabled {
+            button = button
+                .tab_index(-1)
+                .cursor_default()
+                .when(!stop, |d| d.bg(rgba(p.active)));
+        }
+        if state.stopping {
+            button = button.child(spinning(self.motion, p.muted));
+        } else {
+            button = button.child(appear(
+                center().w_full().child(icon(
+                    if stop { "circle-stop" } else { "arrow-up" },
+                    19.,
+                    if stop {
+                        p.txt
+                    } else if enabled {
+                        p.accent_fg
+                    } else {
+                        p.dim
+                    },
+                )),
+                if stop {
+                    "submit-stopping"
+                } else {
+                    "submit-arrow"
+                },
+                self.motion,
+            ));
+        }
+        button.on_click(cx.listener(move |s, event: &ClickEvent, w, cx| {
+            cx.stop_propagation();
+            if session != s.session
+                || !enabled
+                || event.click_count() > 1
+                || s.ws().send_state().stop != stop
+            {
+                return;
+            }
+            if stop {
+                if s.ws().may_stop() {
+                    s.stop_message(w, cx);
+                }
+            } else {
+                s.send_message(false, w, cx);
+            }
+            cx.notify();
+        }))
+    }
+    fn plan_button(&self, small: bool, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let settings = self.ws().settings();
+        let p = palette();
+        let plan = settings.flag("planMode");
+        let caption = if plan { "Plan" } else { "Build" };
+        let button = self
+            .composer_button("plan-mode", caption, cx, |s, w, cx| {
+                if s.ws().active_run().is_none() {
+                    let mut next = s.ws().settings().clone();
+                    next.toggle("planMode");
+                    s.update_settings(next, false, w, cx);
+                }
+            })
+            .child(icon(
+                if plan { "list-checks" } else { "hammer" },
+                16.,
+                if plan { p.accent } else { p.muted },
+            ));
+        let face = if small {
+            tool_size(
+                button.tooltip(move |w, cx| Tooltip::new(caption).build(w, cx)),
+                phone,
+            )
+        } else {
+            button
+                .gap(zoom_px(6.))
+                .px(zoom_px(8.))
+                .h(action_size(false))
+                .flex_none()
+                .child(label(caption, 13., if plan { p.accent } else { p.txt }))
+                .child(icon("chevron-down", 12., p.dim))
+        };
+        dim(face, self.ws().active_run().is_none())
+    }
+    fn composer_model(&self, small: bool, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let ws = self.ws();
+        let settings = ws.settings();
+        let name = ws.model_label();
+        let tip = format!("Model · {name}");
+        let p = palette();
+        let button = self
+            .composer_button("model", "Model", cx, |s, w, cx| {
+                s.show_panel(Panel::Models, w, cx)
+            })
+            .aria_value(name.clone())
+            .aria_expanded(ws.panel == Some(Panel::Models))
+            .h(action_size(phone))
+            .max_w(ui_px(220.))
+            .overflow_hidden()
+            .child(model_mark(
+                &name,
+                settings.provider.id(),
+                ws.account_color(),
+                if small {
+                    MarkShape::Badge
+                } else {
+                    MarkShape::Chip
+                },
+            ));
+        if small {
+            button
+                .min_w(zoom_px(32.))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        } else {
+            button
+                .gap(zoom_px(6.))
+                .px(zoom_px(7.))
+                .child(label(name, 13., p.txt).min_w_0().truncate())
+                .child(icon("chevron-down", 12., p.dim))
+        }
+    }
+    fn level_button(
+        &self,
+        small: bool,
+        phone: bool,
+        levels: &[&str],
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let ws = self.ws();
+        let choice = ws.reasoning_choice(cx);
+        let persistent = choice == "persistent";
+        let caption = reasoning_name(choice);
+        let tip = format!("Reasoning · {caption}");
+        let level = levels
+            .iter()
+            .position(|&name| name == choice)
+            .unwrap_or_default();
+        let p = palette();
+        let anchor = ws.writing.slider.anchor.clone();
+        let mut button = self
+            .composer_button("effort", "Reasoning", cx, |s, w, cx| {
+                if s.ws().panel == Some(Panel::Effort) {
+                    s.dismiss_panel(w, cx);
+                } else {
+                    s.show_panel(Panel::Effort, w, cx);
+                }
+            })
+            .aria_value(caption.clone())
+            .aria_expanded(ws.panel == Some(Panel::Effort))
+            .when_some(ws.writing.slider.trigger.as_ref(), |d, f| d.track_focus(f))
+            .h(action_size(phone))
+            .gap(zoom_px(6.))
+            .relative()
+            .child(
+                canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(bounds))
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(icon(
+                if persistent { "infinity" } else { "brain" },
+                16.,
+                p.muted,
+            ));
+        if !small {
+            return button
+                .px(zoom_px(7.))
+                .child(label(caption, 13., p.txt))
+                .child(icon("chevron-down", 12., p.dim));
+        }
+        if level > 0 && !persistent {
+            let marks = levels
+                .iter()
+                .enumerate()
+                .skip(1)
+                .filter(|(_, id)| **id != "persistent")
+                .map(|(i, _)| {
+                    div()
+                        .size(zoom_px(3.))
+                        .rounded_full()
+                        .bg(rgb(p.muted))
+                        .opacity(if i <= level { 1. } else { 0.3 })
+                });
+            button = button.child(
+                row()
+                    .w_full()
+                    .justify_center()
+                    .absolute()
+                    .bottom((action_size(phone) - zoom_px(30.)) * 0.5)
+                    .gap(zoom_px(2.))
+                    .children(marks),
+            );
+        }
+        button
+            .w(zoom_px(34.))
+            .flex_none()
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+    }
+    fn compose_tools(&self, width: f32, phone: bool, w: &Window, cx: &mut Context<Self>) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let small = phone || width < f32::from(ui_px(540.));
+        let state = ws.send_state();
+        let fast = ws.settings().flag("fastMode");
+        let mut line = row()
+            .w_full()
+            .flex_none()
+            .gap_x(zoom_px(2.))
+            .gap_y(zoom_px(4.))
+            .flex_wrap()
+            .mt(zoom_px(8.));
+        let fresh_flow = ws.selected().is_none()
+            && ws
+                .fresh
+                .extra
+                .get("workflow")
+                .is_some_and(|v| !v["id"].is_string());
+        if fresh_flow {
+            if let Some(driver) = ws
+                .workflow_view()
+                .and_then(|view| crate::workflows::driver_button(view, cx))
+            {
+                line = line.child(driver);
+            }
+        } else {
+            line = line.child(self.plan_button(small, phone, cx));
+        }
+        if ws.offers_fast() {
+            let tip = fast_tip(ws);
+            let blocked = ws.model().is_some_and(|m| m["fastModeBlocked"].is_string());
+            let b = self
+                .composer_button("fast-mode", "Fast mode", cx, |s, w, cx| {
+                    let mut next = s.ws().settings().clone();
+                    next.extra
+                        .insert("fastMode".into(), json!(!next.flag("fastMode")));
+                    s.update_settings(next, false, w, cx);
+                })
+                .aria_selected(fast)
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .child(icon(
+                    "zap",
+                    16.,
+                    if blocked {
+                        p.orange
+                    } else if fast {
+                        p.accent
+                    } else {
+                        p.muted
+                    },
+                ));
+            line = line.child(tool_size(b, phone));
+        } else if !ws.models.contains_key(ws.connection()) && ws.authenticated(ws.connection()) {
+            line = line.child(div().size(action_size(phone)));
+        }
+        let paper = self
+            .composer_button("attach-image", "Attach images", cx, Self::pick_images)
+            .tooltip(|w, cx| Tooltip::new("Attach images").build(w, cx))
+            .child(icon("paperclip", 17., p.muted));
+        let templates = self
+            .composer_button("templates", "Templates", cx, |s, w, cx| {
+                s.show_panel(Panel::Templates, w, cx)
+            })
+            .tooltip(|w, cx| Tooltip::new("Templates").build(w, cx))
+            .child(icon("file-text", 16., p.muted));
+        line = line
+            .child(tool_size(paper, phone))
+            .child(tool_size(templates, phone));
+        if state.show_steer {
+            let word = width
+                >= f32::from(ui_px(if small { 450. } else { 618. })) + measure("Steer", 13., w);
+            let tip = if state.steering {
+                "Sending…"
+            } else if !ws.drafts.text(&ws.key()).trim().is_empty() && !state.steer {
+                "Images, mentions and commands wait for the next reply"
+            } else {
+                "Send to the running reply"
+            };
+            let mut b = self
+                .composer_button(
+                    "steer",
+                    if state.steering {
+                        "Sending…"
+                    } else {
+                        "Steer"
+                    },
+                    cx,
+                    |s, w, cx| s.send_message(true, w, cx),
+                )
+                .border_1()
+                .border_color(rgba(token_rgba("border-strong")))
+                .bg(rgb(p.layer))
+                .rounded(radius(8.))
+                .h(control_px(32.))
+                .gap(zoom_px(7.))
+                .px(zoom_px(7.))
+                .min_w(control_px(32.))
+                .flex_none()
+                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
+            if state.steering {
+                b = b.child(spinning(self.motion, p.muted));
+            } else {
+                b = b.child(icon("ship-wheel", 16., p.txt));
+            }
+            if word {
+                b = b.child(label("Steer", 13., p.txt)).px(zoom_px(11.));
+            }
+            line = line.child(
+                row()
+                    .flex_grow(1.)
+                    .justify_end()
+                    .min_h(action_size(phone))
+                    .child(dim(b, state.steer || state.steering)),
+            );
+        }
+        let levels = ws.reasoning_stops(cx);
+        let group = row()
+            .ml_auto()
+            .gap(zoom_px(if phone { 2. } else { 5. }))
+            .min_w_0()
+            .max_w_full()
+            .child(self.composer_model(small, phone, cx))
+            .when(levels.len() > 1, |d| {
+                d.child(self.level_button(small, phone, &levels, cx))
+            })
+            .child(
+                self.submit_button(state, phone, cx)
+                    .ml(zoom_px(if phone { 4. } else { 6. })),
+            );
+        line.child(group)
+    }
+
+    pub(in crate::workspace) fn editor(
+        &self,
+        space: f32,
+        narrow: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ws = self.ws();
+        let phone = Self::composer_phone(w);
+        let p = palette();
+        let width = chat_width(
+            (space
+                - f32::from(zoom_px(if phone {
+                    20.
+                } else if narrow {
+                    24.
+                } else {
+                    80.
+                })))
+            .max(1.),
+        );
+        let key = ws.key();
+        let mut area = col().w(px(width)).gap(zoom_px(6.)).min_h_0();
+        if let Some(e) = ws.reason(ws.connection()) {
+            area = area.child(
+                row()
+                    .gap(zoom_px(8.))
+                    .px(zoom_px(5.))
+                    .child(icon("triangle-alert", 14., p.orange))
+                    .child(label(e, 12., p.sub).flex_1().min_w_0())
+                    .child(
+                        self.composer_button("fix", "Open Connections", cx, |s, w, cx| {
+                            s.visit(Page::Connections, w, cx)
+                        })
+                        .child(label("Open Connections", 12., p.accent)),
+                    ),
+            );
+        }
+        area = area.children(self.goal_strip(narrow, cx));
+        let mut queued = ws.store.queue(&ws.active).peekable();
+        if queued.peek().is_some() {
+            let mut list = col()
+                .w_full()
+                .flex_none()
+                .gap(zoom_px(3.))
+                .id("pending-queue")
+                .max_h(w.fully_visible_bounds().size.height * 0.19)
+                .overflow_y_scroll();
+            for pending in queued {
+                let id = pending.id.clone();
+                let held = pending.flag("held");
+                let text = if pending.text.is_empty() {
+                    pending
+                        .list("images")
+                        .first()
+                        .and_then(|i| i["name"].as_str())
+                        .unwrap_or("Image")
+                        .to_owned()
+                } else {
+                    pending
+                        .text
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(240)
+                        .collect()
+                };
+                let item = row()
+                    .w_full()
+                    .flex_none()
+                    .gap(zoom_px(7.))
+                    .px(zoom_px(8.))
+                    .rounded(radius(9.))
+                    .bg(rgb(p.layer))
+                    .child(icon(if held { "pause" } else { "clock" }, 14., p.muted))
+                    .child(label(if held { "Held" } else { "Queued" }, 12., p.muted))
+                    .child(label(text, 12., p.sub).min_w_0().truncate().flex_1())
+                    .when(!pending.list("images").is_empty(), |d| {
+                        d.child(icon("image", 14., p.muted))
+                    })
+                    .child(
+                        self.composer_button(
+                            format!("unqueue-{id}"),
+                            "Return to composer",
+                            cx,
+                            move |s, w, cx| s.take_back(&id, w, cx),
+                        )
+                        .size(action_size(phone))
+                        .child(icon("x", 15., p.muted))
+                        .tooltip(|w, cx| Tooltip::new("Return to composer").build(w, cx)),
+                    );
+                list = list.child(item);
+            }
+            area = area.child(list);
+        }
+        let focus = self.compose.focus_handle(cx).is_focused(w);
+        let resting = phone && ws.selected().is_some() && ws.resting && !focus;
+        let mut frame = col()
+            .w_full()
+            .bg(rgb(p.sheet))
+            .border_1()
+            .border_color(rgba(token_rgba(if focus {
+                "accent-border"
+            } else {
+                "border-strong"
+            })))
+            .rounded(radius(if phone { 14. } else { 18. }))
+            .shadow_md()
+            .gap(zoom_px(4.))
+            .when(focus, |d| {
+                d.shadow(vec![BoxShadow {
+                    color: rgba(token_rgba("focus-glow")).into(),
+                    blur_radius: px(0.),
+                    spread_radius: zoom_px(3.),
+                    offset: Point::default(),
+                    inset: false,
+                }])
+            })
+            .when(!resting, |d| {
+                d.pt(zoom_px(if phone { 10. } else { 12. }))
+                    .pb(zoom_px(if phone { 5. } else { 10. }))
+                    .px(zoom_px(if phone { 6. } else { 10. }))
+            });
+        if let Some(images) = ws.attachments.get(&key).filter(|i| !i.is_empty()) {
+            frame = frame.child(
+                self.image_strip(images, Some(&key), cx)
+                    .when(resting, |d| d.p(zoom_px(7.)))
+                    .max_h(zoom_px(136.))
+                    .id("pending-images")
+                    .overflow_y_scroll(),
+            );
+        }
+        if ws.uploads.get(&key).is_some_and(|n| *n > 0) {
+            frame = frame.child(
+                row()
+                    .px(zoom_px(6.))
+                    .gap(zoom_px(6.))
+                    .child(spinning(self.motion, p.accent))
+                    .child(label("Preparing images…", 12., p.sub)),
+            );
+        }
+        let note = ws
+            .writing
+            .error
+            .clone()
+            .or_else(|| ws.writing.suggestions.notice());
+        if let Some(message) = note {
+            frame = frame.child(
+                label(
+                    message,
+                    12.,
+                    if ws.writing.error.is_some() {
+                        p.orange
+                    } else {
+                        p.muted
+                    },
+                )
+                .px(zoom_px(6.))
+                .w_full(),
+            );
+        }
+        let size = if phone {
+            chat_px(15.).max(zoom_px(16.))
+        } else {
+            chat_px(15.)
+        };
+        let line = size * (line_spacing() - 0.15).max(1.);
+        if resting {
+            let prompt = ws.drafts.text(&key);
+            let first = if prompt.is_empty() {
+                ws.composer_hint()
+            } else {
+                prompt
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(240)
+                    .collect()
+            };
+            let expand = self
+                .composer_button("expand", "Write a message", cx, |s, w, cx| {
+                    let pos = s.ws().drafts.text(&s.ws().key()).len();
+                    s.ws_mut().resting = false;
+                    s.compose.update(cx, |edit, cx| {
+                        edit.focus(w, cx);
+                        edit.set_selected_range(pos..pos, cx);
+                    });
+                })
+                .flex_1()
+                .min_w_0()
+                .justify_start()
+                .h(zoom_px(54.).max(line + zoom_px(20.)))
+                .pl(zoom_px(12.))
+                .pr(zoom_px(4.))
+                .child(
+                    div()
+                        .font_family(chat_font())
+                        .text_size(size)
+                        .text_color(rgb(if prompt.is_empty() { p.dim } else { p.txt }))
+                        .truncate()
+                        .min_w_0()
+                        .child(first),
+                );
+            frame = frame.child(
+                row()
+                    .w_full()
+                    .pr(zoom_px(5.))
+                    .child(expand)
+                    .child(self.submit_button(ws.send_state(), phone, cx)),
+            );
+        } else {
+            let edit = Textarea::new(&self.compose)
+                .appearance(false)
+                .bordered(false)
+                .aria_label("Message")
+                .with_size(ControlSize::Size(size))
+                .p_0()
+                .font_family(chat_font())
+                .line_height(line)
+                .text_size(size);
+            let input = div()
+                .w_full()
+                .pl(zoom_px(6.))
+                .pr(zoom_px(5.))
+                .relative()
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    d.child(probe.bounds("composer-text".into()))
+                })
+                .child(edit)
+                .children(ws.writing.picker.clone());
+            frame = frame
+                .child(input)
+                .child(self.compose_tools(width, phone, w, cx));
+        }
+        let content = frame
+            .id("write-message")
+            .role(Role::Group)
+            .aria_label("Message composer")
+            .when(phone && !resting && ws.selected().is_some(), |d| {
+                d.on_mouse_down_out(cx.listener(|s, _: &MouseDownEvent, w, cx| {
+                    let ws = s.ws();
+                    if ws.panel.is_some()
+                        || ws.media.preview.is_some()
+                        || ws.time_overlay()
+                        || ws
+                            .writing
+                            .picker
+                            .as_ref()
+                            .is_some_and(|p| p.read(cx).is_open())
+                    {
+                        return;
+                    }
+                    s.ws_mut().resting = true;
+                    if s.compose.focus_handle(cx).is_focused(w) {
+                        s.overlay_focus.focus(w, cx);
+                    }
+                    cx.notify();
+                }))
+            });
+        area = area
+            .child(content)
+            .child(self.usage_strip(width, resting, cx));
+        center()
+            .w_full()
+            .flex_none()
+            .pb(zoom_px(if phone { 5. } else { 14. }))
+            .child(area)
+    }
+}

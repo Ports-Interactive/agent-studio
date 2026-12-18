@@ -1,6 +1,290 @@
 //! Shared chat editing, completion, delivery and template controls.
 mod commands;
+mod completion;
+mod delivery;
+mod goals;
+mod hooks;
+mod levels;
+mod library;
 mod mentions;
 #[cfg(test)]
 mod reference;
 mod template;
+mod toolbar;
+
+use self::mentions::References;
+use super::*;
+use crate::controls::{Choice, Picked, Picker};
+
+/// State whose owner is the verified workspace. The input itself belongs to
+/// the shell. Drop its observer and all suggestions along with this state on
+/// sign-out, including a later sign-in to the same workspace.
+#[derive(Default)]
+pub(super) struct Session {
+    picker: Option<Entity<Picker>>,
+    observer: Option<Subscription>,
+    geometry: Option<(bool, usize, usize)>,
+    suggestions: completion::Suggestions,
+    delivery: delivery::Delivery,
+    goals: goals::Goals,
+    slider: levels::Slider,
+    templates: Option<library::Dialog>,
+    error: Option<String>,
+    caret: Option<usize>,
+}
+impl Session {
+    pub(super) fn finished(&mut self, id: &str) {
+        self.delivery.finish(id);
+    }
+    fn dismiss(&mut self, cx: &mut App) {
+        if let Some(picker) = &self.picker
+            && picker.read(cx).is_open()
+        {
+            picker.update(cx, |p, cx| p.dismiss(cx));
+        }
+        self.suggestions.cancel_mentions();
+    }
+    pub(super) fn reset(&mut self, cx: &mut App) {
+        self.dismiss(cx);
+        self.suggestions = Default::default();
+        self.error = None;
+        self.caret = None;
+    }
+}
+impl Workspace {
+    fn available(&self) -> bool {
+        !self.connection().is_empty()
+            && self.authenticated(self.connection())
+            && self
+                .store
+                .meta
+                .fleet
+                .validate_selection(self.settings(), self.location())
+                .is_ok()
+    }
+    fn offers_fast(&self) -> bool {
+        self.settings().provider != Provider::Gemini
+            && self.model().is_some_and(|m| m["fastMode"] == true)
+    }
+    fn offers_persistence(&self, cx: &App) -> bool {
+        let mission = self.selected().map_or_else(
+            || {
+                let flow = self.fresh.extra.get("workflow");
+                flow.is_some_and(|f| f["mode"] == "mission" && !f["id"].is_string())
+            },
+            |chat| {
+                self.workflow_view()
+                    .and_then(|v| v.read(cx).chat_role(&chat.id))
+                    .is_some_and(|r| r.orchestrator)
+            },
+        );
+        !mission
+            && self.settings().provider == Provider::Codex
+            && (self.settings().flag("persistent")
+                || self.model().is_some_and(|m| m["persistent"] == true))
+    }
+    fn refs(&self, text: &str) -> References {
+        let key = self.key();
+        let Some(entry) = self.drafts.get(&key).filter(|e| !e.extra.is_empty()) else {
+            return References::default();
+        };
+        References::read(
+            Some(entry),
+            &mentions::scope(self.settings(), self.location(), &key),
+            text,
+        )
+    }
+    pub(super) fn record_text(&mut self, text: String) {
+        self.record(text, None);
+    }
+    fn record(&mut self, text: String, chosen: Option<References>) {
+        let key = self.key();
+        let scratch = self.selected().is_none().then(|| self.fresh.clone());
+        let mut refs = chosen.unwrap_or_else(|| self.refs(&text));
+        let details = if refs == References::default() {
+            domain::Fields::new()
+        } else {
+            refs.retain(&text);
+            refs.details(&mentions::scope(self.settings(), self.location(), &key))
+        };
+        if self
+            .drafts
+            .set_with_details(&key, text, scratch, details, millis())
+        {
+            self.sync.draft_fault = None;
+        }
+    }
+}
+impl Studio {
+    // Bound only inside the opt-in product probe. Never log a prompt, path,
+    // value from a template, host response or selected account identity.
+    pub(super) fn composition_probe(&self, cx: &App) -> Value {
+        let ws = self.ws();
+        if !ws.ready || ws.active.is_empty() {
+            return Value::Null;
+        }
+        let editor = self.compose.read(cx);
+        let caret = editor.selected_range();
+        let key = ws.key();
+        let refs = ws.refs(ws.drafts.text(&key));
+        let send = ws.send_state();
+        json!({
+            "caret":[caret.start,caret.end],
+            "picker":ws.writing.picker.as_ref().is_some_and(|p|p.read(cx).is_open()),
+            "loading":ws.writing.suggestions.catalog.pending,
+            "choices":ws.writing.suggestions.catalog.extra.len(),
+            "issue":ws.writing.error.is_some(),
+            "mention":refs.selected.len(),"stale":refs.stale.len(),
+            "scratch":ws.selected().is_none(),"scratches":ws.drafts.scratches().count(),
+            "templates":ws.store.meta.list("inputTemplates").len(),
+            "level":ws.reasoning_choice(cx),"levels":ws.reasoning_stops(cx).len(),
+            "stop":send.stop,"send":send.send,"steer":send.steer,"steering":send.steering
+        })
+    }
+    pub(super) fn composer_phone(w: &Window) -> bool {
+        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) <= 650.
+    }
+    pub(super) fn setup_composer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ws().ready || self.ws().sync.closing || self.ws().active.is_empty() {
+            return;
+        }
+        if self.ws().writing.picker.is_none() {
+            let picker = cx.new(|cx| {
+                Picker::new("Commands and skills", w, cx)
+                    .completion(&self.compose)
+                    .width(376.)
+            });
+            cx.subscribe_in(&picker, w, |s, _, ev: &Picked, w, cx| {
+                s.choose_completion(ev.id.as_ref(), w, cx)
+            })
+            .detach();
+            let observer = cx.observe_in(&self.compose, w, |s, input, w, cx| {
+                // Avoid materializing the Rope on blink/paint notifications.
+                let ws = s.ws();
+                if !ws.ready
+                    || ws.active.is_empty()
+                    || ws.panel.is_some()
+                    || ws.page != Page::Chats
+                    || !input.focus_handle(cx).is_focused(w)
+                {
+                    return;
+                }
+                let edit = input.read(cx);
+                let now = (!edit.is_composing()).then(|| edit.selected_range().start);
+                if ws.writing.caret != now {
+                    s.check_completion(w, cx);
+                }
+            });
+            let state = &mut self.ws_mut().writing;
+            state.picker = Some(picker);
+            state.observer = Some(observer);
+        }
+        self.setup_levels(w, cx);
+        self.trim_templates();
+        let phone = Self::composer_phone(w);
+        let height = f32::from(w.fully_visible_bounds().size.height);
+        let line = f32::from(chat_px(15.)) * (line_spacing() - 0.15).max(1.);
+        let min = if phone { 1 } else { 3 };
+        let max = if phone {
+            4
+        } else {
+            (((height * 0.5 - f32::from(zoom_px(32.) + control_px(32.))) / line)
+                .floor()
+                .max(1.) as usize)
+                .max(min)
+        };
+        let size = (phone, min, max);
+        if self.ws().writing.geometry != Some(size) {
+            self.ws_mut().writing.geometry = Some(size);
+            self.compose.update(cx, |e, cx| {
+                e.set_submit_on_enter(!phone, cx);
+                e.set_auto_grow(min, max, cx);
+            });
+        }
+        if !self.ws().writing.suggestions.valid(self.ws()) {
+            self.ws_mut().writing.reset(cx);
+        }
+        self.ws_mut().track_stop();
+    }
+
+    pub(super) fn writing_event(
+        &mut self,
+        event: &InputEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                let state = &mut self.ws_mut().writing;
+                state.error = None;
+                state.suggestions.resume = None;
+                self.check_completion(w, cx);
+            }
+            InputEvent::Focus => self.check_completion(w, cx),
+            InputEvent::Blur => self.ws_mut().writing.dismiss(cx),
+            _ => {}
+        }
+    }
+    pub(super) fn composition_key(
+        &mut self,
+        key: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ws = self.ws();
+        if ws.panel == Some(Panel::Effort) {
+            return self.reasoning_key(key, w, cx);
+        }
+        if ws.page != Page::Chats
+            || ws.panel.is_some()
+            || !self.compose.focus_handle(cx).is_focused(w)
+        {
+            return false;
+        }
+        if let Some(menu) = &ws.writing.picker
+            && menu.read(cx).is_open()
+            && menu.update(cx, |p, cx| p.handle_key(key, w, cx))
+        {
+            if key.key == "escape" {
+                self.ws_mut().writing.dismiss(cx);
+            }
+            return true;
+        }
+        // Let the editor's own command move (or extend selection) within a
+        // draft. Ctrl+Home/End remain chat navigation with an empty editor.
+        key.modifiers.control
+            && matches!(key.key.as_str(), "home" | "end")
+            && !ws.drafts.text(&ws.key()).is_empty()
+    }
+    /// Programmatic edits are undoable as one operation. GPUI's replacement
+    /// API is silent, so record the resulting text and native identities here.
+    fn splice_text(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: &str,
+        caret: usize,
+        chosen: Option<References>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.ws_mut();
+        ws.writing.dismiss(cx);
+        ws.writing.error = None;
+        ws.writing.caret = Some(caret);
+        ws.resting = false;
+        let changed = self.compose.update(cx, |edit, cx| {
+            edit.set_selected_range(range, cx);
+            edit.replace(text.to_string(), w, cx);
+            edit.set_selected_range(caret..caret, cx);
+            edit.focus(w, cx);
+            edit.value().to_string()
+        });
+        self.ws_mut().record(changed, chosen);
+        self.schedule_save(w, cx);
+        cx.notify();
+    }
+    fn writing_error(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+        self.ws_mut().writing.error = Some(error.into());
+        cx.notify();
+    }
+}

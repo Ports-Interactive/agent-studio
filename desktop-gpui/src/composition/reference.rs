@@ -408,7 +408,8 @@ fn substitutions_and_malformed_fields_match_v1_without_reparsing_values() {
 fn template_edits_check_the_original_and_keep_repeated_field_order() {
     use template::Template;
     let item = Template::new(None, " Example ", "{{input 1}} {{input 3}} {{input 1}}").unwrap();
-    let data = template::edit(&[], None, Some(item.clone())).unwrap();
+    let mut data = template::edit(&[], None, Some(item.clone())).unwrap();
+    data[0]["future"] = json!({"default":["Q","R"]});
     let pattern = template::parse(&item.body).unwrap();
     assert_eq!(pattern.names, ["input 1", "input 3"]);
     assert_eq!(pattern.next_name(), "input 2");
@@ -420,6 +421,14 @@ fn template_edits_check_the_original_and_keep_repeated_field_order() {
     )
     .unwrap();
     let list = next.as_array().unwrap();
+    assert_eq!(list[0]["future"], data[0]["future"]);
+    let second = Template::new(None, "Another", "Text").unwrap();
+    let more = template::edit(list, None, Some(second.clone())).unwrap();
+    assert_eq!(more[0], next[0]);
+    assert_eq!(
+        template::edit(more.as_array().unwrap(), Some(&second), None).unwrap(),
+        next
+    );
     assert!(
         template::edit(list, Some(&item), None)
             .unwrap_err()

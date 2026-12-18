@@ -22,6 +22,8 @@ use studio_relay::{Error, EventCursor, JobStatus, Relay, Replica, job_target};
 
 #[cfg(not(target_family = "wasm"))]
 mod host;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use host::ModelRequests;
 
 #[cfg(test)]
 mod tests {

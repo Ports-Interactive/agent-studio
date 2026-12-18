@@ -41,6 +41,8 @@ pub(crate) enum Action {
 
 #[derive(Clone)]
 pub(crate) struct Gate {
+    #[cfg(not(target_family = "wasm"))]
+    pub views: crate::dispatch::ModelRequests,
     generation: usize,
     current: Arc<AtomicUsize>,
     ended: Arc<AtomicBool>,
@@ -266,6 +268,8 @@ struct Actor {
 impl Actor {
     fn gate(&self, generation: usize) -> Gate {
         Gate {
+            #[cfg(not(target_family = "wasm"))]
+            views: Default::default(),
             generation,
             current: self.current.clone(),
             send: self.send.clone(),

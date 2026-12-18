@@ -115,6 +115,13 @@ pub enum BridgeEvent {
         id: String,
         result: Result<Vec<u8>, String>,
     },
+    /// Desktop only. The local host has a model without current rendered views.
+    /// Render using local command ids and reply with the 1.x {views} object.
+    #[cfg(not(target_family = "wasm"))]
+    ModelViews {
+        args: Value,
+        respond: Sender<Result<Value, String>>,
+    },
     Response {
         id: String,
         result: Result<Value, String>,

@@ -6,6 +6,62 @@ use serde_json::json;
 use studio_host::{Client, Reply};
 use tokio::sync::Notify;
 
+type ViewSender = async_channel::Sender<Result<Value, String>>;
+type ModelKey = (String, String, u64);
+
+/// Deduplicate concurrent model requests within the current session, including
+/// the host read. The renderer may only see identifiers verified by the host.
+#[derive(Clone, Default)]
+pub(crate) struct ModelRequests(Arc<Mutex<HashMap<ModelKey, Vec<ViewSender>>>>);
+
+impl ModelRequests {
+    async fn load(
+        &self,
+        key: ModelKey,
+        read: impl Future<Output = Result<Value, String>>,
+        emit: impl FnOnce(BridgeEvent),
+    ) -> Result<Value, String> {
+        let missing = || "The model renderer is unavailable.".to_string();
+        let pending = {
+            let mut requests = self.0.lock().unwrap();
+            if let Some(waiters) = requests.get_mut(&key) {
+                let (sender, receiver) = async_channel::bounded(1);
+                waiters.push(sender);
+                Some(receiver)
+            } else {
+                requests.insert(key.clone(), vec![]);
+                None
+            }
+        };
+        if let Some(receiver) = pending {
+            return receiver.recv().await.map_err(|_| missing())?;
+        }
+        let result = async {
+            let mut kept = read.await?;
+            if kept["renderer"] == 2 && kept["views"].as_array().is_some_and(|v| v.len() == 8) {
+                let mut reply = json!({});
+                reply["views"] = kept["views"].take();
+                return Ok(reply);
+            }
+            let format = kept["format"].as_str().ok_or_else(missing)?;
+            let args = json!({"runId":key.0,"toolId":key.1,"index":key.2,"format":format});
+            let (respond, receive) = async_channel::bounded(1);
+            emit(BridgeEvent::ModelViews { args, respond });
+            let value = receive.recv().await.map_err(|_| missing())??;
+            if !value["views"].as_array().is_some_and(|v| v.len() == 8) {
+                return Err("The model renderer returned incomplete views.".to_string());
+            }
+            Ok(value)
+        }
+        .await;
+        let waiters = self.0.lock().unwrap().remove(&key).unwrap_or_default();
+        for waiter in waiters {
+            let _ = waiter.try_send(result.clone());
+        }
+        result
+    }
+}
+
 fn command_for(method: &str) -> Result<&'static str, String> {
     Ok(match method {
         "run" => "run_agent",
@@ -299,15 +355,23 @@ impl Work {
             args = json!({"conversationId":args["conversationId"],"closed":args["closed"]==true});
         }
         if !self.run {
-            let answer = call(&self.client, command, args).await?;
-            if method == "toolOutputModelViews"
-                && !answer["views"]
-                    .as_array()
-                    .is_some_and(|list| !list.is_empty())
-            {
-                return Err("The model has no rendered views on this computer.".into());
+            if method == "toolOutputModelViews" {
+                let bad = || "Missing model identifier.".to_string();
+                let key = (
+                    args["runId"].as_str().ok_or_else(bad)?.to_owned(),
+                    args["toolId"].as_str().ok_or_else(bad)?.to_owned(),
+                    args["index"].as_u64().ok_or_else(bad)?,
+                );
+                let local = json!({"runId":key.0,"toolId":key.1,"index":key.2});
+                return self
+                    .gate
+                    .views
+                    .load(key, call(&self.client, command, local), |event| {
+                        self.gate.emit(event)
+                    })
+                    .await;
             }
-            return Ok(answer);
+            return call(&self.client, command, args).await;
         }
         let channel = self.client.request(command, args);
         let (send, receive) = async_channel::unbounded();
@@ -380,6 +444,72 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn rendered_views_are_scoped_deduplicated_and_checked() {
+        let key = ("run".into(), "tool".into(), 5);
+        let views = ModelRequests::default();
+        let list = (0..8)
+            .map(|n| json!({"data":n.to_string()}))
+            .collect::<Vec<_>>();
+        let hit = views
+            .load(
+                key.clone(),
+                async { Ok(json!({"views":list,"bytes":234,"renderer":2})) },
+                |_| panic!("already cached"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hit, json!({"views":list}));
+        let (capture, receive) = async_channel::unbounded();
+        let first = views.load(
+            key.clone(),
+            async { Ok(json!({"format":"glb","views":list,"renderer":1})) },
+            |event| capture.try_send(event).unwrap(),
+        );
+        let second = views.load(key.clone(), async { panic!("duplicate host read") }, |_| {
+            panic!("duplicate render")
+        });
+        let render = async {
+            let BridgeEvent::ModelViews { args, respond } = receive.recv().await.unwrap() else {
+                panic!()
+            };
+            assert_eq!(
+                args,
+                json!({"runId":"run","toolId":"tool","format":"glb","index":5})
+            );
+            respond.try_send(Ok(json!({"views":list}))).unwrap();
+        };
+        let (a, b, _) = tokio::join!(biased;first,second,render);
+        assert_eq!(a.unwrap(), hit);
+        assert_eq!(b.unwrap(), hit);
+        assert!(
+            views
+                .load(
+                    key.clone(),
+                    async { Err("missing model".into()) },
+                    |_| panic!()
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            views
+                .load(key.clone(), async { Ok(json!({"format":"glb"})) }, drop)
+                .await
+                .is_err()
+        );
+        assert!(
+            views
+                .load(key, async { Ok(json!({"format":"glb"})) }, |event| {
+                    let BridgeEvent::ModelViews { respond, .. } = event else {
+                        panic!()
+                    };
+                    respond.try_send(Ok(json!({"views":[]}))).unwrap();
+                })
+                .await
+                .is_err()
+        );
+    }
     #[test]
     fn relay_methods_do_not_dispatch_native_command_names() {
         assert_eq!(command_for("models").unwrap(), "list_models");

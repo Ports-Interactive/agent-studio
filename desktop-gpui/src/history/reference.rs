@@ -147,6 +147,19 @@ fn recorded_and_legacy_edits_follow_v1_across_memory_renames_overlap_and_gaps() 
             .into_iter()
             .map(|v| serde_json::from_value(v).unwrap())
             .collect();
+        let expected_totals = ["files", "memory"]
+            .iter()
+            .flat_map(|&key| expected[0][key]["files"].as_array().unwrap())
+            .fold((0, 0, 0), |(n, a, r), file| {
+                (
+                    n + 1,
+                    a + file["added"].as_u64().unwrap_or(0),
+                    r + file["removed"].as_u64().unwrap_or(0),
+                )
+            });
+        let mut chat = studio_domain::Chat::new(Default::default(), None, 1);
+        chat.messages = items.iter().cloned().map(std::sync::Arc::new).collect();
+        assert_eq!(super::file_totals(&chat), expected_totals, "comparison {i}");
         let all = changes::summarize(&items);
         let base = all.base(None);
         let paths = all

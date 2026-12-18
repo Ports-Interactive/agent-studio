@@ -1,4 +1,3 @@
-use super::composer::capital;
 use super::*;
 
 mod connections;
@@ -6,6 +5,13 @@ mod folder;
 
 impl Studio {
     pub(super) fn dismiss_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.leaving_templates() {
+            return;
+        }
+        if self.ws().panel == Some(Panel::Effort) {
+            self.close_reasoning(w, cx);
+            return;
+        }
         if matches!(
             self.ws_mut().panel.take(),
             Some(Panel::SignIn(_) | Panel::Relay)
@@ -51,6 +57,8 @@ impl Studio {
             }
             Panel::Accounts => self.refresh_accounts(w, cx),
             Panel::Usage => self.refresh_readings(false, w, cx),
+            Panel::Effort => self.open_reasoning(w, cx),
+            Panel::Templates => self.open_templates(w, cx),
             Panel::Models if self.ws().model_list().is_empty() => {
                 self.account_info(self.ws().connection().to_owned(), w, cx)
             }
@@ -294,74 +302,6 @@ impl Studio {
         }
         options
     }
-    fn effort_options(&self, cx: &Context<Self>) -> Div {
-        let ws = self.ws();
-        let settings = ws.settings();
-        let mut choices = ws.effort_list();
-        if ws.model().is_some_and(|v| v["persistent"] == true) || settings.flag("persistent") {
-            choices.push("persistent".into());
-        }
-        let mut options = col().w_full().gap(zoom_px(2.));
-        for name in choices {
-            let persistent = name == "persistent";
-            let selected = if settings.flag("persistent") {
-                persistent
-            } else {
-                settings.reasoning == name
-            };
-            options = options.child(self.line_button(
-                format!("level-{name}"),
-                capital(&name),
-                if persistent { "infinity" } else { "brain" },
-                selected,
-                cx,
-                move |s, w, cx| {
-                    let mut settings = s.ws().settings().clone();
-                    if persistent {
-                        settings.extra.insert("persistent".into(), json!(true));
-                    } else {
-                        settings.extra.remove("persistent");
-                        settings.reasoning = name.clone();
-                    }
-                    s.update_settings(settings, false, w, cx);
-                    s.dismiss_panel(w, cx);
-                },
-            ));
-        }
-        options
-    }
-    fn template_options(&self, cx: &Context<Self>) -> Div {
-        let ws = self.ws();
-        let mut list = col().w_full().gap(zoom_px(6.));
-        for template in ws.store.meta.list("inputTemplates") {
-            let Some(body) = template["body"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let name = template["name"].as_str().unwrap_or_default().to_owned();
-            list = list.child(self.line_button(
-                format!("template-{}", template["id"]),
-                name,
-                "file-text",
-                false,
-                cx,
-                move |s, w, cx| {
-                    let mut value = s.compose.read(cx).value().to_string();
-                    if !value.is_empty() {
-                        value.push('\n');
-                    }
-                    value += &body;
-                    s.dismiss_panel(w, cx);
-                    s.set_composer(value, w, cx);
-                    s.capture_draft(cx);
-                    s.flush(w, cx);
-                },
-            ));
-        }
-        if ws.store.meta.list("inputTemplates").is_empty() {
-            list = list.child(label("No templates.", 13., palette().muted));
-        }
-        list
-    }
     pub(super) fn workspace_panel(
         &self,
         panel: &Panel,
@@ -432,8 +372,8 @@ impl Studio {
                 360.,
             ),
             Panel::Models => ("Model", self.model_options(cx), 360.),
-            Panel::Effort => ("Reasoning", self.effort_options(cx), 288.),
-            Panel::Templates => ("Templates", self.template_options(cx), 424.),
+            Panel::Effort => return self.reasoning_popover(cx),
+            Panel::Templates => return self.template_dialog(width, height, cx),
             Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
             Panel::Relay => ("Workspace", self.relay_panel(cx), 460.),
             Panel::Resources => {

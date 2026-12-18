@@ -13,7 +13,10 @@ use studio_domain::{
 };
 mod accounting;
 mod commands;
+#[cfg(not(target_family = "wasm"))]
 mod composer;
+#[path = "composition/mod.rs"]
+mod composition;
 mod content;
 mod conversations;
 mod dates;
@@ -182,6 +185,7 @@ pub(super) struct Workspace {
     nav_index: sidebar::Index,
     nav: sidebar::Navigator,
     closed_groups: HashSet<String>,
+    writing: composition::Session,
     resting: bool,
     query: String,
     search_results: Vec<String>,
@@ -252,6 +256,7 @@ impl Workspace {
             nav_index: Default::default(),
             nav: sidebar::Navigator::new(cx),
             closed_groups: HashSet::new(),
+            writing: Default::default(),
             resting: false,
             query: String::new(),
             search_results: Vec::new(),

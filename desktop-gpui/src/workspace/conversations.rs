@@ -96,7 +96,7 @@ impl Studio {
         ws.select_default();
         ws.panel = None;
         ws.page = Page::Chats;
-        ws.resting = Self::compact(w) && ws.selected().is_some();
+        ws.resting = Self::composer_phone(w) && ws.selected().is_some();
         let draft = ws.drafts.text(&ws.key()).to_owned();
         let count = ws.selected().map_or(0, |c| c.messages.len());
         let viewport = ws.views.remove(&id);
@@ -134,18 +134,18 @@ impl Studio {
         cx.notify();
     }
     pub(super) fn set_composer(&mut self, value: String, w: &mut Window, cx: &mut Context<Self>) {
-        self.compose.update(cx, |d, cx| d.set_value(value, w, cx));
+        self.ws_mut().writing.reset(cx);
+        let n = value.len();
+        self.compose.update(cx, |d, cx| {
+            d.set_value(value, w, cx);
+            d.set_selected_range(n..n, cx);
+        });
+        self.setup_composer(w, cx);
         self.update_hint(w, cx);
         self.focus(w, cx);
     }
     pub(super) fn update_hint(&self, w: &mut Window, cx: &mut Context<Self>) {
-        let ws = self.ws();
-        let name = ws.settings().provider.name();
-        let value = if ws.active_run().is_some() {
-            format!("Message {name} after this reply…")
-        } else {
-            format!("Message {name}…")
-        };
+        let value = self.ws().composer_hint();
         self.compose
             .update(cx, |d, cx| d.set_placeholder(value, w, cx));
     }
@@ -269,85 +269,31 @@ impl Studio {
             self.warn("Waiting for attachments.", cx);
             return;
         }
-        let text = self.compose.read(cx).value().to_string();
+        let text = self.compose.read(cx).text().to_string();
         let images = ws.attachments.get(&key).cloned().unwrap_or_default();
         let input = Submission {
-            text: text.clone(),
+            text,
             images,
-            ..Submission::default()
+            ..Default::default()
         };
-        if input.empty() {
+        let Some((mut input, options)) = self.prepare_submission(input, steer, w, cx) else {
             return;
-        }
-        if text.trim_start().starts_with('/') && self.shortcut(&text, w, cx) {
-            return;
-        }
-        if let Err(e) = self.check_send(&id) {
-            self.warn(e, cx);
-            return;
-        }
-        if steer
-            && !input.images.is_empty()
-            && self
-                .ws()
-                .selected()
-                .and_then(Conversation::running)
-                .and_then(|reply| reply.settings.as_ref())
-                .is_none_or(|s| s.provider != Provider::Codex)
+        };
+        if self.ws().active_run().is_none()
+            && let Err(e) = self.check_send(&id)
         {
-            self.warn("Queue images with the next message.", cx);
+            self.warn(e, cx);
             return;
         }
         if self.store_attachments(&key, &input, steer, w, cx) {
             return;
         }
         let ws = self.ws();
-        if let Some(run) = ws.active_run().map(str::to_owned) {
-            let from = ws.environment.clone();
-            let reply = ws.selected().and_then(Conversation::running);
-            let resting = reply.is_some_and(|m| m.get("resting")["until"].is_number());
-            if steer || resting {
-                let connection = reply
-                    .and_then(|m| m.settings.as_ref())
-                    .and_then(|s| s.connection_id.clone());
-                let mut payload = json!({"id":new_id(),"text":text});
-                if !input.images.is_empty() {
-                    payload["images"] = json!(input.images);
-                }
-                let images = input.images;
-                self.request(
-                    "steer_run",
-                    json!({"connectionId":connection,"runId":run,"input":payload}),
-                    w,
-                    cx,
-                    move |s, result, w, cx| match result {
-                        Ok(_) => {
-                            s.allow_pages(&id);
-                            if s.ws().drafts.text(&key) == text
-                                && s.ws()
-                                    .attachments
-                                    .get(&key)
-                                    .map(Vec::as_slice)
-                                    .unwrap_or_default()
-                                    == images
-                            {
-                                s.consume(&key, w, cx);
-                            }
-                        }
-                        Err(e) => s.warn(e, cx),
-                    },
-                );
-                return;
-            }
-            match self.ws_mut().store.enqueue(&id, input, &from, millis()) {
-                Ok(_) => {
-                    self.consume(&key, w, cx);
-                    self.flush(w, cx);
-                }
-                Err(e) => self.warn(e, cx),
-            }
+        if ws.active_run().is_some() {
+            self.send_running(input, steer, w, cx);
             return;
         }
+        input.text = input.text.trim().to_string();
         let new = ws.selected().is_none();
         if new && ws.workflow_mode() {
             if let Err(e) = self.bind_flow(input, cx) {
@@ -355,7 +301,6 @@ impl Studio {
             }
             return;
         }
-        let options = ws.flow_options(&id, cx);
         if new {
             let mut chat =
                 Conversation::new(ws.settings().clone(), ws.location().cloned(), millis());
@@ -387,7 +332,7 @@ impl Studio {
         ws.attachments.remove(key);
         ws.drafts.set(key, String::new(), None, millis());
         if key.ends_with(&ws.active) {
-            ws.resting = Self::compact(w);
+            ws.resting = Self::composer_phone(w);
             self.set_composer(String::new(), w, cx);
         }
         self.flush(w, cx);
@@ -635,6 +580,7 @@ impl Studio {
             return;
         };
         ws.forms.finish(run_id);
+        ws.writing.finished(run_id);
         #[cfg(not(target_family = "wasm"))]
         ws.advertise();
         let (status, error) = match result {
@@ -756,92 +702,10 @@ impl Studio {
             return;
         };
         let key = format!("chat:{}", item.conversation_id);
-        let old = ws.drafts.text(&key);
-        let value = if old.is_empty() {
-            item.text.clone()
-        } else if item.text.is_empty() {
-            old.into()
-        } else {
-            format!("{}\n\n{old}", item.text)
-        };
-        if !item.list("images").is_empty() {
-            ws.attachments
-                .entry(key.clone())
-                .or_default()
-                .splice(0..0, item.list("images").iter().cloned());
-        }
-        ws.drafts.set(&key, value.clone(), None, millis());
+        let value = ws.return_item(&item.conversation_id, Submission::from(&item));
         if ws.key() == key {
             self.set_composer(value, w, cx);
         }
         self.flush(w, cx);
-    }
-    pub(super) fn shortcut(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (cmd, rest) = text
-            .trim_start()
-            .split_once(char::is_whitespace)
-            .unwrap_or((text.trim(), ""));
-        let mut next = None;
-        let mut open = None;
-        match cmd {
-            "/new" => next = Some(Page::Chats),
-            "/settings" => next = Some(Page::Settings),
-            "/connections" => next = Some(Page::Connections),
-            "/agent" => open = Some(Panel::Accounts),
-            "/model" => open = Some(Panel::Models),
-            "/reasoning" => open = Some(Panel::Effort),
-            "/templates" => open = Some(Panel::Templates),
-            "/fast" | "/plan" | "/build" => {
-                let mut settings = self.ws().settings().clone();
-                if cmd == "/fast" {
-                    settings.toggle("fastMode");
-                } else if cmd == "/plan" {
-                    settings.extra.insert("planMode".into(), json!(true));
-                } else {
-                    settings.extra.remove("planMode");
-                }
-                self.update_settings(settings, false, w, cx);
-            }
-            "/compact" => {
-                let id = self.ws().active.clone();
-                if let Err(e) = self
-                    .check_send(&id)
-                    .and_then(|_| {
-                        self.ws_mut().store.start(
-                            &id,
-                            None,
-                            RunOptions {
-                                compact: true,
-                                ..RunOptions::default()
-                            },
-                            millis(),
-                        )
-                    })
-                    .map(|run| self.start_send(run, false, w, cx))
-                {
-                    self.warn(e, cx);
-                    return true;
-                }
-            }
-            _ => {
-                self.warn("Unknown command.", cx);
-                return true;
-            }
-        }
-        if cmd == "/new" {
-            self.set_composer(String::new(), w, cx);
-            self.capture_draft(cx);
-            self.new_chat(None, w, cx);
-        }
-        self.set_composer(rest.trim_start().to_owned(), w, cx);
-        self.capture_draft(cx);
-        self.flush(w, cx);
-        if let Some(p) = open {
-            self.show_panel(p, w, cx);
-        }
-        if let Some(p) = next.filter(|p| *p != Page::Chats) {
-            self.visit(p, w, cx);
-        }
-        true
     }
 }

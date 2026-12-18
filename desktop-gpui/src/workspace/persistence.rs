@@ -6,13 +6,8 @@ impl Studio {
         if !ws.ready || ws.sync.closing || ws.active.is_empty() {
             return;
         }
-        let key = ws.key();
-        let scratch = ws.selected().is_none().then(|| ws.fresh.clone());
-        let text = self.compose.read(cx).value().to_string();
-        let ws = self.ws_mut();
-        if ws.drafts.set(&key, text, scratch, millis()) {
-            ws.sync.draft_fault = None;
-        }
+        let text = self.compose.read(cx).text().to_string();
+        self.ws_mut().record_text(text);
     }
     pub(crate) fn draft_event(
         &mut self,
@@ -29,13 +24,16 @@ impl Studio {
                 self.schedule_save(w, cx);
             }
             InputEvent::PressEnter { shift: false, .. }
-                if self.ws().panel.is_none() && self.ws().page == Page::Chats =>
+                if self.ws().panel.is_none()
+                    && self.ws().page == Page::Chats
+                    && !Self::composer_phone(w) =>
             {
                 self.send_message(false, w, cx)
             }
             InputEvent::Blur => self.flush(w, cx),
             _ => {}
         }
+        self.writing_event(event, w, cx);
         cx.notify();
     }
     pub(super) fn schedule_save(&mut self, w: &mut Window, cx: &mut Context<Self>) {

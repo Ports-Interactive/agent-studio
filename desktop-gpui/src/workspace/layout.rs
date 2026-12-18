@@ -156,6 +156,9 @@ impl Studio {
         if !self.ws().ready || self.ws().library_overlay() {
             return;
         }
+        if self.composition_key(k, w, cx) {
+            return;
+        }
         #[cfg(not(target_family = "wasm"))]
         if k.modifiers.control
             && k.key == "v"
@@ -452,6 +455,7 @@ impl Studio {
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         self.maintain_images(w, cx);
+        self.setup_composer(w, cx);
         let visible = w.fully_visible_bounds();
         let (width, height) = (
             f32::from(visible.size.width),
@@ -711,6 +715,7 @@ impl Studio {
                 }
             } else { "pending" },
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
+            "composition":self.composition_probe(cx),
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
             "usage":ws.usage_probe(),

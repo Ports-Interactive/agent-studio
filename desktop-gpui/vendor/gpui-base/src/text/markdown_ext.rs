@@ -12,7 +12,7 @@ use std::{
 use gpui::{AnyElement, App, Div, IntoElement, SharedString, Window};
 use markdown::{ParseOptions, mdast};
 
-use super::{InlineElement, InlineRenderContext};
+use super::{CodeBlock, InlineElement, InlineRenderContext};
 use crate::text::node::Span;
 
 static MARKDOWN_EXTENSIONS_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -34,6 +34,12 @@ pub type MarkdownBlockRenderFn =
 
 /// Builds the container of a [block surface](MarkdownExtensions::block_surface).
 pub type BlockSurfaceRenderFn = dyn Fn(&mut Window, &mut App) -> Div + Send + Sync;
+
+// Agent Studio: let hosts decorate links and code without replacing the
+// selectable Markdown text. See PATCHES.md.
+type LinkPrefixFn = dyn Fn(&str, &mdast::Node) -> Option<MarkdownNode> + Send + Sync;
+type CodeSurfaceFn =
+    dyn Fn(&CodeBlock, Div, &mut Window, &mut App) -> AnyElement + Send + Sync;
 
 /// Parser for a single inline AST node; follows the block parser contract.
 type MarkdownInlineParserFn = MarkdownBlockParserFn;
@@ -250,6 +256,10 @@ pub struct MarkdownExtensions {
     enable_mdx: bool,
     enable_frontmatter: bool,
     disable_raw_html: bool,
+    pub(crate) preserve_soft_breaks: bool,
+    pub(crate) disable_images: bool,
+    pub(crate) link_prefix: Option<Arc<LinkPrefixFn>>,
+    pub(crate) code_surface: Option<Arc<CodeSurfaceFn>>,
     block_parsers: Vec<Arc<MarkdownBlockParserFn>>,
     block_renderers: HashMap<SharedString, Arc<MarkdownBlockRenderFn>>,
     inline_parsers: Vec<Arc<MarkdownInlineParserFn>>,
@@ -260,6 +270,46 @@ pub struct MarkdownExtensions {
 }
 
 impl MarkdownExtensions {
+    /// Render a soft line ending as a visible break, as in GFM chat clients.
+    pub fn soft_breaks(mut self, preserve: bool) -> Self {
+        self.preserve_soft_breaks = preserve;
+        self.bump_revision();
+        self
+    }
+
+    /// Disable Markdown image nodes before they reach layout or the loader.
+    /// For untrusted text use this together with `raw_html(false)`.
+    pub fn images(mut self, enabled: bool) -> Self {
+        self.disable_images = !enabled;
+        self.bump_revision();
+        self
+    }
+
+    /// Attach a decorative inline plugin object before the text of each
+    /// resolved Markdown link. The parser runs away from the window.
+    pub fn link_prefix<F>(mut self, prefix: F) -> Self
+    where
+        F: Fn(&str, &mdast::Node) -> Option<MarkdownNode> + Send + Sync + 'static,
+    {
+        self.link_prefix = Some(Arc::new(prefix));
+        self.bump_revision();
+        self
+    }
+
+    /// Wrap a code block's selectable content instead of the standard
+    /// language label, scroller and corner actions.
+    pub fn code_surface<F, E>(mut self, surface: F) -> Self
+    where
+        F: Fn(&CodeBlock, Div, &mut Window, &mut App) -> E + Send + Sync + 'static,
+        E: IntoElement,
+    {
+        self.code_surface = Some(Arc::new(move |block, content, window, cx| {
+            surface(block, content, window, cx).into_any_element()
+        }));
+        self.bump_revision();
+        self
+    }
+
     /// Change this revision when parser captures or plugin configuration change.
     /// Reusing it allows equivalent registrations rebuilt during rendering to
     /// retain the parsed document. Renderer-only changes do not need a new value.
@@ -427,6 +477,9 @@ impl MarkdownExtensions {
             && self.enable_mdx == other.enable_mdx
             && self.enable_frontmatter == other.enable_frontmatter
             && self.disable_raw_html == other.disable_raw_html
+            && self.preserve_soft_breaks == other.preserve_soft_breaks
+            && self.disable_images == other.disable_images
+            && self.link_prefix.is_some() == other.link_prefix.is_some()
             && self.block_parsers.len() == other.block_parsers.len()
             && self.block_renderers.len() == other.block_renderers.len()
             && self.inline_parsers.len() == other.inline_parsers.len()

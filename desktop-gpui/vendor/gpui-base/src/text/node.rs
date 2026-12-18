@@ -2859,7 +2859,11 @@ impl CodeBlock {
         // the scrolled content so it holds its corner.
         let lang_label = self
             .lang()
-            .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none())
+            .filter(|lang| {
+                !lang.is_empty()
+                    && node_cx.code_block_actions.is_none()
+                    && node_cx.markdown_extensions.code_surface.is_none()
+            })
             .map(|lang| {
                 div()
                     .absolute()
@@ -2910,6 +2914,24 @@ impl CodeBlock {
                 .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
                 .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len())),
             );
+        // Agent Studio: keep selection and highlights above, and scope
+        // custom interaction state to this particular code block.
+        if let Some(surface) = &node_cx.markdown_extensions.code_surface {
+            let id = block_element_id("codeblock", self.span, options.ix);
+            return gapped(
+                div()
+                    .id(id)
+                    .w_full()
+                    .min_w_0()
+                    .child(surface(self, block, window, cx))
+                    .into_any_element(),
+                if options.is_last {
+                    rems(0.)
+                } else {
+                    style.paragraph_gap()
+                },
+            );
+        }
         let actions = node_cx.code_block_actions.clone().map(|actions| {
             div()
                 .id("actions")

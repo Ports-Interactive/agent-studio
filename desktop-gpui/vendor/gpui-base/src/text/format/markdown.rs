@@ -510,7 +510,7 @@ fn trim_leading_white_space(node: &mut InlineNode, count: usize) {
 /// wrapped. This is CSS Text 3's segment break transformation, which drops
 /// the break between two such characters; CommonMark leaves the choice to
 /// the renderer.
-fn join_soft_breaks(text: &str) -> (String, Vec<Range<usize>>) {
+fn join_soft_breaks(text: &str, preserve: bool) -> (String, Vec<Range<usize>>) {
     let mut joined = String::with_capacity(text.len());
     let mut breaks: Vec<Range<usize>> = Vec::new();
     let mut rest = text;
@@ -522,6 +522,13 @@ fn join_soft_breaks(text: &str) -> (String, Vec<Range<usize>>) {
         };
         push_collapsed_white_space(&mut joined, &rest[..line_end]);
         rest = &rest[line_end + break_len..];
+        // Agent Studio: optionally preserve line endings and source ranges.
+        if preserve {
+            let start = joined.len();
+            joined.push('\n');
+            breaks.push(start..joined.len());
+            continue;
+        }
 
         let line = joined.trim_end_matches([' ', '\t']);
         let next = rest.trim_start_matches([' ', '\t']);
@@ -1121,6 +1128,26 @@ fn parse_paragraph(
 
     let mut text = String::new();
 
+    // Agent Studio: prefix objects have no source text of their own. Keep
+    // every label in the existing flow for wrapping, selection and marks.
+    if let Some(prefix) = &cx.markdown_extensions.link_prefix {
+        let url = match node {
+            Node::Link(link) => Some(link.url.as_str()),
+            Node::LinkReference(link) => cx
+                .link_refs
+                .get(link.identifier.as_str())
+                .map(|reference| reference.url.as_ref()),
+            _ => None,
+        };
+        if let Some(mut object) = url.and_then(|url| prefix(url, node)) {
+            object.set_span(span.map(|s| Span {
+                start: s.start,
+                end: s.start,
+            }));
+            paragraph.push(InlineNode::custom(object));
+        }
+    }
+
     match node {
         Node::Paragraph(val) => {
             text.push_str(&parse_inline_children(source, paragraph, &val.children, cx));
@@ -1145,7 +1172,8 @@ fn parse_paragraph(
             // re-aligns over the folded bytes on its own. Leading runs at a
             // line break — after `<br>` or a hard break — are dropped by
             // `normalize_inline_boundaries`, which sees the nodes whole.
-            let (joined, soft_break_ranges) = join_soft_breaks(&val.value);
+            let (joined, soft_break_ranges) =
+                join_soft_breaks(&val.value, cx.markdown_extensions.preserve_soft_breaks);
             text = joined;
             let mut inline = mapped_inline(source, text.clone(), node, cx);
             inline.soft_break_ranges = soft_break_ranges;
@@ -1208,6 +1236,7 @@ fn parse_paragraph(
                 cx,
             );
         }
+        Node::Image(_) | Node::ImageReference(_) if cx.markdown_extensions.disable_images => {}
         Node::Image(raw) => {
             paragraph.push_image(ImageNode {
                 url: raw.url.clone().into(),

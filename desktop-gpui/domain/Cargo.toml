@@ -9,5 +9,5 @@ markdown = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "js"] }
-time = "0.3"
+time = { version = "0.3", features = ["parsing"] }
 web-time = "1.1"

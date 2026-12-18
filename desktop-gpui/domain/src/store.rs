@@ -706,8 +706,8 @@ impl Store {
             }
             chat.extra.remove("rewind");
             let mut message = input.message(at);
-            if options.workflow_input {
-                message.extra.insert("sentBy".into(), json!("workflow"));
+            if let Some(source) = options.sent_by.label() {
+                message.extra.insert("sentBy".into(), json!(source));
             }
             chat.messages.push(Arc::new(message));
         }

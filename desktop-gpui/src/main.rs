@@ -22,6 +22,7 @@ pub mod controls;
 pub mod device_prefs;
 mod engine;
 pub mod interview;
+pub mod history;
 mod preview;
 pub mod prose;
 mod reasoning;

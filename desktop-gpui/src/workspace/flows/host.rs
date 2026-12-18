@@ -132,7 +132,7 @@ impl Studio {
             "startChat" | "sendToChat" => {
                 let input = Submission::from(required(&args, "text")?);
                 let mut options = ws.flow_options(&id, cx);
-                options.workflow_input = true;
+                options.sent_by = domain::TurnSource::Workflow;
                 if let Some(m) = args.get("mission").filter(|v| !v.is_null()) {
                     options.mission = Some(m.clone())
                 }

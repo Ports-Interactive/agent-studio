@@ -62,6 +62,96 @@ fn send(s: &mut Store, id: &str) -> Run {
         .unwrap()
 }
 #[test]
+fn snoozes_wait_for_a_new_start_and_are_invalidated_by_the_last_message() {
+    let (mut s, id, other) = fixture();
+    assert!(!s.set_snooze(&id, Some(1)));
+    let run = send(&mut s, &id);
+    s.edit(&id)
+        .unwrap()
+        .extra
+        .insert("archived".into(), json!(true));
+    assert!(!s.set_snooze(&id, Some(3)));
+    s.finish(&run.run_id, Status::Complete, None, None, 4)
+        .unwrap();
+    let unknown = new_id();
+    s.meta_mut().extra.insert(
+        "snoozes".into(),
+        json!([{"conversationId":unknown,"at":iso(4)}]),
+    );
+    assert!(s.set_snooze(&id, Some(5)));
+    assert_eq!(s.snooze(&id, 5), Some(Snooze::Waiting));
+    assert_eq!(s.snooze(&id, 6), Some(Snooze::Due));
+    s.edit(&other)
+        .unwrap()
+        .extra
+        .insert("archived".into(), json!(true));
+    s.set_snooze(&other, Some(7));
+    assert_eq!(s.due_snoozes(8), vec![other.as_str(), id.as_str()]);
+    s.set_snooze(&id, Some(9));
+    assert_eq!(s.due_snoozes(9), vec![other.as_str()]);
+    send(&mut s, &id);
+    assert_eq!(s.snooze(&id, u64::MAX), None);
+    assert!(s.set_snooze(&other, None));
+    assert_eq!(
+        s.meta.list("snoozes"),
+        &[json!({"conversationId":unknown,"at":iso(4)})]
+    );
+}
+
+#[test]
+fn history_uses_message_time_and_stable_ties_instead_of_rename_time() {
+    let (mut s, id, _) = fixture();
+    let time = timestamp("2026-04-16T00:30:00-03:00").unwrap();
+    assert_eq!(iso(time), "2026-04-16T03:30:00.000Z");
+    assert_eq!(timestamp(""), None);
+    s.meta_mut().extra.insert(
+        "appSessions".into(),
+        json!([
+            {"id":"after","startedAt":iso(time+5)},
+            {"id":"same-b","startedAt":iso(time)},
+            {"id":"same-a","startedAt":iso(time)}
+        ]),
+    );
+    let chat = s.edit(&id).unwrap();
+    chat.created_at = iso(time - 7);
+    chat.updated_at = iso(time + 80);
+    assert!(Timeline::new(&s.meta).used(s.get(&id).unwrap()).is_none());
+    s.start(&id, Some(Input::from("Hello")), RunOptions::default(), time)
+        .unwrap();
+    let timeline = Timeline::new(&s.meta);
+    assert_eq!(timeline.latest(), time + 5);
+    assert_eq!(timeline.used(s.get(&id).unwrap()).unwrap().id, "same-b");
+}
+
+#[test]
+fn resuming_a_limit_marks_only_the_generated_turn_and_clears_archive_and_rewind() {
+    let (mut s, id, _) = fixture();
+    let c = s.edit(&id).unwrap();
+    c.extra.insert("archived".into(), json!(true));
+    c.extra.insert("rewind".into(), json!({"at":2}));
+    let run = s
+        .start(
+            &id,
+            Some(Input::from("Continue where you left off.")),
+            RunOptions {
+                sent_by: studio_domain::TurnSource::Limit,
+                ..Default::default()
+            },
+            10,
+        )
+        .unwrap();
+    assert_eq!(run.chat.messages[0].string("sentBy"), "limit");
+    assert!(!run.chat.archived() && !run.chat.extra.contains_key("rewind"));
+    assert!(
+        s.finish(&run.run_id, Status::Complete, None, Some(10), 20)
+            .is_some()
+    );
+    let chat = send(&mut s, &id).chat;
+    assert_eq!(chat.messages.len(), 4);
+    assert!(chat.messages[2].get("sentBy").is_null());
+}
+
+#[test]
 fn driver_turns_are_attributed_and_the_next_human_turn_keeps_its_own_scope() {
     let (mut s, id, other) = fixture();
     let from = s
@@ -80,7 +170,7 @@ fn driver_turns_are_attributed_and_the_next_human_turn_keeps_its_own_scope() {
     let mission = json!({"runId":new_id(),"role":"orchestrator"});
     let driver = RunOptions {
         mission: Some(mission.clone()),
-        workflow_input: true,
+        sent_by: studio_domain::TurnSource::Workflow,
         ..Default::default()
     };
     let first = s

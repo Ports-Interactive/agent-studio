@@ -7,6 +7,8 @@ mod events;
 pub use drafts::*;
 mod history;
 mod model;
+mod navigation;
+pub use navigation::*;
 mod store;
 pub use events::*;
 pub use history::*;

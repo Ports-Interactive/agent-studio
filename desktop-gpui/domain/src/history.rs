@@ -208,6 +208,24 @@ pub struct Run {
     pub instructions: Option<String>,
 }
 
+/// A generated prompt must keep its origin on disk, during replay and in reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TurnSource {
+    #[default]
+    User,
+    Workflow,
+    Limit,
+}
+impl TurnSource {
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::User => None,
+            Self::Workflow => Some("workflow"),
+            Self::Limit => Some("limit"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RunOptions {
     pub compact: bool,
@@ -217,8 +235,7 @@ pub struct RunOptions {
     pub review: Option<Value>,
     pub mission: Option<Value>,
     pub workflow_assistant: bool,
-    /// The workflow driver supplied this turn rather than the chat's author.
-    pub workflow_input: bool,
+    pub sent_by: TurnSource,
     pub takeover: Option<Value>,
 }
 impl Meta {

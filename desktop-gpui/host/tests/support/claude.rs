@@ -9,6 +9,7 @@ use std::{
 };
 
 const CONFIG: &str = "CLAUDE_CONFIG_DIR";
+const PLAN: &str = "# Review changes\n\n1. Inspect the saved draft.\n2. Verify the result.";
 
 fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
@@ -48,6 +49,7 @@ struct Session {
     model: String,
     resumed: bool,
     waiting: bool,
+    approval: Option<String>,
 }
 
 impl Session {
@@ -67,6 +69,7 @@ impl Session {
             model,
             resumed: resume.is_some(),
             waiting: false,
+            approval: None,
         }
     }
 
@@ -103,7 +106,8 @@ impl Session {
         send(
             json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":response}}),
         );
-        if method == "interrupt" && self.waiting {
+        if method == "interrupt" && (self.waiting || self.approval.is_some()) {
+            self.approval = None;
             self.waiting = false;
             send(
                 json!({"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":""}),
@@ -117,6 +121,51 @@ impl Session {
             "message":{"role":"assistant","id":id(),"model":self.model,"content":[{"type":"text","text":text}],
                 "usage":{"input_tokens":30,"output_tokens":4}}}),
         );
+    }
+
+    fn request_approval(&mut self) {
+        let tool = id();
+        let call = id();
+        let input = json!({"plan":PLAN});
+        self.approval = Some(call.clone());
+        send(
+            json!({"type":"assistant","session_id":self.session,"parent_tool_use_id":null,
+            "message":{"role":"assistant","id":id(),"model":self.model,"content":[
+                {"type":"tool_use","id":tool,"name":"ExitPlanMode","input":input}
+            ]}}),
+        );
+        send(
+            json!({"type":"control_request","request_id":call,"request":{
+                "subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":tool,"input":input
+            }}),
+        );
+    }
+
+    fn decision(&mut self, value: &Value) {
+        let reply = &value["response"];
+        if self.approval.is_none() || self.approval.as_deref() != reply["request_id"].as_str() {
+            return;
+        }
+        self.approval = None;
+        assert_eq!(reply["subtype"], "success");
+        let answer = &reply["response"];
+        match answer["behavior"].as_str() {
+            Some("allow") => {
+                assert_eq!(answer["updatedInput"], json!({"plan":PLAN}));
+                assert_eq!(
+                    answer["updatedPermissions"],
+                    json!([{"type":"setMode","mode":"bypassPermissions","destination":"session"}])
+                );
+                self.mode = "bypassPermissions".to_owned();
+                self.finish("Plan approved.");
+            }
+            Some("deny") => {
+                assert!(answer["message"].as_str().is_some_and(|m| !m.is_empty()));
+                assert!(answer.get("updatedPermissions").is_none());
+                self.finish("What should change in the plan?");
+            }
+            _ => panic!("Expected a plan approval decision"),
+        }
     }
 
     fn user(&mut self, value: &Value) {
@@ -165,10 +214,17 @@ impl Session {
             return;
         }
         self.waiting = false;
-        self.assistant("Claude answer");
+        if self.mode == "plan" && text.contains("[approval]") {
+            return self.request_approval();
+        }
+        self.finish("Claude answer");
+    }
+
+    fn finish(&self, text: &str) {
+        self.assistant(text);
         send(
             json!({"type":"result","subtype":"success","session_id":self.session,
-            "is_error":false,"num_turns":1,"result":"Claude answer",
+            "is_error":false,"num_turns":1,"result":text,
             "usage":{"input_tokens":30,"output_tokens":4},"modelUsage":{(self.model.clone()):{"contextWindow":400000}},
             "total_cost_usd":0.001}),
         );
@@ -195,6 +251,7 @@ pub fn run(args: &[String]) {
         let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
         match value["type"].as_str() {
             Some("control_request") => session.control(&value),
+            Some("control_response") => session.decision(&value),
             Some("user") => session.user(&value),
             _ => {}
         }

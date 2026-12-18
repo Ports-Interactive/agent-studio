@@ -91,7 +91,28 @@ impl Server {
         );
     }
 
-    fn scenario(&self, input: &Value) {
+    fn proposed_plan(&self, complete: bool) {
+        let item = id();
+        self.update(
+            "item/started",
+            json!({"item":{"type":"plan","id":item,"text":""}}),
+        );
+        for delta in ["# Review changes\n\n", "1. Inspect the draft."] {
+            self.update("item/plan/delta", json!({"itemId":item,"delta":delta}));
+        }
+        if complete {
+            // Exercise replacement by the full proposal, including changed
+            // text in the middle of what was already streamed.
+            self.update(
+                "item/completed",
+                json!({"item":{"type":"plan","id":item,
+                "text":"# Review changes\n\n1. Inspect the saved draft.\n2. Verify the result."}}),
+            );
+        }
+        self.end("completed");
+    }
+
+    fn scenario(&self, input: &Value, planning: bool) {
         let latest = input
             .as_array()
             .unwrap()
@@ -103,6 +124,10 @@ impl Server {
             self.message("Waiting for input", "commentary");
         } else if latest.contains("[failure]") {
             self.end("failed");
+        } else if planning && latest.contains("[plan]") {
+            self.proposed_plan(true);
+        } else if planning && latest.contains("[partial-plan]") {
+            self.proposed_plan(false);
         } else if latest.contains("[question]") {
             self.ask("question","item/tool/requestUserInput",json!({"questions":[{
                 "id":"paint","header":"Color","question":"Choose one",
@@ -234,7 +259,7 @@ impl Server {
                 );
                 answer(json!({"turn":{"id":self.turn}}));
                 self.update("turn/started", json!({"turn":{"id":self.turn}}));
-                self.scenario(input);
+                self.scenario(input, params["collaborationMode"]["mode"] == "plan");
             }
             "turn/steer" => {
                 assert_eq!(params["expectedTurnId"], self.turn);

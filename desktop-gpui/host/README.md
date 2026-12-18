@@ -72,6 +72,8 @@ In Codex chats a normal prompt replies with Codex answer. These extra scenarios 
 | Prompt | Expected behavior |
 | --- | --- |
 | [hold] | Reports Waiting for input and waits for steering or interruption. |
+| [plan] | In Plan mode, streams a draft, replaces it with a complete two-step proposal and finishes without a separate answer. |
+| [partial-plan] | In Plan mode, streams a draft and ends without a complete plan or answer. The real adapter reports an error. |
 | [question] | Requests a color. Choose Blue. |
 | [form] | Requests a project through MCP elicitation. Enter Horizon. |
 | [workflow] | Calls workflow_list and waits for the window to respond. |
@@ -86,7 +88,7 @@ In Codex chats a normal prompt replies with Codex answer. These extra scenarios 
 
 The local sign-in fixture waits until cancelled. The remote device-code fixture sends an in-process completion. The host refuses external browser launches in QA. These are protocol tests and never authenticate a real account.
 
-Claude QA reports an authenticated synthetic account, resolves the Opus, Sonnet, Fable and Haiku aliases to version 5 and reports 14.5% usage over five hours and 37% over a week. Its sign-in accepts test#test-state. A normal turn replies with Claude answer. The [hold] and /compact cases above are supported.
+Claude QA reports an authenticated synthetic account, resolves the Opus, Sonnet, Fable and Haiku aliases to version 5 and reports 14.5% usage over five hours and 37% over a week. Its sign-in accepts test#test-state. A normal turn replies with Claude answer. The [hold] and /compact cases above are supported. In Plan mode [approval] issues a parent ExitPlanMode request for the complete proposal. Approve replies with Plan approved. Decline asks for feedback. Stop cancels the pending decision.
 
 Gemini QA runs the Antigravity CLI fixture. It offers Gemini 4 Neon and Carbon at low, medium and high reasoning, with 25% usage over five hours and 50% weekly. It replies with Gemini answer. Use [hold] to steer or stop, or [form] to select Blue. The fixture reports its selected account as connected. Terminal sign-in is disabled in QA.
 

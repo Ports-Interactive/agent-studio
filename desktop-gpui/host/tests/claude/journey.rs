@@ -92,4 +92,41 @@ pub(super) fn claude_journey(host: &Client, connection: &str, profile: &Path) {
         "{events:?}"
     );
     steer_and_stop(host, "claude", connection);
+    for choice in ["Approve", "Decline", "Stop"] {
+        let mut run = request("claude", &id(), connection, "[approval]");
+        run["request"]["agent"]["model"] = json!("opus");
+        run["request"]["agent"]["planMode"] = json!(true);
+        let stream = host.request("run_agent", run.clone());
+        let pending = until(&stream, "question");
+        let question = &pending["question"];
+        assert_eq!(question["planApproval"]["action"], "exit");
+        assert_eq!(
+            question["planApproval"]["text"],
+            "# Review changes\n\n1. Inspect the saved draft.\n2. Verify the result."
+        );
+        let run_id = &run["request"]["runId"];
+        if choice == "Stop" {
+            call(
+                host,
+                "cancel_run",
+                json!({"runId":run_id,"waitForCompletion":true}),
+            );
+            finish(stream, "cancelled");
+            continue;
+        }
+        let answer = |decision: &str| {
+            json!({"runId":run_id,"connectionId":connection,
+            "answer":{"requestId":question["id"],"answers":[{"id":"approval","values":[decision]}]}})
+        };
+        assert!(!error(host, "answer_question", answer("yes")).is_empty());
+        call(host, "answer_question", answer(choice));
+        let events = complete(stream);
+        let expected = if choice == "Approve" {
+            "Plan approved."
+        } else {
+            "What should change in the plan?"
+        };
+        assert!(events.iter().any(|e| e["question"]["status"] == "answered"));
+        assert!(events.iter().any(|e| e["text"] == expected), "{events:?}");
+    }
 }

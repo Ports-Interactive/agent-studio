@@ -500,6 +500,7 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
     concurrency(host, &connection);
     reload_with_active_feed(host, &connection);
     interactive(host, &connection);
+    proposal_journey(host, &connection);
     pages::journey(host, &connection, root);
     let mut compact = continuation(&third, "/compact");
     compact["request"]["compact"] = json!(true);
@@ -832,4 +833,46 @@ fn interactive(host: &Client, connection: &str) {
     );
     complete(stream);
     assert_eq!(call(host, "pending_workflow_calls", json!({})), json!([]));
+}
+
+fn proposal_journey(host: &Client, connection: &str) {
+    for (prompt, complete) in [("[plan]", true), ("[partial-plan]", false)] {
+        let mut payload = request("codex", &id(), connection, prompt);
+        payload["request"]["agent"]["planMode"] = json!(true);
+        let stream = host.request("run_agent", payload);
+        let mut events = Vec::new();
+        let result = loop {
+            match next(&stream) {
+                Reply::Event(event) => events.push(event),
+                Reply::Done(result) => break result,
+            }
+        };
+        let updates: Vec<_> = events
+            .iter()
+            .filter_map(|event| event.get("proposedPlan"))
+            .collect();
+        assert!(updates.len() >= 2, "{events:?}");
+        assert!(updates
+            .windows(2)
+            .all(|items| items[0]["id"] == items[1]["id"]
+                && items[0]["revision"].as_u64() < items[1]["revision"].as_u64()));
+        assert!(updates
+            .iter()
+            .any(|item| item["text"] == "# Review changes\n\n1. Inspect the draft."));
+        let last = updates.last().unwrap();
+        assert_eq!(last["complete"], complete);
+        assert_eq!(last["truncated"], false);
+        if complete {
+            assert_eq!(result.unwrap(), "complete");
+            assert_eq!(
+                last["text"],
+                "# Review changes\n\n1. Inspect the saved draft.\n2. Verify the result."
+            );
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                "The CLI finished without a text response. Check Connections or try another model."
+            );
+        }
+    }
 }

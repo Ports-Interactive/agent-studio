@@ -153,9 +153,16 @@ fn native_prompt_is_read_only_on_demand_and_cleared_on_failure_account_change_an
     };
     s.accept(first.id, read(), 15);
     assert_eq!(
-        s.native.prompt.as_ref().unwrap().blocks[0].text,
+        s.native.prompt.as_ref().unwrap().blocks[0].text.as_ref(),
         "synthetic"
     );
+    s.native.expanded.insert(0);
+    s.read_prompt();
+    let updated = single(&mut s);
+    let first_generation = s.source_key();
+    s.accept(updated.id, read(), 15);
+    assert_ne!(first_generation, s.source_key());
+    assert!(s.native.expanded.is_empty());
     s.read_prompt();
     let retry = single(&mut s);
     s.accept(retry.id, Err("Unavailable".into()), 16);
@@ -205,6 +212,39 @@ fn failed_refresh_leaves_cached_data_and_timestamp_on_reopen() {
     s.accept(active.id, inventory(Provider::Claude, 70), 70);
     assert_eq!(s.peek().unwrap().checked_at, 70);
 }
+#[test]
+fn obsolete_selection_actions_cannot_apply_to_reordered_inventory() {
+    let mut state = showing(Provider::Codex);
+    state.goto(Tab::Skills);
+    let original = state.source_key();
+    state.refresh(11);
+    let load = single(&mut state);
+    let mut new = inventory(Provider::Codex, 10).unwrap();
+    new["entries"].as_array_mut().unwrap().reverse();
+    assert!(state.accept(load.id, Ok(new), 12));
+    assert_ne!(
+        state.source_key(),
+        original,
+        "Old click targets must expire even with the same timestamp"
+    );
+    state.goto(Tab::Mcps);
+    state.server(Mcp::Reload {});
+    let mutation = single(&mut state);
+    state.set(selected(Provider::Codex, "secondary"), true, 13);
+    let active = single(&mut state);
+    assert!(state.accept(active.id, inventory(Provider::Codex, 14), 14));
+    assert!(state.accept(mutation.id, Ok(json!({"message":"stale"})), 15));
+    assert!(state.servers.result.is_none());
+    assert!(
+        state.peek().is_none(),
+        "A late mutation invalidates cached metadata"
+    );
+    assert_eq!(
+        single(&mut state).connection_id.as_deref(),
+        Some("secondary")
+    );
+}
+
 #[test]
 fn a_late_oauth_handle_is_cancelled_only_on_its_original_connection() {
     let mut s = showing(Provider::Codex);
@@ -303,6 +343,58 @@ fn claude_only_completes_on_host_confirmation_and_can_correct_a_rejected_callbac
     s.close();
     assert!(take(&mut s).is_empty());
 }
+#[test]
+fn input_arriving_during_an_automatic_poll_waits_for_the_same_operation_only() {
+    for finish in ["pending", "complete", "failed", "closed", "cancel"] {
+        let mut s = showing(Provider::Claude);
+        let request = sign_in(&mut s);
+        let op = new_id();
+        s.accept(request.id, pending(&op), 30);
+        let timer = next_poll(&mut s, 2000);
+        assert!(s.poll(timer));
+        let poll = single(&mut s);
+        assert!(s.servers.accepts_input());
+        s.server(if finish == "cancel" {
+            Mcp::Cancel {
+                operation_id: op.clone(),
+            }
+        } else {
+            Mcp::Callback {
+                operation_id: op.clone(),
+                callback_url: "http://localhost/callback".into(),
+            }
+        });
+        assert!(take(&mut s).is_empty() && !s.servers.accepts_input());
+        if finish == "closed" {
+            s.close();
+            assert_eq!(single(&mut s).args["action"]["kind"], "cancel");
+        }
+        let mut result = pending(&op).unwrap();
+        if matches!(finish, "complete" | "failed") {
+            result["status"] = json!(finish)
+        }
+        s.accept(poll.id, Ok(result), 31);
+        assert!(s.servers.deferred.is_none());
+        match finish {
+            "pending" | "cancel" => {
+                let actual = single(&mut s);
+                assert_eq!(actual.args["action"]["operationId"], op);
+                assert_eq!(
+                    actual.args["action"]["kind"],
+                    if finish == "cancel" {
+                        "cancel"
+                    } else {
+                        "callback"
+                    }
+                );
+                assert!(!s.servers.accepts_input());
+            }
+            "complete" => assert_eq!(single(&mut s).method, "read_context"),
+            _ => assert!(take(&mut s).is_empty()),
+        }
+    }
+}
+
 #[test]
 fn poll_error_and_mismatched_handle_discard_sensitive_state_and_cancel_original_operation() {
     for mismatched in [true, false] {

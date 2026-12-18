@@ -150,7 +150,7 @@ impl Contexts {
         buttons = buttons.child(self.button(
             "cancel-auth",
             "Cancel sign-in",
-            !state.busy,
+            state.accepts_input(),
             cx,
             |s, w, cx| {
                 if let Some(op) = s.state.servers.pending() {
@@ -187,11 +187,11 @@ impl Contexts {
             if state.callback {
                 let empty = self.editors.value(Field::Callback, cx).is_empty();
                 form = form
-                    .child(self.field(Field::Callback, false, cx))
+                    .child(self.field(Field::Callback, !state.accepts_input(), cx))
                     .child(self.button(
                         "complete-auth",
                         "Complete sign-in",
-                        !state.busy && !empty,
+                        state.accepts_input() && !empty,
                         cx,
                         Self::submit_callback,
                     ))

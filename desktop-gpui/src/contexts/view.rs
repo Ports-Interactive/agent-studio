@@ -286,10 +286,16 @@ impl Contexts {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous = self.state.source_key();
+        let reading_prompt = self.state.native.busy;
         if self.state.accept(id, response, millis()) {
-            if self.state.tab == Tab::Native && self.state.native.prompt.is_none() {
+            if reading_prompt && !self.state.native.busy {
                 base::TextSelection::clear(w, cx);
                 self.clear_copy();
+            } else if previous != self.state.source_key()
+                && matches!(self.copied, Some(CopyTarget::Path(_)))
+            {
+                self.clear_copy()
             }
             self.flush(w, cx)
         }

@@ -1,6 +1,9 @@
 use super::*;
 
 impl Servers {
+    pub fn accepts_input(&self) -> bool {
+        !self.busy || self.polling && self.deferred.is_none()
+    }
     pub fn pending(&self) -> Option<&str> {
         self.result.as_ref()?.pending()
     }
@@ -45,7 +48,11 @@ impl Session {
         }
     }
     pub fn server(&mut self, action: Mcp) {
-        if self.servers.busy || !self.visible || self.tab != Tab::Mcps {
+        if !self.visible
+            || self.tab != Tab::Mcps
+            || !self.servers.accepts_input()
+            || self.servers.busy && !matches!(action, Mcp::Callback { .. } | Mcp::Cancel { .. })
+        {
             return;
         }
         self.servers.error.clear();
@@ -89,7 +96,15 @@ impl Session {
             self.servers.error = "Manual callback is unavailable for this sign-in.".into();
             return;
         }
+        if self.servers.polling {
+            if matches!(action, Mcp::Callback { .. }) {
+                self.effects.push(Effect::ForgetCallback)
+            }
+            self.servers.deferred = Some(action);
+            return;
+        }
         let args = self.key.management_args(json!(&action));
+        self.servers.polling = matches!(action, Mcp::Poll { .. });
         let task = match action {
             Mcp::Authenticate { .. } | Mcp::Login { .. } => McpTask::SignIn(self.key.clone()),
             Mcp::Poll { operation_id } => McpTask::Poll(operation_id),
@@ -112,6 +127,8 @@ impl Session {
         now: u64,
     ) {
         self.servers.busy = false;
+        self.servers.polling = false;
+        let follow_up = self.servers.deferred.take();
         let decoded = response
             .and_then(|v| {
                 serde_json::from_value::<McpResult>(v)
@@ -150,7 +167,12 @@ impl Session {
                 let complete = value.status == Stage::Complete;
                 self.servers.result = Some(value);
                 if pending {
-                    self.poll_later(2000);
+                    if let Some(action) = follow_up {
+                        self.server(action);
+                    }
+                    if !self.servers.busy {
+                        self.poll_later(2000);
+                    }
                 } else {
                     self.servers.callback = false;
                     self.effects.push(Effect::ForgetCallback);

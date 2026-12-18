@@ -224,6 +224,13 @@ pub struct Snapshot {
     pub context_window: Option<u64>,
 }
 
+// A recorded prompt may be a whole file. Hand the text straight to selectable
+// GPUI spans on each paint without duplicating the bytes. The owning prompt
+// is discarded on tab exit and is never in the source inventory.
+fn shared_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::sync::Arc<str>, D::Error> {
+    String::deserialize(d).map(Into::into)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativePrompt {
@@ -231,13 +238,15 @@ pub(crate) struct NativePrompt {
     pub checked_at: u64,
     pub blocks: Vec<PromptBlock>,
     pub notice: String,
-    pub studio_guidance: String,
+    #[serde(deserialize_with = "shared_text")]
+    pub studio_guidance: std::sync::Arc<str>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PromptBlock {
     pub label: String,
-    pub text: String,
+    #[serde(deserialize_with = "shared_text")]
+    pub text: std::sync::Arc<str>,
     pub captured_at: Option<String>,
     pub version: Option<String>,
     pub model: Option<String>,

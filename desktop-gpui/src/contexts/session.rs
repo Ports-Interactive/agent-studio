@@ -135,6 +135,10 @@ pub(super) struct Servers {
     pub logout: String,
     pub callback: bool,
     poll: Option<u64>,
+    polling: bool,
+    // The host requires serial access to its sign-in process. A pending
+    // automatic status check must not eat a tap on Complete or Cancel.
+    deferred: Option<Mcp>,
 }
 
 #[derive(Default)]
@@ -159,6 +163,7 @@ pub(super) struct Session {
     inventory: Inventory,
     epoch: u64,
     pending: HashMap<u64, Pending>,
+    content_revision: u64,
     pub effects: Vec<Effect>,
 }
 
@@ -179,6 +184,7 @@ impl Default for Session {
             inventory: Inventory::default(),
             epoch: 0,
             pending: HashMap::new(),
+            content_revision: 0,
             effects: vec![],
         }
     }
@@ -191,8 +197,10 @@ impl Session {
     pub fn busy(&self) -> bool {
         self.inventory.busy(&self.key)
     }
-    pub fn source_key(&self) -> u64 {
-        self.epoch
+    // Buttons use positional indices for entries. Never apply an old click
+    // to a new entry if a response landed before the next frame.
+    pub fn source_key(&self) -> (u64, u64) {
+        (self.epoch, self.content_revision)
     }
     fn note_warnings(&mut self) {
         self.warnings = self
@@ -288,13 +296,14 @@ impl Session {
         self.pending.retain(|_, p| {
             matches!(
                 p.task,
-                Task::Mcps(McpTask::SignIn(_))
+                Task::Mcps(McpTask::SignIn(_) | McpTask::Manage)
                     | Task::Plugins(PluginTask::Change | PluginTask::Skill)
             )
         });
     }
     pub fn invalidate(&mut self, now: u64) {
         self.inventory.clear();
+        self.content_revision = ticket();
         self.warnings.clear();
         if self.visible {
             self.refresh(now)
@@ -381,11 +390,12 @@ impl Session {
                     Err("The recorded instructions belong to another agent.".into())
                 }
             });
+        self.native.expanded.clear();
+        self.content_revision = ticket();
         match response {
             Ok(data) => self.native.prompt = Some(data),
             Err(message) => {
                 self.native.prompt = None;
-                self.native.expanded.clear();
                 self.native.error = format!("Native instructions could not be read. {message}");
             }
         }
@@ -397,6 +407,9 @@ impl Session {
             {
                 self.note_warnings();
                 if which == Read::Inventory {
+                    if error.is_none() {
+                        self.content_revision = id;
+                    }
                     self.error = error.unwrap_or_default()
                 }
                 return true;
@@ -416,7 +429,8 @@ impl Session {
                         self.cleanup(&key, "manage_mcp", op)
                     }
                 }
-                Task::Plugins(PluginTask::Change | PluginTask::Skill) => self.sources_changed(now),
+                Task::Plugins(PluginTask::Change | PluginTask::Skill)
+                | Task::Mcps(McpTask::Manage) => self.sources_changed(now),
                 _ => {}
             }
             return !self.effects.is_empty();

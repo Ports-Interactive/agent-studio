@@ -192,9 +192,9 @@ impl Contexts {
                     .min_h_0()
                     .track_scroll(&self.scroll)
                     .overflow_y_scroll()
-                    .children(self.at("scroll"))
                     .child(body),
             )
+            .children(self.at("scroll"))
             .child(base::Scrollbar::vertical(&self.scroll))
     }
     pub(super) fn single_scroll(&self, w: &Window) -> bool {

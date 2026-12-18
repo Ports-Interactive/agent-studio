@@ -55,7 +55,11 @@ pub(super) fn disabled(d: Stateful<Div>) -> Stateful<Div> {
         .tab_stop(false)
         .aria_description("Unavailable")
 }
-pub(super) fn framed_text(id: impl Into<ElementId>, text: String, mono: bool) -> Div {
+pub(super) fn framed_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    mono: bool,
+) -> Div {
     col()
         .w_full()
         .min_w_0()
@@ -140,6 +144,7 @@ impl Contexts {
         let p = palette();
         let d = command(id.to_owned(), name.clone(), ButtonKind::Quiet)
             .justify_start()
+            .max_w_full()
             .gap(zoom_px(5.))
             .font_weight(FontWeight::MEDIUM)
             .aria_expanded(expanded)
@@ -153,7 +158,7 @@ impl Contexts {
                 13.,
                 p.sub,
             ))
-            .child(label(name, 13., p.sub).min_w_0());
+            .child(label(name, 13., p.sub).min_w_0().flex_shrink(1.));
         self.bind(d, id, true, cx, f)
     }
     pub(super) fn checked_time(&self, ms: u64) -> String {
@@ -187,7 +192,7 @@ impl Contexts {
                 .prompt
                 .as_ref()
                 .and_then(|p| p.blocks.get(i))
-                .map(|p| p.text.as_str()),
+                .map(|p| p.text.as_ref()),
             CopyTarget::Authorization => self.state.servers.url(),
         };
         let Some(text) = text.map(str::to_owned) else {

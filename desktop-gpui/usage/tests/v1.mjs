@@ -23,6 +23,14 @@ const resets = await lib('limit-resets');
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'pace':
+      return pace.quotaPace(test.window,test.snapshot,test.now,test.failed,test.renewing);
+    case 'credits':
+      return usage.creditReading(test.provider,test.snapshot);
+    case 'balance':
+      return balance.balancedAccount(test.accounts,test.settings,test.now,test.current);
+    case 'pool':
+      return balance.poolUsage(test.provider,test.readings,test.now);
     case 'windows': {
       const {snapshot, settings, checking, expected, now} = test;
       return {

@@ -30,6 +30,35 @@ fn place_recorded_content_once_at_standalone_markers() {
 }
 
 #[test]
+fn messages_sent_during_a_reply_share_placement_with_its_answer() {
+    let mut m = Message::reply(Settings::default(), 1);
+    m.extra
+        .insert("visualizations".into(), json!([{"id":"one"},{"id":"two"}]));
+    m.extra.insert("artifacts".into(), json!([{"id":"one"}]));
+    m.extra.insert("sentFiles".into(), json!([{"id":"pdf"}]));
+    let mut delivery = Delivery::new(&m);
+    assert_eq!(
+        delivery.sent("<!-- visualize:one -->"),
+        vec![Part::Record("visualizations", 0)]
+    );
+    assert_eq!(
+        delivery.sent("<!-- visualize:one -->\n\n<!-- files:pdf -->"),
+        vec![Part::Record("sentFiles", 0)]
+    );
+    let example = "~~~text\n<!-- artifact:one -->\n~~~";
+    assert_eq!(delivery.sent(example), vec![Part::Text(example.into())]);
+    assert_eq!(
+        delivery.finish("<!-- files:pdf -->\n\n<!-- artifact:one -->", false),
+        vec![
+            Part::Record("artifacts", 0),
+            Part::Record("visualizations", 1)
+        ]
+    );
+    // A later render starts with a fresh ledger.
+    assert_eq!(answer(&m, "").len(), 4);
+}
+
+#[test]
 fn examples_and_unfinished_documents_never_execute() {
     let example = "~~~text\n<!-- artifact:x -->\n~~~\n\n> ~~~html Named\n> <html>\n> ~~~";
     assert_eq!(progress(example, false), vec![Part::Text(example.into())]);

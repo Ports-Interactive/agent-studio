@@ -1,58 +1,7 @@
 use super::{CostCalendar, CostMeasure, CostUnit};
-use regex::{Captures, Regex};
-use std::sync::LazyLock;
 use studio_domain::Provider;
+pub use studio_domain::replies::format_model_name;
 
-fn capitalize(name: &str) -> String {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    first.to_uppercase().collect::<String>() + chars.as_str()
-}
-pub fn format_model_name(id: &str) -> String {
-    if id.is_empty() {
-        return "CLI default".into();
-    }
-    let base = id.split(['[', '@', ':']).next().unwrap_or(id);
-    if let Some((_, name)) = base.split_once("claude-") {
-        let mut pieces = name.split('-');
-        let family = pieces.next().unwrap_or_default();
-        let mut version = pieces.collect::<Vec<_>>();
-        if version
-            .last()
-            .is_some_and(|v| v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()))
-        {
-            version.pop();
-        }
-        if !family.is_empty()
-            && family.bytes().all(|b| b.is_ascii_lowercase())
-            && !version.is_empty()
-            && version
-                .iter()
-                .all(|v| (1..=2).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return format!("{} {}", capitalize(family), version.join("."));
-        }
-    }
-    if id
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("gemini-"))
-    {
-        return id.split('-').map(capitalize).collect::<Vec<_>>().join(" ");
-    }
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[- ])([a-z]+)").unwrap());
-    WORD.replace_all(id, |captures: &Captures<'_>| {
-        let word = &captures[2];
-        let name = if word == "gpt" {
-            "GPT".to_owned()
-        } else {
-            capitalize(word)
-        };
-        format!("{}{name}", &captures[1])
-    })
-    .into_owned()
-}
 pub fn cost_model_name(provider: Provider, model: &str) -> String {
     let model = model.trim();
     let id = model.strip_suffix(" (latest)").unwrap_or(model);

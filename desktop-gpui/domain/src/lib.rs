@@ -2,6 +2,7 @@
 pub mod content;
 mod drafts;
 mod encoding;
+pub mod replies;
 pub use encoding::PatchWriter;
 mod events;
 pub use drafts::*;

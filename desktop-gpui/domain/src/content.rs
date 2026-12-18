@@ -216,29 +216,56 @@ fn split(
     result
 }
 
+/// One placement ledger for all the messages of a single reply. The first
+/// top-level marker owns each card. Unplaced cards follow the final answer,
+/// even if they arrived before the text or have no marker in older saves.
+pub struct Delivery {
+    records: HashMap<String, Part>,
+    order: Vec<String>,
+}
+
+impl Delivery {
+    pub fn new(message: &Message) -> Self {
+        let mut records = HashMap::new();
+        let mut order = Vec::new();
+        for (field, kind) in FIELDS {
+            for (index, row) in message.list(field).iter().enumerate() {
+                let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let key = format!("{kind}:{id}");
+                if let std::collections::hash_map::Entry::Vacant(v) = records.entry(key.clone()) {
+                    v.insert(Part::Record(field, index));
+                    order.push(key);
+                }
+            }
+        }
+        Self { records, order }
+    }
+    fn matched(&mut self, text: &str, running: bool) -> Vec<Part> {
+        split(text, running, |kind, id| {
+            self.records.remove(&format!("{kind}:{id}"))
+        })
+    }
+    pub fn sent(&mut self, text: &str) -> Vec<Part> {
+        self.matched(text, false)
+    }
+    pub fn finish(mut self, text: &str, running: bool) -> Vec<Part> {
+        let mut result = self.matched(text, running);
+        result.extend(
+            self.order
+                .into_iter()
+                .filter_map(|key| self.records.remove(&key)),
+        );
+        result
+    }
+}
+
 pub fn answer(message: &Message, text: &str) -> Vec<Part> {
     if message.role != Role::Assistant {
         return vec![Part::Text(text.into())];
     }
-    let mut records = HashMap::new();
-    let mut order = Vec::new();
-    for (field, kind) in FIELDS {
-        for (index, row) in message.list(field).iter().enumerate() {
-            let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let key = format!("{kind}:{id}");
-            if let std::collections::hash_map::Entry::Vacant(v) = records.entry(key.clone()) {
-                v.insert(Part::Record(field, index));
-                order.push(key);
-            }
-        }
-    }
-    let mut result = split(text, message.running(), |kind, id| {
-        records.remove(&format!("{kind}:{id}"))
-    });
-    result.extend(order.into_iter().filter_map(|key| records.remove(&key)));
-    result
+    Delivery::new(message).finish(text, message.running())
 }
 
 /// A plan, reasoning, tool input or file content can never be a delivery.

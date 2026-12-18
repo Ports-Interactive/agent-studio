@@ -56,7 +56,8 @@ fn markdown(v: &Value) -> impl Iterator<Item = &Value> {
         .filter(|b| b["type"] == "markdown")
         .map(|b| &b["text"])
 }
-pub(crate) fn restore(chat: &mut Value, source: &Value) {
+/// Restore work by message id without reverting newer local markdown or metadata.
+pub fn restore(chat: &mut Value, source: &Value) {
     let by_id: HashMap<_, _> = messages(source)
         .filter_map(|m| m["id"].as_str().map(|id| (id, m)))
         .collect();

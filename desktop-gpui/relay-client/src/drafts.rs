@@ -257,6 +257,15 @@ impl Drafts {
         self.entries.get(key).is_some_and(|v| v["cleared"] != true)
     }
     pub(crate) fn put(&mut self, key: &str, body: &str, details: &Value) -> Result<()> {
+        self.edit(key, body, details, None)
+    }
+    pub(crate) fn edit(
+        &mut self,
+        key: &str,
+        body: &str,
+        details: &Value,
+        stamp: Option<u64>,
+    ) -> Result<()> {
         if !shared(key) {
             return Err(Error::InvalidId);
         }
@@ -266,10 +275,15 @@ impl Drafts {
             .unwrap_or(0)
             .max(self.agreed.get(key).map(|v| v.at).unwrap_or(0));
         let mut new = entry(key, body, known, details);
-        if old == Some(&new) {
+        if old == Some(&new) && stamp.is_none_or(|t| t <= known) {
             return Ok(());
         }
-        new["updatedAt"] = next_stamp(known)?.into();
+        let next = match stamp {
+            Some(t) if t > JS_INTEGER => return Err(Error::InvalidRequest),
+            Some(t) if t > known => t,
+            _ => next_stamp(known)?,
+        };
+        new["updatedAt"] = next.into();
         self.entries.insert(key.into(), new);
         self.changed.insert(key.into());
         self.unsaved.insert(key.into());
@@ -424,6 +438,9 @@ impl Drafts {
             versions.retain(|v| v.at > stamp);
         }
         self.unsaved.insert(key.clone());
+        // Deliver our own receipt too. Native editors persist the shared timestamp in
+        // their own draft file. Without this an acknowledged clear can be replayed.
+        self.taken.insert(key.clone());
         if own {
             if local.is_some_and(|v| at(v) > stamp) {
                 self.changed.insert(key);
@@ -432,7 +449,6 @@ impl Drafts {
             }
             return Ok(());
         }
-        self.taken.insert(key.clone());
         if let Some(next) = next {
             self.entries.insert(key.clone(), next);
             self.changed.insert(key);
@@ -557,7 +573,7 @@ impl Drafts {
     pub(crate) fn drain(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.taken)
             .iter()
-            .filter_map(|k| self.entries.get(k).cloned())
+            .filter_map(|k| self.save(k))
             .collect()
     }
 }

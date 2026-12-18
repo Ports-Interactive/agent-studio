@@ -19,7 +19,11 @@ use std::{
 };
 use web_time::Instant;
 
+#[cfg(not(target_family = "wasm"))]
+mod baseline;
 mod checkpoint;
+#[cfg(not(target_family = "wasm"))]
+pub use baseline::{Baseline, BaselineRead};
 mod incremental;
 mod legacy;
 #[cfg(target_family = "wasm")]
@@ -159,6 +163,37 @@ impl Replica {
     pub fn pending(&self) -> bool {
         self.meta_dirty || !self.changed.is_empty()
     }
+    pub fn pending_chat(&self, id: &str) -> bool {
+        self.changed.contains(id)
+    }
+    pub fn pending_meta(&self) -> bool {
+        self.meta_dirty
+    }
+    /// Messages whose saved work may be absent from the local light copy.
+    /// Do not ask for work for a new reply that has never reached the server.
+    pub fn kept_messages(&self, id: &str) -> Vec<String> {
+        if !self.light {
+            return Vec::new();
+        }
+        let Some(row) = self.rows.get(id) else {
+            return Vec::new();
+        };
+        let (Some(base), Some(local)) = (&row.base, &row.local) else {
+            return Vec::new();
+        };
+        let held: HashSet<_> = wire::array(&base["messages"])
+            .iter()
+            .chain(wire::array(&base["rewind"]["removed"]))
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        wire::array(&local["messages"])
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .filter_map(|m| m["id"].as_str())
+            .filter(|id| held.contains(id))
+            .map(str::to_owned)
+            .collect()
+    }
     pub fn is_light(&self) -> bool {
         self.light
     }
@@ -173,6 +208,16 @@ impl Replica {
     }
     pub fn put_draft(&mut self, key: &str, text: &str, details: &Value) -> Result<()> {
         self.drafts.put(key, text, details)
+    }
+    /// Keep the editor's timestamp unless a remote edit already advanced the clock.
+    pub fn edit_draft(
+        &mut self,
+        key: &str,
+        text: &str,
+        details: &Value,
+        updated_at: u64,
+    ) -> Result<()> {
+        self.drafts.edit(key, text, details, Some(updated_at))
     }
     pub fn set_meta(&mut self, meta: Value) -> Result<()> {
         let next = wire::meta(meta)?;

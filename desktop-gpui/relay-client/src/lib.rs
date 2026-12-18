@@ -17,6 +17,9 @@ pub use images::{image_hash, image_reference, image_type};
 pub use jobs::{
     ConnectionStatus, EventCursor, Job, JobStatus, Presence, execution_host, job_target,
 };
+pub use light::restore as restore_work;
+#[cfg(not(target_family = "wasm"))]
+pub use replica::{Baseline, BaselineRead};
 pub use replica::{Changes, Checkpoint, Replica};
 #[cfg(target_family = "wasm")]
 pub use transport::SessionListener;

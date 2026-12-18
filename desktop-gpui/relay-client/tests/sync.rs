@@ -3,6 +3,7 @@ mod common;
 use common::Fixture;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use studio_relay::BaselineRead;
 use studio_relay::{Changes, Error, Relay, Replica, image_reference};
 use uuid::Uuid;
 
@@ -39,6 +40,55 @@ async fn settle(replica: &mut Replica, relay: &Relay) -> Changes {
         }
     }
 }
+#[tokio::test]
+async fn native_ancestor_supports_partial_reads_stale_indexes_and_separate_unsent_work() {
+    let mut server = Fixture::start();
+    let (relay, mut local) = device(&server).await;
+    let mut first = chat("A");
+    let second = chat("B");
+    local.put_chat(first.clone()).unwrap();
+    local.put_chat(second.clone()).unwrap();
+    settle(&mut local, &relay).await;
+    let baseline = local.baseline(true).unwrap();
+    assert_eq!(baseline.order.len(), 2);
+    local.baseline_saved();
+    assert!(local.baseline(false).is_none());
+    let mut read = BaselineRead::open(&relay, baseline.value.clone()).unwrap();
+    for chat in &baseline.upsert {
+        read.row(chat.as_ref().clone()).unwrap();
+    }
+    let mut recovered = read.finish(&relay).unwrap();
+    server.command("reset");
+    assert!(recovered.poll(&relay).await.unwrap().upsert.is_empty());
+    assert_eq!(
+        server.command("counts"),
+        json!({"GET /v1/state/revision":1,"POST /v1/drafts/read":1})
+    );
+    first["title"] = "Unsent".into();
+    recovered.put_chat(first).unwrap();
+    let changed = recovered.baseline(false).unwrap();
+    assert_eq!(changed.upsert.len(), 1);
+    assert_eq!(changed.upsert[0]["title"], "A");
+    let mut bad = baseline.value.clone();
+    bad["workspaceId"] = id().into();
+    assert!(matches!(
+        BaselineRead::open(&relay, bad),
+        Err(Error::Replaced)
+    ));
+    let mut partial = BaselineRead::open(&relay, baseline.value.clone()).unwrap();
+    partial.row(second).unwrap();
+    let mut partial = partial.finish(&relay).unwrap();
+    assert!(partial.revision().is_none());
+    assert_eq!(settle(&mut partial, &relay).await.upsert.len(), 1);
+    let mut whole = baseline.value;
+    whole["base"]["conversations"] = json!(baseline.upsert);
+    let complete = BaselineRead::open(&relay, whole)
+        .unwrap()
+        .finish(&relay)
+        .unwrap();
+    assert_eq!(complete.chats().count(), 2);
+}
+
 #[tokio::test]
 async fn first_download_resumes_by_page_then_only_changed_chats_transfer() {
     let mut server = Fixture::start();

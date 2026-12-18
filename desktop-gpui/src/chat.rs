@@ -23,8 +23,21 @@ impl Studio {
         let entity = cx.entity();
         let feed = list(c.scroll.clone(), move |ix, _, cx| {
             entity.update(cx, |s, cx| s.message(ix, compact, cx).into_any_element())
-        })
-        .size_full();
+        });
+        // On a measured bottom-aligned desktop list shrink the viewport
+        // to fit short chats. Once it fills the pane the normal viewport
+        // avoids another layout of visible rows on every scroll frame.
+        #[cfg(not(target_family = "wasm"))]
+        let feed = if c.scroll.max_offset_for_scrollbar().y <= px(0.) {
+            feed.w_full()
+                .min_h_0()
+                .max_h_full()
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+        } else {
+            feed.size_full()
+        };
+        #[cfg(target_family = "wasm")]
+        let feed = feed.size_full();
         let jump = !c.scroll.is_following_tail();
         #[cfg(target_family = "wasm")]
         let bar = c.bar.element(self.chat_size, c.run.is_some());

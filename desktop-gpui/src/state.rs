@@ -77,7 +77,17 @@ pub(super) struct Chat {
 }
 impl Chat {
     pub fn new(label: impl Into<String>, model: usize, turns: Vec<Exchange>) -> Self {
-        let scroll = ListState::new(turns.len(), ListAlignment::Top, px(360.));
+        // The tail belongs to the list itself. A bottom anchor preserves the
+        // exact scroll extent instead of summing a partial prefix of measured
+        // fractional rows after the user jumps back to the latest message.
+        // The browser instead uses the first visible row to estimate the
+        // scroll range. A bottom anchor has no such row until it is moved.
+        let alignment = if cfg!(target_family = "wasm") {
+            ListAlignment::Top
+        } else {
+            ListAlignment::Bottom
+        };
+        let scroll = ListState::new(turns.len(), alignment, px(360.));
         // The desktop can measure the complete list up front. On the single
         // browser thread, size the scrollbar from a sample after first layout.
         #[cfg(not(target_family = "wasm"))]

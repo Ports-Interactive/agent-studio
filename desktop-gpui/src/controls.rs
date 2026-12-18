@@ -20,7 +20,7 @@ pub fn button_height() -> Pixels {
     control_px(if touch_controls() { 44. } else { 32. })
 }
 
-fn focus_ring(style: StyleRefinement) -> StyleRefinement {
+pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
     // An inset shadow follows the corners without changing layout. GPUI
     // paints an outer shadow behind the whole control, which would flood
     // transparent buttons with the ring color and obscure their labels.

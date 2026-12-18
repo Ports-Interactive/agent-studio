@@ -110,6 +110,20 @@ fn number(value: f64, min: usize, max: usize, truncate: bool) -> String {
     }
 }
 
+pub fn token_count(n: u64) -> String {
+    group(&n.to_string())
+}
+pub fn reply_amount(value: f64) -> String {
+    number(value, 0, 6, false)
+}
+pub fn reply_cost(usd: f64) -> String {
+    if usd > 0. && usd < 0.000001 {
+        return "<$0.000001".into();
+    }
+    let sign = if usd < 0. { "-" } else { "" };
+    format!("{sign}${}", number(usd.abs(), 2, 6, false))
+}
+
 pub fn percentage(n: f64) -> String {
     format!("{}%", number(n, 0, 1, false))
 }

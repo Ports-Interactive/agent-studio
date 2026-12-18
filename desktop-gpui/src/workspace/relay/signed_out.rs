@@ -157,7 +157,7 @@ impl Studio {
             );
         let enter = enabled && has_key;
         let sign_in = self
-            .action("pair", "Sign in", cx, move |s, w, cx| {
+            .action_base("pair", "Sign in", cx, move |s, w, cx| {
                 if enter {
                     s.pair(w, cx)
                 }

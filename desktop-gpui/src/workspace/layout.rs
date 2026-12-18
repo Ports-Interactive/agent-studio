@@ -14,6 +14,18 @@ impl Studio {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let p = palette();
+        self.action_base(id, name, cx, run)
+            .hover(move |d| d.bg(rgba(p.hover)))
+    }
+    // GPUI accepts one hover style per element, including in debug profiles.
+    pub(super) fn action_base(
+        &self,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let p = palette();
         let name = name.into();
         let id = id.into();
         row()
@@ -21,11 +33,13 @@ impl Studio {
             .when_some(self.ws().inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds(id))
             })
+            .role(Role::Button)
             .aria_label(name)
+            .tab_index(0)
+            .focus_visible(crate::controls::focus_ring)
             .cursor_pointer()
             .flex_none()
             .rounded(radius(7.))
-            .hover(move |d| d.bg(rgba(p.hover)))
             .active(move |d| d.bg(rgba(p.active)))
             .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
                 cx.stop_propagation();
@@ -56,7 +70,7 @@ impl Studio {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let p = palette();
-        self.action(id, name, cx, run)
+        self.action_base(id, name, cx, run)
             .h(control_px(32.))
             .px(control_px(12.))
             .justify_center()
@@ -276,7 +290,7 @@ impl Studio {
             ("Close", WindowControlArea::Close, "x"),
         ] {
             bar = bar.child(
-                self.action(id, id, cx, move |_s, w, _cx| match id {
+                self.action_base(id, id, cx, move |_s, w, _cx| match id {
                     "Minimize" => w.minimize_window(),
                     "Maximize" => w.zoom_window(),
                     _ =>

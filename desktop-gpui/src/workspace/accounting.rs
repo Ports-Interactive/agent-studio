@@ -6,7 +6,15 @@ use studio_usage::{
     LimitUseEstimate, ReportAction as Job, ReportEvent as ResultEvent, ReportWorker,
 };
 
+struct Reading {
+    source: std::sync::Weak<domain::Message>,
+    ticket: u64,
+    result: Option<Result<studio_usage::Receipt, String>>,
+}
+
 pub(super) struct Accounting {
+    receipts: HashMap<String, HashMap<String, Reading>>,
+    awaiting: HashMap<u64, (String, String)>,
     pub(super) view: Entity<Reports>,
     worker: ReportWorker,
     revision: u64,
@@ -17,7 +25,87 @@ pub(super) struct Accounting {
     time: Option<String>,
     waiting: Option<(String, Option<String>)>,
 }
+impl Accounting {
+    fn settle(&mut self, id: u64, result: Result<studio_usage::Receipt, String>) {
+        if let Some((chat, reply)) = self.awaiting.remove(&id)
+            && let Some(record) = self.receipts.get_mut(&chat).and_then(|m| m.get_mut(&reply))
+            && record.ticket == id
+        {
+            record.result = Some(result);
+        }
+    }
+    pub(super) fn reading(
+        &self,
+        chat: &str,
+        message: &str,
+    ) -> Option<Result<studio_usage::Receipt, &str>> {
+        self.receipts
+            .get(chat)?
+            .get(message)?
+            .result
+            .as_ref()
+            .map(|r| r.as_ref().copied().map_err(String::as_str))
+    }
+}
 impl Workspace {
+    pub(super) fn clear_receipts(&mut self, id: &str) {
+        if let Some(r) = &mut self.reports {
+            r.receipts.remove(id);
+            r.awaiting.retain(|_, (chat, _)| chat != id);
+        }
+    }
+    pub(super) fn inspect_reply(&mut self, index: usize, cx: &App) {
+        let Some(r) = self.reports.as_mut() else {
+            return;
+        };
+        let Some(chat) = self.store.get(&self.active) else {
+            return;
+        };
+        let Some(m) = chat.messages.get(index) else {
+            return;
+        };
+        if m.role != domain::Role::Assistant || m.running() {
+            return;
+        }
+        if !self.work.history.read(cx).usage_open(&chat.id, &m.id) {
+            if let Some(items) = r.receipts.get_mut(&chat.id)
+                && let Some(entry) = items.remove(&m.id)
+            {
+                r.awaiting.remove(&entry.ticket);
+            }
+            return;
+        }
+        if r.receipts
+            .get(&chat.id)
+            .and_then(|items| items.get(&m.id))
+            .is_some_and(|r| r.source.as_ptr() == Arc::as_ptr(m))
+        {
+            return;
+        }
+        let Some(snapshot) = self.store.snapshot(&chat.id) else {
+            return;
+        };
+        r.revision += 1;
+        let id = r.revision;
+        let entry = Reading {
+            ticket: id,
+            source: Arc::downgrade(m),
+            result: None,
+        };
+        r.receipts
+            .entry(chat.id.clone())
+            .or_default()
+            .insert(m.id.clone(), entry);
+        r.awaiting.insert(id, (chat.id.clone(), m.id.clone()));
+        if let Err(e) = r.worker.send(Job::Inspect {
+            id,
+            chat: snapshot,
+            reply_id: m.id.clone(),
+        }) {
+            r.settle(id, Err(e));
+        }
+    }
+
     pub(super) fn time_overlay(&self) -> bool {
         self.reports.as_ref().is_some_and(|r| r.time.is_some())
     }
@@ -110,6 +198,8 @@ impl Studio {
         .detach();
         let queued = self.ws().store.order().iter().cloned().collect();
         self.ws_mut().reports = Some(Accounting {
+            receipts: Default::default(),
+            awaiting: Default::default(),
             view,
             worker,
             queued,
@@ -126,6 +216,7 @@ impl Studio {
         cx.spawn(async move |weak, app| {
             while let Ok(event) = out.recv().await {
                 let keep = weak.update(app, |s, cx| {
+                    let active = s.ws().active.clone();
                     let Some(r) = s
                         .ws_mut()
                         .reports
@@ -134,6 +225,13 @@ impl Studio {
                     else {
                         return false;
                     };
+                    let resized = match &event {
+                        ResultEvent::Receipt { id, .. } | ResultEvent::Error { id, .. } => r
+                            .awaiting
+                            .get(id)
+                            .is_some_and(|(chat, _)| *chat == active),
+                        _ => false,
+                    };
                     match event {
                         ResultEvent::Limits { id, changes } => {
                             changes.apply(&mut r.estimates);
@@ -141,8 +239,16 @@ impl Studio {
                                 r.view.update(cx, |v, cx| v.refresh(cx))
                             }
                         }
+                        ResultEvent::Receipt { id, receipt } => r.settle(id, Ok(receipt)),
+                        ResultEvent::Error { id, message } if r.awaiting.contains_key(&id) => {
+                            r.settle(id, Err(message))
+                        }
                         ResultEvent::Error { id, message } if id < 1 << 63 => s.warn(message, cx),
                         event => r.view.update(cx, |v, cx| v.accept(event, cx)),
+                    }
+                    if resized {
+                        s.stop_scroll();
+                        s.chat().scroll.pause_following_tail();
                     }
                     cx.notify();
                     true

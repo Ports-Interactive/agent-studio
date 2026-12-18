@@ -168,6 +168,7 @@ impl Studio {
     ) -> Div {
         self.ensure_message_images(index, cx);
         let forms = self.interview_rows(index, w, cx);
+        self.ws_mut().inspect_reply(index, cx);
         let ws = self.ws();
         let Some(chat) = ws.selected() else {
             return div();
@@ -568,19 +569,17 @@ impl Studio {
             }
         } else {
             let duration = message.get("durationMs").as_u64();
-            let total = reply.duration_ms;
-            let time = match (duration, total) {
-                (Some(d), Some(total)) => format!(
-                    "{} · {} total",
-                    studio_usage::format_reply_time(d),
-                    studio_usage::format_reply_time(total)
-                ),
-                (None, Some(total)) => format!(
-                    "Time unavailable · {} total",
-                    studio_usage::format_reply_time(total)
-                ),
-                _ => "Time unavailable".into(),
-            };
+            let total = reply
+                .duration_ms
+                .map(|ms| {
+                    let prefix = if reply.missing_times > 0 { "≥ " } else { "" };
+                    format!("{prefix}{} total", studio_usage::format_reply_time(ms))
+                })
+                .unwrap_or_else(|| "Total time not recorded".into());
+            let elapsed = duration
+                .map(studio_usage::format_reply_time)
+                .unwrap_or_else(|| "Time not recorded".into());
+            let time = format!("{elapsed} · {total}");
             let id = chat.id.clone();
             let msg = message.id.clone();
             controls = controls.child(
@@ -604,7 +603,8 @@ impl Studio {
                     p.dim,
                 ))
                 .child(icon("clock", 13., p.muted))
-                .child(label(time, 11., p.muted)),
+                .max_w_full()
+                .child(label(time, 11., p.muted).min_w_0()),
             );
             let id = chat.id.clone();
             let msg = message.id.clone();
@@ -632,12 +632,7 @@ impl Studio {
         result
     }
     fn reply_usage(&self, turn: Turn<'_>, missing: usize, _cx: &Context<Self>) -> Div {
-        let Turn {
-            chat,
-            message,
-            index,
-            ..
-        } = turn;
+        let Turn { chat, message, .. } = turn;
         let p = palette();
         let mut body = col()
             .w_full()
@@ -679,36 +674,83 @@ impl Studio {
             }
         }
         let provider = message.settings.as_ref().unwrap_or(&chat.settings).provider;
-        let previous = chat.messages[..index]
-            .iter()
-            .rev()
-            .filter(|m| m.role == Role::Assistant)
-            .map(|m| m.get("usage"))
-            .find(|u| !u["input"].is_null());
         let usage = message.get("usage");
-        let counters = studio_usage::reply_tokens(provider, usage, previous);
-        for (name, value) in [
-            ("Input", counters.input),
-            ("Output", counters.output),
-            ("Cached input", counters.cached_input),
-            ("Reasoning", counters.reasoning_output),
-        ] {
-            if let Some(value) = value {
-                entry(name, value.to_string());
+        let session = usage["scope"] == "session";
+        let cumulative = provider == Provider::Claude && usage["scope"] != "reply";
+        let ready = self
+            .ws()
+            .reports
+            .as_ref()
+            .and_then(|r| r.reading(&chat.id, &message.id));
+        let reported = |value: Option<String>| value.unwrap_or_else(|| "Not reported".into());
+        match ready {
+            Some(Ok(receipt)) => {
+                let t = receipt.tokens;
+                entry(
+                    if session {
+                        "Chat input tokens"
+                    } else {
+                        "Input tokens"
+                    },
+                    reported(t.input.map(studio_usage::token_count)),
+                );
+                entry(
+                    if session {
+                        "Chat output tokens"
+                    } else {
+                        "Output tokens"
+                    },
+                    reported(t.output.map(studio_usage::token_count)),
+                );
+                for (name, count) in [
+                    ("Cached input tokens", t.cached_input),
+                    ("Reasoning tokens", t.reasoning_output),
+                ] {
+                    if let Some(n) = count {
+                        entry(name, studio_usage::token_count(n));
+                    }
+                }
+                if let Some(n) = message.get("durationMs").as_u64() {
+                    entry("Elapsed time", studio_usage::format_reply_time(n));
+                }
+                entry(
+                    if session {
+                        "Estimated chat cost (USD)"
+                    } else if cumulative {
+                        "Chat cost so far (USD)"
+                    } else {
+                        "Estimated cost (USD)"
+                    },
+                    reported(receipt.cost_usd.map(studio_usage::reply_cost)),
+                );
+                if let Some(probe) = &self.ws().inspect {
+                    body = body.child(probe.bounds(format!("work-Receipt-{}", message.id).into()));
+                }
             }
-        }
-        if provider != Provider::Claude
-            && let Some(cost) = usage["costUsd"].as_f64()
-        {
-            entry("Reply cost", format!("${cost:.4}"));
-        }
-        for (field, name) in [
-            ("replyCredits", "Reply credits"),
-            ("sessionCredits", "Session credits"),
-        ] {
-            if let Some(cost) = usage[field].as_f64() {
-                entry(name, format!("{cost:.4}"));
+            Some(Err(e)) => body = body.child(label(e.to_owned(), 12., p.orange)),
+            None if self.ws().reports.is_some() => {
+                body = body.child(label("Reading usage…", 12., p.muted))
             }
+            _ => body = body.child(label("Usage unavailable.", 12., p.muted)),
+        }
+        if let Some(credits) = usage["replyCredits"].as_f64() {
+            entry("Reply credits", studio_usage::reply_amount(credits));
+        }
+        if provider == Provider::Codex {
+            entry(
+                "Estimated chat credits",
+                reported(
+                    usage["sessionCredits"]
+                        .as_f64()
+                        .map(studio_usage::reply_amount),
+                ),
+            );
+        }
+        if let Some(cost) = usage["sessionCostUsd"].as_f64() {
+            entry(
+                "Estimated native chat cost (USD)",
+                studio_usage::reply_cost(cost),
+            );
         }
         if let Some(changes) = studio_usage::account_changes(message) {
             if let Some(credits) = changes.credits {
@@ -718,10 +760,14 @@ impl Studio {
                 entry("Account extra usage", format!("{extra:+.2} {currency}"));
             }
         }
-        if entries.is_empty() {
-            body = body.child(label("Usage unavailable.", 12., p.muted));
-        }
         body.children(entries)
+            .when(session || cumulative && usage["costUsd"].is_number(), |d| {
+                d.child(label(
+                    "The chat total includes earlier replies.",
+                    11.,
+                    p.muted,
+                ))
+            })
     }
 }
 

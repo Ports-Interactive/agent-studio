@@ -70,9 +70,16 @@ export async function history({ press, until, shot, state, saved, page, name }) 
   await open('Group');
   await wait('Tool');
   await shot('history-open');
+  const tapped = await wait('Tool');
+  const top = (await state()).controls[tapped][1];
   await open('Tool');
   await wait('Recorded');
   await shot('history-output');
+  await until(
+    (s) => s.controls[tapped] && Math.abs(top - s.controls[tapped][1]) < 2,
+    'Expanding and loading recorded output preserves the command row',
+    2500,
+  );
   await open('Tool');
   await open('History');
   await open('Files');
@@ -84,6 +91,7 @@ export async function history({ press, until, shot, state, saved, page, name }) 
   await shot('history-plan');
   await press('time-' + recorded.messages[1].id);
   await pause(250);
+  await wait('Receipt');
   await shot('history-usage');
   await select(team);
   await open('History');

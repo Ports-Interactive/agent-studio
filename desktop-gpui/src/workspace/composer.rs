@@ -23,7 +23,7 @@ impl Studio {
             "Send"
         };
         let enabled = stop || ready;
-        self.action("submit", name, cx, move |s, w, cx| {
+        self.action_base("submit", name, cx, move |s, w, cx| {
             if stop {
                 s.stop_message(w, cx)
             } else {

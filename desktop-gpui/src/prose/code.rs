@@ -271,7 +271,13 @@ impl Block {
     }
 }
 
-fn button(action: Option<Shell>, status: &Status, touch: bool, motion: bool) -> Stateful<Div> {
+fn button(
+    action: Option<Shell>,
+    status: &Status,
+    touch: bool,
+    motion: bool,
+    description: Option<&'static str>,
+) -> Stateful<Div> {
     let p = palette();
     let (id, caption, glyph, tip) = match action {
         Some(shell) => ("run", "Run", "terminal", shell.title()),
@@ -292,7 +298,9 @@ fn button(action: Option<Shell>, status: &Status, touch: bool, motion: bool) -> 
         Feedback::Done(note) => (note.clone(), "check", p.green),
         Feedback::Failed => ("Not copied".into(), glyph, token("danger")),
     };
-    command(id, name.clone(), ButtonKind::Quiet)
+    let tip = description.unwrap_or(tip);
+    let spoken = description.map_or_else(|| name.clone(), SharedString::from);
+    command(id, spoken, ButtonKind::Quiet)
         .min_h(control_px(if touch { 30. } else { 24. }))
         .rounded(radius(6.))
         .gap(zoom_px(5.))
@@ -324,13 +332,17 @@ pub fn copy_button(
         state.update(cx, |s, _| s.sync(text));
     }
     let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
-    let control = button(None, &state.read(cx).copy, touch, !cx.reduce_motion())
-        .aria_label(label)
-        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            state.update(cx, |s, cx| s.copy(cx));
-        });
+    let control = button(
+        None,
+        &state.read(cx).copy,
+        touch,
+        !cx.reduce_motion(),
+        Some(label),
+    )
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        state.update(cx, |s, cx| s.copy(cx));
+    });
     div().id(id).flex_none().child(control)
 }
 
@@ -419,7 +431,7 @@ pub(super) fn surface(
             let run = state.clone();
             let target = console.clone();
             controls = controls.child(
-                button(Some(shell), &data.run, touch, !cx.reduce_motion())
+                button(Some(shell), &data.run, touch, !cx.reduce_motion(), None)
                     .relative()
                     .children(icons::control(cx, "run-code"))
                     .on_click(move |_, _, cx| {
@@ -430,7 +442,7 @@ pub(super) fn surface(
         }
         let copy = state.clone();
         controls = controls.child(
-            button(None, &data.copy, touch, !cx.reduce_motion())
+            button(None, &data.copy, touch, !cx.reduce_motion(), None)
                 .relative()
                 .children(icons::control(cx, "copy-code"))
                 .on_click(move |_, _, cx| {

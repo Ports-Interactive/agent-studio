@@ -245,8 +245,18 @@ impl History {
             .or_default()
             .writing = tools.into_iter().collect();
     }
+    pub fn usage_open(&self, chat: &str, message: &str) -> bool {
+        self.chats.get(chat).and_then(|v| v.tabs.get(message)) == Some(&Section::Usage)
+    }
     pub fn toggle_usage(&mut self, chat_id: &str, message_id: &str, cx: &mut Context<Self>) {
         self.tab(&Scope::reply(chat_id, message_id), Section::Usage, cx)
+    }
+    pub(super) fn resize(scope: &Scope, cx: &mut Context<Self>) {
+        if scope.agent.is_none() {
+            cx.emit(Event::Resize {
+                chat_id: scope.chat.clone(),
+            });
+        }
     }
     pub(super) fn changed(&self, scope: &Scope, cx: &mut Context<Self>) {
         cx.emit(Event::Changed {
@@ -262,6 +272,7 @@ impl History {
         } else {
             state.tabs.insert(scope.message.clone(), section);
         }
+        Self::resize(scope, cx);
         self.changed(scope, cx);
     }
     pub(super) fn toggle(&mut self, scope: &Scope, key: Flag, cx: &mut Context<Self>) {
@@ -278,6 +289,7 @@ impl History {
         if !flags.remove(&key) {
             flags.insert(key);
         }
+        Self::resize(scope, cx);
         self.changed(scope, cx);
     }
     pub fn background(&mut self, value: &Value, cx: &mut Context<Self>) {

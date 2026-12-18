@@ -11,14 +11,14 @@ mod desktop;
 mod web;
 
 const BAD_IMAGE: &str = "Choose a PNG, JPEG or WebP image.";
-fn key(item: &Value) -> String {
+pub(super) fn key(item: &Value) -> String {
     item["hash"]
         .as_str()
         .or_else(|| item["id"].as_str())
         .unwrap_or_default()
         .to_owned()
 }
-fn picture(bytes: Vec<u8>) -> Result<Arc<Image>, String> {
+pub(super) fn picture(bytes: Vec<u8>) -> Result<Arc<Image>, String> {
     let format = match studio_relay::image_type(&bytes) {
         Some("image/png") => ImageFormat::Png,
         Some("image/jpeg") => ImageFormat::Jpeg,
@@ -49,7 +49,16 @@ impl Media {
             image.release_asset(cx);
         }
     }
-    fn remember(&mut self, hash: String, source: Arc<Image>, cx: &mut App) {
+    pub(super) fn available(&self, hash: &str) -> Option<bool> {
+        if self.originals.contains_key(hash) {
+            Some(true)
+        } else if hash.is_empty() || self.failed.contains_key(hash) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+    pub(super) fn remember(&mut self, hash: String, source: Arc<Image>, cx: &mut App) {
         self.failed.remove(&hash);
         self.frame.get_mut().insert(hash.clone());
         source.claim_asset(cx);
@@ -161,17 +170,13 @@ impl Studio {
             }
         }
     }
-    fn load_thumbnails(&mut self, images: &[Value], cx: &mut Context<Self>) {
+    pub(super) fn load_thumbnails(&mut self, images: &[Value], cx: &mut Context<Self>) {
         for reference in images {
             let hash = key(reference);
             let ws = self.ws_mut();
             let media = &mut ws.media;
             media.frame.get_mut().insert(hash.clone());
-            if hash.is_empty()
-                || media.originals.contains_key(&hash)
-                || media.failed.contains_key(&hash)
-                || media.loading.values().any(|v| *v == hash)
-            {
+            if media.available(&hash).is_some() || media.loading.values().any(|v| *v == hash) {
                 continue;
             }
             let ticket = new_id();

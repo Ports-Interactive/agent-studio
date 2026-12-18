@@ -28,6 +28,7 @@ impl Parked {
 impl Workspace {
     pub(super) fn clear_work(&mut self, id: &str, cx: &mut Context<Studio>) {
         self.work.history.update(cx, |v, cx| v.forget(id, cx));
+        self.clear_receipts(id);
         self.work.monitored.remove(id);
         self.work.background.remove(id);
         self.work.pending.remove(id);
@@ -144,6 +145,12 @@ impl Studio {
                     };
                     let _ = reply.try_send(result);
                 });
+            }
+            Event::Resize { chat_id } => {
+                if self.ws().active == *chat_id {
+                    self.stop_scroll();
+                    self.chat().scroll.pause_following_tail();
+                }
             }
             Event::Changed { chat_id, .. } => {
                 if self.ws().active == *chat_id {

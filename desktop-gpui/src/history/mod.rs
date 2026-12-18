@@ -58,6 +58,11 @@ pub struct Style {
     pub motion: bool,
 }
 pub enum Event {
+    /// A user disclosure or a requested record is changing the height of a
+    /// row. Keep its reading position even when the reply was at the tail.
+    Resize {
+        chat_id: String,
+    },
     Changed {
         chat_id: String,
         message_id: String,

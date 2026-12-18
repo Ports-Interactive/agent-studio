@@ -268,8 +268,10 @@ impl Reports {
                 .rounded(radius(6.))
                 .aria_toggled(ui::toggled(on))
                 .when(on, |d| d.bg(rgba(token_rgba("selected"))))
-                .when(other, |d| d.opacity(0.5).hover(|d| d.opacity(0.85)))
-                .child(content)
+                .group("cost-rank")
+                .child(content.when(other, |d| {
+                    d.opacity(0.5).group_hover("cost-rank", |d| d.opacity(0.85))
+                }))
                 .children(self.item(side, i))
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                 .on_click(

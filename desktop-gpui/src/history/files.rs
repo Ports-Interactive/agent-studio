@@ -316,7 +316,7 @@ impl View<'_, '_> {
         let open = self.opened(&key);
         let title = changes::label(&file.path, base);
         let title = if let Some(previous) = &file.previous_path {
-            format!("{} → {title}", changes::label(previous, base))
+            format!("{} to {title}", changes::label(previous, base))
         } else {
             title
         };

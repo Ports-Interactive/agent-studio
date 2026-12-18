@@ -35,6 +35,7 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 mod activity;
 mod files;
 mod footer;
+mod motion;
 mod panel;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod reference;

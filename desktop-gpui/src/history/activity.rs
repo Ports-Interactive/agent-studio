@@ -35,20 +35,36 @@ fn new_file(message: &studio_domain::Message, call: &Value) -> bool {
     edit(message, call)
         .is_some_and(|edit| matches!(list(edit,"files"),[file] if file["kind"]=="added"))
 }
-fn command_label(info: live::Label) -> Div {
-    let mut content = row().gap(zoom_px(5.)).min_w_0().flex_1().items_baseline();
-    if !info.verb.is_empty() {
+pub(super) fn command_label(info: live::Label, verb: Option<AnyElement>, running: bool) -> Div {
+    let mut content = row()
+        .gap(zoom_px(6.))
+        .min_w_0()
+        .flex_1()
+        .items_baseline()
+        .text_color(rgb(if running {
+            palette().sub
+        } else {
+            palette().muted
+        }));
+    if let Some(verb) = verb {
+        content = content.child(verb);
+    } else if !info.verb.is_empty() {
         content = content.child(line(info.verb).flex_none().max_w_full());
     }
     if let Some(target) = info.target {
-        content = content.child(line(target).text_color(rgb(palette().muted)).when(
-            info.code,
-            |d| {
-                d.font_family(code_font())
-                    .font_features(code_features())
-                    .text_size(code_px(12.))
-            },
-        ));
+        content = content.child(
+            line(target)
+                .text_color(rgb(if running {
+                    palette().txt
+                } else {
+                    palette().sub
+                }))
+                .when(info.code, |d| {
+                    d.font_family(code_font())
+                        .font_features(code_features())
+                        .text_size(code_px(12.))
+                }),
+        );
     }
     content
 }
@@ -70,7 +86,7 @@ fn compaction(item: &Value, reply: Status, live: bool, motion: bool) -> Div {
     if let Some(n) = item["preTokens"].as_u64() {
         caption.push_str(&format!(" · {} tokens before", grouped(n)));
         if let Some(after) = item["postTokens"].as_u64() {
-            caption.push_str(&format!(" → {} after", grouped(after)));
+            caption.push_str(&format!(" · {} after", grouped(after)));
         }
     }
     row()
@@ -159,47 +175,47 @@ impl View<'_, '_> {
                         continue;
                     }
                     let items = self.live_rows(key, &visible, tail == Some(index));
+                    let mut stack = Vec::new();
+                    let mut piece = 0;
+                    let waiting = self.waiting().map(str::to_owned);
                     for item in items {
                         match item {
                             live::Row::Summary(anchor, tools) => {
-                                let group = self.group(key, &tools, &tools);
-                                rows.push(Row::View(
-                                    body().child(
-                                        div()
-                                            .id(SharedString::from(
-                                                self.scope.id(&format!("call:{anchor}")),
-                                            ))
-                                            .child(group),
-                                    ),
+                                stack.push((
+                                    format!("call:{anchor}"),
+                                    self.group(key, &tools, &tools),
                                 ));
                             }
                             live::Row::More(n) => {
                                 let title = format!("{n} more running");
-                                rows.push(Row::View(
+                                stack.push((
+                                    "more".into(),
                                     row().child(
                                         self.action(Flag::More(key.into()), title.clone(), false)
+                                            .pl(control_px(24.))
                                             .text_color(rgb(p.muted))
                                             .child(title),
                                     ),
                                 ));
                             }
                             live::Row::Call { again, call } => {
-                                if self.waiting() == call["id"].as_str()
+                                if waiting.as_deref() == call["id"].as_str()
                                     && Outcome::tool(call, self.status) == Outcome::Running
                                 {
+                                    self.live_stack(key, piece, &mut stack, &visible, &mut rows);
+                                    piece += 1;
                                     rows.push(Row::Reservation);
                                 } else {
                                     let tag = if again { "again" } else { "call" };
-                                    let id = SharedString::from(
-                                        self.scope.id(&format!("{tag}:{}", field(call, "id"))),
-                                    );
-                                    rows.push(Row::View(
-                                        body().child(div().id(id).child(self.live_call(call))),
+                                    stack.push((
+                                        format!("{tag}:{}", field(call, "id")),
+                                        self.live_call(call),
                                     ));
                                 }
                             }
                         }
                     }
+                    self.live_stack(key, piece, &mut stack, &visible, &mut rows);
                     if self.opened(&Flag::More(key.into())) {
                         rows.push(Row::View(
                             row().child(
@@ -358,11 +374,14 @@ impl View<'_, '_> {
             } else {
                 tool_icon(&groups::icon(visible), 16., p.muted)
             })
-            .child(
+            .child(super::motion::enter(
                 div()
                     .min_w_0()
                     .child(StyledText::new(title).with_highlights(highlights)),
-            );
+                SharedString::from(format!("count:{}", visible.len())),
+                self.scope.live && self.style.motion,
+                true,
+            ));
         if summary.running {
             let mut progress_call = None;
             let mut ms = None;
@@ -543,11 +562,15 @@ impl View<'_, '_> {
                 p.muted
             },
         );
-        let mut meta = row().min_w_0().gap(zoom_px(6.));
-        if current == Outcome::Running
-            && !self.style.compact
-            && let Some(label) = progress(call)
-        {
+        let running = current == Outcome::Running;
+        let shine = running
+            && self.style.motion
+            && !self.cx.reduce_motion()
+            && super::grammar::Action::of(call) != super::grammar::Action::Rest
+            && !action.verb.is_empty();
+        let verb = shine.then(|| self.shimmer(id, &action.verb));
+        let mut meta = row().min_w_0().ml_auto().gap(zoom_px(8.));
+        if running && let Some(label) = progress(call) {
             meta = meta.child(small(label));
         }
         if let Some(ms) = call["elapsedMs"].as_u64().filter(|&ms| ms >= 1000)
@@ -555,19 +578,29 @@ impl View<'_, '_> {
         {
             meta = meta.child(small(elapsed(ms)).flex_none());
         }
-        meta = meta
-            .child(status(current, self.style.motion, true, None))
-            .child(disclosure(open));
+        if !shine {
+            meta = meta.child(super::motion::enter(
+                status(current, self.style.motion, true, None),
+                SharedString::from(format!("mark:{current:?}")),
+                self.style.motion,
+                false,
+            ));
+        }
+        meta = meta.child(disclosure(open));
         let next = if call["category"] == "agent" && current == Outcome::Running {
             self.calls.latest(call).map(|t| {
-                command_label(live::label(
-                    t,
-                    Outcome::tool(t, self.status),
-                    self.folder(),
+                command_label(
+                    live::label(
+                        t,
+                        Outcome::tool(t, self.status),
+                        self.folder(),
+                        false,
+                        false,
+                        now,
+                    ),
+                    None,
                     false,
-                    false,
-                    now,
-                ))
+                )
             })
         } else {
             action.next.clone().map(small)
@@ -590,9 +623,14 @@ impl View<'_, '_> {
                 row()
                     .w_full()
                     .min_w_0()
-                    .gap(zoom_px(8.))
+                    .gap_x(zoom_px(8.))
+                    .flex_wrap()
                     .child(icon)
-                    .child(command_label(action))
+                    .child(
+                        command_label(action, verb, running)
+                            .flex_basis(ui_px(64.))
+                            .text_size(ui_px(13.)),
+                    )
                     .child(meta),
             )
             .when_some(next, |d, next| {

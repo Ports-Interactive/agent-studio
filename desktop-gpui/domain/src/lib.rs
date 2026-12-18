@@ -1,5 +1,7 @@
 //! Portable Agent Studio state. Neither platform's files, threads nor GUI types belong here.
 mod drafts;
+mod encoding;
+pub use encoding::PatchWriter;
 mod events;
 pub use drafts::*;
 mod history;

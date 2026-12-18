@@ -4,8 +4,8 @@ use async_channel::Sender;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 use studio_domain::{
-    Chat, Computer, Drafts, Environment, Fields, Meta, Patch, Properties, Run, Store, decode,
-    millis, new_id, uuid,
+    Chat, Computer, Drafts, Environment, Fields, Meta, Patch, PatchWriter, Properties, Run, Store,
+    decode, millis, uuid,
 };
 use studio_host::{Client, Reply};
 
@@ -210,33 +210,15 @@ fn install(store: &mut Store, record: &Value) -> Result<String, String> {
     Ok(id.to_owned())
 }
 
-fn save(client: &Client, patch: Patch) -> Result<(), String> {
-    let mut args = json!({"index":patch.index,"order":patch.order,"restore":patch.restore});
-    let mut upsert = Vec::new();
-    let mut staged = None;
-    let mut bytes = 0;
-    for chat in patch.upsert {
-        if bytes >= BATCH_BYTES {
-            let name = staged.get_or_insert_with(new_id);
-            let mut body = json!({"save":name});
-            body["upsert"] = Value::Array(std::mem::take(&mut upsert));
-            call(client, "stage_workspace_chats", body)?;
-            bytes = 0;
+fn save(client: &Client, writer: &mut PatchWriter, patch: &Patch) -> Result<(), String> {
+    writer.encode(patch, BATCH_BYTES as usize, |name, bytes| {
+        for reply in client.request_json(name, bytes) {
+            if let Reply::Done(result) = reply {
+                return result.map(|_| ());
+            }
         }
-        // A cheap lower bound for flushing staged groups. Do not serialize just to count.
-        bytes += chat
-            .messages
-            .iter()
-            .flat_map(|m| m.blocks.iter())
-            .map(|b| b.text().len() as u64)
-            .sum::<u64>();
-        upsert.push(json!(chat));
-    }
-    args["upsert"] = Value::Array(upsert);
-    if let Some(name) = staged {
-        args["staged"] = Value::String(name);
-    }
-    call(client, "save_workspace_patch", args).map(|_| ())
+        Err(CLOSED.into())
+    })
 }
 
 fn worker(name: &str, run: impl FnOnce() + Send + 'static) -> Result<(), String> {
@@ -275,11 +257,15 @@ impl Native {
         let writer = client.clone();
         let tx = events.clone();
         worker("persistence", move || {
+            let mut encoder = PatchWriter::default();
             for write in queue {
                 match write {
                     Write::Save(patch) => {
                         let revision = patch.revision;
-                        emit(&tx, Signal::Saved(revision, save(&writer, patch)));
+                        emit(
+                            &tx,
+                            Signal::Saved(revision, save(&writer, &mut encoder, &patch)),
+                        );
                     }
                     Write::Drafts(drafts) => {
                         let mut args = json!({});

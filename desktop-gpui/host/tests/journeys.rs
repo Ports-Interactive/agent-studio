@@ -4,6 +4,8 @@
 mod claude;
 mod support;
 use claude::claude_journey;
+#[path = "gemini/journey.rs"]
+mod gemini;
 
 use serde_json::{json, Value};
 use std::{
@@ -447,6 +449,14 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
         .as_str()
         .unwrap();
     claude_journey(host, claude, &root.join("profiles/claude").join(claude));
+    let gemini = workspace["preferences"]["connectionByProvider"]["gemini"]
+        .as_str()
+        .unwrap();
+    gemini::journey(
+        host,
+        gemini,
+        &root.join("home/.gemini/agent-studio").join(gemini),
+    );
 }
 
 fn broadcast(events: &Receiver<(String, Value)>, expected: &str) -> Value {

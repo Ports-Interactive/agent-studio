@@ -36,6 +36,7 @@ pub fn workspace(installation: &Value) -> Value {
         ("codex", "Codex QA"),
         ("codex", "Codex secondary"),
         ("claude", "Claude QA"),
+        ("gemini", "Gemini QA"),
     ] {
         let account = crate::id();
         let connection = crate::id();
@@ -107,6 +108,7 @@ pub fn fixture() -> bool {
         return true;
     }
     match cli {
+        "agy" => gemini::run(&args),
         "claude" => claude::run(&args),
         "codex" if args.iter().any(|arg| arg == "app-server") => codex::run(),
         "codex" if args.iter().any(|arg| arg == "login") => println!("Logged in using ChatGPT"),
@@ -131,8 +133,12 @@ fn home() -> std::path::PathBuf {
 
 /// Only synthetic protocol metadata. Never capture message bodies, command arguments
 /// or credentials. Each profile's log proves which connection and process served it.
-fn record(config: &str, mut entry: Value) {
+fn record(config: &str, entry: Value) {
     let dir = std::path::PathBuf::from(env::var_os(config).unwrap());
+    record_at(&dir, entry);
+}
+
+fn record_at(dir: &Path, mut entry: Value) {
     assert!(dir.starts_with(home().parent().unwrap()));
     entry["pid"] = json!(std::process::id());
     let mut file = fs::OpenOptions::new()
@@ -155,3 +161,4 @@ pub fn records(dir: &Path, method: &str) -> Vec<Value> {
 
 mod claude;
 mod codex;
+mod gemini;

@@ -10,6 +10,94 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn workflows_keep_cas_history_and_driver_ownership_across_installations() {
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    let mut server = Fixture::start();
+    let (a, b, run) = (id(), id(), id());
+    let first = Relay::pair(&server.origin, &a, &server.key, None)
+        .await
+        .unwrap();
+    let second = Relay::pair(&server.origin, &b, &server.key, None)
+        .await
+        .unwrap();
+    assert_eq!(first.initial_revision().workflows, Some(0));
+    let body = json!({"mode":"static","title":"Run","status":"running"});
+    let created: Value = first
+        .workflow_put(
+            &run,
+            "run",
+            None,
+            &body,
+            &[json!({"kind":"begin","text":"Started"})],
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["doc"]["revision"], 1);
+    assert_eq!(created["seq"], 1);
+    let conflict: Value = second
+        .workflow_put(
+            &run,
+            "run",
+            None,
+            &json!({"status":"failed"}),
+            &[] as &[Value],
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict["ok"], false);
+    assert_eq!(conflict["current"]["body"], body);
+    let granted: Value = first.workflow_lease(&run, 60000, false).await.unwrap();
+    assert_eq!(granted["granted"], true);
+    let denied: Value = second.workflow_lease(&run, 60000, false).await.unwrap();
+    assert_eq!(denied["granted"], false);
+    assert_eq!(denied["lease"]["holder"], a);
+    let released: Value = first.workflow_lease(&run, 60000, true).await.unwrap();
+    assert!(released["lease"].is_null());
+    let granted: Value = second.workflow_lease(&run, 60000, false).await.unwrap();
+    assert_eq!(granted["granted"], true);
+    let next: Value = second
+        .workflow_put(
+            &run,
+            "run",
+            Some(1),
+            &json!({"status":"completed"}),
+            &[json!({"kind":"end","text":"Done"})],
+        )
+        .await
+        .unwrap();
+    assert_eq!(next["seq"], 2);
+    server.command("restart");
+    let result: Value = first
+        .workflow_read(
+            std::slice::from_ref(&run),
+            &BTreeMap::from([(run.clone(), 1)]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["events"][&run].as_array().unwrap().len(), 1);
+    assert_eq!(result["events"][&run][0]["text"], "Done");
+    assert_eq!(result["docs"][0]["seq"], 2);
+    let rev = result["revision"].as_u64().unwrap();
+    let stale: Value = first.workflow_remove(&run, 1).await.unwrap();
+    assert_eq!(stale["current"]["revision"], 2);
+    let removed: Value = second.workflow_remove(&run, 2).await.unwrap();
+    assert_eq!(removed["ok"], true);
+    let update: Value = first.workflow_list(rev).await.unwrap();
+    assert_eq!(update["removed"], json!([run]));
+    assert_eq!(update["leases"], json!({}));
+    let late: Value = first
+        .workflow_put(&run, "run", None, &body, &[] as &[Value])
+        .await
+        .unwrap();
+    assert_eq!(late, json!({"ok":false,"current":null}));
+    assert_eq!(
+        first.workflow_remove::<Value>("../unsafe", 2).await,
+        Err(Error::InvalidId)
+    );
+}
+
+#[tokio::test]
 async fn native_host_adaptor_receives_the_same_v1_request_without_an_extra_pairing() {
     use std::sync::{
         Arc,

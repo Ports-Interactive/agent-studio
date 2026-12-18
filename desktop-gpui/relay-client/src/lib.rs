@@ -12,6 +12,7 @@ mod metadata;
 mod replica;
 mod transport;
 mod wire;
+mod workflows;
 pub use drafts::merge_drafts;
 pub use images::{image_hash, image_reference, image_type};
 pub use jobs::{

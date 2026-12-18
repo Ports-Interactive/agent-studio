@@ -446,9 +446,10 @@ impl Workflows {
                 .aria_label("Waiting for you")
                 .relative()
                 .w_full()
-                // Touch answers are a full control high. On a phone leave
-                // space for the form's actions above the scrolling history.
-                .max_h(relative(if touch_controls() { 0.8 } else { 0.58 }))
+                // A typical three-option question with free text and actions
+                // fills most of a short desktop panel as well as a phone.
+                // Keep the remaining history independently scrollable.
+                .max_h(relative(0.8))
                 .flex_none()
                 .border_b_1()
                 .border_color(rgb(palette().line))

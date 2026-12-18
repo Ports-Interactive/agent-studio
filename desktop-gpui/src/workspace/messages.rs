@@ -68,6 +68,14 @@ impl Studio {
             .min_h_0()
             .w_full()
             .overflow_hidden();
+        if ws.selected().is_none()
+            && let Some(v) = ws.workflow_view().filter(|_| ws.workflow_mode())
+        {
+            return root
+                .items_center()
+                .justify_center()
+                .child(crate::workflows::welcome(v, cx));
+        }
         if ws.selected().is_none_or(|c| c.messages.is_empty()) {
             let account = ws.account_color();
             let accent = self.accent;

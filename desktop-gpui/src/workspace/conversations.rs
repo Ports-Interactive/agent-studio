@@ -48,6 +48,7 @@ impl Studio {
             settings: Some(settings),
             ..Scratch::default()
         };
+        self.leave_flows(cx);
         self.activate_selection(new_id(), Some(fresh), w, cx);
         self.history = false;
     }
@@ -59,9 +60,10 @@ impl Studio {
         } else {
             return;
         };
+        self.open_related_flow(id, scratch.as_ref(), w, cx);
         self.activate_selection(id.to_owned(), scratch, w, cx);
     }
-    fn activate_selection(
+    pub(super) fn activate_selection(
         &mut self,
         id: String,
         fresh: Option<Scratch>,
@@ -165,6 +167,11 @@ impl Studio {
         let ws = self.ws_mut();
         let id = ws.active.clone();
         let changed = ws.settings().connection_id != settings.connection_id;
+        if ws.workflow_mode()
+            && let Some(view) = ws.workflow_view()
+        {
+            view.update(cx, |v, cx| v.remember(&settings, cx))
+        }
         settings.remember(&mut ws.store.meta_mut().preferences, account);
         if let Some(chat) = ws.store.edit(&id) {
             chat.settings = settings;
@@ -234,7 +241,12 @@ impl Studio {
     }
     pub(super) fn send_message(&mut self, steer: bool, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws();
-        if !ws.ready || ws.sync.closing || ws.page != Page::Chats || ws.panel.is_some() {
+        if !ws.ready
+            || ws.sync.closing
+            || ws.page != Page::Chats
+            || ws.panel.is_some()
+            || !ws.can_compose(cx)
+        {
             return;
         }
         let id = ws.active.clone();
@@ -323,6 +335,13 @@ impl Studio {
             return;
         }
         let new = ws.selected().is_none();
+        if new && ws.workflow_mode() {
+            if let Err(e) = self.bind_flow(input, cx) {
+                self.warn(e, cx)
+            }
+            return;
+        }
+        let options = ws.flow_options(&id, cx);
         if new {
             let mut chat =
                 Conversation::new(ws.settings().clone(), ws.location().cloned(), millis());
@@ -335,7 +354,7 @@ impl Studio {
         let result = self
             .ws_mut()
             .store
-            .start(&id, Some(input), RunOptions::default(), millis());
+            .start(&id, Some(input), options, millis());
         match result {
             Ok(run) => {
                 self.consume(&key, w, cx);
@@ -349,7 +368,7 @@ impl Studio {
             }
         }
     }
-    fn consume(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn consume(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
         ws.attachments.remove(key);
         ws.drafts.set(key, String::new(), None, millis());
@@ -621,6 +640,7 @@ impl Studio {
                 self.take_back(item, w, cx);
             }
         }
+        self.finish_releases(&owner, w, cx);
         if status == Status::Complete {
             self.delivered_page(&owner, w, cx);
         }
@@ -662,7 +682,12 @@ impl Studio {
         else {
             return;
         };
-        match self.ws_mut().store.start_queued(&item, millis()) {
+        let options = self.ws().flow_options(id, cx);
+        match self
+            .ws_mut()
+            .store
+            .start_queued_with(&item, options, millis())
+        {
             Ok(run) => self.start_send(run, false, w, cx),
             Err(e) => self.warn(e, cx),
         }

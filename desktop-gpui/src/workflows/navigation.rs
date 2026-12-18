@@ -160,6 +160,7 @@ pub fn welcome(view: &Entity<Workflows>, cx: &App) -> Div {
         let tint = if active { p.txt } else { p.muted };
         kinds = kinds.child(
             command(("kind", i), kind.label(), ButtonKind::Quiet)
+                .children(s.marks.item("kind", i))
                 .track_focus(&s.welcome_focus[i])
                 .role(Role::RadioButton)
                 .tab_stop(active)

@@ -14,11 +14,11 @@ mod viewer;
 pub(super) struct Link {
     #[cfg(target_family = "wasm")]
     install: signed_out::Install,
-    bridge: Option<Bridge>,
+    pub(super) bridge: Option<Bridge>,
     phase: Option<Phase>,
     detail: String,
-    binding: Option<Binding>,
-    computers: HashMap<String, Presence>,
+    pub(super) binding: Option<Binding>,
+    pub(super) computers: HashMap<String, Presence>,
     #[cfg(not(target_family = "wasm"))]
     outgoing: Option<Patch>,
     #[cfg(not(target_family = "wasm"))]
@@ -257,6 +257,8 @@ impl Studio {
         if let Err(e) = ws.link.send(Command::Restore) {
             ws.error = Some(e);
         }
+        #[cfg(not(target_family = "wasm"))]
+        self.start_flows(w, cx);
         cx.spawn_in(w, async move |weak, app| {
             while let Ok(event) = stream.recv().await {
                 if weak
@@ -347,6 +349,8 @@ impl Studio {
                 for draft in drafts {
                     next_drafts.received(draft)?;
                 }
+                #[cfg(target_family = "wasm")]
+                let charts = upsert.clone();
                 ws.store.receive(
                     meta.as_ref(),
                     upsert,
@@ -365,6 +369,7 @@ impl Studio {
                     ws.error = None;
                     ws.ready = true;
                     self.start_viewers(w, cx);
+                    self.start_flows(w, cx);
                     self.resume_selection(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
@@ -384,6 +389,12 @@ impl Studio {
                     }
                 }
                 self.ws_mut().select_default();
+                if first || meta.is_some() || !remove.is_empty() {
+                    self.ws().workflow_catalog(cx);
+                }
+                #[cfg(target_family = "wasm")]
+                self.ws().workflow_chats(&charts, cx);
+                self.reconcile_flow(w, cx);
                 self.reconcile_interviews(w, cx);
                 self.update_hint(w, cx);
                 self.flush(w, cx);
@@ -421,7 +432,22 @@ impl Studio {
                         updates.push((c.id.clone(), state));
                     }
                 }
+                let dirty = map.len() != ws.link.computers.len()
+                    || map.iter().any(|(id, p)| {
+                        ws.link
+                            .computers
+                            .get(id)
+                            .is_none_or(|old| old.online != p.online || old.features != p.features)
+                    });
                 ws.link.computers = map;
+                if let Some(f) = &ws.flows {
+                    f.service.send(studio_workflow::WorkflowAction::Presence(
+                        ws.link.computers.values().cloned().collect(),
+                    ))?;
+                    if dirty {
+                        ws.workflow_catalog(cx)
+                    }
+                }
                 if updates.is_empty() {
                     return Ok(());
                 }

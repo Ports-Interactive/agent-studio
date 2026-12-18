@@ -55,7 +55,7 @@ impl Workflows {
             Pane::History(_) => "history",
         };
         json!({
-            "visible":self.page.visible,
+            "visible":self.page.visible,"chat":self.chat_open(),"scratch":self.is_draft(),"binding":self.binding(),
             "count":self.registry.index.summaries.len(),
             "editing":draft.is_some(),
             "steps":draft.map(|d|d.body.graph.nodes.len()),

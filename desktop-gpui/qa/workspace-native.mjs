@@ -335,7 +335,7 @@ async function press(key) {
   await click(x + width / 2, y + height / 2);
 }
 async function send(text) {
-  await click(603, 593);
+  await press('composer-text');
   await type(text);
   await press('submit');
   await until((s) => !s.draft && s.messages >= 2, 'Send message');
@@ -360,7 +360,16 @@ async function paired() {
   const relay = await pwaFixture();
   try {
     await pairDesktop(relay);
-    await exerciseViewer({ relay, out, until, press, send, saved, shot });
+    if (process.argv.includes('--workflow-dynamic')) {
+      const { dynamic } = await import('./workflow-chat.mjs');
+      await dynamic({ relay, out, until, press, send, saved, shot });
+    } else if (process.argv.includes('--workflow-worker')) {
+      const { worker } = await import('./workflow-chat.mjs');
+      await worker({ relay, out, until, press, saved, shot });
+    } else if (process.argv.includes('--workflow')) {
+      const { exerciseWorkflows } = await import('./workflow-journey.mjs');
+      await exerciseWorkflows({ relay, out, until, press, shot });
+    } else await exerciseViewer({ relay, out, until, press, send, saved, shot });
   } finally {
     await relay.close();
   }
@@ -794,6 +803,20 @@ try {
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
   if (process.argv.includes('--window')) {
     await windowJourney();
+  } else if (process.argv.includes('--workflow-chat')) {
+    const { chats } = await import('./workflow-chat.mjs');
+    await chats({
+      input,
+      until,
+      press,
+      send,
+      saved,
+      shot,
+      restart: async () => {
+        await shutdown();
+        await start();
+      },
+    });
   } else if (process.argv.includes('--content')) {
     await content();
   } else if (process.argv.includes('--plans')) {
@@ -802,7 +825,13 @@ try {
     await forms();
   } else if (process.argv.includes('--images')) {
     await attachments();
-  } else if (process.argv.includes('--paired') || process.argv.includes('--paired-content')) {
+  } else if (
+    process.argv.includes('--paired') ||
+    process.argv.includes('--paired-content') ||
+    process.argv.includes('--workflow') ||
+    process.argv.includes('--workflow-dynamic') ||
+    process.argv.includes('--workflow-worker')
+  ) {
     await paired();
   } else if (!process.argv.includes('--start')) {
     await send('First message');
@@ -958,6 +987,10 @@ try {
         '--plans',
         '--content',
         '--paired-content',
+        '--workflow',
+        '--workflow-chat',
+        '--workflow-worker',
+        '--workflow-dynamic',
       ].includes(arg),
     )
   ) {

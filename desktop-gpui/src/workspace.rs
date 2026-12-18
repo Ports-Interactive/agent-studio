@@ -15,6 +15,7 @@ mod commands;
 mod composer;
 mod content;
 mod conversations;
+mod flows;
 mod interviews;
 mod layout;
 mod media;
@@ -115,6 +116,7 @@ struct Task {
 #[derive(Default)]
 struct SyncState {
     saving: Option<u64>,
+    committed: Option<domain::Patch>,
     drafted: u64,
     drafting: Option<u64>,
     timer: bool,
@@ -155,6 +157,8 @@ pub(super) struct Workspace {
     folder: Value,
     forms: interviews::Book,
     content: content::Viewers,
+    flows: Option<flows::Flows>,
+    workflow_notice: Option<(String, String, String)>,
     active: String,
     fresh: Scratch,
     views: HashMap<String, Chat>,
@@ -218,6 +222,8 @@ impl Workspace {
             folder: Value::Null,
             forms: Default::default(),
             content: Default::default(),
+            flows: None,
+            workflow_notice: None,
             views: HashMap::new(),
             expanded: HashSet::new(),
             attachments: HashMap::new(),
@@ -348,6 +354,14 @@ impl Studio {
         cx.notify();
     }
     pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_activation(w, |s, w, cx| {
+            if !w.is_window_active() {
+                s.end_split(true, cx);
+                s.end_document_resize(true, cx);
+                s.finish_sidebar(true, cx);
+            }
+        })
+        .detach();
         #[cfg(target_family = "wasm")]
         self.load_preferences(cx);
         #[cfg(not(target_family = "wasm"))]
@@ -481,7 +495,9 @@ impl Studio {
             }
             Signal::Full(id, result) => {
                 self.ws_mut().loading.remove(&id);
-                match result.and_then(|chat| self.ws_mut().store.hydrate(*chat)) {
+                let hydrated = result.and_then(|chat| self.ws_mut().store.hydrate(*chat));
+                self.flow_loaded(&id, &hydrated, w, cx);
+                match hydrated {
                     Err(e) => self.warn(e, cx),
                     Ok(()) => {
                         if self.ws().active == id {

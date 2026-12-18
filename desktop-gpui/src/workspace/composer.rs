@@ -174,6 +174,11 @@ impl Studio {
             .flex_none()
             .w_full()
             .gap(zoom_px(if narrow { 1. } else { 3. }))
+            .children(
+                ws.workflow_view()
+                    .filter(|_| ws.workflow_mode())
+                    .and_then(|v| crate::workflows::driver_button(v, cx)),
+            )
             .child(
                 self.action(
                     "plan-mode",
@@ -423,6 +428,10 @@ impl Studio {
                             },
                         ))
                         .px(zoom_px(4.))
+                        .relative()
+                        .when_some(ws.inspect.as_ref(), |d, probe| {
+                            d.child(probe.bounds("composer-text".into()))
+                        })
                         .child(edit),
                 )
                 .child(self.compose_tools(small, cx))

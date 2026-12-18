@@ -93,6 +93,14 @@ impl Studio {
         match &result {
             Ok(()) => {
                 ws.store.saved(rev);
+                if let Some(patch) = ws.sync.committed.take() {
+                    ws.workflow_chats(&patch.upsert, cx);
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Err(e) = ws.workflow_action(studio_workflow::WorkflowAction::Sync(patch))
+                    {
+                        ws.warning = Some(e);
+                    }
+                }
                 ws.sync.fault = None;
             }
             Err(e) => {
@@ -125,6 +133,9 @@ impl Studio {
         {
             let rev = patch.revision;
             ws.sync.saving = Some(rev);
+            if ws.flows.is_some() {
+                ws.sync.committed = Some(patch.clone());
+            }
             #[cfg(not(target_family = "wasm"))]
             ws.prepare_save();
             #[cfg(not(target_family = "wasm"))]
@@ -171,8 +182,10 @@ impl Studio {
             && !ws.saving()
             && ws.sync.fault.is_none()
             && ws.sync.draft_fault.is_none()
+            && ws.workflow_view().is_none_or(|v| !v.read(cx).busy())
             && let Some(host) = &ws.native
         {
+            let _ = ws.workflow_action(studio_workflow::WorkflowAction::Shutdown);
             if let Err(e) = host.close() {
                 ws.sync.closing = false;
                 ws.sync.fault = Some(e);
@@ -183,6 +196,9 @@ impl Studio {
         cx.notify();
     }
     pub(super) fn retry_save(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.ws().workflow_view() {
+            view.update(cx, |v, cx| v.flush(cx));
+        }
         let state = &mut self.ws_mut().sync;
         state.fault = None;
         state.draft_fault = None;

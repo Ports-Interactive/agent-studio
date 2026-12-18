@@ -1,0 +1,398 @@
+//! Connect the shared workflow editor and live driver to this one verified
+//! workspace. Only the desktop driver can ask the workspace to run a chat.
+use super::*;
+use crate::workflows::{self, Event, Workflows};
+use studio_workflow::{WorkflowAction as Action, WorkflowService, WorkflowUpdate as UpdateEvent};
+mod binding;
+mod host;
+mod resize;
+mod view;
+
+pub(super) struct Flows {
+    pub(super) view: Entity<Workflows>,
+    pub(super) service: WorkflowService,
+    pub(super) active: bool,
+    previous: String,
+    last: Option<String>,
+    focus: Option<String>,
+    pending: Option<binding::Send>,
+    zone: String,
+    split: resize::Split,
+    held: HashMap<String, Vec<(String, String, Value)>>,
+    releases: HashMap<String, bool>,
+    calls: HashSet<String>,
+    pub(super) starting: HashSet<String>,
+}
+impl Workspace {
+    pub(super) fn workflow_action(&self, action: Action) -> Result<(), String> {
+        self.flows
+            .as_ref()
+            .ok_or("Workflow unavailable.")?
+            .service
+            .send(action)
+    }
+    pub(super) fn workflow_mode(&self) -> bool {
+        self.flows.as_ref().is_some_and(|f| f.active)
+    }
+    pub(super) fn workflow_view(&self) -> Option<&Entity<Workflows>> {
+        self.flows.as_ref().map(|f| &f.view)
+    }
+    pub(super) fn worker(&self, cx: &App) -> bool {
+        self.workflow_view()
+            .and_then(|v| v.read(cx).chat_role(&self.active))
+            .is_some_and(|r| r.read_only)
+    }
+    pub(super) fn can_compose(&self, cx: &App) -> bool {
+        !self.worker(cx)
+            && self.flows.as_ref().is_none_or(|f| {
+                !f.active
+                    || (f.focus.is_none() && f.pending.is_none() && f.view.read(cx).chat_open())
+            })
+    }
+    pub(super) fn workflow_catalog(&self, cx: &mut Context<Studio>) {
+        let Some(f) = &self.flows else { return };
+        let here = if cfg!(target_family = "wasm") {
+            ""
+        } else {
+            &self.environment
+        };
+        let mut catalog = workflows::Catalog::from_meta(
+            &self.store.meta,
+            here,
+            |env| self.link.computers.get(env).is_some_and(|p| p.online),
+            |env| {
+                self.link
+                    .computers
+                    .get(env)
+                    .is_some_and(|p| p.features.iter().any(|f| f == "server"))
+            },
+        );
+        catalog.timezone.clone_from(&f.zone);
+        catalog.webhook_base = self.link.binding.as_ref().map(|b| b.origin.clone());
+        for (connection, models) in &self.models {
+            let Some(provider) = self.provider(connection) else {
+                continue;
+            };
+            catalog.models.insert(
+                (provider.id().into(), connection.clone()),
+                models
+                    .iter()
+                    .filter_map(|m| {
+                        Some(workflows::Model {
+                            id: m["id"].as_str()?.into(),
+                            name: m["name"].as_str()?.into(),
+                            levels: m["reasoningLevels"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str().map(str::to_owned))
+                                .collect(),
+                            persistent: m["persistent"] == true,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        let mut folders = HashSet::new();
+        for c in self.store.chats() {
+            catalog.put_chat(c, c.archived());
+            if let Some(l) = &c.location
+                && !l.path.is_empty()
+                && folders.insert((&l.environment_id, &l.path))
+            {
+                catalog
+                    .folders
+                    .entry(l.environment_id.clone())
+                    .or_default()
+                    .push(l.path.clone());
+            }
+        }
+        f.view
+            .update(cx, |v, cx| v.set_catalog(Arc::new(catalog), cx));
+    }
+    pub(super) fn workflow_chats(&self, items: &[Arc<Conversation>], cx: &mut Context<Studio>) {
+        let Some(view) = self.workflow_view().filter(|v| v.read(cx).is_visible()) else {
+            return;
+        };
+        view.update(cx, |v, cx| {
+            for chat in items {
+                if !self.store.is_light(&chat.id) {
+                    v.set_chat(chat.clone(), chat.archived(), cx)
+                }
+            }
+        });
+    }
+}
+impl Studio {
+    pub(super) fn start_flows(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        if !ws.ready || ws.flows.is_some() {
+            return;
+        }
+        let Some(bridge) = &ws.link.bridge else {
+            return;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let (service, events) = {
+            let Some(host) = &ws.native else { return };
+            WorkflowService::desktop(
+                host.client.clone(),
+                ws.environment.clone(),
+                bridge.sessions(),
+            )
+        };
+        #[cfg(target_family = "wasm")]
+        let (service, events) = WorkflowService::viewer(bridge.sessions());
+        let probe = ws.inspect.clone();
+        let view = cx.new(|cx| {
+            let mut value = Workflows::new(w, cx);
+            if let Some(p) = probe {
+                value = value.inspect(move |name| p.bounds(name.into()).into_any_element(), cx)
+            }
+            value
+        });
+        let key = view.entity_id();
+        cx.subscribe_in(&view, w, move |s, _, e: &Event, w, cx| {
+            if s.ws().workflow_view().is_some_and(|v| v.entity_id() == key) {
+                s.flow_event(e.clone(), w, cx);
+            }
+        })
+        .detach();
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(e) = service.send(Action::Sync(ws.store.seed())) {
+            self.warn(e, cx);
+            return;
+        }
+        self.ws_mut().flows = Some(Flows {
+            view,
+            service,
+            active: false,
+            previous: String::new(),
+            last: None,
+            focus: None,
+            pending: None,
+            zone: "UTC".into(),
+            split: resize::Split::new(cx),
+            held: Default::default(),
+            releases: Default::default(),
+            calls: Default::default(),
+            starting: Default::default(),
+        });
+        self.ws().workflow_catalog(cx);
+        self.load_split(cx);
+        cx.spawn(async move |weak, app| {
+            let zone = app
+                .background_executor()
+                .spawn(async {
+                    #[cfg(not(target_family = "wasm"))]
+                    let zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
+                    #[cfg(target_family = "wasm")]
+                    let zone = js_sys::Reflect::get(
+                        &js_sys::Intl::DateTimeFormat::new(
+                            &js_sys::Array::new(),
+                            &js_sys::Object::new(),
+                        )
+                        .resolved_options(),
+                        &"timeZone".into(),
+                    )
+                    .ok()
+                    .and_then(|v| v.as_string());
+                    zone
+                })
+                .await;
+            if let Some(zone) = zone {
+                let _ = weak.update(app, |s, cx| {
+                    if let Some(f) = s
+                        .ws_mut()
+                        .flows
+                        .as_mut()
+                        .filter(|f| f.view.entity_id() == key)
+                    {
+                        f.zone = zone;
+                        s.ws().workflow_catalog(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.spawn_in(w, async move |weak, app| {
+            while let Ok(event) = events.recv().await {
+                let current = weak.update_in(app, |s, w, cx| {
+                    let Some(view) = s
+                        .ws()
+                        .workflow_view()
+                        .filter(|v| v.entity_id() == key)
+                        .cloned()
+                    else {
+                        return false;
+                    };
+                    match event {
+                        UpdateEvent::Host { id, method, args } => {
+                            s.flow_host(id, method, args, w, cx)
+                        }
+                        UpdateEvent::Alert { run_id, alert } => {
+                            s.workflow_alert(run_id, alert, w, cx)
+                        }
+                        update => {
+                            if matches!(update, UpdateEvent::Clear) {
+                                if let Some(f) = &mut s.ws_mut().flows {
+                                    f.held.clear();
+                                    f.releases.clear();
+                                    f.calls.clear();
+                                    f.starting.clear();
+                                    f.pending = None;
+                                    f.last = None;
+                                }
+                                #[cfg(not(target_family = "wasm"))]
+                                let _ = s.ws().workflow_action(Action::Sync(s.ws().store.seed()));
+                            }
+                            view.update(cx, |v, cx| v.receive(&update, w, cx));
+                            if matches!(update, UpdateEvent::Clear) {
+                                s.ws_mut().workflow_notice = None;
+                                s.ws().workflow_catalog(cx);
+                            }
+                            if matches!(update, UpdateEvent::Index(_)) {
+                                if let Some(f) = &mut s.ws_mut().flows {
+                                    let registry = view.read(cx);
+                                    f.starting.retain(|id| {
+                                        !registry.chat_role(id).is_some_and(|r| r.owned)
+                                    });
+                                }
+                                s.reconcile_flow(w, cx)
+                            }
+                            if s.ws().sync.closing {
+                                if let Some(error) = view.read(cx).save_error() {
+                                    s.ws_mut().sync.closing = false;
+                                    s.warn(error.to_string(), cx);
+                                } else {
+                                    s.flush(w, cx)
+                                }
+                            }
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(current, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn workflow_alert(
+        &mut self,
+        run_id: String,
+        alert: studio_workflow::RunAlert,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ws().workflow_mode()
+            && self
+                .ws()
+                .workflow_view()
+                .is_some_and(|v| v.read(cx).run_id() == Some(&run_id))
+            && w.is_window_active()
+        {
+            return;
+        }
+        self.ws_mut().workflow_notice = Some((run_id, alert.title, alert.text));
+        cx.notify();
+    }
+    fn flow_event(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            Event::Action(action) => {
+                if let Err(e) = self.ws().workflow_action(action) {
+                    self.warn(e, cx)
+                }
+            }
+            Event::Show {
+                document_id,
+                run_id,
+                conversation_id,
+                open_chat,
+            } => {
+                self.show_flow(
+                    run_id.unwrap_or(document_id),
+                    conversation_id,
+                    open_chat,
+                    w,
+                    cx,
+                );
+            }
+            Event::NewChat { settings, workflow } => self.new_flow_chat(settings, workflow, w, cx),
+            Event::DraftChanged(value) => {
+                if self.ws().workflow_mode() && self.ws().selected().is_none() {
+                    self.ws_mut().fresh.extra.insert("workflow".into(), value);
+                    self.capture_draft(cx);
+                    self.schedule_save(w, cx)
+                }
+            }
+            Event::Bound(binding) => {
+                if let Err(e) = self.finish_binding(binding, w, cx) {
+                    self.warn(e, cx)
+                }
+            }
+            Event::BindFailed {
+                document_id,
+                message,
+            } => {
+                if let Some(f) = &mut self.ws_mut().flows
+                    && f.pending
+                        .as_ref()
+                        .is_some_and(|p| p.document == document_id)
+                {
+                    f.pending = None;
+                }
+                self.warn(message, cx)
+            }
+            Event::OpenChat(id) => self.select_chat(&id, w, cx),
+            Event::NeedChat(id) => self.supply_flow_chat(&id, cx),
+            Event::DeleteChats(ids) => {
+                for id in ids {
+                    if self.ws().store.get(&id).is_some()
+                        && let Err(e) = self.ws_mut().store.remove(&id)
+                    {
+                        self.warn(e, cx);
+                    }
+                }
+                self.flush(w, cx)
+            }
+            Event::Interview { form, response } => {
+                if let Some(form) = form.upgrade() {
+                    self.worker_interview(form, &response, w, cx)
+                }
+            }
+            Event::Flash(message) => self.warn(message, cx),
+            Event::Closed => {
+                // Pairing swaps the workflow store even when the user is in
+                // Connections. Never navigate away from an unrelated screen.
+                if self.ws().workflow_mode() && self.ws().page == Page::Chats {
+                    self.switch_workflows(false, w, cx)
+                } else if let Some(f) = &mut self.ws_mut().flows {
+                    f.active = false;
+                    f.focus = None;
+                }
+            }
+        }
+        cx.notify();
+    }
+    pub(super) fn supply_flow_chat(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        let Some(view) = ws.workflow_view().cloned() else {
+            return;
+        };
+        if ws.store.is_light(id) {
+            self.hydrate(id.into(), cx);
+            return;
+        }
+        view.update(cx, |v, cx| match ws.store.snapshot(id) {
+            Some(chat) => {
+                let archived = chat.archived();
+                v.set_chat(chat, archived, cx)
+            }
+            None => v.chat_unavailable(id, cx),
+        })
+    }
+}

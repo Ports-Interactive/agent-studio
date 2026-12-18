@@ -218,6 +218,16 @@ async function viewer(engine, relay, out, check, approve) {
         if (s && test(s)) return s;
         await pause(80);
       }
+      const frame = await page.evaluate(() => window.studioFrame);
+      console.log(
+        engine.name(),
+        reason,
+        frame?.relay,
+        frame?.ready,
+        frame?.workflows,
+        Object.keys(frame?.controls || {}),
+      );
+      if (frame?.ready) await shot('workflow-failure');
       throw Error(engine.name() + ' ' + reason);
     };
     const press = async (key) => {
@@ -238,15 +248,21 @@ async function viewer(engine, relay, out, check, approve) {
         path: join(out, engine.name() + '-' + stage + '.png'),
         scale: 'css',
       });
+      console.log(engine.name(), stage);
     };
     await page.goto(relay.origin + '/?qa=1');
     const login = await until(
-      (s) => !s.ready && s.controls?.pair,
+      (s) => !s.ready && s.relay === 'Disconnected' && s.controls?.pair,
       'Disposable viewer sign-in',
       45000,
     );
+    assert(!login.controls['open-nav']);
+    await shot('workflow-login');
     const [x, y, w] = login.controls.pair;
     await page.touchscreen.tap(x + w / 2, y - 29);
+    await page.waitForFunction(() =>
+      ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName),
+    );
     await page.keyboard.insertText(relay.key);
     await pause(200);
     await press('pair');
@@ -255,6 +271,7 @@ async function viewer(engine, relay, out, check, approve) {
     await press('nav-workflow');
     await workflowRun({ until, press, shot }, approve);
     await receipt(check, approve);
+    console.log(engine.name(), 'verified saved workflow', approve ? 'approval' : 'rejection');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

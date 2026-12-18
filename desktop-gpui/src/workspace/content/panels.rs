@@ -47,7 +47,11 @@ impl Studio {
         if room < minimum() { 0. } else { room }
     }
     pub(in crate::workspace) fn layout_documents(&mut self, width: f32) -> f32 {
-        let room = self.room_for_document(width);
+        let room = if self.ws().workflow_mode() {
+            0.
+        } else {
+            self.room_for_document(width)
+        };
         let ws = self.ws_mut();
         let views = &mut ws.content;
         views.cover = false;

@@ -439,7 +439,15 @@ impl Workflows {
         );
     }
     pub fn flush(&mut self, cx: &mut Context<Self>) {
-        let pending = self.saves.keys().cloned().collect::<Vec<_>>();
+        // A rejected save keeps its editable draft but leaves the debounce
+        // queue. An explicit retry or orderly close must visit those drafts too.
+        let pending = self
+            .drafts
+            .iter()
+            .filter(|(_, d)| d.dirty && !d.saving())
+            .map(|(id, _)| id.clone())
+            .chain(self.saves.keys().cloned())
+            .collect::<HashSet<_>>();
         for id in pending {
             self.save(&id, cx)
         }

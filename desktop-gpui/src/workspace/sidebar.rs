@@ -8,7 +8,7 @@ enum Entry {
     Scratch(String),
 }
 impl Workspace {
-    fn navigation_rows(&self, history: bool) -> Vec<Entry> {
+    fn navigation_rows(&self, history: bool, cx: &App) -> Vec<Entry> {
         let mut out = Vec::new();
         let search = !self.query.is_empty();
         let mut found = Vec::new();
@@ -16,6 +16,11 @@ impl Workspace {
             let mut scratches = self
                 .drafts
                 .scratches()
+                .filter(|d| {
+                    d.scratch
+                        .as_ref()
+                        .is_none_or(|s| !s.extra.contains_key("workflow"))
+                })
                 .filter(|d| !search || d.text.to_lowercase().contains(&self.query))
                 .collect::<Vec<_>>();
             scratches.sort_by_key(|v| std::cmp::Reverse(v.updated_at));
@@ -34,6 +39,7 @@ impl Workspace {
         } else {
             found.extend(self.store.chats().filter(|c| c.archived() == history));
         }
+        found.retain(|chat| !self.owned_by_flow(&chat.id, cx));
         let pins = self
             .store
             .meta
@@ -269,8 +275,13 @@ impl Studio {
     pub(super) fn navigation(&self, side: f32, _w: &Window, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
-        let total = ws.store.order().len();
-        let active = ws.store.chats().filter(|c| !c.archived()).count();
+        let (total, active) = ws
+            .store
+            .chats()
+            .filter(|c| !ws.owned_by_flow(&c.id, cx))
+            .fold((0usize, 0usize), |(n, a), c| {
+                (n + 1, a + usize::from(!c.archived()))
+            });
         let mut header = row().h(zoom_px(54.)).flex_none().pl(zoom_px(8.)).child(
             self.action("home", "Agent Studio", cx, |s, w, cx| {
                 s.visit(Page::Chats, w, cx)
@@ -298,30 +309,11 @@ impl Studio {
             .bg(rgb(p.nav))
             .px(zoom_px(10.))
             .child(header)
-            .child(
-                row()
-                    .w_full()
-                    .h(control_px(37.))
-                    .border_b_1()
-                    .border_color(rgb(p.line))
-                    .flex_none()
-                    .child(
-                        self.action("chats", "Agent", cx, |s, w, cx| s.visit(Page::Chats, w, cx))
-                            .flex_1()
-                            .justify_center()
-                            .h_full()
-                            .border_b_2()
-                            .border_color(rgb(p.accent))
-                            .rounded_none()
-                            .child(title("Agent", 12., p.txt)),
-                    )
-                    .child(
-                        self.symbol("nav-add", "New conversation", "plus", cx, |s, w, cx| {
-                            s.new_chat(None, w, cx)
-                        }),
-                    ),
-            )
-            .child(
+            .child(self.flow_tabs(cx));
+        if let Some(view) = ws.workflow_view().filter(|_| ws.workflow_mode()) {
+            sidebox = sidebox.child(crate::workflows::sidebar(view, cx));
+        } else {
+            sidebox = sidebox.child(
                 row()
                     .flex_none()
                     .h(control_px(32.))
@@ -343,85 +335,120 @@ impl Studio {
                         ),
                     ),
             );
-        let mut tabs = row()
-            .w_full()
-            .flex_none()
-            .rounded(radius(8.))
-            .border_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.sheet))
-            .h(control_px(32.))
-            .p(zoom_px(2.));
-        for (mode, name, count) in [(false, "Active", active), (true, "History", total - active)] {
-            let current = self.history == mode;
-            tabs = tabs.child(
-                self.action(name, name, cx, move |s, w, cx| {
-                    s.history = mode;
-                    s.search.update(cx, |e, cx| e.set_value("", w, cx));
-                })
-                .h_full()
-                .min_w_0()
-                .flex_1()
-                .justify_center()
-                .gap(zoom_px(7.))
-                .rounded(radius(6.))
-                .when(current, |d| {
-                    d.bg(rgb(p.fill)).border_1().border_color(rgb(p.strong))
-                })
-                .child(title(name, 12., if current { p.txt } else { p.muted }))
-                .child(label(count.to_string(), 11., p.dim)),
-            );
-        }
-        sidebox = sidebox.child(tabs);
-        let entries = ws.navigation_rows(self.history);
-        if entries.is_empty() {
-            let line = if !ws.query.is_empty() {
-                "No matches"
-            } else if self.history {
-                "No history"
+            let mut tabs = row()
+                .w_full()
+                .flex_none()
+                .rounded(radius(8.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.sheet))
+                .h(control_px(32.))
+                .p(zoom_px(2.));
+            for (mode, name, count) in
+                [(false, "Active", active), (true, "History", total - active)]
+            {
+                let current = self.history == mode;
+                tabs = tabs.child(
+                    self.action(name, name, cx, move |s, w, cx| {
+                        s.history = mode;
+                        s.search.update(cx, |e, cx| e.set_value("", w, cx));
+                    })
+                    .h_full()
+                    .min_w_0()
+                    .flex_1()
+                    .justify_center()
+                    .gap(zoom_px(7.))
+                    .rounded(radius(6.))
+                    .when(current, |d| {
+                        d.bg(rgb(p.fill)).border_1().border_color(rgb(p.strong))
+                    })
+                    .child(title(name, 12., if current { p.txt } else { p.muted }))
+                    .child(label(count.to_string(), 11., p.dim)),
+                );
+            }
+            sidebox = sidebox.child(tabs);
+            let entries = ws.navigation_rows(self.history, cx);
+            let mut active_runs = false;
+            if let Some(view) = ws.workflow_view()
+                && !self.history
+                && ws.query.is_empty()
+            {
+                for summary in view.read(cx).active_runs() {
+                    let id = summary.id.clone();
+                    let name = summary.title.clone();
+                    active_runs = true;
+                    sidebox = sidebox.child(
+                        self.action(
+                            format!("active-flow-{id}"),
+                            name.clone(),
+                            cx,
+                            move |s, w, cx| {
+                                if let Some(v) = s.ws().workflow_view() {
+                                    v.update(cx, |v, cx| v.open(&id, w, cx))
+                                }
+                            },
+                        )
+                        .w_full()
+                        .h(control_px(35.))
+                        .px(zoom_px(7.))
+                        .gap(zoom_px(8.))
+                        .child(icon("workflow", 15., p.sub))
+                        .child(label(name, 13., p.txt).truncate().flex_1().min_w_0())
+                        .child(crate::workflows::run_mark(summary, millis())),
+                    );
+                }
+            }
+            if entries.is_empty() && active_runs {
+                sidebox = sidebox.child(div().flex_1())
+            } else if entries.is_empty() {
+                let line = if !ws.query.is_empty() {
+                    "No matches"
+                } else if self.history {
+                    "No history"
+                } else {
+                    "No active conversations"
+                };
+                sidebox = sidebox.child(
+                    col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .items_center()
+                        .pt(zoom_px(44.))
+                        .gap(zoom_px(10.))
+                        .child(
+                            center()
+                                .size(control_px(36.))
+                                .rounded(radius(10.))
+                                .bg(rgb(p.sheet))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(icon("message-square", 16., p.muted)),
+                        )
+                        .child(label(line, 12., p.sub)),
+                );
             } else {
-                "No active conversations"
-            };
-            sidebox = sidebox.child(
-                col()
+                let entity = cx.entity();
+                sidebox = sidebox.child(
+                    uniform_list(
+                        "conversation-rows",
+                        entries.len(),
+                        move |indices, _, app| {
+                            entity.update(app, |s, cx| {
+                                indices
+                                    .filter_map(|index| {
+                                        entries.get(index).map(|entry| s.row_entry(entry, cx))
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        },
+                    )
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .items_center()
-                    .pt(zoom_px(44.))
-                    .gap(zoom_px(10.))
-                    .child(
-                        center()
-                            .size(control_px(36.))
-                            .rounded(radius(10.))
-                            .bg(rgb(p.sheet))
-                            .border_1()
-                            .border_color(rgb(p.line))
-                            .child(icon("message-square", 16., p.muted)),
-                    )
-                    .child(label(line, 12., p.sub)),
-            );
-        } else {
-            let entity = cx.entity();
-            sidebox = sidebox.child(
-                uniform_list(
-                    "conversation-rows",
-                    entries.len(),
-                    move |indices, _, app| {
-                        entity.update(app, |s, cx| {
-                            indices
-                                .filter_map(|index| {
-                                    entries.get(index).map(|entry| s.row_entry(entry, cx))
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                    },
-                )
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .mt(zoom_px(7.)),
-            );
+                    .mt(zoom_px(7.)),
+                );
+            }
         }
         let foot = row()
             .h(control_px(52.))

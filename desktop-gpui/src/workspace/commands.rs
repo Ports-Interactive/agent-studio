@@ -178,6 +178,7 @@ impl Studio {
                         Ok(mut items) => {
                             if let Some(models) = items[provider.id()].as_array_mut() {
                                 s.ws_mut().models.insert(account, std::mem::take(models));
+                                s.ws().workflow_catalog(cx);
                             }
                         }
                         Err(e) => {
@@ -204,6 +205,12 @@ impl Studio {
                     if let Ok(data) = result
                         && s.ws().provider(&id) == Some(provider)
                     {
+                        let _ = s
+                            .ws()
+                            .workflow_action(studio_workflow::WorkflowAction::Usage {
+                                connection_id: id.clone(),
+                                snapshot: data.clone(),
+                            });
                         s.ws_mut().usage.insert(id, data);
                     }
                 },
@@ -324,6 +331,14 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         match name {
+            "studio-workflow-call" => {
+                if let Err(e) = self
+                    .ws()
+                    .workflow_action(studio_workflow::WorkflowAction::Tool(data))
+                {
+                    self.warn(e, cx)
+                }
+            }
             "studio-sign-in" => self.sign_in_event(data, w, cx),
             "studio-show-window" => {
                 #[cfg(not(target_family = "wasm"))]

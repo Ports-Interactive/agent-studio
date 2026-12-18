@@ -139,6 +139,7 @@ impl Studio {
         }
         let ctrl = k.modifiers.control;
         match (ctrl, k.key.as_str()) {
+            (false, "escape") if self.drag == 3 => self.end_split(true, cx),
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
             (false, "escape") if self.drawer => self.drawer = false,
             (false, "escape") if self.ws().page == Page::Chats && self.escape_document(w, cx) => {}
@@ -160,7 +161,15 @@ impl Studio {
                 } else {
                     self.collapsed = false
                 }
-                self.search.update(cx, |e, cx| e.focus(w, cx));
+                if let Some(view) = self
+                    .ws()
+                    .workflow_view()
+                    .filter(|_| self.ws().workflow_mode())
+                {
+                    view.update(cx, |v, cx| v.focus_search(w, cx))
+                } else {
+                    self.search.update(cx, |e, cx| e.focus(w, cx));
+                }
             }
             (true, "end") => self.refresh_rows(true),
             (true, "home") => {
@@ -179,6 +188,10 @@ impl Studio {
         let name = match ws.page {
             Page::Connections => "Connections",
             Page::Settings => "Settings",
+            Page::Chats if ws.workflow_mode() => ws
+                .workflow_view()
+                .and_then(|v| v.read(cx).current())
+                .map_or("New workflow", |s| s.title.as_str()),
             Page::Chats => ws
                 .selected()
                 .map(|c| c.title.as_str())
@@ -209,11 +222,17 @@ impl Studio {
             );
         if compact {
             return bar
-                .child(
-                    self.symbol("mobile-new", "New conversation", "plus", cx, |s, w, cx| {
-                        s.new_chat(None, w, cx)
-                    }),
-                )
+                .child(self.symbol(
+                    "mobile-new",
+                    if ws.workflow_mode() {
+                        "New workflow"
+                    } else {
+                        "New conversation"
+                    },
+                    "plus",
+                    cx,
+                    Self::add_current,
+                ))
                 .pr(zoom_px(9.));
         }
         if cfg!(target_family = "wasm") {
@@ -258,7 +277,7 @@ impl Studio {
         let _ = w;
         bar
     }
-    fn chat_header(&self, compact: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn chat_header(&self, compact: bool, cx: &Context<Self>) -> Div {
         let ws = self.ws();
         let p = palette();
         let settings = ws.settings();
@@ -343,7 +362,13 @@ impl Studio {
                 .when(!compact, |d| d.child(icon("chevron-down", 12., p.dim)));
             bar = bar.child(control);
         }
+        let conversion = ws
+            .workflow_view()
+            .filter(|_| !ws.workflow_mode())
+            .and_then(|v| crate::workflows::conversion(v, &ws.store.snapshot(&ws.active)?, cx));
         bar.child(fill_space())
+            .children(conversion)
+            .children(self.flow_close(cx))
             .when(!compact && ws.selected().is_some(), |d| {
                 d.child(
                     self.symbol("go-first", "First message", "arrow-up", cx, |s, _, _| {
@@ -444,10 +469,16 @@ impl Studio {
             let ws = self.ws();
             if let Some(e) = ws.sync.fault.as_ref().or(ws.sync.draft_fault.as_ref()) {
                 frame = frame.child(self.notice(e, true, cx));
+            } else if let Some(e) = ws.workflow_view().and_then(|v| v.read(cx).save_error()) {
+                frame = frame.child(self.notice(e, true, cx));
             } else if let Some(e) = &ws.warning {
                 frame = frame.child(self.notice(e, false, cx));
             }
+            frame = frame.children(self.flow_notice(cx));
             match ws.page {
+                Page::Chats if ws.workflow_mode() => {
+                    frame = frame.child(self.flow_page(available, w, cx))
+                }
                 Page::Chats => {
                     frame = self.file_target(frame, cx);
                     let space = available
@@ -518,6 +549,13 @@ impl Studio {
             }
             root = root
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                    if s.drag == 3 {
+                        if e.pressed_button.is_none() {
+                            s.end_split(false, cx)
+                        } else {
+                            s.drag_split(e.position.x.into(), cx)
+                        }
+                    }
                     if s.drag == 2 {
                         if e.pressed_button.is_none() {
                             s.end_document_resize(false, cx);
@@ -538,6 +576,7 @@ impl Studio {
                     MouseButton::Left,
                     cx.listener(|s, _, _, cx| {
                         s.finish_sidebar(false, cx);
+                        s.end_split(false, cx);
                         s.end_document_resize(false, cx);
                     }),
                 );
@@ -591,6 +630,7 @@ impl Studio {
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
         let report=probe.as_ref().map(|_|json!({
+            "workflows":ws.workflow_view().map(|v|v.read(cx).report()),
             "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),
             "error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
             "saving":ws.saving()||ws.store.unsaved(),"running":ws.running.len(),"chats":ws.store.order().len(),

@@ -200,6 +200,51 @@ impl Studio {
             self.dismiss_panel(w, cx);
         }
     }
+    pub(super) fn worker_interview(
+        &mut self,
+        form: Entity<Interview>,
+        response: &Response,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ticket = response.ticket();
+        let record = self
+            .ws()
+            .store
+            .get(&ticket.conversation_id)
+            .and_then(Conversation::running)
+            .filter(|m| m.run_id.as_ref() == Some(&ticket.run_id))
+            .and_then(|m| {
+                ["questions", "elicitations"].into_iter().find_map(|kind| {
+                    let r = m.list(kind).iter().find(|r| {
+                        r["id"] == ticket.request_id
+                            && r["status"] == "pending"
+                            && r["revision"] == ticket.revision
+                    })?;
+                    Some((
+                        Key {
+                            chat: ticket.conversation_id.clone(),
+                            message: m.id.clone(),
+                            kind,
+                            request: ticket.request_id.clone(),
+                        },
+                        Entry {
+                            form: form.clone(),
+                            target: self.ws().form_target(&ticket.conversation_id, m, r),
+                            revision: ticket.revision,
+                            state: "pending".into(),
+                            origin: origin(r),
+                        },
+                    ))
+                })
+            });
+        if let Some((key, entry)) = record {
+            self.ws_mut().forms.forms.insert(key.clone(), entry);
+            self.deliver_answer(key, form, response, w, cx)
+        } else {
+            form.update(cx, |v, cx| v.close(cx));
+        }
+    }
     fn deliver_answer(
         &mut self,
         key: Key,

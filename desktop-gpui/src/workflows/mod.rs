@@ -323,6 +323,12 @@ impl Workflows {
     pub fn busy(&self) -> bool {
         !self.pending.is_empty() || self.drafts.values().any(|d| d.dirty)
     }
+    pub fn save_error(&self) -> Option<&str> {
+        self.drafts
+            .values()
+            .filter(|d| d.dirty && !d.saving())
+            .find_map(|d| d.error.as_deref())
+    }
     pub fn available(&self) -> bool {
         self.registry.index.mode != "unavailable"
     }

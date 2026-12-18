@@ -165,6 +165,20 @@ impl Server {
             self.dynamic("pair", "compare_files", super::pages::files(true));
         } else if latest.contains("[models]") {
             self.dynamic("models", "compare_files", super::pages::models());
+        } else if latest.contains("[Workflow update]\n") {
+            self.dynamic("coord-update", "dynamic_state", json!({}));
+        } else if latest.contains("Prepare an itinerary by train") {
+            // The assignment repeats the parent's goal, including its tag.
+            // Only the coordinator can call dynamic tools.
+            self.finish();
+        } else if latest.contains("[orchestrate]") {
+            self.dynamic(
+                "coord-plan",
+                "dynamic_plan",
+                json!({
+                    "tasks":[{"id":"note","title":"Write a route summary"}]
+                }),
+            );
         } else if latest.contains("[workflow]") {
             self.ask(
                 "workflow",
@@ -321,6 +335,61 @@ impl Server {
                         };
                         self.message(&format!("Ready.\n\n{marker}"), "final_answer");
                         self.end("completed");
+                        return;
+                    }
+                    step if step.starts_with("coord-") => {
+                        let text = result["contentItems"][0]["text"].as_str().unwrap_or("");
+                        if result["success"] != true {
+                            self.message(text, "commentary");
+                            self.end("failed");
+                            return;
+                        }
+                        match step {
+                            "coord-plan" => self.dynamic(
+                                "coord-note",
+                                "dynamic_note",
+                                json!({
+                                    "title":"Itinerary","text":"Prefer public transport."
+                                }),
+                            ),
+                            "coord-note" => self.dynamic(
+                                "coord-ask",
+                                "dynamic_ask",
+                                json!({
+                                    "questions":[{"id":"route","question":"Travel by train?",
+                                        "options":[{"label":"Train"},{"label":"Bus"}]}]
+                                }),
+                            ),
+                            "coord-update" => {
+                                let state: Value = serde_json::from_str(text).unwrap();
+                                assert_eq!(state["notes"][0]["title"], "Itinerary");
+                                if state["questions"][0]["status"] == "answered" {
+                                    if state["agents"].as_array().unwrap().is_empty() {
+                                        self.dynamic(
+                                            "coord-spawn",
+                                            "dynamic_spawn",
+                                            json!({
+                                                "title":"Transit","taskId":"note",
+                                                "task":"Prepare an itinerary by train",
+                                                "agent":{"provider":"codex"}
+                                            }),
+                                        );
+                                    } else if state["agents"][0]["status"] == "done" {
+                                        self.dynamic(
+                                            "coord-done",
+                                            "dynamic_complete",
+                                            json!({"summary":"Train route saved"}),
+                                        );
+                                    } else {
+                                        self.finish();
+                                    }
+                                } else {
+                                    self.finish();
+                                }
+                            }
+                            "coord-ask" | "coord-spawn" | "coord-done" => self.finish(),
+                            _ => panic!("Unexpected dynamic step {step}"),
+                        }
                         return;
                     }
                     "workflow" => assert_eq!(result["success"], true),

@@ -1,0 +1,240 @@
+//! A deterministic app-server used by process journeys. Only this test executable
+//! recognizes the bracketed scenario names. Production commands pass unchanged.
+use super::{record, send};
+use crate::id;
+use serde_json::{json, Value};
+use std::io::{self, BufRead};
+
+fn models(page: &Value) -> Value {
+    if page.is_null() {
+        json!({"data":[{
+            "model":"fixture","displayName":"Fixture","isDefault":true,
+            "defaultReasoningEffort":"medium",
+            "serviceTiers":[{"id":"priority","description":"Fixture fast tier"}],
+            "supportedReasoningEfforts":[
+                {"reasoningEffort":"low"},{"reasoningEffort":"medium"},
+                {"reasoningEffort":"high"},{"reasoningEffort":"persistent","description":"Stay active"}
+            ]
+        }],"nextCursor":"next"})
+    } else {
+        assert_eq!(page, "next");
+        json!({"data":[{"model":"fixture-2","displayName":"Next page"}]})
+    }
+}
+
+fn limits() -> Value {
+    json!({"rateLimits":{
+        "primary":{"windowDurationMins":300,"usedPercent":42,"resetsAt":2100000000_u64},
+        "secondary":{"windowDurationMins":10080,"usedPercent":24,"resetsAt":2100100000_u64},
+        "credits":{"balance":"31.75","hasCredits":true,"unlimited":false}
+    }})
+}
+
+struct Server {
+    thread: String,
+    turn: String,
+}
+
+impl Server {
+    fn update(&self, method: &str, mut params: Value) {
+        params["threadId"] = json!(self.thread);
+        params["turnId"] = json!(self.turn);
+        send(json!({"method":method,"params":params}));
+    }
+
+    fn message(&self, text: &str, phase: &str) {
+        let item = id();
+        self.update(
+            "item/started",
+            json!({
+                "item":{"id":item,"type":"agentMessage","phase":phase,"text":""}
+            }),
+        );
+        self.update(
+            "item/agentMessage/delta",
+            json!({"itemId":item,"delta":text}),
+        );
+        self.update(
+            "item/completed",
+            json!({
+                "item":{"type":"agentMessage","id":item,"phase":phase,"text":text}
+            }),
+        );
+    }
+
+    fn end(&self, status: &str) {
+        self.update(
+            "turn/completed",
+            json!({"turn":{"id":self.turn,"status":status}}),
+        );
+    }
+
+    fn finish(&self) {
+        self.message("Codex answer", "final_answer");
+        self.end("completed");
+    }
+
+    fn ask(&self, key: &str, method: &str, mut params: Value) {
+        params["threadId"] = json!(self.thread);
+        params["turnId"] = json!(self.turn);
+        send(json!({"id":key,"method":method,"params":params}));
+    }
+
+    fn scenario(&self, input: &Value) {
+        let latest = input
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|v| v["text"].as_str())
+            .unwrap_or_default();
+        if latest.contains("[hold]") {
+            self.message("Waiting for input", "commentary");
+        } else if latest.contains("[failure]") {
+            self.end("failed");
+        } else if latest.contains("[question]") {
+            self.ask("question","item/tool/requestUserInput",json!({"questions":[{
+                "id":"paint","header":"Color","question":"Choose one",
+                "options":[{"label":"Blue","description":"First"},{"label":"Green","description":"Second"}],
+                "multiSelect":false
+            }]}));
+        } else if latest.contains("[form]") {
+            self.ask("form","mcpServer/elicitation/request",json!({
+                "mode":"form","serverName":"fixture","message":"Enter a project",
+                "requestedSchema":{"type":"object","properties":{"project":{"type":"string"}},"required":["project"]}
+            }));
+        } else if latest.contains("[workflow]") {
+            self.ask(
+                "workflow",
+                "item/tool/call",
+                json!({
+                    "namespace":"agent_studio","tool":"workflow_list","arguments":{},"callId":id()
+                }),
+            );
+        } else {
+            self.finish();
+        }
+    }
+
+    fn respond(&mut self, message: Value) {
+        let rpc = &message["id"];
+        let params = &message["params"];
+        if rpc.is_null() {
+            return;
+        }
+        let answer = |value: Value| send(json!({"id":rpc,"result":value}));
+        let method = message["method"].as_str().unwrap_or_default();
+        match method {
+            "initialize" => answer(json!({"userAgent":"codex-cli/1.2.3"})),
+            "model/list" => answer(models(&params["cursor"])),
+            "config/read" => answer(json!({
+                "config":{"model":"fixture","model_reasoning_effort":"medium","project_doc_max_bytes":65536}
+            })),
+            "account/rateLimits/read" => answer(limits()),
+            "account/login/start" => {
+                let login = id();
+                match params["type"].as_str().unwrap() {
+                    "chatgptDeviceCode" => {
+                        answer(json!({"type":"chatgptDeviceCode","loginId":login,
+                            "verificationUrl":"https://login.example.invalid/device","userCode":"TEST-12345"}));
+                        // A stale browser completion must never sign in a different account.
+                        send(
+                            json!({"method":"account/login/completed","params":{"loginId":id(),"success":false}}),
+                        );
+                        send(
+                            json!({"method":"account/login/completed","params":{"loginId":login,"success":true,"error":null}}),
+                        );
+                    }
+                    "chatgpt" => answer(json!({"type":"chatgpt","loginId":login,
+                        "authUrl":"https://login.example.invalid/authorize"})),
+                    _ => panic!("unexpected sign-in type"),
+                }
+            }
+            "account/read" => answer(
+                json!({"account":{"type":"chatgpt","planType":"plus","email":"qa@example.invalid"}}),
+            ),
+            "hooks/list" | "plugin/list" | "skills/list" | "mcpServerStatus/list" | "app/list" => {
+                answer(json!({"data":[],"plugins":[],"marketplaces":[],"nextCursor":null}))
+            }
+            "thread/start" | "thread/resume" | "thread/fork" => {
+                if method == "thread/resume" {
+                    self.thread = params["threadId"].as_str().unwrap().into();
+                }
+                record(
+                    "CODEX_HOME",
+                    json!({
+                        "method":method,"threadId":self.thread,"from":params["threadId"],"lastTurnId":params["lastTurnId"]
+                    }),
+                );
+                answer(
+                    json!({"thread":{"id":self.thread},"model":"fixture","reasoningEffort":"medium"}),
+                );
+            }
+            "thread/goal/get" => answer(json!({"goal":null})),
+            "thread/compact/start" => {
+                assert_eq!(params["threadId"], self.thread);
+                self.turn = id();
+                answer(json!({}));
+                self.update("turn/started", json!({"turn":{"id":self.turn}}));
+                let item = json!({"id":id(),"type":"contextCompaction"});
+                self.update("item/started", json!({"item":item}));
+                self.update("item/completed", json!({"item":item}));
+                self.update("thread/compacted", json!({}));
+                self.end("completed");
+            }
+            "turn/start" => {
+                assert_eq!(params["threadId"], self.thread);
+                self.turn = id();
+                let input = &params["input"];
+                record(
+                    "CODEX_HOME",
+                    json!({
+                        "method":method,"threadId":self.thread,"turnId":self.turn,"effort":params["effort"],
+                        "speed":params["serviceTierForTurn"],"mode":params["collaborationMode"]["mode"],
+                        "inputCount":input.as_array().map(Vec::len),
+                        "receivedInitial":input.to_string().contains("CLI TEST MESSAGE 1")
+                    }),
+                );
+                answer(json!({"turn":{"id":self.turn}}));
+                self.update("turn/started", json!({"turn":{"id":self.turn}}));
+                self.scenario(input);
+            }
+            "turn/steer" => {
+                assert_eq!(params["expectedTurnId"], self.turn);
+                answer(json!({"turnId":self.turn}));
+                self.finish();
+            }
+            "turn/interrupt" => {
+                assert_eq!(params["turnId"], self.turn);
+                answer(json!({}));
+                self.end("interrupted");
+            }
+            "" => {
+                let result = &message["result"];
+                match rpc.as_str().unwrap() {
+                    "question" => {
+                        assert_eq!(result["answers"]["paint"]["answers"], json!(["Blue"]))
+                    }
+                    "form" => {
+                        assert_eq!(result["action"], "accept");
+                        assert_eq!(result["content"]["project"], "Horizon");
+                    }
+                    "workflow" => assert_eq!(result["success"], true),
+                    unexpected => panic!("Unexpected response {unexpected}"),
+                }
+                self.finish();
+            }
+            _ => answer(json!({})),
+        }
+    }
+}
+
+pub fn run() {
+    let mut server = Server {
+        thread: id(),
+        turn: String::new(),
+    };
+    for line in io::stdin().lock().lines() {
+        server.respond(serde_json::from_str(&line.unwrap()).unwrap());
+    }
+}

@@ -286,6 +286,10 @@ fn request(provider: &str, chat: &str, connection: &str, text: &str) -> Value {
 }
 
 fn complete(reply: Receiver<Reply>) -> Vec<Value> {
+    finish(reply, "complete")
+}
+
+fn finish(reply: Receiver<Reply>, expected: &str) -> Vec<Value> {
     let mut events = vec![];
     loop {
         match next(&reply) {
@@ -293,7 +297,7 @@ fn complete(reply: Receiver<Reply>) -> Vec<Value> {
             Reply::Done(result) => {
                 assert_eq!(
                     result.unwrap_or_else(|e| panic!("run_agent: {e} {events:?}")),
-                    "complete"
+                    expected
                 );
                 return events;
             }
@@ -322,13 +326,39 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
         request("claude", &chat, &connection, "wrong")
     )
     .contains("do not match"));
-    let run = request(
+    let account = json!({"provider":"codex","connectionId":connection});
+    let status = call(host, "detect_connection", account.clone());
+    assert_eq!(status["auth"], "ready", "{status}");
+    assert_eq!(status["installed"], true);
+    let models = call(host, "list_models", account);
+    let models = models["codex"].as_array().unwrap();
+    assert_eq!(models[1]["id"], "fixture");
+    assert_eq!(
+        models[1]["reasoningLevels"],
+        json!(["low", "medium", "high"])
+    );
+    assert_eq!(models[1]["persistent"], true);
+    assert_eq!(models[1]["fastMode"], true);
+    assert_eq!(models[2]["id"], "fixture-2");
+    let usage = call(
+        host,
+        "read_usage",
+        json!({"provider":"codex","model":"","connectionId":connection,"force":true}),
+    );
+    assert_eq!(usage["windows"][0]["usedPercent"], 42.0, "{usage}");
+    assert_eq!(usage["windows"][1]["windowMinutes"], 10080);
+    connections(host, &connection, &profile);
+    let mut run = request(
         "codex",
         &chat,
         &connection,
         "CLI TEST MESSAGE 1\n$quotes ' \"",
     );
-    let events = complete(host.request("run_agent", run));
+    run["request"]["agent"]["model"] = json!("fixture");
+    run["request"]["agent"]["reasoning"] = json!("high");
+    run["request"]["agent"]["fastMode"] = json!(true);
+    run["request"]["agent"]["planMode"] = json!(true);
+    let events = complete(host.request("run_agent", run.clone()));
     assert!(profile.exists());
     assert!(events.iter().any(|value| value["kind"] == "activity"));
     assert!(
@@ -337,9 +367,285 @@ fn providers(host: &Client, installation: &Value, root: &Path) {
             .any(|value| value["kind"] == "text" && value["text"] == "Codex answer"),
         "{events:?}"
     );
+    let first = support::records(&profile, "turn/start").pop().unwrap();
+    assert_eq!(first["effort"], "high");
+    assert_eq!(first["speed"], "fast");
+    assert_eq!(first["mode"], "plan");
+    assert_eq!(first["receivedInitial"], true);
+    let mut second = continuation(&run, "CLI TEST MESSAGE 2");
+    second["request"]["agent"]["fastMode"] = json!(false);
+    complete(host.request("run_agent", second.clone()));
+    let parked = support::records(&profile, "turn/start").pop().unwrap();
+    assert_eq!(parked["pid"], first["pid"], "expected a parked process");
+    assert_eq!(parked["threadId"], first["threadId"]);
+    assert_eq!(parked["speed"], "default");
+    assert_eq!(parked["mode"], "plan");
+    assert_eq!(
+        parked["receivedInitial"], false,
+        "prompt history was replayed"
+    );
     call(
         host,
         "release_conversation",
         json!({"conversationId":chat,"closed":true}),
     );
+    let mut third = continuation(&second, "CLI TEST MESSAGE 3");
+    third["request"]["agent"]["planMode"] = json!(false);
+    third["request"]["agent"]["persistent"] = json!(true);
+    complete(host.request("run_agent", third.clone()));
+    let resumed = support::records(&profile, "thread/resume").pop().unwrap();
+    assert_eq!(resumed["threadId"], first["threadId"]);
+    assert_ne!(resumed["pid"], first["pid"]);
+    assert_eq!(
+        support::records(&profile, "turn/start").pop().unwrap()["effort"],
+        "persistent"
+    );
+
+    concurrency(host, &connection);
+    interactive(host, &connection);
+    let mut compact = continuation(&third, "/compact");
+    compact["request"]["compact"] = json!(true);
+    let events = complete(host.request("run_agent", compact));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["compaction"]["status"] == "complete"),
+        "{events:?}"
+    );
+    assert!(events
+        .iter()
+        .any(|event| event["text"] == "Context compacted."));
+    let mut fork = continuation(&run, "Continue from this point");
+    fork["request"]["conversationId"] = json!(id());
+    fork["request"]["forkedFrom"] = json!([chat]);
+    fork["request"]["forked"] = json!(true);
+    complete(host.request("run_agent", fork));
+    let branch = support::records(&profile, "thread/fork")
+        .pop()
+        .expect("native fork");
+    assert_ne!(branch["threadId"], first["threadId"]);
+    assert_eq!(branch["from"], first["threadId"]);
+    assert_eq!(branch["lastTurnId"], first["turnId"]);
+}
+
+fn broadcast(events: &Receiver<(String, Value)>, expected: &str) -> Value {
+    loop {
+        let (name, event) = events
+            .recv_timeout(Duration::from_secs(15))
+            .expect("application event");
+        if name == expected {
+            return event;
+        }
+    }
+}
+
+fn connections(host: &Client, connection: &str, profile: &Path) {
+    let events = host.events();
+    let mut sign_in = json!({"provider":"codex","connectionId":connection,"remote":true});
+    let waiting = call(host, "sign_in", sign_in.clone());
+    assert_eq!(waiting["phase"], "waiting");
+    assert_eq!(waiting["userCode"], "TEST-12345");
+    assert_eq!(waiting["connectionId"], connection);
+    assert_eq!(broadcast(&events, "studio-sign-in"), waiting);
+    let connected = broadcast(&events, "studio-sign-in");
+    assert_eq!(connected["id"], waiting["id"]);
+    assert_eq!(connected["phase"], "connected");
+    assert!(connected.get("url").is_none() && connected.get("userCode").is_none());
+    assert_eq!(call(host, "sign_ins", json!({})), json!([]));
+    // The QA opener refuses all URLs. The pending flow is still cancellable.
+    sign_in["remote"] = json!(false);
+    let waiting = call(host, "sign_in", sign_in);
+    assert_eq!(waiting["phase"], "waiting");
+    assert!(waiting.get("userCode").is_none());
+    assert_eq!(call(host, "sign_ins", json!({})), json!([waiting]));
+    assert_eq!(broadcast(&events, "studio-sign-in"), waiting);
+    call(host, "cancel_sign_in", json!({"id":waiting["id"]}));
+    assert_eq!(broadcast(&events, "studio-sign-in")["phase"], "cancelled");
+    assert_eq!(call(host, "sign_ins", json!({})), json!([]));
+
+    let body = "A private synthetic instruction.\nIt has two lines.";
+    fs::write(profile.join("AGENTS.md"), body).unwrap();
+    let snapshot = call(
+        host,
+        "read_context",
+        json!({"provider":"codex","model":"fixture","connectionId":connection,"conversationId":id()}),
+    );
+    assert_eq!(snapshot["provider"], "codex");
+    assert_eq!(snapshot["instructionLimit"], 65536, "{snapshot}");
+    assert!(
+        snapshot["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "AGENTS.md" && entry["bytes"] == body.len()),
+        "{snapshot}"
+    );
+    assert!(!snapshot.to_string().contains("synthetic instruction"));
+    let settings = call(host, "pc_settings", json!({}));
+    assert_eq!(settings["lullMinutes"], 3.0);
+    let settings = json!({"lullMinutes":1.25});
+    assert_eq!(
+        call(host, "set_pc_settings", json!({"settings":settings})),
+        settings
+    );
+    assert_eq!(call(host, "pc_settings", json!({})), settings);
+    assert!(!error(
+        host,
+        "set_pc_settings",
+        json!({"settings":{"lullMinutes":-1.0}})
+    )
+    .is_empty());
+}
+
+fn continuation(last: &Value, text: &str) -> Value {
+    let mut next = last.clone();
+    let request = &mut next["request"];
+    request["lastReply"] = json!({"runId":request["runId"]});
+    request["runId"] = json!(id());
+    let messages = request["messages"].as_array_mut().unwrap();
+    messages.push(json!({"role":"assistant","text":"Codex answer"}));
+    messages.push(json!({"role":"user","text":text}));
+    next
+}
+
+fn until(stream: &Receiver<Reply>, kind: &str) -> Value {
+    let mut seen = vec![];
+    loop {
+        match next(stream) {
+            Reply::Event(event) if event["kind"] == kind => return event,
+            Reply::Event(event) => seen.push(event),
+            Reply::Done(answer) => panic!("expected {kind}, got {answer:?}, after {seen:?}"),
+        }
+    }
+}
+
+fn concurrency(host: &Client, connection: &str) {
+    let (a, b) = (id(), id());
+    let request_a = request("codex", &a, connection, "[hold] A");
+    let request_b = request("codex", &b, connection, "[hold] B");
+    let run_a = &request_a["request"]["runId"];
+    let run_b = &request_b["request"]["runId"];
+    let stream_a = host.request("run_agent", request_a.clone());
+    let stream_b = host.request("run_agent", request_b.clone());
+    for stream in [&stream_a, &stream_b] {
+        assert_eq!(until(stream, "progress")["text"], "Waiting for input");
+    }
+    assert!(!error(
+        host,
+        "run_agent",
+        request("codex", &a, connection, "competing")
+    )
+    .is_empty());
+    let runs = call(host, "live_runs", json!({}));
+    let previous = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["ended"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(previous.len(), 3);
+    for entry in previous {
+        complete(host.request("follow_run", json!({"runId":entry["runId"]})));
+    }
+    let runs = call(host, "live_runs", json!({}));
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    assert!(runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["runId"] == *run_a && r["conversationId"] == a));
+
+    let mut steering =
+        json!({"runId":run_a,"connectionId":id(),"input":{"id":id(),"text":"Go on"}});
+    assert!(error(host, "steer_run", steering.clone()).contains("another connection"));
+    steering["connectionId"] = json!(connection);
+    call(host, "native_reload", json!({}));
+    let follow = host.request("follow_run", json!({"runId":run_a}));
+    assert_eq!(until(&follow, "progress")["text"], "Waiting for input");
+    call(host, "steer_run", steering.clone());
+    let events = complete(follow);
+    assert!(events
+        .iter()
+        .any(|value| value["kind"] == "steering"
+            && value["steering"]["id"] == steering["input"]["id"]));
+    assert!(events
+        .iter()
+        .any(|value| value["kind"] == "text" && value["text"] == "Codex answer"));
+    complete(stream_a);
+    call(
+        host,
+        "cancel_run",
+        json!({"runId":run_b,"waitForCompletion":true}),
+    );
+    finish(stream_b, "cancelled");
+    let ended = host.request("follow_run", json!({"runId":run_b}));
+    assert_eq!(until(&ended, "progress")["text"], "Waiting for input");
+    finish(ended, "cancelled");
+    assert_eq!(call(host, "live_runs", json!({})), json!([]));
+
+    let failed = host.request(
+        "run_agent",
+        request("codex", &id(), connection, "[failure]"),
+    );
+    loop {
+        if let Reply::Done(answer) = next(&failed) {
+            assert!(answer.unwrap_err().contains("could not complete"));
+            break;
+        }
+    }
+    assert!(host.connected());
+}
+
+fn interactive(host: &Client, connection: &str) {
+    let request_q = request("codex", &id(), connection, "[question]");
+    let stream = host.request("run_agent", request_q.clone());
+    let question = until(&stream, "question");
+    let waiting = &question["question"];
+    assert_eq!(waiting["status"], "pending");
+    let mut answer = json!({"runId":request_q["request"]["runId"],"connectionId":id(),"answer":{
+        "requestId":waiting["id"],"answers":[{"id":"paint","values":["Blue"]}]
+    }});
+    assert!(!error(host, "answer_question", answer.clone()).is_empty());
+    answer["connectionId"] = json!(connection);
+    call(host, "answer_question", answer);
+    let events = complete(stream);
+    assert!(events
+        .iter()
+        .any(|event| event["question"]["status"] == "answered"));
+
+    let form = request("codex", &id(), connection, "[form]");
+    let stream = host.request("run_agent", form.clone());
+    let event = until(&stream, "elicitation");
+    let receipt = &event["elicitation"];
+    assert!(receipt.get("message").is_none());
+    let mut input = json!({"runId":form["request"]["runId"],"connectionId":connection,
+        "input":{"requestId":receipt["id"]}});
+    let fields = call(host, "manage_elicitation", input.clone());
+    assert_eq!(fields["message"], "Enter a project");
+    input["input"]["action"] = json!("accept");
+    input["input"]["content"] = json!({});
+    assert!(!error(host, "manage_elicitation", input.clone()).is_empty());
+    input["input"]["content"] = json!({"project":"Horizon"});
+    call(host, "manage_elicitation", input);
+    complete(stream);
+
+    let events = host.events();
+    let work = request("codex", &id(), connection, "[workflow]");
+    let stream = host.request("run_agent", work.clone());
+    let pending = broadcast(&events, "studio-workflow-call");
+    assert_eq!(pending["tool"], "workflow_list");
+    assert_eq!(pending["runId"], work["request"]["runId"]);
+    assert_eq!(
+        call(host, "pending_workflow_calls", json!({})),
+        json!([pending])
+    );
+    call(
+        host,
+        "answer_workflow_call",
+        json!({
+            "runId":pending["runId"],"connectionId":connection,"id":pending["id"],"text":"No saved workflows.","error":false
+        }),
+    );
+    complete(stream);
+    assert_eq!(call(host, "pending_workflow_calls", json!({})), json!([]));
 }

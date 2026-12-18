@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use std::{
     env, fs,
-    io::{self, BufRead, Write},
+    io::{self, Write},
     path::Path,
 };
 
@@ -26,6 +26,7 @@ pub fn fixture() -> bool {
         return false;
     };
     assert!(env::var_os("STUDIO_HOST_MUST_NOT_INHERIT").is_none());
+    let _ = home();
     let args: Vec<_> = env::args().skip(1).collect();
     assert!(!args.iter().any(|arg| arg.contains("CLI TEST MESSAGE")));
     if args.iter().any(|arg| arg == "--version") {
@@ -33,7 +34,7 @@ pub fn fixture() -> bool {
         return true;
     }
     match cli {
-        "codex" if args.iter().any(|arg| arg == "app-server") => codex(),
+        "codex" if args.iter().any(|arg| arg == "app-server") => codex::run(),
         "codex" if args.iter().any(|arg| arg == "login") => println!("Logged in using ChatGPT"),
         "codex" if args.iter().any(|arg| arg == "features") => println!(),
         _ => std::process::exit(2),
@@ -47,54 +48,35 @@ fn send(json: Value) {
     out.flush().unwrap();
 }
 
-fn codex() {
-    let mut thread = super::id();
-    for line in io::stdin().lock().lines() {
-        let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
-        let id = &message["id"];
-        let params = &message["params"];
-        if id.is_null() {
-            continue;
-        }
-        let answer = |value: Value| send(json!({"id":id,"result":value}));
-        match message["method"].as_str().unwrap_or_default() {
-            "initialize" => answer(json!({"userAgent":"codex-cli/1.2.3"})),
-            "thread/start" | "thread/resume" => {
-                if let Some(previous) = params["threadId"].as_str() {
-                    thread = previous.into();
-                }
-                answer(
-                    json!({"thread":{"id":thread},"model":"fixture","reasoningEffort":"medium"}),
-                );
-            }
-            "thread/goal/get" => answer(json!({"goal":null})),
-            "turn/start" => {
-                assert_eq!(params["threadId"], thread);
-                assert!(params["input"].to_string().contains("CLI TEST MESSAGE"));
-                let turn = super::id();
-                let item = super::id();
-                answer(json!({"turn":{"id":turn}}));
-                send(
-                    json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":turn}}}),
-                );
-                send(
-                    json!({"method":"item/started","params":{"threadId":thread,"turnId":turn,
-                    "item":{"id":item,"type":"agentMessage","phase":"final_answer","text":""}}}),
-                );
-                send(
-                    json!({"method":"item/agentMessage/delta","params":{"threadId":thread,"turnId":turn,
-                    "itemId":item,"delta":"Codex answer"}}),
-                );
-                send(
-                    json!({"method":"item/completed","params":{"threadId":thread,"turnId":turn,
-                    "item":{"type":"agentMessage","id":item,"phase":"final_answer","text":"Codex answer"}}}),
-                );
-                send(
-                    json!({"method":"turn/completed","params":{"threadId":thread,
-                    "turn":{"id":turn,"status":"completed"}}}),
-                );
-            }
-            _ => answer(json!({})),
-        }
-    }
+fn home() -> std::path::PathBuf {
+    let home = std::path::PathBuf::from(env::var_os("HOME").unwrap());
+    let marker = home.parent().unwrap().join(".studio-gpui");
+    assert_eq!(fs::read_to_string(marker).unwrap().trim(), "agent-studio/2");
+    home
 }
+
+/// Only synthetic protocol metadata. Never capture message bodies, command arguments
+/// or credentials. Each profile's log proves which connection and process served it.
+fn record(config: &str, mut entry: Value) {
+    let dir = std::path::PathBuf::from(env::var_os(config).unwrap());
+    assert!(dir.starts_with(home().parent().unwrap()));
+    entry["pid"] = json!(std::process::id());
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(dir.join("fixture.jsonl"))
+        .unwrap();
+    let line = format!("{entry}\n");
+    file.write_all(line.as_bytes()).unwrap();
+}
+
+pub fn records(dir: &Path, method: &str) -> Vec<Value> {
+    fs::read_to_string(dir.join("fixture.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|v| v["method"] == method)
+        .collect()
+}
+
+mod codex;

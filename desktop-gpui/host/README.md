@@ -33,6 +33,7 @@ The COMMANDS constant lists the 107 imported handlers. Use the argument names an
 ## Isolation and limits
 
 - Select a new empty directory or a previously initialized 2.0 profile whose .studio-gpui marker contains agent-studio/2. A populated unmarked directory is refused. The root contains workspace.json, its per-chat files, drafts.json, installation.json, home, isolated account profiles, exports and the remaining 1.x local data. Use only a trusted profile. This is isolation of storage and process settings, not a sandbox for user-selected project folders, commands or tools.
+- Each workspace is bound to the mode selected when the writer first opens it. A .studio-qa profile only opens with Client::start_with_cli_dir. A .studio-native profile only opens with Client::start. Reopening a fixture cannot silently launch an installed CLI.
 - The child starts with an allowlist of operating-system variables, fresh HOME, USERPROFILE, APPDATA, LOCALAPPDATA, CODEX_HOME, CLAUDE_CONFIG_DIR and temporary directories under the profile. No inherited provider secrets, session settings or automatic updater starts. The profile path namespaces local pairing and WSL state. Moving a profile requires re-pairing.
 - The QA constructor accepts one directory of trusted disposable executables. Missing CLIs stay unavailable. It blocks managed WSL account resolution, updater commands, relay pairing, OS power commands, external consoles and desktop notifications. Windows shared-file linking uses the profile's ordinary permissions. If permission is missing, keep reference sharing or enable Developer Mode. The installed app's UAC helper is unavailable here.
 - The GPUI owner implements window/tray behavior, badges, web content surfaces, window diagnostics, restart and update UI. The old window entry point, WebView lifecycle, updater and elevated installed-profile startup are deliberately outside this native adapter.
@@ -51,6 +52,29 @@ This runs formatting, Clippy with warnings as errors, compiles the original serv
 On Windows the runner selects a temporary directory on the same drive as this checkout when the OS disk differs. Set STUDIO_HOST_QA_TEMP to another disposable parent folder if needed. The physical-destination guard rejects the abbreviated 8.3 path Windows sometimes returns for TEMP. Resolve its full name before creating a QA profile.
 
 The journeys executable launches actual helper processes. Its disposable provider binaries speak synthetic JSONL over real pipes. To stage the same fixtures for an isolated window test, invoke the built journeys executable with --stage and an empty directory. Use Client::start_with_cli_dir pointing at it. The test executables are never linked into the desktop.
+
+## Window QA fixtures
+
+To initialize both an isolated workspace and the CLI directory, run this from the repository root. Choose a fresh destination on each run.
+
+~~~powershell
+node desktop-gpui/host/fixture.mjs artifacts/qa/native-host
+~~~
+
+The script refuses a nonempty destination, saves and reloads the v3 workspace through the host, verifies each connection, then prints a JSON object with absolute profile and cli paths, connection IDs and discovered models. Use those two paths with Client::start_with_cli_dir. A synthetic local computer has two independent accounts named Codex QA and Codex secondary, no shared context and no conversations. Codex QA starts selected on fixture at medium reasoning. The second catalog page provides fixture-2. Low, medium, high, Persistent and Fast are available on fixture. The CLI reports synthetic usage of 42% in its five-hour window and 24% in the weekly one.
+
+In Codex chats a normal prompt replies with Codex answer. These extra scenarios exercise the production event handlers. Only the separate test executables recognize them.
+
+| Prompt | Expected behavior |
+| --- | --- |
+| [hold] | Reports Waiting for input and waits for steering or interruption. |
+| [question] | Requests a color. Choose Blue. |
+| [form] | Requests a project through MCP elicitation. Enter Horizon. |
+| [workflow] | Calls workflow_list and waits for the window to respond. |
+| [failure] | Ends the turn with a provider failure. |
+| /compact | Use the manual compaction action on a bound chat. The fixture sends completion markers. |
+
+The local sign-in fixture waits until cancelled. The remote device-code fixture sends an in-process completion. The host refuses external browser launches in QA. These are protocol tests and never authenticate a real account.
 
 ## Verification record
 

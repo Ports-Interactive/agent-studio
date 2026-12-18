@@ -14,6 +14,8 @@ use std::{
 };
 const MARKER: &str = ".studio-gpui";
 const FORMAT: &str = "agent-studio/2";
+const QA: &str = ".studio-qa";
+const NATIVE: &str = ".studio-native";
 const WRONG: &str = "Choose a new directory or an existing Agent Studio 2.0 profile.";
 const BUSY: &str = "This Agent Studio 2.0 profile is already open.";
 const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
@@ -55,6 +57,25 @@ fn ensure_dir(root: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     crate::startup::verify_profile(root)?;
+    Ok(())
+}
+
+/// Never use an account selected in a QA workspace to start an installed CLI, or hand
+/// a user's signed-in account to a fixture. Write this only after taking the writer lock.
+fn bind_mode(root: &Path, isolated: bool) -> Result<(), String> {
+    let (expected, other) = if isolated { (QA, NATIVE) } else { (NATIVE, QA) };
+    if root.join(other).try_exists().map_err(|_| CANNOT_OPEN)? {
+        return Err("Choose a separate profile for isolated CLI testing.".into());
+    }
+    let marker = root.join(expected);
+    if !marker.try_exists().map_err(|_| CANNOT_OPEN)? {
+        File::create_new(&marker)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| CANNOT_OPEN)?;
+    }
+    if !plain(&marker, false) {
+        return Err(WRONG.into());
+    }
     Ok(())
 }
 
@@ -236,6 +257,7 @@ pub(super) fn enter(root: &Path, cli_dir: Option<PathBuf>) -> Result<File, Strin
         std::fs::TryLockError::WouldBlock => BUSY,
         _ => CANNOT_OPEN,
     })?;
+    bind_mode(&root, cli_directory().is_some())?;
     ROOT.set(root).map_err(|_| "A profile is already open")?;
     Ok(lock)
 }

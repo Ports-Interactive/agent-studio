@@ -17,13 +17,20 @@ fn main() {
         return;
     }
     let mut args = env::args_os().skip(1);
-    if let Some(dir) = args
+    match args
         .next()
-        .filter(|arg| arg == "--stage")
-        .and_then(|_| args.next())
+        .and_then(|arg| arg.into_string().ok())
+        .as_deref()
     {
-        support::stage(Path::new(&dir));
-        return;
+        Some("--stage") => {
+            support::stage(Path::new(&args.next().expect("empty CLI directory")));
+            return;
+        }
+        Some("--prepare") => {
+            support::prepare(Path::new(&args.next().expect("new test folder")));
+            return;
+        }
+        _ => {}
     }
     // Verify the child cannot inherit even a synthetic launcher secret.
     env::set_var("STUDIO_HOST_MUST_NOT_INHERIT", "synthetic");
@@ -67,6 +74,18 @@ fn main() {
     host.shutdown();
     assert!(!host.connected());
     assert!(error(&host, "get_installation", json!({})).contains("stopped"));
+    assert!(Client::start(&profile)
+        .err()
+        .unwrap()
+        .contains("separate profile"));
+    let native_profile = area.path().join("native");
+    let native = Client::start(&native_profile).unwrap();
+    assert!(call(&native, "load_workspace", json!({})).is_null());
+    native.shutdown();
+    assert!(Client::start_with_cli_dir(&native_profile, &cli)
+        .err()
+        .unwrap()
+        .contains("separate profile"));
 
     support::stage(&cli);
     let host = Client::start_with_cli_dir(&profile, &cli).unwrap();
@@ -306,17 +325,12 @@ fn finish(reply: Receiver<Reply>, expected: &str) -> Vec<Value> {
 }
 
 fn providers(host: &Client, installation: &Value, root: &Path) {
-    let (connection, account, chat) = (id(), id(), id());
-    let workspace = json!({
-        "version":3,"preferences":{},
-        "fleet":{
-            "environments":[installation],
-            "accounts":[{"id":account,"provider":"codex"}],
-            "connections":[{"id":connection,"environmentId":installation["id"],"accountId":account,
-                "profile":"isolated","sharedContext":"none"}]
-        },
-        "conversations":[{"id":chat,"title":"Test","messages":[]}]
-    });
+    let workspace = support::workspace(installation);
+    let connection = workspace["preferences"]["connectionByProvider"]["codex"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let chat = id();
     call(host, "save_workspace", json!({"workspace":workspace}));
     let profile = root.join("profiles/codex").join(&connection);
     assert!(!profile.exists(), "provider launched on startup");

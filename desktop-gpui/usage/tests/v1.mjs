@@ -1,0 +1,64 @@
+// A test-only resolver for the extensionless imports that Vite handles in 1.x.
+// Never wrap package files or execute production storage/transport entry points.
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { extname } from 'node:path';
+registerHooks({
+  resolve(name, context, next) {
+    if (context.parentURL?.endsWith('.ts') && name.startsWith('./') && !extname(name))
+      return next(name + '.ts', context);
+    return next(name, context);
+  },
+});
+const lib = (name) => import('../../../src/lib/' + name + '.ts');
+const usage = await lib('usage');
+const { usageCache } = await lib('usage-cache');
+const { AccountUpdateGate, accountUpdateSchema, mergeLiveUsage, canResetUsage } = await lib('live-usage');
+const pace = await lib('pace');
+const balance = await lib('account-balance');
+const workflow = await lib('workflow-usage');
+const auto = await lib('auto-continue');
+const resets = await lib('limit-resets');
+
+const input = JSON.parse(readFileSync(0,'utf8'));
+function oracle(test) {
+  switch (test.kind) {
+    case 'windows': {
+      const {snapshot, settings, checking, expected, now} = test;
+      return {
+        visible:usage.visibleLimits(snapshot, settings, checking, expected),
+        account:usage.accountLimits(snapshot, settings.provider, checking),
+        exhausted:workflow.exhaustedUntil(snapshot, settings, now),
+        eligible:canResetUsage(snapshot),
+      };
+    }
+    case 'live': {
+      const gate = new AccountUpdateGate();
+      let reading = test.reading;
+      return test.events.map((event) => {
+        const parsed = accountUpdateSchema.safeParse(event);
+        if (!parsed.success) return 'invalid';
+        const update=parsed.data;
+        const previous=gate.get(update.connectionId);
+        if (!gate.accept(update)) return false;
+        const changed=update.accountChanged>0 && (previous?.epoch!==update.epoch||previous?.accountChanged!==update.accountChanged);
+        reading=mergeLiveUsage(changed?undefined:reading,update);
+        return reading;
+      });
+    }
+    case 'cache': {
+      let saved = test.saved;
+      const cache = usageCache(() => ({
+        getItem:() => saved,
+        setItem:(_,v) => {saved=v;},
+        removeItem:()=>{saved=undefined;},
+      }));
+      const known=new Set(test.known);
+      const loaded=cache.load('desktop',known);
+      cache.save('desktop',loaded,known);
+      return {loaded, saved:saved?JSON.parse(saved):null};
+    }
+    default: throw Error('unsupported case ' + test.kind);
+  }
+}
+process.stdout.write(JSON.stringify(input.map(oracle)));

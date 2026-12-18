@@ -1,0 +1,364 @@
+//! Combine keep-alive account notifications and full, model-specific readings.
+//! Every revision gate is scoped to its connection. Replacing a session retires
+//! the old epoch even if an earlier notification arrives late.
+use crate::{LimitWindow, cache::validate_snapshot};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use studio_domain::{Provider, Settings};
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSnapshot {
+    pub provider: Provider,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+    pub checked_at: u64,
+    pub windows: Vec<LimitWindow>,
+    pub context: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits_checked_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+    pub detail: String,
+}
+
+pub fn usage_key(settings: &Settings) -> String {
+    let mut key = format!("{}:{}", settings.provider.id(), settings.model);
+    if let Some(connection) = settings.connection_id.as_ref().filter(|id| !id.is_empty()) {
+        key.push(':');
+        key.push_str(connection);
+    }
+    key
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountRevision {
+    pub epoch: String,
+    pub revision: u64,
+    pub account_changed: u64,
+    pub checked_at: u64,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct UsageReadings {
+    pub(crate) readings: IndexMap<String, UsageSnapshot>,
+    latest: HashMap<String, AccountRevision>,
+    retired: HashSet<(String, String)>,
+}
+
+impl UsageReadings {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn raw(&self) -> &IndexMap<String, UsageSnapshot> {
+        &self.readings
+    }
+    pub fn revision(&self, id: &str) -> Option<&AccountRevision> {
+        self.latest.get(id)
+    }
+
+    /// Capture revision(id).cloned() before sending a usage request. A live
+    /// event that arrives while a request is in flight takes precedence.
+    pub fn insert_if_current(
+        &mut self,
+        settings: &Settings,
+        snapshot: UsageSnapshot,
+        expected: Option<&AccountRevision>,
+    ) -> bool {
+        let current = settings
+            .connection_id
+            .as_deref()
+            .and_then(|id| self.revision(id));
+        if current != expected {
+            return false;
+        }
+        self.insert(settings, snapshot)
+    }
+
+    /// A full poll keeps live sign-in and denial information until the next
+    /// account update. Never apply a poll result to a different connection.
+    pub fn insert(&mut self, settings: &Settings, mut snapshot: UsageSnapshot) -> bool {
+        if settings.provider != snapshot.provider
+            || snapshot.connection_id.is_some() && snapshot.connection_id != settings.connection_id
+        {
+            return false;
+        }
+        snapshot.connection_id = settings.connection_id.clone();
+        if snapshot.live.is_none() {
+            snapshot.live = self.get(settings).and_then(|v| v.live);
+        }
+        self.readings.insert(usage_key(settings), snapshot);
+        true
+    }
+
+    /// Context only travels with the exact model. Account limits can be newer on
+    /// another model. A partial update fills gaps from the last complete poll.
+    pub fn get(&self, settings: &Settings) -> Option<UsageSnapshot> {
+        let matches = |s: &UsageSnapshot| {
+            s.provider == settings.provider && s.connection_id == settings.connection_id
+        };
+        let exact = self
+            .readings
+            .get(&usage_key(settings))
+            .filter(|s| matches(s));
+        let mut latest = exact;
+        let mut complete = exact.filter(|s| !s.partial);
+        for item in self.readings.values().filter(|s| matches(s)) {
+            if latest.is_none_or(|last| item.checked_at > last.checked_at) {
+                latest = Some(item);
+            }
+            if !item.partial && complete.is_none_or(|last| item.checked_at > last.checked_at) {
+                complete = Some(item);
+            }
+        }
+        let mut result = latest?.clone();
+        result.context = exact.and_then(|s| s.context.clone());
+        if result.partial
+            && let Some(stored) = complete
+        {
+            let newer = result
+                .windows
+                .iter()
+                .map(|w| w.id.as_str())
+                .collect::<HashSet<_>>();
+            let kept = stored
+                .windows
+                .iter()
+                .filter(|w| !newer.contains(w.id.as_str()))
+                .cloned()
+                .map(|mut w| {
+                    w.checked_at.get_or_insert(stored.checked_at);
+                    w
+                })
+                .collect::<Vec<_>>();
+            result.windows.extend(kept);
+            result.partial = false;
+        }
+        Some(result)
+    }
+
+    /// Ingest a live event after its connection and execution host are verified.
+    /// For events from another device prefer update_from, which also checks age.
+    pub fn update(&mut self, update: Value) -> Result<bool, String> {
+        let update = AccountUpdate::parse(update)?;
+        Ok(self.accept(update))
+    }
+
+    pub fn update_from(
+        &mut self,
+        update: Value,
+        now: u64,
+        expected: impl FnOnce(&str, Provider) -> bool,
+    ) -> Result<bool, String> {
+        let parsed = AccountUpdate::parse(update)?;
+        let at = parsed.snapshot.checked_at.saturating_mul(1000);
+        if now.saturating_sub(at) > 180_000
+            || at.saturating_sub(now) > 60_000
+            || !expected(&parsed.connection_id, parsed.snapshot.provider)
+        {
+            return Ok(false);
+        }
+        Ok(self.accept(parsed))
+    }
+
+    fn accept(&mut self, update: AccountUpdate) -> bool {
+        let id = &update.connection_id;
+        let previous = self.latest.get(id);
+        if self.retired.contains(&(id.clone(), update.epoch.clone())) {
+            return false;
+        }
+        if let Some(old) = previous {
+            if old.epoch == update.epoch {
+                if old.revision >= update.revision {
+                    return false;
+                }
+            } else {
+                if update.snapshot.checked_at < old.checked_at {
+                    return false;
+                }
+                self.retired.insert((id.clone(), old.epoch.clone()));
+            }
+        }
+        let changed = update.account_changed > 0
+            && previous.is_none_or(|old| {
+                old.epoch != update.epoch || old.account_changed != update.account_changed
+            });
+        self.latest.insert(
+            id.clone(),
+            AccountRevision {
+                epoch: update.epoch.clone(),
+                revision: update.revision,
+                account_changed: update.account_changed,
+                checked_at: update.snapshot.checked_at,
+            },
+        );
+        let mut matched = false;
+        for prior in self.readings.values_mut() {
+            if prior.connection_id.as_ref() != Some(id)
+                || prior.provider != update.snapshot.provider
+            {
+                continue;
+            }
+            matched = true;
+            *prior = update.merge((!changed).then_some(prior));
+        }
+        if !matched {
+            let key = format!("{}::{id}", update.snapshot.provider.id());
+            self.readings.insert(key, update.merge(None));
+        }
+        true
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountUpdate {
+    connection_id: String,
+    epoch: String,
+    revision: u64,
+    account_changed: u64,
+    auth_mode: Option<String>,
+    plan_type: Option<String>,
+    credits_checked_at: Option<u64>,
+    limit_status: Option<Value>,
+    snapshot: UsageSnapshot,
+}
+const JS_MAX: u64 = 9_007_199_254_740_991;
+fn timestamp(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n <= JS_MAX)
+}
+fn nullable(v: Option<&Value>, check: fn(&Value) -> bool) -> bool {
+    v.is_some_and(|v| v.is_null() || check(v))
+}
+
+impl AccountUpdate {
+    fn parse(mut value: Value) -> Result<Self, String> {
+        let invalid = || "Invalid account update.".to_string();
+        let status = &value["limitStatus"];
+        if !timestamp(&value["revision"])
+            || !timestamp(&value["accountChanged"])
+            || !nullable(value.get("authMode"), Value::is_string)
+            || !nullable(value.get("planType"), Value::is_string)
+            || !nullable(value.get("creditsCheckedAt"), timestamp)
+            || value.get("limitStatus").is_none()
+            || !status.is_null()
+                && (!matches!(
+                    status["status"].as_str(),
+                    Some("allowed" | "allowed_warning" | "rejected")
+                ) || !timestamp(&status["checkedAt"])
+                    || !nullable(status.get("limitType"), Value::is_string)
+                    || !nullable(status.get("resetsAt"), timestamp)
+                    || !nullable(status.get("usingOverage"), Value::is_boolean))
+        {
+            return Err(invalid());
+        }
+        if let Some(map) = value["limitStatus"].as_object_mut() {
+            map.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "status" | "limitType" | "resetsAt" | "usingOverage" | "checkedAt"
+                )
+            });
+        }
+        let snap = &mut value["snapshot"];
+        if !validate_snapshot(snap, true) {
+            return Err(invalid());
+        }
+        let update = serde_json::from_value::<AccountUpdate>(value).map_err(|_| invalid())?;
+        if [update.connection_id.as_str(), &update.epoch]
+            .iter()
+            .any(|id| id.len() != 36 || uuid::Uuid::parse_str(id).is_err())
+        {
+            return Err(invalid());
+        }
+        Ok(update)
+    }
+
+    fn merge(&self, prior: Option<&UsageSnapshot>) -> UsageSnapshot {
+        let mut windows = IndexMap::new();
+        if let Some(old) = prior {
+            for mut window in old.windows.clone() {
+                window.checked_at.get_or_insert(old.checked_at);
+                windows.insert(window.id.clone(), window);
+            }
+        }
+        for mut w in self.snapshot.windows.clone() {
+            let at = w.checked_at.unwrap_or(self.snapshot.checked_at);
+            w.checked_at = Some(at);
+            if let Some(old) = windows.get(&w.id) {
+                if old.checked_at.is_some_and(|n| at < n) {
+                    continue;
+                }
+                if w.used_percent.is_none() {
+                    w.checked_at = old.checked_at;
+                    w.used_percent = old.used_percent;
+                }
+                if w.window_minutes.is_none() {
+                    w.window_minutes = old.window_minutes;
+                    w.label.clone_from(&old.label);
+                }
+                if w.model.is_none() {
+                    w.model.clone_from(&old.model);
+                }
+                if w.resets_at.is_null() {
+                    w.resets_at = old.resets_at.clone();
+                }
+            }
+            windows.insert(w.id.clone(), w);
+        }
+        let use_credits = self.credits_checked_at.is_some_and(|at| {
+            at >= prior.map_or(0, |p| p.credits_checked_at.unwrap_or(p.checked_at))
+        });
+        let mut credits = prior.and_then(|s| s.credits.clone());
+        let mut credits_checked_at = prior.and_then(|s| s.credits_checked_at);
+        if use_credits {
+            credits_checked_at = self.credits_checked_at;
+            if let Some(mut next) = self.snapshot.credits.clone() {
+                if let Some(old) = &credits
+                    && old["kind"] == next["kind"]
+                    && let Some(map) = next.as_object_mut()
+                {
+                    for (key, value) in map.iter_mut() {
+                        if value.is_null() {
+                            *value = old[key].clone();
+                        }
+                    }
+                }
+                credits = Some(next);
+            }
+        }
+        UsageSnapshot {
+            connection_id: Some(self.connection_id.clone()),
+            checked_at: self
+                .snapshot
+                .checked_at
+                .max(prior.map_or(0, |s| s.checked_at)),
+            windows: windows.into_values().collect(),
+            context: prior.and_then(|s| s.context.clone()),
+            credits,
+            credits_checked_at,
+            partial: prior.is_none_or(|s| s.partial),
+            kept: prior.is_some_and(|s| s.kept),
+            live: Some(
+                json!({"accountChanged":format!("{}:{}",self.epoch,self.account_changed),"authMode":self.auth_mode,"planType":self.plan_type,"limitStatus":self.limit_status}),
+            ),
+            ..self.snapshot.clone()
+        }
+    }
+}
+
+pub(crate) fn valid_time(v: &Value) -> bool {
+    timestamp(v)
+}
+pub(crate) fn valid_amount(v: &Value) -> bool {
+    v.as_f64()
+        .is_some_and(|n| (0.0..=JS_MAX as f64).contains(&n))
+}

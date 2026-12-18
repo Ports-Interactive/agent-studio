@@ -114,6 +114,20 @@ Claude QA reports an authenticated synthetic account, resolves the Opus, Sonnet,
 
 Gemini QA runs the Antigravity CLI fixture. It offers Gemini 4 Neon and Carbon at low, medium and high reasoning, with 25% usage over five hours and 50% weekly. It replies with Gemini answer. Use [hold] to steer or stop, or [form] to select Blue. The fixture reports its selected account as connected. Terminal sign-in is disabled in QA.
 
+## Git QA
+
+After fixture.mjs, seed the new disposable profile once.
+
+```powershell
+node desktop-gpui/host/project.mjs artifacts/qa/native-host/profile
+```
+
+The script prints JSON. Tests can also `await createProject(profile)` from `host/project.mjs`. `path` is Orchard. `subfolder` is Orchard/app. `empty` has no Git repository. `folder` is a separate worktree destination. The current branch `main` has Pear in app/fruit.txt and `feature/apricot` has Apricot. The working copy has Peach in the same place plus untracked notes.txt. A switch to the other branch needs a stash, commit or discard decision. A comparison snapshot includes both edits and app/local.tmp through .worktreeinclude, and skips app/ignored.tmp.
+
+The fixture host confines project requests and custom destinations to directories under `profile/projects` and recognizes linked worktrees it creates in `profile/worktrees`. Git discovery stops before the containing checkout. The helper disables network protocols, prompts and hooks. It checks linked metadata, component redirects and persisted records before worktree operations. These checks protect a trusted fixture from an accidental path or stale record. An executable fixture or a malicious Git project requires an OS sandbox. Ordinary native profiles retain their chosen projects. The installed-CLI verification mode disallows these commands.
+
+The native journeys exercise real Git in fresh profiles, including other-branch reuse, rejected removal of dirty work, id-based cleanup, folder selection and reset, isolated snapshots, conflicting and successful apply, plus stash, commit and discard. The runner does not fetch or push.
+
 ## Verification record
 
 Windows, 2026-12-18, native host 1655e03 with the temporary-directory adjustment. Formatting and Clippy passed, 1,023 unit tests passed, 82 upstream opt-in tests were ignored and the OS Credential Manager test was filtered as described above. Process journeys passed for profile identity and exclusion, reload, missing providers, unknown commands, whole and staged v3 saves, stale reads, light conversations, drafts, images, sandbox resources, export, sync baseline, workflow files, account mismatch and Codex text streaming with a CLI fixture.

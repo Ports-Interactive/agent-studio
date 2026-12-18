@@ -12,6 +12,8 @@ use claude::claude_journey;
 mod gemini;
 #[path = "pages/journey.rs"]
 mod pages;
+#[path = "repository/journey.rs"]
+mod repository;
 
 use serde_json::{json, Value};
 use std::{
@@ -39,6 +41,11 @@ fn main() {
         }
         Some("--prepare") => {
             crate::profile::prepare(Path::new(&args.next().expect("new test folder")));
+            return;
+        }
+        Some("--project") => {
+            let profile = args.next().expect("new QA profile");
+            println!("{}", repository::seed(Path::new(&profile)));
             return;
         }
         Some("--terminal-fixture") => {
@@ -102,6 +109,7 @@ fn main() {
     assert!(error(&host, "unregistered", json!({})).contains("Unrecognized"));
     assert!(error(&host, "run_agent", json!({})).contains("request"));
 
+    repository::journey(&host, &profile, installation["id"].as_str().unwrap());
     let saved = persistence(&host, &profile);
     host.shutdown();
     assert!(!host.connected());

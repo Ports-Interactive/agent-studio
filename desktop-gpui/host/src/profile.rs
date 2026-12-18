@@ -13,6 +13,7 @@ use std::{
     process::Command,
     sync::OnceLock,
 };
+pub(crate) mod repository;
 const MARKER: &str = ".studio-gpui";
 const FORMAT: &str = "agent-studio/2";
 const QA: &str = ".studio-qa";
@@ -407,6 +408,7 @@ pub(super) fn configure(
         if !plain(&dir, true) {
             return Err("No CLI fixture directory".to_owned());
         }
+        repository::configure(command, root);
         command.env("PATH", executable_path(Some(&dir))?).arg(dir);
     } else {
         command.env("PATH", executable_path(None)?);

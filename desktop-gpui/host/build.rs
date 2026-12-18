@@ -247,6 +247,8 @@ fn mirror(from: &Path, to: &Path) {
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
+                Some("worktrees.rs") => repository(&mut text, false),
+                Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),
                 Some("panics.rs") => {
                     assert_eq!(text.matches("at.file()").count(), 1);
                     text = text.replace("at.file()", "crate::source_file(at.file())");
@@ -299,6 +301,44 @@ fn mirror(from: &Path, to: &Path) {
             write(&output, fs::read(&file).unwrap());
         }
     }
+}
+
+// Enforce the QA project's boundaries in the same implementation used by direct
+// commands, remote jobs, startup cleanup and recreation before a new turn.
+fn repository(text: &mut String, chat: bool) {
+    *text = text.replace("\r\n", "\n");
+    let check = if chat {
+        replace_once(
+            text,
+            "crate::folders::validate_path(path, linux)",
+            "crate::profile::repository::project(path)?; crate::folders::validate_path(path, linux)",
+        );
+        " crate::profile::repository::record(record.distribution.is_some(), &record.prefix, [&record.folder, &record.repository], [&record.root])?;"
+    } else {
+        guard(
+            text,
+            "create",
+            " crate::profile::repository::project(&path)?;",
+        );
+        guard(text, "git", " crate::profile::repository::git(dir)?;");
+        replace_once(
+            text,
+            "crate::folders::validate_path(folder, !cfg!(windows))?;",
+            "crate::profile::repository::base(folder)?; crate::folders::validate_path(folder, !cfg!(windows))?;",
+        );
+        replace_once(
+            text,
+            ".folder\n        .filter(|folder| !folder.is_empty())",
+            ".folder\n        .filter(|folder| !folder.is_empty() && crate::profile::repository::base(folder).is_ok())",
+        );
+        " crate::profile::repository::record(record.distribution.is_some(), &record.prefix, [&record.source, &record.top], record.worktrees.iter().map(|tree| &tree.root))?;"
+    };
+    guard(text, "save", check);
+    replace_once(
+        text,
+        "    Ok(Some(record))",
+        &format!("{check} Ok(Some(record))"),
+    );
 }
 
 /// Keep only the independent part of a service that also owns the old window.

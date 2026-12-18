@@ -182,6 +182,11 @@ impl Repositories {
     pub fn dialog_visible(&self) -> bool {
         self.controller.dialog().is_some()
     }
+    /// The workspace revalidates this identity after releasing parked
+    /// processes and before permitting a disk operation.
+    pub fn current_dialog(&self) -> Option<&model::DialogKind> {
+        self.controller.dialog().map(|dialog| &dialog.kind)
+    }
     pub fn overlay_visible(&self) -> bool {
         self.overlay
     }

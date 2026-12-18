@@ -23,6 +23,7 @@ const spend = await lib('spend');
 const replies = await lib('limit-replies');
 const claude = await lib('claude-costs');
 const limits = await lib('limit-use');
+const costs = await lib('cost-report');
 
 function read(chat) {
   const reader = replies.createReplyReader()([chat]);
@@ -35,6 +36,56 @@ function read(chat) {
 const input = JSON.parse(readFileSync(0,'utf8'));
 function oracle(test) {
   switch (test.kind) {
+    case 'costLabels': {
+      const {n}=test;
+      return [
+        costs.costText(n,'cost'),costs.costText(n,0),
+        costs.costMark(n,'cost'),costs.costMark(n,0),
+        costs.costChange(n,123.05),costs.normalText(n),costs.normalMark(n),
+        costs.hoursText(n),costs.axisTicks(n),costs.normalTicks([n])
+      ];
+    }
+    case 'costFacts': {
+      const {records,fleet,live,now,zone,colors} = test;
+      process.env.TZ=zone;
+      const facts=costs.costFacts({records,keys:limits.accountKeys(fleet),readings:live},now);
+      const accountColors=costs.costAccountColors(facts,fleet,new Map(Object.entries(colors).map(([id,color])=>[id,{color}])));
+      const modelColors=costs.costModelColors(facts);
+      process.env.TZ='UTC';
+      return {
+        ...facts,accounts:Object.fromEntries(Array.from(facts.accounts,([key,value])=>[key,{...value,connections:Object.fromEntries(value.connections)}])),
+        models:Object.fromEntries(facts.models),
+        accountColors:Object.fromEntries(Array.from(accountColors,([key,item])=>[key,item.color])),
+        modelColors:Object.fromEntries(modelColors),
+      };
+    }
+    case 'report': {
+      const {facts,filter,range,zone,now,room,split,measure,rate}=test;
+      process.env.TZ=zone;
+      const n=facts.limits.length;
+      const period=costs.costPeriod(range,facts,now);
+      const shown=costs.inPeriod(facts.facts,period,filter);
+      const before=period.before;
+      const was=before&&costs.inPeriod(facts.facts,before,filter);
+      const tally=costs.tallyOf(shown,n);
+      const beforeTally=before&&costs.tallyOf(was,n,before.to);
+      const groups=costs.tallyBy(shown,n,split);
+      const rows=costs.costRows(groups,before&&costs.tallyBy(was,n,split,before.to),n,measure,rate,['empty']);
+      const cut=costs.costBuckets(shown,period,room);
+      const ranked=costs.topSeries(groups,measure,4);
+      const series=ranked.rest?[...ranked.top,'']:ranked.top;
+      const buckets=cut.buckets.map(b=>[b.start,b.end,costs.seriesParts(b.facts,n,measure,split,series.map(key=>({key}))),costs.bucketNames(b,cut.unit,cut.buckets.length)]);
+      const hours=costs.costHours(shown,n);
+      const norm=costs.hoursAgainstNormal(shown,0);
+      const value=(t)=>costs.costValue(t,measure,rate);
+      process.env.TZ='UTC';
+      return {
+        period,tally,beforeTally,rows,unit:cut.unit,series,buckets,
+        missing:costs.uncountedReplies(facts,period,filter),timed:costs.timedSince(facts,shown),
+        hours:hours.hours.map(value),cells:hours.cells.map(row=>row.map(value)),weekdays:hours.weekdays.map(value),norm,
+        value:value(tally),full:costs.fullLimit(tally,measure),note:costs.rateNote(tally,measure),
+      };
+    }
     case 'estimate': {
       const parts=[];
       const live=test.live.map((snapshot)=>({connectionId:snapshot.connectionId,provider:snapshot.provider,snapshot}));

@@ -21,8 +21,10 @@ pub fn compare(inputs: Vec<(Value, Value)>) {
     assert!(output.status.success(), "1.x cannot run");
     let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(expected.len(), inputs.len());
-    for ((test, actual), expected) in inputs.into_iter().zip(expected) {
-        same(&actual, &expected, &test, "");
+    for (index, ((test, actual), expected)) in inputs.into_iter().zip(expected).enumerate() {
+        let description =
+            json!({"kind":test["kind"],"index":index,"range":test["range"],"zone":test["zone"]});
+        same(&actual, &expected, &description, "");
     }
 }
 

@@ -17,3 +17,9 @@ jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-sy
 
 [target.'cfg(target_family="wasm")'.dependencies]
 js-sys = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Globalization","Win32_Foundation"]}
+
+[target.'cfg(not(any(windows, target_family="wasm")))'.dependencies]
+sys-locale="0.3"

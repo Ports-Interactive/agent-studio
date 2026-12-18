@@ -78,21 +78,8 @@ pub fn share_label(percent: f64) -> String {
     if percent < 0.05 {
         return "<0.1%".to_owned();
     }
-    if percent < 10. {
-        let n = (percent * 10.).round() as u64;
-        if !n.is_multiple_of(10) {
-            return format!("≈ {}.{}%", n / 10, n % 10);
-        }
-        return format!("≈ {}%", n / 10);
-    }
-    let digits = format!("{:.0}", percent.round());
-    let mut text = String::from("≈ ");
-    for (at, c) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(c);
-    }
-    text.push('%');
-    text
+    format!(
+        "≈ {}%",
+        crate::cost::decimal(percent, usize::from(percent < 10.), false)
+    )
 }

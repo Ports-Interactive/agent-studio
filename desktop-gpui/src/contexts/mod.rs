@@ -4,9 +4,11 @@
 mod actions;
 mod inventory;
 mod model;
+mod session;
 mod shared;
 mod warnings;
 
 pub use model::*;
+pub use session::Tab;
 pub use shared::{Committed, SharedContext, SharedRow, shared_choice};
 pub use warnings::{Badge, Cut, Warning, badge, instruction_warnings};

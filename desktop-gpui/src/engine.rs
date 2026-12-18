@@ -10,7 +10,7 @@ pub struct Segment {
     pub bytes: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Catalog {
     pub entries: Vec<(String, u64)>,
     pub groups: Vec<Segment>,

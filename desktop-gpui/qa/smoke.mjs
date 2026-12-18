@@ -17,6 +17,7 @@ export async function smoke(exe) {
   const desk = hiddenDesktop({
     ...process.env,
     STUDIO_QA_SCROLL: '1',
+    STUDIO_GPUI_DEMO: '1',
     STUDIO_PREVIEW_LOG: log,
     TEMP: out,
     TMP: out,

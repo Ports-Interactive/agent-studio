@@ -22,7 +22,7 @@ for (const engine of [chromium, webkit]) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   };
-  const url = 'http://127.0.0.1:' + server.address().port + '/?qa=1';
+  const url = 'http://127.0.0.1:' + server.address().port + '/?qa=1&demo=1';
   const browser = await launch(engine);
   const ctx = await browser.newContext(phone);
   const page = await ctx.newPage();

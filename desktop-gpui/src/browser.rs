@@ -21,11 +21,19 @@ extern "C" {
     #[wasm_bindgen(js_namespace = studioHost, catch)]
     pub async fn open_transcript() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_namespace = studioHost)]
-    fn ready();
+    pub(crate) fn ready();
     #[wasm_bindgen(js_namespace = studioHost)]
-    fn inspecting() -> bool;
+    pub(crate) fn demo() -> bool;
     #[wasm_bindgen(js_namespace = studioHost)]
-    fn frame(json: &str);
+    pub(crate) fn inspecting() -> bool;
+    #[wasm_bindgen(js_namespace = studioHost)]
+    pub(crate) fn frame(json: &str);
+    #[wasm_bindgen(js_namespace = studioHost, catch)]
+    pub async fn pick_images() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_namespace = studioHost)]
+    pub(crate) fn install_ready() -> bool;
+    #[wasm_bindgen(js_namespace = studioHost)]
+    pub(crate) fn install();
 }
 
 pub(super) fn start() {

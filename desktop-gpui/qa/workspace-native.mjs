@@ -1,0 +1,400 @@
+// Drive the actual GPUI window on an isolated Windows desktop. The helper gets a synthetic
+// home, test CLI directory and private profile. No access to the user's active window.
+import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { resolve, join, dirname, delimiter } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { setTimeout as pause } from 'node:timers/promises';
+
+const top = fileURLToPath(new URL('../', import.meta.url));
+const folder = resolve(top, '../artifacts/gpui');
+mkdirSync(folder, { recursive: true });
+const out = mkdtempSync(join(folder, 'product-'));
+console.log(out);
+const target = JSON.parse(
+  execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
+    cwd: top,
+  }),
+).target_directory;
+const exe = resolve(target, 'release', 'studio-gpui.exe');
+const fixture = process.argv.find((a) => /^--fixture=desktop-\d+$/.test(a));
+const dir = fixture
+  ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
+  : join(out, 'workspace');
+if (!fixture)
+  execFileSync(process.execPath, ['host/fixture.mjs', dir], {
+    cwd: top,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+const profile = realpathSync(join(dir, 'profile'));
+const cli = realpathSync(join(dir, 'cli'));
+assert.ok(existsSync(join(profile, '.studio-qa')));
+assert.equal(profile, join(dir, 'profile'));
+assert.equal(cli, join(dir, 'cli'));
+const panic = join(out, 'panic.txt');
+const env = Object.fromEntries(
+  [
+    'SystemDrive',
+    'SystemRoot',
+    'windir',
+    'ComSpec',
+    'PATHEXT',
+    'OS',
+    'PROCESSOR_ARCHITECTURE',
+    'ProgramData',
+    'ProgramFiles',
+    'ProgramFiles(x86)',
+    'ProgramW6432',
+    'USERDOMAIN',
+    'USERNAME',
+    'NUMBER_OF_PROCESSORS',
+    'PSModulePath',
+  ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
+);
+const home = join(profile, 'home');
+process.chdir(out);
+const desktop = hiddenDesktop({
+  ...env,
+  PSModuleAnalysisCachePath: join(out, 'ModuleAnalysisCache'),
+  PATH: [
+    dirname(process.execPath),
+    join(env.SystemRoot, 'System32'),
+    env.SystemRoot,
+    join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0'),
+  ].join(delimiter),
+  HOME: home,
+  USERPROFILE: home,
+  TMP: join(profile, 'tmp'),
+  TEMP: join(profile, 'tmp'),
+  LOCALAPPDATA: join(profile, 'local'),
+  APPDATA: join(profile, 'roaming'),
+  STUDIO_GPUI_PROFILE: profile,
+  STUDIO_GPUI_TEST_CLI_DIR: cli,
+  STUDIO_GPUI_PROBE: '1',
+  STUDIO_PREVIEW_LOG: panic,
+});
+let pid, handle, frame;
+const frames = [];
+const closed = async () =>
+  !(await desktop.windows(pid)).some((w) => w.visible && w.window === handle);
+async function shot(name) {
+  await pause(350);
+  await desktop.picture(handle, join(out, name + '.png'));
+  console.log(name, JSON.stringify({ ...frame.state, controls: undefined }));
+}
+async function until(predicate, description, ms = 30000) {
+  const end = Date.now() + ms;
+  do {
+    if (existsSync(panic)) throw new Error(readFileSync(panic, 'utf8'));
+    const windows = await desktop.windows(pid);
+    const window = windows.find((w) => w.visible && w.title.startsWith('['));
+    if (window) {
+      handle = window.window;
+      const file = join(profile, 'tmp', 'geometry.json');
+      if (!existsSync(file)) {
+        await pause(35);
+        continue;
+      }
+      const state = JSON.parse(readFileSync(file, 'utf8'));
+      if (state.pid !== pid) {
+        await pause(30);
+        continue;
+      }
+      frame = { window, state };
+      if (frames.at(-1) !== JSON.stringify(state)) frames.push(JSON.stringify(state));
+      if (predicate(state)) return;
+      if (state.error || state.failedSave) break;
+    }
+    try {
+      process.kill(pid, 0);
+    } catch {
+      throw Error('Window exited during ' + description);
+    }
+    await pause(24);
+  } while (Date.now() < end);
+  throw Error(
+    description +
+      ' · ' +
+      JSON.stringify({ ...frame?.state, controls: Object.keys(frame?.state?.controls || {}) }),
+  );
+}
+async function click(x, y) {
+  const {
+    window,
+    state: { scale, width },
+  } = frame;
+  const target = await desktop.click(
+    Math.round(window.x + (window.width - width * scale) / 2 + x * scale),
+    Math.round(window.y + y * scale),
+  );
+  assert.equal(target.window, handle);
+}
+async function start() {
+  pid = await desktop.start(exe, out);
+  await until((s) => s.ready && s.available === 4 && s.models > 0, 'Detect the isolated accounts');
+  await desktop.activate(handle);
+  const {
+    window,
+    state: { width, height, scale },
+  } = frame;
+  assert(
+    await desktop.place(
+      handle,
+      0,
+      0,
+      Math.round(window.width + (1200 - width) * scale),
+      Math.round(window.height + (760 - height) * scale),
+    ),
+  );
+  await until((s) => Math.abs(s.width - 1200) < 1 && Math.abs(s.height - 760) < 1, 'Resize');
+}
+async function shutdown() {
+  await click(frame.state.width - 21, 22);
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    if (await closed()) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        pid = handle = null;
+        return;
+      }
+    }
+    await pause(55);
+  }
+  throw Error('Window did not close');
+}
+async function type(text) {
+  const n = frame.state.draft;
+  assert(await desktop.type(handle, text, 18));
+  await until((s) => s.draft === n + text.length, 'Type in composer');
+}
+function saved() {
+  const index = JSON.parse(readFileSync(join(profile, 'workspace.json'), 'utf8'));
+  assert.equal(index.version, 4);
+  return {
+    meta: index.rest,
+    chats: index.chats.map((c) => JSON.parse(readFileSync(join(profile, 'chats', c.file), 'utf8'))),
+  };
+}
+async function press(key) {
+  const find = (controls) =>
+    Object.keys(controls).find((i) => (typeof key === 'string' ? i === key : key.test(i)));
+  await until((s) => find(s.controls), 'Locate ' + key, 6500);
+  const [x, y, width, height] = frame.state.controls[find(frame.state.controls)];
+  assert(width > 0 && height > 0);
+  await click(x + width / 2, y + height / 2);
+}
+async function send(text) {
+  await click(603, 593);
+  await type(text);
+  await press('submit');
+  await until((s) => !s.draft && s.messages >= 2, 'Send message');
+}
+async function pairDesktop(relay) {
+  await press('connections');
+  await press('relay-configure');
+  await until((s) => s.panel && s.controls.pair, 'Workspace sign-in');
+  await shot('desktop-pair');
+  const [x, y, width] = frame.state.controls.pair;
+  await desktop.type(handle, relay.origin, 15);
+  await click(x + width / 2, y - 30);
+  await desktop.type(handle, relay.key, 9);
+  await press('pair');
+  await until((s) => !s.panel && s.page === 'Connections', 'Pair desktop', 10000);
+  await press('exit-connections');
+  await until((s) => s.page === 'Chats', 'Return from pairing');
+}
+async function paired() {
+  const { pwaFixture } = await import('../relay-client/tests/fixture.mjs');
+  const { exerciseViewer } = await import('./workspace-web.mjs');
+  const relay = await pwaFixture();
+  try {
+    await pairDesktop(relay);
+    await exerciseViewer({ relay, out, until, press, send, saved, shot });
+  } finally {
+    await relay.close();
+  }
+}
+try {
+  await start();
+  await shot('welcome');
+  if (process.argv.includes('--paired')) {
+    await paired();
+  } else if (!process.argv.includes('--start')) {
+    await send('First message');
+    await until(
+      (s) => s.running === 0 && !s.saving && s.messages === 2 && s.outcome === 'complete',
+      'Complete first turn',
+    );
+    await shot('answer');
+    await click(603, 593);
+    await type('Restored draft');
+    await shutdown();
+    const data = saved();
+    const chat = data.chats.find((c) => c.messages.at(0)?.blocks.at(0)?.text === 'First message');
+    assert(chat);
+    const first = chat.messages[1];
+    assert(first.blocks.some((b) => b.type === 'markdown' && b.text === 'Codex answer'));
+    assert(first.blocks.some((b) => b.type === 'activity'));
+    assert.equal(first.settings.connectionId, chat.settings.connectionId);
+    assert.equal(chat.messages.length, 2);
+    await start();
+    if (!frame.state.controls['open-' + chat.id]) await press('History');
+    await press('open-' + chat.id);
+    await until((s) => s.messages === 2 && s.draft === 14, 'Restore draft', 5500);
+    await shot('restored');
+    await press('submit');
+    await until(
+      (s) => s.messages === 4 && !s.running && !s.saving && s.outcome === 'complete',
+      'Complete turn after reopening',
+      8500,
+    );
+    await send('[question]');
+    await until((s) => s.questions === 1, 'Receive question', 7500);
+    await press(/^answer-[a-f0-9-]{36}$/);
+    await until((s) => s.controls['submit-answers'], 'Question choices', 4500);
+    await shot('question');
+    await press('answer-0');
+    await press('submit-answers');
+    await until(
+      (s) => !s.panel && !s.running && s.messages === 6 && s.outcome === 'complete' && !s.saving,
+      'Return answer',
+      7500,
+    );
+    await send('[hold]');
+    await until((s) => s.running === 1 && !s.saving, 'Held run');
+    await pause(650);
+    await send('Queued prompt');
+    await until((s) => s.queue === 1 && !s.saving, 'Queued prompt was not persisted', 7500);
+    await shot('queued');
+    await press('nav-add');
+    await until((s) => s.messages === 0 && s.running === 1, 'New chat during concurrent run');
+    await send('While waiting');
+    await until(
+      (s) =>
+        s.chats === 2 &&
+        s.messages === 2 &&
+        s.outcome === 'complete' &&
+        s.running === 1 &&
+        !s.saving,
+      'Concurrent reply',
+      8500,
+    );
+    await press('open-' + chat.id);
+    await until(
+      (s) => s.queue === 1 && s.running === 1 && s.messages === 8,
+      'Return to held reply',
+    );
+    await press('submit');
+    await until(
+      (s) => !s.running && s.outcome === 'cancelled' && !s.saving,
+      'Cancel exact run',
+      7500,
+    );
+    await shot('cancelled');
+    await press('connections');
+    await until((s) => s.page === 'Connections', 'Connections');
+    await shot('connections');
+    await press('exit-connections');
+    await until((s) => s.page === 'Chats', 'Leave settings');
+    await press('nav-add');
+    await press('location-2');
+    await until((s) => s.panel, 'Account list');
+    await shot('agents');
+    for (const provider of ['claude', 'gemini', 'codex']) {
+      const account = data.meta.fleet.accounts.find(
+        (a) => a.provider === provider && (provider !== 'codex' || a.name === 'Codex secondary'),
+      );
+      const connection = data.meta.fleet.connections.find((c) => c.accountId === account.id);
+      if (!frame.state.panel) await press('location-2');
+      await press('agent-' + connection.id);
+      await until(
+        (s) => s.provider === provider && s.models > 0 && !s.panel,
+        'Use ' + provider,
+        7500,
+      );
+      if (provider === 'claude') await shot('claude-welcome');
+      await send('First ' + provider);
+      await until(
+        (s) => s.messages === 2 && s.outcome === 'complete' && !s.saving,
+        'Complete ' + provider,
+        10000,
+      );
+      await send('Continue ' + provider);
+      await until(
+        (s) => s.messages === 4 && s.outcome === 'complete' && !s.saving,
+        'Continue ' + provider,
+        10000,
+      );
+      await shot('continued-' + provider);
+      const conversation = saved().chats.find((c) => c.settings.connectionId === connection.id);
+      assert.equal(conversation.messages.length, 4);
+      for (const message of conversation.messages.filter((m) => m.role === 'assistant')) {
+        assert.equal(message.settings.provider, provider);
+        assert.equal(message.settings.connectionId, connection.id);
+        assert.equal(message.status, 'complete');
+      }
+      await press('nav-add');
+      await until((s) => s.messages === 0, 'Return to a fresh chat');
+    }
+    await send('[hold]');
+    await until((s) => s.running === 1 && !s.saving, 'Held turn for steering');
+    await pause(550);
+    await click(603, 593);
+    await type('Go on');
+    await press('steer');
+    await until(
+      (s) => !s.running && !s.draft && s.outcome === 'complete' && !s.saving,
+      'Steer the held reply',
+      8000,
+    );
+    await shot('steered');
+    assert(saved().chats.find((c) => c.messages.at(-1)?.steering?.length > 0));
+    await send('[failure]');
+    await until((s) => !s.running && s.outcome === 'error' && !s.saving, 'Preserve failure', 8000);
+    await send('Try again');
+    await until(
+      (s) => !s.running && s.outcome === 'complete' && !s.saving,
+      'Recover from failed reply',
+      8000,
+    );
+    await shot('recovered');
+  }
+  await shutdown();
+  if (!process.argv.includes('--start') && !process.argv.includes('--paired')) {
+    const original = saved().chats.find((c) => c.messages.length === 8);
+    assert.equal(original.messages[2].blocks[0].text, 'Restored draft');
+    assert.equal(original.messages[5].questions[0].status, 'answered');
+    assert.equal(original.messages[7].status, 'cancelled');
+    console.log('GPUI process journey passed');
+  }
+} catch (error) {
+  if (handle) await shot('failure').catch(() => {});
+  throw error;
+} finally {
+  writeFileSync(
+    join(out, 'frames.json'),
+    JSON.stringify(
+      frames.map((s) => JSON.parse(s)),
+      null,
+      2,
+    ),
+  );
+  if (pid && handle && !(await closed())) await shutdown().catch(() => {});
+  if (pid)
+    try {
+      process.kill(pid);
+    } catch {}
+  desktop.close();
+}

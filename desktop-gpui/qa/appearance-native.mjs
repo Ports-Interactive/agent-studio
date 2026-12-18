@@ -33,6 +33,7 @@ const desk = hiddenDesktop({
   TEMP: out,
   TMP: out,
   STUDIO_QA_SCROLL: '1',
+  STUDIO_GPUI_DEMO: '1',
   STUDIO_PREVIEW_LOG: log,
 });
 let pid, hwnd, frame;

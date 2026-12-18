@@ -1,0 +1,481 @@
+//! Transport boundary for both the local client and Viewer. A desktop persists
+//! imported changes before acknowledging them to the checkpoint worker. On the
+//! web the bridge owns the IndexedDB transaction and the verified binding.
+use super::*;
+use studio_bridge::{Binding, Bridge, BridgeEvent as Event, Command, Phase, Presence};
+use studio_domain::Patch;
+mod pairing;
+#[cfg(target_family = "wasm")]
+mod viewer;
+
+#[derive(Default)]
+pub(super) struct Link {
+    bridge: Option<Bridge>,
+    phase: Option<Phase>,
+    detail: String,
+    binding: Option<Binding>,
+    computers: HashMap<String, Presence>,
+    #[cfg(not(target_family = "wasm"))]
+    outgoing: Option<Patch>,
+    #[cfg(not(target_family = "wasm"))]
+    ack: Option<(u64, u64)>,
+    #[cfg(not(target_family = "wasm"))]
+    pending_drafts: Option<Drafts>,
+    sent_drafts: u64,
+    images: HashMap<String, String>,
+}
+impl Link {
+    pub(super) fn send(&self, action: Command) -> Result<(), String> {
+        self.bridge
+            .as_ref()
+            .ok_or("Workspace service unavailable.")?
+            .send(action)
+    }
+    fn connected(&self) -> bool {
+        self.binding.is_some() && self.phase != Some(Phase::SigningOut)
+    }
+    fn send_drafts(&mut self, drafts: &Drafts) -> Result<bool, String> {
+        let changes = drafts.edits_after(self.sent_drafts);
+        let changed = !changes.is_empty();
+        let revision = drafts.revision();
+        for draft in changes {
+            let details = draft.details();
+            self.send(Command::Draft {
+                key: draft.key,
+                text: draft.text,
+                details,
+                updated_at: draft.updated_at,
+                revision,
+            })?;
+        }
+        self.sent_drafts = revision;
+        Ok(changed)
+    }
+}
+impl Workspace {
+    pub(super) fn remote_request(
+        &self,
+        id: String,
+        method: &str,
+        args: Value,
+    ) -> Result<(), String> {
+        let method = match method {
+            "list_models" => "models",
+            "read_usage" => "usage",
+            "manage_account" => "account",
+            "generate_title" => "title",
+            "generate_folder_icon" => "folderIcon",
+            "list_folders" => "folders",
+            "read_context" => "context",
+            "search_mentions" => "mentions",
+            "manage_mcp" => "mcp",
+            "manage_plugins" => "plugins",
+            "read_native_instructions" => "nativeInstructions",
+            "read_tool_output" => "toolOutput",
+            "read_tool_output_image" => "toolOutputImage",
+            "read_tool_output_model" => "toolOutputModel",
+            "read_tool_output_model_views" => "toolOutputModelViews",
+            "read_tool_output_table" => "toolOutputTable",
+            "read_tool_output_document" => "toolOutputDocument",
+            "read_tool_output_file" => "toolOutputFile",
+            "answer_question" => "answer",
+            "manage_elicitation" => "elicitation",
+            "steer_run" => "steer",
+            "manage_screen" => "screens",
+            "manage_repository" => "repository",
+            "undo_files" => "undoFiles",
+            "release_conversation" => "release",
+            "open_sign_in" => "signIn",
+            "sign_in_code" => "signInCode",
+            _ => return Err("This action requires the desktop app.".into()),
+        };
+        if !self.link.connected() {
+            return Err("Computer offline.".into());
+        }
+        self.link.send(Command::Request {
+            id,
+            method: method.into(),
+            args,
+        })
+    }
+    pub(super) fn remote_run(&self, run: Option<Dispatch>) -> Result<(), String> {
+        let run = run.ok_or("The reply can only be resumed on its own computer.")?;
+        self.link.send(Command::Run(run))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn advertise(&self) {
+        if !self.link.connected() {
+            return;
+        }
+        let connections = self
+            .statuses
+            .iter()
+            .filter(|(id, _)| self.local(id))
+            .map(|(id, state)| {
+                json!({"connectionId":id,"installed":state["installed"]==true,
+            "auth":state["auth"].as_str().unwrap_or("unknown"),"version":state["version"],
+            "detail":state["detail"].as_str().unwrap_or_default()})
+            })
+            .collect::<Vec<_>>();
+        let running = self
+            .running
+            .iter()
+            .filter(|(_, task)| !task.remote)
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":[],"features":["signIn"],"queues":true,"repositories":true})));
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn prepare_save(&mut self) {
+        self.link.outgoing = self.store.outgoing();
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn saved_patch(&mut self, rev: u64) -> Result<(), String> {
+        if let Some(patch) = self.link.outgoing.take() {
+            self.link.send(Command::Publish(patch))?;
+        }
+        if let Some((r, id)) = self.link.ack
+            && r <= rev
+        {
+            self.link.send(Command::SavedLocal(id))?;
+            self.link.ack = None;
+        }
+        Ok(())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn prepare_drafts(&mut self) {
+        self.link.pending_drafts = Some(self.drafts.clone());
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn saved_drafts(&mut self) -> Result<(), String> {
+        if let Some(snapshot) = self.link.pending_drafts.take()
+            && self.link.connected()
+        {
+            self.link.send_drafts(&snapshot)?;
+        }
+        Ok(())
+    }
+    #[cfg(target_family = "wasm")]
+    pub(super) fn publish(&self, patch: Patch) -> Result<(), String> {
+        self.link.send(Command::Publish(patch))
+    }
+    #[cfg(target_family = "wasm")]
+    pub(super) fn publish_drafts(&mut self) -> Result<bool, String> {
+        let sent = self.link.send_drafts(&self.drafts)?;
+        if sent {
+            self.link.send(Command::Flush)?;
+        }
+        Ok(sent)
+    }
+    #[cfg(target_family = "wasm")]
+    pub(super) fn hydrate_remote(&self, id: String) -> Result<(), String> {
+        self.link.send(Command::Hydrate(id))
+    }
+    pub(super) fn select_default(&mut self) {
+        if self.selected().is_some() || !self.connection().is_empty() || self.location().is_some() {
+            return;
+        }
+        let fleet = &self.store.meta.fleet;
+        let provider = self.settings().provider;
+        let Some(c) = fleet
+            .connections
+            .iter()
+            .filter(|c| fleet.owner(&c.id).is_some())
+            .min_by_key(|c| {
+                (
+                    !self.authenticated(&c.id),
+                    !self.local(&c.id),
+                    self.provider(&c.id) != Some(provider),
+                )
+            })
+        else {
+            return;
+        };
+        let Some(environment) = fleet.environment(&c.environment_id) else {
+            return;
+        };
+        let mut settings = self
+            .store
+            .meta
+            .defaults_for(self.provider(&c.id).unwrap_or(provider));
+        settings.connection_id = Some(c.id.clone());
+        self.fresh.settings = Some(settings);
+        self.fresh.computer_id = environment.computer_id.clone();
+        self.fresh.location = Some(domain::Location {
+            environment_id: c.environment_id.clone(),
+            computer_id: environment.computer_id.clone(),
+            ..Default::default()
+        });
+    }
+}
+
+impl Studio {
+    pub(super) fn setup_bridge(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        let (bridge, stream) = Bridge::viewer();
+        #[cfg(not(target_family = "wasm"))]
+        let (bridge, stream) = {
+            let Some(host) = &self.ws().native else {
+                return;
+            };
+            let Some(profile) = crate::profile_dir() else {
+                return;
+            };
+            let here = self.ws().environment.clone();
+            if std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_some() {
+                Bridge::isolated(host.client.clone(), here, profile.to_owned())
+            } else {
+                Bridge::desktop(host.client.clone(), here, profile.to_owned())
+            }
+        };
+        let ws = self.ws_mut();
+        ws.link.bridge = Some(bridge);
+        ws.link.phase = Some(Phase::Restoring);
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(e) = ws.link.send(Command::Seed(ws.store.seed())) {
+            ws.warning = Some(e);
+        }
+        if let Err(e) = ws.link.send(Command::Restore) {
+            ws.error = Some(e);
+        }
+        cx.spawn_in(w, async move |weak, app| {
+            while let Ok(event) = stream.recv().await {
+                if weak
+                    .update_in(app, |s, w, cx| {
+                        if let Err(e) = s.relay_event(event, w, cx) {
+                            s.warn(e, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    fn relay_event(
+        &mut self,
+        event: Event,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match event {
+            Event::Connection { phase, detail } => {
+                let ws = self.ws_mut();
+                if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
+                    ws.link.binding = None;
+                    ws.link.computers.clear();
+                    #[cfg(target_family = "wasm")]
+                    if ws.ready || phase == Phase::SigningOut {
+                        self.clear_viewer(w, cx);
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        let here = ws.environment.clone();
+                        let fleet = &ws.store.meta.fleet;
+                        ws.statuses.retain(|id, _| {
+                            fleet
+                                .connection(id)
+                                .is_some_and(|c| fleet.host_of(&c.environment_id) == here)
+                        });
+                    }
+                }
+                let ws = self.ws_mut();
+                if ws.link.phase == Some(phase) && ws.link.detail == detail {
+                    return Ok(());
+                }
+                ws.link.phase = Some(phase);
+                ws.link.detail = detail;
+            }
+            Event::Ready {
+                binding,
+                environment_id,
+            } => {
+                let ws = self.ws_mut();
+                if !cfg!(target_family = "wasm") && ws.environment != environment_id {
+                    return Err("The paired computer changed.".into());
+                }
+                ws.environment = environment_id;
+                ws.link.binding = Some(binding);
+                ws.link.detail.clear();
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    ws.advertise();
+                    if ws.panel == Some(Panel::Relay) {
+                        self.dismiss_panel(w, cx);
+                    }
+                }
+            }
+            Event::Changes {
+                changes_id,
+                meta,
+                upsert,
+                remove,
+                drafts,
+                kept,
+            } => {
+                let ws = self.ws_mut();
+                if !ws.link.connected() {
+                    return Ok(());
+                }
+                let first = !ws.ready;
+                let selected = ws.active.clone();
+                let changed = upsert.iter().any(|c| c.id == selected);
+                let key = ws.key();
+                let before = ws.drafts.text(&key).to_owned();
+                let mut next_drafts = ws.drafts.clone();
+                for draft in drafts {
+                    next_drafts.received(draft)?;
+                }
+                ws.store.receive(
+                    meta.as_ref(),
+                    upsert,
+                    &remove,
+                    kept,
+                    !cfg!(target_family = "wasm"),
+                )?;
+                ws.drafts = next_drafts;
+                #[cfg(not(target_family = "wasm"))]
+                if changes_id > 0 {
+                    ws.link.ack = Some((ws.store.revision(), changes_id));
+                }
+                #[cfg(target_family = "wasm")]
+                let _ = changes_id;
+                if first {
+                    ws.error = None;
+                    ws.ready = true;
+                    self.resume_selection(w, cx);
+                } else {
+                    let replacement = ws.drafts.text(&key).to_owned();
+                    if before != replacement {
+                        if let Some(scratch) = ws.drafts.get(&key).and_then(|d| d.scratch.clone()) {
+                            ws.fresh = scratch;
+                        }
+                        self.compose
+                            .update(cx, |e, cx| e.set_value(replacement, w, cx));
+                    }
+                    if remove.contains(&selected) && self.ws().store.get(&selected).is_none() {
+                        self.ws_mut().active.clear();
+                        self.new_chat(None, w, cx);
+                    } else if changed {
+                        self.refresh_rows(false);
+                        self.hydrate(selected, cx);
+                    }
+                }
+                self.ws_mut().select_default();
+                self.update_hint(w, cx);
+                self.flush(w, cx);
+                if first || meta.is_some() {
+                    self.refresh_accounts(w, cx);
+                }
+            }
+            Event::Saved(rev) => self.signal(Signal::Saved(rev, Ok(())), w, cx),
+            Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
+            Event::Presence(items) => {
+                let ws = self.ws_mut();
+                let mut map = HashMap::new();
+                for env in items {
+                    map.insert(env.environment_id.clone(), env);
+                }
+                let mut updates = Vec::new();
+                let mut refresh = Vec::new();
+                for c in &ws.store.meta.fleet.connections {
+                    if ws.local(&c.id) {
+                        continue;
+                    }
+                    let host = ws.store.meta.fleet.host_of(&c.environment_id);
+                    let state = map
+                        .get(host)
+                        .filter(|e| e.online)
+                        .and_then(|e| e.connections.iter().find(|v| v.connection_id == c.id))
+                        .map(|account| json!(account))
+                        .unwrap_or_else(
+                            || json!({"installed":false,"auth":"unknown","offline":true}),
+                        );
+                    if &state != ws.status(&c.id) {
+                        if state["auth"] == "ready" && state["installed"] == true {
+                            refresh.push(c.id.clone());
+                        }
+                        updates.push((c.id.clone(), state));
+                    }
+                }
+                ws.link.computers = map;
+                if updates.is_empty() {
+                    return Ok(());
+                }
+                ws.statuses.extend(updates);
+                if ws.ready {
+                    ws.select_default();
+                    for id in refresh {
+                        self.account_info(id, w, cx);
+                    }
+                }
+            }
+            Event::Full(chat) => {
+                let id = chat.id.clone();
+                self.signal(
+                    Signal::Full(id, Ok(Box::new(Arc::unwrap_or_clone(chat)))),
+                    w,
+                    cx,
+                );
+            }
+            Event::HydrationFailed { id, error } => {
+                self.signal(Signal::Full(id, Err(error)), w, cx)
+            }
+            Event::Follow { chat_id, run_id } => {
+                let ws = self.ws_mut();
+                ws.store.follow(&chat_id, &run_id)?;
+                let message = ws
+                    .store
+                    .get(&chat_id)
+                    .and_then(Conversation::running)
+                    .ok_or("Missing reply.")?;
+                let connection = message
+                    .settings
+                    .as_ref()
+                    .and_then(|a| a.connection_id.clone())
+                    .ok_or("Missing connection.")?;
+                ws.running.insert(
+                    run_id,
+                    Task {
+                        started: Instant::now(),
+                        stopping: false,
+                        remote: true,
+                        connection,
+                    },
+                );
+                if ws.active == chat_id {
+                    self.refresh_rows(false);
+                    self.update_hint(w, cx);
+                }
+            }
+            Event::RunEvent { run_id, event } => {
+                self.signal(Signal::Run(run_id, decode(event)), w, cx)
+            }
+            Event::Finished { run_id, result } => {
+                self.signal(Signal::Finished(run_id, result), w, cx)
+            }
+            Event::RequestEvent { id, event } => {
+                if event["phase"].is_string() {
+                    self.sign_in_event(event, w, cx);
+                } else {
+                    self.signal(Signal::App(id, event), w, cx);
+                }
+            }
+            Event::Response { id, result } => {
+                if let Some(owner) = self.ws_mut().link.images.remove(&id) {
+                    self.attached(owner, result, cx);
+                } else {
+                    self.signal(Signal::Result(id, result), w, cx);
+                }
+            }
+            Event::Image { result, .. } => {
+                result?;
+            }
+            Event::Error(e) => return Err(e),
+        }
+        cx.notify();
+        Ok(())
+    }
+}

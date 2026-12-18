@@ -113,6 +113,15 @@ fn parts<'a>(name: &'a str, provider: &str) -> (Option<&'static str>, Option<&'a
 }
 
 fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
+    // DirectWrite can choose the green emoji even with a text variation selector.
+    if mark.starts_with('✳') {
+        return center().size(px(side)).child(
+            svg()
+                .data(embedded("claude-text").expect("Claude text symbol"))
+                .size(px(side * 0.56))
+                .text_color(rgb(color)),
+        );
+    }
     let size = if side <= 21. {
         side * 0.67
     } else {

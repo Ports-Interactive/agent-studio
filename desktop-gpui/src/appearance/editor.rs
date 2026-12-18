@@ -528,10 +528,11 @@ impl Studio {
                 },
                 cx,
             );
-        } else if !self
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.which == Popup::Settings)
+        } else if !self.workspace_settings_open()
+            && !self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.which == Popup::Settings)
         {
             return false;
         } else if self

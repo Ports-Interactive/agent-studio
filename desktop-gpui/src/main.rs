@@ -18,6 +18,7 @@ mod backdrop;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod chat;
+pub mod controls;
 mod engine;
 mod preview;
 mod reasoning;
@@ -28,6 +29,7 @@ mod shell;
 mod state;
 mod transcript;
 mod workflow;
+mod workspace;
 use appearance::*;
 use engine::Catalog;
 use state::Chat;
@@ -94,6 +96,7 @@ struct Menu {
     focus: usize,
 }
 struct Studio {
+    workspace: Option<Box<workspace::Workspace>>,
     data: Catalog,
     chats: Vec<Chat>,
     selected: usize,
@@ -138,8 +141,10 @@ impl Studio {
     fn current(&mut self) -> &mut Chat {
         &mut self.chats[self.selected]
     }
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let data = Catalog::bundled();
+    fn editors(
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextareaState>, Entity<InputState>) {
         let compose = cx.new(|cx| {
             TextareaState::new(w, cx)
                 .placeholder("Message Codex…")
@@ -148,6 +153,10 @@ impl Studio {
         });
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("Search conversations"));
         cx.subscribe_in(&compose, w, |s, _, event: &InputEvent, w, cx| {
+            if s.workspace.is_some() {
+                s.draft_event(event, w, cx);
+                return;
+            }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) && s.menu.is_none() {
                 s.submit(w, cx);
             }
@@ -160,6 +169,10 @@ impl Studio {
         })
         .detach();
         cx.subscribe_in(&search, w, |s, _, event: &InputEvent, w, cx| {
+            if s.workspace.is_some() {
+                s.search_workspace(event, w, cx);
+                return;
+            }
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let q = s.search.read(cx).value().to_lowercase();
                 if let Some(id) = s.visible_chats(&q).first().map(|(i, _)| *i) {
@@ -169,6 +182,16 @@ impl Studio {
             cx.notify();
         })
         .detach();
+        (compose, search)
+    }
+    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let demo = workspace::demo();
+        let data = if demo {
+            Catalog::bundled()
+        } else {
+            Catalog::default()
+        };
+        let (compose, search) = Self::editors(w, cx);
         // The composer consumes Home/End and menu navigation as editing actions
         // before capture_key_down. Only intercept the window's own shortcuts.
         let view = cx.weak_entity();
@@ -201,8 +224,13 @@ impl Studio {
             }
         })
         .detach();
-        let chats = state::examples(&data);
+        let chats = if demo {
+            state::examples(&data)
+        } else {
+            vec![Chat::new("", 0, vec![])]
+        };
         let mut s = Self {
+            workspace: (!demo).then(|| Box::new(workspace::Workspace::new(w, cx))),
             data,
             look: Appearance::new(w, cx),
             chats,
@@ -243,11 +271,15 @@ impl Studio {
         }
         #[cfg(not(target_family = "wasm"))]
         Self::start_meters(w, cx);
+        if !demo {
+            s.begin_workspace(w, cx);
+            return s;
+        }
         if !Self::compact(w) {
             s.focus(w, cx);
         }
         #[cfg(not(target_family = "wasm"))]
-        if let Some(path) = std::env::args_os().nth(1) {
+        if let Some(path) = std::env::args_os().nth(1).filter(|v| v != "--demo") {
             s.open_file(Some(path.into()), cx);
         }
         s
@@ -579,6 +611,10 @@ impl Studio {
         if self.appearance_key(k, w, cx) {
             return;
         }
+        if self.workspace.is_some() {
+            self.workspace_key(k, w, cx);
+            return;
+        }
         let key = k.key.as_str();
         let p = point(w.viewport_size().width / 2., w.viewport_size().height / 2.);
         if !k.modifiers.control && self.slider_key(key, w, cx) {
@@ -728,6 +764,9 @@ impl Studio {
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         w.set_rem_size(ui_px(16.));
+        if self.workspace.is_some() {
+            return self.render_workspace(w, cx);
+        }
         let visible = w.fully_visible_bounds();
         let compact = Self::compact(w);
         let width = f32::from(visible.size.width);
@@ -957,9 +996,33 @@ impl Render for Studio {
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn profile_dir() -> Option<&'static std::path::Path> {
+    use std::{env, path::PathBuf, sync::OnceLock};
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        if workspace::demo() {
+            return None;
+        }
+        if let Some(path) = env::var_os("STUDIO_GPUI_PROFILE") {
+            let path = PathBuf::from(path);
+            return path.is_absolute().then_some(path);
+        }
+        env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+            .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/share")))
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("AgentStudio2").join("profile"))
+    })
+    .as_deref()
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn main() {
-    // The isolated preview has no workspace. Retain its changes in memory.
-    let _appearance = appearance::prepare_device(None);
+    if studio_host::run_helper() {
+        return;
+    }
+    let _appearance = appearance::prepare_device(profile_dir());
     if let Some(path) = std::env::var_os("STUDIO_PREVIEW_LOG") {
         std::panic::set_hook(Box::new(move |panic| {
             let _ = std::fs::write(
@@ -988,7 +1051,14 @@ fn main() {
             }
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Agent Studio 2.0 · GPUI Preview".into()),
+                    title: Some(
+                        if workspace::demo() {
+                            "Agent Studio 2.0 · GPUI Preview"
+                        } else {
+                            "Agent Studio"
+                        }
+                        .into(),
+                    ),
                     appears_transparent: true,
                     ..Default::default()
                 }),

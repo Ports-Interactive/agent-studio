@@ -1,0 +1,475 @@
+//! GPUI controller for authenticated workspaces. The offline catalog is a
+//! separate launch mode and never handles input from this controller.
+use super::*;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+use studio_domain::{
+    self as domain, Chat as Conversation, Drafts, Event as RunEvent, Input as Submission,
+    Properties, Provider, Run as Dispatch, RunOptions, Scratch, Settings, Status, Store, Update,
+    decode, millis, new_id,
+};
+mod commands;
+mod composer;
+mod conversations;
+mod layout;
+mod messages;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+mod panels;
+mod persistence;
+mod probe;
+mod relay;
+mod sidebar;
+
+pub(super) fn demo() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        crate::browser::demo()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::env::var_os("STUDIO_GPUI_DEMO").is_some_and(|v| v == "1")
+            || std::env::args_os()
+                .nth(1)
+                .is_some_and(|v| v == "--demo" || !v.to_string_lossy().starts_with('-'))
+    }
+}
+
+type Reply = Result<Value, String>;
+type Callback = Box<dyn FnOnce(&mut Studio, Reply, &mut Window, &mut Context<Studio>)>;
+
+#[cfg(not(target_family = "wasm"))]
+struct Opened {
+    store: Store,
+    environment_id: String,
+    drafts: Drafts,
+    native: native::Native,
+    follow: Vec<String>,
+    warning: Option<String>,
+}
+
+enum Signal {
+    #[cfg(not(target_family = "wasm"))]
+    Opened(Result<Box<Opened>, String>),
+    Run(String, Result<RunEvent, String>),
+    Finished(String, Reply),
+    #[cfg(not(target_family = "wasm"))]
+    Estimate(String, u64),
+    Result(String, Reply),
+    Full(String, Result<Box<Conversation>, String>),
+    Saved(u64, Result<(), String>),
+    DraftsSaved(u64, Result<(), String>),
+    App(String, Value),
+    #[cfg(not(target_family = "wasm"))]
+    Closed,
+    #[cfg(not(target_family = "wasm"))]
+    Disconnected,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Chats,
+    Connections,
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Panel {
+    Accounts,
+    Models,
+    Effort,
+    Chat(String),
+    Add(Provider),
+    Rename(String),
+    Remove(String),
+    Configure,
+    Folder,
+    Account(String),
+    SignIn(String),
+    Templates,
+    Computers,
+    Usage,
+    Resources,
+    Relay,
+    Question(String),
+}
+
+struct Task {
+    started: Instant,
+    stopping: bool,
+    connection: String,
+    remote: bool,
+}
+
+#[derive(Default)]
+struct SyncState {
+    saving: Option<u64>,
+    drafted: u64,
+    drafting: Option<u64>,
+    timer: bool,
+    fault: Option<String>,
+    draft_fault: Option<String>,
+    closing: bool,
+    #[cfg(not(target_family = "wasm"))]
+    closed: bool,
+    wait: Vec<(u64, Callback)>,
+}
+
+pub(super) struct Workspace {
+    store: Store,
+    drafts: Drafts,
+    #[cfg(not(target_family = "wasm"))]
+    native: Option<native::Native>,
+    environment: String,
+    link: relay::Link,
+    ready: bool,
+    error: Option<String>,
+    warning: Option<String>,
+    sync: SyncState,
+    calls: HashMap<String, Callback>,
+    requests: HashMap<String, String>,
+    running: HashMap<String, Task>,
+    loading: HashSet<String>,
+    statuses: HashMap<String, Value>,
+    models: HashMap<String, Vec<Value>>,
+    usage: HashMap<String, Value>,
+    clis: HashMap<Provider, Value>,
+    signing: HashMap<String, Value>,
+    page: Page,
+    panel: Option<Panel>,
+    field: Entity<InputState>,
+    key_field: Entity<InputState>,
+    folder: Value,
+    answers: HashMap<String, Vec<String>>,
+    question_steps: HashMap<String, usize>,
+    answer_fields: HashMap<String, Entity<InputState>>,
+    active: String,
+    fresh: Scratch,
+    views: HashMap<String, Chat>,
+    expanded: HashSet<String>,
+    attachments: HashMap<String, Vec<Value>>,
+    uploads: HashMap<String, usize>,
+    closed_groups: HashSet<String>,
+    resting: bool,
+    query: String,
+    search_results: Vec<String>,
+    inspect: Option<probe::Probe>,
+}
+
+impl Workspace {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        let field = cx.new(|cx| InputState::new(w, cx));
+        let key_field = cx.new(|cx| InputState::new(w, cx).masked(true));
+        for entity in [&field, &key_field] {
+            cx.subscribe_in(entity, w, |s, _, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    s.accept_panel(w, cx);
+                }
+                cx.notify();
+            })
+            .detach();
+        }
+        let inspect = probe::Probe::start();
+        Self {
+            store: Store::default(),
+            drafts: Drafts::default(),
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            environment: String::new(),
+            link: Default::default(),
+            ready: false,
+            error: None,
+            warning: None,
+            sync: SyncState::default(),
+            calls: HashMap::new(),
+            requests: HashMap::new(),
+            running: HashMap::new(),
+            loading: HashSet::new(),
+            statuses: HashMap::new(),
+            models: HashMap::new(),
+            usage: HashMap::new(),
+            clis: HashMap::new(),
+            signing: HashMap::new(),
+            page: Page::Chats,
+            panel: None,
+            field,
+            key_field,
+            active: String::new(),
+            fresh: Scratch::default(),
+            folder: Value::Null,
+            answers: HashMap::new(),
+            question_steps: HashMap::new(),
+            answer_fields: HashMap::new(),
+            views: HashMap::new(),
+            expanded: HashSet::new(),
+            attachments: HashMap::new(),
+            uploads: HashMap::new(),
+            closed_groups: HashSet::new(),
+            resting: false,
+            query: String::new(),
+            search_results: Vec::new(),
+            inspect,
+        }
+    }
+    fn selected(&self) -> Option<&Conversation> {
+        self.store.get(&self.active)
+    }
+    fn key(&self) -> String {
+        if self.selected().is_some() {
+            format!("chat:{}", self.active)
+        } else {
+            format!("scratch:{}", self.active)
+        }
+    }
+    fn settings(&self) -> &Settings {
+        self.selected()
+            .map(|c| &c.settings)
+            .or(self.fresh.settings.as_ref())
+            .expect("selection initialized after open")
+    }
+    fn location(&self) -> Option<&domain::Location> {
+        if let Some(chat) = self.selected() {
+            chat.location.as_ref()
+        } else {
+            self.fresh.location.as_ref()
+        }
+    }
+    fn connection(&self) -> &str {
+        self.settings().connection_id.as_deref().unwrap_or_default()
+    }
+    fn status(&self, connection: &str) -> &Value {
+        self.statuses.get(connection).unwrap_or(&Value::Null)
+    }
+    fn authenticated(&self, id: &str) -> bool {
+        let state = self.status(id);
+        state["installed"] == true && state["auth"] == "ready" && state["checkFailed"] != true
+    }
+    fn local(&self, id: &str) -> bool {
+        !cfg!(target_family = "wasm")
+            && self.store.meta.fleet.connection(id).is_some_and(|c| {
+                self.store.meta.fleet.host_of(&c.environment_id) == self.environment
+            })
+    }
+    fn provider(&self, id: &str) -> Option<Provider> {
+        self.store.meta.fleet.owner(id).map(|a| a.provider)
+    }
+    fn model_list(&self) -> &[Value] {
+        self.models
+            .get(self.connection())
+            .map_or(&[], Vec::as_slice)
+    }
+    fn model(&self) -> Option<&Value> {
+        let name = &self.settings().model;
+        self.model_list().iter().find(|m| m["id"] == *name)
+    }
+    fn model_label(&self) -> String {
+        let settings = self.settings();
+        self.model()
+            .and_then(|m| m["name"].as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                if settings.model.is_empty() {
+                    "CLI default"
+                } else {
+                    &settings.model
+                }
+            })
+            .to_owned()
+    }
+    fn effort_list(&self) -> Vec<String> {
+        self.model()
+            .and_then(|m| m["reasoningLevels"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    }
+    fn active_run(&self) -> Option<&str> {
+        self.selected().and_then(Conversation::active_run)
+    }
+    fn saving(&self) -> bool {
+        self.sync.saving.is_some() || self.sync.drafting.is_some()
+    }
+    fn reason(&self, id: &str) -> Option<String> {
+        let Some(provider) = self.provider(id) else {
+            return Some("Choose an account.".into());
+        };
+        let label = self
+            .store
+            .meta
+            .fleet
+            .owner(id)
+            .map_or(provider.name(), |a| a.name.as_str());
+        let status = self.status(id);
+        if status.is_null() {
+            Some(format!("Checking {label}…"))
+        } else if status["checkFailed"] == true {
+            Some(format!("{label} is unverified."))
+        } else if status["installed"] != true {
+            Some(format!("{} is unavailable.", provider.name()))
+        } else if status["auth"] == "login" {
+            Some(format!("Sign in to {label}."))
+        } else if status["auth"] != "ready" {
+            Some(format!("{label} is unverified."))
+        } else {
+            None
+        }
+    }
+}
+
+impl Studio {
+    fn ws(&self) -> &Workspace {
+        self.workspace.as_deref().expect("workspace controller")
+    }
+    fn ws_mut(&mut self) -> &mut Workspace {
+        self.workspace.as_deref_mut().expect("workspace controller")
+    }
+    fn warn(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+        self.ws_mut().warning = Some(error.into());
+        cx.notify();
+    }
+    pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        let (send, receive) = async_channel::unbounded();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if let Err(e) = native::Native::start(send) {
+                self.ws_mut().error = Some(e);
+            }
+            let weak = cx.weak_entity();
+            w.on_window_should_close(cx, move |w, cx| {
+                weak.update(cx, |s, cx| s.close_workspace(w, cx))
+                    .unwrap_or(true)
+            });
+        }
+        #[cfg(target_family = "wasm")]
+        self.setup_bridge(w, cx);
+        #[cfg(not(target_family = "wasm"))]
+        cx.spawn_in(w, async move |view, app| {
+            while let Ok(event) = receive.recv().await {
+                if view
+                    .update_in(app, |s, w, cx| s.signal(event, w, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    fn signal(&mut self, signal: Signal, w: &mut Window, cx: &mut Context<Self>) {
+        match signal {
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Opened(result) => match result {
+                Ok(opened) => {
+                    let Opened {
+                        store,
+                        drafts,
+                        native,
+                        environment_id,
+                        follow,
+                        warning,
+                    } = *opened;
+                    let ws = self.ws_mut();
+                    ws.native = Some(native);
+                    ws.store = store;
+                    ws.drafts = drafts;
+                    ws.environment = environment_id;
+                    ws.warning = warning;
+                    ws.ready = true;
+                    self.setup_bridge(w, cx);
+                    self.resume_selection(w, cx);
+                    for id in follow {
+                        self.dispatch(id, None, w, cx);
+                    }
+                    self.flush(w, cx);
+                    self.after_save(
+                        w,
+                        cx,
+                        Box::new(|s, r, w, cx| {
+                            if r.is_ok() {
+                                s.refresh_accounts(w, cx);
+                            }
+                        }),
+                    );
+                }
+                Err(e) => self.ws_mut().error = Some(e),
+            },
+            Signal::Result(ticket, result) => {
+                if let Some(callback) = self.ws_mut().calls.remove(&ticket) {
+                    callback(self, result, w, cx);
+                }
+            }
+            Signal::App(name, data) => self.host_event(&name, data, w, cx),
+            Signal::Run(id, event) => match event {
+                Ok(event) => self.apply_event(&id, event, w, cx),
+                Err(e) => self.warn(format!("Unreadable reply event. {e}"), cx),
+            },
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Estimate(id, estimate) => {
+                let ws = self.ws_mut();
+                if let Some(chat_id) = ws.store.owner(&id).map(str::to_owned)
+                    && let Some(chat) = ws.store.edit(&chat_id)
+                    && let Some(m) = chat
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.run_id.as_ref() == Some(&id))
+                {
+                    Arc::make_mut(m)
+                        .extra
+                        .insert("promptTokensEstimate".into(), json!(estimate));
+                }
+            }
+            Signal::Finished(id, result) => self.finished(&id, result, w, cx),
+            Signal::Saved(revision, result) => self.saved(revision, result, w, cx),
+            Signal::DraftsSaved(rev, result) => {
+                #[cfg(not(target_family = "wasm"))]
+                if result.is_ok()
+                    && let Err(e) = self.ws_mut().saved_drafts()
+                {
+                    self.warn(e, cx);
+                }
+                let state = &mut self.ws_mut().sync;
+                state.drafting = None;
+                match result {
+                    Ok(()) => {
+                        state.drafted = rev;
+                        state.draft_fault = None;
+                    }
+                    Err(e) => {
+                        state.draft_fault = Some(e);
+                        state.closing = false;
+                    }
+                }
+                self.flush(w, cx);
+            }
+            Signal::Full(id, result) => {
+                self.ws_mut().loading.remove(&id);
+                match result.and_then(|chat| self.ws_mut().store.hydrate(*chat)) {
+                    Err(e) => self.warn(e, cx),
+                    Ok(()) => {
+                        if self.ws().active == id {
+                            self.refresh_rows(false);
+                        }
+                    }
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Closed => {
+                self.ws_mut().sync.closed = true;
+                w.remove_window();
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Disconnected => {
+                if !self.ws().sync.closing {
+                    self.ws_mut().error = Some("The Agent Studio host closed.".into());
+                }
+            }
+        }
+        cx.notify();
+    }
+}

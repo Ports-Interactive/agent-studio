@@ -55,7 +55,9 @@ for (let i = 1; i < sections.length - 2; i += 2) {
 assert.equal(count, 17);
 console.log('Verified all', count, 'model prints.');
 
-for (const icon of ['pipette', 'trash', 'import', 'copy-plus', 'clipboard-copy']) {
+for (const icon of ['pipette', 'trash', 'import', 'copy-plus', 'clipboard-copy',
+  'list-plus', 'image', 'images', 'command', 'reply', 'pencil', 'message-square',
+  'circle-alert', 'code', 'square-check']) {
   const input = read('../../node_modules/@lucide/svelte/dist/icons/' + icon + '.svelte');
   const { node } = JSON.parse(input.match(/const iconData = (.+);/)[1]);
   const head = read('../assets/icons/plus.svg').split('>')[0] + '>';

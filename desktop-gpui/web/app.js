@@ -1,8 +1,14 @@
 import { appearanceHost } from './appearance.js';
 
+let installRequest;
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  installRequest = event;
+  window.dispatchEvent(new Event('resize'));
+});
 const boot = document.getElementById('boot');
 const preview = document.getElementById('chart');
-const inspect = new URLSearchParams(location.search).has('qa');
+const inspect = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && new URLSearchParams(location.search).has('qa');
 
 function failed(message) {
   boot.querySelector('span').textContent = message;
@@ -21,6 +27,25 @@ const graphics = new MutationObserver(() => {
 graphics.observe(document.body, { childList: true });
 
 window.studioHost = {
+  install_ready: () => !!installRequest,
+  install() {
+    installRequest?.prompt();
+    installRequest = undefined;
+  },
+  pick_images() {
+    return new Promise((resolve, reject) => {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.multiple = true;
+      picker.accept = 'image/png,image/jpeg,image/webp,image/gif';
+      picker.onchange = () => Promise.all(Array.from(picker.files, async file => ({
+        name: file.name, data: await file.arrayBuffer()
+      }))).then(resolve, reject);
+      picker.oncancel = () => resolve([]);
+      picker.click();
+    });
+  },
+  demo: () => new URLSearchParams(location.search).get('demo') === '1',
   ...appearanceHost,
   inspecting: () => inspect,
   frame(snapshot) {

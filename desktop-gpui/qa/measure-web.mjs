@@ -17,7 +17,7 @@ async function sample(browser) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   };
-  const url = 'http://127.0.0.1:' + server.address().port + '/?qa=1';
+  const url = 'http://127.0.0.1:' + server.address().port + '/?qa=1&demo=1';
   const ctx = await browser.newContext(phone);
   try {
     const page = await ctx.newPage();

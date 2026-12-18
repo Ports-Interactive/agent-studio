@@ -1,0 +1,394 @@
+//! Desktop transport. Initial reads, provider calls and writes never run on the GPUI thread.
+use super::{Opened, Signal};
+use async_channel::Sender;
+use serde_json::{Value, json};
+use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
+use studio_domain::{
+    Chat, Computer, Drafts, Environment, Fields, Meta, Patch, Properties, Run, Store, decode,
+    millis, new_id, uuid,
+};
+use studio_host::{Client, Reply};
+
+const CLOSED: &str = "The Agent Studio host stopped answering.";
+const BATCH_BYTES: u64 = 16 * 1024 * 1024;
+
+pub struct Native {
+    pub client: Client,
+    writes: mpsc::Sender<Write>,
+    events: Sender<Signal>,
+}
+
+enum Write {
+    Save(Patch),
+    Drafts(Drafts),
+    Close,
+}
+
+fn emit(tx: &Sender<Signal>, signal: Signal) {
+    let _ = tx.try_send(signal);
+}
+pub(super) fn call(client: &Client, name: &str, args: Value) -> Result<Value, String> {
+    for reply in client.request(name, args) {
+        if let Reply::Done(result) = reply {
+            return result;
+        }
+    }
+    Err(CLOSED.into())
+}
+
+fn recover(store: &mut Store, host: &Client, environment: &str) -> Result<Vec<String>, String> {
+    let runs = call(host, "live_runs", json!({}))?;
+    let attached: HashSet<(&str, &str)> = runs
+        .as_array()
+        .ok_or("Invalid reply feed.")?
+        .iter()
+        .filter_map(|run| Some((run["conversationId"].as_str()?, run["runId"].as_str()?)))
+        .collect();
+    let pending = store
+        .chats()
+        .filter(|c| c.string("titleStatus") == "pending" || c.running().is_some())
+        .map(|c| c.id.clone())
+        .collect::<Vec<_>>();
+    let mut follow = Vec::new();
+    let meta = store.meta.clone();
+    for id in pending {
+        let mut chat = store.get(&id).expect("pending").clone();
+        let settings = chat.settings.clone();
+        let changed = chat.recover(|message| {
+            let connection = message
+                .settings
+                .as_ref()
+                .unwrap_or(&settings)
+                .connection_id
+                .as_deref()
+                .and_then(|v| meta.fleet.connection(v));
+            let here =
+                connection.is_some_and(|c| meta.fleet.host_of(&c.environment_id) == environment);
+            here && !message
+                .run_id
+                .as_deref()
+                .is_some_and(|run| attached.contains(&(id.as_str(), run)))
+        });
+        if changed {
+            if chat.running().is_none() {
+                store.hold(&id);
+            }
+            *store.edit(&id).expect("pending") = chat;
+        }
+        let active = store
+            .get(&id)
+            .expect("pending")
+            .messages
+            .iter()
+            .filter(|m| m.running())
+            .filter_map(|m| m.run_id.clone())
+            .collect::<Vec<_>>();
+        for run in active {
+            if attached.contains(&(id.as_str(), &run)) {
+                if store.is_light(&id) {
+                    store.hydrate(saved_chat(host, &id)?)?;
+                }
+                store.follow(&id, &run)?;
+                follow.push(run);
+            }
+        }
+    }
+    Ok(follow)
+}
+
+fn saved_chat(client: &Client, id: &str) -> Result<Chat, String> {
+    let mut values = call(client, "read_saved_chats", json!({"ids":[id]}))?;
+    let value = values.get_mut(0).ok_or("Saved chat unavailable.")?.take();
+    let chat: Chat = decode(value)?;
+    if chat.id != id {
+        return Err("Saved conversation changed.".into());
+    }
+    chat.validate()?;
+    Ok(chat)
+}
+
+fn read_workspace(client: &Client) -> Result<(Store, Option<String>), String> {
+    let mut file = call(client, "open_workspace", json!({}))?;
+    if file.get("fresh").is_some() {
+        return Ok((Store::default(), None));
+    }
+    if let Some(whole) = file.get_mut("whole") {
+        if whole.is_null() {
+            return Ok((Store::default(), None));
+        }
+        let mut workspace = Store::open(whole.take())?;
+        workspace.mark_all();
+        return Ok((workspace, None));
+    }
+    let parts = file
+        .get_mut("parts")
+        .ok_or("Unrecognized workspace response.")?;
+    let meta: Meta = decode(parts["rest"].take())?;
+    let mut store = Store::from_meta(meta)?;
+    let records: Vec<(String, u64)> = decode(parts["chats"].take())?;
+    let light = parts["light"] == true;
+    let mut start = 0;
+    while start < records.len() {
+        // Batches control temporary copies, never the size or number of chats.
+        let mut end = start;
+        let mut bytes = 0u64;
+        while end < records.len()
+            && (start == end || bytes.saturating_add(records[end].1) <= BATCH_BYTES)
+        {
+            bytes = bytes.saturating_add(records[end].1);
+            end += 1;
+        }
+        let ids = records[start..end]
+            .iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        let mut list = call(
+            client,
+            "read_workspace_chats",
+            json!({"read":parts["read"],"ids":ids,"light":light}),
+        )?;
+        let rows = list
+            .as_array_mut()
+            .filter(|r| r.len() == ids.len())
+            .ok_or("The saved chat list changed. Reload the workspace.")?;
+        for (mut row, expected) in rows.drain(..).zip(ids) {
+            let (chat, kept): (Chat, Vec<String>) = if light {
+                (decode(row["chat"].take())?, decode(row["kept"].take())?)
+            } else {
+                (decode(row)?, Vec::new())
+            };
+            if &chat.id != expected {
+                return Err("The saved chat order changed.".into());
+            }
+            store.load(chat, kept)?;
+        }
+        start = end;
+    }
+    let warning = parts["lost"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .map(|n| format!("{n} missing chats. Check the disk and sync checkpoint."));
+    Ok((store, warning))
+}
+
+fn install(store: &mut Store, record: &Value) -> Result<String, String> {
+    let id = record["id"].as_str().ok_or("Missing installation ID.")?;
+    let computer = record["computerId"]
+        .as_str()
+        .ok_or("Missing computer ID.")?;
+    uuid(id)?;
+    uuid(computer)?;
+    let name = record["name"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("This computer");
+    let platform = record["platform"].as_str().ok_or("Missing platform.")?;
+    if !store.meta.fleet.computers.iter().any(|c| c.id == computer) {
+        store.meta_mut().fleet.computers.push(Computer {
+            id: computer.into(),
+            name: name.into(),
+            extra: Fields::new(),
+        });
+    }
+    if let Some(env) = store.meta.fleet.environment(id) {
+        if env.computer_id != computer || env.platform != platform {
+            return Err("This installation belongs to a different computer.".into());
+        }
+    } else {
+        let mut extra = Fields::new();
+        if let Some(distribution) = record.get("distribution") {
+            extra.insert("distribution".into(), distribution.clone());
+        }
+        store.meta_mut().fleet.environments.push(Environment {
+            id: id.into(),
+            name: name.into(),
+            computer_id: computer.into(),
+            platform: platform.into(),
+            extra,
+        });
+    }
+    Ok(id.to_owned())
+}
+
+fn save(client: &Client, patch: Patch) -> Result<(), String> {
+    let mut args = json!({"index":patch.index,"order":patch.order,"restore":patch.restore});
+    let mut upsert = Vec::new();
+    let mut staged = None;
+    let mut bytes = 0;
+    for chat in patch.upsert {
+        if bytes >= BATCH_BYTES {
+            let name = staged.get_or_insert_with(new_id);
+            let mut body = json!({"save":name});
+            body["upsert"] = Value::Array(std::mem::take(&mut upsert));
+            call(client, "stage_workspace_chats", body)?;
+            bytes = 0;
+        }
+        // A cheap lower bound for flushing staged groups. Do not serialize just to count.
+        bytes += chat
+            .messages
+            .iter()
+            .flat_map(|m| m.blocks.iter())
+            .map(|b| b.text().len() as u64)
+            .sum::<u64>();
+        upsert.push(json!(chat));
+    }
+    args["upsert"] = Value::Array(upsert);
+    if let Some(name) = staged {
+        args["staged"] = Value::String(name);
+    }
+    call(client, "save_workspace_patch", args).map(|_| ())
+}
+
+fn worker(name: &str, run: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    thread::Builder::new()
+        .name(format!("studio-{name}"))
+        .spawn(run)
+        .map(|_| ())
+        .map_err(|e| format!("Cannot start {name}. {e}"))
+}
+
+impl Native {
+    pub fn start(tx: Sender<Signal>) -> Result<(), String> {
+        worker("open", move || {
+            let opened = Self::open(tx.clone()).map(Box::new);
+            emit(&tx, Signal::Opened(opened));
+        })
+    }
+    fn open(events: Sender<Signal>) -> Result<Opened, String> {
+        let path =
+            crate::profile_dir().ok_or("Set a separate Agent Studio 2.0 profile directory.")?;
+        let client = match std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR") {
+            Some(directory) if std::env::var_os("STUDIO_GPUI_PROFILE").is_some() => {
+                Client::start_with_cli_dir(path, &PathBuf::from(directory))?
+            }
+            Some(_) => return Err("Choose a new profile directory for provider fixtures.".into()),
+            None => Client::start(path)?,
+        };
+        let incoming = client.events();
+        let installation = call(&client, "get_installation", json!({}))?;
+        let (mut store, warning) = read_workspace(&client)?;
+        let environment_id = install(&mut store, &installation)?;
+        let follow = recover(&mut store, &client, &environment_id)?;
+        store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
+        let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
+        let (writes, queue) = mpsc::channel();
+        let writer = client.clone();
+        let tx = events.clone();
+        worker("persistence", move || {
+            for write in queue {
+                match write {
+                    Write::Save(patch) => {
+                        let revision = patch.revision;
+                        emit(&tx, Signal::Saved(revision, save(&writer, patch)));
+                    }
+                    Write::Drafts(drafts) => {
+                        let mut args = json!({});
+                        args["drafts"] = drafts.saved(millis());
+                        emit(
+                            &tx,
+                            Signal::DraftsSaved(
+                                drafts.revision(),
+                                call(&writer, "save_drafts", args).map(|_| ()),
+                            ),
+                        );
+                    }
+                    Write::Close => break,
+                }
+            }
+            writer.shutdown();
+            emit(&tx, Signal::Closed);
+        })?;
+        let tx = events.clone();
+        worker("events", move || {
+            for (name, value) in incoming {
+                if tx.try_send(Signal::App(name, value)).is_err() {
+                    break;
+                }
+            }
+            emit(&tx, Signal::Disconnected);
+        })?;
+        let native = Self {
+            client,
+            writes,
+            events,
+        };
+        Ok(Opened {
+            store,
+            drafts,
+            environment_id,
+            follow,
+            warning,
+            native,
+        })
+    }
+    pub fn save(&self, patch: Patch) -> Result<(), String> {
+        self.writes
+            .send(Write::Save(patch))
+            .map_err(|_| CLOSED.into())
+    }
+    pub fn drafts(&self, drafts: Drafts) -> Result<(), String> {
+        self.writes
+            .send(Write::Drafts(drafts))
+            .map_err(|_| CLOSED.into())
+    }
+    pub fn close(&self) -> Result<(), String> {
+        self.writes.send(Write::Close).map_err(|_| CLOSED.into())
+    }
+    pub fn read(&self, id: String) -> Result<(), String> {
+        let host = self.client.clone();
+        let events = self.events.clone();
+        worker("retrieve", move || {
+            let result = saved_chat(&host, &id);
+            emit(&events, Signal::Full(id, result.map(Box::new)));
+        })
+    }
+    pub fn request(&self, ticket: String, method: &str, args: Value) -> Result<(), String> {
+        let channel = self.client.request(method, args);
+        let events = self.events.clone();
+        worker("response", move || {
+            for reply in channel {
+                match reply {
+                    Reply::Event(data) => emit(&events, Signal::App(ticket.clone(), data)),
+                    Reply::Done(result) => {
+                        emit(&events, Signal::Result(ticket, result));
+                        return;
+                    }
+                }
+            }
+            emit(&events, Signal::Result(ticket, Err(CLOSED.into())));
+        })
+    }
+    pub fn run(&self, run_id: String, prepared: Option<Run>) -> Result<(), String> {
+        let client = self.client.clone();
+        let events = self.events.clone();
+        worker("reply", move || {
+            let result = (|| {
+                let channel = if let Some(run) = prepared {
+                    let args = run.args()?;
+                    let input = args["request"]["messages"]
+                        .as_array()
+                        .ok_or("Missing conversation history.")?;
+                    let estimate =
+                        studio_domain::estimated_tokens(&run.chat.settings.instructions, input);
+                    emit(&events, Signal::Estimate(run_id.clone(), estimate));
+                    client.request("run_agent", args)
+                } else {
+                    client.request("follow_run", json!({"runId":run_id}))
+                };
+                for reply in channel {
+                    match reply {
+                        Reply::Event(value) => {
+                            let event = decode(value);
+                            if events.try_send(Signal::Run(run_id.clone(), event)).is_err() {
+                                return Err(CLOSED.into());
+                            }
+                        }
+                        Reply::Done(result) => return result,
+                    }
+                }
+                Err(CLOSED.into())
+            })();
+            emit(&events, Signal::Finished(run_id, result));
+        })
+    }
+}

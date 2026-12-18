@@ -1,0 +1,572 @@
+use super::*;
+
+impl Studio {
+    pub(crate) fn workspace_settings_open(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.page == Page::Settings && ws.panel.is_none())
+    }
+    pub(super) fn action(
+        &self,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let p = palette();
+        let name = name.into();
+        let id = id.into();
+        row()
+            .id(id.clone())
+            .when_some(self.ws().inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds(id))
+            })
+            .aria_label(name)
+            .cursor_pointer()
+            .flex_none()
+            .rounded(radius(7.))
+            .hover(move |d| d.bg(rgba(p.hover)))
+            .active(move |d| d.bg(rgba(p.active)))
+            .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                run(s, w, cx);
+                cx.notify();
+            }))
+    }
+    pub(super) fn symbol(
+        &self,
+        id: impl Into<SharedString>,
+        name: &'static str,
+        glyph: &'static str,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        self.action(id, name, cx, run)
+            .size(control_px(32.))
+            .justify_center()
+            .child(icon(glyph, 16., palette().muted))
+            .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+    }
+    pub(super) fn pill(
+        &self,
+        id: impl Into<SharedString>,
+        name: &'static str,
+        strong: bool,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let p = palette();
+        self.action(id, name, cx, run)
+            .h(control_px(32.))
+            .px(control_px(12.))
+            .justify_center()
+            .bg(rgb(if strong { p.accent } else { p.fill }))
+            .hover(move |d| d.bg(rgb(if strong { p.accent_strong } else { p.strong })))
+            .child(title(name, 12., if strong { p.accent_fg } else { p.txt }))
+    }
+    pub(super) fn visit(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.ws().page;
+        if previous == Page::Settings && page != previous {
+            self.leave_appearance(cx);
+        }
+        self.capture_draft(cx);
+        self.ws_mut().page = page;
+        self.ws_mut().panel = None;
+        self.drawer = false;
+        self.stop_scroll();
+        self.flush(w, cx);
+        match page {
+            Page::Chats => self.focus(w, cx),
+            Page::Connections => {
+                self.overlay_focus.focus(w, cx);
+                self.refresh_accounts(w, cx);
+            }
+            Page::Settings => self.enter_appearance(w, cx),
+        }
+        cx.notify();
+    }
+    pub(super) fn toggle_nav(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if Self::compact(w) {
+            self.drawer = !self.drawer;
+        } else {
+            self.collapsed = !self.collapsed;
+        }
+        cx.notify();
+    }
+    pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ws().ready {
+            return;
+        }
+        let ctrl = k.modifiers.control;
+        match (ctrl, k.key.as_str()) {
+            (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
+            (false, "escape") if self.drawer => self.drawer = false,
+            (false, "escape") if self.ws().page != Page::Chats => self.visit(Page::Chats, w, cx),
+            (true, "n") => self.new_chat(None, w, cx),
+            (true, "b") => self.toggle_nav(w, cx),
+            (true, ",") => self.visit(
+                if self.ws().page == Page::Settings {
+                    Page::Chats
+                } else {
+                    Page::Settings
+                },
+                w,
+                cx,
+            ),
+            (true, "k") => {
+                if Self::compact(w) {
+                    self.drawer = true
+                } else {
+                    self.collapsed = false
+                }
+                self.search.update(cx, |e, cx| e.focus(w, cx));
+            }
+            (true, "end") => self.refresh_rows(true),
+            (true, "home") => {
+                self.chat().scroll.pause_following_tail();
+                self.chat().scroll.scroll_to_reveal_item(0);
+            }
+            _ => return,
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+    fn app_bar(&self, compact: bool, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let name = match ws.page {
+            Page::Connections => "Connections",
+            Page::Settings => "Settings",
+            Page::Chats => ws
+                .selected()
+                .map(|c| c.title.as_str())
+                .unwrap_or("New conversation"),
+        };
+        let mut bar = row()
+            .h(zoom_px(if compact { 48. } else { 44. }))
+            .pl(zoom_px(8.))
+            .w_full()
+            .flex_none()
+            .gap(zoom_px(4.))
+            .when(self.collapsed || compact, |d| {
+                d.child(self.symbol(
+                    "open-nav",
+                    "Open conversations",
+                    "panel-left",
+                    cx,
+                    Self::toggle_nav,
+                ))
+            })
+            .child(
+                row()
+                    .window_control_area(WindowControlArea::Drag)
+                    .h_full()
+                    .min_w_0()
+                    .flex_1()
+                    .child(title(name.to_owned(), 13., p.txt).truncate()),
+            );
+        if compact {
+            return bar
+                .child(
+                    self.symbol("mobile-new", "New conversation", "plus", cx, |s, w, cx| {
+                        s.new_chat(None, w, cx)
+                    }),
+                )
+                .pr(zoom_px(9.));
+        }
+        if cfg!(target_family = "wasm") {
+            return bar;
+        }
+        for (id, area, glyph) in [
+            ("Minimize", WindowControlArea::Min, "minus"),
+            ("Maximize", WindowControlArea::Max, "square"),
+            ("Close", WindowControlArea::Close, "x"),
+        ] {
+            bar = bar.child(
+                self.action(id, id, cx, move |_s, w, _cx| match id {
+                    "Minimize" => w.minimize_window(),
+                    "Maximize" => w.zoom_window(),
+                    _ =>
+                    {
+                        #[cfg(not(target_family = "wasm"))]
+                        if _s.close_workspace(w, _cx) {
+                            w.remove_window();
+                        }
+                    }
+                })
+                .window_control_area(area)
+                .h_full()
+                .w(zoom_px(46.))
+                .rounded_none()
+                .justify_center()
+                .hover(move |d| {
+                    d.bg(if id == "Close" {
+                        rgba((p.alert << 8) | 255)
+                    } else {
+                        rgba(p.hover)
+                    })
+                })
+                .child(icon(
+                    glyph,
+                    if id == "Maximize" { 13. } else { 16. },
+                    p.muted,
+                )),
+            );
+        }
+        let _ = w;
+        bar
+    }
+    fn chat_header(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let settings = ws.settings();
+        let fleet = &ws.store.meta.fleet;
+        let connection = fleet.connection(ws.connection());
+        let device = connection
+            .and_then(|c| fleet.environment(&c.environment_id))
+            .or_else(|| fleet.environment(&ws.environment));
+        let computer = device.map_or_else(|| "Computer".into(), |e| e.name.clone());
+        let folder = ws
+            .location()
+            .filter(|v| !v.path.is_empty())
+            .map(|v| {
+                v.path
+                    .trim_end_matches(['\\', '/'])
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .unwrap_or_else(|| "Standalone".into());
+        let agent = ws.agent_label();
+        let mut bar = row()
+            .h(control_px(if compact { 43. } else { 48. }))
+            .gap(zoom_px(if compact { 1. } else { 7. }))
+            .px(zoom_px(if compact { 6. } else { 16. }))
+            .w_full()
+            .flex_none()
+            .border_b_1()
+            .border_color(rgb(p.line));
+        for (i, (name, glyph, panel)) in [
+            (computer, "laptop", Panel::Computers),
+            (folder, "message-circle", Panel::Folder),
+            (agent, "bot", Panel::Accounts),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 && !compact {
+                bar = bar.child(
+                    div()
+                        .w(px(1.))
+                        .h(control_px(18.))
+                        .bg(rgb(p.line))
+                        .flex_none(),
+                );
+            }
+            let control = self
+                .action(
+                    format!("location-{i}"),
+                    name.clone(),
+                    cx,
+                    move |s, w, cx| s.show_panel(panel.clone(), w, cx),
+                )
+                .flex_shrink(1.)
+                .min_w_0()
+                .max_w(ui_px(if compact {
+                    120.
+                } else if i == 2 {
+                    280.
+                } else {
+                    220.
+                }))
+                .h(control_px(32.))
+                .gap(zoom_px(6.))
+                .px(zoom_px(if compact { 4. } else { 8. }))
+                .when(i != 2 || ws.account_color().is_none(), |d| {
+                    d.child(icon(glyph, 15., p.muted))
+                })
+                .when(i == 2 && ws.account_color().is_some(), |d| {
+                    d.child(provider_mark(
+                        settings.provider.id(),
+                        ws.account_color(),
+                        20.,
+                    ))
+                })
+                .child(
+                    label(name, if compact { 12. } else { 13. }, p.txt)
+                        .truncate()
+                        .min_w_0(),
+                )
+                .when(!compact, |d| d.child(icon("chevron-down", 12., p.dim)));
+            bar = bar.child(control);
+        }
+        bar.child(fill_space())
+            .when(!compact && ws.selected().is_some(), |d| {
+                d.child(
+                    self.symbol("go-first", "First message", "arrow-up", cx, |s, _, _| {
+                        s.chat().scroll.pause_following_tail();
+                        s.chat().scroll.scroll_to_reveal_item(0);
+                    }),
+                )
+            })
+            .child(self.symbol(
+                "chat-settings",
+                "Chat settings",
+                "sliders-horizontal",
+                cx,
+                |s, w, cx| s.show_panel(Panel::Configure, w, cx),
+            ))
+    }
+    fn notice(&self, text: &str, retry: bool, cx: &Context<Self>) -> Div {
+        let p = palette();
+        row()
+            .w_full()
+            .gap(zoom_px(8.))
+            .px(zoom_px(14.))
+            .py(zoom_px(7.))
+            .bg(rgb(p.layer))
+            .child(icon("triangle-alert", 14., p.orange))
+            .child(label(text.to_owned(), 12., p.txt).flex_1().min_w_0())
+            .when(retry, |d| {
+                d.child(self.pill("save-again", "Retry", false, cx, Self::retry_save))
+            })
+            .when(!retry, |d| {
+                d.child(self.symbol("close-warning", "Dismiss", "x", cx, |s, _, _| {
+                    s.ws_mut().warning = None
+                }))
+            })
+    }
+    pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let visible = w.fully_visible_bounds();
+        let (width, height) = (
+            f32::from(visible.size.width),
+            f32::from(visible.size.height),
+        );
+        let p = palette();
+        let compact = Self::compact(w);
+        let side = if self.collapsed || compact {
+            0.
+        } else {
+            (self.side * zoom()).min(width * 0.36)
+        };
+        if !compact {
+            self.drawer = false;
+        }
+        self.advance_scroll(w);
+        let mut root = row()
+            .size_full()
+            .relative()
+            .bg(rgb(p.nav))
+            .text_color(rgb(p.txt))
+            .font_family(interface_font())
+            .text_size(ui_px(13.))
+            .line_height(ui_px(19.))
+            .overflow_hidden();
+        if self.ws().ready && self.ws().error.is_none() {
+            if side > 0. {
+                root = root
+                    .child(self.navigation(side, w, cx))
+                    .child(self.grip(1, cx));
+            }
+            let mut middle = col()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .child(self.app_bar(compact, w, cx));
+            let inset = if compact { 0. } else { f32::from(zoom_px(12.)) };
+            let available = width - side - if side > 0. { 4. } else { inset } - inset;
+            let high = height - inset - f32::from(zoom_px(if compact { 48. } else { 44. }));
+            let mut frame = col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .bg(rgb(p.bg))
+                .overflow_hidden()
+                .relative()
+                .when(!compact, |d| {
+                    d.mr(px(inset))
+                        .mb(px(inset))
+                        .when(side == 0., |d| d.ml(px(inset)))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .rounded(radius(12.))
+                        .shadow_md()
+                });
+            let ws = self.ws();
+            if let Some(e) = ws.sync.fault.as_ref().or(ws.sync.draft_fault.as_ref()) {
+                frame = frame.child(self.notice(e, true, cx));
+            } else if let Some(e) = &ws.warning {
+                frame = frame.child(self.notice(e, false, cx));
+            }
+            match ws.page {
+                Page::Chats => {
+                    frame = frame
+                        .child(self.chat_header(compact, cx))
+                        .child(self.feed(available, compact, cx))
+                        .child(self.editor(available, compact, w, cx));
+                }
+                Page::Settings => {
+                    frame = frame.child(self.appearance_panel(available - 2., high - 2., cx))
+                }
+                Page::Connections => frame = frame.child(self.accounts(available, w, cx)),
+            }
+            middle = middle.child(frame);
+            root = root.child(middle);
+            if self.drawer {
+                root = root
+                    .child(
+                        div()
+                            .id("dismiss-drawer")
+                            .absolute()
+                            .inset_0()
+                            .bg(rgba(0x00000087))
+                            .occlude()
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.drawer = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h_full()
+                            .occlude()
+                            .bg(rgb(p.nav))
+                            .child(self.navigation((width - 44.).min(320.), w, cx)),
+                    );
+            }
+            if let Some(panel) = &self.ws().panel {
+                root = root.child(self.workspace_panel(panel, width, height, cx));
+            }
+            root = root
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                    if s.drag == 1 {
+                        if e.pressed_button.is_none() {
+                            s.drag = 0;
+                            return;
+                        }
+                        s.side = (f32::from(e.position.x) / zoom()).clamp(206., 400.);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = 0));
+        } else {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let message = self
+                    .ws()
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Opening workspace…".into());
+                root = root.child(
+                    col().size_full().child(self.app_bar(false, w, cx)).child(
+                        center()
+                            .flex_1()
+                            .w_full()
+                            .gap(zoom_px(12.))
+                            .child(mark(24., p.accent))
+                            .child(label(message, 14., p.sub)),
+                    ),
+                );
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                root = root.child(self.login(width, height, cx));
+            }
+        }
+        root = root.child(self.probe(w, cx));
+        #[cfg(target_family = "wasm")]
+        {
+            div().size_full().bg(rgb(p.nav)).child(
+                root.absolute()
+                    .left(visible.origin.x)
+                    .top(visible.origin.y)
+                    .w(visible.size.width)
+                    .h(visible.size.height),
+            )
+        }
+        #[cfg(not(target_family = "wasm"))]
+        root
+    }
+    fn probe(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let ws = self.ws();
+        let probe = ws.inspect.clone();
+        let report=probe.as_ref().map(|_|json!({
+            "ready":ws.ready,"error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
+            "saving":ws.saving()||ws.store.unsaved(),"running":ws.running.len(),"chats":ws.store.order().len(),
+            "panel":ws.panel.is_some(),"page":format!("{:?}",ws.page),"drawer":self.drawer,
+            "messages":ws.selected().map_or(0,|c|c.messages.len()),"available":ws.statuses.values().filter(|v|v["auth"]=="ready").count(),
+            "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
+            "models":if ws.ready{ws.model_list().len()}else{0},"session":self.session,
+            "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
+            ,"provider":ws.ready.then(||ws.settings().provider.id()),
+            "outcome":ws.selected().and_then(|c|c.messages.last()).map(|m|m.status),
+            "questions":ws.selected().and_then(Conversation::running).map_or(0,|m|m.list("questions").iter().filter(|v|v["status"]=="pending").count())
+        }));
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                if let (Some(probe), Some(report)) = (probe, report) {
+                    probe.paint(report, window);
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    browser::ready();
+                }
+            },
+        )
+        .absolute()
+        .size(px(1.))
+    }
+}
+
+impl Workspace {
+    pub(super) fn agent_label(&self) -> String {
+        let settings = self.settings();
+        let provider = settings.provider.name();
+        let fleet = &self.store.meta.fleet;
+        if let Some(connection) = fleet.connection(self.connection())
+            && let Some(account) = fleet.account(&connection.account_id)
+            && fleet
+                .connections
+                .iter()
+                .filter(|c| {
+                    c.environment_id == connection.environment_id
+                        && self.provider(&c.id) == Some(account.provider)
+                })
+                .nth(1)
+                .is_some()
+        {
+            format!("{provider} · {}", account.name)
+        } else {
+            provider.to_owned()
+        }
+    }
+    pub(super) fn account_color(&self) -> Option<&str> {
+        let owner = self.store.meta.fleet.owner(self.connection())?;
+        let connection = self.store.meta.fleet.connection(self.connection())?;
+        self.store
+            .meta
+            .fleet
+            .connections
+            .iter()
+            .filter(|c| {
+                c.environment_id == connection.environment_id
+                    && self.provider(&c.id) == Some(owner.provider)
+            })
+            .nth(1)?;
+        Some(
+            self.store
+                .meta
+                .list("accountColors")
+                .iter()
+                .find(|v| v["accountId"] == owner.id)
+                .and_then(|v| v["color"].as_str())
+                .unwrap_or("blue"),
+        )
+    }
+}

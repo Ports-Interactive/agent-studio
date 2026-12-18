@@ -161,4 +161,13 @@ impl Viewer {
     pub async fn disconnect(&self) -> Test<()> {
         self.relay.disconnect().await.map_err(error)
     }
+    pub async fn get_pref(&self, key: &str) -> Test<Option<String>> {
+        self.relay.read_preference(key).await.map_err(error)
+    }
+    pub async fn set_pref(&self, key: &str, value: Option<String>) -> Test<()> {
+        self.relay
+            .write_preference(key, value.as_deref())
+            .await
+            .map_err(error)
+    }
 }

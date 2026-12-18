@@ -182,6 +182,12 @@ async function journey(engine) {
     const long = 'Hello 🌍\n'.repeat(16_384);
     await call(a, 'edit', draft, long);
     await call(a, 'save');
+    assert.equal(await call(a, 'get_pref', ':session'), undefined);
+    await call(a, 'set_pref', ':session', long);
+    assert.ok((await call(a, 'get_pref', ':session')) === long);
+    await call(a, 'set_pref', ':session', undefined);
+    assert.equal(await call(a, 'get_pref', ':session'), undefined);
+    await call(a, 'set_pref', ':index', long);
     await call(a, 'poll');
     await server.restart();
     server.offline = true;
@@ -191,6 +197,7 @@ async function journey(engine) {
     server.offline = false;
     assert.equal(await login(b), 'ready');
     assert.equal(await call(b, 'device'), device);
+    assert.ok((await call(b, 'get_pref', ':index')) === long);
     assert.equal(await call(b, 'count'), 2);
     assert.ok((await call(b, 'draft', draft)) === long);
     const before = server.counts.get('POST /v1/state/chats');
@@ -232,11 +239,15 @@ async function journey(engine) {
     assert.equal(await call(c, 'workspace'), privateUser.workspace.id);
     assert.equal(await call(c, 'count'), 0);
     assert.equal(await call(c, 'draft', draft), undefined);
+    assert.equal(await call(c, 'get_pref', ':index'), undefined);
     await a.waitForFunction(() => window.view.notified());
     assert.equal(await call(a, 'connected'), false);
     await assert.rejects(call(a, 'save'), /SignedOut/);
+    await assert.rejects(call(a, 'get_pref', ':index'), /SignedOut/);
+    await assert.rejects(call(b, 'set_pref', ':index', 'stale'), /SignedOut/);
     assert.deepEqual(await keys(c), [':session']);
     await call(c, 'edit', 'scratch:' + first.id, 'member only');
+    await call(c, 'set_pref', 'test', 'member only');
     await call(c, 'poll');
     await host.call('v1/workspace-admin/workspaces/' + privateUser.workspace.id + '/rotate', {});
     await assert.rejects(call(c, 'poll'), /SignedOut/);
@@ -247,6 +258,7 @@ async function journey(engine) {
     await call(c, 'poll');
     assert.equal(await call(c, 'count'), 4);
     assert.equal(await call(c, 'draft', 'scratch:' + first.id), 'draft A');
+    await call(c, 'set_pref', 'test', 'owner only');
     await call(c, 'disconnect');
     assert.equal(await login(c), 'SignedOut');
     assert.deepEqual(await keys(c), []);

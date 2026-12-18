@@ -18,6 +18,7 @@ use web_sys::{
 const DATABASE: &str = "studio-gpui.relay";
 const OBJECTS: &str = "workspace";
 const SESSION: &str = ":session";
+const PREFERENCE: &str = ":preference:";
 
 #[derive(Serialize, Deserialize)]
 struct Scope {
@@ -153,6 +154,62 @@ fn put(store: &IdbObjectStore, key: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+impl Relay {
+    /// Device-local data that must be discarded with the current verified workspace.
+    /// This does not advance the synchronization checkpoint or enable offline sign-in.
+    pub async fn read_preference(&self, key: &str) -> Result<Option<String>> {
+        let key = JsValue::from_str(&format!("{PREFERENCE}{key}"));
+        let pending = Rc::new(RefCell::new(None));
+        let reader = pending.clone();
+        self.preference_transaction(move |store| {
+            *reader.borrow_mut() = Some(storage(store.get(&key))?);
+            Ok(())
+        })
+        .await?;
+        let request = pending.borrow_mut().take().ok_or(Error::Storage)?;
+        let value = storage(request.result())?;
+        if value.is_undefined() {
+            Ok(None)
+        } else {
+            value.as_string().map(Some).ok_or(Error::Storage)
+        }
+    }
+
+    /// Replace one preference, or delete it with None. A stale tab cannot write even
+    /// when it held a verified handle before another tab changed workspaces.
+    pub async fn write_preference(&self, key: &str, value: Option<&str>) -> Result<()> {
+        let key = JsValue::from_str(&format!("{PREFERENCE}{key}"));
+        let value = value.map(JsValue::from_str);
+        self.preference_transaction(move |store| {
+            if let Some(data) = &value {
+                storage(store.put_with_key(data, &key))?;
+            } else {
+                storage(store.delete(&key))?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn preference_transaction(
+        &self,
+        mut work: impl FnMut(&IdbObjectStore) -> Result<()> + 'static,
+    ) -> Result<()> {
+        self.ensure_current()?;
+        let relay = self.clone();
+        guarded(self.epoch().to_owned(), move |store, session| {
+            relay.ensure_current()?;
+            let scope = session.ok_or(Error::WorkspaceChanged)?;
+            if scope.generation != relay.epoch() || scope.binding != *relay.binding() {
+                return Err(Error::WorkspaceChanged);
+            }
+            work(store)
+        })
+        .await?;
+        self.ensure_current()
+    }
+}
+
 /// Commit a subset and advance the stamp in one transaction. A competing tab cannot
 /// make a chat disappear by overwriting the index with a stale list of ids.
 pub(crate) async fn write(
@@ -227,6 +284,11 @@ pub(crate) async fn read(
             }
             let cursor = storage(value.dyn_into::<IdbCursorWithValue>())?;
             let key = storage(cursor.key())?.as_string().ok_or(Error::Storage)?;
+            // Never request preference bodies for checkpoint or draft restoration.
+            if key.starts_with(PREFERENCE) {
+                storage(cursor.continue_())?;
+                return Ok(());
+            }
             let value = storage(cursor.value())?;
             if key == SESSION {
                 let scope: Scope = serde_json::from_str(&value.as_string().ok_or(Error::Storage)?)

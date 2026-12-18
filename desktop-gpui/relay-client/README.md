@@ -37,6 +37,8 @@ async fn open(input: Option<&str>) -> studio_relay::Result<Option<(studio_relay:
 
 Keep `relay.on_session_end(move || { /* clear visible state and return to sign-in */ })?` alive on web. Explicit sign-out calls `relay.disconnect().await`. Remove the replica, composer, dialogs, host list, commands and drafts from memory immediately, even if the server is unavailable. Likewise on any `error.session_ended()` or once `!relay.is_connected()`. `error.transient()` on a read means retain the session and reconnect. Never automatically replay a submitted job, including one with an ambiguous response.
 
+On web, use `relay.read_preference(key).await` for per-workspace device data, for example cached usage readings. It returns `Result<Option<String>>`. Use `relay.write_preference(key, Some(&text)).await` to replace one entry, and `None` to delete it. Both check the session inside an IndexedDB transaction. A workspace switch or sign-out removes all these local entries. The checkpoint's cursor skips their bodies, and preference writes never change its revision. Device-wide appearance settings belong outside this database.
+
 ## Synchronization
 
 Native creates `Replica::new(&relay)` or restores a checkpoint. Web calls `Replica::load` after server verification. Hydrate settings from `replica.meta()`, rows from `replica.chats()` and drafts from `replica.drafts()` immediately after loading. The first poll returns changes since the checkpoint. Each subsequent poll returns only changed records. On a newly paired client, show each page as it arrives. A complete idle tick performs a revision GET only.

@@ -33,7 +33,7 @@ async function execute(program, args, env = process.env, records = false) {
   if (code !== 0) throw new Error(program + " failed with " + (signal || code));
 }
 
-function environment(dir) {
+export function environment(dir) {
   const env = {};
   for (const key of [
     "SystemRoot", "WINDIR", "COMSPEC", "COMPUTERNAME", "HOSTNAME", "OS", "PATHEXT",

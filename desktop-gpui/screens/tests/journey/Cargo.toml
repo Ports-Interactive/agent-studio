@@ -1,0 +1,18 @@
+[package]
+name = "studio-screens-journey"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+studio-screens = { path = "../.." }
+studio-host = { path = "../../../host" }
+studio-domain = { path = "../../../domain" }
+studio-bridge = { path = "../../../bridge" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "macros"] }
+
+[profile.dev]
+debug = 0

@@ -57,6 +57,12 @@ cargo fmt --check
 cargo test --offline --locked
 cargo clippy --offline --locked --all-targets -- -D warnings
 cargo clippy --offline --locked --target wasm32-unknown-unknown -- -D warnings
+node verify.mjs
+node browser-check.mjs
 ```
 
 The Windows suite covers a 5,000-level tree without recursive descent, matching and folding, numeric names, stale replies, rollback, cross-computer and WSL boundaries, legacy hosts, selection, suspended and offline reads, cancellation, removal, large output, interleaved escape sequences and gesture thresholds. These are synthetic controller tests. They do not verify GPUI layout or a physical touchscreen.
+
+`verify.mjs` runs the Rust checks, then starts a local and a remote native host with fresh marked profiles and an empty CLI directory. The remote host uses the production desktop bridge in isolated mode and a real temporary 1.x relay bound only to loopback. Pairing uses an anonymous pipe and a disposable key. Once the remote computer has advertised a successful heartbeat, the controller edits both trees, reopens screens and saved data, checks bad moves and duplicate names, reads stdout, stderr and a nonzero exit code, stops another running process and removes its log. The only actions are synthetic shell scripts defined in `tests/journey/src/main.rs`.
+
+`browser-check.mjs` builds the same controller and browser relay client to WebAssembly, starts fresh disposable computers and sends the remote actions from Chromium and WebKit with iPhone emulation. It verifies saved data, grouping, real shell output, cancellation and removal. The tests require Node.js 24, the project dependencies and Playwright browsers, the Rust dependencies in Cargo's cache and the matching wasm-bindgen from the GPUI web build or `GPUI_BINDGEN`. No installed provider, user workspace, persistent pairing or public server participates. Neither harness opens the GPUI shell.

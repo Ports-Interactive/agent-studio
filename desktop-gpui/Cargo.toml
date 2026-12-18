@@ -4,6 +4,10 @@ version = "2.0.0-dev.1"
 edition = "2024"
 publish = false
 
+[features]
+# Compiled only for explicit, isolated terminal-login checks in qa/installed.mjs.
+verify-installed = []
+
 [workspace]
 members = ["domain"]
 default-members = [".", "domain"]

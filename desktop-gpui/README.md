@@ -21,6 +21,19 @@ cargo run --release --locked -- "Sample conversation.json"
 
 The executable is `studio-gpui.exe` in Cargo's release directory. It embeds the demo data, fonts, icons and chart. The preview can run alongside the installed app. There is no server to start.
 
+## Live provider verification
+
+Use this only with permission to consume the local terminal login's quota. From `desktop-gpui` on Windows, build the opt-in binary and run only the requested provider checks. Claude also accepts `--haiku` after the consent flag. Omit it for the default model.
+
+```powershell
+cargo build --release --locked -p studio-gpui --features verify-installed
+node qa/installed.mjs codex --use-installed-login
+node qa/installed.mjs claude --use-installed-login --haiku
+node qa/installed.mjs gemini --use-installed-login
+```
+
+Each run creates a separate profile and project under ignored artifacts, starts the Windows window on a private desktop, exercises a fresh conversation and continuation across a restart, and checks the saved v4 chat. The QA build disables relay, setup, external actions and tool use in this mode. It uses installed CLI authentication. A real CLI can create its own session history. No keys, login data or installed workspace files are inputs to the script. This is excluded from ordinary verification. Build again without the feature for the standard executable.
+
 ## Browser and PWA preview
 
 The same Rust chat, composer, pickers, Markdown and workflow also build for WebAssembly. The browser supplies the canvas, file picker, clipboard and a sandboxed frame for the bundled chart. Use a browser with WebGPU or WebGL 2. Windows resource meters and the native backdrop capture stay on Windows. This is a local experiment with sample data. It has no sign-in or relay connection. Reloading resets chats and drafts.

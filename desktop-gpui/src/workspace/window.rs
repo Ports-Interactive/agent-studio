@@ -8,7 +8,7 @@ use studio_platform::{Event, Options, Shell};
 
 pub(super) struct WindowLink {
     pub(super) shell: Shell,
-    hwnd: Option<isize>,
+    pub(super) hwnd: Option<isize>,
     updates: mpsc::Sender<(bool, Option<String>)>,
     hidden: bool,
     shows: u64,
@@ -22,7 +22,9 @@ impl WindowLink {
         client: &Client,
         events: &Sender<Signal>,
     ) -> Result<Self, String> {
-        let options = if std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_some() {
+        let options = if std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_some()
+            || native::installed_verification().is_some()
+        {
             Options::isolated()
         } else {
             Options::default()

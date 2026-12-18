@@ -553,6 +553,11 @@ impl Studio {
             "saving":ws.saving()||ws.store.unsaved(),"running":ws.running.len(),"chats":ws.store.order().len(),
             "panel":ws.panel.is_some(),"page":format!("{:?}",ws.page),"drawer":self.drawer,
             "messages":ws.selected().map_or(0,|c|c.messages.len()),"available":ws.statuses.values().filter(|v|v["auth"]=="ready").count(),
+            "auth": if ws.ready {
+                match ws.status(ws.connection())["auth"].as_str(){
+                    Some("ready")=>"ready", Some("login")=>"login", Some(_)=>"unverified", None=>"pending"
+                }
+            } else { "pending" },
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),

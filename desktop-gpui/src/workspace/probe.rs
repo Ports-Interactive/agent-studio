@@ -14,7 +14,8 @@ impl Probe {
     #[cfg(not(target_family = "wasm"))]
     pub fn start() -> Option<Self> {
         if std::env::var_os("STUDIO_GPUI_PROBE").is_none()
-            || std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_none()
+            || (std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_none()
+                && native::installed_verification().is_none())
             || std::env::var_os("STUDIO_GPUI_PROFILE").is_none()
         {
             return None;
@@ -24,14 +25,16 @@ impl Probe {
         std::thread::Builder::new()
             .name("qa-frames".into())
             .spawn(move || {
-                if !dir.join(".studio-qa").is_file() {
-                    return;
-                }
+                let marker = if native::installed_verification().is_some() {
+                    ".studio-installed-clis"
+                } else {
+                    ".studio-qa"
+                };
                 let target = dir.join("tmp").join("geometry.json");
                 let work = target.with_extension("new");
                 let mut last = Value::Null;
                 for frame in rx {
-                    if last == frame {
+                    if last == frame || !dir.join(marker).is_file() {
                         continue;
                     }
                     if let Ok(bytes) = serde_json::to_vec(&frame)

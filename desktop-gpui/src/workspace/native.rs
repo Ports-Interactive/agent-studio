@@ -28,6 +28,18 @@ enum Write {
 fn emit(tx: &Sender<Signal>, signal: Signal) {
     let _ = tx.try_send(signal);
 }
+/// Only the opt-in test build can start an isolated terminal login check.
+pub(super) fn installed_verification() -> Option<&'static str> {
+    static FLAG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FLAG.get_or_init(|| {
+        if cfg!(feature = "verify-installed") {
+            std::env::var("STUDIO_GPUI_VERIFY_INSTALLED").ok()
+        } else {
+            None
+        }
+    })
+    .as_deref()
+}
 pub(super) fn call(client: &Client, name: &str, args: Value) -> Result<Value, String> {
     for reply in client.request(name, args) {
         if let Reply::Done(result) = reply {
@@ -240,11 +252,36 @@ impl Native {
     fn open(events: Sender<Signal>) -> Result<Opened, String> {
         let path =
             crate::profile_dir().ok_or("Set a separate Agent Studio 2.0 profile directory.")?;
+        let installed = installed_verification();
         let client = match std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR") {
+            Some(_) if installed.is_some() => return Err("Choose one verification mode.".into()),
             Some(directory) if std::env::var_os("STUDIO_GPUI_PROFILE").is_some() => {
                 Client::start_with_cli_dir(path, &PathBuf::from(directory))?
             }
             Some(_) => return Err("Choose a new profile directory for provider fixtures.".into()),
+            None if installed.is_some() => {
+                let provider = installed.unwrap_or_default();
+                if std::env::var_os("STUDIO_GPUI_PROFILE").is_none()
+                    || !matches!(provider, "codex" | "claude" | "gemini")
+                {
+                    return Err("Use one provider and a fresh test profile.".into());
+                }
+                let client = Client::start_with_installed_clis(path)?;
+                let existing = call(&client, "load_workspace", json!({}))?;
+                if existing.is_null() {
+                    call(
+                        &client,
+                        "prepare_installed_workspace",
+                        json!({"providers":[provider]}),
+                    )?;
+                } else if existing["fleet"]["accounts"]
+                    .as_array()
+                    .is_none_or(|a| a.len() != 1 || a[0]["provider"] != provider)
+                {
+                    return Err("Use the provider that created this test profile.".into());
+                }
+                client
+            }
             None => Client::start(path)?,
         };
         let incoming = client.events();

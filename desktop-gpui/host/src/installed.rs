@@ -274,7 +274,8 @@ pub(super) async fn prepare_workspace(app: AppHandle, args: &Value) -> Result<Va
         "environments":[{"id":local.id,"computerId":local.computer_id,"name":"Local","platform":local.platform}],
         "accounts":[],"connections":[]
     });
-    let mut preferences = json!({"lastProvider":providers[0],"connectionByProvider":{}});
+    let mut preferences = json!({"lastProvider":providers[0],"connectionByProvider":{},
+        "modelByProvider":{},"reasoningByProvider":{}});
     for item in providers {
         let (provider, name) = match item.as_str() {
             Some("codex") => ("codex", "Codex"),

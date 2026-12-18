@@ -67,7 +67,7 @@ impl Studio {
         }
         let meta = self.ws().store.meta.clone();
         #[cfg(not(target_family = "wasm"))]
-        {
+        if native::installed_verification().is_none() {
             let env = self.ws().environment.clone();
             self.query(
                 "inspect_environment_clis",

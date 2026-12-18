@@ -13,6 +13,7 @@ use studio_domain::{
 };
 mod commands;
 mod composer;
+mod content;
 mod conversations;
 mod interviews;
 mod layout;
@@ -153,6 +154,7 @@ pub(super) struct Workspace {
     key_field: Entity<InputState>,
     folder: Value,
     forms: interviews::Book,
+    content: content::Viewers,
     active: String,
     fresh: Scratch,
     views: HashMap<String, Chat>,
@@ -215,6 +217,7 @@ impl Workspace {
             fresh: Scratch::default(),
             folder: Value::Null,
             forms: Default::default(),
+            content: Default::default(),
             views: HashMap::new(),
             expanded: HashSet::new(),
             attachments: HashMap::new(),
@@ -405,6 +408,7 @@ impl Studio {
                     ws.warning = warning;
                     ws.ready = true;
                     self.attach_window(w, cx);
+                    self.start_viewers(w, cx);
                     self.load_preferences(cx);
                     self.setup_bridge(w, cx);
                     self.resume_selection(w, cx);

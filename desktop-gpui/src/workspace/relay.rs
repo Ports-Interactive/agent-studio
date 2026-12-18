@@ -133,7 +133,9 @@ impl Workspace {
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn prepare_save(&mut self) {
-        self.link.outgoing = self.store.outgoing();
+        if self.link.bridge.is_some() {
+            self.link.outgoing = self.store.outgoing();
+        }
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn saved_patch(&mut self, rev: u64) -> Result<(), String> {
@@ -227,6 +229,9 @@ impl Studio {
             let Some(profile) = crate::profile_dir() else {
                 return;
             };
+            if native::installed_verification().is_some() {
+                return;
+            }
             let here = self.ws().environment.clone();
             if std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_some() {
                 Bridge::isolated(host.client.clone(), here, profile.to_owned())
@@ -351,6 +356,7 @@ impl Studio {
                 if first {
                     ws.error = None;
                     ws.ready = true;
+                    self.start_viewers(w, cx);
                     self.resume_selection(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
@@ -470,6 +476,8 @@ impl Studio {
                     self.signal(Signal::App(id, event), w, cx);
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            Event::ModelViews { args, respond } => self.render_views(args, respond),
             Event::Response { id, result } => {
                 self.signal(Signal::Result(id, result), w, cx);
             }

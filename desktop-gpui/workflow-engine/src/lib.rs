@@ -9,12 +9,16 @@ mod model;
 mod presets;
 mod prompts;
 mod run;
+mod schedule;
 mod service;
+mod templates;
 pub use merge::*;
 pub use presets::*;
 pub use prompts::*;
 pub use run::*;
+pub use schedule::*;
 pub use service::WorkflowService;
+pub use templates::*;
 mod store;
 pub use store::{
     EVENTS_PER_FILE, LeaseResult, ListResult, PutResult, ReadDoc, ReadResult, WorkflowStore,

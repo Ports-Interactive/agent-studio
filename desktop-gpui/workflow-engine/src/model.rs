@@ -10,6 +10,9 @@ fn object() -> Value {
 fn optional_boolean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     Ok(Value::deserialize(d)?.as_bool())
 }
+fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
 fn retry_delay() -> f64 {
     30.0
 }
@@ -262,7 +265,11 @@ pub struct StepOutput {
     pub port: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub json: Option<Value>,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<ReplyReference>,
@@ -615,7 +622,11 @@ pub struct RunTrigger {
     pub kind: String,
     #[serde(default)]
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub payload: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,

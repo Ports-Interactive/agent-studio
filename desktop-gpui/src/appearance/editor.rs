@@ -97,9 +97,11 @@ impl Appearance {
                 s.commit_appearance(cx);
             })
             .detach();
-            #[cfg(not(target_family = "wasm"))]
             cx.subscribe(&picker, |s, _, _: &crate::controls::Opened, cx| {
-                s.look.fonts.list(cx)
+                #[cfg(not(target_family = "wasm"))]
+                s.look.fonts.list(cx);
+                #[cfg(target_family = "wasm")]
+                s.look.fonts.request_measured(cx);
             })
             .detach();
             #[cfg(target_family = "wasm")]

@@ -43,6 +43,10 @@ fn quote(name: &str) -> String {
 }
 
 fn stack(name: &str, code: bool) -> String {
+    #[cfg(any(target_family = "wasm", test))]
+    if let Some(face) = super::browser::CssFace::parse(name) {
+        return face.stack();
+    }
     let fallback = if code {
         "\"Geist Mono Variable\",monospace"
     } else {
@@ -183,6 +187,20 @@ mod tests {
         let css = quote("A\"</style>\n\\B");
         assert_eq!(css.matches('"').count(), 2);
         assert!(!css.contains(['<', '\n']));
+    }
+
+    #[test]
+    fn browser_aliases_supply_stacks_without_embedding_fonts() {
+        let text = ".Canvas/serif/Geist/";
+        let code = ".Canvas/mono/Geist Mono/Menlo";
+        let mut css = declarations(text, code);
+        embed(text, code, &mut css);
+        assert!(css.contains("Georgia"));
+        assert!(css.contains("ui-monospace"));
+        assert!(css.contains("\"Menlo\""));
+        assert!(!css.contains(".Canvas/"));
+        assert!(!css.contains("base64"));
+        assert!(!css.contains("@font-face"));
     }
 
     #[test]

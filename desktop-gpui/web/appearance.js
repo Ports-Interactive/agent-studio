@@ -78,6 +78,44 @@ export const appearanceHost = {
   async pick_color() {
     return (await new window.EyeDropper().open()).sRGBHex;
   },
+  async measured_fonts() {
+    // The same named families and width test as 1.x. Measuring text
+    // asks Canvas what it can draw, without requesting a directory or
+    // reading a font file. Yield between batches on slower phones.
+    const text = [
+      'Aptos', 'Arial', 'Avenir Next', 'Bahnschrift', 'Baskerville', 'Calibri', 'Cambria',
+      'Candara', 'Cantarell', 'Charter', 'Constantia', 'Corbel', 'DejaVu Sans', 'DejaVu Serif',
+      'Fira Sans', 'Futura', 'Georgia', 'Gill Sans', 'Helvetica Neue', 'Hoefler Text',
+      'IBM Plex Sans', 'Iowan Old Style', 'Lato', 'Liberation Sans', 'Liberation Serif',
+      'New York', 'Noto Sans', 'Noto Serif', 'Open Sans', 'Optima', 'Palatino',
+      'Palatino Linotype', 'Roboto', 'SF Pro', 'Segoe UI', 'Segoe UI Variable', 'Seravek',
+      'Sitka', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Ubuntu', 'Verdana',
+    ];
+    const code = [
+      'Andale Mono', 'Cascadia Code', 'Cascadia Mono', 'Consolas', 'Courier New',
+      'DejaVu Sans Mono', 'Droid Sans Mono', 'Hack', 'IBM Plex Mono', 'Inconsolata', 'Iosevka',
+      'Liberation Mono', 'Lucida Console', 'Menlo', 'Monaco', 'Noto Sans Mono', 'PT Mono',
+      'Roboto Mono', 'SF Mono', 'Source Code Pro', 'Ubuntu Mono', 'Victor Mono',
+    ];
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) return '{}';
+    const width = (stack) => {
+      ctx.font = '72px ' + stack;
+      return ctx.measureText('mmMwWLliI10Oo&@').width;
+    };
+    const fallbacks = ['monospace', 'serif', 'sans-serif'].map((name) => [name, width(name)]);
+    const available = Object.create(null);
+    let now = performance.now();
+    for (const family of [...text, ...code]) {
+      if (fallbacks.some(([name, basis]) => width('"' + family + '", ' + name) !== basis))
+        available[family] = code.includes(family);
+      if (performance.now() - now > 4) {
+        await new Promise(requestAnimationFrame);
+        now = performance.now();
+      }
+    }
+    return JSON.stringify(available);
+  },
   async device_fonts() {
     // Query only after a click, keep the handles in this tab and never cache
     // bytes from device fonts. Monospace choices mirror the desktop filter.

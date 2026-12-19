@@ -684,6 +684,31 @@ export async function appearanceProduct(driver) {
     await look((a) => a.fonts[index].ready && a.fonts[index].resolved, 'Resolve ' + search);
   };
   if (page) {
+    // System stacks exist before and after explicit denial. No file
+    // permission or downloaded font is needed on an iPhone.
+    await resolveFont(0, 'System', 'system');
+    await resolveFont(1, 'System serif', 'serif');
+    await resolveFont(2, 'System', 'system');
+    await screen('system-fonts');
+    assert.equal(await page.evaluate(() => window.fontRequests), 1);
+    // Confirm a non-bundled name using the browser's own CSS metrics.
+    // Do not assume a particular Windows family on other systems.
+    const available = await page.evaluate(() => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const width = (family) => {
+        ctx.font = '72px ' + family;
+        return ctx.measureText('mmMwWLliI10Oo&@').width;
+      };
+      const familiar = ['Arial', 'Georgia', 'Helvetica Neue', 'Liberation Sans', 'DejaVu Sans'];
+      return familiar.find((f) => ['monospace', 'serif', 'sans-serif'].some(
+        (fallback) => width('"' + f + '", ' + fallback) !== width(fallback),
+      ));
+    });
+    if (available) {
+      await resolveFont(0, available, available);
+      await screen('named-css-font');
+    }
+    assert.equal(await page.evaluate(() => window.fontRequests), 1);
     const before = await faceCache(page);
     await supplyTestFont(page);
     await openFont(0);

@@ -9,6 +9,8 @@ use std::{
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
+#[cfg(any(target_family = "wasm", test))]
+mod browser;
 pub(crate) mod frame;
 
 struct Family {
@@ -112,6 +114,10 @@ pub(super) fn name(key: &str, role: Role) -> &str {
 pub(super) struct Book {
     pub dirty: bool,
     installed: BTreeMap<String, bool>,
+    #[cfg(target_family = "wasm")]
+    measured: Option<BTreeMap<String, bool>>,
+    #[cfg(target_family = "wasm")]
+    measuring: bool,
     pub listing: bool,
     pub listed: bool,
     loaded: BTreeSet<String>,
@@ -147,11 +153,8 @@ impl Book {
     }
     pub fn choices(&self, role: Role) -> Vec<(&str, &str)> {
         let code = role == Role::Code;
-        let mut options = vec![("", name("", role))];
-        if self.system("system", role).is_some() {
-            options.push(("system", "System"));
-        }
-        if !code && self.system("serif", role).is_some() {
+        let mut options = vec![("", name("", role)), ("system", "System")];
+        if !code {
             options.push(("serif", "System serif"));
         }
         options.extend(
@@ -164,9 +167,10 @@ impl Book {
             .iter()
             .flat_map(|(k, n)| [k.to_lowercase(), n.to_lowercase()])
             .collect();
-        let extras: BTreeMap<_, _> = self
-            .installed
-            .iter()
+        let available = self.installed.iter();
+        #[cfg(target_family = "wasm")]
+        let available = available.chain(self.measured.iter().flatten());
+        let extras: BTreeMap<_, _> = available
             .filter_map(|(f, &mono)| {
                 let key = f.to_lowercase();
                 if (mono || !code) && listed.insert(key.clone()) {
@@ -179,7 +183,15 @@ impl Book {
         options.extend(extras.into_values());
         options
     }
-    fn system(&self, key: &str, role: Role) -> Option<&str> {
+    fn system(&self, key: &str, role: Role) -> &'static str {
+        if cfg!(target_family = "wasm") {
+            // CSS aliases work on platforms without queryLocalFonts too.
+            return if key == "serif" && role != Role::Code {
+                "serif"
+            } else {
+                "system"
+            };
+        }
         let candidates: &[&str] = if role == Role::Code {
             &[
                 "Cascadia Code",
@@ -199,38 +211,32 @@ impl Book {
                 "DejaVu Serif",
             ]
         } else {
-            if cfg!(not(target_family = "wasm")) {
-                return Some(".SystemUIFont");
-            }
-            &[
-                "Segoe UI",
-                "Helvetica Neue",
-                "Roboto",
-                "Arial",
-                "Liberation Sans",
-                "DejaVu Sans",
-            ]
+            return ".SystemUIFont";
         };
-        if let Some(f) = candidates
+        candidates
             .iter()
-            .find(|font| self.installed.contains_key(**font))
-        {
-            Some(f)
-        } else if cfg!(not(target_family = "wasm")) {
-            Some(if role == Role::Code {
+            .copied()
+            .find(|font| self.installed.contains_key(*font))
+            .unwrap_or(if role == Role::Code {
                 "Consolas"
             } else {
                 "Georgia"
             })
-        } else {
-            None
-        }
     }
     fn source<'a>(&'a self, key: &'a str, role: Role) -> Option<&'a str> {
         match key {
             "" => None,
-            "system" | "serif" => self.system(key, role),
+            "system" | "serif" => Some(self.system(key, role)),
             _ if family(key).is_some() || self.installed.contains_key(key) => Some(key),
+            #[cfg(target_family = "wasm")]
+            _ if self
+                .measured
+                .as_ref()
+                .and_then(|catalog| catalog.get(key))
+                .is_some_and(|mono| *mono || role != Role::Code) =>
+            {
+                Some(key)
+            }
             _ if cfg!(not(target_family = "wasm")) && !self.listed => Some(key),
             _ => None,
         }
@@ -240,6 +246,10 @@ impl Book {
             return None;
         }
         let Some(source) = self.source(key, role) else {
+            #[cfg(target_family = "wasm")]
+            if self.measuring {
+                return Some("Loading…");
+            }
             return Some("Unavailable");
         };
         if self.pending.contains(source) {
@@ -252,6 +262,10 @@ impl Book {
     }
     fn resolve(&self, key: &str, role: Role) -> Option<SharedString> {
         let source = self.source(key, role)?;
+        #[cfg(target_family = "wasm")]
+        if let Some(alias) = self.browser_alias(source, role) {
+            return Some(alias.into());
+        }
         if let Some(f) = family(source) {
             self.loaded.contains(source).then(|| f.internal.into())
         } else {
@@ -290,8 +304,18 @@ impl Book {
         for role in Role::ALL {
             let key = &s.fonts[role as usize];
             let Some(source) = self.source(key, role) else {
+                #[cfg(target_family = "wasm")]
+                if !key.is_empty() {
+                    // Re-resolve a saved CSS family after reload. Never
+                    // request permission or device files automatically.
+                    self.request_measured(cx);
+                }
                 continue;
             };
+            #[cfg(target_family = "wasm")]
+            if self.browser_alias(source, role).is_some() {
+                continue;
+            }
             if self.loaded.contains(source)
                 || self.failed.contains(source)
                 || self.pending.contains(source)
@@ -385,6 +409,8 @@ extern "C" {
     fn font_bytes(value: &JsValue) -> Vec<u8>;
     #[wasm_bindgen(js_namespace=studioHost,catch)]
     async fn device_fonts() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_namespace=studioHost,catch)]
+    async fn measured_fonts() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_namespace=studioHost)]
     pub(super) fn can_list_fonts() -> bool;
 }

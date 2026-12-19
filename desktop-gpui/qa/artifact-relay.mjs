@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { expect } from '@playwright/test';
 import { testDevice } from '../relay-client/tests/fixture.mjs';
+import { selectSource } from './artifact-selection.mjs';
 
 async function eventually(read, description) {
   const end = Date.now() + 30000;
@@ -19,7 +20,17 @@ async function eventually(read, description) {
   throw Error(description);
 }
 
-export async function relayArtifacts({ name, page, relay, profile, state, press, shot, until }) {
+export async function relayArtifacts({
+  name,
+  page,
+  relay,
+  profile,
+  state,
+  press,
+  shot,
+  until,
+  input,
+}) {
   assert(existsSync(join(profile, '.studio-qa')));
   assert(!existsSync(join(profile, '.studio-native')));
   assert.equal((await state()).viewer.externalIntents, 0);
@@ -136,6 +147,102 @@ export async function relayArtifacts({ name, page, relay, profile, state, press,
   );
   if (page) await expect(heading()).toHaveText('Survey 3');
   await shot('artifact-synced');
+  await press('document-source');
+  await until((s) => s.viewer.sourceView?.rows === 1, 'Read one-line source');
+  const expanded = (revision) => {
+    const row = local(revision);
+    const lines = Array.from(
+      { length: 4096 + revision },
+      (_, i) => 'Survey ' + i + ' · Lima / 東京',
+    );
+    const markers = ['  Start of range', '', '    ', '\tLima\t東京 · 🌐', 'End of range  '].join(
+      '\r\n',
+    );
+    row.source += ['', '<!--', '漢字'.repeat(88), 'W'.repeat(410), markers, ...lines, '-->'].join(
+      '\n',
+    );
+    return row;
+  };
+  const sourceFrame = async (revision) => {
+    const row = first.artifacts[0];
+    return until(
+      (s) =>
+        s.viewer.document === row.title &&
+        s.viewer.revision === revision &&
+        s.viewer.source &&
+        s.viewer.sourceView?.rows === row.source.split('\n').length &&
+        s.viewer.sourceView.maxX > 500 &&
+        s.viewer.sourceView.maxY > 10000,
+      'Size and scroll the large revision ' + revision,
+      45000,
+    );
+  };
+  first.artifacts = [expanded(4)];
+  await patch();
+  const long = await sourceFrame(4);
+  const x = long.width / 2,
+    y = long.height * 0.56;
+  assert.equal(long.viewer.bytes, Buffer.byteLength(first.artifacts[0].source));
+  async function wheel(dx, dy) {
+    if (!page) return input('wheel', x, y, -2400);
+    await page.mouse.move(x, y);
+    if (name === 'chromium') return page.mouse.wheel(dx, dy);
+    await page.evaluate(
+      ({ x, y, dx, dy }) => {
+        document.elementFromPoint(x, y).dispatchEvent(
+          new WheelEvent('wheel', {
+            clientX: x,
+            clientY: y,
+            deltaX: dx,
+            deltaY: dy,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      },
+      { x, y, dx, dy },
+    );
+  }
+  if (page) {
+    await wheel(1000, 0);
+    await until((s) => s.viewer.sourceView?.x > 0, 'Scroll to the end of a wide source row');
+    await wheel(-2500, 0);
+    await until((s) => s.viewer.sourceView?.x === 0, 'Return to line offsets');
+    await selectSource({ page, source: first.artifacts[0].source, until, wheel, shot });
+  }
+  await wheel(0, 1200);
+  const scrolled = await until(
+    (s) => s.viewer.sourceView?.y > 0 && s.viewer.sourceView.y < s.viewer.sourceView.maxY,
+    'Move into a long multiline comment',
+  );
+  const place = scrolled.viewer.sourceView.y;
+  await shot('artifact-long-source');
+  await press('document-preview');
+  await until(
+    (s) => !s.viewer.source && s.viewer.loaded === 1 && s.viewer.visible,
+    'Return to the revised document',
+  );
+  if (page) await expect(heading()).toHaveText('Survey 4');
+  await press('document-source');
+  const again = await sourceFrame(4);
+  assert(
+    Math.abs(again.viewer.sourceView.y - place) <= 1,
+    'Keep the source reading position across tabs',
+  );
+  first.artifacts = [expanded(5)];
+  await patch();
+  const revised = await sourceFrame(5);
+  assert(
+    Math.abs(revised.viewer.sourceView.y - place) <= 1,
+    'Keep the reading position on a live update',
+  );
+  assert.equal(revised.viewer.bytes, Buffer.byteLength(first.artifacts[0].source));
+  await press('document-preview');
+  await until(
+    (s) => !s.viewer.source && s.viewer.loaded === 1 && s.viewer.visible,
+    'Preview the latest revision',
+  );
+  if (page) await expect(heading()).toHaveText('Survey 5');
   await press('document-close');
   await until((s) => !s.viewer.visible && !s.viewer.modal, 'Close the local report');
   await press(hostedCard);

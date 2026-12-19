@@ -17,6 +17,7 @@ export async function artifactRevisions({
   saved,
   profile,
   type,
+  input,
   embeddedClick,
   focused,
 }) {
@@ -127,9 +128,76 @@ export async function artifactRevisions({
       assert.equal(file.suggestedFilename(), 'Atlas SVG.svg');
       assert.equal(readFileSync(await file.path(), 'utf8'), drawing.source);
     }
+    if (page) await until((s) => s.viewer.downloaded === true, 'Confirm the SVG download');
     await shot('artifact-drawing');
     await press('document-source');
-    await until((f) => f.viewer.source && !f.viewer.visible, 'Source covers only the preview');
+    let step = 'tap';
+    const selected = async (value) => {
+      const frame = await until(
+        (f) =>
+          f.viewer.source === value &&
+          (value
+            ? f.viewer.sourceView?.rows && !f.viewer.visible
+            : f.viewer.visible && f.viewer.loaded),
+        'Read the ' + (value ? 'source' : 'preview') + ' tab after ' + step,
+      );
+      const names = ['preview', 'source', 'reload', 'copy', 'download'];
+      const keys = names.map((k) => frame.controls['document-' + k]);
+      for (const [i, rect] of keys.entries()) {
+        assert(rect && rect[2] > 0 && rect[3] > 0, names[i]);
+        assert(
+          rect[0] >= -1 && rect[0] + rect[2] <= frame.width + 1,
+          'The toolbar stays within the viewport at ' + frame.width,
+        );
+        if (i)
+          assert(
+            keys[i - 1][0] + keys[i - 1][2] <= rect[0] + 1,
+            'No overlapping toolbar target ' + names[i],
+          );
+      }
+      if (value) assert.equal(frame.viewer.sourceView.rows, drawing.source.split('\n').length);
+      if (page) {
+        const tabs = page.getByRole('tablist', { name: 'Artifact view' });
+        await expect(tabs).toBeVisible();
+        for (const name of ['Preview', 'Source'])
+          await expect(
+            tabs.getByRole('tab', { name, selected: (name === 'Source') === value }),
+          ).toBeVisible();
+        await expect(
+          page.getByRole('tabpanel', { name: value ? 'Artifact source' : 'Artifact preview' }),
+        ).toBeVisible();
+      }
+    };
+    const key = async (name, native = name.toLowerCase()) => {
+      step = name;
+      if (page) {
+        step +=
+          ' focused ' +
+          (await page.evaluate(() =>
+            [document.hasFocus(), document.activeElement?.tagName].join(' '),
+          ));
+        await page.keyboard.press(name);
+      } else await input(native);
+    };
+    await selected(true);
+    await key('Home');
+    await selected(false);
+    await key('End');
+    await selected(true);
+    await key('ArrowLeft', 'left');
+    await selected(false);
+    await key('ArrowRight', 'right');
+    await selected(true);
+    if (page) {
+      const original = page.viewportSize();
+      await page.setViewportSize({ width: 320, height: 568 });
+      await until((s) => s.width === 320, 'Fit the source toolbar at 320 pixels');
+      await selected(true);
+      await shot('artifact-source-narrow');
+      await page.setViewportSize(original);
+      await until((s) => s.width === original.width, 'Restore the original device width');
+      await selected(true);
+    }
     advance(3);
     await savedRevision(4, 'clock', 1);
     const queued = await until(
@@ -138,7 +206,7 @@ export async function artifactRevisions({
     );
     assert.equal(queued.viewer.document, 'Atlas SVG');
     assert(queued.viewer.source && queued.viewer.modal);
-    await press('document-source');
+    await press('document-preview');
     await shown('Atlas SVG', 3, true);
     await press('document-close');
     if (page) {
@@ -206,7 +274,9 @@ export async function artifactRevisions({
     );
     await matching(/^open-page-.*:artifact:clock$/);
     await shown('Clock three', 3, true);
-    await press('document-close');
+    await press('document-source');
+    await until((s) => s.viewer.source && s.viewer.sourceView?.rows, 'Focus the final source tab');
+    await key('Escape');
     await hidden();
     assert(score.every((v) => v === 0 || v === 4));
     console.log(

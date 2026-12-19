@@ -140,6 +140,10 @@ GPUI preserves deliberate renames when a chat has a shared run ID. In 1.x, a mod
 
 When publishing through an asynchronous editor, keep the first outstanding `Changes::previous` entry per affected chat until the editor receives the row. Pass it to `publish_editor` or `remove_from_editor` if a local save crosses the poll. This also covers two tabs updating the cache before a publication. Each `EditorRow` is a pointer scoped to a single verified replica and chat. An earlier generation or a different chat cannot supply its merge base. Newer edits on a deleted chat can only reappear in a distinct conflict copy. `studio-bridge` manages these receipts for the application.
 
+Failed cache transactions keep the affected rows staged. A retry uses the editor's last published version as the common ancestor, so the same merged rename or rescued deletion survives repeated saves without generating extra copies. A successful commit delivers the reconciled row and retires its receipt.
+
+Older writers may omit newer settings such as folder icons, per-account colors or individual sidebar lists. Preserve their last confirmed values during a pull. An incremental relay receives one corrective patch if needed. A whole-workspace relay that omits unsupported fields keeps those values locally without repeatedly sending them. Explicit empty lists remain valid clears.
+
 ## Private workspace administration
 
 `Relay::administer` takes a typed `administration::Request`. Use `Read` on the current verified session. An administrator receives `Answer::List`. A member or an older relay without the endpoint yields `Answer::Hidden`. A temporary failure suspends writes until the next successful role check. Dropping the verified session invalidates a pending response.

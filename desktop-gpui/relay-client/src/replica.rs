@@ -348,9 +348,11 @@ impl Replica {
     fn write_chat(&mut self, chat: Value, editor: bool, prior: Option<EditorRow>) -> Result<()> {
         let mut chat = wire::chat(chat)?;
         let id = wire::id(&chat)?.to_owned();
-        if let Some(before) = &prior {
-            before.check(self, &id)?;
-        }
+        let prior = if editor {
+            self.before_edit(&id, prior)?
+        } else {
+            None
+        };
         #[cfg(target_family = "wasm")]
         if (!editor || !self.rows.contains_key(&id)) && inline::present(&chat) {
             self.inline.insert(id.clone());
@@ -608,9 +610,10 @@ impl Replica {
         self.delayed.get(id).is_none_or(|at| *at <= Instant::now())
     }
     fn take_meta(&mut self, remote: Value, revision: Option<u64>) -> Result<()> {
-        let remote = wire::meta(remote).map_err(|_| Error::InvalidResponse)?;
+        let mut remote = wire::meta(remote).map_err(|_| Error::InvalidResponse)?;
+        let repair = metadata::reconcile_omissions(&self.base_meta, &mut remote, self.legacy);
         self.fleet_conflict = false;
-        let merged = if self.meta_dirty {
+        let merged = if self.meta_dirty || repair {
             Some(
                 metadata::merge(&self.base_meta, &self.meta, &remote).inspect_err(|err| {
                     self.fleet_conflict = *err == Error::Conflict;

@@ -39,6 +39,24 @@ impl Notices {
 }
 
 impl Replica {
+    /// A failed browser write can leave a merged row staged for delivery.
+    /// A retry made before that transaction commits is still based on the
+    /// editor's previous publication. Advance that base on every retry.
+    pub(super) fn before_edit(
+        &mut self,
+        id: &str,
+        prior: Option<EditorRow>,
+    ) -> Result<Option<EditorRow>> {
+        if let Some(before) = &prior {
+            before.check(self, id)?;
+        }
+        let before = prior.or(self.notices.previous.remove(id));
+        if before.is_some() {
+            self.notices.changed.remove(id);
+        }
+        Ok(before)
+    }
+
     /// Supply the first outstanding version that the editor has not yet
     /// accepted. Once a receipt is applied, normal publishing needs no base.
     pub fn publish_editor(
@@ -57,17 +75,16 @@ impl Replica {
     /// An explicit delete still beats an automatic title or reply checkpoint.
     /// An independent deliberate edit made in the meantime remains available.
     pub fn remove_from_editor(&mut self, id: &str, before: Option<EditorRow>) -> Result<()> {
-        if let Some(before) = before {
-            before.check(self, id)?;
+        if let Some(before) = self.before_edit(id, before)? {
             let merged = merge::choose(
-                Some(before.row),
+                Some(before.row.clone()),
                 None,
                 self.chat_handle(id),
                 false,
                 &self.dead,
             );
             if merged.original.is_some() {
-                self.notices.changed.insert(id.into());
+                self.notices.project(&self.editor, id, Some(before.row));
                 return Ok(());
             }
         }

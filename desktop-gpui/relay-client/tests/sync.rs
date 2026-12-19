@@ -779,6 +779,10 @@ async fn a_poll_received_before_a_queued_editor_save_cannot_erase_the_other_writ
     local["title"] = "Local rename".into();
     b.publish_editor(local.clone(), Some(prior), false).unwrap();
     assert_eq!(b.chat(&key).unwrap(), &peer);
+    // A failed Viewer transaction can leave this correction waiting for a
+    // durable commit. The editor retries before receiving the corrected row.
+    b.publish_editor(local.clone(), None, false).unwrap();
+    assert_eq!(b.chat(&key).unwrap(), &peer, "save retry before delivery");
     let correction = b.drain_changes();
     assert_eq!(correction.upsert.len(), 2);
     assert!(correction.remove.is_empty());
@@ -844,13 +848,18 @@ async fn a_queued_deletion_and_a_received_tombstone_honor_deliberate_changes_onl
     assert!(prior.is_some());
     b.remove_from_editor(&key, prior).unwrap();
     assert_eq!(b.chat(&key).unwrap(), &peer);
+    // A failed cache write can also leave a corrective upsert queued
+    // behind the same local deletion. Its retry must retain the peer.
+    b.remove_from_editor(&key, None).unwrap();
+    assert_eq!(b.chat(&key), Some(&peer), "delete retry before delivery");
     assert_eq!(b.drain_changes().upsert.len(), 1);
     assert!(!b.pending());
     a.delete_chat(&key).unwrap();
     settle(&mut a, &host).await;
     let prior = b.poll(&viewer).await.unwrap().previous.remove(&key);
     assert!(prior.is_some());
-    b.publish_editor(peer, prior, true).unwrap();
+    b.publish_editor(peer.clone(), prior, true).unwrap();
+    b.publish_editor(peer, None, true).unwrap();
     assert!(b.chat(&key).is_none());
     assert!(!b.pending());
     let correction = b.drain_changes();
@@ -860,7 +869,8 @@ async fn a_queued_deletion_and_a_received_tombstone_honor_deliberate_changes_onl
     let mut edited = base;
     edited["title"] = "Rescue this edit".into();
     edited["titleStatus"] = "generated".into();
-    b.publish_editor(edited, prior, false).unwrap();
+    b.publish_editor(edited.clone(), prior, false).unwrap();
+    b.publish_editor(edited, None, false).unwrap();
     assert!(b.chat(&key).is_none());
     let restored = b.chats().next().unwrap();
     assert_eq!(restored["title"], "Rescue this edit (conflict copy)");
@@ -918,6 +928,78 @@ async fn old_job_completion_does_not_amputate_a_host_successor() {
     settle(&mut b, &viewer).await;
     settle(&mut a, &host).await;
     assert_eq!(a.chat(&key).unwrap(), &short);
+}
+
+#[tokio::test]
+async fn optional_metadata_omitted_by_an_older_writer_survives_without_sync_loops() {
+    for legacy in [false, true] {
+        let mut server = Fixture::start();
+        let (host, mut a) = device(&server).await;
+        let (viewer, mut b) = device(&server).await;
+        if legacy {
+            server.command("legacy");
+        }
+        let mut meta = a.meta().clone();
+        let env = id();
+        let at = "2026-10-10T10:00:00.000Z";
+        meta["appSessions"] = json!([{"id":id(), "environmentId":env, "startedAt":at}]);
+        meta["folderIcons"] =
+            json!([{"environmentId":env, "path":"/project", "icon":"code", "chosenAt":at}]);
+        a.set_meta(meta.clone()).unwrap();
+        settle(&mut a, &host).await;
+        settle(&mut b, &viewer).await;
+        for field in ["appSessions", "folderIcons"] {
+            assert_eq!(b.meta()[field], meta[field]);
+        }
+        // A client predating these lists saves an unrelated instruction.
+        let mut old = b.meta().clone();
+        old.as_object_mut().unwrap().remove("appSessions");
+        old.as_object_mut().unwrap().remove("folderIcons");
+        old["claudeInstructions"] = "A legacy edit".into();
+        b.set_meta(old.clone()).unwrap();
+        settle(&mut b, &viewer).await;
+        server.command("reset");
+        let observed = settle(&mut a, &host).await.meta.unwrap();
+        assert_eq!(observed["claudeInstructions"], old["claudeInstructions"]);
+        for field in ["appSessions", "folderIcons"] {
+            assert_eq!(
+                observed[field], meta[field],
+                "omitted {field} legacy={legacy}"
+            );
+            assert_eq!(a.meta()[field], meta[field]);
+        }
+        assert!(!a.pending());
+        let counts = server.command("counts");
+        assert!(counts.get("PUT /v1/state").is_none());
+        if legacy {
+            assert!(counts.get("POST /v1/state/patch").is_none());
+        } else {
+            assert_eq!(
+                counts["POST /v1/state/patch"], 1,
+                "an incremental writer repairs the omission"
+            );
+        }
+        server.command("reset");
+        assert!(a.poll(&host).await.unwrap().meta.is_none());
+        assert_eq!(
+            server.command("counts"),
+            json!({"GET /v1/state/revision":1})
+        );
+        // A modern writer sends explicit empty lists, which must clear them.
+        settle(&mut b, &viewer).await;
+        if !legacy {
+            assert_eq!(b.meta()["folderIcons"], meta["folderIcons"]);
+        }
+        old["appSessions"] = json!([]);
+        old["folderIcons"] = json!([]);
+        old["claudeInstructions"] = "An explicit clear".into();
+        b.set_meta(old).unwrap();
+        settle(&mut b, &viewer).await;
+        settle(&mut a, &host).await;
+        assert_eq!(a.meta()["appSessions"], json!([]));
+        assert_eq!(a.meta()["folderIcons"], json!([]));
+        assert!(!a.pending());
+    }
 }
 
 #[tokio::test]

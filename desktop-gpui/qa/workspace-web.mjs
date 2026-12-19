@@ -652,7 +652,7 @@ export async function exerciseViewer(desktop) {
       }
       if (process.argv.includes('--usage')) {
         const { viewerUsage } = await import('./usage.mjs');
-        await viewerUsage({ page, until, button, screen });
+        await viewerUsage({ page, until, button, screen, desktop, type });
         assert.deepEqual(errors, []);
         continue;
       }

@@ -95,27 +95,44 @@ impl Documents {
             if events.len() as u64 != doc.seq {
                 return Err("A local history is incomplete.".into());
             }
-            match relay
+            let sent = relay
                 .put(&id, &doc.doc.kind, None, &doc.doc.body, &events)
-                .await?
-            {
-                PutResult::Written { seq, .. } if seq == doc.seq => {}
-                // A previous move may have reached the server before local cleanup. Only
-                // remove a duplicate when both contents and history agree.
-                PutResult::Conflict(Some(current))
-                    if current.kind == doc.doc.kind && current.body == doc.doc.body =>
-                {
+                .await;
+            match sent {
+                Ok(PutResult::Written { seq, .. }) if seq == doc.seq => {}
+                // Cleanup may have stopped after a successful move, or its PUT
+                // acknowledgement may have been lost. Verify body and complete
+                // event history together in the same read before removing anything.
+                Ok(PutResult::Conflict(Some(_))) | Err(_) => {
                     let remote = relay
                         .read(
                             std::slice::from_ref(&id),
                             &BTreeMap::from([(id.clone(), 0)]),
                         )
                         .await?;
-                    if remote.events.get(&id) != Some(&events) {
+                    if !remote.docs.first().is_some_and(|entry| {
+                        entry.seq == doc.seq
+                            && entry.doc.kind == doc.doc.kind
+                            && crate::store::wire_equal(&entry.doc.body, &doc.doc.body)
+                    }) {
+                        return Err(sent.err().unwrap_or_else(|| {
+                            "A different version exists. The local copy was kept.".into()
+                        }));
+                    }
+                    if !remote.events.get(&id).is_some_and(|saved| {
+                        saved.len() == events.len()
+                            && saved.iter().zip(&events).all(|(actual, expected)| {
+                                actual == expected
+                                    || crate::store::wire_equal(&json!(actual), &json!(expected))
+                            })
+                    }) {
                         return Err("Local and remote histories differ.".into());
                     }
                 }
                 _ => return Err("A different version exists. The local copy was kept.".into()),
+            }
+            if !relay.is_current() {
+                return Err("The workspace changed. The local copy was kept.".into());
             }
             if !matches!(
                 source.remove(&id, summary.revision).await?,

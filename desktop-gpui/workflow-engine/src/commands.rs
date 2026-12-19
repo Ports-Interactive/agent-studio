@@ -19,7 +19,85 @@ impl WorkflowAction {
         }
     }
 }
+/// A driver may already have moved beyond revision one. Check immutable
+/// creation fields plus the first activation or chosen orchestrator, when set.
+fn created_run_matches(run: &WorkflowRun, saved: &WorkflowDoc) -> bool {
+    let Ok(current) = saved.run() else {
+        return false;
+    };
+    current.created_at == run.created_at
+        && current.created_by == run.created_by
+        && current.started_at == run.started_at
+        && current.mode == run.mode
+        && current.title == run.title
+        && current.definition == run.definition
+        && current.inputs == run.inputs
+        && current.mission == run.mission
+        && current.trigger == run.trigger
+        && current.parent == run.parent
+        && crate::store::wire_equal(&json!(current.graph), &json!(run.graph))
+        && run.activations.first().is_none_or(|a| {
+            current
+                .activations
+                .iter()
+                .any(|b| a.id == b.id && a.node_id == b.node_id)
+        })
+        && run.sessions.first().is_none_or(|a| {
+            current.sessions.first().is_some_and(|b| {
+                a.conversation_id == b.conversation_id && a.environment_id == b.environment_id
+            })
+        })
+}
+
 impl WorkflowStore {
+    /// Resolve an ambiguous transport failure with one read of the same
+    /// document in the same still-current session. Never replay a mutation.
+    async fn receipt(
+        &mut self,
+        id: &str,
+        error: String,
+        prove: impl FnOnce(&WorkflowDoc) -> bool,
+    ) -> Result<PutResult, String> {
+        if self.relay().is_some()
+            && self.is_current()
+            && let Ok(mut read) = self.read(&[id.to_owned()], &Default::default()).await
+            && self.is_current()
+            && read.docs.len() == 1
+            && let Some(saved) = read.docs.pop()
+            && prove(&saved.doc)
+        {
+            Ok(PutResult::Written {
+                revision: read.revision,
+                doc: crate::store::Written {
+                    id: saved.doc.id,
+                    revision: saved.doc.revision,
+                },
+                seq: saved.seq,
+            })
+        } else {
+            Err(error)
+        }
+    }
+
+    pub(crate) async fn write_definition(
+        &mut self,
+        id: &str,
+        expected: Option<u64>,
+        value: &Value,
+    ) -> Result<PutResult, String> {
+        match self.put(id, "definition", expected, value, &[]).await {
+            Err(error) => {
+                self.receipt(id, error, |saved| {
+                    saved.kind == "definition"
+                        && Some(saved.revision) == expected.unwrap_or(0).checked_add(1)
+                        && crate::store::wire_equal(value, &saved.body)
+                })
+                .await
+            }
+            result => result,
+        }
+    }
+
     async fn save_draft(
         &mut self,
         id: &str,
@@ -30,7 +108,7 @@ impl WorkflowStore {
         mine.validate()?;
         let mut value = serde_json::to_value(&mine).map_err(|_| "Cannot encode the workflow.")?;
         loop {
-            match self.put(id, "definition", expected, &value, &[]).await? {
+            match self.write_definition(id, expected, &value).await? {
                 PutResult::Written { doc, .. } => {
                     return Ok(
                         json!({"action":"save","id":id,"revision":doc.revision,"body":value}),
@@ -61,7 +139,13 @@ impl WorkflowStore {
             text: "Started".into(),
             ..Default::default()
         };
-        self.put(id, "run", None, &json!(run), &[event]).await
+        match self.put(id, "run", None, &json!(run), &[event]).await {
+            Err(error) => {
+                self.receipt(id, error, |saved| created_run_matches(run, saved))
+                    .await
+            }
+            result => result,
+        }
     }
     async fn start_response(
         &mut self,
@@ -81,6 +165,7 @@ impl WorkflowStore {
         id: &str,
         action: &str,
         now: u64,
+        received: impl Fn(&WorkflowRun, &WorkflowRun) -> bool,
         apply: impl Fn(&mut WorkflowRun) -> Result<(), String>,
     ) -> Result<Value, String> {
         let mut current = self.one(id).await?.ok_or("This run is no longer saved.")?;
@@ -89,10 +174,20 @@ impl WorkflowStore {
             apply(&mut run)?;
             run.updated_at = iso(now);
             run.validate()?;
-            match self
+            let result = match self
                 .put(id, "run", Some(current.revision), &json!(run), &[])
-                .await?
+                .await
             {
+                Err(error) => {
+                    self.receipt(id, error, |saved| {
+                        saved.revision > current.revision
+                            && saved.run().is_ok_and(|actual| received(&run, &actual))
+                    })
+                    .await?
+                }
+                Ok(result) => result,
+            };
+            match result {
                 PutResult::Written { doc, .. } => {
                     return Ok(json!({"action":action,"id":id,"revision":doc.revision}));
                 }
@@ -186,26 +281,32 @@ impl WorkflowStore {
                 if !cmd.valid() || cmd.kind == "driver" && cmd.driver.is_none() {
                     return Err("Invalid workflow command.".into());
                 }
-                self.edit_run(&id, "command", now, |run| {
-                    run.commands.push(cmd.clone());
-                    if cmd.kind == "pause" && run.status == "running" {
-                        run.status = "paused".into();
-                    }
-                    if matches!(cmd.kind.as_str(), "retry" | "skip") {
-                        if !run.activations.iter().any(|a| {
-                            Some(&a.id) == cmd.activation_id.as_ref()
-                                && matches!(a.status.as_str(), "waiting" | "failed" | "stopped")
-                        }) {
-                            return Err("This step is no longer waiting.".into());
+                self.edit_run(
+                    &id,
+                    "command",
+                    now,
+                    |_, actual| actual.commands.contains(&cmd),
+                    |run| {
+                        run.commands.push(cmd.clone());
+                        if cmd.kind == "pause" && run.status == "running" {
+                            run.status = "paused".into();
                         }
-                        if run.status == "failed" {
-                            run.status = "running".into();
-                            run.ended_at = None;
-                            run.detail.clear();
+                        if matches!(cmd.kind.as_str(), "retry" | "skip") {
+                            if !run.activations.iter().any(|a| {
+                                Some(&a.id) == cmd.activation_id.as_ref()
+                                    && matches!(a.status.as_str(), "waiting" | "failed" | "stopped")
+                            }) {
+                                return Err("This step is no longer waiting.".into());
+                            }
+                            if run.status == "failed" {
+                                run.status = "running".into();
+                                run.ended_at = None;
+                                run.detail.clear();
+                            }
                         }
-                    }
-                    Ok(())
-                })
+                        Ok(())
+                    },
+                )
                 .await
             }
             A::Answer {
@@ -217,26 +318,37 @@ impl WorkflowStore {
                 if !crate::validation::answers_valid(&answers) {
                     return Err("Invalid workflow answer.".into());
                 }
-                self.edit_run(&id, "answer", now, |run| {
-                    let q = run
-                        .questions
-                        .iter_mut()
-                        .find(|q| q.id == request_id && q.status == "pending")
-                        .ok_or("This question is no longer open.")?;
-                    if answers
-                        .iter()
-                        .any(|a| !q.questions.iter().any(|field| field["id"] == a["id"]))
-                    {
-                        return Err("This question changed meanwhile.".into());
-                    }
-                    q.status = "answered".into();
-                    q.revision += 1;
-                    q.answers = Some(answers.clone());
-                    q.skipped = Some(skipped);
-                    q.answered_at = Some(iso(now));
-                    q.answered_by = Some(environment.into());
-                    Ok(())
-                })
+                self.edit_run(
+                    &id,
+                    "answer",
+                    now,
+                    |sent, actual| {
+                        sent.questions
+                            .iter()
+                            .find(|q| q.id == request_id)
+                            .is_some_and(|q| actual.questions.contains(q))
+                    },
+                    |run| {
+                        let q = run
+                            .questions
+                            .iter_mut()
+                            .find(|q| q.id == request_id && q.status == "pending")
+                            .ok_or("This question is no longer open.")?;
+                        if answers
+                            .iter()
+                            .any(|a| !q.questions.iter().any(|field| field["id"] == a["id"]))
+                        {
+                            return Err("This question changed meanwhile.".into());
+                        }
+                        q.status = "answered".into();
+                        q.revision += 1;
+                        q.answers = Some(answers.clone());
+                        q.skipped = Some(skipped);
+                        q.answered_at = Some(iso(now));
+                        q.answered_by = Some(environment.into());
+                        Ok(())
+                    },
+                )
                 .await
             }
             A::Note {
@@ -248,46 +360,58 @@ impl WorkflowStore {
             } => {
                 let created = new_id()[..8].to_owned();
                 let item = new_id();
-                self.edit_run(&id, "note", now, |run| {
-                    let time = iso(now);
-                    let existing = note_id
-                        .as_ref()
-                        .and_then(|key| run.notes.iter_mut().find(|note| &note.id == key));
-                    let change = if let Some(note) = existing {
-                        note.title = title.clone();
-                        note.text = text.clone();
-                        note.deleted = deleted.then_some(true);
-                        note.revision += 1;
-                        note.updated_at = time.clone();
-                        note.author = "user".into();
-                        if deleted { "deleted" } else { "changed" }
-                    } else {
-                        if deleted {
-                            return Err("This note is no longer saved.".into());
+                self.edit_run(
+                    &id,
+                    "note",
+                    now,
+                    |sent, actual| {
+                        sent.notes
+                            .iter()
+                            .find(|n| Some(&n.id) == note_id.as_ref())
+                            .or_else(|| sent.notes.iter().find(|n| n.id == created))
+                            .is_some_and(|n| actual.notes.contains(n))
+                    },
+                    |run| {
+                        let time = iso(now);
+                        let existing = note_id
+                            .as_ref()
+                            .and_then(|key| run.notes.iter_mut().find(|note| &note.id == key));
+                        let change = if let Some(note) = existing {
+                            note.title = title.clone();
+                            note.text = text.clone();
+                            note.deleted = deleted.then_some(true);
+                            note.revision += 1;
+                            note.updated_at = time.clone();
+                            note.author = "user".into();
+                            if deleted { "deleted" } else { "changed" }
+                        } else {
+                            if deleted {
+                                return Err("This note is no longer saved.".into());
+                            }
+                            run.notes.push(RunNote {
+                                id: created.clone(),
+                                revision: 1,
+                                title: title.clone(),
+                                text: text.clone(),
+                                author: "user".into(),
+                                updated_at: time.clone(),
+                                deleted: None,
+                            });
+                            "wrote"
+                        };
+                        if run.mode == "dynamic" {
+                            let label = if title.is_empty() { "Untitled" } else { &title };
+                            run.inbox.push(InboxItem {
+                                id: item.clone(),
+                                at: time,
+                                kind: "note".into(),
+                                text: format!("The user {change} the note \"{label}\"."),
+                                ..Default::default()
+                            });
                         }
-                        run.notes.push(RunNote {
-                            id: created.clone(),
-                            revision: 1,
-                            title: title.clone(),
-                            text: text.clone(),
-                            author: "user".into(),
-                            updated_at: time.clone(),
-                            deleted: None,
-                        });
-                        "wrote"
-                    };
-                    if run.mode == "dynamic" {
-                        let label = if title.is_empty() { "Untitled" } else { &title };
-                        run.inbox.push(InboxItem {
-                            id: item.clone(),
-                            at: time,
-                            kind: "note".into(),
-                            text: format!("The user {change} the note \"{label}\"."),
-                            ..Default::default()
-                        });
-                    }
-                    Ok(())
-                })
+                        Ok(())
+                    },
+                )
                 .await
             }
             _ => Err("Expected a workflow change.".into()),

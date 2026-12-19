@@ -285,3 +285,48 @@ impl WorkflowStore {
         }
     }
 }
+
+/// The 1.x relay parses and serializes JSON with JavaScript. An integral GPUI
+/// coordinate such as 160.0 therefore comes back as 160. No coercion for text,
+/// null, missing keys, non-integral fractions or unsafe integers is allowed.
+pub(crate) fn wire_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
+            matches!((a.as_f64(),b.as_f64()), (Some(x),Some(y)) if x == y && x.abs()<9_007_199_254_740_992.0)
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| wire_equal(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|other| wire_equal(v, other)))
+        }
+        _ => left == right,
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::wire_equal;
+    use serde_json::json;
+
+    #[test]
+    fn javascript_integral_positions_match_without_collapsing_different_edits() {
+        let actual = json!({"position":[160.0,12.25,-0.0]});
+        assert!(wire_equal(&actual, &json!({"position":[160,12.25,0]})));
+        for bad in [
+            json!({"position":[160,12.251,0]}),
+            json!({"position":["160",12.25,0]}),
+            json!({"position":[160,12.25]}),
+            json!({"position":[160,12.25,0],"fork":null}),
+        ] {
+            assert!(!wire_equal(&actual, &bad));
+            assert!(!wire_equal(&bad, &actual));
+        }
+        assert!(!wire_equal(
+            &json!(9_007_199_254_740_993_u64),
+            &json!(9_007_199_254_740_992.0)
+        ));
+    }
+}

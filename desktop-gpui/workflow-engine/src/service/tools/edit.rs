@@ -279,9 +279,7 @@ impl Save {
         let id = self
             .id
             .unwrap_or_else(|| derived_id(&format!("workflow-definition:{call_id}")));
-        let result = store
-            .put(&id, "definition", expected, &json!(def), &[])
-            .await?;
+        let result = store.write_definition(&id, expected, &json!(def)).await?;
         let PutResult::Written { doc, .. } = result else {
             return Err(
                 "This workflow changed meanwhile. Read it again with workflow_read.".into(),

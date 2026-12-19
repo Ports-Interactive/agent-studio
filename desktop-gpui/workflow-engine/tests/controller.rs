@@ -106,6 +106,62 @@ mod platform {
             .await
             .unwrap();
         let mut second = WorkflowStore::remote(b).unwrap();
+        // A lost PUT acknowledgement can look exactly like a refused request
+        // to the viewer. Confirm only this device's actual durable document.
+        let future = new_id();
+        let temporary = A::Save {
+            id: future.clone(),
+            expected: None,
+            base: None,
+            body: Box::new(new_definition("Disposable", json!({"kind":"user"}), millis()).unwrap()),
+        };
+        relay.command("fail-workflow");
+        assert!(
+            second
+                .action(temporary.clone(), &other, millis())
+                .await
+                .is_err()
+        );
+        assert!(second.one(&future).await.unwrap().is_none());
+        relay.command("lose-workflow");
+        let written = second
+            .action(temporary.clone(), &other, millis())
+            .await
+            .unwrap();
+        assert_eq!(written["revision"], 1);
+        assert_eq!(written["body"]["name"], "Disposable");
+        // A new write rejected by the real document CAS is not a lost success.
+        assert!(second.action(temporary, &other, millis()).await.is_err());
+        let base = second
+            .one(&future)
+            .await
+            .unwrap()
+            .unwrap()
+            .definition()
+            .unwrap();
+        let mut changed = base.clone();
+        changed.name = "Revised".into();
+        let edit = A::Save {
+            id: future.clone(),
+            expected: Some(1),
+            base: Some(Box::new(base)),
+            body: Box::new(changed),
+        };
+        relay.command("fail-workflow");
+        assert!(second.action(edit.clone(), &other, millis()).await.is_err());
+        assert_eq!(second.one(&future).await.unwrap().unwrap().revision, 1);
+        relay.command("lose-workflow");
+        assert_eq!(
+            second.action(edit, &other, millis()).await.unwrap()["revision"],
+            2
+        );
+        assert_eq!(
+            second.one(&future).await.unwrap().unwrap().body["name"],
+            "Revised"
+        );
+        second.remove(&future, 2).await.unwrap();
+        // The v1 relay accepted the migration but the client lost its receipt.
+        relay.command("lose-workflow");
         session.try_send(Some(a.clone())).unwrap();
         assert!(matches!(event(&events).await, U::Clear));
         assert_eq!(index(&events, "relay").await.summaries[&id].title, "Local");
@@ -150,6 +206,7 @@ mod platform {
         service
             .send(A::Watch(vec![id.clone(), run.clone()]))
             .unwrap();
+        relay.command("lose-workflow");
         service
             .send(A::Start {
                 id: run.clone(),
@@ -222,6 +279,7 @@ mod platform {
             skipped: false,
             answers: vec![json!({"id":"shape","values":["Round"]})],
         };
+        relay.command("lose-workflow");
         service.send(answer.clone()).unwrap();
         assert_eq!(response(&events, &run).await.unwrap()["action"], "answer");
         assert_eq!(
@@ -230,6 +288,7 @@ mod platform {
         );
         service.send(answer).unwrap();
         assert!(response(&events, &run).await.is_err());
+        relay.command("lose-workflow");
         service
             .send(A::Command {
                 id: run.clone(),
@@ -244,6 +303,7 @@ mod platform {
             "paused"
         );
         let dynamic = new_id();
+        relay.command("lose-workflow");
         service
             .send(A::Dynamic {
                 id: dynamic.clone(),
@@ -259,6 +319,7 @@ mod platform {
             response(&events, &dynamic).await.unwrap()["action"],
             "dynamic"
         );
+        relay.command("lose-workflow");
         service
             .send(A::Note {
                 id: dynamic.clone(),

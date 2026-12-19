@@ -138,6 +138,8 @@ export async function delayedLimit({
   assert(!stop.had('first-replacement'));
   renameSync(active, join(root, 'cancel.json'));
   await start();
+  // A cancelled reply no longer keeps its conversation in Active after a restart.
+  await press('History');
   await press('open-' + id);
   await until(
     (s) => !s.controls[cancel] && !s.running && s.draft === draft.length && s.messages === 2,

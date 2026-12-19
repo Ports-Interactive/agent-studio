@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) struct Search {
     generation: Option<Arc<AtomicBool>>,
     select: bool,
+    stamp: Option<u64>,
+    body: HashMap<String, BodyHit>,
 }
 impl Search {
     fn stop(&mut self) {
@@ -31,11 +33,45 @@ impl Drop for Search {
     }
 }
 
-fn matches_text(chat: &Conversation, meta: &domain::Meta, query: &str, stop: &AtomicBool) -> bool {
+// A metadata edit or relay import can change an active filter. Match the
+// headings again, but look through a transcript only if its snapshot changed.
+// Weak handles do not keep an old conversation body alive between searches.
+struct BodyHit {
+    source: std::sync::Weak<Conversation>,
+    matched: bool,
+}
+impl BodyHit {
+    fn in_chat(
+        chat: &Arc<Conversation>,
+        previous: Option<&Self>,
+        query: &str,
+        stop: &AtomicBool,
+    ) -> Self {
+        let source = Arc::downgrade(chat);
+        let matched = if let Some(hit) = previous.filter(|hit| hit.source.ptr_eq(&source)) {
+            hit.matched
+        } else {
+            matches_body(chat, query, stop)
+        };
+        Self { source, matched }
+    }
+}
+
+fn matches_heading(chat: &Conversation, meta: &domain::Meta, query: &str) -> bool {
     let location = chat.location.as_ref();
-    let computer =
-        location.and_then(|l| meta.fleet.computers.iter().find(|v| v.id == l.computer_id));
-    let environment = location.and_then(|l| meta.fleet.environment(l.target()));
+    let environment = location
+        .map(|l| l.target())
+        .or_else(|| {
+            let connection = meta
+                .fleet
+                .connection(chat.settings.connection_id.as_deref()?)?;
+            Some(connection.environment_id.as_str())
+        })
+        .and_then(|id| meta.fleet.environment(id));
+    let computer = location
+        .map(|l| l.computer_id.as_str())
+        .or_else(|| environment.map(|e| e.computer_id.as_str()))
+        .and_then(|id| meta.fleet.computers.iter().find(|c| c.id == id));
     let owner = chat
         .settings
         .connection_id
@@ -51,14 +87,21 @@ fn matches_text(chat: &Conversation, meta: &domain::Meta, query: &str, stop: &At
         owner.map_or("", |a| &a.name),
         &chat.settings.model,
     ];
-    if fields.join(" ").to_lowercase().contains(query) {
-        return true;
-    }
+    fields.join(" ").to_lowercase().contains(query)
+}
+
+fn matches_body(chat: &Conversation, query: &str, stop: &AtomicBool) -> bool {
     for m in &chat.messages {
         if stop.load(Ordering::Acquire) {
             return false;
         }
-        if m.blocks.iter().any(|b|matches!(b.as_ref(),Block::Markdown{text,..} if text.to_lowercase().contains(query))) {return true;}
+        for block in &m.blocks {
+            if let Block::Markdown { text, .. } = block.as_ref()
+                && (text.contains(query) || text.to_lowercase().contains(query))
+            {
+                return true;
+            }
+        }
     }
     false
 }
@@ -88,6 +131,7 @@ impl Studio {
             if self.search.read(cx).is_composing() {
                 return;
             }
+            self.refresh_search(w, cx);
             if self.ws().nav.search.pending() {
                 self.ws_mut().nav.search.select = true;
             } else {
@@ -101,61 +145,92 @@ impl Studio {
         let q = self.search.read(cx).value().trim().to_lowercase();
         self.nav_cursor(0, false);
         let ws = self.ws_mut();
-        ws.nav.search.stop();
+        ws.nav.search = Search::default();
         ws.nav_index.clear();
-        ws.query = q.clone();
+        ws.query = q;
         ws.search_results.clear();
-        if !q.is_empty() {
-            let token = ws.nav.search.start();
-            let items = ws
-                .store
-                .order()
-                .iter()
-                .filter_map(|id| ws.store.snapshot(id))
-                .collect::<Vec<_>>();
-            let meta = ws.store.meta.clone();
-            cx.spawn_in(w, async move |weak, app| {
-                let stop = token.clone();
-                let matches = app
-                    .background_executor()
-                    .spawn(async move {
-                        let mut matched = Vec::new();
-                        for c in items {
-                            if stop.load(Ordering::Acquire) {
-                                return None;
-                            }
-                            if matches_text(&c, &meta, &q, &stop) {
+        self.refresh_search(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn refresh_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws_mut();
+        let revision = ws.store.navigation_revision();
+        if ws.query.is_empty() || ws.nav.search.pending() || ws.nav.search.stamp == Some(revision) {
+            return;
+        }
+        let token = ws.nav.search.start();
+        let previous = std::mem::take(&mut ws.nav.search.body);
+        let q = ws.query.clone();
+        let items = ws
+            .store
+            .order()
+            .iter()
+            .filter_map(|id| ws.store.snapshot(id))
+            .collect::<Vec<_>>();
+        let meta = ws.store.meta.clone();
+        cx.spawn_in(w, async move |weak, app| {
+            let stop = token.clone();
+            #[cfg(target_family = "wasm")]
+            let scheduler = app.background_executor().clone();
+            let matches = app
+                .background_executor()
+                .spawn(async move {
+                    let mut matched = Vec::new();
+                    let mut body = HashMap::new();
+                    #[cfg(target_family = "wasm")]
+                    let mut slice = Instant::now();
+                    for c in items {
+                        #[cfg(target_family = "wasm")]
+                        if slice.elapsed() >= Duration::from_millis(4) {
+                            // The web executor shares the browser event loop.
+                            // Give pointer and input events a turn between rows.
+                            scheduler.timer(Duration::from_millis(1)).await;
+                            slice = Instant::now();
+                        }
+                        if stop.load(Ordering::Acquire) {
+                            return None;
+                        }
+                        if matches_heading(&c, &meta, &q) {
+                            matched.push(c.id.clone());
+                        } else {
+                            let hit = BodyHit::in_chat(&c, previous.get(&c.id), &q, &stop);
+                            if hit.matched {
                                 matched.push(c.id.clone());
                             }
+                            body.insert(c.id.clone(), hit);
                         }
-                        Some(matched)
-                    })
-                    .await;
-                let Some(matches) = matches else { return };
-                let _ = weak.update_in(app, |s, w, cx| {
-                    let ws = s.ws_mut();
-                    if !ws
-                        .nav
-                        .search
-                        .generation
-                        .as_ref()
-                        .is_some_and(|v| Arc::ptr_eq(v, &token))
-                    {
-                        return;
                     }
-                    ws.search_results = matches;
-                    ws.nav_index.clear();
-                    let select = ws.nav.search.select;
-                    ws.nav.search.stop();
-                    if select && s.search.read(cx).focus_handle(cx).is_focused(w) {
-                        s.choose_search(w, cx);
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        cx.notify();
+                    Some((matched, body))
+                })
+                .await;
+            let Some((matches, body)) = matches else {
+                return;
+            };
+            let _ = weak.update_in(app, |s, w, cx| {
+                let ws = s.ws_mut();
+                if !ws
+                    .nav
+                    .search
+                    .generation
+                    .as_ref()
+                    .is_some_and(|v| Arc::ptr_eq(v, &token))
+                {
+                    return;
+                }
+                ws.nav.search.stamp = Some(revision);
+                ws.nav.search.body = body;
+                ws.search_results = matches;
+                ws.nav_index.clear();
+                let select = ws.nav.search.select;
+                ws.nav.search.stop();
+                if select && s.search.read(cx).focus_handle(cx).is_focused(w) {
+                    s.choose_search(w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
     pub(super) fn clear_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| {
@@ -170,6 +245,22 @@ impl Studio {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+    #[test]
+    fn body_cache_expires_with_the_snapshot_and_never_holds_messages() {
+        let interrupted = AtomicBool::new(false);
+        let mut chat = Arc::new(Conversation::new(Settings::default(), None, 1));
+        let message = Arc::new(domain::Message::user("März by the sea".into(), 2));
+        Arc::make_mut(&mut chat).messages.push(message.clone());
+        let hit = BodyHit::in_chat(&chat, None, "märz", &interrupted);
+        assert!(hit.matched);
+        assert_eq!(Arc::strong_count(&chat), 1);
+        interrupted.store(true, Ordering::Release);
+        assert!(BodyHit::in_chat(&chat, Some(&hit), "märz", &interrupted).matched);
+        interrupted.store(false, Ordering::Release);
+        Arc::make_mut(&mut chat).messages.clear();
+        assert_eq!(Arc::strong_count(&message), 1);
+        assert!(!BodyHit::in_chat(&chat, Some(&hit), "märz", &interrupted).matched);
+    }
     #[test]
     fn newer_search_and_workspace_drop_retire_previous_snapshots() {
         let mut search = Search::default();

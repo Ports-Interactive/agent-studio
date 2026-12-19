@@ -62,7 +62,8 @@ impl Studio {
         ))
     }
 
-    pub(super) fn navigation(&self, side: f32, _w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn navigation(&mut self, side: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.refresh_search(w, cx);
         let p = palette();
         let ws = self.ws();
         let entries = ws.navigation_rows(self.history, cx);
@@ -343,7 +344,7 @@ impl Studio {
             .border_color(rgb(p.line))
             .gap(zoom_px(3.))
             .flex_none()
-            .children(crate::capacity::footer(&ws.capacity.view, _w, cx))
+            .children(crate::capacity::footer(&ws.capacity.view, w, cx))
             .child(self.symbol(
                 "account-usage",
                 "Usage",
@@ -389,7 +390,7 @@ impl Studio {
             ))
         });
         sidebox
-            .children(crate::capacity::meters(&ws.capacity.view, _w, cx))
+            .children(crate::capacity::meters(&ws.capacity.view, w, cx))
             .child(foot)
             .children(crate::capacity::mail_overlay(&ws.capacity.view, cx))
             .when(!ws.workflow_mode(), |d| {

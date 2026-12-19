@@ -12,6 +12,7 @@
 //! menu and Ctrl+R build the window again on purpose, at once (`reload`, requested 2026-12-09), and
 //! each repair and reload first lets a page that still runs save what it holds. See
 //! docs/DIAGNOSTICS.md.
+#[cfg(windows)]
 use crate::interface::CoreExt;
 use crate::window_health::Reason;
 use serde::Serialize;

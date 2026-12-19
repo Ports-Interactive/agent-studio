@@ -63,6 +63,12 @@ const inventory = process.argv.includes('--inventory');
 const cliUpdates = process.argv.includes('--cli-updates') && await import('../src/workspace/providers/updates/qa.mjs');
 const about = process.argv.includes('--about');
 const appUpdates = process.argv.includes('--app-updates') && await import('../src/workspace/app_updates/qa.mjs');
+const recovery = process.argv.includes('--recovery') && await import('../src/workspace/recovery/qa.mjs');
+if (recovery) {
+  assert(!fixture && !storageCase && !cliUpdates && !appUpdates && !historyData && !inventory && !about,
+    'Recovery requires a fresh isolated QA profile');
+  recovery.stage(profile, cli);
+}
 if (appUpdates) {
   assert(!fixture && !storageCase && !cliUpdates && !inventory && !about, 'App updates require a fresh QA profile');
   appUpdates.stage(profile);
@@ -203,7 +209,7 @@ async function until(predicate, description, ms = 30000) {
       frame = { window, state };
       if (frames.at(-1) !== JSON.stringify(state)) frames.push(JSON.stringify(state));
       if (predicate(state)) return;
-      if (state.error || state.failedSave) break;
+      if ((state.error || state.failedSave) && !(recovery && recovery.expected(state))) break;
     }
     try {
       process.kill(pid, 0);
@@ -238,6 +244,10 @@ async function click(x, y) {
 }
 async function start() {
   pid = await desktop.start(exe, out);
+  if (recovery) await recovery.startup({
+    press, shot, activate: () => desktop.activate(handle),
+    until: async (...args) => { await until(...args); return frame.state; },
+  });
   if (storage) {
     await until(storage.opened, 'Open isolated storage fixture');
     if (frame.state.error) return;
@@ -1201,6 +1211,14 @@ try {
     await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown, paired,
       raw: text => desktop.type(handle, text, 18),
       state: () => frame.state });
+  } else if (recovery) {
+    await recovery.journey({ profile, cli, press, shot, input, start, shutdown, saved, send, type, secondInstance,
+      state: () => frame.state, window: () => frame.window,
+      until: async (...args) => { await until(...args); return frame.state; },
+      activate: () => desktop.activate(handle), restore: () => desktop.show(handle, 9),
+      place: (x, y, width, height) => desktop.place(handle, x, y, width, height),
+      current: async () => (await desktop.windows(pid)).find(w => w.window === handle),
+    });
   } else if (appUpdates) {
     await appUpdates.journey({ profile, press, shot, input, start, shutdown, waitClosed, saved, send, type,
       raw: text => desktop.type(handle, text, 18),
@@ -1452,6 +1470,7 @@ try {
         '--cli-updates',
         '--about',
         '--app-updates',
+        '--recovery',
         '--history',
         '--instructions',
         '--compaction',

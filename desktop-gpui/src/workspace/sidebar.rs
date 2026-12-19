@@ -378,7 +378,7 @@ impl Studio {
                     let (glyph, line) = if ws.nav.search.pending() {
                         ("search", "Searching…")
                     } else if !ws.query.is_empty() {
-                        ("search", "No matches")
+                        ("search-x", "No matches")
                     } else if self.history {
                         ("clock", "No conversations in History")
                     } else {
@@ -391,7 +391,11 @@ impl Studio {
                             .w_full()
                             .items_center()
                             .opacity(alpha)
+                            .id("empty-navigation")
+                            .overflow_y_scroll()
                             .pt(zoom_px(44.))
+                            .px(zoom_px(12.))
+                            .pb(zoom_px(16.))
                             .gap(zoom_px(10.))
                             .child(
                                 center()
@@ -400,9 +404,19 @@ impl Studio {
                                     .bg(rgb(p.sheet))
                                     .border_1()
                                     .border_color(rgb(p.line))
-                                    .child(icon(glyph, 16., p.muted)),
+                                    .relative()
+                                    .flex_none()
+                                    .when_some(ws.inspect.as_ref(), |d, p| {
+                                        d.child(p.bounds("nav-empty".into()))
+                                    })
+                                    .child(icon(glyph, 17., p.muted)),
                             )
-                            .child(label(line, 12., p.sub)),
+                            .child(
+                                label(line, 12., p.sub)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_center()
+                                    .flex_none(),
+                            ),
                     );
                 } else {
                     // Session titles advance at local midnight even if the
@@ -450,7 +464,17 @@ impl Studio {
                                 .mt(zoom_px(if short { 5. } else { 12. }))
                                 .when(!phone, |d| d.mr(zoom_px(-4.)).pr(zoom_px(11.)))
                                 .child(list)
-                                .child(bar),
+                                // An absolute element without an inset keeps
+                                // its static origin below the preceding list.
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .when_some(ws.inspect.as_ref(), |d, p| {
+                                            d.child(p.bounds("nav-rail".into()))
+                                        })
+                                        .child(bar),
+                                ),
                         );
                 }
             }

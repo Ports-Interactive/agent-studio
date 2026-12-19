@@ -2,6 +2,7 @@
 // Reuse the 1.x heavy-workspace conversations, never a user's profile.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { setTimeout as pause } from 'node:timers/promises';
 import { largeWorkspace } from '../../../../tests/large-workspace.ts';
 import { testDevice } from '../../../relay-client/tests/fixture.mjs';
@@ -228,6 +229,14 @@ async function filters({ fixture: f, press, until, shot, type }) {
     );
   };
   // Search reveals children even for groups deliberately left collapsed.
+  const empty = await check('no-places-886', ['nav-empty'], [f.a, f.b, f.pinA, f.pinB]);
+  const [, , width, height] = empty.controls['nav-empty'];
+  // Probe.bounds sees the content inside the 1px border. Reconstruct the
+  // 36px outer square and allow only the subpixel snap at fractional DPI.
+  assert(Math.abs(width + 2 - 36) < 1 && Math.abs(height + 2 - 36) < 1);
+  assert(!Object.keys(empty.controls).some((id) => /^open-[a-f0-9-]{36}$/.test(id)));
+  await shot('groups-empty');
+  await clear();
   await check('North', [f.a, f.b, f.first, f.another], [f.stand]);
   await clear();
   await check('Boreal', [f.stand, f.another], [f.a]);
@@ -265,7 +274,53 @@ async function filters({ fixture: f, press, until, shot, type }) {
   await shot('groups-chat');
 }
 
-export async function nativeGroups({ service, press, until, shot, input, type, saved }) {
+// Check actual desktop ink. A correctly sized but displaced scrollbar
+// otherwise passes every row-bounds check while covering the footer.
+function scrollRail(s, capture) {
+  const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
+  const [a, b] = ['groups-initial', 'groups-end'].map((name) => PNG.sync.read(capture(name)));
+  const [x, y, w, h] = s.controls['nav-rail'];
+  const z = s.scale,
+    dx = (a.width - s.width * z) / 2;
+  const right = Math.round((x + w) * z + dx);
+  const top = Math.round(y * z),
+    bottom = Math.round((y + h) * z);
+  const boundary = Math.round((h * z) / 3);
+  assert.equal(a.width, b.width);
+  assert.equal(a.height, b.height);
+  const run = (col, start, end, sign) => {
+    let longest = 0,
+      current = 0;
+    for (let i = start; i < end; i++) {
+      const pos = 4 * (i * a.width + col);
+      current = (a.data[pos] - b.data[pos]) * sign > 4 ? current + 1 : 0;
+      longest = Math.max(longest, current);
+    }
+    return longest;
+  };
+  const match = [];
+  for (let x = right - Math.ceil(13 * z); x < right; x++) {
+    const upper = run(x, top, top + boundary, 1);
+    const lower = run(x, bottom - boundary, bottom, -1);
+    if (Math.min(upper, lower) >= 16 * z) match.push(x);
+  }
+  assert(match.length >= z, 'Desktop scroll thumb should travel inside the list');
+  const col = match[Math.floor(match.length / 2)];
+  assert(run(col, bottom + 2, a.height, 1) < 10 * z, 'Thumb cannot cover the footer');
+  return [(col - dx) / z, y + 0.26 * h];
+}
+
+export async function nativeGroups({
+  service,
+  press,
+  until,
+  shot,
+  input,
+  type,
+  saved,
+  click,
+  capture,
+}) {
   const f = await seed(service);
   const initial = await until(
     (s) =>
@@ -291,10 +346,19 @@ export async function nativeGroups({ service, press, until, shot, input, type, s
   input('end');
   await until((s) => s.controls[f.queue.at(-1)] && !s.controls[f.pinA], 'Reach the virtual end');
   await shot('groups-end');
+  await click(...scrollRail(initial, capture));
+  await until(
+    (s) => !s.controls[f.queue.at(-1)] && !s.panel && !s.messages,
+    'Clicking the rail scrolls the list without opening a conversation',
+  );
+  await press('Active');
+  await until((s) => s.navigation.focused, 'Restore keyboard focus to the list');
   await cursor('home', 0);
   await cursor('down', 1);
   input('altdown');
   await until((s) => !s.saving && ordered(s, f.pinB, f.pinA), 'Reorder only the pinned rows');
+  const { desktopReorder } = await import('./drag.mjs');
+  await desktopReorder({ f, until, input, shot });
   await press(pins);
   await until(
     (s) => !s.controls[f.pinA] && ordered(s, f.a, f.b, f.stand),

@@ -815,7 +815,7 @@ async function paired() {
     } else if (groups) {
       const { nativeGroups } = await import('../src/workspace/sidebar/groups.mjs');
       const fixture = await nativeGroups({
-        service: relay, press, input, shot, saved,
+        service: relay, press, input, shot, saved, click, capture: name => readFileSync(join(out, name + '.png')),
         type: (value) => desktop.type(handle, value, 18),
         until: async (...args) => { await until(...args); return frame.state; },
       });

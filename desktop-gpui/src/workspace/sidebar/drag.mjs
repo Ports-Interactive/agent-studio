@@ -2,6 +2,62 @@
 // Capture the actual GPUI bounds before, during and after two cancellations.
 import assert from 'node:assert/strict';
 
+// Windows receives the same coordinates as a physical drag through the
+// hidden GPUI desktop at the window's actual device scale. The release
+// after cancellation is deliberately inside the original chat button.
+export async function desktopReorder({ f, until, input, shot }) {
+  const stable = (a, b) =>
+    until(
+      (s) =>
+        !s.saving &&
+        !s.navigation.pressed &&
+        !s.navigation.landing &&
+        !s.panel &&
+        !s.messages &&
+        s.controls[a]?.[1] < s.controls[b]?.[1],
+      'Persist only the requested pin order without activating either row',
+    );
+  const start = await stable(f.pinB, f.pinA);
+  const [left, top, width, height] = start.controls[f.pinB];
+  const gap = start.controls[f.pinA][1] - top;
+  const x = left + width * 0.33,
+    y = top + height / 2;
+  const travel = gap - 6;
+  const distance = Math.round(travel * start.scale);
+  for (const cancel of ['escape', 'hover']) {
+    input('draghold', x, y, distance);
+    try {
+      const s = await until(
+        (s) =>
+          s.navigation.pressed &&
+          s.controls['nav-lift'] &&
+          Math.abs(s.controls[f.pinA]?.[1] - top) < 1.2,
+        'Lift a pin in the Windows application',
+      );
+      assert(
+        Math.abs(s.controls[f.pinB][1] - top - travel) < 1.2,
+        'Pointer grab stays in place at desktop DPI',
+      );
+      if (cancel === 'escape') {
+        await shot('groups-lift');
+        input('escape');
+      } else {
+        input('hover', x + 6, y);
+      }
+      await stable(f.pinB, f.pinA);
+    } finally {
+      input('release', x, y);
+    }
+    await stable(f.pinB, f.pinA);
+  }
+  await shot('groups-cancelled');
+  input('drag', x, y, distance);
+  await stable(f.pinA, f.pinB);
+  await shot('groups-pointer');
+  input('drag', x, y + gap, -distance);
+  await stable(f.pinB, f.pinA);
+}
+
 export async function checkReorder({ f, page, until, screen }) {
   const first = f.pinB,
     second = f.pinA;

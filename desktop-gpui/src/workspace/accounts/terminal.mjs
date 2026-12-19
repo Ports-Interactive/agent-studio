@@ -100,7 +100,9 @@ export async function exercise(driver) {
   assert.deepEqual(current().permissions, { accountChanges: false, extensionChanges: true });
   await choose('chat-' + row.id);
   await until((s) => s.page === 'Chats' && !s.panel, 'New conversation with the terminal account');
-  await send('CLI TEST MESSAGE 1');
+  const liveDraft =
+    process.argv.includes('--revoked-draft') && !process.argv.includes('--transfer');
+  await send(liveDraft ? 'CLI TEST MESSAGE 1 [usage-live]' : 'CLI TEST MESSAGE 1');
   await until(
     (s) => !s.running && s.messages >= 2 && s.outcome === 'complete' && !s.saving,
     'A real CLI protocol turn in the mock terminal home',
@@ -121,6 +123,28 @@ export async function exercise(driver) {
   await press('connections');
   await choose('manage-' + row.id);
   await until((s) => s.controls['allow-terminal-tools'], 'Reopen existing settings');
+  if (liveDraft) {
+    await until(
+      (s) => s.usage.live && s.usage.available,
+      'Capture a live reading on the terminal login',
+    );
+    await press('allow-terminal-tools');
+    await press('save-panel');
+    await until(
+      (s) => ready(s) && s.available === 5 && current()?.permissions.extensionChanges === false,
+      'Revoke extension changes only',
+    );
+    const refreshed = await until(
+      (s) => s.usage.live && s.usage.available && !s.usage.checking,
+      'Keep the same account reading after a permission edit',
+    );
+    assert.equal(refreshed.balance.selected, row.id);
+    await choose('manage-' + row.id);
+    await until(
+      (s) => s.controls['allow-terminal-tools'],
+      'Reopen before revoking the entire login',
+    );
+  }
   await press('use-terminal-login');
   await until(
     (s) => s.panel && s.controls['use-terminal-login'] && !s.controls['allow-terminal-signin'],

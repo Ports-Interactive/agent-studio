@@ -116,6 +116,7 @@ impl Update {
             distribution,
             permissions,
         } = self;
+        let revoked = permissions.is_none();
         cx.spawn_in(w, async move |weak, app| {
             let request = id.clone();
             let owner = account.clone();
@@ -164,6 +165,11 @@ impl Update {
                 ws.store.models.remove(&id);
                 if let Err(error) = result {
                     s.warn(error, cx);
+                } else if revoked {
+                    // Permissions can change without a roster edit. Retire the
+                    // existing login's meter but keep the user's draft pinned.
+                    ws.usage.retire_login(&id);
+                    s.prune_usage(cx);
                 }
                 s.check_account(id, w, cx);
                 cx.notify()

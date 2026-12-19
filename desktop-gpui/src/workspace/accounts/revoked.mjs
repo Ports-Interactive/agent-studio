@@ -65,6 +65,9 @@ export async function holdTerminalDraft(driver, choose, row) {
       s.draft === draft.length &&
       s.composition.send &&
       !s.saving &&
+      s.usage.available &&
+      s.usage.cache &&
+      !s.usage.checking &&
       pending()?.scratch.settings.connectionId === row.id,
     'Save the terminal draft',
   );
@@ -126,7 +129,22 @@ export async function holdTerminalDraft(driver, choose, row) {
     assert.equal(state.balance.selected, row.id);
     assert.equal(state.composition.send, enabled);
     assert(!state.balance.following && !state.running);
-    if (!enabled) assert.equal(state.models, 0);
+    if (!enabled) {
+      assert.equal(state.models, 0);
+      assert(
+        !state.usage.live && !state.usage.available,
+        'Revoked login retained an account reading',
+      );
+      await until(
+        (s) => s.usage.cache && !s.usage.checking && !s.usage.available,
+        'Forget saved readings for the revoked login',
+      );
+    } else {
+      await until(
+        (s) => s.usage.available && s.usage.cache && !s.usage.kept && !s.usage.checking,
+        'Use fresh readings after an explicit grant',
+      );
+    }
     assert.equal(turns(), count);
     assert.equal(pending().key, previous.key);
     assert.deepEqual(pending().scratch, previous.scratch);

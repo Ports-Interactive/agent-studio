@@ -80,7 +80,13 @@ function saved(data, tag, stage) {
 
 async function journey(driver, bus, replay = false) {
   const { kind, desktop, window, click, shot, data, scale, pid } = driver;
-  const result = { kind, messages: work.target.messages.length };
+  const result = {
+    kind,
+    messages: work.target.messages.length,
+    reference: args[0],
+    prepared,
+    scale,
+  };
   const signal = (name) => fs.writeFileSync(join(bus, name), '1', { flag: 'wx' });
   const seen = (name) => fs.existsSync(join(bus, name));
   const path = (name) => join(out, kind + (replay ? '-restore-' : '-') + name + '.png');

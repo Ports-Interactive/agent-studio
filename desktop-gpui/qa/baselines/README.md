@@ -64,7 +64,7 @@ In Agent Studio, inspect `pc_status`, then hold a computer reservation with `pc_
 node qa/baselines/series.mjs $reference $prepared --measure
 ```
 
-The three rounds alternate execution order and exercise each size in each client. Never add `--measure` outside the reservation. Without the flag the driver exercises functionality only. Shorter diagnostic runs may use `--rounds=1`. Each launch gets a new profile followed by an in-place warm restart. A fresh profile does not clear operating system file caches.
+The three rounds alternate execution order and exercise each size in each client. Never add `--measure` outside the reservation. Without the flag the driver exercises functionality only. Add `--stream` to include the two concurrent reply journeys for every pair. This is a separate native run and a continuation of each browser journey after the scroll check. The report validates the matched data sizes, staging paths and launch order before including them. Compare arrival times only within one platform. Shorter diagnostic runs may use `--rounds=1`. Each launch gets a new profile followed by an in-place warm restart. A fresh profile does not clear operating system file caches.
 
 For a separate longer Chromium investigation under a reservation use `node qa/baselines/web.mjs --chromium --measure --idle-detail`. This waits until the main idle sample is over, then compares three additional four-second windows with pauses. Each interval records CPU for processes that existed at both ends, counting newcomers and exits separately, and main-frame counters from Chromium. Task and script times can overlap. See `browsers.json` in the resulting directory. Do not mix these diagnostic runs with the standard matched series.
 

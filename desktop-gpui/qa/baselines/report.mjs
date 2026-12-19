@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { out, marker } from './isolation.mjs';
+import { deliveries, windowPair } from './delivery-report.mjs';
 
 function read(folder, file) {
   const root = join(out, folder);
@@ -36,8 +37,8 @@ const mib = (b) => b / (1024 * 1024);
 const id = process.argv[2];
 assert.match(id, /^series-[A-Za-z0-9]{6}$/);
 const info = read(id, 'series.json');
-const { rounds, runs, measured } = info;
-assert(measured && rounds > 0 && runs.length === 4 * rounds);
+const { rounds, runs, measured, streaming = false } = info;
+assert(measured && rounds > 0 && runs.length === (streaming ? 6 : 4) * rounds);
 assert.equal(new Set(runs.map((r) => r.name)).size, runs.length);
 const rows = [];
 const data = {};
@@ -56,6 +57,7 @@ for (const messages of [34, 1994]) {
         assert.equal(pair.prepared, info.prepared);
         assert.equal(pair.reference, info.reference);
       }
+      const delivery = native && streaming && windowPair(info, read, run, messages);
       const set = native
         ? ['tauri', 'gpui']
         : ['chromium-svelte', 'chromium-gpui', 'webkit-svelte', 'webkit-gpui'];
@@ -117,6 +119,7 @@ for (const messages of [34, 1994]) {
         assert(idle.live > 0 && idle.wallMs >= 3900);
         const sample = {
           ...record,
+          ...(streaming ? deliveries(native ? delivery[name] : warm.delivery, native) : {}),
           privateMiB: idle.privateMiB,
           workingMiB: idle.workingMiB,
           cpuOneCorePercent: idle.cpuOneCorePercent,
@@ -272,6 +275,32 @@ const spread = table(
   every,
   (m) => [m.firstReadyMs, m.nextReadyMs, m.nextChatMs, m.restoreChatMs, m.privateMiB].map(range),
 );
+const responses = streaming ? [
+  '## Windows concurrent delivery in milliseconds',
+  arrival(windows),
+  '## Browser concurrent delivery in milliseconds',
+  arrival(browser),
+  '## Process trees during two simultaneous replies',
+  table(
+    ['Interval ms', 'Private MiB', 'Working set MiB', 'CPU, one core %', 'CPU, system %', 'GPU %'],
+    every,
+    (m) => [
+      mm(m.streamIntervalMs),
+      mm(m.streamPrivateMiB),
+      mm(m.streamWorkingMiB),
+      mm(m.streamCpuOneCorePercent, 2),
+      mm(m.streamCpuSystemPercent, 3),
+      mm(m.streamGpuPercent, 2),
+    ],
+  ),
+] : [];
+function arrival(wanted) {
+  return table(
+    ['First reply', 'Second reply', 'Foreground tail', 'Return to first'],
+    wanted,
+    (m) => [m.firstReplyMs, m.concurrentReplyMs, m.foregroundTailMs, m.backgroundReturnMs].map((s) => mm(s)),
+  );
+}
 const content = [
   '## Windows opening and navigation in milliseconds',
   launch,
@@ -285,6 +314,7 @@ const content = [
   idle,
   '## Minimized Windows process trees',
   hidden,
+  ...responses,
   '## Observed ranges across rounds',
   spread,
 ].join('\n\n');

@@ -48,6 +48,8 @@ Use `Run` with the domain run and its original UUID. The bridge publishes the ch
 
 After a failed cancellation POST the bridge reads that exact job again. A terminal state or an accepted cancellation settles through the normal job events. An active job without a cancellation emits `CancelFailed { id, error }`. Enable Stop again only while that run still belongs to its current chat. A new cancellation requires an explicit action. Temporary status read failures retry without posting another request.
 
+For `signIn`, retain the original request id until the terminal response, including across a failed Cancel. Keep the provider, connection and login id together. A remote `signInCode` is accepted only if the pinned native helper still reports that connection and login id waiting for a code. A host restart cannot submit a code or a cancellation to the replacement helper.
+
 ## Workspace sync and recovery
 
 Listen for `BridgeEvent::SyncStatus` alongside `Connection`. Its `synced_at` is the last completed sync in Unix milliseconds. The event repeats when the revision, remaining conversations, held images, error or fleet collision changes. Idle checks do not invalidate the UI. Keep status in the current binding. Reset it on sign-out or a new Ready.
@@ -72,6 +74,8 @@ node tests/browser.mjs
 ```
 
 The native test checks the API with the real 1.x loopback relay, a new profile, host child, disk checkpoints, drafts, dropped connections, stale runs, account ownership, deletions and the Codex protocol fixture from the host tests. `Bridge::isolated` is for this setup alone. It accepts a literal loopback address and keeps the transient key out of OS credential storage. A disposable profile retains a binding.
+
+The same fixture exercises two simultaneous synthetic Claude sign-ins, a cancelled first login, successful second login, wrong host, stale code and mismatched account. It also uses Codex model discovery, context and a full remote file reply to retrieve the recorded PNG, document, table, file and model through the authenticated relay. Folder browsing reads only a synthetic home. It never starts real WSL or accesses an installed provider.
 
 The filtered host tests run the mirrored connect, resume and disconnect functions with an in-memory pairing store in the unit-test build. The tests use fresh loopback origins and verify independent installations, a server restart, a replaced instance at the original origin, a second workspace, retryable failures, rejection, legacy fallback, and disconnect queued during restore. They leave the OS credential store untested. Keep the filter when checking these flows separately. The bridge test also holds an automatic retry until after sign-out, checks that no late session opens and pairs again explicitly.
 

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fixture, testDevice } from '../../relay-client/tests/fixture.mjs';
 import { desktop, until } from './desktop.mjs';
+import { remoteActions } from './remote-actions.mjs';
 
 const server = await fixture();
 let peer;
@@ -260,6 +261,7 @@ try {
   await phaseAfter(checkpoint, 'Connected');
   assert.equal(peer.readyCount(), admitted + 1);
   await access('visible');
+  await remoteActions({ user, peer, submit, terminal, write, confirm, starter });
   checkpoint = peer.cursor();
   peer.send({ op: 'logout' });
   await phaseAfter(checkpoint, 'Disconnected');

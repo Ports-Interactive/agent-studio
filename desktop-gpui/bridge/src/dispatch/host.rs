@@ -1,9 +1,9 @@
 //! Native work continues even if the Viewer disappears. The local event stream keeps
 //! every event. A separate publisher coalesces only the relay's live job window.
 use super::*;
-use crate::native::call;
+use crate::native::{call, call_port};
 use serde_json::json;
-use studio_host::{Client, Reply};
+use studio_host::{Client, Port, Reply};
 use tokio::sync::Notify;
 
 type ViewSender = async_channel::Sender<Result<Value, String>>;
@@ -181,7 +181,7 @@ struct Work {
     reporter: Option<Arc<Reporter>>,
     run: bool,
     conversation: Option<String>,
-    sign_in: Mutex<Option<String>>,
+    sign_in: Mutex<Option<(Port, String)>>,
 }
 
 pub(super) fn run(
@@ -318,9 +318,9 @@ impl Work {
                 .await?;
             }
             "signIn" => {
-                let id = self.sign_in.lock().unwrap().clone();
-                if let Some(id) = id {
-                    call(&self.client, "cancel_sign_in", json!({"id":id})).await?;
+                let pending = self.sign_in.lock().unwrap().clone();
+                if let Some((port, id)) = pending {
+                    call_port(&port, "cancel_sign_in", json!({"id":id})).await?;
                 } else {
                     self.ticket.signal.cancelled.store(true, Ordering::Release);
                 }
@@ -357,17 +357,21 @@ impl Work {
             return self.sign_in(args).await;
         }
         if method == "signInCode" {
-            let open = call(&self.client, "sign_ins", json!({})).await?;
+            // The helper that validated this exact sign-in must also accept
+            // the code. A later reconnection belongs to a different process.
+            let port = self.client.port();
+            let open = call_port(&port, "sign_ins", json!({})).await?;
             if !open.as_array().is_some_and(|items| {
                 items.iter().any(|view| {
                     view["id"] == args["id"]
                         && view["connectionId"] == args["connectionId"]
                         && view["phase"] == "waiting"
+                        && view["code"] == true
                 })
             }) {
                 return Err("This sign-in has ended.".into());
             }
-            args = json!({"id":args["id"],"code":args["code"]});
+            return call_port(&port, command, json!({"id":args["id"],"code":args["code"]})).await;
         } else if method == "release" {
             args = json!({"conversationId":args["conversationId"],"closed":args["closed"]==true});
         }
@@ -418,7 +422,10 @@ impl Work {
         // ids, and never send other sessions' views to the requesting device.
         let port = self.client.port();
         let events = port.events();
-        let first=crate::native::call_port(&port,"sign_in",json!({"provider":args["provider"],"connectionId":args["connectionId"],"remote":self.reporter.is_some()})).await?;
+        let first = call_port(
+            &port, "sign_in",
+            json!({"provider":args["provider"],"connectionId":args["connectionId"],"remote":self.reporter.is_some()}),
+        ).await?;
         if first.is_null() && self.reporter.is_none() {
             return Ok(first);
         }
@@ -429,7 +436,7 @@ impl Work {
         if first["connectionId"] != args["connectionId"] {
             return Err(Error::WrongHost.to_string());
         }
-        *self.sign_in.lock().unwrap() = Some(id.clone());
+        *self.sign_in.lock().unwrap() = Some((port, id.clone()));
         if self.ticket.signal.cancelled.load(Ordering::Acquire) {
             self.ticket.signal.changed.notify_one();
         }

@@ -1,5 +1,5 @@
 //! A synthetic desktop consumer of the public GPUI API. Only the test executable
-//! can be the Codex fixture. Host processes use an exclusively owned profile.
+//! can be the provider fixture. Host processes use an exclusively owned profile.
 #[cfg(target_family = "wasm")]
 fn main() {}
 #[cfg(not(target_family = "wasm"))]
@@ -103,6 +103,9 @@ mod platform {
         let cli = tmp.path().join("cli");
         support::stage(&cli);
         let client = Client::start_with_cli_dir(&root, &cli).unwrap();
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join("Projects").join(".git")).unwrap();
+        std::fs::write(home.join("private.txt"), "not a directory").unwrap();
         let install = call(&client, "get_installation", json!({}));
         let environment = install["id"].as_str().unwrap().to_owned();
         let connection = id();

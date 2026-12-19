@@ -33,6 +33,7 @@ mod persistence;
 mod probe;
 mod prose;
 mod relay;
+mod repositories;
 mod settings;
 mod sidebar;
 mod usage;
@@ -104,7 +105,7 @@ enum Panel {
     Order(String),
     Add(Provider),
     Rename(String),
-    Remove(String),
+    Remove(String, Vec<(String, String)>),
     Discard(String, u64),
     Configure,
     Folder,
@@ -182,6 +183,7 @@ pub(super) struct Workspace {
     attachments: HashMap<String, Vec<Value>>,
     media: media::Media,
     work: work::Work,
+    repos: repositories::Bridge,
     uploads: HashMap<String, usize>,
     nav_index: sidebar::Index,
     nav: sidebar::Navigator,
@@ -252,6 +254,7 @@ impl Workspace {
             expanded: HashSet::new(),
             attachments: HashMap::new(),
             media: Default::default(),
+            repos: repositories::Bridge::new(w, cx, inspect.clone()),
             work: work::Work::new(w, cx, inspect.clone()),
             uploads: HashMap::new(),
             nav_index: Default::default(),
@@ -374,6 +377,9 @@ impl Studio {
         cx.observe_window_activation(w, |s, w, cx| {
             if w.is_window_active() {
                 s.ws_mut().calendar = dates::Calendar::default();
+                if s.ws().ready {
+                    s.ws().repos.view.update(cx, |r, cx| r.refresh(cx));
+                }
                 s.ws().nav_index.clear();
             }
             s.read_alerts(true, w, cx);

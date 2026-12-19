@@ -356,6 +356,25 @@ impl Studio {
                 for draft in drafts {
                     next_drafts.received(draft)?;
                 }
+                let removed = remove
+                    .iter()
+                    .filter_map(|id| ws.store.snapshot(id))
+                    .collect::<Vec<_>>();
+                let completed = if first {
+                    vec![]
+                } else {
+                    upsert
+                        .iter()
+                        .filter(|chat| {
+                            chat.running().is_none()
+                                && ws
+                                    .store
+                                    .get(&chat.id)
+                                    .is_some_and(|c| c.running().is_some())
+                        })
+                        .map(|c| c.id.clone())
+                        .collect::<Vec<_>>()
+                };
                 #[cfg(target_family = "wasm")]
                 let charts = upsert.clone();
                 ws.store.receive(
@@ -370,6 +389,7 @@ impl Studio {
                         ws.clear_work(id, cx);
                     }
                 }
+                ws.update_comparisons();
                 ws.drafts = next_drafts;
                 #[cfg(not(target_family = "wasm"))]
                 if changes_id > 0 {
@@ -405,6 +425,24 @@ impl Studio {
                         self.refresh_rows(false);
                         self.hydrate(selected, cx);
                     }
+                }
+                for old in removed {
+                    if self.ws().store.get(&old.id).is_none() {
+                        self.drop_repository_chat(&old, cx);
+                    }
+                }
+                if !completed.is_empty() {
+                    self.after_save(
+                        w,
+                        cx,
+                        Box::new(move |s, result, w, cx| {
+                            if result.is_ok() && !s.ws().sync.closing {
+                                for id in completed {
+                                    s.advance_comparison(&id, w, cx);
+                                }
+                            }
+                        }),
+                    );
                 }
                 self.ws_mut().select_default();
                 if !first && meta.is_some() {

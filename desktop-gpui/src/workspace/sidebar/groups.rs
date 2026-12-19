@@ -172,7 +172,7 @@ impl Workspace {
             }
         };
         for id in self.store.due_snoozes(latest) {
-            if !self.owned_by_flow(id, cx) {
+            if self.repos.index.listed(id) && !self.owned_by_flow(id, cx) {
                 push(id, false)
             }
         }
@@ -231,15 +231,19 @@ impl Workspace {
         if !history && !search {
             self.reminders(rows, timeline.latest(), now, &mut output.expires, cx)
         }
-        let matched = self.search_results.iter().collect::<HashSet<_>>();
+        let matched = self
+            .search_results
+            .iter()
+            .map(|id| self.repos.index.lead(id))
+            .collect::<HashSet<_>>();
         let visible = |key: &str| search || !self.closed_groups.contains(key);
         let mut chats = Vec::new();
         for c in self
             .store
             .chats()
-            .filter(|c| !self.owned_by_flow(&c.id, cx))
+            .filter(|c| self.repos.index.listed(&c.id) && !self.owned_by_flow(&c.id, cx))
         {
-            if search && !matched.contains(&c.id) {
+            if search && !matched.contains(c.id.as_str()) {
                 continue;
             }
             output.count[usize::from(c.archived())] += 1;

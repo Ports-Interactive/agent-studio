@@ -163,9 +163,12 @@ impl Workspace {
             && self.matches_form(key, entry)
     }
     fn panel_form(&self, id: &str) -> Option<&Entry> {
-        let message = self.selected()?.running()?;
+        self.form_for(&self.active, id)
+    }
+    fn form_for(&self, owner: &str, id: &str) -> Option<&Entry> {
+        let message = self.store.get(owner)?.running()?;
         self.forms.forms.iter().find_map(|(key, e)| {
-            (key.chat == self.active
+            (key.chat == owner
                 && key.message == message.id
                 && key.request == id
                 && matches!(&e.target, Target::Chat { .. }))
@@ -200,7 +203,10 @@ impl Studio {
             .forms
             .iter()
             .filter(|(key, entry)| match &entry.target {
-                Target::History => ws.active != key.chat || ws.store.get(&key.chat).is_none(),
+                Target::History => {
+                    (ws.active != key.chat && !self.comparison_visible(&key.chat))
+                        || ws.store.get(&key.chat).is_none()
+                }
                 _ => !ws.matches_form(key, entry),
             })
             .map(|(key, _)| key.clone())
@@ -320,6 +326,7 @@ impl Studio {
     }
     fn ensure_form(
         &mut self,
+        owner: &str,
         m: &Message,
         kind: &'static str,
         receipt: &Value,
@@ -329,7 +336,7 @@ impl Studio {
         let id = receipt["id"].as_str()?.to_string();
         let ws = self.ws();
         let key = Key {
-            chat: ws.active.clone(),
+            chat: owner.into(),
             message: m.id.clone(),
             kind,
             request: id.clone(),
@@ -399,10 +406,17 @@ impl Studio {
         if form.read(cx).hidden() {
             return None;
         }
-        let expanded = self.ws().panel == Some(Panel::Question(id.clone())) && active;
+        let expanded = self.ws().active == owner
+            && self.ws().panel == Some(Panel::Question(id.clone()))
+            && active;
         Some(col().w_full().min_w_0().when(!expanded, |d| d.child(form)))
     }
-    pub(super) fn expand_interviews(&self, m: &Message, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn expand_interviews(
+        &self,
+        owner: &str,
+        m: &Message,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
         if !m.running() {
             return Vec::new();
         }
@@ -411,7 +425,8 @@ impl Studio {
             .chain(m.list("elicitations"))
             .filter_map(|r| {
                 let id = r["id"].as_str()?.to_owned();
-                let entry = self.ws().panel_form(&id)?;
+                let entry = self.ws().form_for(owner, &id)?;
+                let target = owner.to_owned();
                 if !entry.form.read(cx).active()
                     || self.ws().panel == Some(Panel::Question(id.clone()))
                 {
@@ -422,13 +437,21 @@ impl Studio {
                     "Expand request",
                     "maximize-2",
                     cx,
-                    move |s, w, cx| s.show_panel(Panel::Question(id.clone()), w, cx),
+                    move |s, w, cx| {
+                        if s.ws().active != target && s.comparison_visible(&target) {
+                            s.select_chat(&target, w, cx);
+                        }
+                        if s.ws().active == target {
+                            s.show_panel(Panel::Question(id.clone()), w, cx)
+                        }
+                    },
                 ))
             })
             .collect()
     }
     pub(super) fn interview_rows(
         &mut self,
+        owner: &str,
         index: usize,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -436,7 +459,8 @@ impl Studio {
         let mut out = Vec::new();
         let Some(m) = self
             .ws()
-            .selected()
+            .store
+            .get(owner)
             .and_then(|c| c.messages.get(index))
             .cloned()
         else {
@@ -449,7 +473,7 @@ impl Studio {
             if q["status"] == "answered" && !q["planApproval"].is_object() {
                 continue;
             }
-            out.extend(self.ensure_form(&m, "questions", q, w, cx));
+            out.extend(self.ensure_form(owner, &m, "questions", q, w, cx));
         }
         if m.running()
             && let Some(drafts) = m
@@ -467,7 +491,7 @@ impl Studio {
                 {
                     continue;
                 }
-                out.extend(self.ensure_form(&m, "writing", draft, w, cx));
+                out.extend(self.ensure_form(owner, &m, "writing", draft, w, cx));
             }
         }
         for plan in m.list("proposedPlans") {
@@ -489,11 +513,12 @@ impl Studio {
         if !m.list("proposedPlans").is_empty()
             && self
                 .ws()
-                .selected()
+                .store
+                .get(owner)
                 .is_some_and(|c| c.implementable_plan(&m.id))
-            && self.check_send(&self.ws().active).is_ok()
+            && self.check_send(owner).is_ok()
         {
-            let id = self.ws().active.clone();
+            let id = owner.to_owned();
             let reply = m.id.clone();
             out.push(
                 row()
@@ -506,7 +531,7 @@ impl Studio {
                         true,
                         cx,
                         move |s, w, cx| {
-                            if s.ws().active != id {
+                            if s.ws().active != id && !s.comparison_visible(&id) {
                                 return;
                             }
                             match s.check_send(&id).and_then(|_| {
@@ -520,7 +545,7 @@ impl Studio {
             );
         }
         for r in m.list("elicitations") {
-            out.extend(self.ensure_form(&m, "elicitations", r, w, cx));
+            out.extend(self.ensure_form(owner, &m, "elicitations", r, w, cx));
         }
         out
     }

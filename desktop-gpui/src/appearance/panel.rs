@@ -860,7 +860,7 @@ impl Studio {
 
     /// A standalone GPUI section. Width and height are logical viewport pixels
     /// after the enclosing settings frame has allocated its title and sidebar.
-    pub(crate) fn appearance_panel(&self, width: f32, high: f32, cx: &Context<Self>) -> Div {
+    pub(crate) fn appearance_panel(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Div {
         let view = &self.look;
         let p = palette();
         let outer = f32::from(zoom_px(if width < 540. { 12. } else { 36. }));
@@ -1002,7 +1002,7 @@ impl Studio {
         host.child(self.capture_look_drag(cx))
     }
 
-    pub(crate) fn appearance_modal(&self, width: f32, high: f32, cx: &Context<Self>) -> Div {
+    pub(crate) fn appearance_modal(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let edge = if width < 600. || touch_controls() {
             0.

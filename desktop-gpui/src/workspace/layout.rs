@@ -156,6 +156,14 @@ impl Studio {
         if !self.ws().ready || self.ws().library_overlay() {
             return;
         }
+        if self.ws().repos.view.read(cx).overlay_visible() {
+            if k.key == "escape" {
+                self.ws().repos.view.update(cx, |r, cx| r.dismiss(cx));
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.composition_key(k, w, cx) {
             return;
         }
@@ -454,6 +462,7 @@ impl Studio {
             })
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_repository(cx);
         self.maintain_images(w, cx);
         self.setup_composer(w, cx);
         let visible = w.fully_visible_bounds();
@@ -543,6 +552,9 @@ impl Studio {
                 Page::Chats if ws.workflow_mode() => {
                     frame = frame.child(self.flow_page(available, w, cx))
                 }
+                Page::Chats if ws.comparison_grid().is_some() => {
+                    frame = frame.children(self.comparison_columns(w, cx));
+                }
                 Page::Chats => {
                     frame = self.file_target(frame, cx);
                     let space = available
@@ -609,7 +621,9 @@ impl Studio {
                             .child(self.navigation((width - 44.).min(320.), w, cx)),
                     );
             }
-            root = root.children(screen_layer);
+            root = root
+                .children(screen_layer)
+                .child(self.ws().repos.view.clone());
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
@@ -730,6 +744,11 @@ impl Studio {
             "outcome":ws.selected().and_then(|c|c.messages.last()).map(|m|m.status),
             "questions":ws.selected().and_then(Conversation::running).map_or(0,|m|m.list("questions").iter().filter(|v|v["status"]=="pending").count())
         }));
+        let report = report.map(|mut report| {
+            report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));
+            report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
+            report
+        });
         #[cfg(not(target_family = "wasm"))]
         let report = report.map(|mut report| {
             report["window"] = ws

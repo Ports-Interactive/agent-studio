@@ -15,11 +15,8 @@ pub(super) fn folder_id(location: Option<&domain::Location>) -> String {
 }
 impl Workspace {
     pub(super) fn chat_place(&self, chat: &Conversation) -> Option<domain::Location> {
-        if let Some(mut loc) = chat.location.clone() {
-            if let Some(project) = chat.get("worktree")["folder"].as_str() {
-                loc.path = project.into()
-            }
-            return Some(loc);
+        if let Some(loc) = self.repos.index.row_location(chat) {
+            return Some(loc.into_owned());
         }
         let fleet = &self.store.meta.fleet;
         let env = match chat.settings.connection_id.as_deref() {
@@ -34,7 +31,7 @@ impl Workspace {
         })
     }
 
-    fn next_in_folder(
+    pub(in crate::workspace) fn next_in_folder(
         &self,
         id: &str,
         location: Option<&domain::Location>,
@@ -53,6 +50,7 @@ impl Workspace {
             .chats()
             .filter(|chat| {
                 !chat.archived()
+                    && self.repos.index.listed(&chat.id)
                     && !self.owned_by_flow(&chat.id, cx)
                     && folder_id(self.chat_place(chat).as_ref()) == folder
             })
@@ -177,6 +175,9 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.archive_comparison(id, snooze, w, cx) {
+            return;
+        }
         let ws = self.ws();
         let Some(chat) = ws.store.get(id) else { return };
         if chat.running().is_some() || ws.owned_by_flow(id, cx) {

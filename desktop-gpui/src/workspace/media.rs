@@ -158,10 +158,16 @@ impl Studio {
         let hash = key(&reference);
         Ok((hash, picture(bytes)?, reference))
     }
-    pub(super) fn ensure_message_images(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn ensure_message_images(
+        &mut self,
+        owner: &str,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         let Some(message) = self
             .ws()
-            .selected()
+            .store
+            .get(owner)
             .and_then(|c| c.messages.get(index))
             .cloned()
         else {

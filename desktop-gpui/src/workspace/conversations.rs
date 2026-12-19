@@ -78,6 +78,7 @@ impl Studio {
             self.leave_appearance(cx);
         }
         self.exit_reports(w, cx);
+        self.select_comparison(&id, cx);
         if self.ws().screen_open() {
             self.escape_document(w, cx);
         }
@@ -238,6 +239,9 @@ impl Studio {
         if let Some(e) = &ws.sync.fault {
             return Err(e.clone());
         }
+        if ws.repos.locked(id) {
+            return Err("Waiting for the repository.".into());
+        }
         if ws.store.is_light(id) {
             return Err("Loading saved work.".into());
         }
@@ -302,7 +306,11 @@ impl Studio {
             }
             return;
         }
+        if new && self.prepare_repository(&input, &options, w, cx) {
+            return;
+        }
         if new {
+            let ws = self.ws();
             let mut chat =
                 Conversation::new(ws.settings().clone(), ws.location().cloned(), millis());
             chat.id = id.clone();
@@ -411,8 +419,9 @@ impl Studio {
                 &&let Some(chat)=s.ws_mut().store.edit(&id){
                     chat.title=name.into();chat.extra.insert("titleStatus".into(),json!("generated"));
                     chat.extra.insert("titleSource".into(),json!({"model":data["model"],"provider":data["provider"]}));
-                    s.flush(w,cx);
             }
+            s.copy_comparison_title(&id);
+            s.flush(w,cx);
         });
     }
 
@@ -666,6 +675,7 @@ impl Studio {
                 if status == Status::Complete {
                     s.send_next(&owner, w, cx);
                 }
+                s.advance_comparison(&owner, w, cx);
             }),
         );
     }

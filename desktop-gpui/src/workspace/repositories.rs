@@ -209,7 +209,35 @@ impl Workspace {
             .of(&self.active)
             .filter(|c| c.lead() == self.active)
     }
-    fn update_comparisons(&mut self) {
+    pub(super) fn removal_runs(&self, id: &str) -> Vec<(String, String)> {
+        self.repos
+            .index
+            .of(id)
+            .map(|cmp| {
+                cmp.ids()
+                    .enumerate()
+                    .map(|(i, member)| {
+                        let label = self
+                            .store
+                            .get(member)
+                            .map(|chat| {
+                                let model = self.compare_model(
+                                    &chat.settings,
+                                    chat.messages.get(1).map(AsRef::as_ref),
+                                );
+                                let place = chat.get("worktree")["branch"]
+                                    .as_str()
+                                    .unwrap_or(&chat.title);
+                                format!("{}. {model} · {place}", i + 1)
+                            })
+                            .unwrap_or_else(|| format!("{}. Missing chat", i + 1));
+                        (member.to_owned(), label)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    pub(super) fn update_comparisons(&mut self) {
         if Weak::ptr_eq(&self.repos.meta, &Arc::downgrade(&self.store.meta)) {
             return;
         }

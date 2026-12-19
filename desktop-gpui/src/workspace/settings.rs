@@ -188,7 +188,7 @@ impl Studio {
         appearance: Div,
         width: f32,
         outer: f32,
-        _cx: &Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Div {
         let p = palette();
         let body = col()
@@ -200,7 +200,11 @@ impl Studio {
             .child(self.settings_card(appearance, width))
             .child(self.notifications_card(width, _cx));
         #[cfg(not(target_family = "wasm"))]
-        let body = body.child(self.background_card(width, _cx));
+        let body = {
+            let section = self.ws().repos.view.update(_cx, |r, cx| r.settings(cx));
+            body.child(self.settings_card(col().w_full().child(section), width))
+                .child(self.background_card(width, _cx))
+        };
         body.child(
             self.setting("info", "About", width).child(
                 row()

@@ -137,6 +137,12 @@ impl Studio {
         let open = ws.visible_conversation(cx).then_some(ws.active.as_str());
         if let Some(id) = open {
             ws.alerts.tracker.mark_read(id);
+            if let Some(cmp) = ws.comparison_grid() {
+                let members = cmp.ids().map(str::to_owned).collect::<Vec<_>>();
+                for member in members {
+                    ws.alerts.tracker.mark_read(&member);
+                }
+            }
         }
         if ws.link.connected()
             && let Some(lease) = ws.alerts.lease.observe(open, foreground, millis(), force)

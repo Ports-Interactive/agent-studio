@@ -54,11 +54,11 @@ impl Workspace {
             r.awaiting.retain(|_, (chat, _)| chat != id);
         }
     }
-    pub(super) fn inspect_reply(&mut self, index: usize, cx: &App) {
+    pub(super) fn inspect_reply(&mut self, owner: &str, index: usize, cx: &App) {
         let Some(r) = self.reports.as_mut() else {
             return;
         };
-        let Some(chat) = self.store.get(&self.active) else {
+        let Some(chat) = self.store.get(owner) else {
             return;
         };
         let Some(m) = chat.messages.get(index) else {
@@ -359,7 +359,8 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ws().active != id || self.ws().page != Page::Chats {
+        if (self.ws().active != id && !self.comparison_visible(id)) || self.ws().page != Page::Chats
+        {
             return;
         }
         let Some(chat) = self.ws().store.snapshot(id) else {

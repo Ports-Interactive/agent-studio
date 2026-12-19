@@ -108,7 +108,16 @@ impl Studio {
             Some(Panel::SignIn(id)) => return self.sign_in_code(id, w, cx),
             Some(Panel::Folder) => return self.open_folder_value(value, w, cx),
             Some(Panel::Discard(id, stamp)) => self.discard_draft(&id, stamp, w, cx),
-            Some(Panel::Remove(id)) => {
+            Some(Panel::Remove(id, runs)) => {
+                self.ws_mut().update_comparisons();
+                if self.ws().removal_runs(&id) != runs || self.ws().store.get(&id).is_none() {
+                    self.dismiss_panel(w, cx);
+                    self.warn("The conversation changed. Check it before deleting.", cx);
+                    return;
+                }
+                if self.remove_worktree(&id, true, w, cx) {
+                    return;
+                }
                 let selected = self.ws().active == id;
                 let exists = self.ws().store.get(&id).is_some();
                 if exists && let Err(e) = self.ws_mut().store.remove(&id) {
@@ -254,7 +263,30 @@ impl Studio {
                     move |s, w, cx| s.toggle_mark(key, &id, w, cx),
                 ));
             }
-            if !c.archived() && c.running().is_none() {
+            let comparison = ws.repos.index.of(id);
+            if comparison.is_none()
+                && c.running().is_none()
+                && crate::repositories::model::ChatWorktree::read(c).is_some()
+            {
+                let tree = id.to_owned();
+                list = list.child(self.line_button(
+                    "remove-tree".into(),
+                    "Remove worktree",
+                    "git-branch",
+                    false,
+                    cx,
+                    move |s, w, cx| {
+                        if !s.remove_worktree(&tree, false, w, cx) {
+                            s.dismiss_panel(w, cx);
+                            s.warn("Worktree unavailable.", cx);
+                        }
+                    },
+                ));
+            }
+            if !c.archived()
+                && c.running().is_none()
+                && !comparison.is_some_and(|cmp| cmp.running(|member| ws.store.get(member)))
+            {
                 let chat = id.to_owned();
                 list = list.child(self.line_button(
                     "move".into(),
@@ -274,7 +306,13 @@ impl Studio {
             "trash",
             false,
             cx,
-            move |s, w, cx| s.show_panel(Panel::Remove(remove.clone()), w, cx),
+            move |s, w, cx| {
+                s.show_panel(
+                    Panel::Remove(remove.clone(), s.ws().removal_runs(&remove)),
+                    w,
+                    cx,
+                )
+            },
         ))
     }
     fn model_options(&self, cx: &Context<Self>) -> Div {
@@ -403,10 +441,21 @@ impl Studio {
                 360.,
             ),
             Panel::Rename(_) => ("Rename conversation", editor("Title"), 424.),
-            Panel::Remove(_) => (
-                "Delete conversation?",
+            Panel::Remove(_, runs) => (
+                if runs.is_empty() {
+                    "Delete conversation?"
+                } else {
+                    "Delete comparison and all runs?"
+                },
                 col()
                     .gap(zoom_px(18.))
+                    .when(!runs.is_empty(), |c| {
+                        c.child(
+                            col().w_full().gap(zoom_px(5.)).children(
+                                runs.iter().map(|(_, name)| label(name.clone(), 13., p.txt)),
+                            ),
+                        )
+                    })
                     .child(label("This cannot be undone.", 13., p.sub))
                     .child(
                         row()

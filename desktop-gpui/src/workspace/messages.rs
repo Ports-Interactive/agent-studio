@@ -136,7 +136,8 @@ impl Studio {
                 if s.ws().active != feed_id {
                     return div().into_any_element();
                 }
-                s.chat_message(ix, width, compact, w, cx).into_any_element()
+                s.chat_message(&feed_id, ix, Some(width), compact, w, cx)
+                    .into_any_element()
             })
         })
         .size_full();
@@ -192,28 +193,59 @@ impl Studio {
                 )
             })
     }
+    pub(super) fn comparison_columns(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let ws = self.ws();
+        let members = ws
+            .comparison_grid()?
+            .ids()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    ws.store.get(id).map_or(0, |chat| chat.messages.len()),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bodies = members
+            .into_iter()
+            .map(|(id, count)| {
+                let rows = (1..count).map(|ix| self.chat_message(&id, ix, None, true, w, cx));
+                let body = col().w_full().min_w_0().children(rows).into_any_element();
+                (id, body)
+            })
+            .collect();
+        self.comparison_view(bodies, w, cx)
+    }
     fn chat_message(
         &mut self,
+        owner: &str,
         index: usize,
-        width: f32,
+        width: Option<f32>,
         compact: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.ensure_message_images(index, cx);
-        let forms = self.interview_rows(index, w, cx);
-        self.ws_mut().inspect_reply(index, cx);
+        self.ensure_message_images(owner, index, cx);
+        let forms = self.interview_rows(owner, index, w, cx);
+        self.ws_mut().inspect_reply(owner, index, cx);
         let ws = self.ws();
-        let Some(chat) = ws.selected() else {
+        let Some(chat) = ws.store.get(owner) else {
             return div();
         };
         let Some(message) = chat.messages.get(index) else {
             return div();
         };
         let id = &message.id;
-        let wide = chat_width((width - if compact { 30. } else { 48. }).max(1.));
         let mut body = col()
-            .w(px(wide))
+            .when_some(width, |d, width| {
+                d.w(px(chat_width(
+                    (width - if compact { 30. } else { 48. }).max(1.),
+                )))
+            })
+            .when(width.is_none(), |d| d.w_full().px(zoom_px(15.)))
             .min_w_0()
             .pt(zoom_px(if index == 0 { 22. } else { 12. }))
             .pb(zoom_px(if index + 1 == chat.messages.len() {
@@ -594,7 +626,7 @@ impl Studio {
         let Turn { chat, message, .. } = turn;
         let p = palette();
         let mut controls = row().min_w_0().w_full().flex_wrap().gap(zoom_px(4.));
-        let requests = self.expand_interviews(message, cx);
+        let requests = self.expand_interviews(&chat.id, message, cx);
         let expanded = reply.usage_open;
         if message.running() {
             if !requests.is_empty() {

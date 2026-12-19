@@ -277,7 +277,12 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         if doc.key.chat != self.ws().active && !matches!(doc.data, Content::Screen { .. }) {
-            return;
+            if self.comparison_visible(&doc.key.chat) {
+                self.select_chat(&doc.key.chat, w, cx);
+            }
+            if doc.key.chat != self.ws().active {
+                return;
+            }
         }
         self.ws_mut().content.pending.remove(&doc.key.chat);
         if let Content::Published { url, .. } = &doc.data {

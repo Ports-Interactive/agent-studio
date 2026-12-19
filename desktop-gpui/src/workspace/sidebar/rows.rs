@@ -387,18 +387,27 @@ impl Studio {
             .map(|c| c.title.clone())
             .or_else(|| scratch.map(|draft| ws.scratch_title(draft)))
             .unwrap_or_default();
-        let active = ws.active == *id && ws.page == Page::Chats;
+        let active = ws.repos.index.lead(&ws.active) == id && ws.page == Page::Chats;
+        let comparison = ws.repos.index.of(id);
+        let face = comparison
+            .and_then(|cmp| {
+                cmp.face(
+                    |member| ws.store.get(member),
+                    |c| quota::at_limit(c, millis()),
+                )
+            })
+            .or(chat);
         let open = id.clone();
         let menu = id.clone();
         let more = id.clone();
-        if let Some(c) = chat {
+        if let Some(c) = face {
             if c.running().is_some() {
                 self.tick_navigation(1_000, cx)
             } else if quota::at_limit(c, millis()) {
                 self.tick_navigation(60_000, cx)
             }
         }
-        let status = chat.and_then(|c| ws.nav_status(c, millis()));
+        let status = face.and_then(|c| ws.nav_status(c, millis()));
         let full = status
             .as_ref()
             .map_or_else(|| name.clone(), |(_, note)| format!("{name} · {note}"));
@@ -477,7 +486,11 @@ impl Studio {
         if let Some((mark, _)) = status {
             button = button.child(mark)
         }
-        if ws.alerts.tracker.unseen(id) && !chat.is_some_and(|c| quota::at_limit(c, millis())) {
+        let unseen = comparison.map_or_else(
+            || ws.alerts.tracker.unseen(id),
+            |cmp| cmp.ids().any(|member| ws.alerts.tracker.unseen(member)),
+        );
+        if unseen && !face.is_some_and(|c| quota::at_limit(c, millis())) {
             button = button.child(div().size(control_px(6.)).rounded_full().bg(rgb(p.accent)))
         }
         let mut line = row()
@@ -497,7 +510,7 @@ impl Studio {
                 .h_full(),
             );
         }
-        if chat.is_some_and(|c| !c.archived() && c.running().is_none()) {
+        if face.is_some_and(|c| !c.archived() && c.running().is_none()) {
             let close = id.clone();
             let tool = self
                 .symbol(

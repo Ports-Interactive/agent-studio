@@ -217,6 +217,7 @@ impl Studio {
             || ws.media.preview.is_some()
             || self.drag != 0
             || ws.time_overlay()
+            || ws.repos.view.read(cx).overlay_visible()
             || ws.library_overlay();
         #[cfg(target_family = "wasm")]
         {

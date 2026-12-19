@@ -121,7 +121,7 @@ export function synthetic({ chat, other, subscription }) {
   });
 }
 
-export async function push(context, wasm, release) {
+export async function push(context, wasm, release, reference) {
   const files = new Map([
     ...wasm,
     [
@@ -208,6 +208,12 @@ export async function push(context, wasm, release) {
   await page.addInitScript(synthetic, { chat, other });
   await page.goto(origin + root);
   await page.waitForFunction(() => !!window.Driver);
+  const transitions = await page.evaluate(async (data) => {
+    const { compare_transitions } = await import('./alerts.js');
+    return compare_transitions(data);
+  }, reference);
+  assert(transitions >= 168, 'Incomplete 1.x notification reference');
+  console.log(transitions, 'notification, badge and unread transitions match 1.x');
   await page.evaluate(async (device) => {
     const disabled = new Driver(false);
     if (disabled.supported()) throw Error('Preview should be inert');

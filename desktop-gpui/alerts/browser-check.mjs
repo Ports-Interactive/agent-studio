@@ -38,6 +38,11 @@ const wasm = new Map([
   ['alerts.js', ['text/javascript', readFileSync(join(out, 'alerts.js'))]],
   ['alerts_bg.wasm', ['application/wasm', readFileSync(join(out, 'alerts_bg.wasm'))]],
 ]);
+const reference = execFileSync(
+  process.execPath,
+  ['--experimental-strip-types', 'tests/legacy/traces.mjs'],
+  { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } },
+);
 const release = await buildAlerts(true);
 for (const engine of [chromium, webkit]) {
   if (process.argv.includes('--chromium-only') && engine !== chromium) continue;
@@ -61,7 +66,7 @@ for (const engine of [chromium, webkit]) {
     );
     const synthetic = await browser.newContext({ ...options, serviceWorkers: 'block' });
     try {
-      await push(synthetic, wasm, release);
+      await push(synthetic, wasm, release, reference);
     } finally {
       await synthetic.close();
     }

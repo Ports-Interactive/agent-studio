@@ -11,6 +11,14 @@ use studio_relay::Relay;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
+#[path = "../legacy/mod.rs"]
+mod legacy;
+
+#[wasm_bindgen]
+pub fn compare_transitions(source: &str) -> Result<u32, JsValue> {
+    Ok(legacy::compare(source.as_bytes())?)
+}
+
 #[wasm_bindgen]
 pub struct Driver {
     browser: Browser,

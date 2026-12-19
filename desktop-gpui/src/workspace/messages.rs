@@ -10,6 +10,40 @@ struct Turn<'a> {
     compact: bool,
 }
 
+/// The 1.x reading width caps the outer column at the requested width
+/// plus two desktop gutters. Smaller gutters return space to the text.
+/// Compute it once per layout for both the list and its jump control.
+#[derive(Clone, Copy)]
+struct Column {
+    width: f32,
+    top: f32,
+}
+
+impl Column {
+    fn measure(width: f32, viewport: f32, docked: bool, compact: bool) -> Self {
+        let gutter = if compact {
+            16.
+        } else if docked && viewport >= 1100. * zoom() {
+            24.
+        } else if viewport <= 1150. * zoom() {
+            28.
+        } else {
+            40.
+        };
+        let outer = width.min(chat_width(width) + 80. * zoom());
+        Self {
+            width: (outer - 2. * gutter * zoom()).max(1.),
+            top: if compact {
+                4.
+            } else if viewport <= 1150. * zoom() {
+                8.
+            } else {
+                12.
+            },
+        }
+    }
+}
+
 fn fresh(iso: &str) -> bool {
     domain::timestamp(iso).is_some_and(|at| millis().abs_diff(at) < 1500)
 }
@@ -234,7 +268,14 @@ impl Studio {
         self.chat().bar.invalidate();
     }
 
-    pub(super) fn feed(&self, width: f32, compact: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn feed(
+        &self,
+        width: f32,
+        viewport: f32,
+        docked: bool,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = palette();
         let ws = self.ws();
         let root = col()
@@ -297,6 +338,7 @@ impl Studio {
                 .join("\n")
         });
         let count = chat.messages.len();
+        let column = Column::measure(width, viewport, docked, compact);
         let items = list(state.clone(), move |ix, w, app| {
             entity.update(app, |s, cx| {
                 if s.ws().active != feed_id {
@@ -313,7 +355,7 @@ impl Studio {
                 let row = document.row(
                     ix,
                     key,
-                    s.chat_message(&feed_id, ix, Some(width), compact, w, cx),
+                    s.chat_message(&feed_id, ix, Some(column), compact, w, cx),
                 );
                 // GPUI's scrollbar excludes list padding from the measured
                 // range. Reserve the space outside the last row's landmarks.
@@ -369,7 +411,7 @@ impl Studio {
             "transcript-selection",
         ))
         .when(reader.showing_jump(), |d| {
-            let column = chat_width((width - if compact { 30. } else { 48. }).max(1.));
+            let column = column.width;
             let face = zoom_px(32.);
             let hit = if touch_controls() {
                 control_px(44.).max(face)
@@ -450,7 +492,7 @@ impl Studio {
         &mut self,
         owner: &str,
         index: usize,
-        width: Option<f32>,
+        column: Option<Column>,
         compact: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -466,20 +508,22 @@ impl Studio {
             return div();
         };
         let id = &message.id;
+        let user = message.role == Role::User;
+        let inset = if compact { 14. } else { 18. };
+        let mut top = if user { 14. } else { inset };
+        let mut bottom = if user { 6. } else { inset };
+        if index == 0 {
+            top += column.map_or(4., |c| c.top);
+        }
+        if index + 1 == chat.messages.len() {
+            bottom += if compact { 4. } else { 8. };
+        }
         let mut body = col()
-            .when_some(width, |d, width| {
-                d.w(px(chat_width(
-                    (width - if compact { 30. } else { 48. }).max(1.),
-                )))
-            })
-            .when(width.is_none(), |d| d.w_full().px(zoom_px(15.)))
+            .when_some(column, |d, column| d.w(px(column.width)))
+            .when(column.is_none(), |d| d.w_full().px(zoom_px(16.)))
             .min_w_0()
-            .pt(zoom_px(if index == 0 { 22. } else { 12. }))
-            .pb(zoom_px(if index + 1 == chat.messages.len() {
-                20.
-            } else {
-                10.
-            }));
+            .pt(zoom_px(top))
+            .pb(zoom_px(bottom));
         body = body.children(ws.calendar.divider(chat, index, ws.inspect.as_ref()));
         let turn = Turn {
             chat,
@@ -497,7 +541,7 @@ impl Studio {
         } else {
             body = body.child(self.reply_rows(turn, forms, w, cx));
         }
-        center().w_full().child(body).when(width.is_some(), |d| {
+        center().w_full().child(body).when(column.is_some(), |d| {
             d.relative()
                 .child(self.chat().reader.marks.message(id))
                 .when_some(ws.inspect.as_ref(), |d, probe| {
@@ -508,14 +552,19 @@ impl Studio {
     fn bubble(
         &self,
         id: &str,
-        index: usize,
+        turn: Turn<'_>,
         text: String,
         images: &[Value],
         cx: &Context<Self>,
     ) -> Div {
-        let mut body = col().w_full().min_w_0();
+        let mut body = col()
+            .w(relative(if turn.compact { 0.92 } else { 0.86 }))
+            .when(!turn.compact, |d| d.max_w(chat_px(680.)))
+            .items_end()
+            .min_w_0()
+            .gap(zoom_px(8.));
         if !images.is_empty() {
-            body = body.child(self.image_strip(images, None, cx).mb(zoom_px(6.)));
+            body = body.child(self.image_strip(images, None, cx));
         }
         if !text.is_empty() {
             let bubble = div()
@@ -530,15 +579,20 @@ impl Studio {
                 .py(zoom_px(10.))
                 .text_size(px(self.chat_size))
                 .line_height(px(self.chat_size * (line_spacing() - 0.1)))
-                .max_w(relative(0.88))
+                .min_w_0()
+                .max_w_full()
+                .when_some(self.ws().inspect.as_ref(), |d, probe| {
+                    d.relative()
+                        .child(probe.bounds(format!("reading-bubble-{}", turn.index).into()))
+                })
                 .child(
                     SelectableText::new(format!("prompt-{id}"), text)
-                        .document_order(index as u64)
+                        .document_order(turn.index as u64)
                         .selection_color(rgba(token_rgba("selection")).into()),
                 );
-            body = body.child(row().w_full().justify_end().child(bubble));
+            body = body.child(bubble);
         }
-        body
+        row().w_full().justify_end().child(body)
     }
     fn prompt_row(&self, turn: Turn<'_>, cx: &Context<Self>) -> Div {
         let ws = self.ws();
@@ -568,7 +622,13 @@ impl Studio {
         let workflow = m.string("sentBy") == "workflow";
         let sender = m.get("fromChat");
         if !sender.is_object() && !workflow {
-            let mut bubble = self.bubble(&m.id, turn.index, text, m.list("images"), cx);
+            let mut bubble = col().w_full().gap(zoom_px(4.)).child(self.bubble(
+                &m.id,
+                turn,
+                text,
+                m.list("images"),
+                cx,
+            ));
             if ws.active == turn.chat.id && studio_revisions::human(m) && !ws.worker(cx) {
                 let id = m.id.clone();
                 let disabled = !ws.can_revise(turn.chat);
@@ -733,7 +793,7 @@ impl Studio {
                     .child(label("Steer", 11., p.muted));
                 let bubble = self.bubble(
                     &format!("steer-{}", steer.id),
-                    index,
+                    turn,
                     steer.text,
                     &steer.images,
                     cx,
@@ -757,7 +817,11 @@ impl Studio {
                 .w_full()
                 .min_h(control_px(if compact { 26. } else { 28. }))
                 .min_w_0()
-                .gap(zoom_px(9.))
+                .gap(zoom_px(8.))
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    d.relative()
+                        .child(probe.bounds(format!("reading-header-{index}").into()))
+                })
                 .child(title(name.clone(), 13., p.txt).min_w_0().truncate())
                 .child(label(time, 11., p.dim).flex_none());
             if last && message.running() {
@@ -855,9 +919,7 @@ impl Studio {
                     }
                 }
                 details = details.children(self.limit_controls(chat, message, cx));
-                if !message.running() && chat.id == ws.active && !ws.worker(cx) {
-                    details = details.child(self.reply_actions(chat, message, cx));
-                }
+
                 if message.running() {
                     details = details.children(self.reservation_tail(
                         &chat.id,
@@ -865,13 +927,17 @@ impl Studio {
                         cx,
                     ));
                 }
-                details = details.child(self.reply_footer(turn, &mut reply, cx).when(
-                    chat.id == ws.active,
-                    |d| {
-                        d.relative()
-                            .child(self.chat().reader.marks.part(format!("footer-{key}")))
-                    },
-                ));
+                details = details.child(
+                    self.reply_footer(turn, &mut reply, cx)
+                        .when(!message.running(), |d| d.mt(zoom_px(4.)))
+                        .when(chat.id == ws.active, |d| {
+                            d.relative()
+                                .child(self.chat().reader.marks.part(format!("footer-{key}")))
+                        }),
+                );
+                if !message.running() && chat.id == ws.active && !ws.worker(cx) {
+                    details = details.child(self.reply_actions(chat, message, cx).mt(-zoom_px(2.)));
+                }
             }
             let marked = row()
                 .items_start()
@@ -1128,6 +1194,16 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reading_column_insets_follow_the_viewport_and_the_open_panel() {
+        use super::Column;
+        assert_eq!(Column::measure(390., 390., false, true).width, 358.);
+        assert_eq!(Column::measure(600., 900., false, false).width, 544.);
+        assert_eq!(Column::measure(600., 1180., false, false).width, 520.);
+        assert_eq!(Column::measure(600., 1180., true, false).width, 552.);
+        assert_eq!(Column::measure(2., 1180., true, true).width, 1.);
+    }
+
     #[test]
     fn rest_summary_is_a_fallback_for_a_missing_top_level_activity_only() {
         use super::{Message, rest_summary};

@@ -185,11 +185,11 @@ impl Studio {
             self.action(id, name, cx, action)
         };
         button
-            .h(control_px(25.))
-            .px(zoom_px(4.))
-            .gap(zoom_px(4.))
+            .min_h(control_px(25.))
+            .px(zoom_px(2.))
+            .gap(zoom_px(5.))
             .child(icon(glyph, 13., p.muted))
-            .child(label(name, 11.5, p.muted))
+            .child(label(name, 11., p.muted).font_weight(FontWeight::MEDIUM))
     }
     pub(super) fn reply_actions(
         &self,
@@ -198,7 +198,11 @@ impl Studio {
         cx: &Context<Self>,
     ) -> Div {
         let ws = self.ws();
-        let mut actions = row().w_full().flex_wrap().gap(zoom_px(6.));
+        let mut actions = row()
+            .w_full()
+            .flex_wrap()
+            .gap_x(zoom_px(14.))
+            .gap_y(zoom_px(4.));
         if m.flag("filesUndone") {
             actions = actions.child(label("File edits undone", 12., palette().muted));
         } else if let Some(run) = m.run_id.clone()

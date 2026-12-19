@@ -375,7 +375,11 @@ impl Studio {
                     .h_full()
                     .min_w_0()
                     .flex_1()
-                    .child(title(name.to_owned(), 13., p.txt).truncate()),
+                    .child(
+                        label(name.to_owned(), 13., p.txt)
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    ),
             );
         if compact {
             return bar
@@ -651,7 +655,13 @@ impl Studio {
                         .overflow_hidden()
                         .relative()
                         .child(self.chat_header(space, w, cx))
-                        .child(self.feed(space, narrow, cx))
+                        .child(self.feed(
+                            space - if framed { 2. } else { 0. },
+                            width,
+                            width_doc > 0.,
+                            narrow,
+                            cx,
+                        ))
                         .child(self.editor(space, narrow, w, cx));
                     frame = frame.child(chat);
                     if width_doc > 0. {

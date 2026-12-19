@@ -260,7 +260,7 @@ impl Studio {
                 } else {
                     self.chat_header(room, w, cx)
                 })
-                .child(self.feed(room, narrow, cx));
+                .child(self.feed(room, f32::from(w.viewport_size().width), wide, narrow, cx));
             if !worker {
                 chat = self
                     .file_target(chat, cx)

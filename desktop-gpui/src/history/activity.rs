@@ -185,7 +185,17 @@ impl View<'_, '_> {
                     head = head.child(small("Failed").text_color(rgb(token("danger"))));
                 }
             }
-            rows.push(Row::View(row().w_full().min_w_0().child(head)));
+            // Keep the full touch target. The adjacent 8px row gutters
+            // absorb the extra height of a coarse-pointer disclosure.
+            let touch = touch_controls();
+            rows.push(Row::View(
+                row()
+                    .w_full()
+                    .min_w_0()
+                    .mt(-zoom_px(if touch { 8. } else { 4. }))
+                    .when(!open, |r| r.mb(zoom_px(if touch { -2. } else { 5. })))
+                    .child(head),
+            ));
             if !open {
                 return rows;
             }

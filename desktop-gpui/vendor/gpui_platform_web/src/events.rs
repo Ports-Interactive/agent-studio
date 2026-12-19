@@ -324,6 +324,10 @@ impl WebWindowInner {
         let this = Rc::clone(self);
         self.listen("pointerup", move |event: JsValue| {
             let event: web_sys::PointerEvent = event.unchecked_into();
+            // A capture listener can consume the end of a pan it owns.
+            // Cancel that GPUI gesture before it can create fling momentum
+            // or swallow the first subsequent tap. See PATCHES.md.
+            let consumed = event.default_prevented();
             event.prevent_default();
 
             let position = pointer_position_in_element(&event);
@@ -345,7 +349,11 @@ impl WebWindowInner {
                 // produced.
                 let dispatch_result = this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
-                    phase: TouchPhase::Ended,
+                    phase: if consumed {
+                        TouchPhase::Cancelled
+                    } else {
+                        TouchPhase::Ended
+                    },
                     position,
                     predicted_position: None,
                     force: None,
@@ -361,6 +369,7 @@ impl WebWindowInner {
                 // coordinate. Do not reinterpret that navigation as editing.
                 // Controls that intend typing can explicitly request a keyboard.
                 if completes_tap
+                    && !consumed
                     && viewport_stable
                     && dispatch_result.is_some_and(|result| !result.default_prevented)
                     && this.pointer_targets_text_input(position)

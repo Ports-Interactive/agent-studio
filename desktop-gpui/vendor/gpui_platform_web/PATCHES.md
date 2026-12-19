@@ -12,6 +12,19 @@ The hidden textarea mirrors a window around a GPUI selection. The old input list
 
 Run `cargo test --release --locked --test web_ime` in `desktop-gpui` for the original case, Unicode edits and selection round trips. Then run `node web/build.mjs` and `node qa/appearance-web.mjs` for real Chromium and WebKit edits on isolated loopback origins. Remove the patch when these regressions pass with the upstream implementation. Reapply the tests to the upstream edit decoder when removing this directory.
 
+## Respect consumed pan releases
+
+An edge gesture that owns a horizontal pan suppresses the matching touch
+`pointerup` during capture. GPUI 0.3.0 starts fling inertia *before*
+dispatching its scroll-end event. Stopping the event alone let the
+hidden fling swallow the next tap on Open conversations. The web adapter
+in `src/events.rs` checks cancellation before applying its own DOM default
+policy. It releases the touch ID as usual, dispatches Cancelled to the
+recognizer and skips keyboard activation for that consumed touch. Ordinary
+taps, vertical scrolling, code and grid pans keep GPUI's default path.
+See `node qa/workspace-native.mjs --drawer` and remove this patch once the
+recognizer supports ownership transfer mid-pan.
+
 ## Present the last frame on Windows WebKit
 
 On the WebGL2 backend of the Windows WebKit port, changing from Graphite to Light could leave the canvas visibly dark until the next input. The rendered framebuffer already held white (255) where the screenshot still showed graphite (22). Another empty animation callback or GL flush did not present it.

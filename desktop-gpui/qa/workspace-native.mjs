@@ -669,6 +669,7 @@ async function paired() {
     if(sample) {
       const {reports}=await import('./reports.mjs');
       await reports({sample,until,press,state:()=>frame.state,click,input,shot});
+      if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--large-diff')) {
       const { patches } = await import('./patches.mjs');

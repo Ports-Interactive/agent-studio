@@ -65,8 +65,17 @@ again. A changed login, host or lender cannot reuse the old authorization.
 A conclusive outcome refreshes that account's limits. Neither sign-in nor
 automatic continuation spends a reset credit.
 
-From `desktop-gpui`, after a debug desktop build and `node web/build.mjs`,
-run `node qa/workspace-native.mjs --debug --account-credits`. This creates
+After a debug Windows build, run these checks from `desktop-gpui`.
+
+```powershell
+node qa/workspace-native.mjs --debug --account-credits --native-only
+node qa/workspace-native.mjs --debug --reports --native-only
+```
+
+For paired desktop, Chromium and WebKit coverage run `node web/build.mjs`
+and repeat both commands without `--native-only`. Use disposable data only.
+
+Run `--account-credits` to check reset controls. This creates
 its own managed test profile and a loopback relay. Its synthetic Codex
 executable reports workspace notices and a 95% reading. The desktop driver
 changes the account during confirmation. The desktop and both emulated
@@ -74,6 +83,13 @@ mobile engines cancel one confirmation, drop the first confirmed reply,
 retry across panels with the same key, and verify a refreshed reading.
 These checks cannot establish real enterprise notice availability or actual
 billing outcomes.
+
+The `--reports` journey opens Usage for two archived conversations. A Claude
+account-wide credit observation should leave the missing token totals and cost
+unreported. A Codex conversation should show the session's token totals,
+six-decimal dollar and credit amounts, and the weekly quota attributed to the
+chat. Per-window estimates match by account and reset. They cannot extend past
+the used portion of a meter. Closing the panel clears the selected reading.
 
 ## Background API
 
@@ -88,6 +104,8 @@ and propagate `Error { id, message }` to the affected view.
 | `Sync` | Supply `id`, `changed: Vec<Arc<Chat>>`, current `order: Vec<String>`, `fleet: Arc<Fleet>`, account-only `live: Vec<UsageSnapshot>` and `now_ms: u64`. Start with all relevant chats. Then send only new or revised chats, including freshly hydrated history. IDs omitted from order are removed. Apply **every** returned `Limits { changes, .. }` with `changes.apply(&mut estimate)` in order. |
 | `Cost` | Supply `id`, `choices: CostChoices`, `colors: HashMap<String,String>` keyed by account ID, and `plot_width: usize` in CSS pixels. `Cost { report, .. }` returns a boxed `CostReport` for the last Sync clock. Request again when the selection, plot width or account palette changes. |
 | `Time` | Supply `id`, `chat: Arc<Chat>` and `reply_id: Option<String>`. `Time { report, .. }` returns a boxed `TimeReport`. A single response includes the preceding user's question. An absent or outdated ID resolves to the whole chat. |
+| `Spend` | Supply `id` and `chat: Arc<Chat>` for the selected conversation. `Spend { id, spend }` returns session costs and token and credit totals. Bind the result to the same chat snapshot and discard it on replacement or dismissal. |
+| `Inspect` | Supply `id`, `chat: Arc<Chat>` and one `reply_id`. `Receipt { id, receipt }` returns that reply's charges and account observations separately. |
 | `Clear` | Invalidates outstanding work and clears the worker's records. Reset local estimates, pending IDs and visible data at the same boundary. Discard queued events from the old session. Start the next session with a full Sync. Dropping the last sender closes the worker. |
 
 Native uses a dedicated thread. The Viewer sends compact records to a separate

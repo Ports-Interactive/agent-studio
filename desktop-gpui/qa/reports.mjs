@@ -32,6 +32,12 @@ export function addReports(profile) {
     },
     after: { checkedAt: end, windows: [], balance: 25, extraUsed: 11, currency: 'USD' },
   };
+  const measured = workspace.conversations.find((chat) => chat.settings.provider === 'codex');
+  assert(measured);
+  Object.assign(measured.messages.at(-1).usage, {
+    sessionCostUsd: 10.000001,
+    sessionCredits: 250.000025,
+  });
   // Validate with the actual 1.x relay before pairing the disposable desktop.
   sharedSchema.parse(workspace);
   for (const [key, list] of Object.entries(workspace.fleet)) index.rest.fleet[key].push(...list);
@@ -42,7 +48,7 @@ export function addReports(profile) {
     index.chats.push({ id: chat.id, file, bytes: Buffer.byteLength(data) });
   }
   writeFileSync(file, JSON.stringify(index));
-  return { chatId, replyId };
+  return { chatId, replyId, measured: measured.id };
 }
 
 export async function reports({ sample, until, press, state, click, input, shot, page, name }) {
@@ -245,6 +251,81 @@ export async function reports({ sample, until, press, state, click, input, shot,
   console.log(
     name || 'Windows',
     'Shared account observations, credit precision and extra usage passed',
+  );
+  // Capture a partial Claude session first. An account ledger observation
+  // cannot substitute for unreported token and cost readings.
+  const panelScroll = scroller({ state, page, input }, 'panel-scroll');
+  async function openSpend(tag, expected, labels) {
+    await press('usage-strip');
+    await until(
+      (s) => s.panel && s.controls['chat-spend'] && s.controls['panel-scroll'] && s.usage.chatSpend,
+      'Selected chat spend for ' + tag,
+    );
+    assert.deepEqual((await state()).usage.chatSpend, expected);
+    if (tag === 'codex') {
+      await until((s) => s.usage.spendLimits === 1, 'Weekly limit attribution for this chat');
+    }
+    const end = Date.now() + 15000;
+    for (;;) {
+      const [, y, , h] = await rect('chat-spend');
+      const [, top, , height] = await rect('panel-scroll');
+      if (y >= top && y + h <= top + height + 0.25) break;
+      assert(Date.now() < end, 'Reveal selected spend for ' + tag);
+      await panelScroll(y + h / 2 - top - height / 2);
+    }
+    await shot('chat-spend-' + tag);
+    if (page) {
+      const group = page.getByRole('group', { name: 'Chat usage and spend' }).first();
+      await group.waitFor();
+      const text = await group.textContent();
+      for (const label of labels) assert(text.includes(label), 'Missing ' + label + ' in ' + text);
+      assert.equal(text.includes('Incomplete readings'), expected.partial);
+      assert.equal(text.includes('Estimated credits'), tag === 'codex');
+    }
+    await press('close-panel');
+    await until((s) => !s.panel && !s.usage.chatSpend, "Leave only this panel's readings");
+  }
+  await openSpend(
+    'claude',
+    { input: null, output: null, cost: null, credits: null, partial: true },
+    ['Input tokens', 'Output tokens', 'Estimated cost (USD)', 'Not reported'],
+  );
+  await nav();
+  if (!(await state()).navigation.history) await press('History');
+  const target = 'open-' + sample.measured;
+  await until(
+    (s) => s.navigation?.history && Object.keys(s.controls).some((id) => id.startsWith('open-') && id !== 'open-nav'),
+    'Return to archived chats',
+  );
+  const history = await state();
+  const [, tabs, , tabHeight] = history.controls.History;
+  const topEdge = tabs + tabHeight;
+  if (!history.controls[target] || history.controls[target][1] < topEdge) {
+    // Only the last history rows are mounted after opening the timed chat.
+    // Scroll from a mounted row and let the newly visible rows be measured.
+    const row = Object.keys(history.controls).find(
+      (id) => id.startsWith('open-') && id !== 'open-nav' && history.controls[id][1] >= topEdge,
+    );
+    assert(row);
+    await scroll(row, 'top');
+  }
+  await until(
+    (s) => s.controls[target]?.[1] >= topEdge && s.controls[target][1] < s.height - 60,
+    'Measured conversation in view',
+  );
+  await press(target);
+  await until(
+    (s) => !s.drawer && s.provider === 'codex' && s.controls['usage-strip'],
+    'Hydrated Codex conversation',
+  );
+  await openSpend(
+    'codex',
+    { input: 1000, output: 100, cost: 10.000001, credits: 250.000025, partial: false },
+    ['$10.000001', '250.000025', 'Weekly limit used', '4%'],
+  );
+  console.log(
+    name || 'Windows',
+    'Chat spend, partial status, account attribution and session credits passed',
   );
   console.log(name || 'Windows', 'Cost, inline time and full time reports passed');
 }

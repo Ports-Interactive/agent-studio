@@ -1,37 +1,92 @@
-use super::*;
+use super::{
+    geometry::Layout,
+    lift::{Lift, Pose},
+    *,
+};
 use domain::OrderSpace;
+use std::{
+    ops::Range,
+    rc::{Rc, Weak},
+};
 
 pub(super) struct Drag {
     key: String,
     space: OrderSpace,
     scope: String,
     start: Point<Pixels>,
-    y: Pixels,
-    height: Pixels,
     history: bool,
     from: usize,
-    to: usize,
-    active: bool,
-    target: usize,
     last: Instant,
+    lift: Option<Lift>,
+    edge_pending: bool,
 }
+pub(super) struct Landing {
+    basis: Weak<Layout>,
+    pose: Pose,
+}
+impl Navigator {
+    pub(super) fn pose(&self, layout: &Rc<Layout>) -> Option<&Pose> {
+        if let Some(lift) = self.drag.as_ref().and_then(|d| d.lift.as_ref())
+            && Rc::ptr_eq(&lift.layout, layout)
+        {
+            return Some(&lift.pose);
+        }
+        self.landing
+            .as_ref()
+            .filter(|l| l.basis.as_ptr() == Rc::as_ptr(layout) && l.pose.moving(Instant::now()))
+            .map(|l| &l.pose)
+    }
+    pub(super) fn landing(&self) -> bool {
+        self.landing
+            .as_ref()
+            .is_some_and(|l| l.basis.strong_count() > 0 && l.pose.moving(Instant::now()))
+    }
+}
+
 fn peers(list: &groups::Navigation, space: OrderSpace, scope: &str) -> impl Iterator<Item = usize> {
     list.rows.iter().enumerate().filter_map(move |(i, r)| {
         let (kind, group, _) = r.movement()?;
         (kind == space && group == scope).then_some(i)
     })
 }
+// Headers carry their descendants. There can be thousands of rows in
+// one collapsed or expanded section. Measure this partition only on lift.
+fn block(rows: &[Entry], start: usize, space: OrderSpace) -> Range<usize> {
+    let mut end = start + 1;
+    if matches!(space, OrderSpace::Folders | OrderSpace::Computers) {
+        while let Some(row) = rows.get(end) {
+            match row {
+                Entry::Group {
+                    kind: Header::Folder,
+                    ..
+                } if space == OrderSpace::Computers => {}
+                Entry::Group { .. } | Entry::Heading(_) => break,
+                _ => {}
+            }
+            end += 1;
+        }
+    }
+    start..end
+}
 impl Studio {
     pub(super) fn start_nav_press(
         &mut self,
         index: usize,
-        pos: Point<Pixels>,
+        event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
         self.nav_cursor(index, false);
         let ws = self.ws_mut();
         ws.nav.drag = None;
-        if !ws.query.is_empty() {
+        ws.nav.eat_release = false;
+        let mods = &event.modifiers;
+        if mods.control
+            || mods.platform
+            || mods.shift
+            || mods.alt
+            || !ws.query.is_empty()
+            || ws.nav.landing()
+        {
             return;
         }
         let list = self.ws().navigation_rows(self.history, cx);
@@ -49,57 +104,80 @@ impl Studio {
             key: row.id().to_string(),
             space,
             scope: scope.into(),
-            start: pos,
-            y: pos.y,
-            height: px(0.),
+            start: event.position,
             history,
             from: index,
-            to: index,
-            active: false,
-            target: index,
             last: Instant::now(),
+            lift: None,
+            edge_pending: false,
         });
     }
     pub(in crate::workspace) fn cancel_nav_press(&mut self, cx: &mut Context<Self>) -> bool {
-        let active = self.ws_mut().nav.drag.take().is_some_and(|d| d.active);
-        if active {
+        let Some(drag) = self.ws_mut().nav.drag.take() else {
+            return false;
+        };
+        self.ws_mut().nav.eat_release = true;
+        if let Some(lift) = drag.lift {
+            let layout = lift.layout.clone();
+            self.finish_nav(lift, &layout, false, cx);
+        } else {
             cx.notify()
         }
-        active
+        true
     }
-    pub(super) fn placement(&self, index: usize) -> (bool, Option<bool>) {
-        let Some(d) = self.ws().nav.drag.as_ref().filter(|d| d.active) else {
-            return (false, None);
+    fn finish_nav(
+        &mut self,
+        lift: Lift,
+        layout: &Rc<Layout>,
+        committed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The order is applied immediately. Only the trailing 120ms of
+        // feedback is optional, and never delays saving or a command.
+        self.ws_mut().nav.landing = if cx.reduce_motion() {
+            None
+        } else {
+            lift.release(layout, committed, Instant::now())
+                .map(|pose| Landing {
+                    basis: Rc::downgrade(layout),
+                    pose,
+                })
         };
-        (
-            d.from == index,
-            (d.target == index && d.from != d.to).then_some(d.from < d.to),
-        )
+        cx.notify();
     }
     fn follow_nav(&mut self, pos: Point<Pixels>, w: &mut Window, cx: &mut Context<Self>) {
         let Some(mut d) = self.ws_mut().nav.drag.take() else {
             return;
         };
         if self.history != d.history || self.ws().panel.is_some() || !self.ws().query.is_empty() {
+            self.ws_mut().nav.eat_release = d.lift.is_some();
             cx.notify();
             return;
         }
         let delta = pos - d.start;
-        if !d.active && (delta.y.abs() < zoom_px(5.) || delta.y.abs() < delta.x.abs()) {
+        if d.lift.is_none() && (delta.y.abs() < zoom_px(5.) || delta.y.abs() < delta.x.abs()) {
             self.ws_mut().nav.drag = Some(d);
             return;
         }
         let list = self.ws().navigation_rows(self.history, cx);
-        if list.rows.get(d.from).is_none_or(|e| e.id() != d.key) {
+        let scroll = &self.ws().nav.scroll[self.history as usize];
+        let bounds = scroll.bounds();
+        let layout = list.layout(w);
+        if list.rows.get(d.from).is_none_or(|e| e.id() != d.key)
+            || d.lift
+                .as_ref()
+                .is_some_and(|l| !Rc::ptr_eq(&layout, &l.layout))
+        {
+            self.ws_mut().nav.eat_release = true;
             cx.notify();
             return;
         }
-        d.active = true;
-        d.y = pos.y;
-        let scroll = &self.ws().nav.scroll[self.history as usize];
-        let layout = list.layout(w);
-        d.height = layout.slots[d.from].height;
-        let bounds = scroll.bounds();
+        if d.lift.is_none() {
+            let groups = peers(&list, d.space, &d.scope).map(|i| block(&list.rows, i, d.space));
+            let origin = d.start.y - bounds.top() - scroll.offset().y;
+            d.lift = Lift::new(layout, groups, d.from, origin, Instant::now());
+        }
+        let Some(lift) = d.lift.as_mut() else { return };
         let edge = zoom_px(40.).min(bounds.size.height / 3.);
         let t = Instant::now();
         let dt = t.duration_since(d.last).as_secs_f32().min(0.05);
@@ -118,66 +196,57 @@ impl Studio {
                 (old.y + zoom_px(900. * dt) * (depth / edge).clamp(-1., 1.)).clamp(-max, px(0.));
             if new != old.y {
                 scroll.set_offset(point(old.x, new));
-                let owner = cx.weak_entity();
-                w.on_next_frame(move |w, app| {
-                    let _ = owner.update(app, |s, cx| {
-                        if s.ws().nav.drag.as_ref().is_some_and(|d| d.active) {
-                            s.follow_nav(w.mouse_position(), w, cx)
-                        }
+                // Mouse movement can arrive many times per frame.
+                // A single edge continuation owns the next sample.
+                if !d.edge_pending {
+                    d.edge_pending = true;
+                    let owner = cx.weak_entity();
+                    w.on_next_frame(move |w, app| {
+                        let _ = owner.update(app, |s, cx| {
+                            if let Some(d) = s.ws_mut().nav.drag.as_mut()
+                                && std::mem::take(&mut d.edge_pending)
+                            {
+                                s.follow_nav(w.mouse_position(), w, cx)
+                            }
+                        });
                     });
-                });
-            }
-        }
-        let landing = pos.y - bounds.top() - scroll.offset().y;
-        let indices = peers(&list, d.space, &d.scope).collect::<Vec<_>>();
-        if indices.is_empty() {
-            cx.notify();
-            return;
-        }
-        let next = indices.partition_point(|&idx| layout.slots[idx].middle() < landing);
-        let slot = if landing > layout.slots[d.from].middle() {
-            next.saturating_sub(1)
-        } else {
-            next
-        };
-        d.to = indices[slot.min(indices.len() - 1)];
-        // When dropping a whole folder or computer its descendants travel
-        // with it. A chat drop stays inside the row's own group.
-        d.target = d.to;
-        if d.to > d.from && matches!(d.space, OrderSpace::Folders | OrderSpace::Computers) {
-            for e in &list.rows[d.to + 1..] {
-                match e {
-                    Entry::Group {
-                        kind: Header::Folder,
-                        ..
-                    } if d.space == OrderSpace::Computers => {}
-                    Entry::Group { .. } => break,
-                    _ => {}
                 }
-                d.target += 1;
             }
         }
+        lift.follow(
+            pos.y - bounds.top() - scroll.offset().y,
+            t,
+            !cx.reduce_motion(),
+        );
         self.ws_mut().nav.drag = Some(d);
         cx.notify();
     }
     fn release_nav(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(d) = self.ws_mut().nav.drag.take().filter(|d| d.active) else {
+        if std::mem::take(&mut self.ws_mut().nav.eat_release) {
+            return true;
+        }
+        let Some(d) = self.ws_mut().nav.drag.take() else {
             return false;
         };
+        let Some(lift) = d.lift else { return false };
         cx.notify();
         let list = self.ws().navigation_rows(self.history, cx);
         if d.history != self.history
-            || d.from == d.to
+            || !Rc::ptr_eq(&list.layout(w), &lift.layout)
             || list.rows.get(d.from).is_none_or(|e| e.id() != d.key)
         {
             return true;
         }
-        let indices = peers(&list, d.space, &d.scope).collect::<Vec<_>>();
-        if let (Some(from), Some(to)) = (
-            indices.iter().position(|&i| i == d.from),
-            indices.iter().position(|&i| i == d.to),
-        ) {
-            self.move_row(d.from, to as isize - from as isize, false, w, cx)
+        if lift.step() != 0 {
+            self.move_row(d.from, lift.step(), false, w, cx);
+        }
+        let next = self.ws().navigation_rows(self.history, cx);
+        let commit = next
+            .rows
+            .get(lift.destination())
+            .is_some_and(|row| row.id() == d.key);
+        if commit || Rc::ptr_eq(&list, &next) {
+            self.finish_nav(lift, &next.layout(w), commit, cx);
         }
         true
     }
@@ -186,6 +255,21 @@ impl Studio {
         canvas(
             |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, area, w, _| {
+                let target = owner.clone();
+                w.on_mouse_event(move |e: &MouseExitEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture && e.pressed_button.is_none() {
+                        let _ = target.update(app, |s, cx| {
+                            s.cancel_nav_press(cx);
+                            s.ws_mut().nav.eat_release = false;
+                        });
+                    }
+                });
+                let target = owner.clone();
+                w.on_mouse_event(move |e: &MouseDownEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        let _ = target.update(app, |s, _| s.ws_mut().nav.eat_release = false);
+                    }
+                });
                 let target = owner.clone();
                 w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, app| {
                     if phase != DispatchPhase::Capture {
@@ -259,35 +343,6 @@ impl Studio {
         )
         .absolute()
         .inset_0()
-    }
-    pub(super) fn nav_preview(&self) -> Option<Div> {
-        let ws = self.ws();
-        let d = ws.nav.drag.as_ref().filter(|d| d.active)?;
-        let p = palette();
-        let scroll = &ws.nav.scroll[d.history as usize];
-        let bounds = scroll.bounds();
-        let label_text = ws
-            .store
-            .get(&d.key)
-            .map(|c| c.title.clone())
-            .or_else(|| ws.nav_index.current_label(d.from))?;
-        Some(
-            row()
-                .absolute()
-                .left(bounds.left())
-                .top(d.y - d.height / 2.)
-                .w(bounds.size.width)
-                .h(d.height)
-                .rounded(radius(7.))
-                .border_1()
-                .border_color(rgb(p.strong))
-                .bg(rgb(p.sheet))
-                .shadow_md()
-                .px(zoom_px(7.))
-                .gap(zoom_px(6.))
-                .child(icon("grip-vertical", 14., p.dim))
-                .child(label(label_text, 12.5, p.txt).flex_1().truncate()),
-        )
     }
     pub(in crate::workspace) fn nav_moves(&self, id: &str, cx: &App) -> Option<(usize, usize)> {
         let ws = self.ws();

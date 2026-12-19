@@ -329,22 +329,6 @@ impl Studio {
                 .border_1()
                 .border_color(rgb(p.accent));
         }
-        let (dragged, drop) = self.placement(index);
-        if dragged {
-            base = base.opacity(0.4)
-        }
-        if let Some(below) = drop {
-            base = base.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .h(zoom_px(2.))
-                    .when(below, |d| d.bottom_0())
-                    .when(!below, |d| d.top_0())
-                    .bg(rgb(p.accent)),
-            )
-        }
         let (id, pinned) = match entry {
             Entry::Heading(name) => {
                 let glyph = match *name {
@@ -423,7 +407,7 @@ impl Studio {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                            s.start_nav_press(index, e.position, cx)
+                            s.start_nav_press(index, e, cx)
                         }),
                     )
                     .on_mouse_down(
@@ -607,9 +591,7 @@ impl Studio {
             .on_key_down(cx.listener(move |s, e, w, cx| s.row_key(index, e, w, cx)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                    s.start_nav_press(index, e.position, cx)
-                }),
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| s.start_nav_press(index, e, cx)),
             )
             .on_mouse_down(
                 MouseButton::Right,

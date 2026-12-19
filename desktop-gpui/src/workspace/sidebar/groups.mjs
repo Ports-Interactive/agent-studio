@@ -395,6 +395,8 @@ export async function viewerGroups({ desktop, page, button: press, until, screen
   );
   assertRhythm(synced, f.pinB, f.pinA, f.b, true);
   await screen('groups-synced');
+  const { checkReorder } = await import('./drag.mjs');
+  await checkReorder({ f, page, until, screen });
   await edgeDrag(f, page, press, until, screen);
   await press(f.b);
   const parents = await until(
@@ -423,9 +425,18 @@ export async function viewerGroups({ desktop, page, button: press, until, screen
     await page.mouse.move(x + w / 2, y + h / 2);
     await page.mouse.down();
     await page.mouse.move(x + w / 2, parents.controls[upper][1] + 5, { steps: 12 });
-    await page.mouse.up();
+    try {
+      await until(
+        (s) => s.controls['nav-lift']?.[3] > h && ordered(s, lower, upper),
+        'A project lifts all of its descendants',
+      );
+      await screen('groups-project-lift');
+    } finally {
+      await page.mouse.up();
+    }
   }
-  const moved = (s) => !s.panel && !s.saving && ordered(s, f.b, f.a, lower, upper);
+  const moved = (s) =>
+    !s.panel && !s.saving && !s.navigation.landing && ordered(s, f.b, f.a, lower, upper);
   await until(moved, 'Move a folder without changing computers');
   await desktop.until(moved, 'Persist the folder movement on the desktop');
   await screen('groups-moved');

@@ -12,6 +12,8 @@ mod geometry;
 mod gesture;
 mod groups;
 mod input;
+mod layer;
+mod lift;
 mod rows;
 mod swipe;
 pub(super) use groups::Index;
@@ -43,6 +45,8 @@ impl Studio {
         }
         let active = (ws.page == Page::Chats).then(|| ws.repos.index.lead(&ws.active));
         let geometry = entries.layout(w);
+        let pose = ws.nav.pose(&geometry);
+        let now = Instant::now();
         let rows = entries
             .rows
             .iter()
@@ -52,7 +56,13 @@ impl Studio {
                     return None;
                 };
                 Some((
-                    geometry.slots[i],
+                    {
+                        let mut slot = geometry.slots[i];
+                        if let Some(pose) = pose {
+                            slot.top += pose.offset(i, now);
+                        }
+                        slot
+                    },
                     participants.get(id.as_str())?,
                     pinned.is_some(),
                     active == Some(id.as_str()),
@@ -71,6 +81,9 @@ impl Studio {
 
     pub(super) fn navigation(&mut self, side: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
         self.refresh_search(w, cx);
+        if self.ws().nav.landing.is_some() && (!self.ws().nav.landing() || cx.reduce_motion()) {
+            self.ws_mut().nav.landing = None;
+        }
         let p = palette();
         let ws = self.ws();
         let entries = ws.navigation_rows(self.history, cx);
@@ -403,28 +416,8 @@ impl Studio {
                         cx.entity(),
                         "conversation-rows",
                         layout.sizes.clone(),
-                        move |s, indices, _, cx| {
-                            indices
-                                .map(|index| {
-                                    let slot = layout.slots[index];
-                                    let row = s.row_entry(
-                                        &entries.rows[index],
-                                        index,
-                                        tight,
-                                        slot.height,
-                                        cx,
-                                    );
-                                    if slot.inset > px(0.) {
-                                        div()
-                                            .w_full()
-                                            .h(layout.sizes[index].height)
-                                            .pt(slot.inset)
-                                            .child(row)
-                                    } else {
-                                        row
-                                    }
-                                })
-                                .collect()
+                        move |s, indices, w, cx| {
+                            s.visible_navigation(&entries, indices, tight, w, cx)
                         },
                     )
                     .track_scroll(scroll);
@@ -534,8 +527,6 @@ impl Studio {
             .children(crate::capacity::meters(&ws.capacity.view, w, cx))
             .child(foot)
             .children(crate::capacity::mail_overlay(&ws.capacity.view, cx))
-            .when(!ws.workflow_mode(), |d| {
-                d.child(self.nav_gestures(cx)).children(self.nav_preview())
-            })
+            .when(!ws.workflow_mode(), |d| d.child(self.nav_gestures(cx)))
     }
 }

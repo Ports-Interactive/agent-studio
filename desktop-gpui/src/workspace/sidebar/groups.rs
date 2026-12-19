@@ -81,13 +81,6 @@ pub(super) struct Navigation {
 #[derive(Default)]
 pub(in crate::workspace) struct Index(RefCell<Option<Rc<Navigation>>>);
 impl Index {
-    pub(super) fn current_label(&self, i: usize) -> Option<String> {
-        let current = self.0.borrow();
-        let Entry::Group { name, .. } = current.as_ref()?.rows.get(i)? else {
-            return None;
-        };
-        Some(name.clone())
-    }
     pub(in crate::workspace) fn clear(&self) {
         self.0.replace(None);
     }

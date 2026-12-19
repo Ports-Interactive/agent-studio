@@ -11,6 +11,8 @@ pub(in crate::workspace) struct Navigator {
     pub(super) clock: std::cell::Cell<Option<u64>>,
     pub(super) alarm: std::cell::RefCell<Option<gpui_kit::Task<()>>>,
     pub(super) drag: Option<drag::Drag>,
+    pub(super) landing: Option<drag::Landing>,
+    pub(super) eat_release: bool,
     pub(super) menu: menu::Menu,
     pub(super) search: search::Search,
     pub(super) replies: activity::Replies,
@@ -28,6 +30,8 @@ impl Navigator {
             clock: Default::default(),
             alarm: Default::default(),
             drag: None,
+            landing: None,
+            eat_release: false,
             menu: Default::default(),
             search: Default::default(),
             replies: Default::default(),
@@ -37,7 +41,7 @@ impl Navigator {
 impl Studio {
     pub(in crate::workspace) fn nav_report(&self, w: &Window) -> Value {
         let nav = &self.ws().nav;
-        json!({"drawer":nav.drawer.report(w),"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"draftLayout":self.ws().drafts.navigation_revision(),"history":self.history,"searching":nav.search.pending(),"motion":self.look.sidebar_motion()})
+        json!({"drawer":nav.drawer.report(w),"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"landing":nav.landing(),"draftLayout":self.ws().drafts.navigation_revision(),"history":self.history,"searching":nav.search.pending(),"motion":self.look.sidebar_motion()})
     }
     pub(super) fn toggle_section(&mut self, key: &str, cx: &mut Context<Self>) {
         let ws = self.ws_mut();

@@ -1,0 +1,126 @@
+// A held pin crosses its sibling without opening either conversation.
+// Capture the actual GPUI bounds before, during and after two cancellations.
+import assert from 'node:assert/strict';
+
+export async function checkReorder({ f, page, until, screen }) {
+  const first = f.pinB,
+    second = f.pinA;
+  await page.evaluate(
+    ([first, second]) => {
+      let frame = window.studioFrame;
+      window.lifted = [];
+      Object.defineProperty(window, 'studioFrame', {
+        configurable: true,
+        get: () => frame,
+        set(next) {
+          frame = next;
+          if (
+            window.lifted &&
+            next?.navigation &&
+            next.controls?.[first] &&
+            next.controls?.[second]
+          ) {
+            window.lifted.push({
+              first: next.controls[first][1],
+              second: next.controls[second][1],
+              dragging: next.navigation.pressed,
+              gliding: next.navigation.landing,
+            });
+          }
+        },
+      });
+      window.addEventListener(
+        'pointerdown',
+        (e) => {
+          const { pointerId, pointerType, target } = e;
+          window.lostGrab = () =>
+            target.dispatchEvent(
+              new PointerEvent('pointercancel', {
+                pointerId,
+                pointerType,
+                isPrimary: true,
+                bubbles: true,
+              }),
+            );
+        },
+        true,
+      );
+    },
+    [first, second],
+  );
+  for (const reduced of [false, true]) {
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    const start = await until(
+      (s) =>
+        s.appearance?.reduced === reduced &&
+        s.navigation.drawer.progress === 1 &&
+        !s.navigation.landing &&
+        s.controls[first] &&
+        s.controls[second],
+      'Stable pin list',
+    );
+    const [x, y, w, h] = start.controls[first];
+    const y2 = start.controls[second][1];
+    const cx = x + w * 0.36;
+    await page.mouse.move(cx, y + h / 2);
+    await page.mouse.down();
+    try {
+      await page.evaluate(() => {
+        window.lifted = [];
+      });
+      await page.mouse.move(cx, y2 + h / 2 - 8, { steps: 4 });
+      const held = await until(
+        (s) =>
+          s.navigation.pressed &&
+          s.controls['nav-lift'] &&
+          Math.abs(s.controls[second]?.[1] - y) < 1.1,
+        'Make room for the lifted pin',
+      );
+      assert(Math.abs(held.controls[first][1] - (y2 - 8)) < 1.1, 'The pin follows the grab point');
+      await screen('groups-lift' + (reduced ? '-reduced' : ''));
+      if (reduced) await page.evaluate(() => window.lostGrab());
+      else await page.keyboard.press('Escape');
+      const returned = await until(
+        (s) =>
+          s.drawer &&
+          !s.navigation.pressed &&
+          !s.navigation.landing &&
+          !s.controls['nav-lift'] &&
+          Math.abs(s.controls[first]?.[1] - y) < 1.1 &&
+          Math.abs(s.controls[second]?.[1] - y2) < 1.1,
+        'Cancel without changing pin order',
+      );
+      assert(!returned.panel);
+      const trace = await page.evaluate(() => window.lifted);
+      if (reduced) {
+        assert(
+          trace.every((f) => !f.gliding),
+          'Reduced motion skips landing',
+        );
+        assert(
+          trace.every((f) => Math.abs(f.second - y) < 1.1 || Math.abs(f.second - y2) < 1.1),
+          'No tween on the displaced row with motion reduced',
+        );
+      } else {
+        assert(
+          trace.some((f) => f.gliding),
+          'The released pin glides back',
+        );
+      }
+    } finally {
+      await page.mouse.up();
+    }
+    await screen('groups-cancelled' + (reduced ? '-reduced' : ''));
+    const after = await page.evaluate(() => window.studioFrame);
+    assert(
+      after.drawer && !after.navigation.pressed && !after.panel,
+      'Cancelled release has no click',
+    );
+    assert(after.controls[first][1] < after.controls[second][1]);
+  }
+  await page.evaluate(() => {
+    window.lifted = null;
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await until((s) => s.appearance?.reduced === false, 'Restore normal motion');
+}

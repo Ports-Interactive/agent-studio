@@ -64,6 +64,7 @@ pub(super) struct Slot {
     pub height: Pixels,
     pub inset: Pixels,
 }
+#[cfg(test)]
 impl Slot {
     pub(super) fn middle(self) -> Pixels {
         self.top + self.height / 2.
@@ -75,6 +76,34 @@ pub(super) struct Layout {
     pub slots: Vec<Slot>,
 }
 impl Layout {
+    #[cfg(test)]
+    pub(super) fn test(rows: &[(u16, u16)]) -> Self {
+        let mut y = px(0.);
+        let mut slots = Vec::new();
+        let mut sizes = Vec::new();
+        for &(gap, height) in rows {
+            let inset = px(f32::from(gap));
+            let height = px(f32::from(height));
+            slots.push(Slot {
+                top: y + inset,
+                height,
+                inset,
+            });
+            sizes.push(size(px(0.), height + inset));
+            y += inset + height;
+        }
+        Self {
+            metrics: Metrics {
+                zoom: px(1.),
+                control: px(1.),
+                device: 1.,
+                touch: false,
+            },
+            slots,
+            sizes: Rc::new(sizes),
+        }
+    }
+
     fn new(
         items: impl ExactSizeIterator<Item = Kind>,
         metrics: Metrics,

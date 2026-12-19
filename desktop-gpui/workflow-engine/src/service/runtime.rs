@@ -70,6 +70,14 @@ fn accepted(result: LeaseResult, local: &str) -> Option<u64> {
 }
 
 impl Runtime {
+    fn publish_count(&self, context: &Context) {
+        let count = self
+            .owned
+            .values()
+            .filter(|entry| entry.driver.run.status == "running")
+            .count();
+        context.driven.store(count, Ordering::Release);
+    }
     pub fn mark(&mut self, patch: &Patch) {
         self.automatic.mark(patch);
     }
@@ -136,6 +144,7 @@ impl Runtime {
             }
         }
         self.owned.retain(|_, entry| entry.expires > millis());
+        self.publish_count(context);
         let candidates = {
             let host = Host::new(&context.world, context.environment(), &self.catalogue, now);
             index
@@ -189,6 +198,8 @@ impl Runtime {
                     None,
                 );
                 driver.events.last_mut().unwrap().environment_id = Some(host.local.into());
+                // A subsequent lease or catalogue read can wait on another device.
+                context.driven.fetch_add(1, Ordering::Release);
             }
             self.owned.insert(
                 id,
@@ -225,6 +236,7 @@ impl Runtime {
             }
         }
         self.owned.retain(|_, entry| entry.expires > millis());
+        self.publish_count(context);
         if let Err(e) = self.catalogue.load(&self.owned, store, index).await {
             context.error(e);
             return;
@@ -292,6 +304,7 @@ impl Runtime {
         for id in retired {
             self.owned.remove(&id);
         }
+        self.publish_count(context);
         self.tools.deliver(context);
         if changed {
             if let Err(e) = service.refresh(context).await {

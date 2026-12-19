@@ -55,6 +55,15 @@ mod platform {
         released: Vec<bool>,
     }
     impl Desktop {
+        async fn wait_for_drivers(&self, count: usize) {
+            tokio::time::timeout(WAIT, async {
+                while self.service.driven_runs() != count {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .expect("workflow driver count");
+        }
         fn sync(&mut self) {
             let patch = self.store.patch().unwrap();
             call(&self.client, "save_workspace_patch", patch.args());
@@ -274,6 +283,7 @@ mod platform {
         desktop.service.send(A::Watch(vec![run.clone()])).unwrap();
         desktop.status(|body| body.questions.is_empty()).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(desktop.service.driven_runs(), 0, "lease is held elsewhere");
         assert!(
             remote
                 .one(&run)
@@ -293,6 +303,7 @@ mod platform {
             .questions
             .remove(0);
         assert_eq!(question.status, "pending");
+        desktop.wait_for_drivers(1).await;
         assert_eq!(desktop.notices.len(), 1);
         assert!(!remote.lease(&run, 60_000, false).await.unwrap().granted);
         let command = |kind: &str| A::Command {
@@ -322,6 +333,7 @@ mod platform {
         desktop
             .status(|body| body.status == "paused" && !body.handled.is_empty())
             .await;
+        desktop.wait_for_drivers(0).await;
         remote
             .action(command("resume"), &other, millis())
             .await
@@ -355,6 +367,7 @@ mod platform {
             unreachable!()
         };
         assert_eq!(args["id"], intent.agents[0].conversation_id);
+        desktop.wait_for_drivers(1).await;
         let reply = desktop.provider(&args);
         desktop
             .service
@@ -365,6 +378,7 @@ mod platform {
             .unwrap();
         let ended = desktop.status(|body| !body.active()).await;
         assert_eq!(ended.status, "completed");
+        desktop.wait_for_drivers(0).await;
         assert_eq!(ended.output.as_deref(), Some("Result: Codex answer"));
         assert_eq!(desktop.released, vec![false, true]);
         assert_eq!(desktop.notices.len(), 2);

@@ -37,6 +37,7 @@ const REFRESH_MS: u64 = 10_000;
 pub struct WorkflowService {
     input: Sender<Envelope>,
     generation: Arc<AtomicUsize>,
+    driven: Arc<AtomicUsize>,
 }
 #[derive(Clone)]
 struct Platform {
@@ -74,7 +75,9 @@ impl WorkflowService {
         let generation = Arc::new(AtomicUsize::new(0));
         let epoch = generation.clone();
         let sender = out.clone();
-        let task = move || serve(platform, sessions, commands, epoch, sender);
+        let driven = Arc::new(AtomicUsize::new(0));
+        let count = driven.clone();
+        let task = move || serve(platform, sessions, commands, epoch, sender, count);
         #[cfg(target_family = "wasm")]
         wasm_bindgen_futures::spawn_local(task());
         #[cfg(not(target_family = "wasm"))]
@@ -105,7 +108,19 @@ impl WorkflowService {
                 ));
             }
         }
-        (Self { input, generation }, events)
+        (
+            Self {
+                input,
+                generation,
+                driven,
+            },
+            events,
+        )
+    }
+    /// Running workflows actually driven by this desktop, including a run
+    /// awaiting an answer. Paused runs and another desktop's leases do not count.
+    pub fn driven_runs(&self) -> usize {
+        self.driven.load(Ordering::Acquire)
     }
     /// Queue without blocking the GPUI window. Each write returns a Response event.
     pub fn send(&self, command: WorkflowAction) -> Result<(), String> {
@@ -162,10 +177,16 @@ impl World {
 
 struct Context {
     platform: Platform,
+    driven: Arc<AtomicUsize>,
     world: World,
     out: Sender<WorkflowUpdate>,
     commands: Receiver<Envelope>,
     generation: usize,
+}
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.driven.store(0, Ordering::Release)
+    }
 }
 impl Context {
     fn emit(&self, event: WorkflowUpdate) {
@@ -184,9 +205,11 @@ async fn serve(
     commands: Receiver<Envelope>,
     generation: Arc<AtomicUsize>,
     out: Sender<WorkflowUpdate>,
+    driven: Arc<AtomicUsize>,
 ) {
     let mut context = Context {
         platform,
+        driven,
         commands,
         out,
         generation: 0,
@@ -211,6 +234,7 @@ async fn serve(
                 None
             }
         };
+        context.driven.store(0, Ordering::Release);
         context.generation = generation.fetch_add(1, Ordering::AcqRel) + 1;
         #[cfg(target_family = "wasm")]
         {

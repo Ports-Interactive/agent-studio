@@ -2457,6 +2457,12 @@ impl Interactivity {
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
 
+            if let Some(scroller) = &window.focus_scroller
+                && focus_handle.is_focused(window)
+                && scroller.reveal_keyboard_focus(bounds, window)
+            {
+                window.request_animation_frame();
+            }
             if window.a11y.is_active() {
                 if let Some(global_id) = global_id {
                     let node_id = global_id.accesskit_node_id();
@@ -2538,9 +2544,20 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
+                            let previous = self.tracked_scroll_handle.as_ref().and_then(|handle| {
+                                handle
+                                    .0
+                                    .borrow()
+                                    .focus_reveal
+                                    .is_some()
+                                    .then(|| window.focus_scroller.replace(handle.clone()))
+                            });
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            if let Some(previous) = previous {
+                                window.focus_scroller = previous;
+                            }
                             (result, element_state)
                         },
                     )
@@ -4558,6 +4575,13 @@ struct ScrollHandleState {
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+    focus_reveal: Option<FocusReveal>,
+}
+
+#[derive(Debug)]
+struct FocusReveal {
+    generation: Option<u64>,
+    margin: Pixels,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -4589,6 +4613,55 @@ impl ScrollHandle {
     /// Construct a new scroll handle.
     pub fn new() -> Self {
         Self(Rc::default())
+    }
+
+    /// Reveal each newly keyboard-focused descendant of a Div tracking this
+    /// handle. This is opt-in. A focused editor does not pin the scroll
+    /// position, and pointer activation does not recenter the content.
+    pub fn with_focus_reveal(self, margin: Pixels) -> Self {
+        self.0.borrow_mut().focus_reveal = Some(FocusReveal {
+            generation: None,
+            margin: margin.max(px(0.)),
+        });
+        self
+    }
+
+    fn reveal_keyboard_focus(&self, target: Bounds<Pixels>, window: &Window) -> bool {
+        let mut state = self.0.borrow_mut();
+        let Some(reveal) = state.focus_reveal.as_mut() else {
+            return false;
+        };
+        let generation = window.focus_generation;
+        if reveal.generation.replace(generation) == Some(generation)
+            || !window.last_input_was_keyboard()
+        {
+            return false;
+        }
+        let margin = reveal.margin;
+        let frame = state.bounds;
+        let mut offset = state.offset.borrow_mut();
+        let prior = *offset;
+        let shift = |start: Pixels, end: Pixels, low: Pixels, high: Pixels| {
+            // A target taller than its viewport should keep its leading edge
+            // reachable. Only apply a margin when the target fits.
+            let pad = margin.min(((high - low - (end - start)) * 0.5).max(px(0.)));
+            if start < low + pad || end - start > high - low {
+                low + pad - start
+            } else if end > high - pad {
+                high - pad - end
+            } else {
+                px(0.)
+            }
+        };
+        if state.overflow.x == Overflow::Scroll {
+            let dx = shift(target.left(), target.right(), frame.left(), frame.right());
+            offset.x = (prior.x + dx).clamp(-state.max_offset.x, px(0.));
+        }
+        if state.overflow.y == Overflow::Scroll {
+            let dy = shift(target.top(), target.bottom(), frame.top(), frame.bottom());
+            offset.y = (prior.y + dy).clamp(-state.max_offset.y, px(0.));
+        }
+        *offset != prior
     }
 
     /// Get the current scroll offset.

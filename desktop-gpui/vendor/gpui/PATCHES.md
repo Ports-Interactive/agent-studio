@@ -161,6 +161,12 @@ The only local source changes should be the patches recorded below.
   targets activate at the center of their visible region. Native windows can opt into this clip
   using the method above.
 
+* `src/elements/div.rs` and `src/window.rs` add opt-in
+  `ScrollHandle::with_focus_reveal(margin)` for Div containers. Only the
+  nearest opted-in handle moves, once per keyboard focus change. Subsequent
+  touch or wheel scrolling remains under user control. The regression lives
+  in `qa/tab-focus.rs`, using the test platform in `qa/tooltip.mjs`.
+
 The DOM adapter lives separately in `../gpui_platform_web`. A consumer without
 an accessibility adapter still receives no accessibility tree.
 

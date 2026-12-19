@@ -1596,6 +1596,9 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    // Only set during prepaint of a scrollable Div which opted into revealing
+    // focused descendants. Nested scopes restore the enclosing scroll target.
+    pub(crate) focus_scroller: Option<crate::ScrollHandle>,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -2838,6 +2841,7 @@ impl Window {
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
+            focus_scroller: None,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),

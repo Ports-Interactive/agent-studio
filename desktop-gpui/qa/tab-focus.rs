@@ -235,3 +235,101 @@ fn a_busy_checkbox_restores_focus_and_semantics_on_error_and_success() {
         });
     }
 }
+
+// Move focus across a nested form, including a control below the first
+// viewport. Keyboard entry reveals once. Pointer focus and later scrolling
+// must not fight the user's chosen position.
+#[derive(Clone)]
+struct FocusScroll {
+    outer: gpui::ScrollHandle,
+    inner: gpui::ScrollHandle,
+    controls: [FocusHandle; 2],
+}
+
+impl Render for FocusScroll {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let target = |index: usize| {
+            div()
+                .id(index)
+                .h(px(20.))
+                .flex_none()
+                .track_focus(&self.controls[index])
+        };
+        let fields = div()
+            .id("fields")
+            .flex()
+            .flex_col()
+            .size(px(100.))
+            .flex_none()
+            .overflow_y_scroll()
+            .track_scroll(&self.inner)
+            .child(target(0))
+            .child(div().h(px(140.)).flex_none())
+            .child(target(1))
+            .child(div().h(px(30.)).flex_none());
+        div()
+            .id("page")
+            .flex()
+            .flex_col()
+            .size(px(150.))
+            .overflow_y_scroll()
+            .track_scroll(&self.outer)
+            .child(div().h(px(30.)).flex_none())
+            .child(fields)
+            .child(div().h(px(140.)).flex_none())
+    }
+}
+
+#[test]
+fn nested_scroll_reveals_only_new_keyboard_focus_in_opted_in_forms() {
+    for active in [false, true] {
+        let mut app = TestAppContext::single();
+        let handle = || {
+            let h = gpui::ScrollHandle::new();
+            if active {
+                h.with_focus_reveal(px(8.))
+            } else {
+                h
+            }
+        };
+        let (entity, cx) = app.add_window_view(|_, cx| FocusScroll {
+            outer: handle(),
+            inner: handle(),
+            controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+        });
+        let fields = cx.read(|cx| entity.read(cx).clone());
+        let [first, last] = &fields.controls;
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(!w.last_input_was_keyboard());
+            w.focus(last, cx);
+            w.draw(cx).clear(cx);
+            assert_eq!(fields.inner.offset().y, px(0.), "pointer focus");
+            w.focus(first, cx);
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("f7");
+        cx.update(|w, cx| {
+            assert!(w.last_input_was_keyboard());
+            w.focus_next(cx);
+            assert!(last.is_focused(w));
+            w.draw(cx).clear(cx);
+            assert_eq!(fields.inner.max_offset().y, px(110.));
+            assert_eq!(
+                fields.inner.offset().y,
+                if active { px(-88.) } else { px(0.) }
+            );
+            assert_eq!(fields.outer.offset().y, px(0.), "only the inner form moves");
+            fields.inner.set_offset(gpui::point(px(0.), px(-28.)));
+            w.draw(cx).clear(cx);
+            assert_eq!(fields.inner.offset().y, px(-28.), "manual scroll survives");
+            w.focus_prev(cx);
+            assert!(first.is_focused(w));
+            w.draw(cx).clear(cx);
+            assert_eq!(
+                fields.inner.offset().y,
+                if active { px(0.) } else { px(-28.) }
+            );
+        });
+    }
+}

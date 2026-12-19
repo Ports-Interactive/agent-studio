@@ -123,6 +123,10 @@ impl Drop for Ticket {
     }
 }
 impl Running {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn holds(&self, id: &str) -> bool {
+        self.0.lock().unwrap().contains_key(id)
+    }
     fn start(&self, id: &str) -> Result<Ticket, String> {
         studio_domain::uuid(id)?;
         let mut active = self.0.lock().unwrap();
@@ -376,7 +380,7 @@ pub(crate) fn check_reply(
 ) {
     spawn(async move {
         let id = &check.key.run;
-        let held = || running.0.lock().unwrap().contains_key(id);
+        let held = || running.holds(id);
         let missing = !held()
             && gate.active()
             && match relay.job(id).await {

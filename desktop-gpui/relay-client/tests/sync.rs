@@ -41,6 +41,60 @@ async fn settle(replica: &mut Replica, relay: &Relay) -> Changes {
     }
 }
 #[tokio::test]
+async fn an_unclaimed_remote_job_outlives_a_local_interruption_marker() {
+    let mut server = Fixture::start();
+    let (host, mut owner) = device(&server).await;
+    let (viewer, mut peer) = device(&server).await;
+    let (computer, environment, connection, account, run) = (id(), id(), id(), id(), id());
+    let mut meta = owner.meta().clone();
+    meta["fleet"] = json!({
+        "computers":[{"id":computer,"name":"Laptop"}],
+        "environments":[{"id":host.environment(),"computerId":computer,"platform":"windows","name":"Local"},
+            {"id":environment,"computerId":computer,"platform":"wsl","name":"Distribution","discoveredOn":host.environment()}],
+        "connections":[{"id":connection,"environmentId":environment,"accountId":account,"profile":"isolated"}],
+        "accounts":[{"id":account,"name":"Example","purpose":"work","provider":"codex"}]
+    });
+    owner.set_meta(meta).unwrap();
+    let mut row = chat("Queued reply");
+    let key = row["id"].as_str().unwrap().to_owned();
+    row["settings"]["connectionId"] = connection.clone().into();
+    let reply = json!({"id":id(),"runId":run,"role":"assistant","status":"cancelled",
+        "settings":row["settings"], "createdAt":row["createdAt"], "blocks":[],
+        "error":"This response was interrupted when the app closed."});
+    row["messages"].as_array_mut().unwrap().push(reply);
+    owner.put_chat(row.clone()).unwrap();
+    owner.interrupted_here(&host, &key, &run).unwrap();
+    settle(&mut owner, &host).await;
+    settle(&mut peer, &viewer).await;
+    assert_eq!(
+        peer.interrupted_here(&viewer, &key, &run),
+        Err(Error::WrongHost)
+    );
+    let request = json!({"connectionId":connection,"request":{"runId":run,"agent":{"connectionId":connection},"messages":[]}});
+    host.heartbeat(&json!({"connections":[{"connectionId":connection,"installed":true,"auth":"ready","detail":"Available","version":null}],"queues":true})).await.unwrap();
+    viewer
+        .submit(&run, host.environment(), "run", &request)
+        .await
+        .unwrap();
+    row["messages"][1].as_object_mut().unwrap().remove("error");
+    row["messages"][1]["status"] = "running".into();
+    peer.put_chat(row).unwrap();
+    settle(&mut peer, &viewer).await;
+    server.command("reset");
+    settle(&mut owner, &host).await;
+    let checks = server.command("counts");
+    assert_eq!(checks[format!("GET /v1/jobs/{run}")], 1);
+    assert_eq!(
+        owner.chat(&key).unwrap()["messages"][1]["status"],
+        "running"
+    );
+    assert_eq!(host.claim().await.unwrap().first().unwrap().id, run);
+    server.command("reset");
+    settle(&mut owner, &host).await;
+    assert!(server.command("counts")[format!("GET /v1/jobs/{run}")].is_null());
+}
+
+#[tokio::test]
 async fn native_ancestor_supports_partial_reads_stale_indexes_and_separate_unsent_work() {
     let mut server = Fixture::start();
     let (relay, mut local) = device(&server).await;

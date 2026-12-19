@@ -117,7 +117,7 @@ pub struct Replica {
     drafts: Drafts,
     unsaved: Dirty,
     notices: Notices,
-    dead: BTreeSet<String>,
+    dead: merge::Interruptions,
     uploaded: HashSet<String>,
     light: bool,
     pages: bool,
@@ -413,8 +413,8 @@ impl Replica {
         }
         Ok(())
     }
-    /// Mark a known host-owned interruption after checking that no job or process is still
-    /// running. A Viewer never owns runs and cannot override a remote running checkpoint.
+    /// The native caller has checked the local process feed. Only this host
+    /// may correct a stale checkpoint and only after checking the job as well.
     #[cfg(not(target_family = "wasm"))]
     pub fn interrupted_here(&mut self, relay: &Relay, chat: &str, run: &str) -> Result<()> {
         self.guard(relay)?;
@@ -422,24 +422,75 @@ impl Replica {
         let conversation = self.chat(chat).ok_or(Error::InvalidId)?;
         let reply = wire::array(&conversation["messages"])
             .iter()
+            .rev()
             .find(|m| m["runId"] == run && m["role"] == "assistant")
             .ok_or(Error::InvalidId)?;
-        let connection = reply["settings"]["connectionId"]
-            .as_str()
-            .or_else(|| conversation["settings"]["connectionId"].as_str())
-            .ok_or(Error::WrongHost)?;
-        let host = crate::job_target(
-            &self.meta["fleet"],
-            "models",
-            &json!({"connectionId":connection}),
-        )?
-        .to_owned();
-        if host != relay.environment() || reply["error"] != merge::INTERRUPTED {
+        if reply["error"] != merge::INTERRUPTED
+            || reply["status"] != "cancelled"
+            || !self.owns_reply(relay, conversation, reply)
+        {
             return Err(Error::WrongHost);
         }
-        self.dead.insert(run.into());
+        let key = merge::interruption_id(conversation, reply).ok_or(Error::InvalidId)?;
+        self.dead.insert(key);
         Ok(())
     }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn owns_reply(&self, relay: &Relay, chat: &Value, reply: &Value) -> bool {
+        let fleet = &self.meta["fleet"];
+        let target = match reply["settings"]["connectionId"].as_str() {
+            Some(id) => crate::job_target(fleet, "models", &json!({"connectionId":id})),
+            None => {
+                let location = &chat["location"];
+                let Some(env) = location["executionEnvironmentId"]
+                    .as_str()
+                    .or_else(|| location["environmentId"].as_str())
+                else {
+                    return false;
+                };
+                crate::execution_host(fleet, env)
+            }
+        };
+        target.is_ok_and(|id| id == relay.environment())
+    }
+
+    /// Only ask about a job when an incoming chat actually contradicts a
+    /// known local interruption. The steady-state poll stays revision-only.
+    #[cfg(not(target_family = "wasm"))]
+    async fn check_interruptions(&mut self, relay: &Relay, incoming: &Value) -> Result<()> {
+        if self.dead.is_empty() {
+            return Ok(());
+        }
+        for m in wire::array(&incoming["messages"])
+            .iter()
+            .rev()
+            .filter(|m| m["role"] == "assistant")
+            .take_while(|m| m["status"] == "running")
+        {
+            let Some(key) = merge::interruption_id(incoming, m) else {
+                continue;
+            };
+            if !self.dead.contains(&key) {
+                continue;
+            }
+            let absent = self.owns_reply(relay, incoming, m)
+                && match relay.job(&key.2).await {
+                    Ok(job) => {
+                        job.method == "run"
+                            && job.target == relay.environment()
+                            && job.status.terminal()
+                    }
+                    Err(Error::Http(404)) => true,
+                    Err(error) => return Err(error),
+                };
+            if !absent {
+                self.dead.remove(&key);
+            }
+        }
+        Ok(())
+    }
+
     /// Hydrate one chat for display, fork or export. A full copy never becomes a viewer
     /// checkpoint by accident. Local edits made since the relay last saw it are preserved.
     pub async fn full_chat(&self, relay: &Relay, id: &str) -> Result<Arc<Value>> {
@@ -561,7 +612,19 @@ impl Replica {
         self.unsaved.index = true;
         Ok(())
     }
-    fn take_chat(&mut self, id: &str, remote: Option<Chat>, revision: Option<u64>) -> Result<()> {
+    async fn take_chat(
+        &mut self,
+        relay: &Relay,
+        id: &str,
+        remote: Option<Chat>,
+        revision: Option<u64>,
+    ) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(chat) = &remote {
+            self.check_interruptions(relay, chat).await?;
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = relay;
         let row = self.rows.get(id);
         let local = row.and_then(|v| v.local.clone());
         let base = row.and_then(|v| v.base.clone());

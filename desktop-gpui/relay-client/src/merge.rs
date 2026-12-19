@@ -80,24 +80,19 @@ fn markdown(m: &Value) -> Option<String> {
     }
     Some(text)
 }
-fn score(v: &Value) -> (i8, usize, Option<u64>) {
-    let rank = if v["error"] == INTERRUPTED {
-        -1
-    } else {
-        match v["status"].as_str() {
-            Some("complete") => 3,
-            Some("error") => 2,
-            Some("cancelled") => 1,
-            _ => 0,
-        }
-    };
-    (
-        rank,
-        array(&v["blocks"]).len(),
-        v["usage"]["revision"].as_u64(),
-    )
+fn rank(v: &Value) -> i8 {
+    if v["error"] == INTERRUPTED {
+        return -1;
+    }
+    match v["status"].as_str() {
+        Some("complete") => 3,
+        Some("error") => 2,
+        Some("cancelled") => 1,
+        _ => 0,
+    }
 }
-fn later_left(a: &Value, b: &Value) -> bool {
+fn later_payload(a: &Value, b: &Value) -> bool {
+    let score = |v: &Value| (array(&v["blocks"]).len(), v["usage"]["revision"].as_u64());
     match score(a).cmp(&score(b)) {
         Ordering::Greater => true,
         Ordering::Less => false,
@@ -115,6 +110,47 @@ fn later_left(a: &Value, b: &Value) -> bool {
         }
     }
 }
+fn later_left(a: &Value, b: &Value) -> bool {
+    match rank(a).cmp(&rank(b)) {
+        Ordering::Greater => true,
+        Ordering::Less => false,
+        Ordering::Equal => later_payload(a, b),
+    }
+}
+
+/// A fork or conflict copy can retain the original run id. A host decision
+/// applies only to the exact reply in the exact conversation it recovered.
+pub(crate) type Interruptions = BTreeSet<(String, String, String)>;
+
+pub(crate) fn interruption_id(chat: &Value, message: &Value) -> Option<(String, String, String)> {
+    Some((
+        chat["id"].as_str()?.into(),
+        message["id"].as_str()?.into(),
+        message["runId"].as_str()?.into(),
+    ))
+}
+
+fn interrupted(local: &Value, left: &Value, right: &Value, dead: &Interruptions) -> Option<Value> {
+    if dead.is_empty()
+        || left["error"] != INTERRUPTED
+        || left["status"] != "cancelled"
+        || right["status"] != "running"
+        || !dead.contains(&interruption_id(local, left)?)
+    {
+        return None;
+    }
+    // A newer remote stream may carry text or tool results that did not make
+    // the last disk checkpoint. Conversely an old observer can wake much later.
+    let selected = if later_payload(left, right) {
+        left
+    } else {
+        right
+    };
+    let mut message = combine(left, right, selected, true);
+    finish(&mut message, INTERRUPTED);
+    Some(message)
+}
+
 fn left_step(a: &Value, b: &Value, i: usize) -> bool {
     let l = &messages(a)[i];
     let r = &messages(b)[i];
@@ -159,7 +195,7 @@ fn same_run(
     a: &Value,
     b: &Value,
     base: Option<&Value>,
-    dead: &BTreeSet<String>,
+    dead: &Interruptions,
     received: bool,
 ) -> Option<Chat> {
     if history(a) != history(b)
@@ -221,14 +257,10 @@ fn same_run(
             list.push(l.clone());
             continue;
         }
-        let selected = if left_step(a, b, i) { l } else { r };
-        let mut message = combine(l, r, selected, true);
-        if selected["status"] == "running"
-            && l["error"] == INTERRUPTED
-            && l["runId"].as_str().is_some_and(|id| dead.contains(id))
-        {
-            finish(&mut message, INTERRUPTED);
-        }
+        let message = interrupted(a, l, r, dead).unwrap_or_else(|| {
+            let selected = if left_step(a, b, i) { l } else { r };
+            combine(l, r, selected, true)
+        });
         list.push(message);
     }
     let common = left.len().min(right.len());
@@ -264,7 +296,7 @@ fn same_run(
 pub(crate) fn preserve_successors(
     current: &Value,
     edit: &Value,
-    dead: &BTreeSet<String>,
+    dead: &Interruptions,
 ) -> Option<Chat> {
     let previous = messages(edit);
     let full = messages(current);
@@ -318,7 +350,7 @@ fn background(base: &Value, value: &Value, ignore_archive: bool) -> bool {
 
 /// A one-sided change can come through a relay that predates questions, compaction records or
 /// reasoning. Only restore history for the same account, folder, message, settings and run.
-fn retained(mut selected: Chat, other: Option<&Value>) -> Chat {
+fn retained(mut selected: Chat, other: Option<&Value>, dead: Option<&Interruptions>) -> Chat {
     let Some(other) = other else { return selected };
     if selected["settings"]["provider"] != other["settings"]["provider"]
         || selected["settings"]["connectionId"] != other["settings"]["connectionId"]
@@ -343,7 +375,9 @@ fn retained(mut selected: Chat, other: Option<&Value>) -> Chat {
         {
             continue;
         }
-        let merged = combine(m, other, m, false);
+        let merged = dead
+            .and_then(|proof| interrupted(&selected, other, m, proof))
+            .unwrap_or_else(|| combine(m, other, m, false));
         if &merged != m {
             Arc::make_mut(&mut selected)["messages"][i] = merged;
         }
@@ -416,7 +450,7 @@ pub(crate) fn choose(
     local: Option<Chat>,
     remote: Option<Chat>,
     received: bool,
-    dead: &BTreeSet<String>,
+    dead: &Interruptions,
 ) -> Choice {
     let one = |original: Option<Chat>| Choice {
         original: original.map(settle),
@@ -432,14 +466,14 @@ pub(crate) fn choose(
     if received && let Some(left) = local.as_deref() {
         return one(remote.map(|right| {
             same_run(left, &right, Some(left), dead, true)
-                .unwrap_or_else(|| retained(right, Some(left)))
+                .unwrap_or_else(|| retained(right, Some(left), None))
         }));
     }
     if base == remote {
-        return one(local.map(|l| retained(l, remote.as_deref())));
+        return one(local.map(|l| retained(l, remote.as_deref(), None)));
     }
     if base == local {
-        return one(remote.map(|r| retained(r, local.as_deref())));
+        return one(remote.map(|r| retained(r, local.as_deref(), Some(dead))));
     }
     match (local.as_deref(), remote.as_deref()) {
         (Some(a), Some(b)) if history(a) != history(b) => {
@@ -549,13 +583,71 @@ mod tests {
         let b = chat("one two");
         for (dead, status) in [
             (BTreeSet::new(), "running"),
-            (BTreeSet::from(["r".into()]), "cancelled"),
+            (
+                BTreeSet::from([("chat".into(), "a".into(), "r".into())]),
+                "cancelled",
+            ),
         ] {
             let result = choose(None, Some(a.clone()), Some(b.clone()), false, &dead)
                 .original
                 .unwrap();
             assert_eq!(result["messages"][0]["status"], status);
             assert_eq!(result["messages"][0]["blocks"][0]["text"], "one two");
+        }
+    }
+    #[test]
+    fn late_observers_cannot_erase_text_or_revive_an_interrupted_host_reply() {
+        let interrupted = change(chat("one two"), |v| {
+            finish(&mut v["messages"][0], INTERRUPTED)
+        });
+        let dead = BTreeSet::from([("chat".into(), "a".into(), "r".into())]);
+        for (text, expected) in [("one", "one two"), ("one two three", "one two three")] {
+            for base in [None, Some(interrupted.clone()), Some(chat("initial"))] {
+                let remote = change(chat(text), |v| {
+                    v["messages"][0]["backgroundWait"] = 1.into();
+                    v["messages"][0]["resting"] = true.into();
+                });
+                let row = choose(base, Some(interrupted.clone()), Some(remote), false, &dead)
+                    .original
+                    .unwrap();
+                let m = &row["messages"][0];
+                assert_eq!(m["blocks"][0]["text"], expected);
+                assert_eq!(m["error"], INTERRUPTED);
+                assert_eq!(m["status"], "cancelled");
+                assert!(m.get("backgroundWait").is_none() && m.get("resting").is_none());
+            }
+        }
+        let final_reply = change(chat("finished"), |v| {
+            v["messages"][0]["status"] = "complete".into()
+        });
+        let merged = choose(
+            Some(interrupted.clone()),
+            Some(interrupted),
+            Some(final_reply.clone()),
+            false,
+            &dead,
+        );
+        assert_eq!(merged.original, Some(final_reply));
+    }
+
+    #[test]
+    fn a_matching_run_in_another_chat_or_replacement_reply_is_not_an_interruption() {
+        let dead = BTreeSet::from([("chat".into(), "a".into(), "r".into())]);
+        for change_chat in [true, false] {
+            let remote = change(chat("new"), |v| {
+                if change_chat {
+                    v["id"] = "other".into();
+                } else {
+                    v["messages"][0]["id"] = "b".into();
+                }
+            });
+            let local = change(remote.clone(), |v| {
+                finish(&mut v["messages"][0], INTERRUPTED)
+            });
+            let row = choose(None, Some(local), Some(remote), false, &dead)
+                .original
+                .unwrap();
+            assert_eq!(row["messages"][0]["status"], "running");
         }
     }
     #[test]

@@ -214,6 +214,52 @@ impl NativeSeed {
         }
         self.restore.extend(patch.restore.clone());
     }
+    /// A restored local row can be a newer interruption or a stale observer.
+    /// Check the worker feed once, and only for candidate tail replies. The
+    /// replica checks ownership and any contradictory job on the next merge.
+    async fn interruptions(
+        &self,
+        platform: &Platform,
+        running: &Running,
+        relay: &Relay,
+        replica: &mut Replica,
+    ) {
+        let candidates = self.chats.values().flat_map(|chat| {
+            chat.messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == studio_domain::Role::Assistant)
+                .take_while(|m| {
+                    m.status == studio_domain::Status::Cancelled
+                        && m.extra.get("error").and_then(Value::as_str)
+                            == Some(studio_domain::INTERRUPTED)
+                })
+                .filter_map(|m| m.run_id.as_deref())
+                .map(|id| (chat.id.as_str(), id))
+        });
+        let mut candidates = candidates.peekable();
+        if candidates.peek().is_none() {
+            return;
+        }
+        let Ok(Value::Array(live)) =
+            crate::native::call(&platform.client, "live_runs", serde_json::json!({})).await
+        else {
+            return;
+        };
+        let Some(live) = live
+            .iter()
+            .map(|v| v["runId"].as_str())
+            .collect::<Option<HashSet<_>>>()
+        else {
+            return;
+        };
+        for (chat, run) in candidates {
+            if !live.contains(run) && !running.holds(run) {
+                // A removed connection or foreign host must not be guessed.
+                let _ = replica.interrupted_here(relay, chat, run);
+            }
+        }
+    }
     async fn apply(&self, platform: &Platform, replica: &mut Replica) -> Result<()> {
         replica.set_meta(self.meta.clone())?;
         for (id, chat) in &self.chats {
@@ -537,6 +583,8 @@ impl Actor {
             let mut replica = replica;
             let seed = self.local.seed.as_ref().ok_or(Error::Storage)?;
             seed.apply(&self.platform, &mut replica).await?;
+            seed.interruptions(&self.platform, &self.running, &relay, &mut replica)
+                .await;
             replica
         };
         #[cfg(target_family = "wasm")]

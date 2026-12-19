@@ -194,7 +194,8 @@ impl Replica {
                 if head.images != 1 && inline::present(&chat) {
                     self.inline.insert(id.clone());
                 }
-                self.take_chat(&id, Some(chat), Some(manifest.chats[&id]))?;
+                self.take_chat(relay, &id, Some(chat), Some(manifest.chats[&id]))
+                    .await?;
             }
         }
         let removed: Vec<_> = self
@@ -204,7 +205,7 @@ impl Replica {
             .map(|(id, _)| id.clone())
             .collect();
         for id in removed {
-            self.take_chat(&id, None, None)?;
+            self.take_chat(relay, &id, None, None).await?;
         }
         // Do not publish a change based on a conversation still waiting on another page.
         // A manifest returned after the metadata read may also carry a newer meta revision.

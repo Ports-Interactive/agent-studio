@@ -24,7 +24,7 @@ impl State {
             .verify_binding(&self.instance_id, self.workspace_id.as_deref())
             .await
     }
-    fn apply(mut self, replica: &mut Replica) -> Result<()> {
+    async fn apply(mut self, relay: &Relay, replica: &mut Replica) -> Result<()> {
         let Some(Value::Array(list)) = self
             .workspace
             .as_object_mut()
@@ -51,7 +51,7 @@ impl State {
             })
             .collect();
         for id in removed {
-            replica.take_chat(&id, None, None)?;
+            replica.take_chat(relay, &id, None, None).await?;
         }
         for (id, chat) in rows {
             let revision = self
@@ -59,7 +59,7 @@ impl State {
                 .as_ref()
                 .and_then(|map| map.get(&id))
                 .copied();
-            replica.take_chat(&id, Some(chat), revision)?;
+            replica.take_chat(relay, &id, Some(chat), revision).await?;
         }
         replica.note_revision(Some(self.revision));
         Ok(())
@@ -74,7 +74,7 @@ impl Replica {
         if self.revision != Some(head.revision) {
             let state: State = relay.get("v1/state").await?;
             state.check(relay).await?;
-            state.apply(self)?;
+            state.apply(relay, self).await?;
         }
         if !self.pending() {
             self.held = ImageHold::default();
@@ -136,7 +136,7 @@ impl Replica {
         if response.status == 409 {
             let next: State = response.json()?;
             next.check(relay).await?;
-            next.apply(self)?;
+            next.apply(relay, self).await?;
             self.notices.retry = true;
             self.notices.more = true;
             return Ok(());

@@ -227,9 +227,12 @@ fn replace_once(text: &mut String, from: &str, to: &str) {
     *text = text.replace(from, to);
 }
 
+#[path = "terminal_build.rs"]
+mod terminal;
+
 fn installed_commands(text: &mut String) {
     guard(text,"search_dirs"," if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; } else if crate::installed::active() { return crate::installed::search_dirs(); }");
-    guard(text,"resolve"," if crate::installed::active() && !crate::installed::account(provider) { return Err(\"Choose a local terminal account.\".into()); }");
+    guard(text,"resolve"," crate::terminal::check(provider)?; if crate::installed::active() && !crate::installed::account(provider) { return Err(\"Choose a local terminal account.\".into()); }");
     replace_once(text, "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> {",
         "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> { if crate::installed::active() && self.provider == \"claude\" && self.wsl.is_none() { return crate::installed::renewal_lock(); }");
     for signature in [
@@ -359,6 +362,7 @@ fn mirror(from: &Path, to: &Path) {
             if text.contains("tauri::command") {
                 text = without_commands(&text, &syn::parse_file(&text).unwrap());
             }
+            terminal::mirror(&file, &mut text);
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
@@ -467,7 +471,7 @@ fn mirror(from: &Path, to: &Path) {
                     guard(&mut text, "managed_distribution", " if crate::profile::cli_directory().is_some() || crate::installed::active() { return Err(\"No WSL in an isolated CLI test\".into()); }");
                     replace_once(&mut text,"let root = match connection[\"profile\"].as_str() {",
                     "if crate::installed::active() && (connection[\"profile\"] != \"existing\" || !connection[\"sharedContextConnectionId\"].is_null() || distribution.is_some()) { return Err(\"Choose a local terminal account.\".into()); } let root = match connection[\"profile\"].as_str() {");
-                    guard(&mut text, "configure", " crate::profile::configure_login(command, provider);");
+                    guard(&mut text, "configure", " if crate::terminal::configure(command,provider) {return;} crate::profile::configure_login(command, provider);");
                     let create="std::fs::create_dir_all(&path).map_err(|_| \"Cannot prepare account profile\")";
                     assert_eq!(text.matches(create).count(), 2, "Review account storage changes");
                     text=text.replace(create,"crate::profile::create_account(&path).map_err(|_| \"Cannot prepare account profile\")");
@@ -741,6 +745,7 @@ fn main() {
         .collect();
     let selected = omit(&text, remove);
     let mut entry = without_commands(&selected, &syn::parse_file(&selected).unwrap());
+    terminal::entry(&mut entry);
     let sent = "let sent = sent::Sent::of(request.body());";
     assert_eq!(
         entry.matches(sent).count(),

@@ -27,12 +27,14 @@ mod receipts;
 mod recovered;
 mod runtime;
 mod services;
+mod terminal;
 mod wire;
 
 pub use client::{Client, DeviceHistory, Port, Reply};
 pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
 pub use server::{Service, CHECK as SERVICE_CHECK, CHECKED as SERVICE_CHECKED};
+pub use terminal::TerminalPermissions;
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
 // user's HTML into the privileged parent or register native commands on the frame.
 pub use artifacts::{response as artifact_response, BOOTSTRAP, FRAME_CSP, PAGE_CSP};

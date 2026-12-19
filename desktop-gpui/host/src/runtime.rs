@@ -25,6 +25,7 @@ fn ordered(command: &str) -> bool {
         command,
         "open_workspace"
             | updates::PREPARE
+            | crate::terminal::COMMAND
             | "prepare_installed_workspace"
             | "load_workspace"
             | "read_workspace_chats"
@@ -178,6 +179,7 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an isolated CLI test".into());
     }
     match command.as_str() {
+        crate::terminal::COMMAND => crate::terminal::dispatch(&app, args).map(Payload::Json),
         crate::history::COMMAND => crate::history::dispatch(app, args).await.map(Payload::Json),
         crate::export::DIRECTORY => crate::export::directory(app).await.map(Payload::Json),
         "native_resource" => resource(&app, &args).await.map(Payload::Json),
@@ -271,6 +273,7 @@ pub(super) fn serve(
 ) -> Result<(), String> {
     let _profile_lock = profile::enter(&root, window, fixtures)?;
     panics::install(root.join("diagnostics"));
+    crate::terminal::enter(&root);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("studio-host-worker")

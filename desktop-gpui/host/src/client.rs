@@ -160,6 +160,61 @@ impl Drop for DeviceHistory {
 }
 
 impl Client {
+    /// The service and installed-provider verification mode cannot grant
+    /// access to a terminal. Fixture approvals can only target a test home.
+    pub fn terminal_login_supported(&self) -> bool {
+        self.0.mode != profile::Mode::Installed && !crate::server::active()
+    }
+
+    /// Look up the approval for a selected account on a worker thread.
+    pub fn terminal_permissions(
+        &self,
+        connection: &str,
+    ) -> Result<Option<crate::TerminalPermissions>, String> {
+        let value = self.terminal_request(crate::terminal::Action::Get {
+            connection: connection.into(),
+        })?;
+        serde_json::from_value(value).map_err(|_| "Could not read terminal permissions.".into())
+    }
+
+    /// Change local permissions only after an explicit Connections action.
+    /// The connection must already be saved on this computer. None revokes.
+    pub fn set_terminal_permissions(
+        &self,
+        connection: &str,
+        account: &str,
+        provider: &str,
+        permissions: Option<crate::TerminalPermissions>,
+    ) -> Result<(), String> {
+        self.terminal_request(crate::terminal::Action::Set {
+            connection: connection.into(),
+            account: account.into(),
+            provider: provider.into(),
+            permissions,
+        })
+        .map(|_| ())
+    }
+
+    fn terminal_request(&self, action: crate::terminal::Action) -> Result<Value, String> {
+        if !self.terminal_login_supported() {
+            return Err("Terminal login is unavailable here.".into());
+        }
+        let port = self.port();
+        let value =
+            serde_json::to_value(action).map_err(|_| "Invalid terminal permission change.")?;
+        match Self::enqueue(
+            &port.0.requests,
+            &port.0.incoming,
+            crate::terminal::COMMAND,
+            Arguments::Value(value),
+        )
+        .recv()
+        {
+            Ok(Reply::Done(result)) => result,
+            _ => Err(CLOSED.into()),
+        }
+    }
+
     pub fn device_history_available(&self) -> bool {
         self.0.mode != profile::Mode::Installed && !crate::server::active()
     }
@@ -455,7 +510,9 @@ impl Port {
     }
 
     fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
-        if updates::private(command) || command == crate::history::COMMAND {
+        if updates::private(command)
+            || matches!(command, crate::history::COMMAND | crate::terminal::COMMAND)
+        {
             let (send, receive) = mpsc::channel();
             let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));
             return receive;

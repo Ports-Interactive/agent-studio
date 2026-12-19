@@ -44,6 +44,7 @@ fn style(size: f32, compact: bool) -> TextViewStyle {
         .bg(rgb(p.sheet));
     table.overflow.x = Some(Overflow::Scroll);
     rich(p.accent, compact)
+        .with_strong(FontWeight::SEMIBOLD, rgb(p.txt).into())
         .with_link_label(FontWeight::MEDIUM)
         .with_link_hover(rgb(p.accent_text).into())
         .with_paragraph_gap(rems(size * 12. / 14. / 16.))
@@ -145,6 +146,27 @@ pub fn render(
         streaming,
         Some(console),
         palette().prose,
+    )
+}
+
+/// The progress entries in ToolActivity use normal chat size and the
+/// secondary text color. The TextView owns its foreground directly.
+pub fn progress(
+    id: String,
+    text: String,
+    compact: bool,
+    size: f32,
+    streaming: bool,
+    console: Console,
+) -> Div {
+    painted(
+        id,
+        text,
+        compact,
+        size,
+        streaming,
+        Some(console),
+        palette().sub,
     )
 }
 

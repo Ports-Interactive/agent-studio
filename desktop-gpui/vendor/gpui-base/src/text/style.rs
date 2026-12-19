@@ -25,6 +25,7 @@ pub struct TextViewStyle {
     link: Hsla,
     /// The color of the link under the pointer, or [`Self::link`] when `None`.
     link_hover: Option<Hsla>,
+    pub(crate) strong: Option<(gpui::FontWeight, Hsla)>,
     pub(crate) link_label: Option<gpui::FontWeight>,
     pub(crate) intrinsic_table: Option<gpui::Pixels>,
     selection: Hsla,
@@ -62,6 +63,7 @@ impl PartialEq for TextViewStyle {
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
             && self.link_hover == other.link_hover
+            && self.strong == other.strong
             && self.link_label == other.link_label
             && self.intrinsic_table == other.intrinsic_table
             && self.selection == other.selection
@@ -110,6 +112,7 @@ impl TextViewStyle {
             link: colors.primary,
             link_hover: None,
             link_label: None,
+            strong: None,
             intrinsic_table: None,
             selection: colors.selection,
             code_background: colors.accent,
@@ -137,6 +140,13 @@ impl TextViewStyle {
     /// Sets the default body-text color.
     pub fn with_foreground(mut self, color: Hsla) -> Self {
         self.foreground = color;
+        self
+    }
+
+    /// Set the weight and foreground of strong text independently of
+    /// paragraph color. Defaults to bold in the inherited foreground.
+    pub fn with_strong(mut self, weight: gpui::FontWeight, color: Hsla) -> Self {
+        self.strong = Some((weight, color));
         self
     }
 
@@ -480,6 +490,7 @@ impl TextViewStyle {
             })
             .with_table_head(table_head)
             .with_dark(!self.is_dark);
+        style.strong = style.strong.map(|(weight, _)| (weight, color));
         style.table_background = Some(gpui::transparent_black());
         style.table_row_hover = self.table_row_hover.map(|_| color.opacity(0.08));
         style

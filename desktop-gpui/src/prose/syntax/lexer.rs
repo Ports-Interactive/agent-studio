@@ -99,6 +99,44 @@ fn regex_literal(text: &str) -> Option<usize> {
     None
 }
 
+// The Rust grammar gives a variable color to the binding after let
+// (including let mut) and for … in. Keep punctuation, comments and
+// destructuring outside the match, even at an unfinished stream boundary.
+fn rust_binding(word: &str, suffix: &str) -> Option<std::ops::Range<usize>> {
+    if !matches!(word, "let" | "for") {
+        return None;
+    }
+    let space = |s: &str| s.starts_with(char::is_whitespace);
+    if !space(suffix) {
+        return None;
+    }
+    let mut rest = suffix.trim_start();
+    if word == "let"
+        && let Some(after) = rest.strip_prefix("mut").filter(|s| space(s))
+        && !after.trim_start().is_empty()
+    {
+        rest = after.trim_start();
+    }
+    let ident = rest.strip_prefix("r#").unwrap_or(rest);
+    if !ident.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+        return None;
+    }
+    let end = ident
+        .find(|c: char| c != '_' && !c.is_alphanumeric())
+        .unwrap_or(ident.len());
+    let after = &ident[end..];
+    if word == "for"
+        && !(space(after)
+            && after
+                .trim_start()
+                .strip_prefix("in")
+                .is_some_and(|tail| !tail.starts_with(|c: char| c == '_' || c.is_alphanumeric())))
+    {
+        return None;
+    }
+    Some(suffix.len() - rest.len()..suffix.len() - after.len())
+}
+
 fn raw_literal(text: &str) -> Option<usize> {
     let count = text[1..].bytes().take_while(|b| *b == b'#').count();
     if text.as_bytes().get(1 + count) != Some(&b'"') {
@@ -156,6 +194,7 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
     let mut declaration = false;
     let mut prev = None;
     let mut in_tag = false;
+    let mut binding: Option<std::ops::Range<usize>> = None;
     while i < code.len() {
         let from = i;
         let text = &code[i..];
@@ -172,7 +211,14 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
         }
         let mut tag = None;
         let mut head = false;
-        let len = if (has_c && text.starts_with("//"))
+        let len = if let Some(range) = &binding
+            && range.start == i
+        {
+            tag = Some(Number);
+            let len = range.len();
+            binding = None;
+            len
+        } else if (has_c && text.starts_with("//"))
             || (hash_comment
                 && b == b'#'
                 && (mode != "bash"
@@ -306,6 +352,11 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
                 || (next == Some(b':')
                     && (css || matches!(mode, "yaml" | "json" | "graphql" | "makefile")))
                 || (next == Some(b'=') && matches!(mode, "ini" | "makefile" | "bash"));
+            if mode == "rust"
+                && let Some(range) = rust_binding(word, suffix)
+            {
+                binding = Some(i + end + range.start..i + end + range.end);
+            }
             let mut kind = lang.word(word);
             if declaration {
                 kind = Some(Title);

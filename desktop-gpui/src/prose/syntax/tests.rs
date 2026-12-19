@@ -102,6 +102,40 @@ fn streams_incomplete_strings_and_preserves_the_next_source_token() {
     }
 }
 #[test]
+fn rust_binding_colors_follow_the_reference_in_streamed_snippets() {
+    use Tint::{Comment, Keyword, Number, Type};
+    assert_eq!(
+        words("let value = 72;", "rust"),
+        [("let", Keyword), ("value", Number), ("72", Number)]
+    );
+    assert_eq!(
+        words("let mut r#type: i32 = value; for _item in parts {}", "rs"),
+        [
+            ("let", Keyword),
+            ("mut", Keyword),
+            ("r#type", Number),
+            ("i32", Type),
+            ("for", Keyword),
+            ("_item", Number),
+            ("in", Keyword)
+        ]
+    );
+    assert_eq!(
+        words("let (a,b) = row; let /*note*/foo = v; for x inside", "rust"),
+        [
+            ("let", Keyword),
+            ("let", Keyword),
+            ("/*note*/", Comment),
+            ("for", Keyword)
+        ]
+    );
+    let source = "let mut r#name = 1;\nfor row in rows { let n = row; }";
+    for end in 0..=source.len() {
+        words(&source[..end], "rust");
+    }
+}
+
+#[test]
 fn script_attributes_and_type_annotations_follow_the_code_palette() {
     use Tint::{Keyword, Number, Title, Type};
     assert_eq!(

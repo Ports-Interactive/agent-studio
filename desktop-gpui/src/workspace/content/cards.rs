@@ -69,20 +69,19 @@ impl Studio {
                         })
                 }
                 Part::Text(text) => {
-                    let size = if progress {
-                        self.chat_size * 0.94
+                    let render = if progress {
+                        crate::prose::progress
                     } else {
-                        self.chat_size
+                        crate::prose::render
                     };
-                    crate::prose::render(
+                    render(
                         format!("reply-{}-{tag}-{n}", m.id),
                         text,
                         compact,
-                        size,
+                        self.chat_size,
                         self.motion && m.running(),
                         self.ws().console(chat),
                     )
-                    .when(progress, |d| d.text_color(rgb(p.sub)))
                 }
                 Part::Fence(index, page) => self.page_card(
                     Document::page(&chat.id, page_key(m, &format!("{tag}:{index}")), page),

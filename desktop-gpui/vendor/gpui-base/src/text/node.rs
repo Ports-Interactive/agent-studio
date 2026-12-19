@@ -3131,7 +3131,12 @@ fn mark_text_color(highlight: Hsla, background: Hsla) -> Hsla {
 pub(crate) fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHighlight {
     let mut highlight = HighlightStyle::default();
     if mark.bold {
-        highlight.font_weight = Some(FontWeight::BOLD);
+        if let Some((weight, color)) = node_cx.style.strong {
+            highlight.font_weight = Some(weight);
+            highlight.color = Some(color);
+        } else {
+            highlight.font_weight = Some(FontWeight::BOLD);
+        }
     }
     if mark.italic {
         highlight.font_style = Some(FontStyle::Italic);

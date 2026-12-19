@@ -529,9 +529,19 @@ impl Studio {
                 if let Some(original) = self.look.reset(key) {
                     self.look.settings.edit(mode).set_color(key, original);
                 }
-                if self.look.editor.is_some() {
-                    self.close_editor(w, cx);
+                // The Reset control disappears. Keep the picker open and
+                // return focus to its color pad, as ColorPicker.svelte does.
+                self.commit_appearance(cx);
+                if matches!(self.look.editor, Some(Editor::Color(open, _)) if key == open) {
+                    let restored = self.look.specified(key);
+                    self.look.error = None;
+                    self.look.editor = Some(Editor::Color(key, restored.hsv()));
+                    self.look
+                        .input
+                        .update(cx, |input, cx| input.set_value(restored.hex(), w, cx));
+                    self.look.track_focus[Track::Pad as usize].focus(w, cx);
                 }
+                return;
             }
             Change::Step(number, direction) => number.step(&mut self.look.settings, direction),
             Change::Ligatures => self.look.settings.ligatures = !self.look.settings.ligatures,

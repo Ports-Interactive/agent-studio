@@ -581,23 +581,19 @@ impl Studio {
         compact: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let mut wells = col().w_full().flex_none().gap(zoom_px(2.));
-        let across = if width < f32::from(ui_px(240.)) {
-            1
-        } else if !compact && width >= f32::from(ui_px(550.)) {
-            4
-        } else {
-            2
-        };
+        // ColorPicker.svelte extends each hover/focus box into the margin,
+        // keeping the actual swatches aligned with the headings and sample.
+        let mut wells = col().mx(-zoom_px(8.)).flex_none().gap(zoom_px(2.));
+        let across = if width < f32::from(ui_px(240.)) { 1 } else { 2 };
         let mut line = row().w_full().gap(zoom_px(8.));
         let length = range.len();
         for (i, &(key, name)) in COLORS[range].iter().enumerate() {
             let color = self.look.specified(key);
             let text = color.hex();
             let mut caption = col().min_w_0().flex_1().child(
-                label(name, 12., palette().txt)
-                    .line_height(ui_px(16.))
-                    .truncate(),
+                label(name, 12., palette().sub)
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(ui_px(15.6)),
             );
             if !compact {
                 caption = caption.child(
@@ -615,12 +611,16 @@ impl Studio {
             )
             .flex_1()
             .justify_start()
-            .gap(zoom_px(9.))
-            .min_h(if compact {
-                height()
-            } else {
-                height().max(control_px(40.))
+            .aria_expanded(matches!(self.look.editor,Some(Editor::Color(open,_)) if open==key))
+            .a11y_synthetic_children(|tree| {
+                tree.parent_node()
+                    .set_has_popup(gpui_kit::accesskit::HasPopup::Dialog);
             })
+            .px(zoom_px(8.))
+            .py(zoom_px(5.))
+            .rounded(radius(8.))
+            .gap(zoom_px(9.))
+            .min_h(height().max(control_px(34.)))
             .child(
                 div()
                     .size(control_px(22.))
@@ -632,7 +632,12 @@ impl Studio {
             )
             .child(caption);
             let mut entry = row().flex_1().min_w_0().gap(zoom_px(2.)).child(well);
-            if self.look.reset(key).is_some() {
+            // Preserve the desktop shortcut where a full button fits.
+            // The picker itself always offers Reset for a changed value.
+            if !touch_controls()
+                && width >= f32::from(ui_px(300.))
+                && self.look.reset(key).is_some()
+            {
                 entry = entry.child(
                     button(
                         self,
@@ -644,7 +649,7 @@ impl Studio {
                         Change::Reset(key),
                         cx,
                     )
-                    .size(control_px(22.))
+                    .size(control_px(28.))
                     .child(icon("rotate-ccw", 13., palette().muted)),
                 );
             }
@@ -657,7 +662,7 @@ impl Studio {
         wells
     }
 
-    fn colors_card(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn colors_card(&self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
         let view = &self.look;
         let theme = view.theme();
         let own = themes::preset(&theme.id).is_none();
@@ -718,6 +723,9 @@ impl Studio {
             });
         let value = theme.contrast;
         let mut boxx = group()
+            .id("appearance-colors")
+            .role(Role::Group)
+            .aria_label("Colors")
             .child(header)
             .child(self.swatches(0..4, width, false, cx))
             .child(
@@ -753,14 +761,18 @@ impl Studio {
         boxx
     }
 
-    fn text_card(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn text_card(&self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
         let s = &self.look.settings;
         let p = palette();
         let changed = s.fonts.iter().any(|f| !f.is_empty())
             || s.sizes != [13., 14., 12.5]
             || s.leading != 1.7
             || !s.ligatures;
-        let mut body = group().child(group_header(self, "Text", changed, Change::ResetText, cx));
+        let mut body = group()
+            .id("appearance-text")
+            .role(Role::Group)
+            .aria_label("Text")
+            .child(group_header(self, "Text", changed, Change::ResetText, cx));
         for role in TextRole::ALL {
             let key = &s.fonts[role as usize];
             let heading = role.label();
@@ -811,7 +823,7 @@ impl Studio {
         }
         body
     }
-    fn layout_card(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn layout_card(&self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
         let s = &self.look.settings;
         let changed = s.chat_width != 820.
             || s.corners != 1.
@@ -847,6 +859,9 @@ impl Studio {
                     .collect::<Vec<_>>()
             };
         let mut body = group()
+            .id("appearance-layout")
+            .role(Role::Group)
+            .aria_label("Layout")
             .child(group_header(
                 self,
                 "Layout",
@@ -933,13 +948,14 @@ impl Studio {
     pub(crate) fn appearance_panel(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Div {
         let view = &self.look;
         let p = palette();
-        let outer = f32::from(zoom_px(if width < 540. { 12. } else { 36. }));
+        let narrow = width <= f32::from(zoom_px(650.));
+        let outer = f32::from(zoom_px(if narrow { 18. } else { 36. }));
         let card = if self.workspace.is_some() {
             (width - 2. * outer).min(f32::from(ui_px(720.))).max(1.)
         } else {
             width
         };
-        let inset = f32::from(zoom_px(if width < 540. { 14. } else { 20. }));
+        let inset = f32::from(zoom_px(if narrow { 16. } else { 20. }));
         let inner = (card - 2. * inset - if self.workspace.is_some() { 2. } else { 0. }).max(1.);
         let two = inner >= f32::from(ui_px(640.));
         let left = if two {

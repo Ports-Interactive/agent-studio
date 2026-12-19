@@ -303,12 +303,15 @@ async function start(expected) {
     }
   }
   await desktop.activate(handle);
+  const compact = (fileLinks || terminalLogin) && process.argv.includes('--narrow');
+  const [targetWidth, targetHeight] = compact ? [690, 530] : [1200, 760];
+  await resizeClient(targetWidth, targetHeight);
+}
+async function resizeClient(targetWidth, targetHeight) {
   const {
     window,
     state: { width, height, scale },
   } = frame;
-  const compact = (fileLinks || terminalLogin) && process.argv.includes('--narrow');
-  const [targetWidth, targetHeight] = compact ? [690, 530] : [1200, 760];
   assert(
     await desktop.place(
       handle,
@@ -601,14 +604,7 @@ async function paired() {
       await appearanceProduct({
         automation: () => client({ env, profile, out, pid, handle }),
         name: 'desktop', profile, input, press, shot, saved, start, shutdown,
-        resize: async (targetWidth, targetHeight) => {
-          const { window, state: { width, height, scale } } = frame;
-          assert(await desktop.place(handle, 0, 0,
-            Math.round(window.width + (targetWidth - width) * scale),
-            Math.round(window.height + (targetHeight - height) * scale)));
-          await until((s) => Math.abs(s.width - targetWidth) < 1 && Math.abs(s.height - targetHeight) < 1,
-            'Resize zoomed desktop');
-        },
+        resize: resizeClient,
         raw: async text => assert(await desktop.type(handle, text, 12)),
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },
@@ -813,6 +809,7 @@ async function paired() {
       const { devicePreferences } = await import('./device-preferences.mjs');
       await devicePreferences({
         name: 'windows', profile, out, relay, press, shot, input, saved, send, start, shutdown,
+        resize: resizeClient,
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },
         raw: async (text) => assert(await desktop.type(handle, text, 12)),

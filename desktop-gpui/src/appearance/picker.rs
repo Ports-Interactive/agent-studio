@@ -406,14 +406,17 @@ impl Studio {
             ));
         }
         if view.reset(key).is_some() {
-            entry = entry.child(glyph(
-                self,
-                "reset-swatch",
-                "rotate-ccw",
-                "Reset",
-                Change::Reset(key),
-                cx,
-            ));
+            entry = entry.child(
+                glyph(
+                    self,
+                    "reset-swatch",
+                    "rotate-ccw",
+                    "Reset",
+                    Change::Reset(key),
+                    cx,
+                )
+                .aria_label(format!("Reset {}", name.to_lowercase())),
+            );
         }
         let mut body = col()
             .w_full()
@@ -468,10 +471,13 @@ impl Studio {
         if shown.rgb() != value.rgb() {
             body = body.child(
                 row()
+                    .id("effective-color")
+                    .role(Role::Status)
+                    .aria_label(format!("Shown as {} to stay readable", shown.hex()))
                     .gap(zoom_px(6.))
                     .child(
                         div()
-                            .size(control_px(13.))
+                            .size(control_px(14.))
                             .rounded(radius(4.))
                             .bg(rgb(shown.rgb())),
                     )

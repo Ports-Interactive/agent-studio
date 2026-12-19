@@ -566,7 +566,13 @@ export async function appearanceProduct(driver) {
   await until((s) => s.controls['look-reset-swatch'], 'Preview suggested accent');
   await screen('color');
   await button('reset-swatch');
-  await closed();
+  await until(
+    (s) => s.appearance.editor === 'color' && !s.controls['look-reset-swatch'] &&
+      s.controls['look-Saturation and brightness'],
+    'Reset keeps the color picker open and removes its reset control',
+  );
+  await persisted((s) => s?.own?.[0]?.colors.accent === '#c4e88c', 'Restore Graphite');
+  await cancel();
   await tap('look-accent');
   await dialog('color');
   await button('hex');

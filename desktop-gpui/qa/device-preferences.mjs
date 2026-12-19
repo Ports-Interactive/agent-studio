@@ -203,12 +203,28 @@ function editor(driver, out) {
   const revert = async () => {
     await tap('look-accent');
     await look((a) => a.editor === 'color', 'Reopen color');
-    await press('look-reset-swatch');
-    await look((a) => !a.editor && a.own === 1, 'Reset one color');
+    if (page) {
+      const reset = page.getByRole('button', { name: 'Reset accent', exact: true });
+      await reset.press('Enter');
+      await page.waitForFunction(
+        () => document.activeElement?.getAttribute('aria-label') === 'Saturation and brightness',
+      );
+      assert.equal(await reset.count(), 0);
+    } else await press('look-reset-swatch');
+    await until(
+      (s) =>
+        s.appearance.editor === 'color' &&
+        s.appearance.own === 1 &&
+        !s.controls['look-reset-swatch'] &&
+        s.controls['look-Saturation and brightness'],
+      'Return to color selection after reset',
+    );
     await prefs(
       (s) => s?.own?.[0]?.colors.accent.toLowerCase() === graphite,
       'Save original Graphite accent',
     );
+    await key('Escape', 'escape');
+    await look((a) => !a.editor && a.own === 1, 'Close with reset applied');
     await color(graphite, 'reverted');
   };
   const remove = async () => {
@@ -428,6 +444,30 @@ export async function devicePreferences(host) {
   await desktop.settings();
   await desktop.color(nativeColor, 'restored');
   assert.deepEqual(await device(host), result);
+  await host.resize(690, 530);
+  await desktop.color(nativeColor, 'narrow');
+  const compact = await until(
+    (s) => s.width < 691 && s.controls['look-background'],
+    'Compact settings',
+  );
+  for (const id of [
+    'accent',
+    'background',
+    'sidebar',
+    'text',
+    'duplicate',
+    'copy-theme',
+    'delete-theme',
+    'font-0',
+    'Interface-2',
+  ]) {
+    const box = compact.controls['look-' + id];
+    assert(
+      box && box[0] >= 0 && box[2] > 0 && box[0] + box[2] <= compact.width,
+      'Reach ' + id + ' in compact Settings',
+    );
+  }
+  // Complete real reset and delete actions without enlarging the window.
   await desktop.revert();
   await desktop.remove();
   await shared();

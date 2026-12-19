@@ -160,7 +160,7 @@ impl Studio {
     pub(crate) fn settings_heading(&self, glyph: &'static str, name: &'static str) -> Div {
         let p = palette();
         row()
-            .gap(zoom_px(8.))
+            .gap(zoom_px(9.))
             .child(icon(glyph, 18., p.muted))
             .child(title(name, 14., p.txt))
     }
@@ -178,7 +178,7 @@ impl Studio {
         self.settings_card(
             col()
                 .gap(zoom_px(14.))
-                .p(zoom_px(if width < 480. { 14. } else { 20. }))
+                .p(zoom_px(if width < 480. { 16. } else { 20. }))
                 .child(self.settings_heading(glyph, name)),
             width,
         )
@@ -192,7 +192,7 @@ impl Studio {
     ) -> Div {
         let body = col()
             .items_center()
-            .gap(zoom_px(18.))
+            .gap(zoom_px(14.))
             .py(px(outer))
             .flex_none()
             .w_full()
@@ -210,7 +210,7 @@ impl Studio {
                 .children(
                     crate::capacity::settings(&self.ws().capacity.view, _cx).map(|card| {
                         self.settings_card(
-                            card.p(zoom_px(if width < 480. { 14. } else { 20. })),
+                            card.p(zoom_px(if width < 480. { 16. } else { 20. })),
                             width,
                         )
                     }),

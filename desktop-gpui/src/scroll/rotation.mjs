@@ -70,6 +70,19 @@ export async function rotation({
     await page.waitForTimeout(220);
     assert(tail(await state()));
     const suffix = size.width === portrait.width ? 'portrait' : 'landscape';
+    if (suffix === 'landscape') {
+      const { controls, reader, messages } = await state();
+      assert(controls.expand && !controls['composer-text'], 'Rested landscape editor');
+      const [, top, , high] = reader.bounds;
+      assert(high >= 145, 'Landscape transcript must remain readable');
+      assert(
+        reader.runs.some(
+          ([ix, , y, , h]) =>
+            ix === messages - 1 && Math.min(y + h, top + high) - Math.max(y, top) >= 12,
+        ),
+        'The latest reply must show actual prose above the footer',
+      );
+    }
     await presentation(page, shot, (copied ? 'diagnostic-copy-' : '') + 'reading-' + suffix);
   }
   // A paused reader can temporarily fit the whole chat after opening

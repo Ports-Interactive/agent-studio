@@ -19,7 +19,9 @@ export async function exerciseViewer(desktop) {
     const name = engine.name();
     if (process.env.STUDIO_TEST_WEB && process.env.STUDIO_TEST_WEB !== name) continue;
     const browser = await launch(engine);
-    const ctx = await browser.newContext(phone);
+    const ctx = await browser.newContext(desktop.drawer
+      ? { ...phone, viewport: { width: desktop.drawer.width, height: 844 } }
+      : phone);
     const page = await ctx.newPage();
     const errors = [];
     const scrub = (s) =>
@@ -553,6 +555,15 @@ export async function exerciseViewer(desktop) {
         await screen('code-copied');
         assert.deepEqual(errors, []);
         console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
+        continue;
+      }
+      if (desktop.drawer) {
+        const { drawer } = await import('../src/workspace/sidebar/swipe.mjs');
+        await drawer({
+          ...desktop.drawer, name, page, until, button, state,
+          shot: (stage) => screen('drawer-' + desktop.drawer.width + '-' + stage),
+        });
+        assert.deepEqual(errors, []);
         continue;
       }
       if (desktop.reading) {

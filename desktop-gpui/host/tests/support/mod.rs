@@ -57,7 +57,7 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
         assert_eq!(
             args.windows(2)
                 .any(|pair| pair == ["-c", "cli_auth_credentials_store=\"file\""]),
-            !installed()
+            !installed() && !terminal_login()
         );
         let executable = env::current_exe().unwrap();
         let path = env::var_os("PATH").unwrap();
@@ -68,6 +68,8 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
     }
     if installed() {
         check_launch(cli, &args);
+    } else if terminal_login() {
+        check_scoped_terminal(cli, &args);
     }
     if args.iter().any(|arg| arg == "--version") {
         println!("{cli} 1.2.3");
@@ -102,10 +104,49 @@ fn installed() -> bool {
     home().parent().unwrap().join(".terminal-fixture").is_file()
 }
 
+fn terminal_login() -> bool {
+    let selected = home();
+    selected
+        .file_name()
+        .is_some_and(|name| name == "terminal-test-home")
+        && selected.parent().unwrap().join(".studio-qa").is_file()
+}
+
+fn check_scoped_terminal(cli: &str, args: &[String]) {
+    let selected = home();
+    let root = selected.parent().unwrap();
+    assert_eq!(env::var_os("USERPROFILE").unwrap(), selected);
+    for key in [
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+        "STUDIO_INSTALLED_CLI_HOME",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+    ] {
+        assert!(env::var_os(key).is_none());
+    }
+    for key in ["APPDATA", "LOCALAPPDATA", "TEMP", "TMP"] {
+        assert!(std::path::PathBuf::from(env::var_os(key).unwrap()).starts_with(root));
+    }
+    for key in ["DISABLE_TELEMETRY", "DO_NOT_TRACK", "DISABLE_AUTOUPDATER"] {
+        assert_eq!(env::var(key).unwrap(), "1");
+    }
+    if cli == "codex" {
+        assert!(args.iter().any(|arg| arg == "analytics.enabled=false"));
+        assert!(!args.iter().any(|arg| arg == "features.shell_tool=false"));
+    }
+    if cli == "agy" {
+        assert!(!args.iter().any(|arg| arg.starts_with("--app_data_dir=")));
+    }
+    record_at(&selected, json!({"method":"armed","cli":cli}));
+}
+
 /// Only synthetic protocol metadata. Never capture message bodies, command arguments
 /// or credentials. Each profile's log proves which connection and process served it.
 fn record(config: &str, entry: Value) {
-    let dir = if installed() {
+    let dir = if installed() || terminal_login() {
         assert!(env::var_os(config).is_none());
         home().join(match config {
             "CODEX_HOME" => ".codex",

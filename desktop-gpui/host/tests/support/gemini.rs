@@ -10,7 +10,7 @@ use std::{
 };
 
 pub fn run(args: &[String]) {
-    if super::installed() {
+    if super::installed() || super::terminal_login() {
         assert!(env::var_os("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").is_none());
     } else {
         assert_eq!(env::var("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").unwrap(), "1");

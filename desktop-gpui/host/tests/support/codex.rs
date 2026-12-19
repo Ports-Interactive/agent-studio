@@ -418,6 +418,10 @@ impl Server {
                     {"root":root,"path":"routes","match_type":"directory"}
                 ]}))
             }
+            "config/mcpServer/reload" if super::terminal_login() => {
+                record("CODEX_HOME", json!({"method":method}));
+                answer(json!({}))
+            }
             "hooks/list" | "plugin/list" | "skills/list" | "mcpServerStatus/list" | "app/list" => {
                 answer(json!({"data":[],"plugins":[],"marketplaces":[],"nextCursor":null}))
             }

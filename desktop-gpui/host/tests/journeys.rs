@@ -7,6 +7,8 @@ mod installed;
 #[path = "support/profile.rs"]
 mod profile;
 mod support;
+#[path = "terminal/journey.rs"]
+mod terminal;
 #[path = "updates/journey.rs"]
 mod update_settings;
 use claude::claude_journey;
@@ -81,6 +83,10 @@ fn main() {
             installed::test_synthetic_home();
             return;
         }
+        Some("--check-terminal-login") => {
+            terminal::journey();
+            return;
+        }
         Some("--check-terminal-fixture") => {
             installed::spawn();
             return;
@@ -90,6 +96,7 @@ fn main() {
     // Verify the child cannot inherit even a synthetic launcher secret.
     env::set_var("STUDIO_HOST_MUST_NOT_INHERIT", "synthetic");
     let area = tempfile::tempdir().unwrap();
+    terminal::journey();
     startup_probe(area.path());
     let cli = area.path().join("cli fixtures");
     let profile = area.path().join("profile Á");

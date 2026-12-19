@@ -71,6 +71,8 @@ pub enum WorkflowAction {
         connection_id: String,
         snapshot: Value,
     },
+    /// A local login grant changed without replacing the shared connection.
+    ForgetUsage(String),
     /// A studio-workflow-call emitted by the native host.
     Tool(Value),
     HostResult {

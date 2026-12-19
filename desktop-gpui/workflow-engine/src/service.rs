@@ -181,7 +181,54 @@ struct World {
     usage: studio_usage::UsageReadings,
 }
 impl World {
+    fn forget_usage(&mut self, id: &str) {
+        self.usage.forget_connection(id);
+        for host in &mut self.presence {
+            host.connections.retain(|c| c.connection_id != id);
+            host.account_updates.retain(|v| v["connectionId"] != id);
+        }
+    }
+
+    fn retired_logins(&self, incoming: &Arc<Meta>) -> Vec<String> {
+        if Arc::ptr_eq(&self.meta, incoming) {
+            return Vec::new();
+        }
+        self.meta.fleet.retired_logins(&incoming.fleet)
+    }
+
+    fn record_usage(&mut self, id: String, snapshot: studio_usage::UsageSnapshot) {
+        if !self.loaded
+            || self
+                .meta
+                .fleet
+                .owner(&id)
+                .is_some_and(|a| a.provider == snapshot.provider)
+        {
+            let settings = studio_domain::Settings {
+                provider: snapshot.provider,
+                connection_id: Some(id),
+                ..Default::default()
+            };
+            self.usage.insert(&settings, snapshot);
+        }
+    }
+
     fn sync(&mut self, patch: Patch) {
+        // The first account update can arrive just before the workspace.
+        // Verify provisional readings once the account list is available.
+        if !self.loaded && !self.usage.raw().is_empty() {
+            let fleet = &patch.index.fleet;
+            let known = fleet
+                .connections
+                .iter()
+                .filter_map(|c| {
+                    fleet
+                        .account(&c.account_id)
+                        .map(|a| (c.id.clone(), a.provider))
+                })
+                .collect();
+            self.usage.retain_connections(&known);
+        }
         self.loaded = true;
         self.meta = patch.index;
         if patch.order != self.order {
@@ -354,7 +401,18 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                     runtime.tools.poke(&signal);
                     Ok(())
                 }
+                WorkflowAction::ForgetUsage(id) => {
+                    context.world.forget_usage(&id);
+                    #[cfg(not(target_family = "wasm"))]
+                    runtime.forget_usage(&id);
+                    Ok(())
+                }
                 WorkflowAction::Sync(patch) => {
+                    for id in context.world.retired_logins(&patch.index) {
+                        context.world.forget_usage(&id);
+                        #[cfg(not(target_family = "wasm"))]
+                        runtime.forget_usage(&id);
+                    }
                     #[cfg(not(target_family = "wasm"))]
                     runtime.mark(&patch);
                     context.world.sync(patch);
@@ -371,12 +429,7 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                     if let Ok(snapshot) =
                         studio_domain::decode::<studio_usage::UsageSnapshot>(snapshot)
                     {
-                        let settings = studio_domain::Settings {
-                            provider: snapshot.provider,
-                            connection_id: Some(connection_id),
-                            ..Default::default()
-                        };
-                        context.world.usage.insert(&settings, snapshot);
+                        context.world.record_usage(connection_id, snapshot);
                     }
                     Ok(())
                 }
@@ -438,4 +491,102 @@ struct Documents {
     offset: i64,
     seen: HashSet<String>,
     ready: bool,
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::{Arc, Meta, Patch, World};
+    use serde_json::json;
+    use studio_domain::{Provider, Settings};
+    use studio_usage::UsageSnapshot;
+
+    fn patch() -> Patch {
+        let fleet = serde_json::from_value(json!({
+            "computers":[{"id":"host","name":"Host"}],
+            "environments":[{"id":"here","computerId":"host","name":"Desk","platform":"windows"}],
+            "accounts":[
+                {"id":"a","name":"Account","purpose":"work","provider":"codex"},
+                {"id":"b","name":"Peer","purpose":"work","provider":"codex"}
+            ],
+            "connections":[
+                {"id":"first","accountId":"a","environmentId":"here","profile":"existing"},
+                {"id":"peer","accountId":"b","environmentId":"here","profile":"isolated"}
+            ]
+        }))
+        .unwrap();
+        Patch {
+            revision: 1,
+            index: Arc::new(Meta {
+                fleet,
+                ..Default::default()
+            }),
+            observed: None,
+            order: vec![],
+            removed: vec![],
+            upsert: vec![],
+            restore: Default::default(),
+        }
+    }
+
+    #[test]
+    fn changes_retain_peers_but_discard_live_limits_and_presence_for_a_replaced_login() {
+        let mut world = World::default();
+        let settings = |id: &str| Settings {
+            connection_id: Some(id.into()),
+            provider: Provider::Codex,
+            ..Default::default()
+        };
+        let snapshot = || UsageSnapshot {
+            provider: Provider::Codex,
+            checked_at: 111,
+            ..Default::default()
+        };
+        for id in ["first", "peer", "absent"] {
+            world.record_usage(id.into(), snapshot());
+        }
+        let mut change = patch();
+        world.sync(change.clone());
+        assert!(world.usage.get(&settings("absent")).is_none());
+        assert!(world.usage.get(&settings("first")).is_some());
+        assert!(world.usage.get(&settings("peer")).is_some());
+        world.presence = serde_json::from_value(json!([{
+            "environmentId":"here","online":true,"seenAt":111000,"running":[],
+            "connections":[
+                {"connectionId":"first","installed":true,"auth":"ready","detail":""},
+                {"connectionId":"peer","installed":true,"auth":"ready","detail":""}
+            ],
+            "accountUpdates":[{"connectionId":"first"},{"connectionId":"peer"}]
+        }]))
+        .unwrap();
+        assert!(world.retired_logins(&change.index).is_empty());
+        let fleet = &mut Arc::make_mut(&mut change.index).fleet;
+        fleet.accounts[0].name = "New name".into();
+        fleet.connections[0]
+            .extra
+            .insert("sharedContext".into(), json!("none"));
+        assert!(world.retired_logins(&change.index).is_empty());
+        Arc::make_mut(&mut change.index).fleet.connections[0].profile = "isolated".into();
+        assert_eq!(world.retired_logins(&change.index), ["first"]);
+        world.forget_usage("first");
+        world.sync(change);
+        assert!(world.usage.get(&settings("first")).is_none());
+        assert!(world.usage.get(&settings("peer")).is_some());
+        assert!(!world.presence[0].available("first"));
+        assert!(world.presence[0].available("peer"));
+        assert_eq!(
+            world.presence[0].account_updates,
+            [json!({"connectionId":"peer"})]
+        );
+        world.record_usage("absent".into(), snapshot());
+        world.record_usage(
+            "first".into(),
+            UsageSnapshot {
+                provider: Provider::Claude,
+                ..snapshot()
+            },
+        );
+        assert_eq!(world.usage.raw().len(), 1);
+        world.record_usage("first".into(), snapshot());
+        assert_eq!(world.usage.raw().len(), 2);
+    }
 }

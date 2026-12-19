@@ -60,6 +60,15 @@ fn filters(config: &Value, id: &str, account: &Account) -> bool {
 type Points<'a> = Vec<(&'a Recipe, &'a StartPoint)>;
 
 impl Changes {
+    /// Losing a reading when a login changes is not a quota reset.
+    pub(super) fn forget_usage(&mut self, id: &str) {
+        self.exhausted.remove(id);
+    }
+
+    fn quota_reset(&mut self, id: &str, exhausted: bool) -> bool {
+        self.exhausted.insert(id.to_owned(), exhausted) == Some(true) && !exhausted
+    }
+
     pub(super) fn mark(&mut self, patch: &Patch) {
         if self.track_chats {
             self.touched
@@ -283,7 +292,7 @@ impl Changes {
             if !points.iter().any(|(_, p)| filters(&p.config, &c.id, a)) {
                 continue;
             }
-            if refresh {
+            if refresh || !self.exhausted.contains_key(&c.id) {
                 tick.emit(
                     "refreshUsage",
                     json!({"connectionId":c.id,"provider":a.provider}),
@@ -295,7 +304,7 @@ impl Changes {
                 ..Default::default()
             };
             let exhausted = host.exhausted(&s).is_some_and(|at| at > host.now);
-            if self.exhausted.insert(c.id.clone(), exhausted) != Some(true) || exhausted {
+            if !self.quota_reset(&c.id, exhausted) {
                 continue;
             }
             for (recipe, point) in points.iter().filter(|(_, p)| filters(&p.config, &c.id, a)) {
@@ -314,5 +323,23 @@ impl Changes {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::Changes;
+
+    #[test]
+    fn replacing_a_limited_account_cannot_fire_a_quota_reset() {
+        let mut seen = Changes::default();
+        assert!(!seen.quota_reset("changed", true));
+        assert!(!seen.quota_reset("kept", true));
+        seen.forget_usage("changed");
+        assert!(!seen.quota_reset("changed", false));
+        assert!(seen.quota_reset("kept", false));
+        assert!(!seen.quota_reset("kept", false));
+        assert!(!seen.quota_reset("changed", true));
+        assert!(seen.quota_reset("changed", false));
     }
 }

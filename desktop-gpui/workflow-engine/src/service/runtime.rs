@@ -84,6 +84,9 @@ impl Runtime {
             .count();
         context.driven.store(count, Ordering::Release);
     }
+    pub fn forget_usage(&mut self, id: &str) {
+        self.automatic.forget_usage(id);
+    }
     pub fn mark(&mut self, patch: &Patch) {
         self.automatic.mark(patch);
     }

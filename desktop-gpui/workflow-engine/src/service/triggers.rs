@@ -128,6 +128,9 @@ struct Tick<'a> {
 }
 
 impl Automatic {
+    pub fn forget_usage(&mut self, id: &str) {
+        self.changes.forget_usage(id);
+    }
     pub fn mark(&mut self, patch: &Patch) {
         self.changes.mark(patch);
     }

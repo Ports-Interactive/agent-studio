@@ -79,6 +79,17 @@ run claude existing
 [[ $(sed -n '1p' report) == "$root/home" ]]
 run claude existing --agent-studio-standalone "$sid"
 [[ $(cat pwd) == "$root/standalone/$sid" ]]
+# Preserve a folder and arguments as literal data all the way into the child.
+project="$work/"'two words & $HOME (example) [test]'
+mkdir -- "$project"
+run claude existing --agent-studio-cwd "$project" -- 'single arg $(touch wrong)' 'two words'
+[[ $(cat pwd) == "$project" && ! -e "$project/wrong" ]]
+printf '%s\n' -- 'single arg $(touch wrong)' 'two words' > expected
+cmp -s args expected
+reject 1 bash "$scripts/scope-launch.sh" "$ns" existing "$other" claude "$work/test-cli" --agent-studio-cwd "relative"
+reject 1 bash "$scripts/scope-launch.sh" "$ns" existing "$other" claude "$work/test-cli" --agent-studio-cwd "$project/missing"
+[[ $(cat pwd) == "$project" ]]
+echo 'Linux project paths, literal arguments and unavailable locations passed'
 ln -s "$original" "$root/standalone/$other"
 reject 42 bash "$scripts/scope-launch.sh" "$ns" existing "$other" claude "$work/test-cli" --agent-studio-standalone "$other"
 reject 42 bash "$scripts/scope-launch.sh" "$ns" "$connection" "$other" codex "$work/test-cli" --agent-studio-owner "$connection:$environment:$other"
@@ -174,6 +185,17 @@ chmod 700 slow-cli
 sleep 120 &
 sentinel=$!
 trap 'kill "$sentinel" 2>/dev/null || true' EXIT
+# A stale marker cannot target an unrelated process with a different
+# start time. Stop-before-launch must consume its marker exactly once.
+stale_job=$(cat /proc/sys/kernel/random/uuid)
+printf '%s %s\n' "$sentinel" 999999999999999999 > "$root/runs/$stale_job"
+bash "$scripts/scope-cancel.sh" "$ns" "$stale_job"
+kill -0 "$sentinel"
+[[ ! -e "$root/runs/$stale_job" && -e "$root/runs/$stale_job.cancel" ]]
+reject 130 bash "$scripts/scope-launch.sh" "$ns" existing "$stale_job" claude "$work/test-cli"
+[[ ! -e "$root/runs/$stale_job.cancel" ]]
+kill -0 "$sentinel"
+echo 'Stale process id and stop before launch passed'
 bash "$scripts/scope-launch.sh" "$ns" existing "$job" claude "$work/slow-cli" </dev/null > result 2>&1 &
 launcher=$!
 for ((i=0; i<500; i++)); do

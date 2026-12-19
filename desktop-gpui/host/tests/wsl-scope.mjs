@@ -1,11 +1,14 @@
-// Assemble exactly the scripts used by the compiled host. This command never
-// starts WSL, searches for a distribution or reads a provider installation.
+// Assemble exactly the scripts used by the compiled host. By default only
+// write out files. An explicit distribution runs them in a private namespace.
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+const args = process.argv.slice(2);
+const runGuest = args.length === 2 && args[0] === '--namespaced' && args[1];
+if (args.length && !runGuest) throw Error('Expected --namespaced followed by a WSL distribution');
 const host = fileURLToPath(new URL('../', import.meta.url));
 const target = join(host, 'target');
 await mkdir(target, { recursive: true });
@@ -53,4 +56,7 @@ await copy('scope-launch.sh', launch.join('\n'));
 const cancel = await readFile(join(source, 'wsl-cancel.sh'), 'utf8');
 await copy('scope-cancel.sh', launch[2] + '\n' + cancel);
 await copy('test.sh', await readFile(join(host, 'tests', 'linux-accounts.sh'), 'utf8'));
-console.log(folder);
+if (runGuest) {
+  const { guest } = await import('./wsl-guest.mjs');
+  await guest(runGuest, folder);
+} else console.log(folder);

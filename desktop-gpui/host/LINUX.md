@@ -20,6 +20,18 @@ The launcher validates its stored owner and link targets. A previous launch cann
 
 From `desktop-gpui`, `node host/verify.mjs` checks the isolated host protocol, including changed identity and bad session replies. Build the desktop and run `node qa/workspace-native.mjs --debug --inventory --distribution-login --native-only` to check the actual Connections controls with discovery stubs. Omit `--native-only` after building the web target for the paired browser checks. No installed distribution or CLI is used by these drivers.
 
+### Isolated WSL shell check
+
+On Windows, run this from `desktop-gpui` with the name of a WSL distribution that has Bash, util-linux and user namespaces enabled.
+
+```powershell
+node host/tests/wsl-scope.mjs --namespaced Ubuntu
+```
+
+The opt-in runner starts `wsl.exe --exec` at the filesystem root with a clean environment. It starts a user, process, mount and network namespace, checks for a single synthetic process tree, then mounts a temporary filesystem privately at `/tmp`. This lets the cancellation code inspect the test tree without scanning existing sessions. All homes, provider executables, settings and transcripts in this test are synthetic. The built host's actual scripts and the fixture arrive on stdin. The distribution supplies the Linux tools. The namespaces and temporary mount disappear on exit. On an isolation failure the runner stops. Never run the generated shell test directly on a shared system.
+
+This exercises WSL invocation, literal stdin, profile ownership, Standalone, transcript handover, failure recovery and stopping marked descendants. Installed WSL providers, host login lending, interaction through UNC paths and Linux desktop rendering need separate evidence.
+
 ### Optional disposable Linux or WSL check
 
 Use a throwaway distro with no existing sessions, accounts, credentials or unrelated processes. The cancellation fixture inspects process markers in that guest. It has been exercised under a networkless QEMU Linux guest with Bash, BusyBox and util-linux. It requires Bash 5, standard Linux tools and `flock`. The collector compiles the host and emits only its actual launch, cancellation and sharing scripts and a synthetic test. It never runs WSL. The test creates a fresh temporary home and a synthetic executable, passes literal text through stdin, checks managed and explicit logins, attempts invalid paths, interrupted copies and colliding sessions, then stops only its own marked test process. Discard the disposable guest afterwards.

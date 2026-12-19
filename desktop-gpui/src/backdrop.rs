@@ -1,32 +1,34 @@
 //! Freeze just the application's own window behind a modal. No screen capture,
 //! file or clipboard. Work runs off the GPUI thread and includes child HWNDs.
 use super::*;
-#[cfg(not(target_family = "wasm"))]
-use ::image::{Frame, RgbaImage, imageops};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(windows, test))]
+use ::image::RgbaImage;
+#[cfg(windows)]
+use ::image::{Frame, imageops};
+#[cfg(windows)]
 use std::ptr::null_mut;
 use std::sync::Arc;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::*,
     Storage::Xps::PrintWindow,
     UI::WindowsAndMessaging::{GetClientRect, GetWindowThreadProcessId},
 };
-#[cfg(not(target_family = "wasm"))]
+#[cfg(windows)]
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 type Region = (i32, i32, i32, i32);
-#[cfg(not(target_family = "wasm"))]
+#[cfg(windows)]
 struct Frames {
     blur: RgbaImage,
     sharp: Option<RgbaImage>,
 }
 #[derive(Default)]
 pub(super) struct Backdrop {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(windows)]
     version: u64,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(windows)]
     request: Option<(Size<Pixels>, f32, Instant)>,
     pub pending: bool,
     pub primed: bool,
@@ -44,7 +46,7 @@ impl Popup {
 }
 
 impl Studio {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(windows)]
     pub(super) fn sync_backdrop(&mut self, modal: bool, w: &mut Window, cx: &mut Context<Self>) {
         let bg = &mut self.backdrop;
         if !(modal
@@ -129,7 +131,7 @@ impl Studio {
         .detach();
     }
 
-    #[cfg(target_family = "wasm")]
+    #[cfg(not(windows))]
     pub(super) fn sync_backdrop(&mut self, modal: bool, _: &mut Window, _: &mut Context<Self>) {
         if modal || self.workspace.is_none() && self.menu.as_ref().is_some_and(|m| m.which.modal())
         {
@@ -153,7 +155,7 @@ impl Studio {
         t * t * (3. - 2. * t)
     }
 }
-#[cfg(not(target_family = "wasm"))]
+#[cfg(windows)]
 fn capture(handle: usize, scale: f32, panel: Option<Region>) -> Option<Frames> {
     let hwnd = handle as HWND;
     let mut rect = RECT::default();
@@ -226,7 +228,7 @@ fn capture(handle: usize, scale: f32, panel: Option<Region>) -> Option<Frames> {
         })
     }
 }
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(windows, test))]
 fn copy_region(
     bytes: &[u8],
     width: usize,
@@ -244,7 +246,7 @@ fn copy_region(
         ::image::Rgba([bytes[i], bytes[i + 1], bytes[i + 2], 255])
     }))
 }
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(windows, test))]
 fn reduce(source: &[u8], w: usize, h: usize, step: usize) -> RgbaImage {
     let mut result = RgbaImage::new(w.div_ceil(step) as u32, h.div_ceil(step) as u32);
     for (x, y, color) in result.enumerate_pixels_mut() {

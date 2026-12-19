@@ -409,7 +409,7 @@ impl Studio {
             }
             pane = pane.child(search).child(toggle).child(list);
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(windows)]
         let pane = pane.when(self.look.meters() != MeterStyle::Off, |d| {
             d.child(rule()).child(self.meters(w, cx))
         });
@@ -1016,7 +1016,7 @@ impl Studio {
                 )
                 .child(rule());
             match m.which {
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(windows)]
                 Popup::Resources => {
                     boxx = boxx.child(self.resource_details());
                 }

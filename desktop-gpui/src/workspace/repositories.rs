@@ -580,27 +580,36 @@ impl Studio {
     #[cfg(not(target_family = "wasm"))]
     fn pick_worktree_folder(&mut self, ticket: Ticket, cx: &mut Context<Self>) {
         let ws = self.ws();
-        let Some(host) = ws.native.as_ref() else {
+        let Some(_host) = ws.native.as_ref() else {
             return self.answer_repo(ticket, Err("Host unavailable.".into()), cx);
         };
-        let receiver = host.window.shell.pick_folder();
         let instance = ws.repos.view.entity_id();
+        #[cfg(windows)]
+        let receiver = _host.window.shell.pick_folder();
+        #[cfg(not(windows))]
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose worktree folder".into()),
+        });
         cx.spawn(async move |weak, app| {
-            let result = app
+            #[cfg(windows)]
+            let selected = app
                 .background_executor()
                 .spawn(async move {
-                    let selected = receiver
+                    receiver
                         .recv()
-                        .map_err(|_| "Folder picker closed.".to_string())??;
-                    match selected.first() {
-                        None => Ok(Value::Null),
-                        Some(path) => path
-                            .to_str()
-                            .map(|s| json!(s))
-                            .ok_or("Invalid folder.".into()),
-                    }
+                        .map_err(|_| "Folder picker closed.".to_string())?
                 })
                 .await;
+            #[cfg(not(windows))]
+            let selected = match picker.await {
+                Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("Folder picker closed.".to_string()),
+            };
+            let result = selected.and_then(worktree_selection);
             let _ = weak.update(app, |s, cx| {
                 if s.ws().repos.view.entity_id() == instance {
                     s.answer_repo(ticket, result, cx)
@@ -1345,8 +1354,32 @@ fn bind(
     Ok(runs)
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn worktree_selection(paths: Vec<std::path::PathBuf>) -> Reply {
+    match paths.as_slice() {
+        [] => Ok(Value::Null),
+        [path] if path.is_absolute() => path
+            .to_str()
+            .map(|s| json!(s))
+            .ok_or("Invalid folder.".into()),
+        _ => Err("Invalid folder.".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn worktree_folder_keeps_spaces_and_distinguishes_cancellation_from_invalid_paths() {
+        let root = std::env::temp_dir().join("One folder");
+        assert_eq!(super::worktree_selection(vec![]), Ok(Value::Null));
+        assert_eq!(
+            super::worktree_selection(vec![root.clone()]),
+            Ok(json!(root))
+        );
+        assert!(super::worktree_selection(vec![root.clone(), root]).is_err());
+        assert!(super::worktree_selection(vec!["relative".into()]).is_err());
+    }
     use super::{AfterRelease, Release, ReleaseTarget, bind};
     use serde_json::{Value, json};
     use std::sync::Arc;

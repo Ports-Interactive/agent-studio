@@ -34,7 +34,7 @@ pub mod prose;
 mod reasoning;
 pub mod reports;
 pub mod repositories;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(windows)]
 mod resources;
 pub mod revisions;
 mod scroll;
@@ -140,7 +140,7 @@ struct Studio {
     panes: [scroll::PaneScroll; 3],
     slider: reasoning::Slider,
     backdrop: backdrop::Backdrop,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(windows)]
     resources: resources::Resources,
     overlay_focus: FocusHandle,
     session: usize,
@@ -301,7 +301,7 @@ impl Studio {
             panes: Default::default(),
             slider: reasoning::Slider::default(),
             backdrop: backdrop::Backdrop::default(),
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(windows)]
             resources: resources::Resources::default(),
             overlay_focus: cx.focus_handle(),
             session: 0,
@@ -310,7 +310,7 @@ impl Studio {
         for i in 0..s.chats.len() {
             s.watch(i, cx);
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(windows)]
         if demo {
             Self::start_meters(w, cx);
         }

@@ -52,7 +52,7 @@ impl MeterStyle {
             _ => Self::Compact,
         }
     }
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Bars => "bars",
             Self::Compact => "compact",

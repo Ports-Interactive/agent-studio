@@ -113,6 +113,9 @@ pub(super) struct Book {
     failed: BTreeSet<String>,
 }
 impl Book {
+    pub(super) fn installed_count(&self) -> usize {
+        self.installed.len()
+    }
     pub fn options(&self, role: Role, selected: &str) -> Vec<crate::controls::Choice> {
         use crate::controls::Choice;
         let mut choices = self.choices(role);

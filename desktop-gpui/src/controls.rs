@@ -65,7 +65,10 @@ pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
     }])
 }
 
-fn button_base(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn button_base(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
     center()
         .id(id)
         .role(Role::Button)

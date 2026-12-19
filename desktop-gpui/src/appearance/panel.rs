@@ -52,29 +52,57 @@ fn group() -> Div {
 }
 
 pub(super) fn button(
+    studio: &Studio,
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
     change: Change,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
-    command(id, name, ButtonKind::Quiet).on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-        s.look.anchor = e.position();
-        s.change_appearance(change.clone(), w, cx);
-        cx.stop_propagation();
-    }))
+    let id = id.into();
+    let marker = studio.appearance_marker(&id);
+    // GPUI rejects a second hover style on the same control in debug.
+    // Pick the complete color and press treatment before wiring events.
+    let action = match &change {
+        Change::Save => command(
+            id,
+            name,
+            if matches!(studio.look.editor, Some(Editor::ConfirmDelete)) {
+                ButtonKind::Danger
+            } else {
+                ButtonKind::Primary
+            },
+        ),
+        Change::Color(color) => crate::controls::button_base(id, name)
+            .bg(rgb(color.rgb()))
+            .hover(|d| d.opacity(0.85))
+            .active(|d| d.opacity(0.72)),
+        _ => command(id, name, ButtonKind::Quiet),
+    };
+    action
+        .relative()
+        .children(marker)
+        .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+            s.look.anchor = e.position();
+            s.change_appearance(change.clone(), w, cx);
+            cx.stop_propagation();
+        }))
 }
 pub(super) fn glyph(
+    studio: &Studio,
     id: &'static str,
     glyph: &'static str,
     name: &'static str,
     action: Change,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
-    glyph_button(id, name, glyph).on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-        s.look.anchor = e.position();
-        s.change_appearance(action.clone(), w, cx);
-        cx.stop_propagation();
-    }))
+    glyph_button(id, name, glyph)
+        .relative()
+        .children(studio.appearance_marker(id))
+        .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+            s.look.anchor = e.position();
+            s.change_appearance(action.clone(), w, cx);
+            cx.stop_propagation();
+        }))
 }
 
 fn mini_window(theme: &Theme, active: bool) -> Div {
@@ -212,6 +240,7 @@ fn theme_grid(studio: &Studio, mode: Mode, width: f32, cx: &Context<Studio>) -> 
     for (i, theme) in options.into_iter().enumerate() {
         let active = *current == theme.id;
         let choice = button(
+            studio,
             (group, i),
             theme.name.clone(),
             Change::Theme(mode, theme.id.clone()),
@@ -277,7 +306,12 @@ struct OptionRow {
     active: bool,
     action: Change,
 }
-fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> Stateful<Div> {
+fn segments(
+    studio: &Studio,
+    id: &'static str,
+    items: Vec<OptionRow>,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
     let p = palette();
     let actions = std::rc::Rc::new(
         items
@@ -302,7 +336,7 @@ fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> St
         let color = if item.active { p.txt } else { p.muted };
         let actions = actions.clone();
         group = group.child(
-            button((id, index), item.label, item.action, cx)
+            button(studio, (id, index), item.label, item.action, cx)
                 .role(Role::RadioButton)
                 .tab_stop(index == active)
                 .aria_toggled(if item.active {
@@ -337,6 +371,7 @@ fn segments(id: &'static str, items: Vec<OptionRow>, cx: &Context<Studio>) -> St
 }
 
 fn toggle(
+    studio: &Studio,
     id: &'static str,
     name: &'static str,
     checked: bool,
@@ -344,7 +379,7 @@ fn toggle(
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
     let p = palette();
-    button(id, name, change, cx)
+    button(studio, id, name, change, cx)
         .role(Role::CheckBox)
         .aria_toggled(if checked {
             Toggled::True
@@ -384,6 +419,7 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
         let body = icon(glyph, 14., palette().sub);
         if enabled {
             button(
+                studio,
                 (name, if direction == 1 { 2usize } else { 0 }),
                 format!("{hint} {name}"),
                 Change::Step(n, direction),
@@ -411,25 +447,37 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
         .border_color(rgba(token_rgba("border-strong")))
         .child(step("minus", -1))
         .child(
-            button((name, 1usize), name, Change::Edit(Editor::Number(n)), cx)
-                .h_full()
-                .w(ui_px(45.))
-                .aria_value(format!("{value}{unit}"))
-                .child(
-                    label(format!("{value}{unit}"), 12.5, palette().txt)
-                        .font_weight(FontWeight::MEDIUM),
-                ),
+            button(
+                studio,
+                (name, 1usize),
+                name,
+                Change::Edit(Editor::Number(n)),
+                cx,
+            )
+            .h_full()
+            .w(ui_px(45.))
+            .aria_value(format!("{value}{unit}"))
+            .child(
+                label(format!("{value}{unit}"), 12.5, palette().txt)
+                    .font_weight(FontWeight::MEDIUM),
+            ),
         )
         .child(step("plus", 1))
 }
-fn group_header(name: &'static str, changed: bool, reset: Change, cx: &Context<Studio>) -> Div {
+fn group_header(
+    studio: &Studio,
+    name: &'static str,
+    changed: bool,
+    reset: Change,
+    cx: &Context<Studio>,
+) -> Div {
     row()
         .min_h(control_px(32.))
         .child(title(name, 13., palette().txt))
         .child(fill_space())
         .when(changed, |d| {
             d.child(
-                button((name, 0usize), format!("Reset {name}"), reset, cx)
+                button(studio, (name, 0usize), format!("Reset {name}"), reset, cx)
                     .px(zoom_px(5.))
                     .child(label("Reset", 12.5, palette().sub)),
             )
@@ -559,6 +607,7 @@ impl Studio {
                 );
             }
             let well = button(
+                self,
                 key,
                 format!("{name}, {text}"),
                 Change::Edit(Editor::Color(key, color.hsv())),
@@ -586,6 +635,7 @@ impl Studio {
             if self.look.reset(key).is_some() {
                 entry = entry.child(
                     button(
+                        self,
                         (
                             "reset-color",
                             i + COLORS.iter().position(|pair| pair.0 == key).unwrap(),
@@ -618,12 +668,18 @@ impl Studio {
             .child(title("Colors", 13., p.txt));
         if own {
             header = header.child(
-                button("theme-name", "Theme name", Change::Edit(Editor::Name), cx)
-                    .min_w_0()
-                    .flex_1()
-                    .justify_start()
-                    .px(zoom_px(10.))
-                    .child(label(theme.name.clone(), 12., p.sub).truncate()),
+                button(
+                    self,
+                    "theme-name",
+                    "Theme name",
+                    Change::Edit(Editor::Name),
+                    cx,
+                )
+                .min_w_0()
+                .flex_1()
+                .justify_start()
+                .px(zoom_px(10.))
+                .child(label(theme.name.clone(), 12., p.sub).truncate()),
             );
         } else {
             header = header.child(
@@ -635,6 +691,7 @@ impl Studio {
         }
         header = header
             .child(glyph(
+                self,
                 "duplicate",
                 "copy-plus",
                 "Duplicate theme",
@@ -642,6 +699,7 @@ impl Studio {
                 cx,
             ))
             .child(glyph(
+                self,
                 "copy-theme",
                 "copy",
                 "Copy theme as text",
@@ -650,6 +708,7 @@ impl Studio {
             ))
             .when(own, |d| {
                 d.child(glyph(
+                    self,
                     "delete-theme",
                     "trash",
                     "Delete theme",
@@ -668,7 +727,7 @@ impl Studio {
                     .child(self.look_track(Track::Contrast, (value + 1.) / 2., cx)),
             );
         boxx = boxx.child(
-            button("more-colors", "More colors", Change::More, cx)
+            button(self, "more-colors", "More colors", Change::More, cx)
                 .aria_expanded(view.more)
                 .min_h(height() - zoom_px(12.))
                 .justify_start()
@@ -701,13 +760,15 @@ impl Studio {
             || s.sizes != [13., 14., 12.5]
             || s.leading != 1.7
             || !s.ligatures;
-        let mut body = group().child(group_header("Text", changed, Change::ResetText, cx));
+        let mut body = group().child(group_header(self, "Text", changed, Change::ResetText, cx));
         for role in TextRole::ALL {
             let key = &s.fonts[role as usize];
             let heading = role.label();
             let choice = div()
                 .min_w_0()
                 .flex_1()
+                .relative()
+                .children(self.appearance_marker(ElementId::from(("font", role as usize))))
                 .child(self.look.font_pickers[role as usize].clone());
             let mut line = row().w_full().gap(zoom_px(9.));
             let narrow = width < f32::from(ui_px(295.)) || touch_controls();
@@ -740,6 +801,7 @@ impl Studio {
         );
         if !s.fonts[TextRole::Code as usize].is_empty() {
             body = body.child(toggle(
+                self,
                 "ligatures",
                 "Ligatures in code",
                 s.ligatures,
@@ -759,7 +821,7 @@ impl Studio {
             || s.meters != MeterStyle::Compact;
         let line = |name: &'static str, options| {
             let label = label(name, 12., palette().sub);
-            let choices = segments(name, options, cx);
+            let choices = segments(self, name, options, cx);
             if width < f32::from(ui_px(391.)) {
                 col()
                     .gap(zoom_px(5.))
@@ -785,7 +847,13 @@ impl Studio {
                     .collect::<Vec<_>>()
             };
         let mut body = group()
-            .child(group_header("Layout", changed, Change::ResetLayout, cx))
+            .child(group_header(
+                self,
+                "Layout",
+                changed,
+                Change::ResetLayout,
+                cx,
+            ))
             .child(line(
                 "Chat width",
                 options(
@@ -840,6 +908,7 @@ impl Studio {
                 ));
         }
         body.child(toggle(
+            self,
             "sidebar-motion",
             "Sidebar animations",
             s.sidebar_motion,
@@ -847,6 +916,7 @@ impl Studio {
             cx,
         ))
         .child(toggle(
+            self,
             "animations",
             "Animations",
             s.animations,
@@ -910,7 +980,7 @@ impl Studio {
                             227.
                         })))))
                         .flex()
-                        .child(segments("Theme", options, cx)),
+                        .child(segments(self, "Theme", options, cx)),
                 ),
             );
         for mode in [Mode::Dark, Mode::Light] {
@@ -932,6 +1002,7 @@ impl Studio {
         body = body.child(
             row().child(
                 button(
+                    self,
                     "import-theme",
                     "Import theme",
                     Change::Edit(Editor::Import),
@@ -995,6 +1066,7 @@ impl Studio {
             .min_h_0()
             .min_w_0()
             .child(scroll)
+            .children(self.appearance_marker("scroll"))
             .child(base::Scrollbar::vertical(&view.scroll));
         if let Some(editor) = view.editor {
             host = host.child(self.look_popup(editor, width, high, cx));

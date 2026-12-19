@@ -511,6 +511,16 @@ async function paired() {
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
+    if (process.argv.includes('--appearance-product') && !process.argv.includes('--web-only')) {
+      const { appearanceProduct } = await import('./appearance-product.mjs');
+      await appearanceProduct({
+        name: 'desktop', profile, input, press, shot, saved, start, shutdown,
+        raw: async text => assert(await desktop.type(handle, text, 12)),
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--instructions') && !process.argv.includes('--web-only')) {
       const { instructions } = await import('./instructions.mjs');
       await instructions({ name: 'desktop', press, saved, input, shot, profile, send,
@@ -1347,6 +1357,7 @@ try {
     process.argv.includes('--paired-limits') ||
     process.argv.includes('--sidebar') ||
     process.argv.includes('--sidebar-groups') ||
+    process.argv.includes('--appearance-product') ||
     process.argv.includes('--drawer') ||
     process.argv.includes('--reading') ||
     process.argv.includes('--navigation') ||
@@ -1543,6 +1554,7 @@ try {
         '--paired-limits',
         '--sidebar',
         '--sidebar-groups',
+        '--appearance-product',
         '--drawer',
         '--reading',
         '--navigation',

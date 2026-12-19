@@ -83,14 +83,21 @@ fn name_of(key: &str) -> &'static str {
         .unwrap_or("Color")
 }
 
-fn hit_track(track: Track, name: &'static str, cx: &Context<Studio>) -> Stateful<Div> {
+fn hit_track(
+    studio: &Studio,
+    track: Track,
+    name: &'static str,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
     let measured = Rc::new(Cell::new(Bounds::default()));
     let bound = measured.clone();
     div()
         .id(name)
         .relative()
         .role(Role::Slider)
+        .children(studio.appearance_marker(name))
         .aria_label(name)
+        .track_focus(&studio.look.track_focus[track as usize])
         .tab_index(0)
         .focus_visible(|d| d.border_2().border_color(rgb(palette().accent_strong)))
         .cursor_pointer()
@@ -104,9 +111,9 @@ fn hit_track(track: Track, name: &'static str, cx: &Context<Studio>) -> Stateful
             cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                 let b = measured.get();
                 s.look.drag = Some((track, b));
-                if track == Track::Pad {
-                    s.look.pad_focus.focus(w, cx);
-                }
+                // The drag owns this event. Set focus before stopping bubbling
+                // so the next arrow, Home or End reaches this same track.
+                s.look.track_focus[track as usize].focus(w, cx);
                 s.track_to(track, b, e.position, w, cx);
                 cx.stop_propagation();
             }),
@@ -296,7 +303,7 @@ impl Studio {
                 d.border_2().border_color(rgb(WHITE.rgb())).shadow_md()
             })
             .bg(rgb(thumb));
-        hit_track(track, name, cx)
+        hit_track(self, track, name, cx)
             .h(height())
             .flex_1()
             .min_w_0()
@@ -333,8 +340,7 @@ impl Studio {
         let name = name_of(key);
         let value = view.specified(key);
         let shown = Color::from_rgb(view.shown[key]);
-        let pad = hit_track(Track::Pad, "Saturation and brightness", cx)
-            .track_focus(&view.pad_focus)
+        let pad = hit_track(self, Track::Pad, "Saturation and brightness", cx)
             .w_full()
             .h(zoom_px(if touch_controls() { 180. } else { 132. }))
             .flex_none()
@@ -377,15 +383,21 @@ impl Studio {
                 }
             }));
         let mut entry = row().w_full().gap(zoom_px(5.)).child(
-            div().min_w_0().flex_1().child(
-                Input::new(&view.input)
-                    .aria_label(format!("{name} as text"))
-                    .with_size(ControlSize::Size(ui_px(15.))),
-            ),
+            div()
+                .min_w_0()
+                .flex_1()
+                .relative()
+                .children(self.appearance_marker("hex"))
+                .child(
+                    Input::new(&view.input)
+                        .aria_label(format!("{name} as text"))
+                        .with_size(ControlSize::Size(ui_px(15.))),
+                ),
         );
         #[cfg(target_family = "wasm")]
         if has_dropper() {
             entry = entry.child(glyph(
+                self,
                 "dropper",
                 "pipette",
                 "Pick from the screen",
@@ -395,6 +407,7 @@ impl Studio {
         }
         if view.reset(key).is_some() {
             entry = entry.child(glyph(
+                self,
                 "reset-swatch",
                 "rotate-ccw",
                 "Reset",
@@ -430,18 +443,22 @@ impl Studio {
                     let active = value.rgb() == color.rgb();
                     let tip = name.clone();
                     line = line.child(
-                        button(("suggestion", i), name.clone(), Change::Color(color), cx)
-                            .size(zoom_px(if touch_controls() { 36. } else { 19. }))
-                            .aria_toggled(if active {
-                                Toggled::True
-                            } else {
-                                Toggled::False
-                            })
-                            .bg(rgb(color.rgb()))
-                            .rounded_full()
-                            .hover(move |d| d.bg(rgb(color.rgb())).opacity(0.85))
-                            .when(active, |d| d.child(icon("check", 13., color.ink().rgb())))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                        button(
+                            self,
+                            ("suggestion", i),
+                            name.clone(),
+                            Change::Color(color),
+                            cx,
+                        )
+                        .size(zoom_px(if touch_controls() { 36. } else { 19. }))
+                        .aria_toggled(if active {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .rounded_full()
+                        .when(active, |d| d.child(icon("check", 13., color.ink().rgb())))
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
                     );
                 }
                 choices = choices.child(line);
@@ -542,9 +559,14 @@ impl Studio {
                     .flex_none()
                     .child(title(caption, 14., p.txt))
                     .child(fill_space())
-                    .child(glyph("close-editor", "x", "Close", Change::Close, cx)),
+                    .child(glyph(self, "close-editor", "x", "Close", Change::Close, cx)),
             )
-            .child(field.flex_none());
+            .child(
+                field
+                    .flex_none()
+                    .relative()
+                    .children(self.appearance_marker("field")),
+            );
         if let Some(error) = view.error {
             form = form.child(
                 label(error, 12., token("danger"))
@@ -554,10 +576,10 @@ impl Studio {
         }
         if !primary.is_empty() {
             let deleting = matches!(editor, Editor::ConfirmDelete);
-            let (bg, fg) = if deleting {
-                (token("danger-solid"), token("on-solid"))
+            let fg = if deleting {
+                token("on-solid")
             } else {
-                (p.accent, p.accent_fg)
+                p.accent_fg
             };
             form = form.child(
                 row()
@@ -566,17 +588,15 @@ impl Studio {
                     .gap(zoom_px(8.))
                     .flex_none()
                     .child(
-                        button("cancel", "Cancel", Change::Close, cx)
+                        button(self, "cancel", "Cancel", Change::Close, cx)
                             .h(height())
                             .px(zoom_px(10.))
                             .child(label("Cancel", 13., p.sub)),
                     )
                     .child(
-                        button("save", primary, Change::Save, cx)
+                        button(self, "save", primary, Change::Save, cx)
                             .h(height())
                             .px(zoom_px(12.))
-                            .bg(rgb(bg))
-                            .hover(move |d| d.bg(rgb(bg)).opacity(0.9))
                             .child(title(primary, 13., fg)),
                     ),
             );

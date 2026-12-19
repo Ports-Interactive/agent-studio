@@ -880,6 +880,7 @@ impl Studio {
         }));
         let report = report.map(|mut report| {
             report["searchHint"] = self.search.read(cx).presentation().placeholder().to_string().into();
+            report["appearance"] = self.look.report(cx);
             report["login"] = ws.sign_in_report();
             report["inventory"] = ws.cli_report();
             report["about"] = ws.updates.about_report();

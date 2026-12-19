@@ -281,6 +281,10 @@ export async function exerciseViewer(desktop) {
     };
     try {
       if (process.argv.includes('--relay-versions')) relay.fault = 'old-storage';
+      if (process.argv.includes('--appearance-product')) {
+        const { prepareAppearance } = await import('./appearance-product.mjs');
+        await prepareAppearance(page);
+      }
       await page.goto(relay.origin + '/?qa=1');
       await until(
         (s) => s.relay === 'Disconnected' && s.controls?.pair,
@@ -555,6 +559,15 @@ export async function exerciseViewer(desktop) {
         await screen('code-copied');
         assert.deepEqual(errors, []);
         console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
+        continue;
+      }
+      if (process.argv.includes('--appearance-product')) {
+        const { appearanceProduct } = await import('./appearance-product.mjs');
+        await appearanceProduct({
+          name, page, state, until, press: button, shot: screen, saved: desktop.saved,
+          raw: text => page.keyboard.insertText(text),
+        });
+        assert.deepEqual(errors, []);
         continue;
       }
       if (desktop.drawer) {

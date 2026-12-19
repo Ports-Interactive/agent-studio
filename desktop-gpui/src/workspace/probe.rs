@@ -12,6 +12,14 @@ pub(super) struct Probe {
     page_attempts: Rc<std::cell::Cell<usize>>,
 }
 
+impl Studio {
+    /// Called only with static appearance control IDs and numeric indices.
+    pub(crate) fn appearance_marker(&self, id: impl std::fmt::Display) -> Option<AnyElement> {
+        let probe = self.workspace.as_ref()?.inspect.as_ref()?;
+        Some(probe.bounds(format!("look-{id}").into()).into_any_element())
+    }
+}
+
 impl Probe {
     #[cfg(not(target_family = "wasm"))]
     pub fn start() -> Option<Self> {

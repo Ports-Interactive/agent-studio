@@ -70,7 +70,7 @@ pub(crate) struct Appearance {
     displayed_fonts: Option<[String; 3]>,
     pub(super) focus: FocusHandle,
     pub(super) popup_focus: FocusHandle,
-    pub(super) pad_focus: FocusHandle,
+    pub(super) track_focus: [FocusHandle; 3],
     pub(super) previous: Option<FocusHandle>,
 }
 impl Appearance {
@@ -174,9 +174,45 @@ impl Appearance {
             displayed_fonts: None,
             focus: cx.focus_handle(),
             popup_focus: cx.focus_handle(),
-            pad_focus: cx.focus_handle(),
+            track_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             previous: None,
         }
+    }
+    /// QA-only, status and geometry only. Custom names, the device font
+    /// inventory and editor contents must never reach the probe.
+    pub(crate) fn report(&self, cx: &App) -> serde_json::Value {
+        let s = &self.settings;
+        let fonts = TextRole::ALL.map(|role| {
+            let i = role as usize;
+            let key = &s.fonts[i];
+            serde_json::json!({
+                "changed":!key.is_empty(),
+                "ready": self.fonts.status(key,role).is_none(),
+                "open":self.font_pickers[i].read(cx).is_open(),
+            })
+        });
+        let editor = self.editor.map(|edit| match edit {
+            Editor::Name => "name",
+            Editor::Import => "import",
+            Editor::ConfirmDelete => "confirm",
+            Editor::Color(..) => "color",
+            Editor::Number(_) => "number",
+        });
+        let preset = themes::preset(&self.theme().id).map(|theme| theme.id.as_str());
+        serde_json::json!({
+            "systemLight":self.os.0, "reduced":self.os.1,
+            "mode":self.mode.name(), "display":self.current().name(),
+            "preset":preset, "own":s.own.len(),
+            "sizes":s.sizes, "leading":s.leading, "ligatures":s.ligatures,
+            "chatWidth":s.chat_width, "corners":s.corners, "zoom":s.zoom,
+            "animations":s.animations, "sidebar":s.sidebar_motion,
+            "motion":self.sidebar_motion(), "meters":s.meters.name(),
+            "fonts":fonts,"listed":self.fonts.listed,
+            "installed":self.fonts.installed_count(),
+            "more":self.more, "error":self.error.is_some(), "editor":editor,
+            "scroll": -f32::from(self.scroll.offset().y),
+            "maxScroll":f32::from(self.scroll.max_offset().y)
+        })
     }
     pub(super) fn current(&self) -> Mode {
         self.mode.resolve(self.os.0)
@@ -351,7 +387,7 @@ impl Studio {
             }
         });
         if matches!(editor, Editor::Color(..)) {
-            view.pad_focus.focus(w, cx);
+            view.track_focus[Track::Pad as usize].focus(w, cx);
         }
     }
     pub(super) fn close_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {

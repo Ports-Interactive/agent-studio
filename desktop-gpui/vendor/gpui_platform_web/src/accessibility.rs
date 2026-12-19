@@ -70,6 +70,7 @@ fn aria_role(role: Role) -> Option<&'static str> {
         TabList => "tablist",
         TabPanel => "tabpanel",
         Table => "table",
+        Timer => "timer",
         Toolbar => "toolbar",
         Tooltip => "tooltip",
         Tree => "tree",
@@ -124,6 +125,7 @@ fn attribute(el: &Element, key: &str, value: Option<&str>) {
 fn write_semantics(el: &Element, node: &Node) {
     let role = node.role();
     let aria = aria_role(role);
+    attribute(el, "aria-live", (role == Role::Timer).then_some("off"));
     attribute(el, "role", aria);
     attribute(el, "tabindex", interactive(node).then_some("-1"));
     attribute(el, "aria-label", node.label());

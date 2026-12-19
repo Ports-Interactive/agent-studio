@@ -328,12 +328,9 @@ impl Activity {
             }
             None => {}
         }
-        // A tick must not move its neighbouring glyphs when 1 becomes 2.
-        static DIGITS: std::sync::LazyLock<FontFeatures> =
-            std::sync::LazyLock::new(|| FontFeatures(Arc::new([("tnum".into(), 1)].into())));
         let number = |text: String, color| {
             label(text, 11., color)
-                .font_features(DIGITS.clone())
+                .font_features(tabular_digits())
                 .font_weight(FontWeight::MEDIUM)
                 .flex_none()
                 .into_any_element()

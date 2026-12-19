@@ -48,6 +48,42 @@ fn fresh(iso: &str) -> bool {
     domain::timestamp(iso).is_some_and(|at| millis().abs_diff(at) < 1500)
 }
 
+fn elapsed_label(start: Option<u64>, now: u64) -> String {
+    let Some(start) = start else {
+        return "Elapsed time unavailable".into();
+    };
+    let ms = now.saturating_sub(start);
+    let duration = crate::history::elapsed(ms);
+    if ms >= 3_600_000 {
+        format!("{duration} {}s elapsed", ms / 1000 % 60)
+    } else {
+        format!("{duration} elapsed")
+    }
+}
+
+fn reply_clock(message: &Message, cx: &Context<Studio>) -> impl IntoElement + use<> {
+    let start = domain::timestamp(&message.created_at);
+    let elapsed = elapsed_label(start, millis());
+    let muted = palette().muted;
+    row()
+        .id(SharedString::from(format!("reply-clock-{}", message.id)))
+        .role(gpui_kit::Role::Timer)
+        .aria_label("Current reply elapsed time")
+        .aria_description(elapsed.clone())
+        .relative()
+        .min_h(control_px(26.))
+        .gap(zoom_px(6.))
+        .ml(-zoom_px(6.))
+        .pl(zoom_px(6.))
+        .pr(zoom_px(8.))
+        .py(zoom_px(3.))
+        .child(icon("clock-3", 13., muted))
+        .child(label(elapsed, 11., muted).font_features(tabular_digits()))
+        // Coalesce with the row's own clock. When the drawer is closed or
+        // the row is off screen only the visible footer requests a tick.
+        .when(start.is_some(), |d| d.child(sidebar::clock(1000, cx)))
+}
+
 fn notice_line(glyph: &str, text: String) -> Div {
     let p = palette();
     row()
@@ -944,7 +980,7 @@ impl Studio {
                 }
                 details = details.child(
                     self.reply_footer(turn, &mut reply, cx)
-                        .when(!message.running(), |d| d.mt(zoom_px(4.)))
+                        .mt(zoom_px(4.))
                         .when(chat.id == ws.active, |d| {
                             d.relative()
                                 .child(self.chat().reader.marks.part(format!("footer-{key}")))
@@ -994,7 +1030,7 @@ impl Studio {
         if message.running() {
             // Only Live::read knows whether this turn is waiting. An
             // expandable form may stay open while the agent works or rests.
-            controls = controls.children(requests);
+            controls = controls.child(reply_clock(message, cx)).children(requests);
             if let Some((until, next)) = rest_summary(message) {
                 let clock = crate::history::resting(Some(until), millis() as i64);
                 let mut rest = col()
@@ -1294,6 +1330,18 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn running_clock_keeps_seconds_for_long_sessions_and_handles_clock_skew() {
+        use super::elapsed_label;
+        let elapsed = |ms: u64| elapsed_label(Some(1234), ms + 1234);
+        assert_eq!(elapsed(59_999), "59s elapsed");
+        assert_eq!(elapsed(60_000), "1m 0s elapsed");
+        assert_eq!(elapsed(3_600_000), "1h 0m 0s elapsed");
+        assert_eq!(elapsed(90_065_123), "25h 1m 5s elapsed");
+        assert_eq!(elapsed_label(Some(1), 0), "0s elapsed");
+        assert_eq!(elapsed_label(None, 0), "Elapsed time unavailable");
+    }
+
     #[test]
     fn reading_column_insets_follow_the_viewport_and_the_open_panel() {
         use super::Column;

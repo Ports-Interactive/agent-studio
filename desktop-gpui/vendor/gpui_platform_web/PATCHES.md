@@ -11,6 +11,8 @@ screen, and releases its DOM tree on teardown. The application continues to
 paint and hit-test its own canvas. The semantic layer has no pointer targets.
 Existing DOM nodes retain their identity when a frame moves or changes state.
 Hidden, scrolled-out, covered and suspended content leaves the tree.
+Running reply clocks use the timer role with live announcements off. A screen
+reader can inspect the value without interrupting speech every second.
 
 Focus and activation go through GPUI's AccessKit action channel. Arrow keys,
 Tab and Escape share the existing platform handlers in `src/events.rs`.

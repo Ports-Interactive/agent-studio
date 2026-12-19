@@ -243,6 +243,7 @@ pub(super) fn glyph(name: &str) -> Option<&'static [u8]> {
         "list-checks" => include_bytes!("../../../assets/icons/list-checks.svg"),
         "calendar" => svg!(r#"<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>"#),
         "calendar-check" => svg!(r#"<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="m9 15 2 2 4-4"/>"#),
+        "clock-3" => include_bytes!("../../../assets/icons/clock-3.svg"),
         "clock" => include_bytes!("../../../assets/icons/clock.svg"),
         "timer" => include_bytes!("../../../assets/icons/timer.svg"),
         "hourglass" => include_bytes!("../../../assets/icons/hourglass.svg"),

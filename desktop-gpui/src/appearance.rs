@@ -67,6 +67,12 @@ pub fn face(i: usize, big: bool) -> Div {
         },
     )
 }
+// Keep adjacent marks still as durations and counts change.
+pub(crate) fn tabular_digits() -> FontFeatures {
+    static DIGITS: std::sync::LazyLock<FontFeatures> =
+        std::sync::LazyLock::new(|| FontFeatures(std::sync::Arc::new([("tnum".into(), 1)].into())));
+    DIGITS.clone()
+}
 pub fn label(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     div()
         .text_size(ui_px(sz))

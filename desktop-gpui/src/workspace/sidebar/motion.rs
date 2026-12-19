@@ -32,7 +32,7 @@ pub(super) fn when_painted(due: Option<u64>, cx: &Context<Studio>) -> impl IntoE
     .absolute()
     .inset_0()
 }
-pub(super) fn clock(period: u64, cx: &Context<Studio>) -> impl IntoElement + use<> {
+pub(in crate::workspace) fn clock(period: u64, cx: &Context<Studio>) -> impl IntoElement + use<> {
     let now = millis();
     when_painted(Some(now + period - now % period), cx)
 }

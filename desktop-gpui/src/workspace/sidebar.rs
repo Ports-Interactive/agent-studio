@@ -17,6 +17,7 @@ mod swipe;
 pub(super) use groups::Index;
 use groups::{Entry, Header};
 pub(super) use input::Navigator;
+pub(super) use motion::clock;
 pub(super) use rows::limit_mark;
 
 impl Studio {

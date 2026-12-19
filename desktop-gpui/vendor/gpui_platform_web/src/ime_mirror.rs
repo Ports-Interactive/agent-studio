@@ -234,13 +234,23 @@ impl ImeMirror {
         self.element.value()
     }
 
-    /// An empty mirror cannot emit an input event for deletion. Restrict
-    /// fallback handling to the gap before a newly focused editor's first
-    /// sync, never an active IME edit that has just cleared the element.
-    pub(crate) fn awaiting_initial_text(&self) -> bool {
-        self.sync_scheduled.get()
-            && self.text.borrow().is_empty()
-            && self.element.text_length() == 0
+    /// A freshly focused editor may still be empty. A keyboard selection can
+    /// likewise leave the textarea caret parked at a deletion boundary until
+    /// the next coalesced sync. Only claim that gap, never a pending element
+    /// edit or native selection change.
+    pub(crate) fn awaiting_deletable_selection(&self, forward: bool) -> bool {
+        if !self.sync_scheduled.get() {
+            return false;
+        }
+        let edge = if forward {
+            self.element.text_length()
+        } else {
+            0
+        };
+        self.selection.get() == (edge, edge)
+            && self.selection_start() == Some(edge)
+            && self.element_selection_end() == Some(edge)
+            && *self.text.borrow() == self.element.value()
     }
 
     pub(crate) fn selection_start(&self) -> Option<u32> {

@@ -104,6 +104,63 @@ async function fingers(page, name) {
   return { drag, touch };
 }
 
+// A finger holding still at release must leave a clamped column at the edge.
+// Both engines run this extra synthetic path. Chromium's own predictions on
+// the CDP path depend on event coalescing and cannot reproduce this on demand.
+async function predictedEdge(page, y, from, to) {
+  await page.evaluate(
+    ({ y, from, to }) => {
+      const sign = Math.sign(to - from);
+      const canvas = document.querySelector('canvas');
+      const event = (kind, x) =>
+        new PointerEvent(kind, {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'touch',
+          pointerId: 271,
+          isPrimary: true,
+          view: window,
+          clientX: x,
+          clientY: y,
+          button: kind === 'pointermove' ? -1 : 0,
+          buttons: 1,
+        });
+      canvas.dispatchEvent(event('pointerdown', from));
+      for (let i = 1; i <= 5; i++) {
+        const x = from + ((to - from) * i) / 5;
+        const move = event('pointermove', x);
+        // Model a browser predicting 27 CSS pixels ahead, 10ms into the future.
+        const estimate = event('pointermove', x + sign * 27);
+        Object.defineProperty(estimate, 'timeStamp', { value: move.timeStamp + 10 });
+        Object.defineProperty(move, 'getPredictedEvents', { value: () => [estimate] });
+        canvas.dispatchEvent(move);
+      }
+    },
+    { y, from, to },
+  );
+  await pause(220);
+  await page.evaluate(
+    ({ y, to }) => {
+      document.querySelector('canvas').dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'touch',
+          pointerId: 271,
+          isPrimary: true,
+          view: window,
+          clientX: to,
+          clientY: y,
+          button: 0,
+          buttons: 0,
+        }),
+      );
+    },
+    { y, to },
+  );
+  await pause(160);
+}
+
 function composerGeometry(s, phone) {
   geometry(s, ['plan-mode', 'attach-image', 'templates', 'model', 'effort', 'submit']);
   const [x, y, width, height] = s.controls.model;
@@ -287,7 +344,7 @@ export async function drawer({
     await until((s) => !s.draft && s.messages === 34, 'Clear the isolated draft');
     await expectDraft('');
     const { draftEdits } = await import('../../composition/ime.mjs');
-    await draftEdits({ page, name, until, expectDraft });
+    await draftEdits({ page, name, until, expectDraft, shot });
   };
   const checkChat = async () => {
     const s = await until(
@@ -577,8 +634,8 @@ export async function drawer({
     await drag([315, y], [30, y]);
     await pause(220);
     await release();
-    // GPUI corrects its final predicted pan on finger-up. Deliberately return
-    // only halfway on the edge gesture and exhaust the rest from the interior.
+    // Return halfway from the edge, then exhaust the remaining horizontal
+    // travel from the interior. Neither gesture should open the drawer.
     await pause(160);
     const right = await until((s) => s.repos.x < -180, 'Pan toward the second run');
     await drag([edge, y], [edge + 125, y]);
@@ -596,6 +653,22 @@ export async function drawer({
     await pause(160);
     await until((s) => s.repos.x >= -1 && !s.drawer, 'Horizontal scroll exhausted');
     await shot('comparison');
+    for (const [from, to, end] of [
+      [372, 8, -grid.repos.maxX],
+      [36, 384, 0],
+    ]) {
+      await predictedEdge(page, y, from, to);
+      const still = await state();
+      // ScrollHandle.offset() may still report the pending unclamped delta
+      // from render. Verify both actual post-layout column positions.
+      for (const id of ['repo-column-0', 'repo-column-1']) {
+        const x = still.controls[id][0] - grid.controls[id][0];
+        assert(
+          !still.drawer && Math.abs(x - end) <= 1,
+          'Stationary finger-up preserves the horizontal edge ' + JSON.stringify({ id, end, x }),
+        );
+      }
+    }
     await drag([edge, y], [edge + 244, y]);
     await follow(244 - span);
     await release();

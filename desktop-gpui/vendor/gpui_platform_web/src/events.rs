@@ -1010,14 +1010,15 @@ impl WebWindowInner {
                     this.dispatch_synthetic_keystroke("enter", Modifiers::default());
                     this.schedule_ime_mirror_sync();
                 }
-                // If a user focuses an existing draft, selects it and clears
-                // it before the deferred IME sync, the browser can only
-                // report beforeinput. Deleting from the still-empty mirror
-                // does nothing and never emits input. Keep the mirror writes
+                // GPUI may already have selected text while the textarea
+                // still has a caret at a boundary. The browser reports only
+                // beforeinput there, never the following input. Keep writes
                 // deferred and route that one intent through the editor.
                 intent @ ("deleteContentBackward" | "deleteContentForward")
                     if this.touch_input
-                        && this.ime_mirror.awaiting_initial_text()
+                        && this
+                            .ime_mirror
+                            .awaiting_deletable_selection(intent == "deleteContentForward")
                         && this
                             .with_input_handler(|handler| handler.selected_text_range(false))
                             .flatten()
@@ -1465,7 +1466,11 @@ fn predicted_pointer_position(
     let event: &web_sys::MouseEvent = event.as_ref();
     let predicted: &web_sys::MouseEvent = predicted.as_ref();
     Some(point(
-        position.x + px((predicted.client_x() - event.client_x()) as f32 * scale),
+        // A clamped horizontal lane cannot consume predicted overshoot.
+        // GPUI subtracts that lead at a resting release, pulling the lane
+        // away from the edge and stealing the next drawer gesture. Keep
+        // finger-exact X alongside upstream vertical prediction and fling.
+        position.x,
         position.y + px((predicted.client_y() - event.client_y()) as f32 * scale),
     ))
 }

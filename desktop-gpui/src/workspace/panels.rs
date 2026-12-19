@@ -54,6 +54,8 @@ impl Studio {
             });
         }
         match panel {
+            #[cfg(not(target_family = "wasm"))]
+            Panel::Account(id) => self.read_terminal_permissions(&id, w, cx),
             Panel::Computer => self.setup_computer(w, cx),
             Panel::Configure => self.open_chat_instructions(w, cx),
             Panel::Folder => self.open_browser(w, cx),

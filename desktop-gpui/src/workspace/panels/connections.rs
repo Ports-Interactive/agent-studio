@@ -38,6 +38,12 @@ impl Studio {
                     },
                 )
                 .w_full()
+                .role(Role::CheckBox)
+                .aria_toggled(if everywhere {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .gap(zoom_px(7.))
                 .min_h(control_px(30.))
                 .child(icon(
@@ -78,7 +84,14 @@ impl Studio {
             );
         }
         details = details.child(label("Color", 12., p.sub)).child(colors);
-        if !edit.here.is_empty() && edit.account.provider != Provider::Gemini {
+        if edit.here.iter().any(|cid| {
+            ws.store
+                .meta
+                .fleet
+                .connection(cid)
+                .is_some_and(|c| !c.terminal_login())
+        }) && edit.account.provider != Provider::Gemini
+        {
             let target = id.to_owned();
             details = details.child(self.line_button(
                 "shared-context".into(),
@@ -93,7 +106,9 @@ impl Studio {
             let Some(c) = ws.store.meta.fleet.connection(cid) else {
                 continue;
             };
-            let profile = if c.profile == "existing" {
+            let profile = if c.terminal_login() {
+                "Terminal login"
+            } else if c.profile == "existing" {
                 "CLI login"
             } else {
                 "Separate profile"
@@ -114,6 +129,10 @@ impl Studio {
                 .border_t_1()
                 .border_color(rgb(p.line))
                 .child(label(title, 12., p.muted));
+            #[cfg(not(target_family = "wasm"))]
+            if c.terminal_login() && ws.accounts.removing.is_none() {
+                part = part.child(self.terminal_permissions_view(Some(cid), cx));
+            }
             if !ws.can_disconnect(cid) {
                 part = part.child(label(
                     "Manage this connection on its computer.",
@@ -263,6 +282,10 @@ impl Studio {
                     s.ws().field.update(cx, |field, cx| field.focus(w, cx));
                 },
             )));
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if ws.can_add_terminal(env, provider) {
+            body = body.child(self.terminal_permissions_view(None, cx));
         }
         body.when(ws.accounts.link.is_none(), |d| {
             d.child(label("Account name", 12., p.sub))

@@ -3,6 +3,8 @@
 use super::*;
 use domain::accounts::{AccountEdit, Change};
 mod grouping;
+#[cfg(not(target_family = "wasm"))]
+mod terminal;
 
 #[derive(Default)]
 pub(super) struct Accounts {
@@ -13,6 +15,8 @@ pub(super) struct Accounts {
     pub(super) link: Option<String>,
     pub(super) unassigned_open: bool,
     group: Option<grouping::Selection>,
+    #[cfg(not(target_family = "wasm"))]
+    terminal: terminal::Selection,
     generation: u64,
     pub(super) saving: bool,
     pub(super) error: Option<String>,
@@ -43,6 +47,10 @@ impl Workspace {
         self.accounts.generation = self.accounts.generation.wrapping_add(1);
         self.accounts.edit = None;
         self.accounts.group = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.accounts.terminal = terminal::Selection::default();
+        }
         let opening = match panel {
             Panel::Account(id) => AccountEdit::new(&self.store.meta, id),
             Panel::Detached(id) => AccountEdit::unassigned(&self.store.meta, id),
@@ -175,23 +183,38 @@ impl Studio {
             );
         }
         let account = ws.accounts.link.clone();
-        let result = Change::connect(
-            self.ws_mut().store.meta_mut(),
-            &env,
-            account.as_deref(),
-            name,
-            p,
-            false,
-        );
+        #[cfg(not(target_family = "wasm"))]
+        let terminal = ws.accounts.terminal.enabled();
+        #[cfg(target_family = "wasm")]
+        let terminal = false;
+        #[cfg(not(target_family = "wasm"))]
+        if terminal && !ws.can_add_terminal(&env, p) {
+            return self.account_error("This terminal login is unavailable.".into(), cx);
+        }
+        let meta = self.ws_mut().store.meta_mut();
+        let result = if terminal {
+            Change::connect_terminal(meta, &env, account.as_deref(), name, p)
+        } else {
+            Change::connect(meta, &env, account.as_deref(), name, p, false)
+        };
         let (change, id) = match result {
             Ok(items) => items,
             Err(e) => return self.account_error(e, cx),
         };
         self.ws_mut().assign_colors();
+        #[cfg(not(target_family = "wasm"))]
+        let approval = self.ws().terminal_change(&id, None);
         self.persist_account(change,w,cx,move|s,w,cx|{
             let ws=s.ws();
             let Some(c)=ws.store.meta.fleet.connection(&id) else{return;};
             if c.environment_id!=env||ws.provider(&id)!=Some(p){return;}
+            if terminal{
+                #[cfg(not(target_family="wasm"))]
+                if let Some(update)=approval{
+                    update.submit(s,w,cx);
+                }
+                return;
+            }
             if ws.store.meta.fleet.lender(c).is_some(){
                 s.check_account(id,w,cx);
                 return;
@@ -222,6 +245,19 @@ impl Studio {
         else {
             return;
         };
+        #[cfg(not(target_family = "wasm"))]
+        let previous = state.account.id.clone();
+        #[cfg(not(target_family = "wasm"))]
+        if ws.accounts.terminal.loading() {
+            return self.account_error("Wait for terminal permissions.".into(), cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if ws.terminal_busy(connection) {
+            return self.account_error(
+                "Finish the terminal account’s active work first.".into(),
+                cx,
+            );
+        }
         let result = state.apply(
             ws.store.meta_mut(),
             name,
@@ -232,7 +268,15 @@ impl Studio {
         match result {
             Err(e) => self.account_error(e, cx),
             Ok(change) => {
-                self.persist_account(change, w, cx, |s, _, cx| s.ws().workflow_catalog(cx))
+                #[cfg(not(target_family = "wasm"))]
+                let approval = self.ws().terminal_change(connection, Some(&previous));
+                self.persist_account(change, w, cx, move |s, _w, cx| {
+                    s.ws().workflow_catalog(cx);
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Some(update) = approval {
+                        update.submit(s, _w, cx);
+                    }
+                })
             }
         }
     }

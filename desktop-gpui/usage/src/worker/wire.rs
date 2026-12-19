@@ -30,6 +30,10 @@ pub(super) enum Frame {
     },
     Time(Option<String>),
     ReadTime(u64),
+    Spend {
+        id: u64,
+        chat_id: String,
+    },
     Inspect {
         id: u64,
         chat_id: String,
@@ -158,7 +162,9 @@ impl ReportEvent {
                     report: Box::new(tail),
                 })
             }
-            Self::Cost { .. } | Self::Receipt { .. } | Self::Error { .. } => None,
+            Self::Cost { .. } | Self::Receipt { .. } | Self::Spend { .. } | Self::Error { .. } => {
+                None
+            }
         }
     }
     pub(super) fn join(&mut self, next: ReportEvent) -> Result<(), String> {
@@ -322,6 +328,15 @@ impl ReportEndpoint {
                     ..Default::default()
                 });
                 return Ok(None);
+            }
+            Frame::Spend { id, chat_id } => {
+                if self.edit.is_some() || self.time.is_some() {
+                    return Err(BAD.into());
+                }
+                ReportEvent::Spend {
+                    id,
+                    spend: crate::chat_spend(self.compact.get(&chat_id).ok_or(BAD)?),
+                }
             }
             Frame::Inspect {
                 id,

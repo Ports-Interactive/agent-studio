@@ -208,6 +208,15 @@ impl Identity {
                     })
                     .await
             }
+            ReportAction::Spend { id, chat } => {
+                self.edit(batch, &chat).await?;
+                batch
+                    .finish(Frame::Spend {
+                        id,
+                        chat_id: chat.id.clone(),
+                    })
+                    .await
+            }
             ReportAction::Inspect { id, chat, reply_id } => {
                 // Keep the compact ledger incremental. Only the opened
                 // reply supplies additional timing facts and tool records.
@@ -267,6 +276,7 @@ pub(super) fn start(
             }
             let id = match &request.action {
                 ReportAction::Sync { id, .. }
+                | ReportAction::Spend { id, .. }
                 | ReportAction::Inspect { id, .. }
                 | ReportAction::Cost { id, .. }
                 | ReportAction::Time { id, .. } => *id,

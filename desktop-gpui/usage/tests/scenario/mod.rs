@@ -221,6 +221,39 @@ pub async fn run() -> Result<String, String> {
         "Edited charge missing",
     )?;
 
+    let settings = Settings {
+        provider: Provider::Codex,
+        ..Default::default()
+    };
+    let mut codex = Chat::new(settings.clone(), None, START);
+    for input in [125, 300] {
+        let mut item = Message::reply(settings.clone(), START);
+        item.finish(Status::Complete, None, Some(1_000));
+        item.extra.insert("usage".into(), json!({
+            "scope":"reply","input":input,"output":80,"sessionCostUsd":0.125,"sessionCredits":3.125
+        }));
+        codex.messages.push(Arc::new(item));
+    }
+    for (id, source) in [(11, chat.clone()), (12, Arc::new(codex))] {
+        let expected = chat_spend(&source);
+        worker.send(ReportAction::Spend { id, chat: source })?;
+        let ReportEvent::Spend { id: ticket, spend } = recv().await? else {
+            return Err("Missing active chat spend".into());
+        };
+        check(
+            ticket == id && spend == expected,
+            "A projected usage record changed the active chat totals",
+        )?;
+        if id == 12 {
+            check(
+                spend.input == Some(300)
+                    && spend.output == Some(80)
+                    && spend.credits == Some(3.125)
+                    && spend.cost == Some(0.125),
+                "Codex session totals were lost or counted twice",
+            )?;
+        }
+    }
     worker.send(ReportAction::Clear)?;
     worker.send(cost(8, ""))?;
     check(

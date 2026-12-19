@@ -46,6 +46,11 @@ pub enum ReportAction {
         colors: HashMap<String, String>,
         plot_width: usize,
     },
+    /// Summarize only the conversation visible in the Usage panel.
+    Spend {
+        id: u64,
+        chat: Arc<Chat>,
+    },
     /// Read one clicked reply against the preceding message counters and
     /// adjacent Claude cost readings in this immutable conversation.
     Inspect {
@@ -66,6 +71,7 @@ pub enum ReportEvent {
     Limits { id: u64, changes: LimitChanges },
     Cost { id: u64, report: Box<CostReport> },
     Time { id: u64, report: Box<TimeReport> },
+    Spend { id: u64, spend: crate::ChatSpend },
     Receipt { id: u64, receipt: Receipt },
     Error { id: u64, message: String },
 }

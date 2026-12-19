@@ -107,6 +107,8 @@ fn statistics(source: &Message) -> Fields {
                 "costUsd",
                 "costFrom",
                 "replyCredits",
+                "sessionCostUsd",
+                "sessionCredits",
             ],
         );
         if usage["own"].is_object() {

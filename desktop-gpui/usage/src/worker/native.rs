@@ -21,6 +21,10 @@ fn process(action: ReportAction, reports: &mut Reports) -> Option<ReportEvent> {
             colors,
             plot_width,
         } => reports.cost(id, choices, colors, plot_width),
+        ReportAction::Spend { id, chat } => ReportEvent::Spend {
+            id,
+            spend: crate::chat_spend(&chat),
+        },
         ReportAction::Inspect { id, chat, reply_id } => receipt(id, &chat, &reply_id, None),
         ReportAction::Time { id, chat, reply_id } => {
             let folder = chat.location.as_ref().map(|loc| loc.path.as_str());

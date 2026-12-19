@@ -137,6 +137,14 @@ impl Core {
         }
     }
 
+    /// Unlike a watchdog repair, Reload window is an explicit request to
+    /// get back to the window, including when it was hidden or minimized.
+    #[cfg(windows)]
+    pub fn reload_from_tray(&self) {
+        self.show();
+        self.reload(Reason::Reload);
+    }
+
     pub fn reload(&self, reason: Reason) {
         if self.closing() || lock(&self.flags).quitting {
             return;
@@ -342,13 +350,25 @@ impl Shell {
             lock(&core.flags).hidden = false;
             return true;
         }
-        // Explorer may have restarted just as the user closed the window.
-        if !lock(&core.flags).icon {
-            let _ = core.enqueue(Command::Show);
-        } else {
-            core.emit(Event::Hidden);
-        }
+        self.finish_hide();
         false
+    }
+
+    fn finish_hide(&self) {
+        let core = &self.0.core;
+        let state = lock(&core.flags);
+        // A tray click, second launch or Explorer restart can arrive
+        // between the decision to hide and the actual Win32 request.
+        // Send the visibility change with the same ordering as Show.
+        if state.quitting || core.closing() {
+            return;
+        }
+        if state.icon && state.hidden {
+            core.emit(Event::Hidden);
+        } else {
+            drop(state);
+            self.show();
+        }
     }
 
     pub fn show(&self) {

@@ -20,7 +20,7 @@
 | `Quit` | Finish pending saves, close the main window and release both services. |
 | `Failure(message)` | Display the failure. If the tray worker stopped, a normal close exits. |
 
-`shell.window_behavior()` returns the 1.x tray setting and availability. `shell.set_close_to_tray(enabled)` writes `tray.json` atomically in the profile and returns a receiver. Await the result on a worker. Removing the icon restores a hidden window. A restarted Explorer receives a fresh icon, or the window reappears when registration fails.
+`shell.window_behavior()` returns the 1.x tray setting and availability. `shell.set_close_to_tray(enabled)` writes `tray.json` atomically in the profile and returns a receiver. Await the result on a worker. Removing the icon restores a hidden window. Reload window in the tray requests a restore before rebuilding the editors, including when the window is minimized. Automatic watchdog recovery leaves visibility alone. A restarted Explorer receives a fresh icon, or the window reappears when registration fails.
 
 `pick_folder()`, `pick_files()`, `save_file("name.ext")` and `dialog(Dialog::file().title("Open image").filter(FileType::new("Image", &["jpg", "png"])))` return receivers. Each dialog runs in its own COM apartment with the app window as owner. An empty successful selection means cancellation. Errors are distinct. Path, filter and filename handling preserve Unicode.
 

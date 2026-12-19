@@ -3,7 +3,7 @@
 //! resumes, without keeping a pointer to a Rust object in a foreign window.
 use crate::{
     shell::{Command, Core, ISOLATED},
-    Event, Reason,
+    Event,
 };
 use std::{
     cell::RefCell,
@@ -392,7 +392,7 @@ impl Tray {
         };
         match choice {
             OPEN => core.show(),
-            RELOAD => core.reload(Reason::Reload),
+            RELOAD => core.reload_from_tray(),
             QUIT => core.quit(),
             _ => {}
         }
@@ -462,6 +462,52 @@ pub fn run(core: Arc<Core>, commands: Receiver<Command>, ready: Sender<Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_message_loop_handles_legacy_and_version_four_activations_once() {
+        use crate::{settings, Options, Shell};
+        use std::{fs, time::Duration};
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path();
+        fs::write(root.join(".studio-gpui"), "agent-studio/2").unwrap();
+        fs::write(root.join(".studio-qa"), "").unwrap();
+        let shell = Shell::start(root, Options::isolated()).unwrap();
+        let events = shell.events();
+        let name = title(&settings::profile(root).unwrap().0);
+        // SAFETY: the hidden worker is owned by this session. Posting events
+        // doesn't interact with Explorer or any other application.
+        let worker = unsafe { FindWindowW(CLASS, name.as_ptr()) };
+        assert!(valid(worker as isize));
+        let post = |message, value: u32| {
+            assert_ne!(
+                unsafe { PostMessageW(worker, message, 0, value as LPARAM) },
+                0
+            );
+        };
+        let wait = Duration::from_secs(5);
+        let version_four = 1 << 16;
+        post(WM_CLOSE, 0);
+        post(TRAY, version_four | WM_LBUTTONUP);
+        for event in [
+            WM_LBUTTONUP,
+            version_four | NIN_SELECT,
+            version_four | NIN_SELECT | NINF_KEY,
+        ] {
+            post(TRAY, event);
+            assert_eq!(events.recv_timeout(wait).unwrap(), Event::Show);
+        }
+        // Drain the pump before checking for duplicate activations.
+        shell
+            .set_close_to_tray(false)
+            .recv_timeout(wait)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            events.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        shell.shutdown();
+    }
+
     #[test]
     fn loads_brand_art_at_the_requested_display_size_without_creating_a_tray_entry() {
         let bytes = include_bytes!("../../assets/studio.ico");

@@ -123,6 +123,55 @@ fn lifecycle_preserves_one_profile_and_never_opens_a_real_window() {
     restored.shutdown();
 }
 
+#[cfg(windows)]
+#[test]
+fn tray_reload_restores_the_window_and_silent_repairs_leave_it_hidden() {
+    let area = qa_profile();
+    let shell = Shell::start(area.path(), Options::isolated()).unwrap();
+    let events = shell.events();
+    let core = &shell.0.core;
+    // Simulate Explorer's receipt. The isolated worker must never create
+    // an icon or change an actual window's visibility.
+    core.icon(true, Ok(true));
+    lock(&core.flags).hidden = true;
+    shell.finish_hide();
+    assert_eq!(receive(&events), Event::Hidden);
+    core.reload(Reason::Reload);
+    assert_eq!(receive(&events), Event::Reload);
+    assert!(lock(&core.flags).hidden);
+    core.reload_from_tray();
+    assert_eq!(receive(&events), Event::Show);
+    assert_eq!(receive(&events), Event::Reload);
+    assert!(!lock(&core.flags).hidden);
+    core.quit();
+    core.reload_from_tray();
+    assert_eq!(receive(&events), Event::Quit);
+    assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    shell.shutdown();
+}
+
+#[test]
+fn late_hide_never_overrides_a_reopen_or_lost_icon() {
+    let area = qa_profile();
+    let shell = Shell::start(area.path(), Options::isolated()).unwrap();
+    let events = shell.events();
+    let core = &shell.0.core;
+    for lose_icon in [false, true] {
+        core.icon(true, Ok(true));
+        lock(&core.flags).hidden = true;
+        if lose_icon {
+            core.icon(true, Err("restarted".into()));
+        } else {
+            core.show();
+        }
+        assert_eq!(receive(&events), Event::Show);
+        shell.finish_hide();
+        assert_eq!(receive(&events), Event::Show);
+        assert!(!lock(&core.flags).hidden);
+    }
+    shell.shutdown();
+}
+
 #[test]
 fn refused_settings_writes_do_not_change_the_session() {
     let area = qa_profile();

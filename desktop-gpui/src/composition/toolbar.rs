@@ -857,6 +857,7 @@ impl Studio {
         let editor = center()
             .w_full()
             .flex_none()
+            .when(!keyboard, |d| d.pt(zoom_px(if phone { 8. } else { 10. })))
             .pb(zoom_px(if phone { 5. } else { 14. }))
             .child(area);
         if let Some((_, scroll)) = &ws.writing.keyboard_scroll {

@@ -24,11 +24,19 @@ function list({ state, page, input, press, until }) {
   return async (key) => {
     const start = Date.now();
     for (;;) {
-      const { controls } = await until((s) => s.controls[key], 'Locate ' + key);
+      const located = (s) => s.controls[key] && !s.inventory.checking;
+      const { controls } = await until(located, 'Locate ' + key);
       const [, y, , h] = controls[key];
       const [, top, , height] = controls['connections-scroll'];
-      if (y >= top && y + h < top + height) return press(key);
       assert(Date.now() - start < 10000, 'Could not scroll to ' + key);
+      if (y >= top && y + h < top + height) {
+        // Resolved identities can combine the two usage estimates above an
+        // account and move the next account into the same hit region.
+        await pause(180);
+        const stable = await until(located, 'Settle ' + key);
+        if (controls[key].every((n, i) => n === stable.controls[key][i])) return press(key);
+        continue;
+      }
       await scroll(y + h / 2 - top - height / 2);
     }
   };

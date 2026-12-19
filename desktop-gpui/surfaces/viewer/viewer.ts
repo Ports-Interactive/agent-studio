@@ -131,7 +131,21 @@ function receiveChild(event: MessageEvent) {
     }
   } else if (content.kind === 'screen') {
     const call = screenCall(data, generation);
-    if (!call) return;
+    if (!call) {
+      // An otherwise valid save can carry a cycle or BigInt across
+      // structured clone. The public storage format is JSON. Reject
+      // this promise without replying to an untrusted frame or key.
+      if (data?.method === 'save') {
+        const valid = screenCall({ ...data, value: null }, generation);
+        if (valid?.method === 'save') {
+          child.contentWindow?.postMessage(
+            screenReply(generation, valid.id, { error: 'This value cannot be saved as JSON.' }),
+            '*',
+          );
+        }
+      }
+      return;
+    }
     const owner = child;
     const current = generation;
     const { id, ...body } = call;

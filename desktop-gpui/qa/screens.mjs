@@ -87,12 +87,19 @@ export async function screens({ name, page, press, until, shot, state, send, hid
         for (let i = 0; i < 512; i++) itinerary = [itinerary];
         await studio.save('itinerary', itinerary);
         const current = read(await studio.load('itinerary'));
+        const cycle = {};
+        cycle.again = cycle;
+        const rejected = await studio.save('itinerary', cycle).then(
+          () => false,
+          (cause) => cause.message === 'This value cannot be saved as JSON.',
+        );
+        const intact = read(studio.values.itinerary);
         await studio.save('countCopy', 3);
         const count = await studio.load('countCopy');
         await studio.save('countCopy', null);
         const removed = await studio.load('countCopy');
         const retained = read(await studio.load('itinerary'));
-        return { initial, current, retained, count, removed, boundary };
+        return { initial, current, retained, count, removed, boundary, rejected, intact };
       },
       undefined,
       { timeout: 90000 },
@@ -100,6 +107,8 @@ export async function screens({ name, page, press, until, shot, state, send, hid
     assert.deepEqual(checks.boundary, [124, 126, 127, 129]);
     assert.equal(checks.current, 'Salvador');
     assert.equal(checks.retained, 'Salvador');
+    assert.equal(checks.rejected, true);
+    assert.equal(checks.intact, 'Salvador');
     assert.equal(checks.count, 3);
     assert.equal(checks.removed, null);
     if (name === 'webkit' && !process.env.STUDIO_TEST_WEB)

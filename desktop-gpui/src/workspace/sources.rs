@@ -190,25 +190,29 @@ impl Studio {
             .sources
             .as_ref()
             .and_then(|s| s.view.read(cx).badge());
-        self.symbol(
-            "model-context",
-            "Model context",
-            "book-open",
-            cx,
-            Self::open_context,
-        )
-        .relative()
-        .when_some(badge, |d, b| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(zoom_px(3.))
-                    .right(zoom_px(3.))
-                    .size(zoom_px(7.))
-                    .rounded_full()
-                    .bg(rgb(if b == Badge::Cut { p.alert } else { p.orange })),
-            )
-        })
+        self.action("model-context", "Model context", cx, Self::open_context)
+            .size(control_px(32.))
+            .justify_center()
+            .child(crate::controls::press_icon("book-open", 16., p.muted))
+            .tooltip(move |w, cx| {
+                Tooltip::new(match badge {
+                    Some(b) => format!("Model context · {}", b.description()),
+                    None => "Model context".into(),
+                })
+                .build(w, cx)
+            })
+            .relative()
+            .when_some(badge, |d, b| {
+                d.aria_description(b.description()).child(
+                    div()
+                        .absolute()
+                        .top(zoom_px(3.))
+                        .right(zoom_px(3.))
+                        .size(zoom_px(7.))
+                        .rounded_full()
+                        .bg(rgb(if b == Badge::Cut { p.alert } else { p.orange })),
+                )
+            })
     }
     pub(super) fn open_context(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ws().ready || self.ws().page != Page::Chats {

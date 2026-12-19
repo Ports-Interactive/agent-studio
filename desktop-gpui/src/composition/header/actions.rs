@@ -57,7 +57,18 @@ impl Studio {
         }
         cx.notify();
     }
-    fn conversation_actions(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    fn conversation_actions(&self, folded: bool, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        // The actions stop propagation. A click handler on the grid never
+        // hears them. Close on the item itself after mouse or key activation,
+        // without moving focus back out of the newly opened dialog.
+        let item = |button: Stateful<Div>| {
+            button.when(folded, |d| {
+                d.on_click(cx.listener(|s, _, _, cx| {
+                    s.ws_mut().writing.header.actions.hide();
+                    cx.notify();
+                }))
+            })
+        };
         let ws = self.ws();
         let mut buttons = vec![];
         let busy = ws.active_run().is_some() || ws.starting() || ws.revisions.locked(&ws.active);
@@ -69,10 +80,10 @@ impl Studio {
                     buttons.push(if busy {
                         disabled(key.0, key.1, key.2)
                     } else {
-                        self.symbol(key.0, key.1, key.2, cx, |s, w, cx| {
+                        item(self.symbol(key.0, key.1, key.2, cx, |s, w, cx| {
                             let id = s.ws().active.clone();
                             s.archive_chat(&id, false, w, cx)
-                        })
+                        }))
                     });
                 }
                 let held = ws.store.snooze(&chat.id, 0).is_some();
@@ -108,21 +119,23 @@ impl Studio {
                     let b = if busy && key == "snoozes" {
                         disabled(id, label, glyph)
                     } else {
-                        self.action(id, label, cx, move |s, w, cx| {
-                            let id = s.ws().active.clone();
-                            s.toggle_mark(key, &id, w, cx)
-                        })
-                        .justify_center()
-                        .child(icon(
-                            glyph,
-                            16.,
-                            if lit {
-                                palette().accent
-                            } else {
-                                palette().muted
-                            },
-                        ))
-                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                        item(
+                            self.action(id, label, cx, move |s, w, cx| {
+                                let id = s.ws().active.clone();
+                                s.toggle_mark(key, &id, w, cx)
+                            })
+                            .justify_center()
+                            .child(icon(
+                                glyph,
+                                16.,
+                                if lit {
+                                    palette().accent
+                                } else {
+                                    palette().muted
+                                },
+                            ))
+                            .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx)),
+                        )
                     };
                     buttons.push(b);
                 }
@@ -132,6 +145,7 @@ impl Studio {
                 .filter(|_| !ws.workflow_mode())
                 .and_then(|v| crate::workflows::conversion(v, &ws.store.snapshot(&ws.active)?, cx))
             {
+                // The conversion submenu lives inside its button until selection.
                 buttons.push(convert);
             }
             if !read_only {
@@ -142,13 +156,13 @@ impl Studio {
                     {
                         disabled("chat-fork", "Fork conversation", "git-fork")
                     } else {
-                        self.symbol(
+                        item(self.symbol(
                             "chat-fork",
                             "Fork conversation",
                             "git-fork",
                             cx,
                             |s, w, cx| s.fork_chat(None, w, cx),
-                        )
+                        ))
                     },
                 );
             }
@@ -158,7 +172,7 @@ impl Studio {
                 .rev()
                 .any(|m| m.role == domain::Role::Assistant && !m.running())
             {
-                buttons.push(self.symbol(
+                buttons.push(item(self.symbol(
                     "chat-time",
                     "Time report",
                     "chart-no-axes-gantt",
@@ -167,14 +181,18 @@ impl Studio {
                         let id = s.ws().active.clone();
                         s.show_times(&id, None, w, cx);
                     },
-                ));
+                )));
             }
-            buttons.push(
-                self.symbol("go-first", "First message", "arrow-up", cx, |s, _, _| {
+            buttons.push(item(self.symbol(
+                "go-first",
+                "First message",
+                "arrow-up",
+                cx,
+                |s, _, _| {
                     s.chat().scroll.pause_following_tail();
                     s.chat().scroll.scroll_to_reveal_item(0);
-                }),
-            );
+                },
+            )));
         }
         buttons.push(
             if !ws.ready
@@ -185,19 +203,19 @@ impl Studio {
             {
                 disabled("model-context", "Model context", "book-open")
             } else {
-                self.context_button(cx)
+                item(self.context_button(cx))
             },
         );
         buttons.push(if !ws.ready || busy || read_only {
             disabled("chat-settings", "Chat instructions", "sliders-horizontal")
         } else {
-            self.symbol(
+            item(self.symbol(
                 "chat-settings",
                 "Chat instructions",
                 "sliders-horizontal",
                 cx,
                 |s, w, cx| s.show_panel(Panel::Configure, w, cx),
-            )
+            ))
         });
         buttons
     }
@@ -236,7 +254,7 @@ impl Studio {
         let fold =
             phone || (!inline && px(space) <= ui_px(14.) * if bigger { 55. } else { 40. } + px(2.));
         if !fold {
-            let buttons = self.conversation_actions(cx);
+            let buttons = self.conversation_actions(false, cx);
             let n = buttons.len() as f32;
             let width = side * n + gap * (n - 1.).max(0.) + extra;
             return (
@@ -276,15 +294,17 @@ impl Studio {
                     .inset_0(),
             )
             .when_some(marker, |d, b| {
-                d.child(dot(if b == crate::contexts::Badge::Cut {
-                    p.alert
-                } else {
-                    p.orange
-                }))
+                d.aria_description(b.description()).child(dot(
+                    if b == crate::contexts::Badge::Cut {
+                        p.alert
+                    } else {
+                        p.orange
+                    },
+                ))
             });
         controls = controls.gap(zoom_px(4.)).child(toggle).children(close);
         if open {
-            let buttons = self.conversation_actions(cx);
+            let buttons = self.conversation_actions(true, cx);
             let n = buttons.len().min(3) as f32;
             let gap = zoom_px(if phone { 4. } else { 2. });
             let width = n * side + (n - 1.).max(0.) * gap + zoom_px(12.) + px(2.);

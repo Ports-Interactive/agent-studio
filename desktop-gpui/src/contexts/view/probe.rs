@@ -28,6 +28,8 @@ impl Contexts {
             "tab":self.tab().map(|t|t.title()),"busy":self.loading()||s.native.busy||s.plugins.busy||s.servers.busy,
             "error":self.shared.as_ref().is_some_and(|d|!d.error.is_empty()) || !s.error.is_empty()||!s.native.error.is_empty()||!s.plugins.error.is_empty()||!s.servers.error.is_empty()||!self.copy_error.is_empty(),
             "count":count,"selected":selected,"warnings":self.warnings().len(),"cut":self.badge()==Some(Badge::Cut),
+            "badge":self.badge().map(Badge::description),
+            "cuts":self.warnings().iter().filter_map(|w|w.cut.map(|cut|cut.text())).collect::<Vec<_>>(),
             "prompt":s.native.prompt.as_ref().map(|p|p.blocks.len()),"expanded":s.native.expanded.len(),
             "plugins":s.plugins.result.as_ref().map(|r|r.plugins.len()),"details":s.plugins.details.is_some(),
             "skills":self.peek().map(|r|r.entries.iter().filter(|e|e.kind==Kind::Skills && e.status==Status::Reported).count()),

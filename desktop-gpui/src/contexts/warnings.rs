@@ -14,6 +14,15 @@ pub enum Badge {
     Cut,
 }
 
+impl Badge {
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Warning => "Large instruction files",
+            Self::Cut => "Instruction files cut",
+        }
+    }
+}
+
 pub fn badge(warnings: &[Warning]) -> Option<Badge> {
     if warnings.iter().any(|w| w.cut.is_some()) {
         Some(Badge::Cut)

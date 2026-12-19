@@ -34,6 +34,14 @@ export async function productContexts({
   const nav = async () => {
     if (mobile) await press('open-nav');
   };
+  const openContext = async () => {
+    const s = await until(
+      (s) => s.controls['model-context'] || s.controls['conversation-actions'],
+      'Find chat actions',
+    );
+    if (!s.controls['model-context']) await press('conversation-actions');
+    await press('model-context');
+  };
   const activate = async (key) => {
     if (key === 'lab-context') {
       let frame = await state();
@@ -50,7 +58,7 @@ export async function productContexts({
         (s) => s.messages === 2 && s.provider === 'codex' && !s.saving,
         'Open saved Codex conversation',
       );
-      return press('model-context');
+      return openContext();
     }
     if (key === 'lab-claude') {
       await press(mobile ? 'mobile-new' : 'nav-add');
@@ -58,7 +66,7 @@ export async function productContexts({
       await press('location-2');
       await press('agent-' + claude);
       await until((s) => s.provider === 'claude' && !s.panel && s.models > 0, 'Switch to Claude');
-      return press('model-context');
+      return openContext();
     }
     if (key === 'lab-share') {
       await nav();
@@ -68,6 +76,13 @@ export async function productContexts({
     }
     return press(key);
   };
+  if (process.argv.includes('--warnings')) {
+    const { warnings } = await import('../src/contexts/qa/warnings.mjs');
+    return warnings({
+      out, press, shot, saved, input, state, until, type, page, chat,
+      open: () => activate('lab-context'),
+    });
+  }
   const scroll = scroller({ state, page, input }, 'context-scroll');
   const keyboard = (key) =>
     mobile

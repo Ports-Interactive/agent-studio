@@ -72,8 +72,9 @@ impl Contexts {
                     .child(code("context-profile", s.profile.clone()).flex_1())
             }))
     }
-    pub(super) fn warning_card(&self, cx: &Context<Self>) -> Option<Div> {
-        let cut = self.badge()? == Badge::Cut;
+    pub(super) fn warning_card(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let badge = self.badge()?;
+        let cut = badge == Badge::Cut;
         let p = palette();
         let tone = token(if cut { "danger" } else { "warning" });
         let mut name = row()
@@ -81,17 +82,9 @@ impl Contexts {
             .gap(zoom_px(8.))
             .child(icon("triangle-alert", 16., tone))
             .child(
-                title(
-                    if cut {
-                        "Instruction files cut"
-                    } else {
-                        "Large instruction files"
-                    },
-                    12.,
-                    p.txt,
-                )
-                .flex_1()
-                .min_w_0(),
+                title(badge.description(), 12., if cut { tone } else { p.txt })
+                    .flex_1()
+                    .min_w_0(),
             );
         if self.warnings().iter().any(|w| w.cut.is_none()) {
             name = name.child(self.link("dismiss", "Dismiss", true, cx, |s, w, cx| {
@@ -134,6 +127,9 @@ impl Contexts {
         );
         Some(
             card()
+                .id("instruction-warnings")
+                .role(Role::Region)
+                .aria_label(badge.description())
                 .px(zoom_px(12.))
                 .py(zoom_px(10.))
                 .mt(zoom_px(12.))

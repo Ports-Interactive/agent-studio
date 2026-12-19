@@ -11,6 +11,12 @@ The upstream `MarkdownPlugin` can substitute one atomic widget for a link. This 
 
 * `src/text/style.rs`, `node.rs` and `inline.rs` add `with_link_label` (a minimum weight with underline on hover) and `with_intrinsic_table_width` (measured content with a minimum column width). Callers that omit these methods retain the upstream link and table defaults.
 
+## Transcript spacing
+
+`src/text/{style,document,node}.rs` add opt-in `TextViewStyle::with_block_spacing`. Heading margins and the space on each side of a code block accept logical pixels. The prior block's trailing gap counts toward the next leading gap. The outer edges remain flush and rules count the preceding block's configured space. A new style defaults to the original heading and paragraph calculations. Explicit spacing participates in equality so cached text remeasures.
+
+Studio sets these values in `src/prose/mod.rs` using the 1.x chat scale and zoom. `node qa/typography.mjs` records the same Opus turn before and after migration at three widths in Chromium and WebKit. The paired `--prose` and `--reading` journeys cover code actions, selection and reading position.
+
 ## Virtual rows
 
 The window selection logic retires an endpoint when its renderer is unmounted. This drops a range dragged or extended past the edge of a virtual chat. A single Markdown view already supports virtual blocks. A GPUI list of separate text and Markdown views additionally needs ordering between rows and access to text for skipped rows.

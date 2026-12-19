@@ -48,7 +48,7 @@ pub(crate) struct NodeRenderOptions {
 }
 
 /// The kind of block before the one being rendered, as far as the gaps of
-/// headings and rules care.
+/// headings, code fences and rules care.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PrevBlock {
     #[default]
@@ -56,6 +56,7 @@ pub(crate) enum PrevBlock {
     /// A heading of the given level.
     Heading(u8),
     Rule,
+    Code,
 }
 
 /// Where the block at `ix` stands in its flow: whether it is the first block
@@ -76,6 +77,7 @@ pub(crate) fn flow_position<B: std::borrow::Borrow<BlockNode>>(
         None => (true, PrevBlock::Other),
         Some(BlockNode::Heading { level, .. }) => (false, PrevBlock::Heading(*level)),
         Some(BlockNode::HorizontalRule { .. }) => (false, PrevBlock::Rule),
+        Some(BlockNode::CodeBlock(_)) => (false, PrevBlock::Code),
         Some(_) => (false, PrevBlock::Other),
     }
 }
@@ -344,6 +346,14 @@ mod tests {
         let flow = positions("[ref]: https://example.com\n\n# Title\n\ntext");
         assert_eq!(flow[1], (true, PrevBlock::Other));
         assert_eq!(flow[2], (false, PrevBlock::Heading(1)));
+    }
+
+    #[test]
+    fn flow_position_reports_a_fence_before_a_heading() {
+        assert_eq!(
+            positions("```\nA\n```\n\n## B")[1],
+            (false, PrevBlock::Code)
+        );
     }
 
     #[test]

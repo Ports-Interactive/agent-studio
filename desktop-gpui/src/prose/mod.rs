@@ -47,6 +47,7 @@ fn style(size: f32, compact: bool) -> TextViewStyle {
         .with_link_label(FontWeight::MEDIUM)
         .with_link_hover(rgb(p.accent_text).into())
         .with_paragraph_gap(rems(size * 12. / 14. / 16.))
+        .with_block_spacing(px(size * 24. / 14.), px(size * 10. / 14.), zoom_px(14.))
         .with_heading(move |level| {
             let scale = match level {
                 1 => 21.,
@@ -266,6 +267,32 @@ fn inert_tree(root: &mut base::markdown_ast::Node, source: &str) -> bool {
     let fresh = sanitize::filter(root, source);
     visit(root);
     fresh
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::style;
+    use gpui_kit::px;
+
+    #[test]
+    fn headings_follow_the_chat_scale_while_fences_follow_zoom() {
+        for (size, before, after) in [(14., 24., 10.), (21., 36., 15.)] {
+            let prose = style(size, false);
+            assert!(
+                prose
+                    == prose
+                        .clone()
+                        .with_block_spacing(px(before), px(after), px(14.))
+            );
+            // Cached text must notice changes to margins alone.
+            assert!(
+                prose
+                    != prose
+                        .clone()
+                        .with_block_spacing(px(before), px(after), px(12.))
+            );
+        }
+    }
 }
 
 #[cfg(test)]

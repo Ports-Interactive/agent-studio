@@ -3738,6 +3738,24 @@ fn rule_space(body_font_size: Pixels) -> Pixels {
     body_font_size * 1.6
 }
 
+/// The preceding block has already painted this much space. Count it
+/// toward the leading margin so adjacent blocks keep the larger gap.
+fn preceding_gap(prev: PrevBlock, node_cx: &NodeContext, window: &Window) -> Pixels {
+    let style = &node_cx.style;
+    match prev {
+        PrevBlock::Rule => rule_space(body_font_size(node_cx, window)),
+        PrevBlock::Heading(level) => style.block_spacing.map_or_else(
+            || heading_size(level, node_cx, window) * HEADING_BOTTOM_GAP,
+            |spacing| spacing.heading_after,
+        ),
+        PrevBlock::Code => style.block_spacing.map_or_else(
+            || style.paragraph_gap().to_pixels(window.rem_size()),
+            |spacing| spacing.code,
+        ),
+        PrevBlock::Other => style.paragraph_gap().to_pixels(window.rem_size()),
+    }
+}
+
 /// The gap below a block: a paragraph gap, unless nothing follows it.
 fn block_gap(options: &NodeRenderOptions, style: &TextViewStyle) -> Rems {
     if options.in_list || options.is_last {
@@ -4824,23 +4842,22 @@ impl BlockNode {
                 // collapse like CSS margins. A heading right after another one
                 // belongs to the same section and stays close. Nested in a
                 // list item, a heading sits flush with the item.
+                let spacing = node_cx.style.block_spacing;
                 let top = if options.is_first || options.depth > 0 {
                     px(0.)
+                } else if let Some(spacing) = spacing {
+                    (spacing.heading_before - preceding_gap(options.prev, node_cx, window))
+                        .max(px(0.))
+                } else if matches!(options.prev, PrevBlock::Heading(_)) {
+                    text_size * 0.25
                 } else {
-                    match options.prev {
-                        PrevBlock::Heading(_) => text_size * 0.25,
-                        PrevBlock::Rule => (text_size * section_gap
-                            - rule_space(body_font_size(node_cx, window)))
-                        .max(px(0.)),
-                        PrevBlock::Other => (text_size * section_gap
-                            - node_cx.style.paragraph_gap().to_pixels(window.rem_size()))
-                        .max(px(0.)),
-                    }
+                    (text_size * section_gap - preceding_gap(options.prev, node_cx, window))
+                        .max(px(0.))
                 };
                 let bottom = if options.is_last {
                     px(0.)
                 } else {
-                    text_size * HEADING_BOTTOM_GAP
+                    spacing.map_or(text_size * HEADING_BOTTOM_GAP, |s| s.heading_after)
                 };
 
                 div()
@@ -4976,7 +4993,26 @@ impl BlockNode {
                     items
                 })
                 .into_any_element(),
-            BlockNode::CodeBlock(code_block) => code_block.render(&options, node_cx, window, cx),
+            BlockNode::CodeBlock(code_block) => {
+                if let Some(spacing) = node_cx.style.block_spacing {
+                    let top = if options.is_first || options.depth > 0 {
+                        px(0.)
+                    } else {
+                        (spacing.code - preceding_gap(options.prev, node_cx, window)).max(px(0.))
+                    };
+                    // Suppress the ordinary paragraph gap. Both the built-in
+                    // code surface and a caller's custom one use these margins.
+                    let block = code_block.render(&options.is_last(true), node_cx, window, cx);
+                    div()
+                        .min_w_0()
+                        .pt(top)
+                        .when(!options.is_last, |this| this.pb(spacing.code))
+                        .child(block)
+                        .into_any_element()
+                } else {
+                    code_block.render(&options, node_cx, window, cx)
+                }
+            }
             BlockNode::Custom { node, state } => {
                 let inner = match node_cx.markdown_extensions.render_block(node, window, cx) {
                     Some(rendered) => rendered,
@@ -5021,16 +5057,7 @@ impl BlockNode {
                 let top = if options.is_first || options.depth > 0 {
                     px(0.)
                 } else {
-                    let above = match options.prev {
-                        PrevBlock::Rule => space,
-                        PrevBlock::Heading(level) => {
-                            heading_size(level, node_cx, window) * HEADING_BOTTOM_GAP
-                        }
-                        PrevBlock::Other => {
-                            node_cx.style.paragraph_gap().to_pixels(window.rem_size())
-                        }
-                    };
-                    (space - above).max(px(0.))
+                    (space - preceding_gap(options.prev, node_cx, window)).max(px(0.))
                 };
                 div()
                     .pt(top)

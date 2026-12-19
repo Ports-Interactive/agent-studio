@@ -1,8 +1,16 @@
 use std::sync::Arc;
 
-use gpui::{HighlightStyle, Hsla, Rems, StyleRefinement, rems};
+use gpui::{HighlightStyle, Hsla, Pixels, Rems, StyleRefinement, rems};
 
 use crate::ColorTokens;
+
+/// Optional document margins in resolved logical pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct BlockSpacing {
+    pub(super) heading_before: Pixels,
+    pub(super) heading_after: Pixels,
+    pub(super) code: Pixels,
+}
 
 /// TextViewStyle used to customize the style for [`super::TextView`].
 ///
@@ -23,6 +31,7 @@ pub struct TextViewStyle {
     code_background: Hsla,
     border: Hsla,
     paragraph_gap: Rems,
+    pub(super) block_spacing: Option<BlockSpacing>,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
     table: StyleRefinement,
@@ -48,6 +57,7 @@ pub struct TextViewStyle {
 impl PartialEq for TextViewStyle {
     fn eq(&self, other: &Self) -> bool {
         self.paragraph_gap == other.paragraph_gap
+            && self.block_spacing == other.block_spacing
             && self.foreground == other.foreground
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
@@ -105,6 +115,7 @@ impl TextViewStyle {
             code_background: colors.accent,
             border: colors.border,
             paragraph_gap: rems(0.75),
+            block_spacing: None,
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
             table: StyleRefinement::default(),
@@ -184,6 +195,24 @@ impl TextViewStyle {
     /// Sets the gap between paragraphs. Defaults to 0.75 rem.
     pub fn with_paragraph_gap(mut self, gap: Rems) -> Self {
         self.paragraph_gap = gap;
+        self
+    }
+
+    /// Set explicit margins around headings and fenced blocks. Adjacent
+    /// margins collapse to the larger gap and the first and last blocks
+    /// remain flush with their container. By default headings use their own
+    /// font size and code blocks keep the style's paragraph gap.
+    pub fn with_block_spacing(
+        mut self,
+        heading_before: Pixels,
+        heading_after: Pixels,
+        code: Pixels,
+    ) -> Self {
+        self.block_spacing = Some(BlockSpacing {
+            heading_before,
+            heading_after,
+            code,
+        });
         self
     }
 
@@ -574,6 +603,13 @@ mod tests {
         assert!(style == style.clone());
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         assert!(style != style.clone().with_paragraph_gap(rems(1.)));
+        let explicit =
+            style
+                .clone()
+                .with_block_spacing(gpui::px(24.), gpui::px(10.), gpui::px(14.));
+        assert!(style.block_spacing.is_none());
+        assert!(style != explicit);
+        assert!(explicit == explicit.clone());
         assert!(style != style.clone().with_dark(!style.is_dark()));
         assert_eq!(calls.load(Ordering::Relaxed), 0);
 

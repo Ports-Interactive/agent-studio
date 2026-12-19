@@ -130,6 +130,28 @@ impl Reader {
             .get_or_init(|| cx.focus_handle().tab_stop(true))
             .clone()
     }
+    // A Markdown row can hold keyboard focus when the reader starts dragging.
+    // If the drag continues past its lifetime, GPUI dispatches the next key
+    // above the Root key context. Route Copy via the visible list instead.
+    // A live editor or any other rendered focus owns its ordinary shortcuts.
+    pub(crate) fn copy_detached(&self, window: &Window, cx: &mut App) -> bool {
+        if window.focused(cx).is_some_and(|f| f.is_rendered(window))
+            || !self.selection.has_selection(window, cx)
+        {
+            return false;
+        }
+        let target = self.focus(cx);
+        if !target.is_rendered(window) {
+            return false;
+        }
+        let selection = self.selection.clone();
+        window.defer(cx, move |w, cx| {
+            if selection.has_selection(w, cx) && target.is_rendered(w) {
+                target.dispatch_action(&base::input::Copy, w, cx);
+            }
+        });
+        true
+    }
     pub(crate) fn latest(&self) {
         self.provisional.set(false);
         self.reading.borrow_mut().follow(&self.list);
@@ -426,6 +448,7 @@ impl Reader {
         let b = self.list.viewport_bounds();
         serde_json::json!({
             "motion":!cx.reduce_motion(),
+            "keyboard":window.focused(cx).map(|f|f.is_rendered(window)),
             "selected":self.selection.has_selection(window,cx),
             "runs":self.selection.visible_runs(window,cx).into_iter().map(|(ix,b)|(ix,f32::from(b.left()),f32::from(b.top()),f32::from(b.size.width),f32::from(b.size.height))).collect::<Vec<_>>(),
             "gap":r.gap, "jump":r.jump, "glide":r.append||r.sending.is_some(),

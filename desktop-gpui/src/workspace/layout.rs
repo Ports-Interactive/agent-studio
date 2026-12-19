@@ -224,6 +224,20 @@ impl Studio {
             return;
         }
         let ctrl = k.modifiers.control;
+        if (ctrl || (cfg!(target_os = "macos") && k.modifiers.platform))
+            && k.key == "c"
+            && !k.modifiers.shift
+            && !k.modifiers.alt
+            && self.ws().page == Page::Chats
+            && self.ws().panel.is_none()
+            && !self.drawer
+            && self.chat().reader.copy_detached(w, cx)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+
         match (ctrl, k.key.as_str()) {
             (false, "escape") if self.cancel_nav_press(cx) => {}
             (false, "escape") if self.drag == 3 => self.end_split(true, cx),

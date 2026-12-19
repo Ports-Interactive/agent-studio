@@ -3,6 +3,8 @@
 use super::*;
 use studio_host::TerminalPermissions;
 const HOME: &str = "terminal-test-home";
+#[path = "imports.rs"]
+mod imports;
 #[path = "transfer.rs"]
 mod transfer;
 
@@ -136,6 +138,7 @@ pub(super) fn journey() {
             "{provider} {events:?}"
         );
     }
+    imports::catalog(&host, &root, &workspace, &codex, &managed, &claude);
     parked(&host, &root, &workspace, &codex, &owner, &managed);
     retire_tickets(&host, &root, &workspace, &codex, &owner, &claude);
     transfer::exercise(&host, &root, &workspace, &codex, &owner, &managed, &claude);

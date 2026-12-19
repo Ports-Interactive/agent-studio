@@ -4,6 +4,24 @@
 use super::replace_once;
 
 pub fn imports(text: &mut String) {
+    // A delegated terminal row is isolated in Workspace, but invokes
+    // its actual CLI. Never thread/list a login via the shared catalog.
+    // Keep the connection available as a destination of the user's choice.
+    replace_once(
+        text,
+        r#"if connection["profile"] == "isolated" && !linked(connection) {"#,
+        r#"if connection["profile"] == "isolated" && connection["terminalLogin"] != true && !linked(connection) {"#,
+    );
+    // Also recheck after resolving a source. The profile may have been
+    // changed between a listing and a read, or an old record reopened.
+    replace_once(
+        text,
+        "let profile = crate::profiles::resolve(app, &source.provider, Some(connection))?;",
+        r#"let profile = crate::profiles::resolve(app, &source.provider, Some(connection))?;
+            if profile.terminal.is_some() {
+                return Err("Open Import chats on this computer to read terminal history.".into());
+            }"#,
+    );
     replace_once(text, "fn wsl_share(", "pub(crate) fn wsl_share(");
     replace_once(
         text,

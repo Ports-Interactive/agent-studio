@@ -360,6 +360,17 @@ impl Shell {
     pub fn quit(&self) {
         self.0.core.quit();
     }
+    /// Reset the one-shot tray Quit when persistence aborts closing. A
+    /// hidden window must become reachable to show why the save failed.
+    pub fn cancel_quit(&self) {
+        let reveal = {
+            let mut state = lock(&self.0.core.flags);
+            std::mem::take(&mut state.quitting) && state.hidden
+        };
+        if reveal {
+            self.show();
+        }
+    }
     pub fn reload(&self) {
         self.0.core.reload(Reason::Shortcut);
     }

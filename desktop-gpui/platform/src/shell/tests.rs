@@ -71,6 +71,18 @@ fn lifecycle_preserves_one_profile_and_never_opens_a_real_window() {
     assert_eq!(receive(&foreground), Event::Quit);
     assert_eq!(receive(&observed), Event::Quit);
     assert!(shell.request_close());
+    // Saving failed while Quit was pending. Do not strand the window or
+    // suppress commands from the next launch and the second Quit.
+    lock(&shell.0.core.flags).hidden = true;
+    shell.cancel_quit();
+    assert_eq!(receive(&foreground), Event::Show);
+    assert_eq!(receive(&observed), Event::Show);
+    shell.reload();
+    assert_eq!(receive(&foreground), Event::Reload);
+    assert_eq!(receive(&observed), Event::Reload);
+    second.quit();
+    assert_eq!(receive(&foreground), Event::Quit);
+    assert_eq!(receive(&observed), Event::Quit);
     shell.shutdown();
     second.shutdown();
     assert!(receive(&second.set_close_to_tray(true)).is_err());

@@ -227,6 +227,41 @@ fn installed_commands(text: &mut String) {
         "if crate::installed::active() { crate::installed::chat_command(&mut c, \"gemini\", runtime)?; } else if request.uses_gemini_acp() {\n                // A chat's session");
 }
 
+/// Preserve the 1.x save and collision semantics. The adapter changes only the
+/// names passed by tempfile to Windows' direct move and attribute APIs.
+fn persist_paths(text: &mut String) {
+    if !text.contains(".persist(") && !text.contains(".persist_noclobber(") {
+        return;
+    }
+    #[derive(Default)]
+    struct Calls(Vec<(Range<usize>, String)>);
+    impl Visit<'_> for Calls {
+        fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
+            if node.method == "persist" || node.method == "persist_noclobber" {
+                assert_eq!(node.args.len(), 1, "Review file publication arguments");
+                assert!(
+                    matches!(*node.receiver, syn::Expr::Path(_)),
+                    "Review file publication receiver"
+                );
+                let receiver = &node.receiver;
+                let method = &node.method;
+                let start = receiver.span().byte_range().start;
+                let end = node.paren_token.span.open().byte_range().end;
+                self.0.push((
+                    start..end,
+                    format!("crate::durable::{method}({},", quote!(#receiver)),
+                ));
+            }
+            syn::visit::visit_expr_method_call(self, node);
+        }
+    }
+    let mut found = Calls::default();
+    found.visit_file(&syn::parse_file(text).expect("Read publication calls"));
+    for (span, replacement) in found.0.into_iter().rev() {
+        text.replace_range(span, &replacement);
+    }
+}
+
 fn mirror(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -259,6 +294,9 @@ fn mirror(from: &Path, to: &Path) {
                         "if !crate::profile::revisions::file(&file.path()) { continue; } let Ok(metadata) = file.metadata() else {");
                 },
                 Some("sessions.rs") if file.ends_with("providers/sessions.rs") => {
+                    text.push_str("\n#[cfg(all(test, windows))] #[test] fn windows_staging() {
+                        crate::durable::check_staging(|source,target,id|transcript_snapshot(source,target,\"codex\",id,None).map(drop));
+                    }\n");
                     // A transitive GPUI dependency enables preserve_order.
                     // 1.x serializes Value object keys alphabetically, including
                     // the nested ChatLocation. Typed message fingerprints must
@@ -331,6 +369,7 @@ fn mirror(from: &Path, to: &Path) {
                 Some("linking.rs") => guard(&mut text, "request_permission", " if crate::profile::scoped() { return Err(\"Windows did not grant file links. Enable Developer Mode to share these files.\".into()); }"),
                 _ => (),
             }
+            persist_paths(&mut text);
             write(&output, text);
         } else if file.extension().is_some_and(|s| s == "sh") {
             write(&output, fs::read(&file).unwrap());

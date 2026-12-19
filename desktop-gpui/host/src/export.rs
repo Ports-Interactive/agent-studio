@@ -86,7 +86,7 @@ impl WorkspaceExport {
         let path = self
             .root
             .join(format!("agent-studio-{}.json", uuid::Uuid::new_v4()));
-        self.file.persist_noclobber(&path).map_err(|_| FAILED)?;
+        crate::durable::persist_noclobber(self.file, &path).map_err(|_| FAILED)?;
         Ok(path)
     }
 }

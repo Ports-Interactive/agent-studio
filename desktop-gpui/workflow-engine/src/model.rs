@@ -1,5 +1,6 @@
 //! Version 1 workflow documents. Configuration and events can carry fields
 //! from a newer installation. Preserve them on round trips.
+use crate::WorkflowValue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -10,8 +11,10 @@ fn object() -> Value {
 fn optional_boolean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     Ok(Value::deserialize(d)?.as_bool())
 }
-fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(d).map(Some)
+fn present_value<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<WorkflowValue>, D::Error> {
+    WorkflowValue::deserialize(d).map(Some)
 }
 fn retry_delay() -> f64 {
     30.0
@@ -270,7 +273,7 @@ pub struct StepOutput {
         deserialize_with = "present_value",
         skip_serializing_if = "Option::is_none"
     )]
-    pub json: Option<Value>,
+    pub json: Option<WorkflowValue>,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<ReplyReference>,
 }
@@ -367,7 +370,7 @@ pub struct ActivationFrom {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopProgress {
-    pub items: Vec<Value>,
+    pub items: Vec<WorkflowValue>,
     pub next: u64,
     pub done: u64,
     pub outputs: Vec<String>,
@@ -627,7 +630,7 @@ pub struct RunTrigger {
         deserialize_with = "present_value",
         skip_serializing_if = "Option::is_none"
     )]
-    pub payload: Option<Value>,
+    pub payload: Option<WorkflowValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -761,7 +764,7 @@ impl Default for WorkflowRun {
     }
 }
 
-#[derive(PartialEq, Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowDoc {
     pub id: String,
@@ -769,6 +772,15 @@ pub struct WorkflowDoc {
     pub revision: u64,
     pub updated_at: String,
     pub body: Value,
+}
+impl PartialEq for WorkflowDoc {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.revision == other.revision
+            && self.updated_at == other.updated_at
+            && crate::store::exact_equal(&self.body, &other.body)
+    }
 }
 impl Clone for WorkflowDoc {
     fn clone(&self) -> Self {
@@ -1021,7 +1033,7 @@ impl WorkflowDoc {
         if self.kind != "definition" {
             return Err("Expected a saved workflow.".into());
         }
-        let body: WorkflowDefinition = studio_domain::decode(crate::tree::copy(&self.body))?;
+        let body: WorkflowDefinition = crate::tree::typed::decode(&self.body)?;
         body.validate()?;
         Ok(body)
     }
@@ -1029,7 +1041,7 @@ impl WorkflowDoc {
         if self.kind != "run" {
             return Err("Expected a workflow run.".into());
         }
-        let body: WorkflowRun = studio_domain::decode(crate::tree::copy(&self.body))?;
+        let body: WorkflowRun = crate::tree::typed::decode(&self.body)?;
         body.validate()?;
         Ok(body)
     }

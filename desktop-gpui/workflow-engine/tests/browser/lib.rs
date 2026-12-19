@@ -42,13 +42,26 @@ pub fn viewer() -> Viewer {
         events,
     }
 }
-fn definition() -> Result<WorkflowDefinition, String> {
+fn definition(nested: bool) -> Result<WorkflowDefinition, String> {
     let mut def = new_definition("From browser", json!({"kind":"user"}), millis())?;
     def.graph.nodes[0].config = node_config("start", &json!({"inputs":[{"name":"topic"}]}))?;
-    for kind in ["wait", "end"] {
+    for kind in ["set", "wait", "end"] {
+        if kind == "set" && !nested {
+            continue;
+        }
         let mut node = new_node(kind, Point::default(), &def.graph)?;
-        node.config = if kind == "wait" {
+        node.config = if kind == "set" {
+            node.key = "result".into();
+            let text = format!("{}42{}", "[".repeat(512), "]".repeat(512));
+            node_config(
+                kind,
+                &json!({"values":[{"name":"record","value":text,"json":true}]}),
+            )?
+        } else if kind == "wait" {
             node_config(kind, &json!({"mode":"for","amount":1,"unit":"seconds"}))?
+        } else if nested {
+            let text = format!("{{{{result.json.record{}}}}}", ".0".repeat(512));
+            node_config(kind, &json!({"output":text}))?
         } else {
             node_config(kind, &json!({"output":"Stored {{input.topic}}"}))?
         };
@@ -133,7 +146,7 @@ impl Viewer {
                 id,
                 expected: None,
                 base: None,
-                body: Box::new(definition()?),
+                body: Box::new(definition(args["nested"] == true)?),
             },
             "remove" => A::Remove {
                 id,
@@ -195,7 +208,15 @@ impl Viewer {
                 },
                 ev=self.events.recv().fuse()=>match ev.map_err(|_|"Workflow session closed")?{
                     U::Index(i)=>json!({"kind":"index","mode":i.mode,"revision":i.revision,"summaries":i.summaries,"leases":i.leases}),
-                    U::Opened(doc)=>json!({"kind":"doc","id":doc.doc.id,"body":doc.doc.body,"revision":doc.doc.revision,"seq":doc.seq,"events":doc.events}),
+                    U::Opened(doc)=>{
+                        if doc.doc.kind=="run" && doc.doc.body.get("driver").is_some(){
+                            let typed = doc.doc.run()?;
+                            assert_eq!(typed,typed.clone());
+                        }
+                        let mut event=json!({"kind":"doc","id":doc.doc.id,"revision":doc.doc.revision,"seq":doc.seq,"events":doc.events});
+                        event["body"]=doc.doc.clone().body.take();
+                        return Ok(WorkflowValue::from(event).compact());
+                    },
                     U::Response{id,result}=>json!({"kind":"reply","id":id,"result":result}),
                     U::Error(message)=>json!({"kind":"error","message":message}),
                     U::Alert{run_id,alert}=>json!({"kind":"alert","id":run_id,"alert":alert}),

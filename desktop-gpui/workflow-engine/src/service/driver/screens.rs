@@ -67,7 +67,7 @@ pub(in crate::service) fn outcome(whole: &Value, timeout: u64) -> Result<StepOut
         });
     }
     Ok(StepOutput {
-        json: crate::tree::read(stdout.trim()).ok(),
+        json: crate::tree::read(stdout.trim()).ok().map(Into::into),
         text: Some(stdout),
         ..Default::default()
     })
@@ -146,7 +146,7 @@ impl Driver {
                     StepOp::Save {
                         output: StepOutput {
                             text: Some(text),
-                            json: Some(value),
+                            json: Some(value.into()),
                             ..Default::default()
                         },
                     },

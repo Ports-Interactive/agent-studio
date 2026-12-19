@@ -1,8 +1,10 @@
 //! Opaque workflow values can be deeper than Serde's recursive JSON visitor.
 //! Keep parser partials, formatting events and cleanup on the heap. Ordinary
 //! inputs still take the direct deserializer fast path.
+pub(crate) mod typed;
 use serde::de::Error as _;
 use serde_json::{Error, Value, value::RawValue};
+pub use typed::WorkflowValue;
 
 #[derive(Default)]
 struct Container {

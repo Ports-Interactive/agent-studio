@@ -159,7 +159,7 @@ impl Tick<'_> {
         run.validate()?;
         match self
             .store
-            .put(id, "run", Some(doc.revision), &json!(run), &events)
+            .put_run(id, Some(doc.revision), &run, &events)
             .await?
         {
             PutResult::Written { .. } if run.active() => {

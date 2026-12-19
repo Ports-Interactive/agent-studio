@@ -45,7 +45,7 @@ pub(super) struct Event {
     #[serde(default)]
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub payload: Option<Value>,
+    pub payload: Option<crate::WorkflowValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,8 +117,47 @@ impl Record {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+// The top level retains 1.x keys. A flattened Record would force
+// Serde to recursively buffer an entire queued Watch event before it
+// reached its raw payload deserializer. Read those known fields directly.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct HistoryFile {
+    version: u8,
+    #[serde(default)]
+    studio_scope: String,
+    #[serde(default)]
+    prior_scopes: BTreeMap<String, Record>,
+    #[serde(default)]
+    watches: BTreeMap<String, Observation>,
+    #[serde(default)]
+    runs: BTreeMap<String, Started>,
+    #[serde(default)]
+    queue: Vec<Queued>,
+    #[serde(default)]
+    alert_receipts: HashSet<String>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
+}
+impl From<HistoryFile> for History {
+    fn from(file: HistoryFile) -> Self {
+        Self {
+            version: file.version,
+            studio_scope: file.studio_scope,
+            prior_scopes: file.prior_scopes,
+            record: Record {
+                watches: file.watches,
+                runs: file.runs,
+                queue: file.queue,
+                alert_receipts: file.alert_receipts,
+                extra: file.extra,
+            },
+            dirty: false,
+        }
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "HistoryFile")]
 pub(super) struct History {
     version: u8,
     #[serde(default)]
@@ -194,6 +233,33 @@ impl History {
 mod tests {
     use super::*;
     #[test]
+    fn nested_watch_jobs_survive_restarting_in_another_private_workspace() {
+        let branch = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+        let text = format!(
+            r#"{{"version":1,"studioScope":"a","queue":[{{"track":"d:s:","definitionId":"d","nodeId":"s","runId":"r","trigger":{{"kind":"watch","payload":{branch}}},"actor":{{}},"at":"today"}}]}}"#
+        );
+        let mut initial: History = serde_json::from_str(&text).unwrap();
+        let queued = initial.record.queue[0].trigger.clone();
+        initial.select("b".into(), false);
+        assert!(initial.record.queue.is_empty());
+        let saved = serde_json::to_string(&initial).unwrap();
+        let mut resumed: History = serde_json::from_str(&saved).unwrap();
+        assert!(resumed.record.queue.is_empty());
+        resumed.select("a".into(), false);
+        assert_eq!(resumed.record.queue.len(), 1);
+        assert_eq!(resumed.record.queue[0].trigger.payload, queued.payload);
+        assert_eq!(
+            resumed.record.queue[0]
+                .trigger
+                .trigger("s")
+                .payload
+                .unwrap()
+                .compact(),
+            branch
+        );
+    }
+
+    #[test]
     fn v1_records_follow_a_local_migration_but_never_a_different_workspace() {
         let mut history:History=serde_json::from_value(json!({
             "version":1,"watches":{"definition:step":{"seen":{"a":"1"},"signature":"x","checkedAt":"when"}},
@@ -224,7 +290,7 @@ mod tests {
         assert_eq!(restored.record.queue.len(), 1);
         assert_eq!(
             restored.record.queue[0].trigger.payload,
-            Some(json!({"x":true}))
+            Some(json!({"x":true}).into())
         );
         assert_eq!(restored.record.watches["definition:step"].seen["a"], "1");
         assert!(restored.record.alert_receipts.contains("alert"));

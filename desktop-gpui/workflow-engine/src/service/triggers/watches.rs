@@ -270,7 +270,7 @@ impl Watches {
                 key: Some(item.id.clone()),
                 previous: Some(old.into()),
                 text: crate::tree::format(&item.item, crate::tree::Style::Pretty),
-                payload: Some(item.item.take()),
+                payload: Some(item.item.take().into()),
             };
             let job = Queued::from_event(recipe, point, tick.host.now, &change, event);
             match tick.accept(&job).await {

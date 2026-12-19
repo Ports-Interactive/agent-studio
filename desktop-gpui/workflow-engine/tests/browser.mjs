@@ -85,15 +85,19 @@ async function viewer(context, origin) {
     window.inbox = [];
     void (async () => {
       try {
-        for (;;) window.inbox.push(JSON.parse(await window.view.next()));
+        for (;;) window.inbox.push(await window.view.next());
       } catch (error) {
-        window.inbox.push({ kind: 'error', message: String(error) });
+        window.inbox.push(JSON.stringify({ kind: 'error', message: String(error) }));
       }
     })();
   });
   async function collect() {
     if (failure) throw failure;
-    pending.push(...(await page.evaluate(() => window.inbox.splice(0))));
+    // Playwright rejects deep object graphs at page.evaluate. Preserve
+    // the complete Wasm payload across that boundary, then parse it.
+    for (const text of await page.evaluate(() => window.inbox.splice(0))) {
+      pending.push(JSON.parse(text));
+    }
     const fault = pending.find((e) => e.kind === 'error');
     if (fault) throw new Error('Viewer workflow: ' + fault.message);
   }
@@ -150,6 +154,23 @@ async function exercise(engine) {
       complete.events.map((e) => e.seq),
       Array.from({ length: complete.seq }, (_, i) => i + 1),
     );
+    // Drive a typed, deeply nested result through a real Set, Wait and End.
+    // The phone supplies no artificial response for the desktop controller.
+    const nested = randomUUID(),
+      deepRun = randomUUID();
+    await a.request({ op: 'save', id: nested, nested: true });
+    await a.act({ op: 'watch', ids: [definition, run, mission, nested, deepRun] });
+    await a.request({ op: 'start', id: deepRun, environment, definition: nested });
+    const restoredResult = await a.doc(deepRun, (body) => body.status === 'completed');
+    assert.equal(restoredResult.body.output, '42');
+    let leaf = restoredResult.body.activations[1].output.json.record;
+    for (let i = 0; i < 512; i++) {
+      assert(Array.isArray(leaf) && leaf.length === 1);
+      leaf = leaf[0];
+    }
+    assert.equal(leaf, 42);
+    await a.act({ op: 'watch', ids: [definition, run, mission] });
+    await a.request({ op: 'remove', id: nested, revision: 1 });
     await a.request({ op: 'mission', id: mission, environment, connection });
     const waiting = await a.doc(mission, (body) =>
       body.questions?.some((q) => q.status === 'pending'),

@@ -26,6 +26,7 @@ pub use service::WorkflowService;
 use switch::AccountSwitch;
 pub use switch::switched_settings;
 pub use templates::*;
+pub use tree::WorkflowValue;
 pub use watch::*;
 mod store;
 pub use store::{

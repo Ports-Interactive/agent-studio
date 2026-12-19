@@ -480,7 +480,7 @@ impl Driver {
                     index,
                     StepOutput {
                         text: Some(title),
-                        json: last.cloned(),
+                        json: last.cloned().map(Into::into),
                         ..Default::default()
                     },
                     "out",
@@ -501,7 +501,7 @@ impl Driver {
                     index,
                     StepOutput {
                         reference: Some(reference),
-                        json: data,
+                        json: data.map(Into::into),
                         ..Default::default()
                     },
                     "out",
@@ -739,7 +739,7 @@ impl Driver {
                 host,
                 index,
                 StepOutput {
-                    json: reply_json(&text),
+                    json: reply_json(&text).map(Into::into),
                     text: Some(text),
                     ..Default::default()
                 },

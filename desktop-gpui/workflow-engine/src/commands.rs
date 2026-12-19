@@ -139,7 +139,7 @@ impl WorkflowStore {
             text: "Started".into(),
             ..Default::default()
         };
-        match self.put(id, "run", None, &json!(run), &[event]).await {
+        match self.put_run(id, None, run, &[event]).await {
             Err(error) => {
                 self.receipt(id, error, |saved| created_run_matches(run, saved))
                     .await
@@ -174,10 +174,7 @@ impl WorkflowStore {
             apply(&mut run)?;
             run.updated_at = iso(now);
             run.validate()?;
-            let result = match self
-                .put(id, "run", Some(current.revision), &json!(run), &[])
-                .await
-            {
+            let result = match self.put_run(id, Some(current.revision), &run, &[]).await {
                 Err(error) => {
                     self.receipt(id, error, |saved| {
                         saved.revision > current.revision

@@ -312,7 +312,12 @@ mod platform {
         let signing = webhook_secret().unwrap();
         let (hook,node)=define(&mut store,local,json!({"trigger":"webhook","webhook":{"secret":secret,"signing":signing},"overlap":"queue"}),"{{trigger.json.title}} {{trigger.headers.x-github-event}}",true).await;
         let items = tmp.path().join("watch-items.json");
-        std::fs::write(&items, r#"[{"id":"a","v":1},{"id":"a","v":2}]"#).unwrap();
+        let nested = format!("{}42{}", "[".repeat(512), "]".repeat(512));
+        std::fs::write(
+            &items,
+            format!(r#"[{{"id":"a","v":1,"nested":{nested}}},{{"id":"a","v":2}}]"#),
+        )
+        .unwrap();
         let script = if cfg!(windows) {
             "Get-Content -LiteralPath ./watch-items.json -Raw"
         } else {
@@ -336,6 +341,21 @@ mod platform {
             output(&mut store, &app.finished("watch")[0].id).await,
             "a 1"
         );
+        let nested_watch = app.finished("watch")[0].id.clone();
+        let watch_result = store
+            .one(&nested_watch)
+            .await
+            .unwrap()
+            .unwrap()
+            .run()
+            .unwrap();
+        assert_eq!(watch_result, watch_result.clone());
+        let first_step = watch_result.activations[0].output.as_ref().unwrap();
+        let mut leaf = &first_step.json.as_ref().unwrap()["nested"];
+        for _ in 0..512 {
+            leaf = &leaf[0];
+        }
+        assert_eq!(leaf, 42);
         for kind in ["chat", "usage", "workflow", "computer"] {
             assert!(app.runs(kind).is_empty(), "{kind} fired on startup");
         }
@@ -430,6 +450,16 @@ mod platform {
         .await;
         assert_eq!(app.commands, 0);
         assert_eq!(app.finished("watch").len(), 1);
+        assert_eq!(
+            store
+                .one(&nested_watch)
+                .await
+                .unwrap()
+                .unwrap()
+                .run()
+                .unwrap(),
+            watch_result
+        );
         assert_eq!(app.finished("chat").len(), 2);
         assert_eq!(app.finished("usage").len(), 1);
         assert_eq!(app.finished("computer").len(), 1);

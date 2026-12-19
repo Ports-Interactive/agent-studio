@@ -344,11 +344,10 @@ impl Owned {
         driver.run.validate()?;
         self.uncertain = true;
         let result = store
-            .put(
+            .put_run(
                 &driver.id,
-                "run",
                 Some(driver.revision),
-                &json!(driver.run),
+                &driver.run,
                 &driver.events,
             )
             .await?;

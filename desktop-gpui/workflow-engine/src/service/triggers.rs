@@ -321,7 +321,7 @@ impl Tick<'_> {
         // Identity belongs to the observed event. A rival or a lost response can
         // leave a winning document or a tombstone, neither should be overwritten.
         self.store
-            .put(&item.run_id, "run", None, &json!(run), &[event])
+            .put_run(&item.run_id, None, &run, &[event])
             .await?;
         self.changed = true;
         Ok(())
@@ -418,7 +418,7 @@ impl Tick<'_> {
                     trigger: Event {
                         kind: "schedule".into(),
                         text: at.clone(),
-                        payload: Some(json!({"scheduledFor":at})),
+                        payload: Some(json!({"scheduledFor":at}).into()),
                         ..Default::default()
                     },
                     actor: json!({"kind":"schedule","scheduleId":s.id}),

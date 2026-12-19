@@ -121,11 +121,16 @@ impl Driver {
             "start" => {
                 let output = match &self.run.trigger {
                     Some(trigger) if trigger.node_id == node.id && trigger.payload.is_some() => {
-                        let mut output = structured(trigger.payload.clone().unwrap());
-                        if !trigger.text.is_empty() {
-                            output.text = Some(trigger.text.clone());
+                        let payload = trigger.payload.as_ref().unwrap();
+                        StepOutput {
+                            text: Some(if trigger.text.is_empty() {
+                                payload.pretty()
+                            } else {
+                                trigger.text.clone()
+                            }),
+                            json: Some(payload.clone()),
+                            ..Default::default()
                         }
-                        output
                     }
                     _ => structured(json!(self.run.inputs)),
                 };
@@ -167,7 +172,7 @@ impl Driver {
                 let parallel = config["parallel"] == true;
                 let next = if parallel { items.len() as u64 } else { 1 };
                 self.update(index).iteration = Some(LoopProgress {
-                    items,
+                    items: items.into_iter().map(Into::into).collect(),
                     parallel,
                     next,
                     ..Default::default()
@@ -189,7 +194,13 @@ impl Driver {
                 let mut values = vec![];
                 for output in outputs {
                     let line = templates.output_text(Some(output));
-                    values.push(output.json.clone().unwrap_or_else(|| json!(line)));
+                    values.push(
+                        output
+                            .json
+                            .as_ref()
+                            .map(|item| item.to_json())
+                            .unwrap_or_else(|| json!(line)),
+                    );
                     lines.push(line);
                 }
                 self.finish(
@@ -197,7 +208,7 @@ impl Driver {
                     index,
                     StepOutput {
                         text: Some(lines.join("\n\n")),
-                        json: Some(Value::Array(values)),
+                        json: Some(Value::Array(values).into()),
                         ..Default::default()
                     },
                     "out",
@@ -312,17 +323,26 @@ impl Driver {
                 self.finish(host, index, output, "out");
             }
             "set" => {
-                let mut values = json!({});
+                // Keep previous assignments guarded if a later field is
+                // invalid or if the same key is assigned more than once.
+                let mut fields = std::collections::BTreeMap::new();
                 for entry in list(&config["values"]) {
                     let name = text(&entry["name"]);
                     let value = render(&entry["value"]);
-                    values[name] = if entry["json"] == true {
+                    let item = if entry["json"] == true {
                         crate::tree::read(&value)
                             .map_err(|_| format!("{name} is not valid JSON."))?
                     } else {
-                        value.into()
+                        Value::String(value)
                     };
+                    fields.insert(name.to_string(), crate::WorkflowValue::from(item));
                 }
+                let values = Value::Object(
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name, value.into_json()))
+                        .collect(),
+                );
                 self.finish(host, index, structured(values), "out");
             }
             "screenAction" | "screenData" | "command" => {
@@ -707,7 +727,7 @@ impl Driver {
                     index,
                     StepOutput {
                         text: Some(answer_text(q)),
-                        json: Some(json),
+                        json: Some(json.into()),
                         ..Default::default()
                     },
                     port,

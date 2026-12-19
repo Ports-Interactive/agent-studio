@@ -300,7 +300,7 @@ pub(super) fn status(host: &Host<'_>, run: &WorkflowRun, events: &[WorkflowEvent
                                     .find(|m| m.id == reference.message_id)
                                     .map(|m| json!(m.text()))
                             })
-                            .or_else(|| out.json.clone());
+                            .or_else(|| out.json.as_ref().map(|item| item.to_json()));
                         if let Some(line) = line {
                             step["output"] = line;
                         }
@@ -345,5 +345,5 @@ pub(super) fn status(host: &Host<'_>, run: &WorkflowRun, events: &[WorkflowEvent
             .map(|e| json!({"at":e.at,"kind":e.kind,"text":e.text}))
             .collect(),
     );
-    pretty(&status)
+    crate::WorkflowValue::from(status).pretty()
 }

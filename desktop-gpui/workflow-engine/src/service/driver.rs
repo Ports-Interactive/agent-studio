@@ -289,7 +289,7 @@ impl Driver {
                     index,
                     StepOutput {
                         text: Some(text),
-                        json: value,
+                        json: value.map(Into::into),
                         ..Default::default()
                     },
                     "out",
@@ -353,7 +353,7 @@ impl Driver {
                         index,
                         StepOutput {
                             text: Some(id.clone()),
-                            json: Some(json!({"runId":id})),
+                            json: Some(json!({"runId":id}).into()),
                             ..Default::default()
                         },
                         "out",
@@ -598,7 +598,7 @@ fn plain(text: impl Into<String>) -> StepOutput {
 fn structured(value: Value) -> StepOutput {
     StepOutput {
         text: Some(crate::tree::format(&value, crate::tree::Style::Pretty)),
-        json: Some(value),
+        json: Some(value.into()),
         ..Default::default()
     }
 }
@@ -615,7 +615,7 @@ fn screen_output(answer: &Value) -> Result<StepOutput, String> {
     let stdout = text(&answer["stdout"]);
     Ok(StepOutput {
         text: Some(stdout.into()),
-        json: crate::tree::read(stdout).ok(),
+        json: crate::tree::read(stdout).ok().map(Into::into),
         ..Default::default()
     })
 }

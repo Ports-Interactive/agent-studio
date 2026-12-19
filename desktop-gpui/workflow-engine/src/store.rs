@@ -236,6 +236,16 @@ impl WorkflowStore {
             .pop()
             .map(|d| d.doc))
     }
+    pub(crate) async fn put_run(
+        &mut self,
+        id: &str,
+        expected: Option<u64>,
+        run: &crate::WorkflowRun,
+        events: &[WorkflowEvent],
+    ) -> Result<PutResult, String> {
+        let body = crate::tree::typed::encode(run)?;
+        self.put(id, "run", expected, &body, events).await
+    }
     pub async fn put(
         &mut self,
         id: &str,
@@ -301,10 +311,16 @@ impl WorkflowStore {
 /// coordinate such as 160.0 therefore comes back as 160. No coercion for text,
 /// null, missing keys, non-integral fractions or unsafe integers is allowed.
 pub(crate) fn wire_equal(left: &Value, right: &Value) -> bool {
+    equal(left, right, true)
+}
+pub(crate) fn exact_equal(left: &Value, right: &Value) -> bool {
+    equal(left, right, false)
+}
+fn equal(left: &Value, right: &Value, wire: bool) -> bool {
     let mut work = vec![(left, right)];
     while let Some((a, b)) = work.pop() {
         match (a, b) {
-            (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
+            (Value::Number(x), Value::Number(y)) if wire && x.is_f64() != y.is_f64() => {
                 if !matches!((x.as_f64(),y.as_f64()), (Some(x),Some(y)) if x == y && x.abs()<9_007_199_254_740_992.0)
                 {
                     return false;

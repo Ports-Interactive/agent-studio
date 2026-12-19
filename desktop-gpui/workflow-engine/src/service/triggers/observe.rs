@@ -168,7 +168,7 @@ impl Changes {
                     Event {
                         kind: "chat".into(),
                         text: body,
-                        payload: Some(payload),
+                        payload: Some(payload.into()),
                         ..Default::default()
                     },
                 ));
@@ -216,7 +216,7 @@ impl Changes {
                     Event {
                         kind: "workflow".into(),
                         text: run.detail.clone(),
-                        payload: Some(payload),
+                        payload: Some(payload.into()),
                         ..Default::default()
                     },
                 ));
@@ -258,7 +258,7 @@ impl Changes {
                     Event {
                         kind: "computer".into(),
                         text: format!("{name} is {event}"),
-                        payload: Some(payload),
+                        payload: Some(payload.into()),
                         ..Default::default()
                     },
                 ));
@@ -308,7 +308,7 @@ impl Changes {
                     Event {
                         kind: "usage".into(),
                         text: format!("{} has room again", a.name),
-                        payload: Some(payload),
+                        payload: Some(payload.into()),
                         ..Default::default()
                     },
                 ));

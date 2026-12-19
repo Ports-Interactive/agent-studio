@@ -32,7 +32,7 @@ impl Scene {
                 node_id,
                 kind: "watch".into(),
                 text: item.to_string(),
-                payload: Some(item),
+                payload: Some(item.into()),
                 key: Some(key),
                 previous: Some(previous.into()),
                 ..Default::default()

@@ -64,7 +64,7 @@ fn templates_use_current_loop_scope_raw_json_and_a_single_substitution() {
     let controller = Activation {
         id: "loop".into(),
         iteration: Some(LoopProgress {
-            items: vec![json!({"name":"Item"})],
+            items: vec![json!({"name":"Item"}).into()],
             ..Default::default()
         }),
         ..Default::default()
@@ -89,7 +89,7 @@ fn templates_use_current_loop_scope_raw_json_and_a_single_substitution() {
         status: "done".into(),
         output: Some(StepOutput {
             text: Some("{{nested}}".into()),
-            json: Some(json!([1, 2, 3])),
+            json: Some(json!([1, 2, 3]).into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -153,7 +153,7 @@ fn templates_use_current_loop_scope_raw_json_and_a_single_substitution() {
     );
     assert_eq!(
         decode::<StepOutput>(json!({"json":null})).unwrap().json,
-        Some(Value::Null)
+        Some(Value::Null.into())
     );
     assert!(condition_holds("greater", "1,200", "1000", true));
     assert!(!condition_holds("matches", "invalid", "(", true));

@@ -89,12 +89,7 @@ pub(super) fn output_text<'a>(
     {
         return Cow::Owned(m.text());
     }
-    Cow::Owned(
-        o.json
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
-            .unwrap_or_default(),
-    )
+    Cow::Owned(o.json.as_ref().map(|v| v.pretty()).unwrap_or_default())
 }
 fn step_detail(a: &Activation, state: State) -> String {
     if matches!(a.status.as_str(), "waiting") || state == State::Waiting {
@@ -278,7 +273,7 @@ mod tests {
                 conversation_id: chat.id.clone(),
                 message_id: chat.messages[0].id.clone(),
             }),
-            json: Some(42.into()),
+            json: Some(serde_json::json!(42).into()),
             ..Default::default()
         };
         assert_eq!(output_text(&output, |_| None), "42");
@@ -289,7 +284,7 @@ mod tests {
     #[test]
     fn collapsed_json_shows_the_first_value_and_preserves_the_expanded_text() {
         let step = StepOutput {
-            json: Some(serde_json::json!({"city":"São Paulo"})),
+            json: Some(serde_json::json!({"city":"São Paulo"}).into()),
             ..Default::default()
         };
         let run = WorkflowRun {

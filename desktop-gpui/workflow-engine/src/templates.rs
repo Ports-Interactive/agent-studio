@@ -32,7 +32,10 @@ pub fn value_text(value: &Value) -> String {
 pub fn render_template(text: &str, mut resolve: impl FnMut(&str) -> Value) -> String {
     PLACEHOLDER
         .replace_all(text, |c: &regex::Captures<'_>| {
-            value_text(&resolve(c[1].trim()))
+            let value = resolve(c[1].trim());
+            let text = value_text(&value);
+            crate::tree::discard(value);
+            text
         })
         .into_owned()
 }
@@ -81,16 +84,17 @@ pub fn loop_items(value: Value) -> Vec<Value> {
     let unwrap = |v: Value| -> Result<Vec<Value>, Value> {
         match v {
             Value::Array(a) => Ok(a),
-            Value::Object(m) if m.values().filter(|i| i.is_array()).count() == 1 => Ok(m
-                .into_values()
-                .find_map(|item| {
-                    if let Value::Array(a) = item {
-                        Some(a)
+            Value::Object(m) if m.values().filter(|i| i.is_array()).count() == 1 => {
+                let mut items = vec![];
+                for value in m.into_values() {
+                    if let Value::Array(a) = value {
+                        items = a;
                     } else {
-                        None
+                        crate::tree::discard(value);
                     }
-                })
-                .unwrap_or_default()),
+                }
+                Ok(items)
+            }
             v => Err(v),
         }
     };
@@ -98,10 +102,11 @@ pub fn loop_items(value: Value) -> Vec<Value> {
         return unwrap(value).unwrap_or_else(|v| vec![v]);
     }
     let text = value_text(&value);
-    if let Some(parsed) = reply_json(&text)
-        && let Ok(items) = unwrap(parsed)
-    {
-        return items;
+    if let Some(parsed) = reply_json(&text) {
+        match unwrap(parsed) {
+            Ok(items) => return items,
+            Err(value) => crate::tree::discard(value),
+        }
     }
     text.lines()
         .map(|line| BULLET.replace(line, "").trim().to_string())
@@ -243,7 +248,7 @@ impl TemplateContext<'_> {
         {
             return message.text();
         }
-        output.json.as_ref().map(value_text).unwrap_or_default()
+        output.json.as_deref().map(value_text).unwrap_or_default()
     }
     pub fn raw(&self, template: &str, activation: &Activation) -> Value {
         let text = template.trim();
@@ -263,10 +268,16 @@ impl TemplateContext<'_> {
             [] | ["output", ..] => self.output_text(output).into(),
             ["json", remaining @ ..] => {
                 if let Some(v) = output.and_then(|o| o.json.as_ref()) {
-                    return value_at(v, remaining).cloned().unwrap_or_default();
+                    return value_at(v, remaining)
+                        .map(crate::tree::copy)
+                        .unwrap_or_default();
                 }
                 reply_json(&self.output_text(output))
-                    .and_then(|v| value_at(&v, remaining).cloned())
+                    .and_then(|v| {
+                        let found = value_at(&v, remaining).map(crate::tree::copy);
+                        crate::tree::discard(v);
+                        found
+                    })
                     .unwrap_or_default()
             }
             ["chat", ..] => json!(
@@ -281,7 +292,11 @@ impl TemplateContext<'_> {
         let mut parts = path.split('.');
         let head = parts.next().unwrap_or_default();
         let rest: Vec<_> = parts.collect();
-        let part = |v: &Value| value_at(v, &rest).cloned().unwrap_or_default();
+        let part = |v: &Value| {
+            value_at(v, &rest)
+                .map(crate::tree::copy)
+                .unwrap_or_default()
+        };
         let run = self.run;
         match head {
             "input" => match rest.as_slice() {
@@ -314,7 +329,11 @@ impl TemplateContext<'_> {
                 if head == "index" {
                     return json!(i);
                 }
-                state.items.get(i).map(part).unwrap_or_default()
+                state
+                    .items
+                    .get(i)
+                    .map(|item| part(item))
+                    .unwrap_or_default()
             }
             "previous" => self.field(activation.input.as_ref(), &rest),
             "trigger" => {

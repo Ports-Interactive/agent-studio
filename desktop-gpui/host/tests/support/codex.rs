@@ -309,6 +309,10 @@ impl Server {
             );
         } else if latest.contains("[screen]") {
             self.dynamic("screen", "save_screen", super::pages::screen());
+        } else if latest.contains("[gallery]") {
+            self.dynamic("gallery", "send_files", super::pages::gallery());
+        } else if latest.contains("[captions]") {
+            self.dynamic("iris", "send_files", super::pages::tile("iris", 0));
         } else if latest.contains("[files]") {
             self.dynamic("files", "send_files", super::pages::files(false));
         } else if latest.contains("[compare]") {
@@ -684,8 +688,17 @@ impl Server {
                         );
                         return;
                     }
-                    key
-                    @ ("version-two" | "published" | "screen" | "files" | "pair" | "models") => {
+                    key @ ("iris" | "peach") if result["success"] == true => {
+                        let (id, number) = if key == "iris" {
+                            ("peach", 1)
+                        } else {
+                            ("jade", 2)
+                        };
+                        self.dynamic(id, "send_files", super::pages::tile(id, number));
+                        return;
+                    }
+                    key @ ("version-two" | "published" | "screen" | "files" | "pair" | "models"
+                    | "gallery" | "iris" | "peach" | "jade") => {
                         if result["success"] != true {
                             self.message(
                                 result["contentItems"][0]["text"]
@@ -700,6 +713,10 @@ impl Server {
                             "version-two" => "<!-- visualize:sample -->",
                             "published" => "<!-- artifact:atlas -->",
                             "files" => "<!-- files:sample -->",
+                            "gallery" => "<!-- files:landscapes -->",
+                            "jade" => {
+                                "<!-- files:iris -->\n\n<!-- files:peach -->\n\n<!-- files:jade -->"
+                            }
                             "pair" => "<!-- files:pair -->",
                             "models" => "<!-- files:models -->",
                             _ => "Screen saved.",

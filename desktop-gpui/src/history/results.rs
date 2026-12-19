@@ -110,46 +110,49 @@ impl Key {
                 Ok(Data::Text(Box::new(Transcript::from_wire(out))))
             }
             Request::Picture { kind, .. } => {
-                let m = field(&record, "mediaType");
-                if m != kind || record["bytes"].as_u64().is_none() {
-                    return Err(WRONG_IMAGE.into());
-                }
-                let format = picture_type(m).ok_or(WRONG_IMAGE)?;
-                let bytes = field(&record, "data");
-                let decoded = STANDARD
-                    .decode(bytes)
-                    .or_else(|_| STANDARD_NO_PAD.decode(bytes))
-                    .map_err(|_| WRONG_IMAGE)?;
-                if decoded.len() as u64 != record["bytes"].as_u64().unwrap_or_default() {
-                    return Err(WRONG_IMAGE.into());
-                }
-                let detected = image::guess_format(&decoded).map_err(|_| WRONG_IMAGE)?;
-                let matches = matches!(
-                    (format, detected),
-                    (ImageFormat::Png, image::ImageFormat::Png)
-                        | (ImageFormat::Jpeg, image::ImageFormat::Jpeg)
-                        | (ImageFormat::Webp, image::ImageFormat::WebP)
-                        | (ImageFormat::Gif, image::ImageFormat::Gif)
-                );
-                if !matches {
-                    return Err(WRONG_IMAGE.into());
-                }
-                let size =
-                    image::ImageReader::with_format(std::io::Cursor::new(&decoded), detected)
-                        .into_dimensions()
-                        .map_err(|_| WRONG_IMAGE)?;
-                if size.0 == 0 || size.1 == 0 {
-                    return Err(WRONG_IMAGE.into());
-                }
-                let bytes = decoded.len();
-                Ok(Data::Picture {
-                    image: Arc::new(Image::from_bytes(format, decoded)),
-                    bytes,
-                })
+                let (image, _) = decode_picture(&record, kind)?;
+                let bytes = image.bytes.len();
+                Ok(Data::Picture { image, bytes })
             }
         }
     }
 }
+pub(crate) type DecodedPicture = (Arc<Image>, (u32, u32));
+/// Share the validated retained-file image path with sent-file tiles.
+pub(crate) fn decode_picture(record: &Value, kind: &str) -> Result<DecodedPicture, String> {
+    let m = field(record, "mediaType");
+    if m != kind || record["bytes"].as_u64().is_none() {
+        return Err(WRONG_IMAGE.into());
+    }
+    let format = picture_type(m).ok_or(WRONG_IMAGE)?;
+    let bytes = field(record, "data");
+    let decoded = STANDARD
+        .decode(bytes)
+        .or_else(|_| STANDARD_NO_PAD.decode(bytes))
+        .map_err(|_| WRONG_IMAGE)?;
+    if decoded.len() as u64 != record["bytes"].as_u64().unwrap_or_default() {
+        return Err(WRONG_IMAGE.into());
+    }
+    let detected = image::guess_format(&decoded).map_err(|_| WRONG_IMAGE)?;
+    let matches = matches!(
+        (format, detected),
+        (ImageFormat::Png, image::ImageFormat::Png)
+            | (ImageFormat::Jpeg, image::ImageFormat::Jpeg)
+            | (ImageFormat::Webp, image::ImageFormat::WebP)
+            | (ImageFormat::Gif, image::ImageFormat::Gif)
+    );
+    if !matches {
+        return Err(WRONG_IMAGE.into());
+    }
+    let size = image::ImageReader::with_format(std::io::Cursor::new(&decoded), detected)
+        .into_dimensions()
+        .map_err(|_| WRONG_IMAGE)?;
+    if size.0 == 0 || size.1 == 0 {
+        return Err(WRONG_IMAGE.into());
+    }
+    Ok((Arc::new(Image::from_bytes(format, decoded)), size))
+}
+
 fn picture_type(s: &str) -> Option<ImageFormat> {
     Some(match s {
         "image/png" => ImageFormat::Png,
@@ -199,7 +202,7 @@ impl Info {
         }
     }
 }
-pub(super) fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     if n < 1024 {
         return format!("{n} B");
     }

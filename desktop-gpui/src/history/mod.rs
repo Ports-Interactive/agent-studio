@@ -42,6 +42,7 @@ mod panel;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod reference;
 mod results;
+pub(crate) use results::{DecodedPicture, bytes as file_size, decode_picture};
 mod selection;
 mod state;
 mod transcript;

@@ -11,6 +11,7 @@ impl Studio {
         crate::prose::clear(cx);
         self.leave_appearance(cx);
         self.ws_mut().media.clear(cx);
+        self.ws_mut().content.clear_photos(cx);
         let mut next = Workspace::new(w, cx);
         next.prefs = std::mem::take(&mut self.ws_mut().prefs);
         next.link.bridge = self.ws_mut().link.bridge.take();

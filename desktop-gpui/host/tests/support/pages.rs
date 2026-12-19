@@ -55,6 +55,23 @@ pub fn files(compare: bool) -> Value {
     json!({"id":"sample","files":[first,readme,table,model],"caption":"Locations"})
 }
 
+pub fn gallery() -> Value {
+    let mut files: Vec<_> = fs::read_dir(super::home().join("landscapes"))
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "png"))
+        .collect();
+    files.sort();
+    json!({"id":"landscapes","files":files,"caption":"Views along the trail"})
+}
+
+pub fn tile(id: &str, index: usize) -> Value {
+    let path = super::home()
+        .join("landscapes")
+        .join(format!("View {index:02}.png"));
+    json!({"id":id,"files":[path],"caption":id})
+}
+
 pub fn models() -> Value {
     let dir = super::home().join(crate::id());
     fs::create_dir(&dir).unwrap();

@@ -800,7 +800,7 @@ impl Studio {
                     crate::history::Row::Progress { index, text } => {
                         details = details.children(self.message_parts(
                             chat,
-                            message,
+                            turn.index,
                             domain::content::progress(&text, message.running()),
                             &format!("progress:{index}"),
                             compact,
@@ -819,7 +819,7 @@ impl Studio {
                     .sent(&sent.text);
                 details = details.children(self.message_parts(
                     chat,
-                    message,
+                    turn.index,
                     rows,
                     &format!("progress-sent:{}", sent.index),
                     compact,
@@ -834,7 +834,7 @@ impl Studio {
                 let show_waiting =
                     message.running() && awaiting_activity && rows.is_empty() && forms.is_empty();
                 details = details
-                    .children(self.message_parts(chat, message, rows, "answer", compact, cx))
+                    .children(self.message_parts(chat, turn.index, rows, "answer", compact, cx))
                     .when(show_waiting, |d| {
                         d.child(
                             waiting_dots(key.clone(), self.motion)

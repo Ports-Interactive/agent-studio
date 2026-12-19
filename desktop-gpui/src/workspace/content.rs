@@ -11,6 +11,7 @@ use studio_surfaces::{Action, Content, Event, Key, Operation, Request, Surfaces}
 
 mod actions;
 mod cards;
+mod files;
 mod grid;
 mod panels;
 mod revisions;
@@ -66,6 +67,7 @@ pub(super) struct Viewers {
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,
     grid: Rc<RefCell<grid::Grid>>,
+    photos: Rc<RefCell<files::Photos>>,
     panes: HashMap<String, Pane>,
     modal: Option<Pane>,
     pending: HashMap<String, String>,

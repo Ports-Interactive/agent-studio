@@ -157,6 +157,12 @@ pub struct Group {
     pub caption: Option<String>,
 }
 
+impl Group {
+    pub fn valid_source(run: &str, tool: &str) -> bool {
+        uuid(run) && !tool.trim().is_empty() && !tool.chars().any(char::is_control)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Image,
@@ -386,9 +392,7 @@ impl Content {
                 group,
                 selected,
             } if !environment.is_empty()
-                && uuid(&group.run_id)
-                && !group.tool_id.trim().is_empty()
-                && !group.tool_id.chars().any(char::is_control)
+                && Group::valid_source(&group.run_id, &group.tool_id)
                 && *selected < group.files.len()
                 && (!group.compare
                     || (group.files.len() >= 2

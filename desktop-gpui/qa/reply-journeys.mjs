@@ -7,7 +7,9 @@ import { requests } from './requests.mjs';
 import { snapshot } from './model-snapshot.mjs';
 import { monitors } from './monitors.mjs';
 import { ownTurns } from './own-turns.mjs';
+import { gallery } from './gallery.mjs';
 const drivers = new Map([
+  ['--gallery', gallery],
   ['--answers', answers],
   ['--writing-questions', writingQuestions],
   ['--requests', requests],

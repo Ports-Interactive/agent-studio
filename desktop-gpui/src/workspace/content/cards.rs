@@ -1,6 +1,6 @@
 use super::*;
 
-fn owner<'a>(chat: &'a Conversation, message: &'a Message) -> &'a str {
+pub(super) fn owner<'a>(chat: &'a Conversation, message: &'a Message) -> &'a str {
     message
         .settings
         .as_ref()
@@ -47,16 +47,18 @@ impl Studio {
     pub(in crate::workspace) fn message_parts(
         &self,
         chat: &Conversation,
-        m: &Message,
+        at: usize,
         rows: Vec<Part>,
         tag: &str,
         compact: bool,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let p = palette();
+        let m = &chat.messages[at];
         let progress = tag.starts_with("progress:");
         let mut result = Vec::with_capacity(rows.len());
-        for (n, part) in rows.into_iter().enumerate() {
+        let mut tokens = rows.into_iter().enumerate().peekable();
+        while let Some((n, part)) = tokens.next() {
             let body = match part {
                 Part::Json(text) => {
                     crate::prose::structured(format!("reply-json-{}-{tag}-{n}", m.id), text)
@@ -156,7 +158,19 @@ impl Studio {
                                 move |s, w, cx| s.read_screen(&connection, &record_id, w, cx),
                             )
                         }
-                        _ => self.file_cards(chat, m, record, connection, cx),
+                        _ => {
+                            let mut groups = vec![(field, i)];
+                            if files::lone(m, field, i) {
+                                while let Some((_, Part::Record(next, index))) = tokens.peek() {
+                                    if !files::lone(m, next, *index) {
+                                        break;
+                                    }
+                                    groups.push((*next, *index));
+                                    tokens.next();
+                                }
+                            }
+                            self.file_cards(chat, at, &groups, cx)
+                        }
                     }
                 }
             };
@@ -175,7 +189,7 @@ impl Studio {
         result
     }
 
-    fn record_line(
+    pub(super) fn record_line(
         &self,
         id: String,
         name: String,
@@ -288,114 +302,4 @@ impl Studio {
             },
         ))
     }
-
-    fn file_cards(
-        &self,
-        chat: &Conversation,
-        m: &Message,
-        record: &Value,
-        connection: String,
-        cx: &Context<Self>,
-    ) -> Div {
-        let p = palette();
-        let id = record["id"].as_str().unwrap_or_default();
-        let Some(env) = self
-            .ws()
-            .store
-            .meta
-            .fleet
-            .connection(&connection)
-            .map(|c| &c.environment_id)
-        else {
-            return label("The original connection is unavailable.", 12., p.muted);
-        };
-        let mut body = col().w_full().min_w_0().gap(zoom_px(5.));
-        let Some(files) = record["files"].as_array() else {
-            return body;
-        };
-        // A group can hold many files. Share its metadata across controls
-        // and only deserialize once the user opens a particular file.
-        let compare = record["compare"] == true;
-        let record = Rc::new(record.clone());
-        for (i, item) in files.iter().enumerate() {
-            let name = if compare {
-                format!("Compare {} files", files.len())
-            } else {
-                item["name"].as_str().unwrap_or("File").to_owned()
-            };
-            let env = env.clone();
-            let connection = connection.clone();
-            let group = record.clone();
-            let kind = item["mediaType"].as_str().unwrap_or_default();
-            let glyph = if compare {
-                "git-compare"
-            } else if kind.starts_with("image/") {
-                "image"
-            } else if kind.starts_with("model/") {
-                "box"
-            } else if kind.starts_with("audio/") || kind.starts_with("video/") {
-                "play"
-            } else {
-                "file-text"
-            };
-            let key = Key::new(&chat.id, page_key(m, &format!("files:{id}")));
-            let title = name.clone();
-            let info = if compare {
-                String::new()
-            } else {
-                file_size(item["bytes"].as_u64().unwrap_or_default())
-            };
-            body = body.child(self.record_line(
-                format!("open-files-{}-{id}-{i}", m.id),
-                name,
-                glyph,
-                info,
-                cx,
-                move |s, w, cx| {
-                    let data = if compare {
-                        Content::compare(&env, (*group).clone())
-                    } else {
-                        Content::files(&env, (*group).clone(), i)
-                    };
-                    match data {
-                        Ok(data) => s.show_document(
-                            Rc::new(Document {
-                                key: key.clone(),
-                                title: title.clone(),
-                                connection: connection.clone(),
-                                data,
-                                page: None,
-                                location: None,
-                            }),
-                            true,
-                            w,
-                            cx,
-                        ),
-                        Err(e) => s.warn(e, cx),
-                    }
-                },
-            ));
-            if compare {
-                break;
-            }
-        }
-        if let Some(caption) = record["caption"].as_str().filter(|s| !s.is_empty()) {
-            body = body.child(label(caption.to_owned(), 12., p.muted).w_full());
-        }
-        body
-    }
-}
-fn file_size(bytes: u64) -> String {
-    let mut size = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB", "PB", "EB"] {
-        if size < 1024. {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{size:.1} {unit}")
-            };
-        }
-        size /= 1024.;
-    }
-    format!("{bytes} B")
 }

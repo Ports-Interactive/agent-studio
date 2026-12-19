@@ -47,6 +47,34 @@ current time.
   reported per-reply charges, older cumulative estimates and account-wide
   observations. See `src/spend.rs`, `src/claude.rs` and `../../docs/USAGE.md`.
 
+## Account controls
+
+Connections displays full account windows, reset times and budgets, balances,
+and when the last reading arrived. Usage displays the active account. Both
+show Claude's live limit status or Codex's plan and optional workspace notices.
+Notice bodies are plain text. Switching accounts or losing the owning computer
+closes any pending confirmation and drops notices for that view.
+
+An eligible Codex account reports a positive reset-credit count and at least
+90% usage of the main five-hour or weekly window. An auxiliary model limit
+cannot enable a reset. The selected account's host checks eligibility again
+in the CLI process that will deliver a confirmed request. An unknown outcome
+retains that request's idempotency key in the originating client's memory.
+Closing either panel preserves the attempt. A retry asks for confirmation
+again. A changed login, host or lender cannot reuse the old authorization.
+A conclusive outcome refreshes that account's limits. Neither sign-in nor
+automatic continuation spends a reset credit.
+
+From `desktop-gpui`, after a debug desktop build and `node web/build.mjs`,
+run `node qa/workspace-native.mjs --debug --account-credits`. This creates
+its own managed test profile and a loopback relay. Its synthetic Codex
+executable reports workspace notices and a 95% reading. The desktop driver
+changes the account during confirmation. The desktop and both emulated
+mobile engines cancel one confirmation, drop the first confirmed reply,
+retry across panels with the same key, and verify a refreshed reading.
+These checks cannot establish real enterprise notice availability or actual
+billing outcomes.
+
 ## Background API
 
 Create one `ReportWorker::new()` per open workspace. It returns a cloneable sender

@@ -656,6 +656,13 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--account-credits')) {
+        const { accountCredits } = await import('./account-credits.mjs');
+        await accountCredits({ name, profile: desktop.profile, press: button, shot: screen, page,
+          saved: desktop.saved, state, until });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--usage')) {
         const { viewerUsage } = await import('./usage.mjs');
         await viewerUsage({ page, until, button, screen, desktop, type });

@@ -7,6 +7,9 @@ use std::io::{self, BufRead};
 
 #[path = "artifact_revisions.rs"]
 mod artifact_revisions;
+#[path = "credits.rs"]
+mod credits;
+
 #[path = "history.rs"]
 mod history;
 
@@ -31,6 +34,9 @@ fn models(page: &Value) -> Value {
 mod balance_peer;
 
 fn limits() -> Value {
+    if let Some(value) = credits::limits() {
+        return value;
+    }
     if let Some(value) = balance_peer::limits() {
         return value;
     }
@@ -261,6 +267,8 @@ impl Server {
                 "final_answer",
             );
             self.end("completed");
+        } else if latest.contains("[credit-account]") && credits::change_login() {
+            self.finish();
         } else if latest.contains("[usage-live]") {
             let mut params = limits();
             params["rateLimits"]["limitId"] = json!("codex");
@@ -407,6 +415,8 @@ impl Server {
             "config/read" => answer(json!({
                 "config":{"model":"fixture","model_reasoning_effort":"medium","project_doc_max_bytes":65536}
             })),
+            "account/workspaceMessages/read" => answer(credits::notices()),
+            "account/rateLimitResetCredit/consume" => answer(credits::consume(params)),
             "account/rateLimits/read" => {
                 if super::metadata::enabled() {
                     record(

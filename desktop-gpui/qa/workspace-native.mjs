@@ -642,6 +642,15 @@ async function paired() {
       const body = saved().chats[0].messages[1].blocks.find((block) => block.type === 'markdown');
       assert(body?.text.includes("Write-Output $city"));
     }
+    if (process.argv.includes('--account-credits')) {
+      assert(!fixture && dir === join(out, 'workspace'), 'Requires a fresh disposable account');
+      if (!process.argv.includes('--web-only')) {
+        const { accountCredits } = await import('./account-credits.mjs');
+        await accountCredits({name:'desktop',profile,press,shot,input,type,send,saved,state:()=>frame.state,
+          until:async (...args)=>{await until(...args);return frame.state;}});
+        if (process.argv.includes('--native-only')) return;
+      }
+    }
     if (process.argv.includes('--usage')) {
       const { nativeUsage } = await import('./usage.mjs');
       await nativeUsage({ profile, press, until, send, shot, saved });
@@ -1525,6 +1534,7 @@ try {
     process.argv.includes('--drawer') ||
     process.argv.includes('--reading') ||
     process.argv.includes('--navigation') ||
+    process.argv.includes('--account-credits') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
     process.argv.includes('--published-pages') ||
@@ -1738,6 +1748,7 @@ try {
         '--drawer',
         '--reading',
         '--navigation',
+        '--account-credits',
         '--usage',
         '--paired',
         '--images',

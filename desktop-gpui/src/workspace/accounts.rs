@@ -2,6 +2,7 @@
 //! owned by a failed request, never a workspace snapshot.
 use super::*;
 use domain::accounts::{AccountEdit, Change};
+mod created;
 mod grouping;
 mod sharing;
 #[cfg(not(target_family = "wasm"))]
@@ -213,29 +214,45 @@ impl Studio {
             Ok(items) => items,
             Err(e) => return self.account_error(e, cx),
         };
+        // Do not start a login if a concurrent save reassigned this ID.
+        let added = meta.fleet.connection(&id).cloned();
         self.ws_mut().assign_colors();
         #[cfg(not(target_family = "wasm"))]
         let approval = self.ws().terminal_change(&id, None);
-        self.persist_account(change,w,cx,move|s,w,cx|{
-            let ws=s.ws();
-            let Some(c)=ws.store.meta.fleet.connection(&id) else{return;};
-            if c.environment_id!=env||ws.provider(&id)!=Some(p){return;}
-            if terminal{
-                #[cfg(not(target_family="wasm"))]
-                if let Some(update)=approval{
-                    update.submit(s,w,cx);
+        self.persist_account(change, w, cx, move |s, w, cx| {
+            let ws = s.ws();
+            let Some(c) = ws.store.meta.fleet.connection(&id) else {
+                return;
+            };
+            if added.as_ref() != Some(c) || c.environment_id != env || ws.provider(&id) != Some(p) {
+                return;
+            }
+            if terminal {
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(update) = approval {
+                    update.submit(s, w, cx);
                 }
                 return;
             }
-            if ws.store.meta.fleet.lender(c).is_some(){
-                s.check_account(id,w,cx);
+            if ws.store.meta.fleet.lender(c).is_some() {
+                s.check_account(id, w, cx);
                 return;
             }
-            if ws.local(&id){
-               s.ws_mut().balance.changed();
-               s.ws_mut().statuses.insert(id.clone(),json!({"id":p,"installed":true,"auth":"login","detail":"Sign in to connect this account."}));
+            if ws.local(&id) {
+                let status = json!({
+                    "id":p, "installed":true, "auth":"login",
+                    "detail":"Sign in to connect this account."
+                });
+                s.ws_mut().balance.changed();
+                s.ws_mut().statuses.insert(id.clone(), status);
+            } else if created::unreported(c, ws.status(&id), ws.link.computers.get(&env))
+                && ws.editable_place(&env, p)
+            {
+                // Only this post-save callback owns the newly created login.
+                // Discard the placeholder and wait for actual remote status.
+                s.ws_mut().statuses.remove(&id);
             }
-            s.sign_in(&id,w,cx);
+            s.sign_in(&id, w, cx);
         });
     }
     pub(super) fn edit_account(

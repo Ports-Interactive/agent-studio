@@ -261,6 +261,8 @@ try {
 
   // Every conversation sent back ahead of a save, as a save of everything sends them: each read
   // and each call a few megabytes, whatever their size, and nothing written that has not changed.
+  // The workspace's go as changes of each conversation whole, which the app applies and saves
+  // (src-tauri/core/src/chats.rs); the checkpoint's as the conversations.
   const roundTrip = (kind) =>
     page.evaluate(async (kind) => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -270,8 +272,8 @@ try {
           ? [
               'open_workspace',
               'read_workspace_chats',
-              'stage_workspace_chats',
-              'save_workspace_patch',
+              'stage_workspace_changes',
+              'change_workspace',
             ]
           : [
               'open_sync_state',
@@ -290,12 +292,38 @@ try {
           let size = 0;
           const flush = async () => {
             if (!ids.length) return;
-            const list = new Uint8Array(await invoke(names[1], { read, ids }));
-            const head = encoder.encode(`{"save":${JSON.stringify(save)},"upsert":`);
-            const body = new Uint8Array(head.length + list.length + 1);
-            body.set(head);
-            body.set(list, head.length);
-            body[body.length - 1] = 125;
+            let list;
+            let body;
+            if (kind === 'workspace') {
+              // Each conversation as the bytes it was read as, so one that has not changed is
+              // the text the app saved.
+              const parts = [encoder.encode(`{"save":${JSON.stringify(save)},"changes":[`)];
+              let length = 0;
+              for (const [index, id] of ids.entries()) {
+                const one = new Uint8Array(await invoke(names[1], { read, ids: [id] }));
+                length += one.length;
+                parts.push(
+                  encoder.encode(`${index ? ',' : ''}{"id":${JSON.stringify(id)},"whole":`),
+                  one.subarray(1, one.length - 1),
+                  encoder.encode('}'),
+                );
+              }
+              parts.push(encoder.encode(']}'));
+              body = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+              let at = 0;
+              for (const part of parts) {
+                body.set(part, at);
+                at += part.length;
+              }
+              list = { length };
+            } else {
+              list = new Uint8Array(await invoke(names[1], { read, ids }));
+              const head = encoder.encode(`{"save":${JSON.stringify(save)},"upsert":`);
+              body = new Uint8Array(head.length + list.length + 1);
+              body.set(head);
+              body.set(list, head.length);
+              body[body.length - 1] = 125;
+            }
             await invoke(names[2], body);
             stats.calls++;
             stats.bytes += list.length;
@@ -312,7 +340,7 @@ try {
           const order = chats.map(([id]) => id);
           const last =
             kind === 'workspace'
-              ? { index: rest, order, upsert: [], staged: save }
+              ? { index: rest, order, changes: [], staged: save }
               : { value: rest, order, upsert: [], staged: save };
           await invoke(names[3], encoder.encode(JSON.stringify(last)));
           if (kind !== 'workspace') await invoke('close_sync_state', { read });
@@ -347,7 +375,8 @@ try {
   log(
     `checkpoint sent back in ${report.checkpoint.calls} calls of at most ${mb(report.checkpoint.largest)}, ${mb(report.checkpoint.bytes)} in all: every conversation unchanged`,
   );
-  // A save of one conversation writes that one, and the list.
+  // A change of one conversation's fields beside its messages writes that one, and the list: the
+  // app keeps its messages as it saved them.
   const one = await page.evaluate(async () => {
     const invoke = window.__TAURI_INTERNALS__.invoke;
     for (let attempt = 0; ; attempt++) {
@@ -356,10 +385,10 @@ try {
         const [id] = chats[0];
         const list = new Uint8Array(await invoke('read_workspace_chats', { read, ids: [id] }));
         const [chat] = JSON.parse(new TextDecoder().decode(list));
-        chat.title = 'Saved alone';
+        const head = { ...chat, title: 'Saved alone', messages: [] };
         const order = chats.map(([id]) => id);
-        await invoke('save_workspace_patch', { index: rest, upsert: [chat], order });
-        return id;
+        await invoke('change_workspace', { index: rest, order, changes: [{ id, head }] });
+        return { id, messages: JSON.stringify(chat.messages) };
       } catch (error) {
         if (attempt >= 4 || !/changed while it was read/.test(String(error))) throw error;
       }
@@ -368,8 +397,9 @@ try {
   const now = chatFiles(data);
   assert.equal(now.filter((name) => !kept.includes(name)).length, 1);
   assert.equal(readdirSync(join(data, 'chats')).length, expected.size);
-  const alone = saved().find((chat) => chat.id === one);
+  const alone = saved().find((chat) => chat.id === one.id);
   assert.equal(alone.title, 'Saved alone');
+  assert.equal(JSON.stringify(alone.messages), one.messages);
   log('one conversation saved alone');
   assert.equal(await banner(), null);
   // No page of this run ran out of memory.

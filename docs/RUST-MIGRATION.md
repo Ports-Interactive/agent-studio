@@ -20,6 +20,8 @@ The window loads, changes and saves the chats today. Make Rust the only one that
 
 **Done when:** the window never saves a chat itself.
 
+**Done** (2026-12-19): the app is the only one that writes the chats (`src-tauri/core/src/chats.rs`). The window asks for changes (`change_workspace`): of a chat the app took a change of from this window, what changed since (its other fields, the order of its messages, the messages that changed or came), and otherwise the chat whole. The app applies each change to the chat as it saved it, so a message the window did not name stays as the app has it, and saves; a test fails if the page calls a save command, and `save_workspace` stays for the native smoke scripts. What a change holds is still worked out in the page (replies, sync, sends), until tickets 3 to 5 move it.
+
 ## 3. Sync in Rust
 
 Rust keeps this computer's chats and the sync server's the same, and merges the changes when two devices edited the same chat. A mistake here could delete chats everywhere, so test it on a copy of real chats first.

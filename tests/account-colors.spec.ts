@@ -30,7 +30,7 @@ async function prepare(page: Page, names = ['Second Claude']) {
       native = state.__TAURI_INTERNALS__;
     const invoke = native.invoke;
     native.invoke = async (command: string, args: unknown) => {
-      if (state.failSaves && command.startsWith('save_workspace')) throw 'Synthetic save failure';
+      if (state.failSaves && command === 'change_workspace') throw 'Synthetic save failure';
       return invoke(command, args);
     };
   });

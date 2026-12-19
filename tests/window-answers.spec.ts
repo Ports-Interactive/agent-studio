@@ -18,7 +18,7 @@ test('a window the app stops answering says so and records the calls it waited o
   const banner = page
     .getByRole('alert')
     .filter({ hasText: 'Agent Studio stopped answering this window.' });
-  await hold(page, ['window_heartbeat', 'save_workspace_patch', 'save_workspace']);
+  await hold(page, ['window_heartbeat', 'change_workspace']);
   await page.clock.runFor(30_000);
   await expect(banner).toBeVisible();
   await expect(banner.getByRole('button', { name: 'Reload window' })).toBeVisible();
@@ -40,7 +40,7 @@ test('a reply starts even when the save of its message goes unanswered', async (
   await mockDesktop(page);
   await page.goto('/');
   await chooseTestFolder(page);
-  await hold(page, ['save_workspace_patch', 'save_workspace']);
+  await hold(page, ['change_workspace']);
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Answer while saving waits');

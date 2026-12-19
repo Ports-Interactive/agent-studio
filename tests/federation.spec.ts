@@ -257,31 +257,18 @@ async function host(
           if (command === 'open_workspace' || command === 'open_sync_state') return null;
           if (command === 'load_workspace')
             return JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null');
-          if (command === 'save_workspace' || command === 'save_workspace_patch') {
+          if (command === 'stage_workspace_changes') return w.studioStage(args);
+          if (command === 'change_workspace') {
             if (w.holdAccountSave)
               await new Promise<void>((resolve) => (w.releaseAccountSave = resolve));
             if (w.failAccountSave) throw new Error('Synthetic account save failure');
-            if (command === 'save_workspace') {
-              localStorage.setItem('fixture-workspace', JSON.stringify(args.workspace));
-              return;
-            }
-            // The host completes a patch from its last write and asks for the whole workspace
-            // when it cannot, as src-tauri's save_workspace_patch does.
+            // The app applies the changes the window asks for to the chats it saved, and asks
+            // for chats whole when it cannot, as src-tauri/core/src/chats.rs does.
             const saved = JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null');
-            const kept = new Map<string, unknown>(
-              (saved?.conversations ?? []).map((c: { id: string }) => [c.id, c]),
+            const { conversations } = w.studioChange(
+              new Map((saved?.conversations ?? []).map((c: { id: string }) => [c.id, c])),
+              args,
             );
-            const sent = new Map<string, unknown>(
-              args.upsert.map((c: { id: string }) => [c.id, c]),
-            );
-            const conversations = (args.order as string[]).map((id) => {
-              const conversation = sent.get(id) ?? kept.get(id);
-              if (!conversation)
-                throw new Error('The whole workspace is needed to save this change.');
-              sent.delete(id);
-              return conversation;
-            });
-            if (sent.size) throw new Error('The whole workspace is needed to save this change.');
             localStorage.setItem(
               'fixture-workspace',
               JSON.stringify({ ...args.index, conversations }),

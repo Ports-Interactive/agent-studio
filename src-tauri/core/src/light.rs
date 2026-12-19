@@ -20,9 +20,9 @@ use std::{borrow::Cow, collections::HashMap, collections::HashSet, fmt::Write};
 pub const NEEDS_WORK: &str = "These chats must be saved whole:";
 
 /// A JSON object's fields, in their order, each value as its text.
-type Fields<'a> = Vec<(String, &'a RawValue)>;
+pub(crate) type Fields<'a> = Vec<(String, &'a RawValue)>;
 
-fn fields(text: &str) -> Option<Fields<'_>> {
+pub(crate) fn fields(text: &str) -> Option<Fields<'_>> {
     struct Read<'a>(std::marker::PhantomData<&'a ()>);
     impl<'de: 'a, 'a> serde::de::Visitor<'de> for Read<'a> {
         type Value = Fields<'a>;
@@ -45,12 +45,12 @@ fn fields(text: &str) -> Option<Fields<'_>> {
     fields.ok().filter(|_| json.end().is_ok())
 }
 
-fn list(text: &str) -> Option<Vec<&RawValue>> {
+pub(crate) fn list(text: &str) -> Option<Vec<&RawValue>> {
     serde_json::from_str(text).ok()
 }
 
 /// Writes an object of these fields.
-fn object<'a>(out: &mut String, fields: impl Iterator<Item = (&'a str, &'a str)>) {
+pub(crate) fn object<'a>(out: &mut String, fields: impl Iterator<Item = (&'a str, &'a str)>) {
     out.push('{');
     for (index, (name, value)) in fields.enumerate() {
         if index > 0 {
@@ -64,7 +64,7 @@ fn object<'a>(out: &mut String, fields: impl Iterator<Item = (&'a str, &'a str)>
 }
 
 /// Writes a list of these texts.
-fn array<'a>(out: &mut String, items: impl Iterator<Item = &'a str>) {
+pub(crate) fn array<'a>(out: &mut String, items: impl Iterator<Item = &'a str>) {
     out.push('[');
     for (index, item) in items.enumerate() {
         if index > 0 {
@@ -92,12 +92,12 @@ fn markdown(block: &Block) -> bool {
     block.kind == "markdown"
 }
 
-fn id(fields: &Fields) -> Option<String> {
+pub(crate) fn id(fields: &Fields) -> Option<String> {
     let text = fields.iter().find(|(name, _)| name == "id")?.1.get();
     serde_json::from_str(text).ok()
 }
 
-fn field<'a>(fields: &Fields<'a>, name: &str) -> Option<&'a RawValue> {
+pub(crate) fn field<'a>(fields: &Fields<'a>, name: &str) -> Option<&'a RawValue> {
     fields.iter().find(|(field, _)| field == name).map(|f| f.1)
 }
 
@@ -210,7 +210,7 @@ fn texts(blocks: &[&RawValue]) -> Option<Vec<String>> {
 }
 
 /// Every message of a conversation by id, those a rewind removed included.
-fn messages<'a>(conversation: &Fields<'a>) -> Option<HashMap<String, &'a RawValue>> {
+pub(crate) fn messages<'a>(conversation: &Fields<'a>) -> Option<HashMap<String, &'a RawValue>> {
     let mut found = HashMap::new();
     let mut add = |text: &'a RawValue| -> Option<()> {
         for message in list(text.get())? {
@@ -231,7 +231,7 @@ fn messages<'a>(conversation: &Fields<'a>) -> Option<HashMap<String, &'a RawValu
 
 /// A message sent light with the work `saved` holds for it. `None` when the two do not belong
 /// together: the message sent holds work of its own, or text other than what was saved.
-fn restored(sent: &str, saved: &str) -> Option<String> {
+pub(crate) fn restored(sent: &str, saved: &str) -> Option<String> {
     let message = fields(sent)?;
     let before = fields(saved)?;
     let blocks = list(field(&message, "blocks")?.get())?;
@@ -245,24 +245,30 @@ fn restored(sent: &str, saved: &str) -> Option<String> {
     {
         return None;
     }
+    // In the order of the saved copy's fields, so a message sent as it is saved is the same text,
+    // and then the fields only the message sent has.
     let mut out = String::with_capacity(sent.len() + saved.len());
-    let changes = field(&before, "fileChanges")
-        .into_iter()
-        .map(|changes| ("fileChanges", changes.get()));
     object(
         &mut out,
-        message
+        before
             .iter()
-            .map(|(name, value)| match name.as_str() {
-                "blocks" => (name.as_str(), kept.get()),
-                _ => (name.as_str(), value.get()),
+            .filter_map(|(name, value)| match name.as_str() {
+                "blocks" | "fileChanges" => Some((name.as_str(), value.get())),
+                _ => field(&message, name).map(|sent| (name.as_str(), sent.get())),
             })
-            .chain(changes),
+            .chain(
+                message
+                    .iter()
+                    .filter(|(name, _)| field(&before, name).is_none())
+                    .map(|(name, value)| (name.as_str(), value.get())),
+            ),
     );
     Some(out)
 }
 
-fn restored_list(
+/// A list of messages sent with the work `saved` holds for those `ids` names, which were sent
+/// light. `None` when one of them is not saved, or is saved otherwise than it was sent.
+pub(crate) fn restored_list(
     text: &str,
     saved: &HashMap<String, &RawValue>,
     ids: &HashSet<&str>,

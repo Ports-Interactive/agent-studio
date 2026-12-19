@@ -135,7 +135,7 @@ test('renames an account on every computer it is on, or on one of them alone', a
     const native = (window as any).__TAURI_INTERNALS__;
     const original = native.invoke;
     native.invoke = async (command: string, args: any, options: any) => {
-      if (command.startsWith('save_workspace') && (window as any).failSaves)
+      if (command === 'change_workspace' && (window as any).failSaves)
         throw new Error('Disk full');
       return original(command, args, options);
     };

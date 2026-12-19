@@ -1265,19 +1265,22 @@ async fn unsynced_chats(app: Core) -> Result<Option<Vec<String>>, String> {
     })
     .await
 }
-/// Conversations of a save, sent ahead of the `save_workspace_patch` that names them.
+/// Changes of conversations, sent ahead of the `change_workspace` that asks for them.
 #[tauri::command]
-async fn stage_workspace_chats(app: Core, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn stage_workspace_changes(
+    app: Core,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
     crate::panics::caught(async move {
         let sent = sent::of(request.body());
         crate::panics::spawn_blocking(move || {
-            let ahead: parts::Ahead = sent.read().map_err(|_| "Invalid workspace")?;
-            for conversation in &ahead.upsert {
-                workspace_file::readable(conversation)?;
+            let ahead: chats::Ahead = sent.read().map_err(|_| "Invalid workspace")?;
+            for change in &ahead.changes {
+                workspace_file::readable(change)?;
             }
             with_workspace(&app, |_, held| {
                 held.staged
-                    .add(ahead)
+                    .add(ahead.into())
                     .map_err(|()| "Invalid workspace".into())
             })
         })
@@ -1286,6 +1289,8 @@ async fn stage_workspace_chats(app: Core, request: tauri::ipc::Request<'_>) -> R
     })
     .await
 }
+/// Saves a whole workspace, for the native smoke scripts that set one up: the window never saves a
+/// chat itself, and asks for changes (`change_workspace`).
 #[tauri::command]
 async fn save_workspace(app: Core, workspace: serde_json::Value) -> Result<(), String> {
     crate::panics::caught(async move {
@@ -1299,48 +1304,22 @@ async fn save_workspace(app: Core, workspace: serde_json::Value) -> Result<(), S
     })
     .await
 }
-/// Saves the conversations that changed, with the `index`, everything else the workspace holds, and
-/// the `order` of every conversation in it. A save of many conversations sends them ahead, a few
-/// megabytes a call (`stage_workspace_chats`), and names them here with `staged`.
-/// The window sends `index`, `upsert` and `order` as bytes (sent.rs): a streamed reply saves its
-/// conversation every few seconds, and a long one is megabytes.
+/// Applies the changes the window asks for to the chats this app saved, and saves them (chats.rs):
+/// the `index`, everything else the workspace holds, the `order` of every conversation in it, and a
+/// change of each conversation that changed. Changes of many conversations go ahead, a few
+/// megabytes a call (`stage_workspace_changes`), and are named here with `staged`. The window sends
+/// them as bytes (sent.rs): a streamed reply changes its conversation every few seconds. Answers how
+/// many bytes of conversations were written.
 #[tauri::command]
-async fn save_workspace_patch(app: Core, request: tauri::ipc::Request<'_>) -> Result<u64, String> {
+async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result<u64, String> {
     crate::panics::caught(async move {
-        #[derive(serde::Deserialize)]
-        struct Patch {
-            index: serde_json::Value,
-            upsert: Vec<Box<serde_json::value::RawValue>>,
-            order: Vec<String>,
-            #[serde(default)]
-            staged: Option<String>,
-            // The messages sent light, by conversation, whose work the files keep (light.rs).
-            #[serde(default)]
-            restore: std::collections::HashMap<String, Vec<String>>,
-        }
         let sent = sent::of(request.body());
         crate::panics::spawn_blocking(move || {
-            let Patch {
-                index,
-                upsert,
-                order,
-                staged,
-                restore,
-            } = sent.read().map_err(|_| "Invalid workspace")?;
-            for conversation in &upsert {
-                workspace_file::readable(conversation)?;
+            let asked: chats::Asked = sent.read().map_err(|_| "Invalid workspace")?;
+            for change in &asked.changes {
+                workspace_file::readable(change)?;
             }
-            with_workspace(&app, |root, held| {
-                workspace_file::save_restoring(
-                    root,
-                    held,
-                    index,
-                    upsert,
-                    &order,
-                    staged.as_deref(),
-                    &restore,
-                )
-            })
+            with_workspace(&app, |root, held| chats::change(root, held, asked))
         })
         .await
         .map_err(|_| "Cannot save the workspace")?
@@ -2529,9 +2508,9 @@ pub fn run() {
             read_workspace_chats,
             read_saved_chats,
             unsynced_chats,
-            stage_workspace_chats,
+            stage_workspace_changes,
             save_workspace,
-            save_workspace_patch,
+            change_workspace,
             store_chat_image,
             read_chat_image,
             upload_chat_images,

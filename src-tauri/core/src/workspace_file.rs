@@ -1,6 +1,6 @@
 //! The workspace saved on this computer: `workspace.json`, which lists its conversations, and a file
 //! for each of them (chat_files.rs). A window opens it, reads its conversations a few megabytes at a
-//! time (parts.rs), and saves what changed.
+//! time (parts.rs), and asks for changes, which the app applies and saves (chats.rs).
 use crate::{
     chat_files::{Entry, Found, Listed, Reading, Unsaved, WORKSPACE},
     chat_images, light,
@@ -16,13 +16,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Told when a save names a conversation that it does not send and that is not saved, so the page
-/// sends everything.
+/// Told when a change names a conversation that it does not send and that is not saved, or when
+/// what was sent ahead of it is gone, so the window sends everything.
 pub const NEEDS_WHOLE: &str = "The whole workspace is needed to save this change.";
 const CANNOT_READ: &str = "Cannot read the saved workspace. Check your app data permissions.";
 const UNREADABLE: &str = "Saved workspace is unreadable. Your existing file has been preserved.";
 const LIST_GONE: &str = "workspace.json is missing, and the chats it listed are still there.";
-const INVALID: &str = "Invalid workspace";
+pub(crate) const INVALID: &str = "Invalid workspace";
 /// How long the last workspace that held its conversations itself is kept beside the one made of it.
 const BACKUP_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -375,79 +375,76 @@ pub fn read_whole(root: &Path, held: &mut Held) -> Result<Option<Value>, String>
     }
 }
 
-/// Saves the conversations that changed. `order` names every conversation the workspace holds, so
-/// additions, removals and reordering all arrive; one that is neither sent, with this call or ahead
-/// of it under the name `staged` gives, nor saved fails with `NEEDS_WHOLE` rather than be dropped.
-#[cfg(test)]
-pub fn save_patch(
-    root: &Path,
-    held: &mut Held,
-    index: Value,
-    upsert: Vec<Box<RawValue>>,
-    order: &[String],
-    staged: Option<&str>,
-) -> Result<(), String> {
-    save_restoring(root, held, index, upsert, order, staged, &HashMap::new()).map(drop)
+/// The conversations as they are saved, for a change to build on (chats.rs): the list is read
+/// once, and each conversation as it is asked for.
+pub(crate) struct Saved<'a> {
+    root: &'a Path,
+    held: &'a Held,
+    /// What the list holds, or `None` for a file that is no list yet.
+    listed: Option<Listed>,
+    files: HashMap<String, Entry>,
 }
 
-/// Saves as `save_patch` does. `restore` names, by conversation, the messages the window sent
-/// light, whose work the file keeps (light.rs): each gets it back before it is saved. Fails with
-/// `light::NEEDS_WORK` and their ids for conversations the file does not hold that work of as
-/// they were sent, saving nothing. Returns how many bytes of conversations the save holds.
-pub fn save_restoring(
-    root: &Path,
-    held: &mut Held,
-    index: Value,
-    upsert: Vec<Box<RawValue>>,
-    order: &[String],
-    staged: Option<&str>,
-    restore: &HashMap<String, Vec<String>>,
-) -> Result<u64, String> {
-    // Sent ahead by this save, or by one that never finished and is forgotten here.
-    let mut sent = held.staged.take(staged).ok_or(NEEDS_WHOLE)?;
-    let index = index_of(index)?;
-    for conversation in upsert {
-        let id = parts::id(&conversation).ok_or(INVALID)?;
-        sent.insert(id, conversation);
-    }
-    let named: Vec<(&String, &Vec<String>)> = restore
-        .iter()
-        .filter(|(id, messages)| !messages.is_empty() && sent.contains_key(*id))
-        .collect();
-    // Each with its work again, or nothing for one that is saved so already: a window that names
-    // no conversation sends them all, and almost all of them are as they were.
-    let whole = light::each(&named, |(id, messages)| {
-        let saved = saved_text(root, held, id).ok().flatten()?;
-        let ids: HashSet<&str> = messages.iter().map(String::as_str).collect();
-        let text = light::restore(sent.get(*id)?.get(), &saved, &ids)?;
-        if text.len() == saved.len() && light::same(&text, &saved) {
-            return Some(None);
+impl Saved<'_> {
+    /// A conversation's text, or `None` for one that is not saved.
+    pub(crate) fn text(&self, id: &str) -> Result<Option<String>, String> {
+        if let Some(Reading::Texts(texts)) = &self.held.opened {
+            return Ok(texts.get(id).map(|text| text.get().to_owned()));
         }
-        RawValue::from_string(text).ok().map(Some)
-    });
-    let mut refused = Vec::new();
-    for ((id, _), whole) in named.iter().zip(whole) {
-        match whole {
-            Some(Some(whole)) => drop(sent.insert((*id).clone(), whole)),
-            Some(None) => drop(sent.remove(*id)),
-            None => refused.push(id.as_str()),
+        self.files
+            .get(id)
+            .map(|chat| WORKSPACE.text(self.root, chat))
+            .transpose()
+            .map_err(unreadable)
+    }
+
+    /// Whether a conversation is saved as exactly this text.
+    pub(crate) fn holds(&self, id: &str, text: &str) -> Result<bool, String> {
+        if let Some(Reading::Texts(texts)) = &self.held.opened {
+            return Ok(texts.get(id).is_some_and(|saved| saved.get() == text));
+        }
+        match self.files.get(id) {
+            Some(chat) if chat.bytes == text.len() as u64 => {
+                Ok(WORKSPACE.text(self.root, chat).map_err(unreadable)? == text)
+            }
+            _ => Ok(false),
         }
     }
-    if !refused.is_empty() {
-        return Err(format!("{} {}", light::NEEDS_WORK, refused.join(" ")));
+
+    /// Whether the list holds this index and these conversations, in this order.
+    pub(crate) fn lists(&self, index: &Map<String, Value>, order: &[String]) -> bool {
+        self.listed.as_ref().is_some_and(|listed| {
+            listed.rest == *index
+                && listed.chats.len() == order.len()
+                && listed
+                    .chats
+                    .iter()
+                    .zip(order)
+                    .all(|(chat, id)| chat.id == *id)
+        })
     }
-    let bytes = sent.values().map(|text| text.get().len() as u64).sum();
-    // One named twice would be saved twice, and one sent but not named would be silently discarded.
-    let named: HashSet<&str> = order.iter().map(String::as_str).collect();
-    if named.len() != order.len() || sent.keys().any(|id| !named.contains(id.as_str())) {
-        return Err(NEEDS_WHOLE.into());
-    }
-    let chats: Vec<_> = order
+}
+
+/// The saved conversations, for a change to build on.
+pub(crate) fn saved<'a>(root: &'a Path, held: &'a Held) -> Result<Saved<'a>, String> {
+    let listed = match WORKSPACE.read(root) {
+        Ok(Found::Listed(listed)) => Some(listed),
+        Ok(Found::Nothing | Found::Whole) => None,
+        // A list that cannot be read holds nothing to build on: a change of everything heals it.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
+        Err(error) => return Err(unreadable(error)),
+    };
+    let files = listed
         .iter()
-        .map(|id| (id.as_str(), sent.get(id).map(|text| &**text)))
+        .flat_map(|listed| &listed.chats)
+        .map(|chat| (chat.id.clone(), chat.clone()))
         .collect();
-    save(root, held, &index, &chats)?;
-    Ok(bytes)
+    Ok(Saved {
+        root,
+        held,
+        listed,
+        files,
+    })
 }
 
 /// Saves a whole workspace.
@@ -513,7 +510,9 @@ pub fn change(
     }
 }
 
-fn save(
+/// Saves `index` and these conversations, in this order: each as the text given with it, or else as
+/// it is saved.
+pub(crate) fn save(
     root: &Path,
     held: &mut Held,
     index: &Map<String, Value>,
@@ -536,7 +535,7 @@ fn save(
 }
 
 /// Everything a workspace holds but its conversations, checked as a version 3 workspace.
-fn index_of(index: Value) -> Result<Map<String, Value>, String> {
+pub(crate) fn index_of(index: Value) -> Result<Map<String, Value>, String> {
     let Value::Object(mut index) = index else {
         return Err(INVALID.into());
     };
@@ -685,6 +684,61 @@ mod tests {
     ) -> Result<(), String> {
         let order: Vec<String> = order.iter().map(|id| id.to_string()).collect();
         save_patch(root, held, index(), upsert, &order, None)
+    }
+    /// The change of a whole conversation, as a window asks for one it sent no change of yet,
+    /// naming the messages it holds light whose work the files keep.
+    fn whole_change(conversation: &RawValue, kept: &[String]) -> Box<RawValue> {
+        let id = parts::id(conversation)
+            .map(|id| format!(r#""id":{},"#, Value::from(id)))
+            .unwrap_or_default();
+        let kept = match kept {
+            [] => String::new(),
+            kept => format!(r#","kept":{}"#, json!(kept)),
+        };
+        raw(&format!(r#"{{{id}"whole":{}{kept}}}"#, conversation.get()))
+    }
+    /// Asks for these conversations whole, in the `order` given, beside the changes sent ahead
+    /// under the name `staged` gives (chats.rs).
+    fn save_patch(
+        root: &Path,
+        held: &mut Held,
+        index: Value,
+        upsert: Vec<Box<RawValue>>,
+        order: &[String],
+        staged: Option<&str>,
+    ) -> Result<(), String> {
+        save_restoring(root, held, index, upsert, order, staged, &HashMap::new()).map(drop)
+    }
+    /// As `save_patch`, with `restore` naming by conversation the messages sent light.
+    fn save_restoring(
+        root: &Path,
+        held: &mut Held,
+        index: Value,
+        upsert: Vec<Box<RawValue>>,
+        order: &[String],
+        staged: Option<&str>,
+        restore: &HashMap<String, Vec<String>>,
+    ) -> Result<u64, String> {
+        let changes = upsert
+            .iter()
+            .map(|conversation| {
+                let kept = parts::id(conversation)
+                    .and_then(|id| restore.get(&id))
+                    .cloned()
+                    .unwrap_or_default();
+                whole_change(conversation, &kept)
+            })
+            .collect();
+        crate::chats::change(
+            root,
+            held,
+            crate::chats::Asked {
+                index,
+                order: order.to_vec(),
+                changes,
+                staged: staged.map(String::from),
+            },
+        )
     }
     /// Saves a workspace as releases up to 1.5.0 did, with its conversations inside.
     fn before(root: &Path, text: &str) {
@@ -1194,7 +1248,10 @@ mod tests {
         let (root, mut held) = (folder.path(), Held::default());
         let ahead = |save: &str, chats: &[&str]| Ahead {
             save: save.into(),
-            upsert: chats.iter().map(|id| text(&chat(id, id))).collect(),
+            upsert: chats
+                .iter()
+                .map(|id| whole_change(&text(&chat(id, id)), &[]))
+                .collect(),
         };
         let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         held.staged.add(ahead("one", &["a", "b"])).unwrap();

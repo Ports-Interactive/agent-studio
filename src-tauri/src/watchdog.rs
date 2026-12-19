@@ -1244,7 +1244,7 @@ mod tests {
                 waited_ms: 1,
             }],
         };
-        assert!(stall("save_workspace_patch").validate().is_ok());
+        assert!(stall("change_workspace").validate().is_ok());
         assert!(stall("plugin:window|start_dragging").validate().is_ok());
         assert!(stall("C:\\path").validate().is_err());
         assert!(stall("").validate().is_err());

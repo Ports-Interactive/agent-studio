@@ -210,6 +210,13 @@ import {
 } from './saved-parts';
 import { jsonEqual } from './json-equal';
 import {
+  aheadChanges,
+  askArguments,
+  changeChunks,
+  changeSince,
+  type ChatChange,
+} from './chat-changes';
+import {
   holdsWork,
   lightChat,
   messageIds,
@@ -4491,87 +4498,90 @@ export async function appSession(): Promise<
   const chat = reloaded && typeof value.chat === 'string' ? value.chat : undefined;
   return { id: value.id, startedAt: startedAt.toISOString(), reloaded, ...(chat && { chat }) };
 }
-/** The desktop host asks for the whole workspace when it cannot complete a patch. */
+/**
+ * This computer's app asks for every conversation when changes sent ahead were lost, or the order
+ * names one it neither got nor saved (src-tauri/core/src/workspace_file.rs).
+ */
 const needsWholeWorkspace = 'The whole workspace is needed to save this change.';
 /**
- * The desktop host's answer to a save that names work its files do not hold as the save expects
+ * The app's answer to a change that names work its files do not hold as the change expects
  * (src-tauri/core/src/light.rs), followed by the ids of those conversations.
  */
 const needsSavedWork = 'These chats must be saved whole:';
 /**
- * Sends a save to this computer's app: the workspace without its conversations, the order of
- * them all, and `chats`, detached copies of those to write anew. More than one call can carry
- * goes ahead a few megabytes at a time, under a name the save then gives
- * (src/lib/saved-parts.ts); one call carries a small save as it always did, a `whole` one as the
- * workspace itself. `keep` writes the conversations from the bytes their parts keep. `restore`
- * has, for each conversation sent, the messages it holds light whose work the app's files keep
- * (`storeKeepsWork`), which the app puts back as it saves. Returns how many bytes of
- * conversations the save wrote, as the app tells, or else how many went.
+ * The app's answer to a change that builds on what it does not hold of a conversation
+ * (src-tauri/core/src/chats.rs), followed by the ids of those conversations.
  */
-async function sendWorkspace(
+const mustSendWhole = 'These chats must be sent whole:';
+/** The ids an answer of the app names after `marker`. */
+const namedAfter = (answer: string, marker: string) =>
+  answer.split(marker)[1]?.trim().split(' ').filter(Boolean) ?? [];
+// The copy of each conversation this computer's app last took a change of from this window, which
+// the next change of it is told against (src/lib/chat-changes.ts). One goes once the window lets
+// go of its copies (`forgetChatCopies`), and that conversation's next change carries it whole.
+const sentChats = new Map<string, Conversation>();
+/** The window let go of its copies of these conversations, or of all of them. */
+export function forgetChatCopies(ids?: Iterable<string>) {
+  if (!ids) sentChats.clear();
+  else for (const id of ids) sentChats.delete(id);
+}
+/** The window holds only these conversations now. */
+export function keepChatCopies(ids: Iterable<string>) {
+  if (!sentChats.size) return;
+  const held = new Set(ids);
+  for (const id of sentChats.keys()) if (!held.has(id)) sentChats.delete(id);
+}
+/**
+ * Asks this computer's app for changes of its chats: the workspace without its conversations, the
+ * order of them all, and `changes`. More than one call can carry goes ahead a few megabytes at a
+ * time, under a name the last call then gives (src/lib/chat-changes.ts). `keep` writes messages
+ * from the bytes their parts keep. Returns how many bytes of conversations the app wrote, as it
+ * tells, or else how many went.
+ */
+async function askChanges(
   index: Record<string, unknown>,
   order: string[],
-  chats: Iterable<Conversation>,
-  {
-    keep = false,
-    whole = false,
-    restore,
-  }: { keep?: boolean; whole?: boolean; restore?: Map<string, string[]> },
+  changes: Iterable<ChatChange>,
+  { keep = false }: { keep?: boolean },
 ): Promise<number> {
   const save = crypto.randomUUID();
   let bytes = 0;
   const chunks = (function* () {
-    for (const chunk of chatChunks(chats, { keep })) {
+    for (const chunk of changeChunks(changes, { keep })) {
       bytes += chunk.bytes;
       yield chunk;
     }
   })();
   const sent = await sendAhead(chunks, (chunk) =>
-    invoke('stage_workspace_chats', aheadArguments(save, chunk, callsUsePostMessage())),
+    invoke('stage_workspace_changes', aheadChanges(save, chunk, callsUsePostMessage())),
   );
-  // Read once every conversation went, so a save that makes its copies as it goes names them all.
-  const named = restore?.size ? { restore: Object.fromEntries(restore) } : {};
-  let wrote: unknown;
-  if (sent.ahead)
-    wrote = await invoke(
-      'save_workspace_patch',
-      callsUsePostMessage()
-        ? { index, upsert: [], order, staged: save, ...named }
-        : joinBytes(jsonWith({ index, order, staged: save, ...named }, [['upsert', ['[]']]])),
-    );
-  // A workspace saved whole knows of no work to keep, so a save that names some is a patch.
-  else if (whole && !restore)
-    await invoke('save_workspace', {
-      workspace: { ...index, conversations: sent.only?.chats ?? [] },
-    });
-  else if (callsUsePostMessage())
-    wrote = await invoke('save_workspace_patch', {
-      index,
-      upsert: sent.only?.chats ?? [],
-      order,
-      ...named,
-    });
-  else
-    wrote = await invoke(
-      'save_workspace_patch',
-      joinBytes(jsonWith({ index, order, ...named }, [['upsert', sent.only?.list ?? ['[]']]])),
-    );
+  const plain = callsUsePostMessage();
+  const wrote = await invoke(
+    'change_workspace',
+    sent.ahead
+      ? askArguments(index, order, undefined, { staged: save, plain })
+      : askArguments(index, order, sent.only, { plain }),
+  );
   return typeof wrote === 'number' ? wrote : bytes;
 }
-/** Saves the workspace on this device, and returns how many bytes of conversations that wrote. */
+/**
+ * Saves the workspace on this device, and returns how many bytes of conversations that wrote. On
+ * the desktop the app keeps the chats and saves them (src-tauri/core/src/chats.rs): the window asks
+ * it for the changes, and never writes a chat itself.
+ */
 export async function saveWorkspace(
   workspace: Workspace,
   scope = workspaceStorageScope(),
-  // The conversations that changed. Given them, the desktop host keeps the rest as they are saved,
+  // The conversations that changed. Given them, the desktop app keeps the rest as they are saved,
   // so one streamed reply does not serialize every conversation. Omit them to send all.
   changed?: Conversation[],
   // Detached copies of `changed` that share what did not change with the copies before them
-  // (src/lib/chat-snapshots.ts). The desktop host then takes the save as bytes, in which only
-  // what changed is written anew: a streamed reply saves its conversation every few seconds, and
-  // writing a 9.8 MB one as text each time held the page for 70 ms or more.
+  // (src/lib/chat-snapshots.ts). The desktop app then takes the change as bytes, in which only
+  // what changed is written anew: a streamed reply changes its conversation every few seconds,
+  // and writing a 9.8 MB one as text each time held the page for 70 ms or more.
   copies?: Conversation[],
   // A detached copy of a live conversation, for the ones a save sends without `copies`: every
-  // conversation, when none is named or the host asks for them all. Writing live conversations
+  // conversation, when none is named or the app asks for them all. Writing live conversations
   // as text made each of them reactive (src/lib/detached.ts).
   copy: (conversation: Conversation) => Conversation = detached,
 ): Promise<number> {
@@ -4579,75 +4589,105 @@ export async function saveWorkspace(
   if (desktop()) {
     const { conversations, ...index } = workspace;
     const order = conversations.map((c) => c.id);
-    // Where this window holds its conversations light, each copy sent names the messages whose
-    // work the app's files keep, told as the copy is made: the window can read the conversation
-    // whole a moment later. `whole` has the copies the app asked to have whole instead.
-    const restore = storeLight ? new Map<string, string[]>() : undefined;
-    const wholes = new Map<string, Conversation>();
-    const sent = new Map<string, Conversation>();
-    // Told once for each copy, as it is made: a copy sent again names what it named.
+    // Where this window holds its conversations light, each copy names the messages whose work
+    // the app's files keep, told once, as the copy is made: the window can read the conversation
+    // whole a moment later, and a copy sent again names what it named.
     const keptOf = new Map<Conversation, string[]>();
     const keptBy = (made: Conversation) => {
       let kept = keptOf.get(made);
       if (!kept) keptOf.set(made, (kept = keptIn(made)));
       return kept;
     };
-    if (restore) for (const made of copies ?? []) keptBy(made);
+    if (storeLight) for (const made of copies ?? []) keptBy(made);
+    // Each conversation asked for: the copy the app then holds a change of, and the whole copy
+    // sent with the messages it names light, for a whole one the app refuses.
+    const asked = new Map<string, Conversation>();
+    const sentWhole = new Map<string, { copy: Conversation; kept: string[] }>();
     // The conversations sent with the work a sync brought, which the files then hold.
     const took = new Map<string, Conversation>();
-    const named = (made: Conversation) => {
-      const whole = wholes.get(made.id);
-      if (whole) return whole;
+    // Those the app asked for whole, and those it asked for with the work its files hold.
+    const resend = new Set<string>();
+    const merged = new Map<string, Conversation>();
+    // What changed in a conversation since the copy the app last took of it, or all of it.
+    const changeOf = (made: Conversation, whole: boolean): ChatChange | undefined => {
+      asked.set(made.id, made);
+      const withWork = merged.get(made.id);
+      if (withWork) return { id: made.id, whole: withWork };
       let kept = keptBy(made);
-      const came = restore && arrived.get(made.id);
+      const came = storeLight ? arrived.get(made.id) : undefined;
+      const base = whole || came || resend.has(made.id) ? undefined : sentChats.get(made.id);
+      if (base) return changeSince(made, base, kept);
+      let sent = made;
       if (came) {
         took.set(made.id, came);
         // A message the sync's copy lacks keeps what its file has of it.
         const held = messagesById([came]);
-        made = withSavedWork(made, kept, came);
+        sent = withSavedWork(made, kept, came);
         kept = kept.filter((message) => !held.has(message));
       }
-      if (kept.length) restore?.set(made.id, kept);
-      sent.set(made.id, made);
-      return made;
+      sentWhole.set(made.id, { copy: sent, kept });
+      return { id: made.id, whole: sent, ...(kept.length ? { kept } : {}) };
     };
+    // Named conversations, every conversation against what the app took of it, or, once the app
+    // asked for everything, every conversation whole.
+    let reach: 'named' | 'all' | 'whole' = changed ? 'named' : 'all';
     const send = async () => {
-      restore?.clear();
-      sent.clear();
-      let whole = !changed;
-      if (changed)
-        try {
-          const made = (copies ?? changed.map(copy)).map(named);
-          bytes = await sendWorkspace(index, order, made, { keep: !!copies, restore });
-        } catch (e) {
-          if (!String(e).includes(needsWholeWorkspace)) throw e;
-          whole = true;
-          restore?.clear();
-          sent.clear();
+      asked.clear();
+      sentWhole.clear();
+      took.clear();
+      const made: Iterable<Conversation> =
+        reach === 'named'
+          ? (copies ?? changed!.map(copy))
+          : // Each copy is made as its turn to be sent comes.
+            (function* () {
+              for (const conversation of conversations) yield copy(conversation);
+            })();
+      const changes = (function* () {
+        for (const each of made) {
+          const change = changeOf(each, reach === 'whole');
+          if (change) yield change;
         }
-      if (whole) {
-        // Each copy is made as its turn to be sent comes.
-        const all = (function* () {
-          for (const conversation of conversations) yield named(copy(conversation));
-        })();
-        bytes = await sendWorkspace(index, order, all, { whole: true, restore });
-      }
+      })();
+      bytes = await askChanges(index, order, changes, { keep: reach === 'named' && !!copies });
     };
-    try {
-      await send();
-    } catch (e) {
-      // The files do not hold the work of some conversations as this save expects: their text
-      // moved on, or their work is gone. Those go whole, with what the files have of them.
-      const refused = String(e).split(needsSavedWork)[1]?.trim().split(' ').filter(Boolean);
-      if (!restore || !refused?.length) throw e;
-      const saved = new Map<string, Conversation>();
-      await readStored('read_saved_chats', refused, (c) => saved.set(c.id, c), false);
-      for (const id of refused) {
-        const made = sent.get(id);
-        if (made) wholes.set(id, withSavedWork(made, restore.get(id) ?? [], saved.get(id)));
+    for (let round = 0; ; round++) {
+      try {
+        await send();
+        break;
+      } catch (e) {
+        const answer = String(e);
+        // Whether the app took this change or not is unknown, so the next change of these
+        // conversations carries each whole, as the window holds it.
+        const giveUp = () => {
+          for (const id of asked.keys()) sentChats.delete(id);
+          return e;
+        };
+        if (round >= 4) throw giveUp();
+        if (answer.includes(needsWholeWorkspace) && reach !== 'whole') {
+          reach = 'whole';
+          continue;
+        }
+        const whole = namedAfter(answer, mustSendWhole);
+        if (whole.length) {
+          for (const id of whole) resend.add(id);
+          continue;
+        }
+        // The files do not hold the work of some conversations as this change expects: their
+        // text moved on, or their work is gone. Those go whole, with what the files have of them.
+        const refused = namedAfter(answer, needsSavedWork);
+        if (!storeLight || !refused.length) throw giveUp();
+        const saved = new Map<string, Conversation>();
+        await readStored('read_saved_chats', refused, (c) => saved.set(c.id, c), false);
+        for (const id of refused) {
+          const sent = sentWhole.get(id);
+          const made = asked.get(id);
+          if (sent) merged.set(id, withSavedWork(sent.copy, sent.kept, saved.get(id)));
+          else if (made) merged.set(id, withSavedWork(made, keptBy(made), saved.get(id)));
+        }
       }
-      await send();
     }
+    // The app holds each now as this window does, and the next change of it is told against it.
+    for (const [id, made] of asked) sentChats.set(id, made);
     for (const [id, came] of took) if (arrived.get(id) === came) arrived.delete(id);
     notifyDesktop(workspace);
   } else {

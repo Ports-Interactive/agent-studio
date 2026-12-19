@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod background_work;
 pub mod chat_files;
 pub mod chat_images;
+pub mod chats;
 pub mod cli_queries;
 pub mod cli_updates;
 pub mod console;

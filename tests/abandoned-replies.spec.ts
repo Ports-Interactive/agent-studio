@@ -149,15 +149,11 @@ async function pairedHost(page: Page) {
               return here;
             case 'load_workspace':
               return w.saved ?? w.savedWorkspace();
-            case 'save_workspace':
-              w.saved = JSON.parse(JSON.stringify(args.workspace));
-              return;
-            case 'save_workspace_patch': {
+            case 'stage_workspace_changes':
+              return w.studioStage(args);
+            case 'change_workspace': {
               const kept = new Map((w.saved?.conversations ?? []).map((c: any) => [c.id, c]));
-              const sent = new Map(args.upsert.map((c: any) => [c.id, c]));
-              const conversations = args.order.map((id: string) => sent.get(id) ?? kept.get(id));
-              if (conversations.some((c: unknown) => !c))
-                throw new Error('The whole workspace is needed to save this change.');
+              const { conversations } = w.studioChange(kept, args);
               w.saved = JSON.parse(JSON.stringify({ ...args.index, conversations }));
               return;
             }

@@ -249,11 +249,21 @@ pub(crate) struct Drafts {
     // not seen a concurrent edit reconciled by that failed save yet.
     #[cfg(any(test, target_family = "wasm"))]
     unseen: BTreeMap<String, String>,
+    // When typing continues offline the last text in IndexedDB can be
+    // newer than the last relay receipt. Move that previous value here
+    // for the duration of the local write, only for edited pending drafts.
+    #[cfg(any(test, target_family = "wasm"))]
+    before_edit: BTreeMap<String, String>,
     store: Option<DraftStore>,
     pub(crate) unsaved: BTreeSet<String>,
 }
 
 impl Drafts {
+    pub(crate) fn committed(&mut self) {
+        self.unsaved.clear();
+        #[cfg(any(test, target_family = "wasm"))]
+        self.before_edit.clear();
+    }
     #[cfg(target_family = "wasm")]
     pub(crate) fn current(&self, found: Option<&DraftStore>) -> bool {
         found.is_none_or(|head| self.store.as_ref() == Some(head))
@@ -304,7 +314,20 @@ impl Drafts {
         if let Some(base) = self.unseen.get_mut(key) {
             body.clone_into(base);
         }
-        self.entries.insert(key.into(), new);
+        let previous = self.entries.insert(key.into(), new);
+        #[cfg(any(test, target_family = "wasm"))]
+        if self.changed.contains(key)
+            && !self.unsaved.contains(key)
+            && let Some(mut previous) = previous
+        {
+            let old = match previous["text"].take() {
+                Value::String(value) => value,
+                _ => String::new(),
+            };
+            self.before_edit.insert(key.to_owned(), old);
+        }
+        #[cfg(not(any(test, target_family = "wasm")))]
+        drop(previous);
         self.changed.insert(key.into());
         self.unsaved.insert(key.into());
         Ok(())
@@ -556,11 +579,35 @@ impl Drafts {
             let both = changed && other.changed.contains(&key);
             let newer = mine.is_none_or(|v| at(&theirs) > at(v));
             let acknowledged = latest.as_ref().is_some_and(|v| v.at == at(&theirs));
-            if both
+            if !self.unsaved.contains(&key) {
+                // Another tab committed a newer cache transaction. A saved
+                // but unacknowledged draft in this tab is not another writer.
+                // Follow the durable clear or edit instead of resurrecting it.
+                if mine != Some(&theirs) {
+                    if !text(&theirs).is_empty() {
+                        self.unseen
+                            .entry(key.clone())
+                            .or_insert_with(|| mine.map(text).unwrap_or_default().to_owned());
+                    }
+                    self.taken.insert(key.clone());
+                    self.entries.insert(key.clone(), theirs);
+                } else if changed && acknowledged {
+                    self.taken.insert(key.clone());
+                }
+                if other.changed.contains(&key) {
+                    self.changed.insert(key.clone());
+                } else {
+                    self.changed.remove(&key);
+                }
+            } else if both
                 && let Some(mine) = mine
                 && text(mine) != text(&theirs)
             {
-                let before = last.and_then(|v| v.text.as_deref());
+                let before = self
+                    .before_edit
+                    .get(&key)
+                    .map(String::as_str)
+                    .or_else(|| last.and_then(|v| v.text.as_deref()));
                 let body = merge_drafts(before, text(&theirs), text(mine));
                 let at = next_stamp(at(mine).max(at(&theirs)))?;
                 let next = entry(&key, &body, at, mine);
@@ -569,6 +616,8 @@ impl Drafts {
                         .entry(key.clone())
                         .or_insert_with(|| text(mine).to_owned());
                 }
+                self.before_edit
+                    .insert(key.clone(), text(&theirs).to_owned());
                 self.entries.insert(key.clone(), next);
                 self.unsaved.insert(key.clone());
                 self.taken.insert(key.clone());
@@ -636,6 +685,48 @@ fn legacy_scratch(raw: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_untouched_pending_draft_follows_a_saved_clear() {
+        let key = format!("chat:{}", Uuid::new_v4());
+        let mut prior = Drafts::default();
+        prior.put(&key, "Pending draft", &Value::Null).unwrap();
+        prior.committed();
+        let mut cleared = Drafts::default();
+        cleared.restore(&prior.file()).unwrap();
+        cleared.put(&key, "", &Value::Null).unwrap();
+        cleared.committed();
+        prior.other_tab(cleared).unwrap();
+        assert!(!prior.has(&key));
+        let change = prior.drain();
+        assert_eq!(change[0]["cleared"], true);
+        assert!(prior.changed.contains(&key));
+        assert!(!prior.unsaved.contains(&key));
+    }
+    #[test]
+    fn an_earlier_local_text_is_not_a_second_edit() {
+        let key = format!("chat:{}", Uuid::new_v4());
+        let mut first = Drafts::default();
+        first.put(&key, "Earlier title", &Value::Null).unwrap();
+        first.committed();
+        let mut other = Drafts::default();
+        other.restore(&first.file()).unwrap();
+        first.put(&key, "New", &Value::Null).unwrap();
+        first.put(&key, "Replacement", &Value::Null).unwrap();
+        first.other_tab(other).unwrap();
+        assert_eq!(first.save(&key).unwrap()["text"], "Replacement");
+        first.committed();
+        assert!(first.before_edit.is_empty());
+        let mut other = Drafts::default();
+        other.restore(&first.file()).unwrap();
+        first.put(&key, "First independent", &Value::Null).unwrap();
+        other.put(&key, "Second independent", &Value::Null).unwrap();
+        other.committed();
+        first.other_tab(other).unwrap();
+        assert_eq!(
+            first.drain()[0]["text"],
+            "Second independent\n\nFirst independent"
+        );
+    }
     #[test]
     fn failed_reconciled_save_preserves_the_other_tab_until_the_ui_receives_it() {
         let key = format!("chat:{}", Uuid::new_v4());

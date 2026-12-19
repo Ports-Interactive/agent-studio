@@ -2,7 +2,38 @@ use super::*;
 use crate::cache;
 use std::{cell::RefCell, rc::Rc};
 
+/// A tab can continue editing a row it already saved offline. The common
+/// ancestor between two tabs is that saved edit, not the older relay row.
+/// Retain only pointers to unpublished values. None records a deletion.
+#[derive(Default)]
+pub(super) struct Pending {
+    rows: BTreeMap<String, Option<Chat>>,
+    meta: Option<Arc<Value>>,
+}
+
 impl Replica {
+    pub(super) fn remember_cache(&mut self, full: bool) {
+        if !full && !self.unsaved.index {
+            return;
+        }
+        self.cache_origin.meta = self.meta_dirty.then(|| self.meta.clone());
+        let touched = if full {
+            self.cache_origin.rows.clear();
+            &self.changed
+        } else {
+            &self.unsaved.rows
+        };
+        for id in touched {
+            if self.changed.contains(id) {
+                self.cache_origin
+                    .rows
+                    .insert(id.clone(), self.chat_handle(id));
+            } else {
+                self.cache_origin.rows.remove(id);
+            }
+        }
+    }
+
     /// Isolated rollback point for the explicit "use relay settings" action.
     /// Like a v1 browser workspace this preserves the viewer's light chats.
     /// The snapshot is cleared with the binding on sign-out.
@@ -62,6 +93,7 @@ impl Replica {
             return Err(Error::Storage);
         }
         replica.guard(relay)?;
+        replica.remember_cache(true);
         Ok(replica)
     }
 
@@ -84,6 +116,7 @@ impl Replica {
             match cache::write(relay, self.cache_stamp.clone(), checkpoint, drafts).await {
                 Ok(stamp) => {
                     self.cache_stamp = Some(stamp);
+                    self.remember_cache(false);
                     self.saved();
                 }
                 Err(Error::Conflict) => self.reconcile(Self::load(relay).await?)?,
@@ -95,13 +128,24 @@ impl Replica {
 
     fn reconcile(&mut self, other: Self) -> Result<()> {
         self.inline.extend(other.inline);
-        let newer = self.revision > other.revision;
-        if self.meta_dirty || other.meta_dirty {
-            let (before, local, remote) = if self.meta_dirty {
+        if !self.unsaved.index {
+            if !metadata::equal(&self.meta, &other.meta) {
+                self.notices.meta = true;
+                if self.meta["fleet"] != other.meta["fleet"] {
+                    self.fleet_conflict = false;
+                }
+            }
+            self.meta = other.meta;
+            self.base_meta = other.base_meta;
+            self.meta_revision = other.meta_revision;
+            self.meta_dirty = other.meta_dirty;
+        } else if self.meta_dirty || other.meta_dirty {
+            let (baseline, local, remote) = if self.meta_dirty {
                 (&self.base_meta, &self.meta, &other.meta)
             } else {
                 (&other.base_meta, &other.meta, &self.meta)
             };
+            let before = self.cache_origin.meta.as_ref().unwrap_or(baseline);
             let merged = metadata::merge(before, local, remote)?;
             if !metadata::equal(&self.meta, &merged) {
                 self.notices.meta = true;
@@ -131,42 +175,51 @@ impl Replica {
             let theirs = b.and_then(|v| v.local.clone());
             let a_dirty = self.changed.contains(&id);
             let b_dirty = other.changed.contains(&id);
-            let ours_newer = match (a, b) {
-                (Some(a), Some(b)) => a.revision > b.revision,
-                _ => newer,
-            };
-            if !a_dirty && !b_dirty {
+            // An incomplete download has no workspace revision. Absence
+            // from a partial checkpoint cannot erase a newly fetched page.
+            // Keep a removal this tab learned from the manifest.
+            let touched = self.unsaved.rows.contains(&id);
+            let ours_newer = touched
+                && match (a, b) {
+                    (Some(a), Some(b)) => a.revision > b.revision,
+                    (Some(a), None) => a.revision > other.revision,
+                    (None, Some(b)) => self.revision.is_none() || self.revision >= b.revision,
+                    (None, None) => unreachable!(),
+                };
+            // An unchanged row follows the newest cache transaction exactly.
+            // In particular, a tab saving only a draft has no competing edit
+            // and must honor other tabs’ unpublished changes and removals.
+            if !touched || (!a_dirty && !b_dirty) {
                 if !ours_newer {
                     if mine != theirs {
                         self.notices.changed.insert(id.clone());
+                        self.delayed.remove(&id);
+                    }
+                    if b_dirty {
+                        self.changed.insert(id.clone());
+                    } else {
+                        self.changed.remove(&id);
                     }
                     if let Some(row) = b {
                         self.rows.insert(id, row.clone());
                     } else {
+                        self.pace.remove(&id);
                         self.rows.remove(&id);
                     }
-                } else {
-                    self.unsaved.row(&id);
                 }
                 continue;
             }
             let mut row = if ours_newer { a } else { b }.cloned().unwrap_or_default();
+            let ancestor = self
+                .cache_origin
+                .rows
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| (if a_dirty { a } else { b }).and_then(|r| r.base.clone()));
             let mut choice = if a_dirty {
-                merge::choose(
-                    a.and_then(|r| r.base.clone()),
-                    mine.clone(),
-                    theirs,
-                    false,
-                    &self.dead,
-                )
+                merge::choose(ancestor, mine.clone(), theirs, false, &self.dead)
             } else {
-                merge::choose(
-                    b.and_then(|r| r.base.clone()),
-                    theirs,
-                    mine.clone(),
-                    false,
-                    &self.dead,
-                )
+                merge::choose(ancestor, theirs, mine.clone(), false, &self.dead)
             };
             if mine != choice.original {
                 self.notices.changed.insert(id.clone());
@@ -196,6 +249,7 @@ impl Replica {
             self.note_revision(None);
         }
         self.drafts.other_tab(other.drafts)?;
+        self.cache_origin = other.cache_origin;
         self.cache_stamp = other.cache_stamp;
         Ok(())
     }

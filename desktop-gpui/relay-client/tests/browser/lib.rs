@@ -90,6 +90,32 @@ impl Viewer {
     pub fn title(&self, id: &str) -> Option<String> {
         self.replica.chat(id)?["title"].as_str().map(str::to_owned)
     }
+    pub fn find_title(&self, title: &str) -> Option<String> {
+        self.replica.chats().find(|chat| chat["title"] == title)?["id"]
+            .as_str()
+            .map(str::to_owned)
+    }
+    pub fn remove(&mut self, id: &str) -> Test<()> {
+        self.replica.delete_chat(id).map_err(error)
+    }
+    pub fn instructions(&self, claude: bool) -> Option<String> {
+        self.replica.meta()[if claude {
+            "claudeInstructions"
+        } else {
+            "codexInstructions"
+        }]
+        .as_str()
+        .map(str::to_owned)
+    }
+    pub fn update_instructions(&mut self, claude: bool, text: &str) -> Test<()> {
+        let mut next = self.replica.meta().clone();
+        next[if claude {
+            "claudeInstructions"
+        } else {
+            "codexInstructions"
+        }] = text.into();
+        self.replica.set_meta(next).map_err(error)
+    }
     pub fn draft(&self, key: &str) -> Option<String> {
         self.replica.drafts().find(|v| v["key"] == key)?["text"]
             .as_str()
@@ -128,6 +154,11 @@ impl Viewer {
             }
             Handoff::Imported(changed)=>Ok(json!({"chats":changed.upsert.len(),"drafts":changed.drafts.len(),"meta":changed.meta.is_some()}).to_string())
         }
+    }
+    pub async fn one_page(&mut self) -> Test<String> {
+        let delta = self.replica.poll(&self.relay).await.map_err(error)?;
+        let ids: Vec<_> = delta.upsert.iter().map(|v| &v["id"]).collect();
+        Ok(json!({"upsert":ids,"remove":delta.remove,"more":delta.more}).to_string())
     }
     pub async fn poll(&mut self) -> Test<usize> {
         let mut pages = 0;

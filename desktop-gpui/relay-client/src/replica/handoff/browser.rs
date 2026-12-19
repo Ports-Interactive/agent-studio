@@ -335,6 +335,7 @@ impl Replica {
         self.changed = staged.changed;
         self.meta = staged.meta;
         self.meta_dirty = staged.meta_dirty;
+        self.remember_cache(true);
         for item in &changed.drafts {
             self.drafts.restore_entry(item, false);
         }

@@ -132,6 +132,8 @@ The browser check builds a WASM adapter around the same Rust library. It uses th
 
 Native checks cover multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.
 
+`tests/paging.mjs` holds a page request while a second tab saves an unrelated draft. It checks that a three-page workspace needs exactly three page reads, that a real removal survives the same timing, and that a stale writer keeps newly cached edits. Each tab keeps pointers to locally pending rows while it edits, so its own previous offline save is a common ancestor. The test also covers two actual title edits producing a conflict copy, cancellation of an unpublished chat with a pending draft, saved removals and independent metadata changes.
+
 ## Private workspace administration
 
 `Relay::administer` takes a typed `administration::Request`. Use `Read` on the current verified session. An administrator receives `Answer::List`. A member or an older relay without the endpoint yields `Answer::Hidden`. A temporary failure suspends writes until the next successful role check. Dropping the verified session invalidates a pending response.

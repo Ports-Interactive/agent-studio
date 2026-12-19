@@ -10,6 +10,7 @@ import { chromium, webkit } from 'playwright';
 import { fixture, testDevice } from './fixture.mjs';
 import { handoffCase, oldSource } from './handoff.mjs';
 import { photoCase } from './photos.mjs';
+import { pagingRace } from './paging.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const out = join(cwd, 'target', 'browser-check');
@@ -314,13 +315,14 @@ async function journey(engine) {
       await call(page, 'save');
       await handoffCase({ page, server: transfer, id: previous.id, call, login });
       await photoCase({ page, server: transfer, call, login, chat });
+      await pagingRace({ page, server: transfer, call, login, chat, open });
       await fresh.close();
     } finally {
       await transfer.close();
     }
     console.log(
       engine.name(),
-      'passed pairing, private sessions, jobs, offline caches, reviewed 1.x changes, inline images and sign-out',
+      'passed pairing, private sessions, jobs, offline caches, 1.x changes, inline images, concurrent pages, edits, removals and sign-out',
     );
   } finally {
     await browser?.close();

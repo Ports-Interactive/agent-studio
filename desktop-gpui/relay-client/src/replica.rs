@@ -103,6 +103,8 @@ pub struct Replica {
     #[cfg(target_family = "wasm")]
     cache_stamp: Option<String>,
     #[cfg(target_family = "wasm")]
+    cache_origin: viewer::Pending,
+    #[cfg(target_family = "wasm")]
     inline: BTreeSet<String>,
     base_meta: Arc<Value>,
     meta: Arc<Value>,
@@ -136,6 +138,8 @@ impl Replica {
             generation: relay.epoch().into(),
             #[cfg(target_family = "wasm")]
             cache_stamp: None,
+            #[cfg(target_family = "wasm")]
+            cache_origin: viewer::Pending::default(),
             #[cfg(target_family = "wasm")]
             inline: BTreeSet::new(),
             base_meta: meta.clone(),

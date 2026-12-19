@@ -63,6 +63,8 @@ fn viewer(live: &[Value]) -> Replica {
         #[cfg(target_family = "wasm")]
         cache_stamp: None,
         #[cfg(target_family = "wasm")]
+        cache_origin: Default::default(),
+        #[cfg(target_family = "wasm")]
         inline: BTreeSet::new(),
     }
 }

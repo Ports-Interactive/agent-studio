@@ -112,7 +112,7 @@ impl Replica {
 
     pub(super) fn saved(&mut self) {
         self.unsaved = Dirty::default();
-        self.drafts.unsaved.clear();
+        self.drafts.committed();
     }
 
     pub(super) fn read_row(&mut self, id: &str, bytes: &[u8]) -> Result<()> {

@@ -157,6 +157,7 @@ impl Studio {
             );
             let mut tabs = row()
                 .id("nav-tabs")
+                .gap(zoom_px(2.))
                 .role(Role::TabList)
                 .aria_label("Conversations and screens")
                 .on_key_down(cx.listener(Self::navigation_tab))
@@ -188,7 +189,10 @@ impl Studio {
                     .gap(zoom_px(6.))
                     .rounded(radius(6.))
                     .when(current, |d| {
-                        d.bg(rgb(p.fill)).border_1().border_color(rgb(p.line))
+                        d.bg(rgb(p.fill))
+                            .border_1()
+                            .border_color(rgba(token_rgba("border")))
+                            .shadow_sm()
                     })
                     .child(
                         label(name, 12., if current { p.txt } else { p.muted })
@@ -196,7 +200,15 @@ impl Studio {
                             .min_w_0()
                             .truncate(),
                     )
-                    .child(label(count.to_string(), 11., p.dim)),
+                    .child(
+                        label(
+                            count.to_string(),
+                            11.,
+                            if current { p.muted } else { p.dim },
+                        )
+                        .font_weight(FontWeight::MEDIUM)
+                        .flex_none(),
+                    ),
                 );
             }
             if let Some(view) = ws.shelf_view() {
@@ -210,19 +222,17 @@ impl Studio {
                         .when(current, |b| b.track_focus(&ws.nav.tab))
                         .tab_stop(current)
                         .h_full()
-                        .w(if wide {
-                            ui_px(89.)
-                        } else if count.is_some() {
-                            ui_px(42.)
-                        } else {
-                            ui_px(32.)
-                        })
                         .min_w_0()
+                        .when(wide, |d| d.flex_1())
+                        .when(!wide, |d| d.px(zoom_px(8.)).flex_none())
                         .justify_center()
-                        .gap(zoom_px(5.))
+                        .gap(zoom_px(6.))
                         .rounded(radius(6.))
                         .when(current, |d| {
-                            d.bg(rgb(p.fill)).border_1().border_color(rgb(p.line))
+                            d.bg(rgb(p.fill))
+                                .border_1()
+                                .border_color(rgba(token_rgba("border")))
+                                .shadow_sm()
                         })
                         .when(!wide, |d| {
                             d.child(icon(
@@ -240,7 +250,11 @@ impl Studio {
                             )
                         })
                         .when_some(count, |d, n| {
-                            d.child(label(n.to_string(), 11., p.dim).truncate())
+                            d.child(
+                                label(n.to_string(), 11., if current { p.muted } else { p.dim })
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate(),
+                            )
                         }),
                 );
             }
@@ -256,7 +270,9 @@ impl Studio {
                 );
             } else {
                 if entries.rows.is_empty() {
-                    let (glyph, line) = if !ws.query.is_empty() {
+                    let (glyph, line) = if ws.nav.search.pending() {
+                        ("search", "Searching…")
+                    } else if !ws.query.is_empty() {
                         ("search", "No matches")
                     } else if self.history {
                         ("clock", "No conversations in History")
@@ -283,6 +299,11 @@ impl Studio {
                             .child(label(line, 12., p.sub)),
                     );
                 } else {
+                    // Session titles advance at local midnight even if the
+                    // user leaves History open with no active work.
+                    if self.history && entries.expires != u64::MAX {
+                        sidebox = sidebox.child(motion::when_painted(Some(entries.expires), cx));
+                    }
                     let entity = cx.entity();
                     sidebox = sidebox.child(
                         uniform_list(

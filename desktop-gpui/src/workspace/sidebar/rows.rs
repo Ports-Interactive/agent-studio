@@ -54,7 +54,7 @@ impl Studio {
         }
         ws.nav.clock.set(Some(due));
         let instance = ws.instance.clone();
-        cx.spawn(async move |weak, app| {
+        let task = cx.spawn(async move |weak, app| {
             app.background_executor()
                 .timer(Duration::from_millis(due.saturating_sub(millis())))
                 .await;
@@ -64,8 +64,10 @@ impl Studio {
                     cx.notify()
                 }
             });
-        })
-        .detach();
+        });
+        // Replacing a distant alarm must retire it. Otherwise a live row
+        // could leave a separate midnight wake-up behind on every tick.
+        ws.nav.alarm.replace(Some(task));
     }
 
     fn reminder_row(&self, id: &str, reset: bool, index: usize, cx: &Context<Self>) -> Div {

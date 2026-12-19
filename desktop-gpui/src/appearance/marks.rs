@@ -260,7 +260,11 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
                 .flex_none()
                 .size(side + zoom_px(2.))
                 .rounded(r + zoom_px(1.))
-                .bg(rgb(palette().nav))
+                // Match the outline around the print. The translucent glyph
+                // still sees the account backing, even for an unknown model.
+                .when(account.is_some(), |d| {
+                    d.border(zoom_px(1.)).border_color(rgb(palette().nav))
+                })
                 .child(body),
         )
 }

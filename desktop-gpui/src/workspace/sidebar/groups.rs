@@ -75,7 +75,7 @@ pub(super) struct Navigation {
     pub(super) rows: Vec<Entry>,
     pub(super) count: [usize; 2],
     stamp: (u64, u64, bool),
-    expires: u64,
+    pub(super) expires: u64,
 }
 #[derive(Default)]
 pub(in crate::workspace) struct Index(RefCell<Option<Rc<Navigation>>>);
@@ -390,8 +390,9 @@ impl Workspace {
                             .find(|c| c.id == s.computer_id)
                             .map_or("", |c| c.name.as_str());
                         [self.scratch_title(d).as_str(), path, computer]
-                            .iter()
-                            .any(|label| label.to_lowercase().contains(&self.query))
+                            .join(" ")
+                            .to_lowercase()
+                            .contains(&self.query)
                     })
                 })
                 .collect::<Vec<_>>();

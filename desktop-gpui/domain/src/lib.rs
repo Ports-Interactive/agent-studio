@@ -9,6 +9,7 @@ mod drafts;
 mod encoding;
 pub mod gallery;
 pub mod instructions;
+pub mod limits;
 pub mod providers;
 pub mod replies;
 pub use encoding::PatchWriter;

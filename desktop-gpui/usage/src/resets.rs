@@ -8,7 +8,8 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
-use studio_domain::{Chat, Message, Properties, Provider, Role, Status};
+pub use studio_domain::limits::limited_reply;
+use studio_domain::{Chat, Message, Properties, Provider};
 
 pub const SETTLE: u64 = 60_000;
 const GRACE: u64 = 5 * 60_000;
@@ -103,14 +104,6 @@ pub fn named_reset_in(
             wall(today.year(), today.month(), today.day() + 1)
         }
     }
-}
-
-pub fn limited_reply(chat: &Chat) -> Option<&Message> {
-    let reply = chat.messages.last()?;
-    (reply.role == Role::Assistant
-        && reply.status == Status::Error
-        && reply_usage_limit(reply).is_some())
-    .then_some(reply)
 }
 
 pub fn planned_reset(plan: &AutoContinue) -> Option<u64> {

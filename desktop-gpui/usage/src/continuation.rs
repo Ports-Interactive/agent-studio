@@ -7,20 +7,16 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
-use studio_domain::{Block, Chat, Fleet, Message, Properties, Role, Status, iso};
+pub use studio_domain::limits::{
+    SYNTHETIC_MODEL, UsageLimit, claude_limit_line, reply_usage_limit,
+};
+use studio_domain::{Block, Chat, Fleet, Message, Properties, Role, iso};
 
 mod target;
 pub use target::{ResetTarget, scheduled_step};
 
 pub const CONTINUE_TEXT: &str = "Continue where you left off.";
-pub const SYNTHETIC_MODEL: &str = "<synthetic>";
 const READING_WAIT: u64 = 10 * 60_000;
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct UsageLimit {
-    pub revision: u64,
-    pub text: String,
-}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
@@ -33,60 +29,6 @@ pub struct AutoContinue {
     pub off: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
-}
-
-pub fn claude_limit_line(text: &str) -> bool {
-    let line = text.trim().replace('’', "'");
-    [
-        "You've hit your",
-        "You've reached your",
-        "You're out of usage credits",
-        "You're out of extra usage",
-        "Your org is out of usage",
-        "Your seat type doesn't include usage",
-        "Your seat type doesn't include extra usage",
-        "Your usage allocation has been disabled",
-        "Your group's usage limit is set to",
-    ]
-    .iter()
-    .any(|s| line.starts_with(s))
-        || line.starts_with("Fable ")
-            && line
-                .chars()
-                .take(64)
-                .collect::<String>()
-                .contains(" requires usage credits.")
-}
-
-pub fn reply_usage_limit(message: &Message) -> Option<UsageLimit> {
-    if message.role != Role::Assistant || message.status == Status::Complete {
-        return None;
-    }
-    if let Some(limit) = message.get("usageLimit").as_object() {
-        let revision = limit.get("revision")?.as_u64()?;
-        let text = limit.get("text")?.as_str()?.to_owned();
-        return (!text.is_empty() && revision <= 9_007_199_254_740_991)
-            .then_some(UsageLimit { revision, text });
-    }
-    if message.get("usage")["model"] != SYNTHETIC_MODEL {
-        return None;
-    }
-    message.blocks.iter().rev().find_map(|block| {
-        if let Block::Activity {
-            text,
-            progress: Some(_),
-            ..
-        } = block.as_ref()
-            && claude_limit_line(text)
-        {
-            Some(UsageLimit {
-                revision: 0,
-                text: text.trim().to_owned(),
-            })
-        } else {
-            None
-        }
-    })
 }
 
 pub fn auto_continue(message: &Message) -> Option<AutoContinue> {

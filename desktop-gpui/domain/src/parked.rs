@@ -128,18 +128,8 @@ impl Store {
             if chat.archived() {
                 chat.extra.insert("archived".into(), json!(false));
             }
-            if let Some(previous) = chat.messages.last_mut().filter(|m| {
-                m.role == Role::Assistant
-                    && m.get("usageLimit").is_object()
-                    && m.get("autoContinue").is_object()
-                    && m.get("autoContinue")["off"] != true
-            }) {
-                let recipe = &mut Arc::make_mut(previous).extra["autoContinue"];
-                recipe["off"] = json!(true);
-                recipe["changedAt"] = json!(message.created_at);
-            }
             chat.updated_at.clone_from(&message.created_at);
-            chat.messages.push(Arc::new(message));
+            chat.append_user(message);
             chat.messages.push(Arc::new(response));
         }
         self.follow(&id, &run)?;

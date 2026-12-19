@@ -821,7 +821,7 @@ impl Store {
             if let Some(source) = options.sent_by.label() {
                 message.extra.insert("sentBy".into(), json!(source));
             }
-            chat.messages.push(Arc::new(message));
+            chat.append_user(message);
         }
         if !options.idle {
             chat.updated_at = iso(at);

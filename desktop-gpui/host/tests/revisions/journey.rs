@@ -261,6 +261,40 @@ fn undo(host: &Client, root: &Path, fixture: &Value) {
     assert_eq!(saved["messages"][3]["filesUndone"], true);
 }
 
+fn browse_fixture(host: &Client, root: &Path) {
+    let home = root.join("home");
+    let projects = home.join("Projects");
+    fs::create_dir_all(projects.join(".git")).unwrap();
+    fs::write(home.join("file.txt"), "not a folder").unwrap();
+    let environment = call(host, "get_installation", json!({}))["id"].clone();
+    let browse = |path: &str| json!({"environmentId":environment,"path":path});
+    let listing = call(host, "list_folders", browse(""));
+    assert_eq!(listing["path"], json!(home));
+    let places = listing["places"].as_array().unwrap();
+    assert!(places
+        .iter()
+        .any(|p| p["kind"] == "home" && p["path"] == json!(home)));
+    assert!(places
+        .iter()
+        .any(|p| p["kind"] == "folder" && p["path"] == json!(projects)));
+    let entries = listing["entries"].as_array().unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| e["name"] == "Projects" && e["repository"] == true));
+    assert!(!entries.iter().any(|e| e["name"] == "file.txt"));
+    let sibling = root.parent().unwrap().join("other-project");
+    fs::create_dir(&sibling).unwrap();
+    assert!(
+        error(host, "list_folders", browse(sibling.to_str().unwrap())).contains("test profile")
+    );
+    assert!(error(
+        host,
+        "list_folders",
+        json!({"environmentId":id(),"path":""})
+    )
+    .contains("isolated"));
+}
+
 pub(super) fn journey() {
     let area = tempfile::tempdir().unwrap();
     prepare(area.path());
@@ -268,6 +302,7 @@ pub(super) fn journey() {
     let root = area.path().join("profile");
     let cli = area.path().join("cli");
     let host = Client::start_with_cli_dir(&root, &cli).unwrap();
+    browse_fixture(&host, &root);
     imports(&host, &root, &data);
     undo(&host, &root, &data);
     host.shutdown();

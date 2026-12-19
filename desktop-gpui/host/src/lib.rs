@@ -136,6 +136,8 @@ const HELPER: &str = "--studio-native-host";
 static STARTUP_PROBE: &str = "--check-startup";
 #[cfg(unix)]
 const DOWNLOADS: &str = "--studio-native-downloads";
+#[cfg(unix)]
+const HOME: &str = "--studio-folder-home";
 
 /// Returns false for a normal GUI launch. Helper processes must never open a window.
 pub fn run_helper() -> bool {
@@ -161,6 +163,15 @@ pub fn run_helper() -> bool {
     let root = args.next().map(std::path::PathBuf::from);
     let window = args.next().and_then(|id| id.to_str()?.parse::<u32>().ok());
     let cli = args.next().map(std::path::PathBuf::from);
+    #[cfg(unix)]
+    let cli = if cli.as_deref() == Some(std::path::Path::new(HOME)) {
+        if let Some(home) = args.next().map(std::path::PathBuf::from) {
+            let _ = profile::FOLDER_HOME.set(home);
+        }
+        args.next().map(std::path::PathBuf::from)
+    } else {
+        cli
+    };
     #[cfg(unix)]
     let (cli, downloads) = if cli.as_deref() == Some(std::path::Path::new(DOWNLOADS)) {
         (None, args.next().map(std::path::PathBuf::from))

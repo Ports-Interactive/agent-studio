@@ -304,7 +304,15 @@ fn mirror(from: &Path, to: &Path) {
                     assert_eq!(text.matches(check).count(),1,"Review process ownership changes");
                     text=text.replace(check,"if current.pid == app || crate::profile::owns_window(current.pid) {");
                 },
-                Some("folders.rs") => guard(&mut text, "environment_distribution", " if (crate::profile::cli_directory().is_some() || crate::installed::active()) && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }"),
+                Some("folders.rs") => {
+                    guard(&mut text, "environment_distribution", " if (crate::profile::cli_directory().is_some() || crate::installed::active()) && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }");
+                    guard(&mut text, "native_listing", " crate::profile::check_listing(&path)?;");
+                    replace_once(&mut text,
+                        r#"std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)"#,
+                        "crate::profile::browser_home()");
+                    replace_once(&mut text,"if !child.is_dir() {","if crate::profile::check_listing(&child).is_err() || !child.is_dir() {");
+                    replace_once(&mut text,"(path.is_dir() && seen.insert(text.to_lowercase()))","(crate::profile::check_listing(&path).is_ok() && path.is_dir() && seen.insert(text.to_lowercase()))");
+                }
                 // The 1.x elevated process calculates *installed* LocalAppData. An isolated
                 // profile can link with its own permissions or use reference sharing only.
                 Some("linking.rs") => guard(&mut text, "request_permission", " if crate::profile::scoped() { return Err(\"Windows did not grant file links. Enable Developer Mode to share these files.\".into()); }"),

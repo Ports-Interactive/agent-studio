@@ -26,6 +26,8 @@ const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
 static FIXTURES: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 static WINDOW: OnceLock<u32> = OnceLock::new();
+#[cfg(unix)]
+pub(super) static FOLDER_HOME: OnceLock<PathBuf> = OnceLock::new();
 
 pub(super) fn scoped() -> bool {
     ROOT.get().is_some()
@@ -43,6 +45,56 @@ pub(super) fn mode(root: &Path) -> Option<Mode> {
     } else {
         Mode::Private
     })
+}
+
+/// Only the folder picker uses the real Home. Provider programs, model
+/// context, session imports and their child processes retain the isolated
+/// HOME, USERPROFILE, APPDATA and XDG environment prepared below.
+pub(crate) fn browser_home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if !scoped() {
+        // Legacy native_listing unit tests have no helper process. Test
+        // launchers create the disposable home under their temporary root.
+        return Some(env::temp_dir().join("home"));
+    }
+    let root = ROOT.get()?;
+    browser_target(mode(root), root, || {
+        // FOLDERID_Profile resolves the shell user's Home independently of
+        // this worker's deliberately different USERPROFILE.
+        #[cfg(windows)]
+        {
+            dirs::home_dir()
+        }
+        #[cfg(unix)]
+        {
+            FOLDER_HOME.get().cloned()
+        }
+        #[cfg(not(any(unix, windows)))]
+        None
+    })
+}
+
+fn browser_target(
+    mode: Option<Mode>,
+    root: &Path,
+    resolve: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match mode {
+        Some(Mode::Private) => resolve().filter(|path| path.is_absolute()),
+        Some(Mode::Fixtures) => Some(root.join("home")),
+        Some(Mode::Installed) | None => None,
+    }
+}
+
+pub(crate) fn check_listing(path: &Path) -> Result<(), String> {
+    if let Some(root) = ROOT.get() {
+        match mode(root) {
+            Some(Mode::Fixtures) => repository::directories(root, path)?,
+            Some(Mode::Private) => {}
+            Some(Mode::Installed) | None => return Err("Folder browser unavailable.".into()),
+        }
+    }
+    Ok(())
 }
 
 /// The helper manages CLI processes but its parent owns the window, renderer,
@@ -394,6 +446,9 @@ pub(super) fn configure(
     }
     #[cfg(unix)]
     if mode == Mode::Private && !cfg!(test) {
+        if let Some(home) = dirs::home_dir().filter(|path| path.is_absolute()) {
+            command.arg(crate::HOME).arg(home);
+        }
         // Resolve macOS Downloads or XDG_DOWNLOAD_DIR on the window's
         // startup worker before HOME is changed in the child process. Keep
         // this path out of the environment inherited by providers and tools.
@@ -474,6 +529,36 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_home_only_consults_the_shell_for_a_normal_desktop() {
+        let area = tempfile::tempdir().unwrap();
+        let profile = area.path().join("profile");
+        let shell = area.path().join("desktop-home");
+        let blocked = || panic!("unexpected system Home lookup");
+        assert_eq!(browser_target(None, &profile, blocked), None);
+        assert_eq!(
+            browser_target(Some(Mode::Installed), &profile, blocked),
+            None
+        );
+        assert_eq!(
+            browser_target(Some(Mode::Fixtures), &profile, blocked),
+            Some(profile.join("home"))
+        );
+        assert_eq!(
+            browser_target(Some(Mode::Private), &profile, || Some(shell.clone())),
+            Some(shell)
+        );
+        assert_eq!(
+            browser_target(Some(Mode::Private), &profile, || Some("relative".into())),
+            None
+        );
+        for (name, path) in environment(&profile) {
+            if matches!(name, "HOME" | "USERPROFILE") {
+                assert_eq!(path, profile.join("home"));
+            }
+        }
+    }
     #[test]
     fn opening_the_window_refuses_foreign_settings_before_the_writer_starts() {
         let temp = tempfile::tempdir().unwrap();

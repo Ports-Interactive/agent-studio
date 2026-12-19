@@ -4,7 +4,9 @@ use crate::{Account, Connection, Environment, Fields, Fleet, Meta, Provider, new
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+mod computer;
 mod labels;
+pub use computer::{ComputerChange, ComputerEdit};
 
 pub const COLORS: [&str; 10] = [
     "red", "orange", "yellow", "green", "teal", "blue", "violet", "pink", "brown", "gray",

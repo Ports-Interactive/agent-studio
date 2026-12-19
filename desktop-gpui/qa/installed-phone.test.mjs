@@ -1,24 +1,53 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { approve, checkProposal, nativeSelection, selection } from './installed-approval.mjs';
+import { approve, checkCut, checkProposal, nativeSelection, selection } from './installed-approval.mjs';
 
 test('native Plan requires authorized Codex and excludes every other test mode', () => {
   const consent = '--use-installed-login';
   const args = ['codex', consent, '--plan'];
   assert.deepEqual(nativeSelection(args), {
-    provider: 'codex', plan: true, compact: false, structured: false, haiku: false,
+    provider: 'codex', plan: true, compact: false, structured: false, haiku: false, rewind: false,
   });
   for (const argv of [
     [], ['codex', '--plan'], ['gemini', consent, '--plan'], ['claude', consent, '--plan'],
     ['claude', consent, '--haiku', '--plan'], ['codex', consent, '--structured', '--compact'],
     ['gemini', consent, '--structured'], ['other', consent],
-    ...['--haiku', '--compact', '--structured', '--plan', '--webkit', '--profile', 'prompt']
+    ...['--haiku', '--compact', '--structured', '--plan', '--rewind', '--webkit', '--profile', 'prompt']
       .map((extra) => [...args, extra]),
   ]) assert.throws(() => nativeSelection(argv));
   assert.throws(() => selection(args));
   assert(nativeSelection(['claude', consent, '--compact', '--haiku']).compact);
   assert(nativeSelection(['claude', consent, '--haiku', '--structured']).structured);
   assert(nativeSelection(['codex', consent, '--structured']).structured);
+});
+
+test('live cut requires its own Codex mode and a continued native lineage without fallback', () => {
+  const flag = '--use-installed-login';
+  const mode = '--rewind';
+  assert(nativeSelection(['codex', flag, mode]).rewind);
+  for (const argv of [
+    ['codex', mode], ['gemini', flag, mode], ['claude', flag, mode],
+    ...[mode, '--structured', '--plan', '--compact'].map((v) => ['codex', flag, mode, v]),
+  ]) assert.throws(() => nativeSelection(argv));
+  const prompt = { id: 'a' };
+  const kept = { id: 'b', runId: 'one' };
+  const answer = { id: 'f', runId: 'three', blocks: [] };
+  const original = { id: 'chat', messages: [prompt, kept, { id: 'c' }, { id: 'd', runId: 'two' }] };
+  const revised = { id: 'chat', messages: [prompt, kept, { id: 'e' }, answer] };
+  const first = { thread: 'initial', turn: 'a', run: 'one' };
+  const second = { thread: 'new', turn: 'b', run: 'three' };
+  const before = { id: 'initial', turns: [first] };
+  const after = { id: 'new', ancestors: ['initial'], turns: [first, second] };
+  const passes = (a, b) => Object.values(checkCut(original, before, a, b)).every(Boolean);
+  assert(passes(revised, after));
+  for (const patch of [
+    { id: 'initial' }, { ancestors: [] }, { turns: [first] }, { turns: [second] },
+    { turns: [first, { ...second, thread: 'other' }] },
+  ]) assert(!passes(revised, { ...after, ...patch }));
+  assert(!passes(original, after));
+  assert(!passes({ ...revised, rewind: {} }, after));
+  answer.blocks.push({ progress: { id: 'studio-session-rewound' } });
+  assert(!passes(revised, after));
 });
 
 test('only a single complete exact verified proposal may reach Implement', () => {

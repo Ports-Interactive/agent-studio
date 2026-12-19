@@ -9,21 +9,43 @@ export function nativeSelection(argv) {
   const structured = provider !== 'gemini' && options.includes('--structured');
   const compact = provider !== 'gemini' && options.includes('--compact');
   const plan = provider === 'codex' && options.includes('--plan');
+  const rewind = provider === 'codex' && options.includes('--rewind');
   if (
     !['codex', 'claude', 'gemini'].includes(provider) ||
     flag !== '--use-installed-login' ||
     new Set(options).size !== options.length ||
-    [plan, structured, compact].filter(Boolean).length > 1 ||
+    [plan, structured, compact, rewind].filter(Boolean).length > 1 ||
     options.some(
       (option) =>
         !(option === '--haiku' && haiku) &&
         !(option === '--structured' && structured) &&
         !(option === '--compact' && compact) &&
-        !(option === '--plan' && plan),
+        !(option === '--plan' && plan) &&
+        !(option === '--rewind' && rewind),
     )
   )
     throw Error('Specify a provider and --use-installed-login only with authorization to use its quota.');
-  return { provider, haiku, structured, compact, plan };
+  return { provider, haiku, structured, compact, plan, rewind };
+}
+
+// Inspect the disposable profile only. These flags may appear in the
+// report. Thread, session, turn and prompt content stay local.
+export function checkCut(original, before, revised, after) {
+  const [first, kept, removed, discarded] = original.messages;
+  const [, previous, replacement, answer] = revised.messages;
+  const origin = before.turns?.find((t) => t.run === kept.runId && t.thread === before.id);
+  const descendant = after.turns?.find((t) => t.run === answer.runId && t.thread === after.id);
+  return {
+    sameChat: original.id === revised.id && first.id === revised.messages[0].id &&
+      kept.id === previous.id && kept.runId === previous.runId,
+    replaced: revised.messages.length === 4 && !revised.rewind &&
+      replacement.id !== removed.id && answer.id !== discarded.id && answer.runId !== discarded.runId,
+    branched: !!before.id && !!after.id && before.id !== after.id && after.ancestors?.[0] === before.id,
+    inherited: !!origin?.turn && after.turns?.some((t) => t.run === origin.run &&
+      t.thread === origin.thread && t.turn === origin.turn) === true,
+    fresh: !!descendant?.turn && descendant.turn !== origin?.turn,
+    noReplay: Array.isArray(answer.blocks) && !answer.blocks.some((b) => b.progress?.id === 'studio-session-rewound'),
+  };
 }
 
 export function checkProposal(proposal, step) {

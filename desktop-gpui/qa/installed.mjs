@@ -20,9 +20,9 @@ import assert from 'node:assert/strict';
 
 import { installedEnvironment } from './installed-environment.mjs';
 import { preferences } from './preferences.mjs';
-import { checkProposal, nativeSelection } from './installed-approval.mjs';
+import { checkCut, checkProposal, nativeSelection } from './installed-approval.mjs';
 
-const { provider, haiku, structured, compact, plan } = nativeSelection(process.argv.slice(2));
+const { provider, haiku, structured, compact, plan, rewind } = nativeSelection(process.argv.slice(2));
 if (process.platform !== 'win32') throw Error('Requires Windows.');
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const base = resolve(cwd, '../artifacts/gpui');
@@ -45,7 +45,7 @@ const test = {
 process.chdir(output);
 const desktop = hiddenDesktop(test);
 const geometry = join(profile, 'tmp', 'geometry.json');
-const report = { provider, structured, compact, plan, auth: 'pending', models: 0, replies: [], closed: false };
+const report = { provider, structured, compact, plan, rewind, auth: 'pending', models: 0, replies: [], closed: false };
 let pid, handle, state, window;
 const alive = () => {
   if (!pid) return false;
@@ -229,8 +229,8 @@ async function configureOutput() {
   await until('save schema', (s) => !s.panel && !s.saving && !s.instructions.dialog);
 }
 
-function expectedOutput(text) {
-  if (!structured) return text === nonce;
+function expectedOutput(text, expected) {
+  if (!structured) return text === expected;
   try {
     const value = JSON.parse(text);
     return value?.word === nonce && value.count === 3 && Object.keys(value).length === 2;
@@ -242,13 +242,16 @@ function expectedOutput(text) {
 const nonce = 'WILLOW' + randomBytes(5).toString('hex').toUpperCase();
 // Only compare identities in our own profile. Never emit the session or transcript.
 let session;
-function binding(chat) {
+function sessionRecord(chat) {
   assert(/^[a-f\d-]{36}$/i.test(chat.id));
   const path = realpathSync(join(profile, 'native-sessions', chat.id + '.json'));
   assert.equal(dirname(path), join(profile, 'native-sessions'));
-  const { id } = JSON.parse(readFileSync(path, 'utf8'));
-  assert(typeof id === 'string' && id.length > 0, 'Missing session identity');
-  return id;
+  const record = JSON.parse(readFileSync(path, 'utf8'));
+  assert(typeof record.id === 'string' && record.id.length > 0, 'Missing session identity');
+  return record;
+}
+function binding(chat) {
+  return sessionRecord(chat).id;
 }
 async function compactChat() {
   await press('usage-strip');
@@ -361,7 +364,64 @@ async function proposedPlan() {
   assert(Object.values(result).every(Boolean), 'Expected completed implementation with preserved draft');
 }
 
-async function send(number, prompt) {
+async function exerciseCut() {
+  const discarded = 'MAPLE' + randomBytes(5).toString('hex').toUpperCase();
+  const echo = (word) =>
+    'Repeat only this exact word. No tools, punctuation, formatting or other text. ' + word;
+  await send(1, echo(nonce));
+  await send(2, echo(discarded), discarded);
+  const original = saved();
+  const before = sessionRecord(original);
+  assert(report.replies.every((r) => r.sameSession && r.usage));
+  const action = 'rewind-' + original.messages[2].id;
+  async function cut() {
+    await press(action);
+    await until('rewound composer', (s) => !s.saving && !s.busyHistory &&
+      s.messages === 2 && s.draft === echo(discarded).length && s.rewound);
+    const snapshot = saved();
+    assert(snapshot.rewind.removed.length === 2 &&
+      snapshot.rewind.removed[0].id === original.messages[2].id);
+  }
+  await cut();
+  await press('undo-rewind');
+  await until('restore the original history', (s) => !s.saving && !s.busyHistory &&
+    s.messages === 4 && !s.draft && !s.rewound && s.controls[action]);
+  const restored = saved();
+  assert(restored.messages.every((m, i) => m.id === original.messages[i].id) &&
+    binding(restored) === before.id);
+  await cut();
+  await press('composer-text');
+  windowInput('selectall');
+  windowInput('backspace');
+  await until('replace the removed prompt', (s) => !s.draft);
+  const replacement = 'Return just the most recent test word I supplied for you to repeat. ' +
+    'Do not use tools. Reply with the word only.';
+  await send(2, replacement);
+  const revised = saved();
+  const after = sessionRecord(revised);
+  const result = {
+    ...checkCut(original, before, revised, after),
+    request: revised.messages[2].blocks[0].text === replacement,
+    counted: report.replies[2].usage,
+  };
+  report.cut = result;
+  console.log(provider, 'rewind and replace', JSON.stringify(result));
+  assert(Object.values(result).every(Boolean), 'Expected a native cut with the kept turn');
+  session = after.id;
+  await close();
+  report.closed = false;
+  await start();
+  if (!state.messages) {
+    if (!state.controls['open-' + original.id]) await press('History');
+    await press('open-' + original.id);
+  }
+  await until('restore branch', (s) => s.messages === 4 && !s.saving && !s.rewound);
+  await send(3, 'Repeat the previous word once more, without formatting or tools.');
+  assert(report.replies[3].sameSession && report.replies[3].usage && saved().id === original.id);
+  report.branchRestored = true;
+}
+
+async function send(number, prompt, expected = nonce) {
   await typeDraft(prompt);
   await press('submit');
   await until('submit', (s) => s.messages === number * 2 && !s.draft);
@@ -396,7 +456,7 @@ async function send(number, prompt) {
                 : 'provider';
   const result = {
     status: message.status,
-    matched: expectedOutput(answer),
+    matched: expectedOutput(answer, expected),
     usage: Boolean(message.usage),
     category,
   };
@@ -445,7 +505,9 @@ async function chooseHaiku() {
 try {
   await start();
   if (haiku) await chooseHaiku();
-  if (plan) {
+  if (rewind) {
+    await exerciseCut();
+  } else if (plan) {
     await proposedPlan();
   } else if (structured) {
     await configureOutput();

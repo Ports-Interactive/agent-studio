@@ -264,6 +264,13 @@ impl<'a> Palette<'a> {
     }
 }
 
+/// Keep known assignments intact, including future colors and extension
+/// fields. Missing accounts take the same colors as a relay reconciliation.
+/// Absent or null accountColors means that no color has been selected.
+pub fn assign_account_colors(stored: &Value, fleet: &Value) -> Result<Value> {
+    colors(stored, stored, fleet)
+}
+
 fn colors(merged: &Value, remote: &Value, fleet: &Value) -> Result<Value> {
     let palette = Palette::from(fleet);
     let remote = indexed("accountColors", remote)?;
@@ -395,6 +402,44 @@ mod tests {
         assert_eq!(out["queuedMessages"], json!([{"id":"x","held":true}]));
         assert_eq!(out["workflows"][0]["name"], "remote");
         assert_eq!(out["workflows"][1]["name"], "local (conflict copy)");
+    }
+    #[test]
+    fn opening_assigns_connections_first_and_keeps_present_and_future_account_colors() {
+        let mut fleet = json!({
+            "accounts":[{"id":"c","provider":"codex"},{"id":"b","provider":"codex"},{"id":"a","provider":"claude"}],
+            "connections":[{"accountId":"c","environmentId":"desktop"},{"accountId":"b","environmentId":"desktop"}]
+        });
+        let expected = json!([
+            {"accountId":"a","color":"green"},
+            {"accountId":"b","color":"blue"},
+            {"accountId":"c","color":"orange"}
+        ]);
+        for missing in [&Value::Null, &json!({})["accountColors"], &json!([])] {
+            assert_eq!(assign_account_colors(missing, &fleet).unwrap(), expected);
+        }
+        fleet["accounts"].as_array_mut().unwrap().reverse();
+        fleet["connections"].as_array_mut().unwrap().reverse();
+        assert_eq!(
+            assign_account_colors(&Value::Null, &fleet).unwrap(),
+            expected
+        );
+        let custom = json!([
+            {"accountId":"removed","color":"red"},
+            {"accountId":"c","color":"ultraviolet","next":{"palette":3}},
+            {"accountId":"a","color":"red","chosenAt":"2026"},
+            {"accountId":"b","color":"red"}
+        ]);
+        let opened = assign_account_colors(&custom, &fleet).unwrap();
+        assert_eq!(opened, json!([custom[2], custom[3], custom[1]]));
+        assert_eq!(assign_account_colors(&opened, &fleet).unwrap(), opened);
+        assert_eq!(
+            assign_account_colors(&custom, &Value::Null).unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            assign_account_colors(&json!([custom[1], custom[1]]), &fleet),
+            Err(Error::InvalidRequest)
+        );
     }
     #[test]
     fn folder_identity_is_platform_sensitive_and_colors_respect_explicit_choices() {

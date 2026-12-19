@@ -21,7 +21,7 @@ pub use jobs::{
     ConnectionStatus, EventCursor, Job, JobStatus, Presence, execution_host, job_target,
 };
 pub use light::restore as restore_work;
-pub use metadata::folder_icon_key;
+pub use metadata::{assign_account_colors, folder_icon_key};
 #[cfg(not(target_family = "wasm"))]
 pub use replica::{Baseline, BaselineRead};
 pub use replica::{Changes, Checkpoint, Replica};

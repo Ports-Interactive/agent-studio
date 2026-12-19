@@ -35,6 +35,7 @@ pub(super) struct Session {
     templates: Option<library::Dialog>,
     error: Option<String>,
     caret: Option<usize>,
+    comparing: bool,
 }
 impl Session {
     pub(super) fn finished(&mut self, id: &str) {
@@ -185,6 +186,22 @@ impl Studio {
             let state = &mut self.ws_mut().writing;
             state.picker = Some(picker);
             state.observer = Some(observer);
+        }
+        let starting = self.ws().starting();
+        if self.compose.read(cx).is_editable() == starting {
+            self.compose
+                .update(cx, |e, cx| e.set_readonly(starting, cx));
+        }
+        let comparing = self
+            .ws()
+            .repos
+            .view
+            .read(cx)
+            .scope()
+            .is_some_and(|s| s.runs.is_some());
+        if self.ws().writing.comparing != comparing {
+            self.ws_mut().writing.comparing = comparing;
+            self.update_hint(w, cx);
         }
         self.setup_choices(w, cx);
         self.setup_levels(w, cx);

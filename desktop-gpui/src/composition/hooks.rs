@@ -54,3 +54,41 @@ pub(super) fn open(
     }
     Ok(())
 }
+
+pub(super) struct RepositoryTools {
+    pub compare: Option<AnyElement>,
+    pub branch: Option<AnyElement>,
+}
+pub(super) fn repository_controls(
+    ws: &Workspace,
+    phone: bool,
+    target: Option<Size<Pixels>>,
+    cx: &mut Context<Studio>,
+) -> RepositoryTools {
+    if let Some(chat) = ws.selected() {
+        return RepositoryTools {
+            compare: None,
+            branch: crate::repositories::Repositories::worktree_indicator(chat, phone),
+        };
+    }
+    ws.repos.view.update(cx, |repo, cx| {
+        repo.set_compact_size(target, cx);
+        RepositoryTools {
+            compare: repo.compare_button(cx),
+            branch: repo.branch_button(cx),
+        }
+    })
+}
+pub(super) fn repository_rows(
+    ws: &Workspace,
+    cx: &mut Context<Studio>,
+) -> impl Iterator<Item = AnyElement> + use<> {
+    ws.repos.view.update(cx, |repo, cx| {
+        [repo.runs_row(cx), repo.starting(cx)].into_iter().flatten()
+    })
+}
+impl Workspace {
+    pub(super) fn starting(&self) -> bool {
+        self.selected().is_none() && self.repos.locked(&self.active)
+    }
+}

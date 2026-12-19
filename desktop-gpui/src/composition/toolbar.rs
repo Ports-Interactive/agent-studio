@@ -42,16 +42,17 @@ fn fast_tip(ws: &Workspace) -> String {
 fn action_size(phone: bool) -> Pixels {
     if phone { zoom_px(44.) } else { control_px(32.) }
 }
-fn tool_size(b: Stateful<Div>, phone: bool) -> Stateful<Div> {
-    if phone {
-        b.flex_grow(1.)
-            .flex_shrink(1.)
-            .flex_basis(zoom_px(27.))
-            .max_w(zoom_px(44.))
-            .h(zoom_px(44.))
-    } else {
-        b.size(action_size(false)).flex_none()
-    }
+fn tool_width(inside: f32, count: usize, steer: bool) -> f32 {
+    // Leave the three actions together beside Send. The remaining touch
+    // targets share space down to 28px, then wrap the group as a whole.
+    let send = 44. + 4. + 34. + 2. + 34. + 2.;
+    let steer = if steer { 34. } else { 0. };
+    ((inside - send - steer) / count.max(1) as f32 - 2.)
+        .floor()
+        .clamp(28., 44.)
+}
+fn tool_size(b: Stateful<Div>, width: Pixels, phone: bool) -> Stateful<Div> {
+    b.w(width).h(action_size(phone)).flex_none()
 }
 impl Studio {
     pub(super) fn composer_button(
@@ -181,6 +182,9 @@ impl Studio {
         let anchor = ws.writing.slider.anchor.clone();
         let mut button = self
             .composer_button("effort", "Reasoning", cx, |s, w, cx| {
+                if !options::offer_model(s.ws(), cx) || s.ws().reasoning_stops(cx).len() < 2 {
+                    return;
+                }
                 if s.ws().panel == Some(Panel::Effort) {
                     s.dismiss_panel(w, cx);
                 } else {
@@ -242,6 +246,28 @@ impl Studio {
         let p = palette();
         let small = phone || width < f32::from(ui_px(320.));
         let state = ws.send_state();
+        let levels = ws.reasoning_stops(cx);
+        let reserve_fast =
+            !ws.models.contains_key(ws.connection()) && ws.authenticated(ws.connection());
+        let tool_width = if phone {
+            let controls = 3
+                + usize::from(ws.offers_fast() || reserve_fast)
+                + ws.repos.view.read(cx).tool_count();
+            zoom_px(tool_width(
+                width / f32::from(zoom_px(1.)) - 14.,
+                controls,
+                state.show_steer,
+            ))
+        } else {
+            action_size(false)
+        };
+        let target = small.then(|| size(tool_width, action_size(phone)));
+        let repository = hooks::repository_controls(
+            ws,
+            phone,
+            phone.then(|| size(tool_width, action_size(phone))),
+            cx,
+        );
         let fast = ws.settings().flag("fastMode");
         let mut line = row()
             .w_full()
@@ -264,11 +290,7 @@ impl Studio {
                 line = line.child(driver);
             }
         } else {
-            line = line.child(self.choice_button(
-                false,
-                small.then(|| size(action_size(phone), action_size(phone))),
-                cx,
-            ));
+            line = line.child(self.choice_button(false, target, cx));
         }
         if ws.offers_fast() {
             let tip = fast_tip(ws);
@@ -293,23 +315,31 @@ impl Studio {
                         p.muted
                     },
                 ));
-            line = line.child(tool_size(b, phone));
-        } else if !ws.models.contains_key(ws.connection()) && ws.authenticated(ws.connection()) {
-            line = line.child(div().size(action_size(phone)));
+            line = line.child(tool_size(b, tool_width, phone));
+        } else if reserve_fast {
+            line = line.child(div().w(tool_width).h(action_size(phone)));
         }
+        line = line.children(repository.compare);
         let paper = self
-            .composer_button("attach-image", "Attach images", cx, Self::pick_images)
+            .composer_button("attach-image", "Attach images", cx, |s, w, cx| {
+                if !s.ws().starting() {
+                    s.pick_images(w, cx)
+                }
+            })
             .tooltip(|w, cx| Tooltip::new("Attach images").build(w, cx))
             .child(icon("paperclip", 17., p.muted));
         let templates = self
             .composer_button("templates", "Templates", cx, |s, w, cx| {
-                s.show_panel(Panel::Templates, w, cx)
+                if !s.ws().starting() {
+                    s.show_panel(Panel::Templates, w, cx)
+                }
             })
             .tooltip(|w, cx| Tooltip::new("Templates").build(w, cx))
             .child(icon("file-text", 16., p.muted));
         line = line
-            .child(tool_size(paper, phone))
-            .child(tool_size(templates, phone));
+            .child(tool_size(dim(paper, !ws.starting()), tool_width, phone))
+            .child(tool_size(dim(templates, !ws.starting()), tool_width, phone))
+            .children(repository.branch);
         if state.show_steer {
             let word = width
                 >= f32::from(ui_px(if small { 450. } else { 618. })) + measure("Steer", 13., w);
@@ -357,7 +387,6 @@ impl Studio {
                     .child(dim(b, state.steer || state.steering)),
             );
         }
-        let levels = ws.reasoning_stops(cx);
         let group = row()
             .ml_auto()
             .gap(zoom_px(if phone { 2. } else { 5. }))
@@ -368,9 +397,10 @@ impl Studio {
                 small.then(|| size(zoom_px(34.), action_size(phone))),
                 cx,
             ))
-            .when(levels.len() > 1, |d| {
-                d.child(self.level_button(small, phone, &levels, cx))
-            })
+            .child(dim(
+                self.level_button(small, phone, &levels, cx),
+                levels.len() > 1 && options::offer_model(ws, cx),
+            ))
             .child(
                 self.submit_button(state, phone, cx)
                     .ml(zoom_px(if phone { 4. } else { 6. })),
@@ -416,7 +446,9 @@ impl Studio {
                     ),
             );
         }
-        area = area.children(self.goal_strip(narrow, cx));
+        area = area
+            .children(self.goal_strip(narrow, cx))
+            .children(hooks::repository_rows(ws, cx));
         let mut queued = ws.store.queue(&ws.active).peekable();
         if queued.peek().is_some() {
             let mut list = col()
@@ -648,5 +680,30 @@ impl Studio {
             .flex_none()
             .pb(zoom_px(if phone { 5. } else { 14. }))
             .child(area)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool_width;
+
+    #[test]
+    fn phone_keeps_send_group_together_and_uses_available_space() {
+        for width in [320., 360., 375., 390., 430., 480.] {
+            for (count, steer) in [(3, false), (4, true), (5, false), (6, false)] {
+                let space = width - 20. - 14.;
+                let tool = tool_width(space, count, steer);
+                let used = (tool + 2.) * count as f32 + 120. + if steer { 34. } else { 0. };
+                assert!((28.0..=44.).contains(&tool));
+                if width == 320. && count == 6 {
+                    assert!(
+                        used > space,
+                        "Wrap the send group below the tools on a small screen"
+                    );
+                } else {
+                    assert!(used <= space, "{width}/{count}/{steer} uses {used}");
+                }
+            }
+        }
     }
 }

@@ -127,7 +127,8 @@ impl Workspace {
             .and_then(|a| a.pending.as_deref());
         let stop = busy
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
-        let send = !uploads
+        let send = !self.repos.locked(&self.active)
+            && !uploads
             && !waiting
             && !stopping
             && pending.is_none()
@@ -184,6 +185,9 @@ impl Workspace {
         }
     }
     pub(in crate::workspace) fn composer_hint(&self) -> String {
+        if self.writing.comparing {
+            return "Describe the task…".into();
+        }
         let name = self.settings().provider.name();
         let flow = self
             .fresh

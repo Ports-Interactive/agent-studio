@@ -91,7 +91,7 @@ fn face(icon: AnyElement, label_text: &str, open: bool, small: bool) -> AnyEleme
         ))
         .into_any_element()
 }
-fn offer_model(ws: &Workspace, cx: &App) -> bool {
+pub(super) fn offer_model(ws: &Workspace, cx: &App) -> bool {
     ws.ready
         && !ws.worker(cx)
         && (cfg!(target_family = "wasm") || ws.selected().is_some() || ws.location().is_some())

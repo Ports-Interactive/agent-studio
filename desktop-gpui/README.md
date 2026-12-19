@@ -67,7 +67,7 @@ Open [workspace sign-in](http://127.0.0.1:4382/) or [the offline demonstration](
 ### Physical iPhone comparison
 
 1. Serve the site on a dedicated trusted HTTPS origin reachable from the phone. Use separate review origins and isolated test workspaces for GPUI and Svelte. For authenticated testing route each origin's `/v1/` to its local test relay. Keep the existing PWA and production relay unchanged.
-2. The static server accepts `GPUI_HOST` (LAN address), `GPUI_CERT` and `GPUI_KEY` (paths to trusted TLS files outside the site), and optional `GPUI_PORT` and `GPUI_BASE`. It binds only to loopback by default. On other static hosts, preserve the [viewer response headers](web/serve.mjs), serve WebAssembly as `application/wasm` and declare `Content-Encoding: gzip` for precompressed responses.
+2. The static server accepts `GPUI_HOST` (LAN address), `GPUI_CERT` and `GPUI_KEY` (paths to trusted TLS files outside the site), and optional `GPUI_PORT` and `GPUI_BASE`. It binds only to loopback by default. On other static hosts, preserve the [viewer response headers](web/serve.mjs), serve WebAssembly as `application/wasm` and negotiate the `.br`, `.gz` and plain files. Keep `Vary: Accept-Encoding`. Set `Content-Encoding` to `br` or `gzip` only for the matching representation. The installation worker verifies the decoded public program.
 3. In Safari, check **Install app** before login, use **Share → Add to Home Screen**, launch from the icon and sign into the test workspace. Check both orientations, swipe navigation, scrolling a long reply, selecting text across blocks, copy and paste, the software keyboard, safe areas and the send controls.
 4. Switch apps and lock the phone with a draft and a partly read chat. Return and check the draft and reading position. Try offline relaunch, reconnect, revocation and a cold launch after iOS discards the page. Verify the sign-in boundary before accessing workspace data. Check notifications, badge clearing, launch time and memory behavior on the same phone with both PWAs. Record device, OS version and installed versus tab mode. Desktop WebKit does not settle these checks. The owner decides which PWA to use.
 
@@ -78,6 +78,9 @@ Build the site first. From the repository root, install the test dependencies on
 ```powershell
 Set-Location desktop-gpui
 cargo clippy --release --locked --target wasm32-unknown-unknown -- -D warnings
+node --test qa/encoding.test.mjs
+node qa/module-fallback.mjs
+node qa/module-cache.mjs
 node qa/web.mjs
 ```
 

@@ -91,12 +91,13 @@ export async function localRelay() {
     await context.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
-      if (url.origin === origin && !url.search) {
+      if (url.origin === origin) {
         if (url.pathname.startsWith(path)) {
-          const f = files.get(url.pathname.slice(path.length) || 'index.html');
+          // Match complete static URLs including a build's module digest.
+          const f = files.get((url.pathname.slice(path.length) || 'index.html') + url.search);
           if (f) return route.fulfill({ contentType: f[0], body: f[1] });
         }
-        if (allow.includes(url.pathname)) {
+        if (!url.search && allow.includes(url.pathname)) {
           try {
             const posted = req.postDataBuffer();
             const method = req.method();

@@ -3,6 +3,32 @@ const prefix = 'studio-gpui-' + self.registration.scope + '-';
 const version = prefix + '__VERSION__';
 const resources = __RESOURCES__;
 const fonts = __FONT_FILES__;
+const binary = 'studio_bg.wasm';
+const wasmQuery = '?v=__STUDIO_WASM_ID__';
+const binaryPath = binary + wasmQuery;
+const bootstrap = 'studio-bootstrap-' + self.registration.scope;
+
+function isPublic(response, url) {
+  return response?.status === 200 && !response.redirected && response.url === url.href &&
+    !/\b(?:private|no-store)\b/i.test(response.headers.get('Cache-Control') ?? '');
+}
+
+async function reuseModule(url, integrity) {
+  // The HTTP cache can decline to retain a large module, even with
+  // force-cache. Accept only the exact build and only the static scope.
+  // Another page could have written to Cache Storage in the meantime.
+  try {
+    const staged = await caches.match(url, { cacheName: bootstrap });
+    if (!isPublic(staged, url)) return;
+    const data = await staged.clone().arrayBuffer();
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    if ('sha256-' + btoa(String.fromCharCode(...hash)) === integrity) return staged;
+  } catch {
+    // Private browsing or a cache eviction may leave no staging entry.
+  } finally {
+    await caches.delete(bootstrap).catch(() => {});
+  }
+}
 self.addEventListener('install', (event) => {
   // Cache only the exact static bytes named by this build. Never follow a
   // redirect to a login or cache a private response from a paired session.
@@ -14,22 +40,20 @@ self.addEventListener('install', (event) => {
       const fresh = !(await caches.has(version));
       const cache = await caches.open(version);
       const writes = Object.entries(resources).map(async ([name, integrity]) => {
-        const url = new URL(name, self.registration.scope);
-        const response = await fetch(url, {
+        const module = name === binary;
+        const url = new URL(module ? binaryPath : name, self.registration.scope);
+        const cached = module && await reuseModule(url, integrity);
+        const response = cached || await fetch(url, {
           cache: 'reload',
           credentials: 'omit',
           redirect: 'error',
           mode: 'same-origin',
           integrity,
         });
-        if (
-          response.status !== 200 ||
-          response.redirected ||
-          response.url !== url.href ||
-          /\bprivate\b/i.test(response.headers.get('Cache-Control') ?? '')
-        )
-          throw Error('Shell asset unavailable.');
-        await cache.put(url, response);
+        if (!isPublic(response, url)) throw Error('Shell asset unavailable.');
+        // The versioned shell stores only the canonical manifest path.
+        // The response retains its exact content-addressed origin URL.
+        await cache.put(new URL(name, self.registration.scope), response);
       });
       if ((await Promise.allSettled(writes)).some((entry) => entry.status === 'rejected')) {
         if (fresh) await caches.delete(version);
@@ -73,6 +97,7 @@ self.addEventListener('fetch', (event) => {
   // go to the network and cannot read or update the static shell cache.
   if (
     url.search &&
+    !(path === binary && url.search === wasmQuery) &&
     (path !== 'index.html' ||
       request.mode !== 'navigate' ||
       [...url.searchParams.keys()].some((k) => k !== 'qa' && k !== 'demo'))

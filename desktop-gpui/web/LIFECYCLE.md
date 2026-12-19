@@ -12,6 +12,8 @@ The browser's online signal, the relay connection and the execution computer are
 
 The app holds a one-shot browser prompt until the user requests installation. It waits for the choice, blocks duplicate presses and ignores any stale response after installation or a session change. Phones with no prompt get Home Screen guidance. Desktop browsers also check the public Windows installer manifest. The download path is fixed on the same origin. A stale response to an earlier dialog cannot change a later dialog. The app observes both the prompt and the choice immediately. WebKit reported an unhandled rejection when the GPUI task attached the error handler on its first poll, even though the dialog later showed the right error. Installed mode removes the installation action at sign-in and in the sidebar.
 
+The first page requests the main module under a URL containing the digest of its exact build. An uncontrolled page can offer its integrity-checked response to the installer through a temporary cache scoped to this installation. That cache holds only the static module. The worker checks the response URL, status, redirect and cache policy and verifies the bytes again. If another tab won the race, the entry is stale or storage is unavailable, it fetches the exact build with integrity checking. It retires the temporary cache and stores the public module under its canonical path. A running worker serves only its own build query or the canonical path. Authorization, range and relay requests bypass it.
+
 A real worker update installs an integrity-checked set of public assets. It remains waiting until all windows controlled by the old worker close. Activation retires only the old scope's shell cache and out-of-date optional fonts. A failed update leaves the previous working build available. No workspace or attachment responses enter the shell cache.
 
 ## Local verification
@@ -20,6 +22,9 @@ Run these from the repository root. Use the disposable lab only. The WebAssembly
 
 ```powershell
 node desktop-gpui/web/build.mjs
+node --test desktop-gpui/qa/encoding.test.mjs
+node desktop-gpui/qa/module-fallback.mjs
+node desktop-gpui/qa/module-cache.mjs
 node desktop-gpui/qa/install.mjs
 node desktop-gpui/qa/availability.mjs
 node desktop-gpui/qa/update-worker.mjs
@@ -28,6 +33,7 @@ node desktop-gpui/qa/notification-permissions.mjs
 node desktop-gpui/qa/rejected-actions.mjs
 ```
 
+- `encoding.test.mjs` checks negotiation, stale precompressed files and decoded bytes. `module-fallback.mjs` supplies stale, missing, private and current staging entries in separate scopes. `module-cache.mjs` counts actual delivery of the main program, inspects shell keys, checks bypasses and relaunches offline in both browsers.
 - `install.mjs` exercises desktop sign-in, offline status, missing, delayed and failed responses, retry, the fixed installer path, prompt rejection, dismissal and installation. It downloads only a small synthetic file. It never executes it.
 - `availability.mjs` uses a fresh 1.x relay and the 112-chat Svelte test workspace. It checks mobile fallback guidance, the signed-in installation action, an offline Claude chat, a login-required heartbeat and subsequent host expiry. It measures the warning and scrolls the toolbar with touch via the Chromium DevTools protocol and synthetic pointer events in WebKit. A second 320px tab keeps the installer open through server session expiry and a delayed rejection.
 - `update-worker.mjs` serves the actual GPUI bundle and a second static revision in memory at a nested path. Two controlled windows, one signed in, must retain the previous worker until both close. A third observer outside its scope checks activation. The test restarts the real relay and fails requests for static assets, then first the entire API and then just the revision endpoint. The new cache must start the sign-in page while offline, automatically recover the original draft when the checks pass and honor explicit sign-out across reload. Chromium also reports installation eligibility through its DevTools protocol.

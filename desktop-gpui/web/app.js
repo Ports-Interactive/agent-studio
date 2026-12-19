@@ -189,15 +189,45 @@ window.studioHost = {
     });
   },
 };
-try {
-  const { default: start } = await import('./studio.js');
-  const wasm = await start();
-  if (inspect) window.wasmMemory = () => wasm.memory.buffer.byteLength;
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .register('./sw.js')
-      .catch((error) => console.error('Offline cache unavailable', error));
+// The first document starts before it has a controller. Offer its
+// verified public binary to the installer, without making the interface
+// wait for disk IO. The service worker independently checks its digest.
+const scope = new URL('./', import.meta.url);
+const bootstrap = 'studio-bootstrap-' + scope.href;
+const wasmUrl = new URL('studio_bg.wasm?v=__STUDIO_WASM_ID__', scope);
+const register = 'serviceWorker' in navigator && !scope.pathname.startsWith('/v1/');
+const stage = register && !navigator.serviceWorker.controller && 'caches' in window;
+async function install(copy) {
+  await copy;
+  try {
+    const registration = await navigator.serviceWorker.register('./sw.js');
+    if (registration.installing) return;
+  } catch (error) {
+    console.error('Offline cache unavailable', error);
   }
+  if (copy) await caches.delete(bootstrap).catch(() => {});
+}
+
+try {
+  const [{ default: start }, moduleResponse] = await Promise.all([
+    import('./studio.js'),
+    fetch(wasmUrl, {
+      mode: 'same-origin',
+      credentials: 'omit',
+      redirect: 'error',
+      ...(stage ? { integrity: '__STUDIO_WASM_INTEGRITY__' } : {}),
+    }),
+  ]);
+  if (moduleResponse.status !== 200) throw Error('WebAssembly module unavailable.');
+  let copy;
+  if (stage && moduleResponse.url === wasmUrl.href &&
+      !/\b(?:private|no-store)\b/i.test(moduleResponse.headers.get('Cache-Control') ?? '')) {
+    const binary = moduleResponse.clone();
+    copy = caches.open(bootstrap).then(cache => cache.put(wasmUrl, binary)).catch(() => {});
+  }
+  if (register) void install(copy);
+  const wasm = await start({ module_or_path: moduleResponse });
+  if (inspect) window.wasmMemory = () => wasm.memory.buffer.byteLength;
 } catch (error) {
   console.error(error);
   failed('Agent Studio could not start.');

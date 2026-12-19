@@ -9,7 +9,8 @@ import {
   existsSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { browserEntry } from './entry.mjs';
+import { precompress } from './encoding.mjs';
 import { fileURLToPath } from 'node:url';
 import { buildSurfaces } from '../surfaces/assets.mjs';
 import { buildUsage } from '../usage/assets.mjs';
@@ -55,6 +56,11 @@ execFileSync(
   ],
   { stdio: 'inherit' },
 );
+// Include the identity of the exact module in both its page request and
+// the installer's integrity-checked fetch. No second copy of the binary is
+// needed in the release directory.
+const wasmBytes = readFileSync(join(out, 'studio_bg.wasm'));
+const { id: programId, integrity: programIntegrity, script } = browserEntry(wasmBytes);
 const files = ['index.html', 'app.js', 'manifest.webmanifest'];
 for (const name of files) copyFileSync('web/' + name, join(out, name));
 // Optional faces stay outside the Wasm binary and the install manifest.
@@ -67,7 +73,7 @@ for (const name of readdirSync('assets/fonts').sort()) {
   const file = 'font-' + id + '-' + name;
   fonts[name] = file;
   writeFileSync(join(out, file), bytes);
-  writeFileSync(join(out, file + '.gz'), gzipSync(bytes));
+  precompress(out, file, bytes);
 }
 writeFileSync(
   join(out, 'appearance.js'),
@@ -89,15 +95,15 @@ const worker = readFileSync('web/sw.js', 'utf8').replace(
 );
 const hash = createHash('sha256').update(worker);
 const alerts = await buildAlerts(includePush());
-writeFileSync(join(out, 'app.js'), alerts.page + readFileSync(join(out, 'app.js'), 'utf8'));
-const program = worker + alerts.worker;
+writeFileSync(join(out, 'app.js'), alerts.page + script);
+const program = worker.replace('__STUDIO_WASM_ID__', programId) + alerts.worker;
 hash.update(alerts.worker);
 const resources = {};
 for (const file of files) {
-  const bytes = readFileSync(join(out, file));
-  resources[file] = integrity(file, bytes);
+  const bytes = file === 'studio_bg.wasm' ? wasmBytes : readFileSync(join(out, file));
+  resources[file] = file === 'studio_bg.wasm' ? programIntegrity : integrity(file, bytes);
   hash.update(file).update(bytes);
-  if (/\.(js|wasm)$/.test(file)) writeFileSync(join(out, file + '.gz'), gzipSync(bytes));
+  if (/\.(js|wasm)$/.test(file)) precompress(out, file, bytes);
 }
 writeFileSync(
   join(out, 'sw.js'),
@@ -105,5 +111,5 @@ writeFileSync(
     .replace('__VERSION__', hash.digest('hex'))
     .replace('__RESOURCES__', JSON.stringify(resources)),
 );
-writeFileSync(join(out, 'sw.js.gz'), gzipSync(readFileSync(join(out, 'sw.js'))));
+precompress(out, 'sw.js', readFileSync(join(out, 'sw.js')));
 console.log('Built', out);

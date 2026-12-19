@@ -3,6 +3,7 @@ import { createServer as secureServer } from 'node:https';
 import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { representations } from './encoding.mjs';
 import { headers, policies } from '../surfaces/assets.mjs';
 
 const frames = await policies();
@@ -27,12 +28,26 @@ function serve(req, res, base) {
     !mime
   )
     return res.writeHead(404).end();
-  const gzip =
-    /\.(js|wasm|ttf|otf)$/.test(file) &&
-    /(^|,)\s*gzip\s*(,|$)/i.test(req.headers['accept-encoding'] ?? '');
-  const source = join(root, file + (gzip ? '.gz' : ''));
-  const stat = statSync(source, { throwIfNoEntry: false });
+  const plain = join(root, file);
+  let stat = statSync(plain, { throwIfNoEntry: false });
   if (!stat?.isFile()) return res.writeHead(404).end();
+  const options = representations(req.headers['accept-encoding'], /\.(js|wasm|ttf|otf)$/.test(file));
+  let source, coding;
+  for (const name of options) {
+    if (name === 'identity') {
+      source = plain;
+      break;
+    }
+    const path = plain + (name === 'br' ? '.br' : '.gz');
+    const variant = statSync(path, { throwIfNoEntry: false });
+    if (variant?.isFile() && variant.mtimeMs >= stat.mtimeMs) {
+      source = path;
+      coding = name;
+      stat = variant;
+      break;
+    }
+  }
+  if (!source) return res.writeHead(406, { Vary: 'Accept-Encoding' }).end();
   res.writeHead(200, {
     'Content-Type': mime,
     'Content-Length': stat.size,
@@ -40,7 +55,7 @@ function serve(req, res, base) {
     'X-Content-Type-Options': 'nosniff',
     ...headers(file, frames),
     Vary: 'Accept-Encoding',
-    ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+    ...(coding ? { 'Content-Encoding': coding } : {}),
   });
   if (req.method === 'HEAD') return res.end();
   createReadStream(source)

@@ -277,12 +277,31 @@ impl Repositories {
         self.showing = Some(repository);
     }
 
+    pub fn tool_count(&self) -> usize {
+        usize::from(self.showing.is_some()) + usize::from(self.scope.is_some())
+    }
+
+    /// The phone composer fits the command row to the available width. Keep
+    /// the picker trigger, hit area and comparison action in the same grid.
+    pub fn set_compact_size(&mut self, requested: Option<Size<Pixels>>, cx: &mut Context<Self>) {
+        let height = controls::button_height();
+        let compact = requested.unwrap_or_else(|| size(height, height));
+        if self.compact_size == Some(compact) {
+            return;
+        }
+        self.compact_size = Some(compact);
+        self.picker
+            .update(cx, |p, cx| p.set_compact_size(Some(compact), cx));
+        cx.notify();
+    }
+
     pub fn branch_button(&self, _cx: &Context<Self>) -> Option<AnyElement> {
         self.showing.as_ref()?;
         Some(
             div()
                 .relative()
                 .size(controls::button_height())
+                .when_some(self.compact_size, |d, s| d.w(s.width).h(s.height))
                 .flex_none()
                 .child(self.picker.clone())
                 .children(self.marks.at("branch"))
@@ -330,6 +349,7 @@ impl Repositories {
         let button = command("compare", "Compare", ButtonKind::Quiet)
             .relative()
             .size(controls::button_height())
+            .when_some(self.compact_size, |d, s| d.w(s.width).h(s.height))
             .flex_none()
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .when(on, |d| d.bg(rgba(token_rgba("accent-soft"))))

@@ -133,6 +133,19 @@ impl Server {
             .unwrap_or_default();
         if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
+        } else if latest.contains("[sidebar-progress]") {
+            self.message("Checking the timetable", "commentary");
+            self.update(
+                "turn/plan/updated",
+                json!({"explanation":"Confirm the departure.",
+                "plan":[{"step":"Read the timetable","status":"completed"},
+                    {"step":"Check transfers","status":"inProgress"},
+                    {"step":"Post the route","status":"pending"}]}),
+            );
+            self.update(
+                "item/started",
+                json!({"item":{"id":id(),"type":"contextCompaction"}}),
+            );
         } else if latest.contains("[history]") {
             let command = id();
             self.update(

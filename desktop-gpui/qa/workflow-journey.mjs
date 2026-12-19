@@ -203,11 +203,15 @@ export async function workflowRun({ until, press, shot }, approved) {
   await shot('workflow-history');
 }
 
-async function viewer(engine, relay, out, check, approve) {
+export async function workflowViewer(engine, relay, out, exercise) {
+  assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const browser = await launch(engine);
   try {
     const context = await browser.newContext(phone);
     const page = await context.newPage();
+    await context.route(/^https?:\/\//, (route) =>
+      new URL(route.request().url()).origin === relay.origin ? route.continue() : route.abort(),
+    );
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.name));
     const until = async (test, reason, ms = 30000) => {
@@ -267,11 +271,7 @@ async function viewer(engine, relay, out, check, approve) {
     await pause(200);
     await press('pair');
     await until((s) => s.ready && s.controls?.['open-nav'], 'Verified viewer');
-    await press('open-nav');
-    await press('nav-workflow');
-    await workflowRun({ until, press, shot }, approve);
-    await receipt(check, approve);
-    console.log(engine.name(), 'verified saved workflow', approve ? 'approval' : 'rejection');
+    await exercise({ until, press, shot, page, name: engine.name() });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
@@ -286,6 +286,13 @@ export async function exerciseWorkflows({ relay, out, until, press, shot }) {
   await press('nav-agent');
   for (const engine of [chromium, webkit]) {
     if (process.env.STUDIO_TEST_WEB && process.env.STUDIO_TEST_WEB !== engine.name()) continue;
-    await viewer(engine, relay, out, check, engine === webkit);
+    await workflowViewer(engine, relay, out, async ({ until, press, shot }) => {
+      const approve = engine === webkit;
+      await press('open-nav');
+      await press('nav-workflow');
+      await workflowRun({ until, press, shot }, approve);
+      await receipt(check, approve);
+      console.log(engine.name(), 'verified saved workflow', approve ? 'approval' : 'rejection');
+    });
   }
 }

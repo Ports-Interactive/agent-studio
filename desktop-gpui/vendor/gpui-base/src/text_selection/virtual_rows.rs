@@ -6,11 +6,13 @@
 use super::*;
 
 type ReadRows = Rc<dyn Fn(&str, Range<usize>, &str, &mut App) -> String>;
+type ReadSlice = Rc<dyn Fn(Range<(usize, usize)>) -> String>;
 
 #[derive(Default)]
 struct Document {
     current: Cell<Option<Frame>>,
     read: RefCell<Option<ReadRows>>,
+    literal: RefCell<Option<ReadSlice>>,
 }
 
 #[derive(Clone, Copy)]
@@ -32,6 +34,15 @@ impl VirtualListSelection {
     /// so that the caller can reject stale indices after a splice.
     pub fn read_rows(&self, f: impl Fn(&str, Range<usize>, &str, &mut App) -> String + 'static) {
         self.0.read.replace(Some(Rc::new(f)));
+    }
+
+    /// Opt into a literal document with one plain text run per line. The caller
+    /// owns one immutable document per handle. It receives the logical row and
+    /// displayed UTF-8 byte offset of each endpoint, in reading order, and can
+    /// copy the exact source including tabs, line endings and empty lines.
+    /// The callback runs on Copy, without mounting or visiting intervening rows.
+    pub fn read_slice(&self, f: impl Fn(Range<(usize, usize)>) -> String + 'static) {
+        self.0.literal.replace(Some(Rc::new(f)));
     }
 
     /// Wrap each item returned by the list's render callback. The key must
@@ -421,6 +432,52 @@ impl WindowSelectionState {
             anchor: absolute(a, snapshot.anchor()),
             cursor: absolute(c, snapshot.cursor()),
         });
+    }
+
+    /// Return None for normal lists. Never fall back to joining fragments of
+    /// a stale or partially retired literal document.
+    pub(super) fn literal_selection(&self, cx: &App) -> Option<String> {
+        let anchor = self.anchor.as_ref()?.entity_id()?;
+        let items = self.participants.borrow();
+        let doc = &items.get(&anchor)?.position()?.row.doc.0;
+        let read = doc.literal.borrow().clone()?;
+        let project = |id| {
+            let item = items.get(&id)?;
+            let row = &item.position()?.row;
+            if !Rc::ptr_eq(doc, &row.doc.0) {
+                return None;
+            }
+            let participant = item.participant.upgrade()?;
+            let runs = participant.read(cx).runs.borrow();
+            let [run] = runs.as_slice() else { return None };
+            let snapshot = self.participant_snapshot(id)?;
+            let points = snapshot.window_points()?;
+            let range =
+                selection_range_for_run(run, points.anchor, points.cursor).or_else(|| {
+                    match snapshot.coverage() {
+                        // Endpoints at the start or end of a line may contribute
+                        // only the adjacent delimiter, including an empty line.
+                        TextSelectionCoverage::ToEnd => Some(run.text.len()..run.text.len()),
+                        TextSelectionCoverage::FromStart => Some(0..0),
+                        _ => None,
+                    }
+                })?;
+            Some((row.index, range))
+        };
+        let selected = || {
+            let cursor = self.cursor.as_ref()?.entity_id()?;
+            let (a, first) = project(anchor)?;
+            if cursor == anchor {
+                return Some((a, first.start)..(a, first.end));
+            }
+            let (b, last) = project(cursor)?;
+            if a < b {
+                Some((a, first.start)..(b, last.end))
+            } else {
+                Some((b, last.start)..(a, first.end))
+            }
+        };
+        Some(selected().map(|range| read(range)).unwrap_or_default())
     }
 
     pub(super) fn row_copies(&self, cx: &App) -> Option<Vec<CopyItem>> {

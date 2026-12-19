@@ -2374,7 +2374,8 @@ impl WindowSelectionState {
 
     #[cfg(test)]
     fn selected_text(&self, cx: &mut App) -> String {
-        resolve_copy_items(self.copy_items(cx), cx)
+        self.literal_selection(cx)
+            .unwrap_or_else(|| resolve_copy_items(self.copy_items(cx), cx))
     }
 
     /// Whether the current endpoints take in at least one character of some
@@ -3654,11 +3655,28 @@ impl TextSelection {
 
     /// Returns the currently selected text in logical document order.
     pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
+        Self::read_text(window, cx, false)
+    }
+
+    pub(crate) fn clipboard_text(window: &mut Window, cx: &mut App) -> String {
+        Self::read_text(window, cx, true)
+    }
+
+    fn read_text(window: &mut Window, cx: &mut App, trim_prose: bool) -> String {
         let Some(state) = live_text_selection_state(window, cx) else {
             return String::new();
         };
-        let items = state.read(cx).copy_items(cx);
-        resolve_copy_items(items, cx)
+        let selection = state.read(cx);
+        if let Some(text) = selection.literal_selection(cx) {
+            return text;
+        }
+        let items = selection.copy_items(cx);
+        let text = resolve_copy_items(items, cx);
+        if trim_prose {
+            text.trim().to_owned()
+        } else {
+            text
+        }
     }
 
     /// Returns whether the window has a geometry selection or any participant

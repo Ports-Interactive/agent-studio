@@ -2125,6 +2125,7 @@ dependencies = [
  "serde_json",
  "studio-domain",
  "studio-host",
+ "studio-portability",
  "studio-relay",
  "tempfile",
  "tokio",
@@ -2132,6 +2133,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -2183,6 +2185,16 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "winreg",
+]
+
+[[package]]
+name = "studio-portability"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

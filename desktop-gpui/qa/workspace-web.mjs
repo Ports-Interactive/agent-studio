@@ -309,6 +309,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--sync-recovery')) {
+        const { recoverSettings } = await import('../src/administration/qa/recovery.mjs');
+        await recoverSettings({ relay, press:button, until, state, shot:screen, type:text=>page.keyboard.insertText(text), page, name, saved:desktop.saved });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--administration')) {
         const { administration } = await import('../src/administration/qa/journey.mjs');
         await administration({ relay, press:button, until, state, shot:screen, raw:text=>page.keyboard.insertText(text), page, engine:name });

@@ -711,6 +711,7 @@ impl Studio {
             report["balance"] = self.balance_probe(cx);
             report["instructions"] = ws.instructions.report();
             report["administration"] = self.administration_probe(cx);
+            report["sync"] = self.relay_probe();
             report["data"] = ws.portability.report(cx);
             report["lightChats"] = json!(ws.store.order().iter().filter(|id|ws.store.is_light(id)).count());
             report["loadingChat"] = json!(ws.store.is_light(&ws.active));

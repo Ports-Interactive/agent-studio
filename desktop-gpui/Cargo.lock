@@ -7376,6 +7376,7 @@ dependencies = [
  "serde_json",
  "studio-domain",
  "studio-host",
+ "studio-portability",
  "studio-relay",
  "tempfile",
  "tokio",
@@ -7383,6 +7384,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]

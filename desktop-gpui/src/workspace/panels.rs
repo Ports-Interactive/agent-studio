@@ -438,7 +438,7 @@ impl Studio {
             Panel::Effort => return self.reasoning_popover(cx),
             Panel::Templates => return self.template_dialog(width, height, cx),
             Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
-            Panel::Relay => ("Workspace", self.relay_panel(cx), 460.),
+            Panel::Relay => self.relay_panel(cx),
             Panel::Folder => return self.folder_dialog(width, height, cx),
             Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
         };

@@ -17,6 +17,7 @@ pub(super) struct Link {
     #[cfg(target_family = "wasm")]
     install: signed_out::Install,
     pub(super) bridge: Option<Bridge>,
+    sync: pairing::SyncPanel,
     phase: Option<Phase>,
     detail: String,
     pub(super) binding: Option<Binding>,
@@ -291,6 +292,7 @@ impl Studio {
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
                     ws.cancel_login_sessions();
                     ws.reset_administration();
+                    ws.link.sync = Default::default();
                     ws.link.binding = None;
                     ws.link.computers.clear();
                     ws.balance.changed();
@@ -316,6 +318,10 @@ impl Studio {
                 ws.link.phase = Some(phase);
                 ws.link.detail = detail;
             }
+            Event::SyncStatus(status) => {
+                self.relay_sync_status(status, cx);
+                return Ok(());
+            }
             Event::Ready {
                 binding,
                 environment_id,
@@ -326,6 +332,7 @@ impl Studio {
                 }
                 ws.environment = environment_id;
                 ws.reset_administration();
+                ws.link.sync = Default::default();
                 ws.link.binding = Some(binding);
                 ws.link.detail.clear();
                 self.read_alerts(true, w, cx);

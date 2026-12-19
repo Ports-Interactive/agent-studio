@@ -540,7 +540,18 @@ async function paired() {
       const { nativeNavigation }=await import('./navigation.mjs');
       navigation=await nativeNavigation({send,press,until,input,shot,saved,state:()=>frame.state});
     }
+    if (process.argv.includes('--sync-recovery')) {
+      await send('Conversation before settings changes');
+      await until(s => s.outcome === 'complete' && !s.saving, 'Synthetic chat for backup');
+    }
     await pairDesktop(relay);
+    if (process.argv.includes('--sync-recovery') && !process.argv.includes('--web-only')) {
+      const { recoverSettings } = await import('../src/administration/qa/recovery.mjs');
+      await recoverSettings({ relay, press, shot, input, profile, saved, state: () => frame.state,
+        type: text => desktop.type(handle,text,18),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--administration') && !process.argv.includes('--web-only')) {
       const { administration } = await import('../src/administration/qa/journey.mjs');
       await administration({ relay, press, shot, input, state: () => frame.state,
@@ -1063,7 +1074,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
-    balance || viewerRevisions || process.argv.includes('--administration') ||
+    balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--instructions') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
@@ -1243,6 +1254,7 @@ try {
         '--history',
         '--instructions',
         '--administration',
+        '--sync-recovery',
         '--portability',
         '--screens',
         '--reports',

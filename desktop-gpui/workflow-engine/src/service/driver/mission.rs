@@ -42,9 +42,7 @@ enum Action {
         opening: bool,
         inbox: HashSet<String>,
     },
-    Switch {
-        to: String,
-    },
+    Switch(AccountSwitch),
 }
 
 fn due(at: &Option<String>, now: u64) -> bool {
@@ -99,7 +97,7 @@ impl Driver {
 
     pub(super) fn mission_reply(
         &mut self,
-        _host: &Host<'_>,
+        host: &Host<'_>,
         request: Request,
         result: Result<Value, String>,
     ) {
@@ -160,7 +158,7 @@ impl Driver {
                     }
                 }
             }
-            Action::Switch { to } => {
+            Action::Switch(change) => {
                 let Some(index) = self
                     .run
                     .sessions
@@ -169,9 +167,11 @@ impl Driver {
                 else {
                     return;
                 };
-                match result {
+                match result.and_then(|_| change.committed(host.chat(&conversation))) {
                     Ok(_) => {
+                        let to = change.connection_id;
                         self.run.sessions[index].connection_id = Some(to.clone());
+                        self.run.sessions[index].retry_at = None;
                         if let Some(agent) = self
                             .run
                             .agents
@@ -186,7 +186,9 @@ impl Driver {
                             "The orchestrator continues on another account",
                             None,
                         );
-                        self.send_turn(index, MISSION_RESUME.into(), false);
+                        if self.run.status == "running" {
+                            self.send_turn(index, MISSION_RESUME.into(), false);
+                        }
                     }
                     Err(error) => {
                         self.run.sessions[index].retry_at = Some(iso(self.now + MINUTE));

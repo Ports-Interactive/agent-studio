@@ -34,9 +34,7 @@ enum StepOp {
         wait: bool,
         steering: Option<String>,
     },
-    Switch {
-        connection: String,
-    },
+    Switch(AccountSwitch),
     StartJob {
         environment: String,
     },
@@ -319,9 +317,9 @@ impl Driver {
                     self.settle_agent(&id, "running", None);
                 }
             }
-            StepOp::Switch { connection } => {
+            StepOp::Switch(change) => {
                 result?;
-                self.switched(host, index, connection)?;
+                self.switched(host, index, change)?;
             }
             StepOp::Child => {
                 let id = self.run.activations[index]

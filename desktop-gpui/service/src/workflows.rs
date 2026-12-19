@@ -308,9 +308,8 @@ impl Controller {
             }
             "switchAccount" => {
                 let chat = chat.ok_or("That chat is no longer here.")?;
-                let mut settings = chat.settings.clone();
+                let settings = studio_workflow::switched_settings(chat, &args)?;
                 let account = field(&args, "connectionId")?;
-                settings.connection_id = Some(account.to_owned());
                 self.store
                     .meta
                     .fleet

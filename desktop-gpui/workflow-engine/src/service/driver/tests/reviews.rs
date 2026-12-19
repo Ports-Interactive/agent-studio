@@ -83,12 +83,30 @@ impl Scene {
 
     fn switched(&mut self, d: &mut Driver, chat: &str, next: &str) {
         let (key, args) = self.take(d, "switchAccount");
-        assert_eq!(args, json!({"conversationId":chat, "connectionId":next}));
+        let original = &self.world.chats[chat];
+        assert_eq!(
+            args,
+            json!({"conversationId":chat,"connectionId":next,"from":original.settings.connection_id,"provider":"claude","after":original.messages.last().unwrap().id})
+        );
+        let settings = switched_settings(original, &args).unwrap();
+        assert_eq!(settings.connection_id.as_deref(), Some(next));
+        let mut other = (**original).clone();
+        other.id = new_id();
+        assert!(switched_settings(&other, &args).is_err());
+        let mut moved = (**original).clone();
+        moved.settings.connection_id = Some(new_id());
+        assert!(switched_settings(&moved, &args).is_err());
+        let mut later = (**original).clone();
+        let last = Arc::make_mut(later.messages.last_mut().unwrap());
+        last.status = Status::Running;
+        assert!(switched_settings(&later, &args).is_err());
+        let last = Arc::make_mut(later.messages.last_mut().unwrap());
+        last.status = Status::Complete;
+        last.id = new_id();
+        assert!(switched_settings(&later, &args).is_err());
         assert!(!called(d, "sendToChat"));
         assert!(!d.events.iter().any(|e| e.kind == "account"));
-        Arc::make_mut(self.world.chats.get_mut(chat).unwrap())
-            .settings
-            .connection_id = Some(next.into());
+        Arc::make_mut(self.world.chats.get_mut(chat).unwrap()).settings = settings;
         d.answer(&key, Ok(Value::Null));
         self.tick(d);
         let order = d

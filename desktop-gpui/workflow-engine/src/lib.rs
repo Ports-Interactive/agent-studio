@@ -12,6 +12,7 @@ mod prompts;
 mod run;
 mod schedule;
 mod service;
+mod switch;
 mod templates;
 mod watch;
 pub use merge::*;
@@ -20,6 +21,9 @@ pub use prompts::*;
 pub use run::*;
 pub use schedule::*;
 pub use service::WorkflowService;
+#[cfg(not(target_family = "wasm"))]
+use switch::AccountSwitch;
+pub use switch::switched_settings;
 pub use templates::*;
 pub use watch::*;
 mod store;

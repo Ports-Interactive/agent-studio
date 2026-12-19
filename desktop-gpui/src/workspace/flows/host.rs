@@ -246,9 +246,11 @@ impl Studio {
                 self.flow_result(key, Ok(Value::Null), cx);
             }
             "switchAccount" => {
-                let mut settings = chat.ok_or("That chat is no longer here.")?.settings.clone();
+                let settings = studio_workflow::switched_settings(
+                    chat.ok_or("That chat is no longer here.")?,
+                    &args,
+                )?;
                 let connection = required(&args, "connectionId")?;
-                settings.connection_id = Some(connection.into());
                 ws.store
                     .meta
                     .fleet

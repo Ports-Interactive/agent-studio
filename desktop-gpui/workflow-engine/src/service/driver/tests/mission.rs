@@ -270,6 +270,56 @@ fn timers_answers_and_child_workflow_gather_without_blocking_other_work() {
     assert!(d.run.inbox.is_empty());
 }
 #[test]
+fn an_inflight_switch_cannot_start_a_new_turn_on_a_paused_stopped_or_moved_mission() {
+    for mode in ["pause", "stop", "stale"] {
+        let mut s = Scene::new();
+        let (mut d, me) = s.dynamic();
+        let before = s.world.chats[&me].settings.connection_id.clone();
+        let alternate = s.add("Backup", Provider::Claude);
+        s.reply(&me)
+            .finish(Status::Error, Some("You've hit your usage limit."), None);
+        s.tick(&mut d);
+        let (request, _) = s.take(&mut d, "switchAccount");
+        if mode != "stale" {
+            s.command(&mut d, mode);
+            Arc::make_mut(s.world.chats.get_mut(&me).unwrap())
+                .settings
+                .connection_id = Some(alternate.clone());
+        }
+        d.answer(&request, Ok(Value::Null));
+        s.tick(&mut d);
+        assert!(!d.effects.iter().any(|e| matches!(
+            e,
+            Effect::Call {
+                method: "sendToChat" | "switchAccount",
+                ..
+            }
+        )));
+        if mode == "pause" {
+            assert_eq!(d.run.sessions[0].connection_id, Some(alternate));
+            // Pause is durable. A new lease holder must not move the same
+            // conversation back to the account that hit its limit.
+            let mut restored = Driver::new(d.id.clone(), d.run, 2, s.now);
+            s.command(&mut restored, "resume");
+            assert_eq!(
+                s.accepted(&mut restored, "sendToChat")["conversationId"],
+                me
+            );
+            s.tick(&mut restored);
+            assert!(!restored.effects.iter().any(|e| matches!(
+                e,
+                Effect::Call {
+                    method: "sendToChat" | "switchAccount",
+                    ..
+                }
+            )));
+        } else {
+            assert_eq!(d.run.sessions[0].connection_id, before);
+        }
+    }
+}
+
+#[test]
 fn account_exhaustion_then_three_turn_errors_rotate_session_on_same_driver() {
     let mut s = Scene::new();
     let (mut d, me) = s.dynamic();

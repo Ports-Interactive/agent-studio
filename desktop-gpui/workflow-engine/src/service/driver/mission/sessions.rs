@@ -60,6 +60,18 @@ impl Driver {
             if last.status != Status::Complete {
                 if limited(last) {
                     let settings = &chat.settings;
+                    // A saved switch can outlive this driver or arrive while paused.
+                    // Resume on the replacement instead of switching straight back.
+                    if last
+                        .settings
+                        .as_ref()
+                        .is_some_and(|before| before.connection_id != settings.connection_id)
+                        && host.readiness(settings, chat.location.as_ref()).is_ok()
+                        && host.exhausted(settings).is_none()
+                    {
+                        self.send_turn(i, MISSION_RESUME.into(), false);
+                        return;
+                    }
                     self.refresh_usage(settings.connection_id.as_deref(), settings.provider);
                     let next = self
                         .least_used(
@@ -78,12 +90,9 @@ impl Driver {
                     }) {
                         let to = other.connection_id.expect("chosen connection");
                         self.change();
-                        self.dispatch_mission(
-                            &id,
-                            Action::Switch { to: to.clone() },
-                            "switchAccount",
-                            json!({"conversationId":id,"connectionId":to}),
-                        );
+                        let change = AccountSwitch::new(chat, to);
+                        let args = json!(change);
+                        self.dispatch_mission(&id, Action::Switch(change), "switchAccount", args);
                         return;
                     }
                     if self.run.sessions[i].retry_at.is_none() {

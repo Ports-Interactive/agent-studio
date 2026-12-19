@@ -79,11 +79,12 @@ impl Driver {
         if limited {
             step.resume = Some(true);
         }
+        let change = AccountSwitch::new(chat, id);
         self.request(
             index,
             "switchAccount",
-            json!({"conversationId":chat.id,"connectionId":id}),
-            StepOp::Switch { connection: id },
+            json!(change),
+            StepOp::Switch(change),
         );
         true
     }
@@ -94,14 +95,15 @@ impl Driver {
         &mut self,
         host: &Host<'_>,
         index: usize,
-        connection: String,
+        change: AccountSwitch,
     ) -> Result<(), String> {
-        let chat = self.run.activations[index]
-            .conversation_id
-            .as_deref()
-            .and_then(|id| host.chat(id))
-            .filter(|c| c.settings.connection_id.as_ref() == Some(&connection))
-            .ok_or("The chat’s account changed before the step could continue.")?;
+        let chat = change.committed(
+            self.run.activations[index]
+                .conversation_id
+                .as_deref()
+                .and_then(|id| host.chat(id)),
+        )?;
+        let connection = change.connection_id;
         let title = if let Some(agent) = self
             .run
             .agents

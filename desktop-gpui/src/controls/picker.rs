@@ -16,6 +16,7 @@ impl EventEmitter<Opened> for Picker {}
 impl EventEmitter<FooterPressed> for Picker {}
 
 type Trigger = Rc<dyn Fn(Option<&Choice>, bool, bool) -> AnyElement>;
+type Inspect = Rc<dyn Fn(usize, &Choice) -> AnyElement>;
 type Leading = Rc<dyn Fn(&Choice) -> AnyElement>;
 type Aside = Rc<dyn Fn(&Choice, bool) -> AnyElement>;
 
@@ -38,7 +39,7 @@ pub struct Picker {
     searchable: bool,
     icon_only: bool,
     compact_size: Option<Size<Pixels>>,
-    inspect: Option<Leading>,
+    inspect: Option<Inspect>,
     align_end: bool,
     fallback: bool,
     disabled: bool,
@@ -213,7 +214,7 @@ impl Picker {
         self
     }
     /// Optional geometry-only child, for pointer tests of virtualized rows.
-    pub fn inspect_options(mut self, f: impl Fn(&Choice) -> AnyElement + 'static) -> Self {
+    pub fn inspect_options(mut self, f: impl Fn(usize, &Choice) -> AnyElement + 'static) -> Self {
         self.inspect = Some(Rc::new(f));
         self
     }
@@ -704,7 +705,7 @@ impl Picker {
             .px(zoom_px(9.))
             .rounded(radius(6.))
             .when_some(self.inspect.as_ref(), |d, probe| {
-                d.relative().child(probe(c))
+                d.relative().child(probe(index, c))
             })
             .child(line);
         if let Some((_, aside)) = &self.aside

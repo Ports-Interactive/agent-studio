@@ -686,30 +686,13 @@ impl Store {
         )
     }
 
-    fn start_message(
-        &mut self,
-        id: &str,
-        input: Option<Input>,
-        options: RunOptions,
+    fn prepare_reply(
+        &self,
+        chat: &Chat,
+        options: &RunOptions,
         implementation: bool,
         at: u64,
-    ) -> Result<Run, String> {
-        let chat = self.get(id).ok_or("Chat unavailable.")?;
-        if chat.running().is_some() {
-            return Err("Reply already running.".into());
-        }
-        if self.is_light(id) {
-            return Err("Loading saved work.".into());
-        }
-        if let Some(input) = &input {
-            input.validate(&chat.settings)?;
-        } else if !options.compact
-            && options.goal.is_none()
-            && options.review.is_none()
-            && chat.messages.is_empty()
-        {
-            return Err("No messages.".into());
-        }
+    ) -> Result<PreparedReply, String> {
         let conn = self
             .meta
             .fleet
@@ -741,6 +724,45 @@ impl Store {
                 json!(format!("{} · {}", env.name, account.name)),
             );
         }
+        Ok(PreparedReply {
+            response,
+            run_id,
+            connection_id,
+            environment_id,
+            instructions,
+        })
+    }
+    fn start_message(
+        &mut self,
+        id: &str,
+        input: Option<Input>,
+        options: RunOptions,
+        implementation: bool,
+        at: u64,
+    ) -> Result<Run, String> {
+        let chat = self.get(id).ok_or("Chat unavailable.")?;
+        if chat.running().is_some() {
+            return Err("Reply already running.".into());
+        }
+        if self.is_light(id) {
+            return Err("Loading saved work.".into());
+        }
+        if let Some(input) = &input {
+            input.validate(&chat.settings)?;
+        } else if !options.compact
+            && options.goal.is_none()
+            && options.review.is_none()
+            && chat.messages.is_empty()
+        {
+            return Err("No messages.".into());
+        }
+        let PreparedReply {
+            response,
+            run_id,
+            connection_id,
+            environment_id,
+            instructions,
+        } = self.prepare_reply(chat, &options, implementation, at)?;
         let chat = self.edit(id).expect("selected");
         if implementation {
             chat.settings.extra.remove("planMode");
@@ -911,6 +933,15 @@ impl Fleet {
     }
 }
 
+struct PreparedReply {
+    response: Message,
+    run_id: String,
+    connection_id: String,
+    environment_id: String,
+    instructions: Option<String>,
+}
+mod takeover;
+pub use takeover::Takeover;
 mod projection;
 mod recorded;
 pub use projection::StoredProjection;

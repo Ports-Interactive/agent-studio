@@ -420,7 +420,7 @@ impl Message {
             self.extra.insert("durationMs".into(), json!(ms));
         }
     }
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         uuid(&self.id)?;
         if let Some(id) = &self.run_id {
             uuid(id)?;

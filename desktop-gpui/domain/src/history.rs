@@ -236,7 +236,7 @@ pub struct RunOptions {
     pub mission: Option<Value>,
     pub workflow_assistant: bool,
     pub sent_by: TurnSource,
-    pub takeover: Option<Value>,
+    pub takeover: Option<Box<crate::Takeover>>,
 }
 impl Meta {
     pub fn provider_instructions(&self, provider: Provider) -> Option<String> {
@@ -254,7 +254,23 @@ impl Meta {
 impl Run {
     pub fn request(&self) -> Result<Value, String> {
         let chat = &self.chat;
-        let (reply, past) = chat.messages.split_last().ok_or("Missing reply.")?;
+        let mut provisional;
+        let (reply, past) = if let Some(turn) = &self.options.takeover {
+            // Materialize this private snapshot on the dispatch worker. There
+            // is no terminal edit or new message on disk before acceptance.
+            provisional = chat.messages.clone();
+            let last = provisional.last_mut().ok_or("Missing background reply.")?;
+            if chat.waiting_turn() != Some((&turn.run_id, turn.wait)) {
+                return Err("The reply is no longer waiting.".into());
+            }
+            let [user, reply] = &turn.messages;
+            turn.validate(last, &self.run_id, &reply.id)?;
+            Arc::make_mut(last).finish(Status::Complete, None, None);
+            provisional.push(user.clone());
+            (reply, provisional.as_slice())
+        } else {
+            chat.messages.split_last().ok_or("Missing reply.")?
+        };
         let agent = reply.settings.as_ref().ok_or("Missing settings.")?;
         if reply.run_id.as_deref() != Some(&self.run_id)
             || !reply.running()
@@ -315,11 +331,13 @@ impl Run {
             ("goal", &opts.goal),
             ("review", &opts.review),
             ("mission", &opts.mission),
-            ("takeOver", &opts.takeover),
         ] {
             if let Some(value) = value {
                 request[key] = value.clone();
             }
+        }
+        if let Some(turn) = &opts.takeover {
+            request["takeOver"] = json!(turn);
         }
         Ok(request)
     }

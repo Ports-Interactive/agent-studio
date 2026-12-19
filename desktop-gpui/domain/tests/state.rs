@@ -422,6 +422,154 @@ fn old_patch_never_acknowledges_new_data_and_light_restores_only_matching_work()
     assert!(!next.request().unwrap().to_string().contains("Private"));
 }
 #[test]
+fn takeover_changes_no_history_or_queue_until_the_ack_and_keeps_each_stream_on_its_own_message() {
+    for earlier_finished in [false, true] {
+        let (mut s, _, id) = fixture();
+        let first = send(&mut s, &id);
+        let old = first.run_id.as_str();
+        let item = s
+            .queue_input(&id, "Take over".into(), &new_id(), 40)
+            .unwrap();
+        assert!(
+            s.propose_takeover(&id, &item, RunOptions::default(), 42)
+                .is_err()
+        );
+        s.apply(
+            old,
+            Event::Text {
+                text: "Waiting for the report.".into(),
+            },
+        );
+        s.apply(old, Event::BackgroundWait { wait: Some(5) });
+        assert_eq!(
+            s.queue_actions(|_| QueueOwner::All).takeover,
+            [(id.clone(), item.clone())]
+        );
+        s.edit(&id).unwrap().settings.model = "another".into();
+        let rev = s.revision();
+        let run = s
+            .propose_takeover(&id, &item, RunOptions::default(), 43)
+            .unwrap();
+        let request = run.request().unwrap();
+        assert_eq!(request["takeOver"]["runId"], old);
+        assert_eq!(request["takeOver"]["wait"], 5);
+        assert_eq!(
+            request["takeOver"]["messages"][0]["blocks"][0]["text"],
+            "Take over"
+        );
+        assert_eq!(
+            request["takeOver"]["messages"][1]["tookOver"],
+            first.chat.messages[1].id
+        );
+        assert_eq!(request["messages"][1]["role"], "assistant");
+        assert_eq!(request["messages"][1]["text"], "Waiting for the report.");
+        assert_eq!(request["messages"][2]["text"], "Take over");
+        assert_eq!(s.revision(), rev);
+        assert_eq!(s.get(&id).unwrap().messages.len(), 2);
+        assert!(s.get(&id).unwrap().messages[1].running());
+        assert_eq!(s.queue(&id).count(), 1);
+        if earlier_finished {
+            s.finish_message(old, Status::Complete, None, Some(25), 47)
+                .unwrap();
+        }
+        let proposed: Takeover = decode(request["takeOver"].clone()).unwrap();
+        let mut invalid = proposed.clone();
+        Arc::make_mut(&mut invalid.messages[1])
+            .extra
+            .insert("tookOver".into(), json!(new_id()));
+        let before = s.revision();
+        assert!(
+            s.join_takeover(&id, &run.run_id, &invalid, Some(&item))
+                .is_err()
+        );
+        assert_eq!(s.revision(), before);
+        assert!(
+            s.join_takeover(&id, &run.run_id, &proposed, Some(&item))
+                .unwrap()
+        );
+        assert!(
+            !s.join_takeover(&id, &run.run_id, &proposed, Some(&item))
+                .unwrap()
+        );
+        assert_eq!(s.queue(&id).count(), 0);
+        if !earlier_finished {
+            s.apply(
+                old,
+                Event::Text {
+                    text: "First final".into(),
+                },
+            );
+            s.finish_message(old, Status::Complete, None, Some(49), 60)
+                .unwrap();
+        }
+        assert_eq!(s.get(&id).unwrap().active_run(), Some(run.run_id.as_str()));
+        s.apply(
+            &run.run_id,
+            Event::Text {
+                text: "Follow-up answer".into(),
+            },
+        );
+        s.finish_message(&run.run_id, Status::Complete, None, Some(45), 90)
+            .unwrap();
+        let chat = s.get(&id).unwrap();
+        assert_eq!(chat.messages.len(), 4);
+        assert_eq!(
+            chat.messages[1].text(),
+            if earlier_finished {
+                "Waiting for the report."
+            } else {
+                "First final"
+            }
+        );
+        assert_eq!(chat.messages[2].text(), "Take over");
+        assert_eq!(chat.messages[3].text(), "Follow-up answer");
+        chat.validate().unwrap();
+    }
+}
+
+#[test]
+fn an_idle_stretch_is_specific_to_the_account_and_process_and_ends_when_work_restarts() {
+    let (mut s, _, id) = fixture();
+    let first = send(&mut s, &id);
+    let item = s
+        .queue_input(&id, "Take over".into(), &new_id(), 20)
+        .unwrap();
+    s.apply(&first.run_id, Event::BackgroundWait { wait: Some(4) });
+    let base = s.get(&id).unwrap().settings.clone();
+    for (key, value) in [
+        ("fastMode", json!(false)),
+        ("planMode", json!(true)),
+        ("autoCompactTokens", json!(250000)),
+        ("fallbackModel", json!("other")),
+        ("outputSchema", json!("{}")),
+    ] {
+        let mut changed = base.clone();
+        changed.extra.insert(key.into(), value);
+        s.edit(&id).unwrap().settings = changed;
+        assert!(s.get(&id).unwrap().waiting_turn().is_none(), "{key}");
+        assert!(s.queue_actions(|_| QueueOwner::All).takeover.is_empty());
+    }
+    let mut other = base.clone();
+    other.connection_id = Some(new_id());
+    assert!(!base.keeps_claude_process(&other));
+    s.edit(&id).unwrap().settings = base;
+    s.apply(&first.run_id, Event::BackgroundWait { wait: None });
+    assert!(s.get(&id).unwrap().waiting_turn().is_none());
+    assert!(
+        s.propose_takeover(&id, &item, RunOptions::default(), 32)
+            .is_err()
+    );
+    s.apply(&first.run_id, Event::BackgroundWait { wait: Some(5) });
+    assert_eq!(
+        s.get(&id).unwrap().waiting_turn(),
+        Some((first.run_id.as_str(), 5))
+    );
+    s.finish_message(&first.run_id, Status::Complete, None, None, 43)
+        .unwrap();
+    assert_eq!(s.queue_actions(|_| QueueOwner::All).send, [(id, item)]);
+}
+
+#[test]
 fn only_the_execution_computer_dispatches_unless_the_peer_predates_shared_queues() {
     let (mut s, id, _) = fixture();
     let desktop = s.meta.fleet.environments[0].id.clone();

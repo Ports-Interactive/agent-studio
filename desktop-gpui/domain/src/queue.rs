@@ -60,6 +60,7 @@ pub struct QueueActions {
     pub hold: HashSet<String>,
     /// At most one item for each ready chat, in the order it was written.
     pub send: Vec<(String, String)>,
+    pub takeover: Vec<(String, String)>,
 }
 
 impl Store {
@@ -113,6 +114,12 @@ impl Store {
                 continue;
             }
             if chat.running().is_some() {
+                if chat.waiting_turn().is_some()
+                    && let Some(item) = open.iter().min_by_key(|item| (&item.at, &item.id))
+                    && item.mentions_fit(chat)
+                {
+                    actions.takeover.push((id.to_owned(), item.id.clone()));
+                }
                 continue;
             }
             let complete = chat

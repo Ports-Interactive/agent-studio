@@ -839,4 +839,12 @@ pub fn run() {
     for line in io::stdin().lock().lines() {
         server.respond(serde_json::from_str(&line.unwrap()).unwrap());
     }
+    if super::home()
+        .parent()
+        .unwrap()
+        .join(".fixture-retirements")
+        .is_file()
+    {
+        record("CODEX_HOME", json!({"method":"test/eof"}));
+    }
 }

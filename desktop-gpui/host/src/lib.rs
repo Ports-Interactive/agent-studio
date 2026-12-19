@@ -12,6 +12,7 @@ extern crate self as tauri_plugin_opener;
 pub use http;
 pub use url::Url;
 
+mod authority;
 mod client;
 mod diagnostics;
 mod durable;

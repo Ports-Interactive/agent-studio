@@ -1,6 +1,6 @@
 //! Keep the upstream account resolution, not a second command parser.
 //! These narrow seams fail at build time if an upstream signature moves.
-use super::{guard, replace_once};
+use super::replace_once;
 use std::path::Path;
 
 pub(super) fn mirror(file: &Path, text: &mut String) {
@@ -20,12 +20,6 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
             text,
             console,
             "let script=crate::terminal::console(login_script(&exe,directory))?;",
-        );
-    } else if file.ends_with("src/saved.rs") {
-        guard(
-            text,
-            "keep_fleet",
-            " crate::terminal::reconcile(root, fleet);",
         );
     } else if file.ends_with("src/profiles.rs") {
         replace_once(

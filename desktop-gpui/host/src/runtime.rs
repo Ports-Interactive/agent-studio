@@ -283,6 +283,7 @@ pub(super) fn serve(
 ) -> Result<(), String> {
     let _profile_lock = profile::enter(&root, window, fixtures)?;
     panics::install(root.join("diagnostics"));
+    crate::authority::enter(&root);
     crate::terminal::enter(&root);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -298,6 +299,8 @@ pub(super) fn serve(
         .spawn(move || write_frames(rx))
         .map_err(|_| "Could not start the host stream")?;
     let app = AppHandle::new(&root, tx.clone(), downloads);
+    let (quit, stop) = tokio::sync::oneshot::channel();
+    let retirement = runtime.spawn(crate::authority::retire(app.clone(), stop));
     if profile::live_cli_updates() && !crate::server::active() {
         crate::cli_updates::start(&app);
     }
@@ -351,6 +354,8 @@ pub(super) fn serve(
             crate::release_owned_work(&app).await;
         }
         stopping.abort();
+        let _ = quit.send(());
+        let _ = retirement.await;
     });
     let _ = tx.send(Frame::Closed);
     let _ = writer.join();

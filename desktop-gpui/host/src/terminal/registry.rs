@@ -158,12 +158,15 @@ impl Registry {
             }) {
                 return Err("This agent already uses the terminal login.".into());
             }
-            next.insert(id, permission);
+            next.insert(id.clone(), permission);
         } else {
             next.remove(&id);
         }
         if next != *original {
             persist(&self.root, &next)?;
+            if original.contains_key(&id) {
+                crate::authority::revoke(&self.root, &id);
+            }
             *original = next;
         }
         Ok(())
@@ -186,6 +189,10 @@ impl Registry {
         if before != entries.len() && persist(&self.root, entries).is_err() {
             // The workspace commit has already succeeded. Never restore
             // access in memory to match a failed cleanup on disk.
+            // Losing the registry denies all remaining terminal approvals.
+            for id in entries.keys() {
+                crate::authority::revoke(&self.root, id);
+            }
             *lock = Err(STORAGE.into());
         }
     }

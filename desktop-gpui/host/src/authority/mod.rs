@@ -1,0 +1,244 @@
+//! A parked CLI can initiate a turn after the profile that created it has
+//! changed. Revocation is permanent for that process, even if the same login
+//! is re-approved before the background cleanup task gets a chance to run.
+//! Saved profile changes and permission writes are serialized by the worker.
+use crate::{pool, profiles, AppHandle, Manager};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock, Weak,
+};
+use tokio::{
+    sync::{oneshot, Notify},
+    task::JoinSet,
+};
+
+const CHANGED: &str = "The connection changed. Refresh Connections and try again.";
+static DIRECTORY: OnceLock<Directory> = OnceLock::new();
+
+#[derive(Clone, Default)]
+pub(crate) struct Permit(Option<Arc<AtomicBool>>);
+impl Permit {
+    fn current(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|alive| alive.load(Ordering::Acquire))
+    }
+}
+
+/// Keep the actual context source and lender alive in the same generation.
+/// A new session after an account change must resolve all three afresh.
+#[derive(Clone)]
+pub(crate) struct Scope(Vec<Permit>);
+impl Scope {
+    pub(crate) fn capture() -> Self {
+        fn collect(profile: &profiles::Profile, items: &mut Vec<Permit>) {
+            if profile.permit.0.is_some() {
+                items.push(profile.permit.clone())
+            }
+            for related in [&profile.shared_source, &profile.lender]
+                .into_iter()
+                .flatten()
+            {
+                collect(related, items);
+            }
+        }
+        let mut items = vec![];
+        collect(&profiles::current(), &mut items);
+        Self(items)
+    }
+    pub(crate) fn current(&self) -> bool {
+        self.0.iter().all(Permit::current)
+    }
+}
+
+pub(crate) fn check() -> Result<(), String> {
+    if Scope::capture().current() {
+        Ok(())
+    } else {
+        Err(CHANGED.into())
+    }
+}
+
+#[derive(Default)]
+struct Directory {
+    root: PathBuf,
+    // Weak references ensure that the permission table itself keeps no
+    // process, profile, conversation or session contents in memory.
+    active: Mutex<HashMap<String, Weak<AtomicBool>>>,
+    changed: Notify,
+}
+
+fn unique<'a>(fleet: &'a Value, collection: &str, id: &str) -> Option<&'a Value> {
+    let mut matching = fleet
+        .get(collection)?
+        .as_array()?
+        .iter()
+        .filter(|v| v["id"] == id);
+    let value = matching.next()?;
+    matching.next().is_none().then_some(value)
+}
+
+/// Ignore purely visual edits, account names and discovery timestamps. The
+/// provider and computer are part of the grant even for an instruction source.
+#[derive(PartialEq)]
+struct Identity<'a> {
+    account: &'a str,
+    provider: &'a str,
+    environment: &'a str,
+    platform: &'a Value,
+    computer: &'a Value,
+    distribution: &'a Value,
+    host: &'a Value,
+    profile: &'a str,
+    terminal: bool,
+    context: &'a Value,
+    source: &'a Value,
+    lender: Option<&'a str>,
+}
+fn identity<'a>(fleet: &'a Value, id: &str) -> Option<Identity<'a>> {
+    let connection = unique(fleet, "connections", id)?;
+    let account = connection["accountId"].as_str()?;
+    let provider = unique(fleet, "accounts", account)?["provider"].as_str()?;
+    let environment = connection["environmentId"].as_str()?;
+    let place = unique(fleet, "environments", environment)?;
+    let host = &place["discoveredOn"];
+    let terminal = connection["terminalLogin"] == true;
+    let profile = connection["profile"].as_str()?;
+    let lender = if provider == "codex" && profile == "isolated" && !terminal && host.is_string() {
+        fleet["connections"]
+            .as_array()?
+            .iter()
+            .find(|c| c["accountId"] == account && c["environmentId"] == *host)
+            .filter(|c| c["terminalLogin"] != true)
+            .and_then(|c| c["id"].as_str())
+    } else {
+        None
+    };
+    Some(Identity {
+        account,
+        provider,
+        environment,
+        platform: &place["platform"],
+        computer: &place["computerId"],
+        distribution: &place["distribution"],
+        host,
+        profile,
+        terminal,
+        context: &connection["sharedContext"],
+        source: &connection["sharedContextConnectionId"],
+        lender,
+    })
+}
+
+impl Directory {
+    fn permit(&self, snapshot: &Value, current: &Value, id: &str) -> Result<Permit, String> {
+        let expected = identity(snapshot, id).ok_or(CHANGED)?;
+        if identity(current, id).as_ref() != Some(&expected) {
+            return Err(CHANGED.into());
+        }
+        let mut active = self.active.lock().map_err(|_| CHANGED)?;
+        let token = if let Some(found) = active.get(id).and_then(Weak::upgrade) {
+            found
+        } else {
+            let fresh = Arc::new(AtomicBool::new(true));
+            active.insert(id.to_owned(), Arc::downgrade(&fresh));
+            fresh
+        };
+        Ok(Permit(Some(token)))
+    }
+
+    fn retain(&self, keep: impl Fn(&str) -> bool) {
+        let mut invalidated = false;
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, token| {
+                let Some(token) = token.upgrade() else {
+                    return false;
+                };
+                if keep(id) {
+                    return true;
+                }
+                token.store(false, Ordering::Release);
+                invalidated = true;
+                false
+            });
+        if invalidated {
+            self.changed.notify_one()
+        }
+    }
+    fn publish(&self, before: &Value, after: &Value) {
+        self.retain(|id| {
+            identity(before, id).is_some_and(|old| identity(after, id).as_ref() == Some(&old))
+        });
+    }
+}
+
+pub(crate) fn tracking(root: &Path) -> bool {
+    DIRECTORY.get().is_some_and(|dir| dir.root == root)
+}
+
+/// Called under the saved fleet lock, the same lock used to replace a fleet.
+/// A resolver still holding an older snapshot must not claim a fresh token.
+pub(crate) fn permit(
+    root: &Path,
+    snapshot: &Value,
+    current: &Value,
+    id: &str,
+) -> Result<Permit, String> {
+    DIRECTORY
+        .get()
+        .filter(|dir| dir.root == root)
+        .ok_or(CHANGED)?
+        .permit(snapshot, current, id)
+}
+
+pub(crate) fn publish(root: &Path, before: &Value, after: &Value) {
+    if let Some(dir) = DIRECTORY.get().filter(|d| d.root == root) {
+        dir.publish(before, after);
+    }
+}
+
+/// Called only after an actual local grant change has been saved. A failed
+/// write leaves the previous grant and its current processes unaffected.
+pub(crate) fn revoke(root: &Path, id: &str) {
+    if let Some(dir) = DIRECTORY.get().filter(|d| d.root == root) {
+        dir.retain(|key| key != id);
+    }
+}
+
+pub(super) fn enter(root: &Path) {
+    DIRECTORY
+        .set(Directory {
+            root: root.to_owned(),
+            ..Directory::default()
+        })
+        .unwrap_or_else(|_| panic!("duplicate account registry"));
+}
+
+/// Run entirely outside the saved fleet, permissions and parked-process
+/// locks. Running foreground turns keep their owner through settlement.
+/// The shutdown path joins every child already removed from the pool here.
+pub(super) async fn retire(app: AppHandle, mut stop: oneshot::Receiver<()>) {
+    let dir = DIRECTORY.get().expect("worker profile");
+    let mut ending = JoinSet::new();
+    loop {
+        tokio::select! {
+            _=&mut stop=>break,
+            _=dir.changed.notified()=>{
+                for process in app.state::<pool::Pool>().take_revoked(){
+                    process.adopt_turns(None);
+                    ending.spawn(process.finish());
+                }
+            }
+            _=ending.join_next(),if !ending.is_empty()=>{}
+        }
+    }
+    while ending.join_next().await.is_some() {}
+}
+
+#[cfg(test)]
+mod tests;

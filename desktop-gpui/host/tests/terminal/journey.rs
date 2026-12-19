@@ -134,6 +134,7 @@ pub(super) fn journey() {
             "{provider} {events:?}"
         );
     }
+    parked(&host, &root, &workspace, &codex, &owner, &managed);
     // The CLI fixture records launches only in this profile's selected fake home.
     let launches = crate::profile::records(&home, "armed");
     for cli in ["codex", "claude", "agy"] {
@@ -225,4 +226,103 @@ pub(super) fn journey() {
     }
     reopened.shutdown();
     println!("Synthetic terminal permission, agent, managed login, revocation and restart passed.");
+}
+
+// Only subprocesses launched by this test see the marker. A saved rename
+// leaves both parked children intact. Revocation and reapproval before
+// the next turn cannot revive an old child or affect another account.
+fn parked(
+    host: &Client,
+    root: &Path,
+    workspace: &Value,
+    terminal: &str,
+    owner: &str,
+    managed: &str,
+) {
+    let private = root.join("profiles/codex").join(managed);
+    let external = root.join(HOME).join(".codex");
+    fs::write(root.join(".fixture-retirements"), "1").unwrap();
+    let turn = |run: &Value, dir: &Path| {
+        complete(host.request("run_agent", run.clone()));
+        crate::profile::records(dir, "turn/start").pop().unwrap()
+    };
+    let first = |connection: &str| {
+        let mut input = request("codex", &id(), connection, "CLI TEST MESSAGE 1");
+        input["request"]["agent"]["model"] = json!("fixture");
+        input
+    };
+    let closed = |dir: &Path, pid: &Value| {
+        let text = fs::read_to_string(dir.join("fixture.jsonl")).unwrap();
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|row| row["method"] == "test/eof" && row["pid"] == *pid)
+    };
+    let wait = |dir: &Path, pid: &Value| {
+        let start = std::time::Instant::now();
+        while !closed(dir, pid) {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "idle child remained after its profile was revoked"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+    let approve = |permission| {
+        host.set_terminal_permissions(terminal, owner, "codex", permission)
+            .unwrap()
+    };
+    let original = first(terminal);
+    let independent = first(managed);
+    let first_terminal = turn(&original, &external);
+    let first_managed = turn(&independent, &private);
+    let mut renamed = workspace.clone();
+    renamed["fleet"]["accounts"][0]["name"] = json!("Renamed");
+    call(host, "save_workspace", json!({"workspace":renamed}));
+    let follow = continuation(&original, "CLI TEST MESSAGE 2");
+    let follow_private = continuation(&independent, "CLI TEST MESSAGE 2");
+    assert_eq!(turn(&follow, &external)["pid"], first_terminal["pid"]);
+    assert_eq!(turn(&follow_private, &private)["pid"], first_managed["pid"]);
+    let saving = host.request("save_workspace", json!({"workspace":workspace}));
+    approve(None);
+    approve(Some(TerminalPermissions::default()));
+    done(&saving).unwrap();
+    // No next turn or explicit release should be necessary.
+    wait(&external, &first_terminal["pid"]);
+    assert!(!closed(&private, &first_managed["pid"]));
+    let resumed = continuation(&follow, "CLI TEST MESSAGE 3");
+    let resumed_terminal = turn(&resumed, &external);
+    assert_eq!(resumed_terminal["threadId"], first_terminal["threadId"]);
+    assert_ne!(resumed_terminal["pid"], first_terminal["pid"]);
+    assert_eq!(resumed_terminal["receivedInitial"], false);
+    let mut modified = workspace.clone();
+    modified["fleet"]["connections"][1]["sharedContext"] = json!("computer");
+    let pending = host.request("save_workspace", json!({"workspace":modified}));
+    let restored = host.request("save_workspace", json!({"workspace":workspace}));
+    done(&pending).unwrap();
+    done(&restored).unwrap();
+    wait(&private, &first_managed["pid"]);
+    assert!(!closed(&external, &resumed_terminal["pid"]));
+
+    // Keep a foreground turn until its normal settlement, even when
+    // permission changes while the program is awaiting its input.
+    let held = continuation(&resumed, "[hold] keep this active reply");
+    let run = held["request"]["runId"].clone();
+    let feed = host.request("run_agent", held);
+    assert_eq!(until(&feed, "progress")["text"], "Waiting for input");
+    let pid = crate::profile::records(&external, "turn/start")
+        .pop()
+        .unwrap()["pid"]
+        .clone();
+    assert_eq!(pid, resumed_terminal["pid"]);
+    approve(None);
+    approve(Some(TerminalPermissions::default()));
+    assert!(!closed(&external, &pid));
+    call(
+        host,
+        "steer_run",
+        json!({"runId":run,"connectionId":terminal,"input":{"id":id(),"text":"Go on"}}),
+    );
+    complete(feed);
+    wait(&external, &pid);
+    fs::remove_file(root.join(".fixture-retirements")).unwrap();
 }

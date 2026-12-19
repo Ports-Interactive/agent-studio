@@ -227,6 +227,8 @@ fn replace_once(text: &mut String, from: &str, to: &str) {
     *text = text.replace(from, to);
 }
 
+#[path = "authority_build.rs"]
+mod authority;
 #[path = "isolation_build.rs"]
 mod isolation;
 #[path = "linux_build.rs"]
@@ -238,7 +240,7 @@ mod terminal;
 
 fn installed_commands(text: &mut String) {
     guard(text,"search_dirs"," if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; } else if crate::installed::active() { return crate::installed::search_dirs(); }");
-    guard(text,"resolve"," crate::terminal::check(provider)?; if crate::installed::active() && !crate::installed::account(provider) { return Err(\"Choose a local terminal account.\".into()); }");
+    guard(text,"resolve"," crate::authority::check()?; crate::terminal::check(provider)?; if crate::installed::active() && !crate::installed::account(provider) { return Err(\"Choose a local terminal account.\".into()); }");
     replace_once(text, "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> {",
         "pub(crate) fn renewal_lock(&self) -> Option<PathBuf> { if crate::installed::active() && self.provider == \"claude\" && self.wsl.is_none() { return crate::installed::renewal_lock(); }");
     for signature in [
@@ -371,6 +373,7 @@ fn mirror(from: &Path, to: &Path) {
             terminal::mirror(&file, &mut text);
             isolation::mirror(&file, &mut text);
             linux::mirror(&file, &mut text);
+            authority::mirror(&file, &mut text);
             if file.ends_with("src/linking.rs") {
                 sharing::mirror(&mut text);
             }

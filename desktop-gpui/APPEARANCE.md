@@ -103,6 +103,33 @@ node desktop-gpui/qa/typography.mjs
 
 At 390 px the outside edge of the prompt moved from about 58 px to 44.5 px. The reference was 44.64 px. Both bodies measured 322 px wide. The vertical distance from heading to closing paragraph through the code block was 226 px in GPUI versus approximately 225.97 px in Svelte. The harness compares wrapping, padding, heading rhythm, model and history alignment and footer ordering. It keeps the larger GPUI touch controls, requires a visible line of prose in short landscape and allows the overall vertical position to differ. This checks measured layout and visual samples. It cannot establish identical font rasterization or behavior on a physical phone.
 
+## Mobile input and accessibility
+
+```powershell
+node desktop-gpui/qa/accessibility.mjs
+node desktop-gpui/qa/workspace-native.mjs --drawer --web-only
+node desktop-gpui/qa/workspace-native.mjs --sidebar
+node desktop-gpui/qa/motion.mjs
+```
+
+The Viewer sends an AccessKit tree to a non-painting browser adapter. Only visible rows and the topmost modal reach the browser. Activating the semantic controls enters the same GPUI dispatch path as the corresponding buttons. A focused input uses the single browser keyboard receiver. The browser tree and idle receiver omit private values, including a revealed workspace key. During native text composition, the browser controls its own temporary editing buffer. The adapter retires its tree on suspension. It leaves independently titled HTML frames to the browser.
+
+The ordinary login test uses no `?qa` parameter. Chromium checks its actual accessibility tree through CDP. Windows WebKit checks role locators and DOM focus. The sequence exercises installation, keyboard activation and return focus, a disposable workspace, showing and hiding the key, conversation search, menu and alert traversal, cancelling a keyboard-initiated delete, the visible transcript, the phone workflow overlay, sign-out and reload.
+
+A separate viewport journey simulates safe areas and a software keyboard by adjusting browser geometry. At 744 × 390 with 47 px side cutouts, a remaining width of 650 px uses the drawer. At 844 × 390, a keyboard reducing the visible height to 220 or 185 px leaves the input and send controls reachable. The checks include two draft images, a multiline draft, changing orientation, dismissing the keyboard and sliding the drawer. Chromium injects touch events over CDP. Windows WebKit uses synthetic pointer sequences for pans and the driver's taps. This cannot establish VoiceOver, iOS composition, safe-area or keyboard behavior on an iPhone.
+
+An older GPUI focus update could overtake a newer browser focus request. A quick Enter then went to the previous control even though the workflow list had already arrived. The adapter now protects the visible focus request until acknowledged or superseded. The test checks the seeded workflow manifest and switches modes rapidly by keyboard before opening the workflow. A second case involved a touch gesture after keyboard navigation. Removing the focused button left the document body handling Escape. The touch path restores the hardware receiver and avoids reopening the software keyboard. The 320 px drawer test checks both receiver ownership and Escape.
+
+The tests passed on Chromium and Windows WebKit with a temporary loopback relay. Separate targeted checks passed the 320 px Chromium case (`product-h3Owxa`) and 15 rapid WebKit mode changes. For viewport testing, `product-qL5Zp9` passed on both engines. No physical screen reader or iPhone was used.
+
+## Motion
+
+The navigation animation follows the chosen section instead of an individual chat. Changing Active, History, Screens or Workflow fades the list for 120 ms. Changing the page or opening a docked viewer fades it for 180 ms. A fresh welcome rises 6 px over 260 ms independently of its editor. Explicit theme changes blend premultiplied colors over 260 ms. The app can start a new blend from the visible palette. Persisted settings, platform chrome and sandbox styles receive the selected colors immediately.
+
+The browser check uses Inter at 18 px with a 2× device scale. Both Chromium and Windows WebKit (`motion-RBEjIC`) showed 156 px of text ink on the resting install button, 152 px while held, then 156 px on release. Accessible bounds stayed fixed. Reduced motion held all three samples at 156 px. The paired part checked monotonic list, page, welcome and theme transitions, stable composer bounds, the welcome offset and immediate reduced-motion endpoints. This evidence covers the tested actions. It does not establish identical effect timing on the native compositor.
+
+The motion test seeds appearance only in the test page. Initializing every frame also ran the test hook inside sandboxed content where local storage is intentionally unavailable. Keep the top-level guard and the assertion on page errors.
+
 ## Verification boundaries
 
 A passing palette comparison checks resolved color values. Text shaping, line breaks, shadows, animation, accessibility technology and actual interaction need rendered checks too. The editor uses the native renderer on Windows and browser GPU rendering for the PWA. Native OS font enumeration and browser font permission are separate paths. Browsers without local font access can use the bundled families. Device font permission, native window decorations on other Windows releases, OS theme transitions, screen readers, physical keyboards, software keyboards and real iPhone behavior still require device verification. Embedded visuals and screens receive only selected bundled font data. User-installed font files stay local to the app. Artifact documents keep their own style.

@@ -2,6 +2,17 @@ use super::cards::page_key;
 use super::*;
 
 impl Viewers {
+    // The first reply carries markup and metadata, the second carries values.
+    // Neither may reach a new shelf, even if the same chat still exists.
+    fn accept_screen_reply(&mut self, chat: &str, stamp: &str, current: bool, done: bool) -> bool {
+        if self.pending.get(chat).is_none_or(|active| active != stamp) {
+            return false;
+        }
+        if !current || done {
+            self.pending.remove(chat);
+        }
+        current
+    }
     pub(super) fn document(&self, key: &Key) -> Option<Rc<Document>> {
         self.grid.borrow().slots.get(key)?.doc.clone()
     }
@@ -245,6 +256,20 @@ impl Studio {
             self.warn("This screen’s computer is no longer in Connections.", cx);
             return;
         };
+        let Some(owner) = ws.shelf_view().map(|v| v.entity_id()) else {
+            self.warn("Screen unavailable.", cx);
+            return;
+        };
+        let current = move |ws: &Workspace, connection: &str, env: &domain::Environment| {
+            let fleet = &ws.store.meta.fleet;
+            ws.shelf_view().is_some_and(|v| v.entity_id() == owner)
+                && fleet
+                    .connection(connection)
+                    .is_some_and(|c| c.environment_id == env.id)
+                && fleet
+                    .environment(&env.id)
+                    .is_some_and(|e| e.computer_id == env.computer_id)
+        };
         let chat = ws.active.clone();
         let connection = connection.to_owned();
         let id = id.to_owned();
@@ -255,7 +280,13 @@ impl Studio {
             .insert(chat.clone(), stamp.clone());
         let args = json!({"environmentId":env.id,"request":{"op":"read","id":id}});
         self.request("manage_screen", args, w, cx, move |s, result, w, cx| {
-            if s.ws().content.pending.get(&chat) != Some(&stamp) {
+            let valid = current(s.ws(), &connection, &env);
+            let done = !result.as_ref().is_ok_and(|v| v["id"] == id);
+            if !s
+                .ws_mut()
+                .content
+                .accept_screen_reply(&chat, &stamp, valid, done)
+            {
                 return;
             }
             let detail = match result {
@@ -271,10 +302,14 @@ impl Studio {
             };
             let args = json!({"environmentId":env.id,"request":{"op":"load","id":id}});
             s.request("manage_screen", args, w, cx, move |s, result, w, cx| {
-                if s.ws().content.pending.get(&chat) != Some(&stamp) {
+                let valid = current(s.ws(), &connection, &env);
+                if !s
+                    .ws_mut()
+                    .content
+                    .accept_screen_reply(&chat, &stamp, valid, true)
+                {
                     return;
                 }
-                s.ws_mut().content.pending.remove(&chat);
                 if s.ws().active != chat || s.ws().page != Page::Chats {
                     return;
                 }
@@ -449,5 +484,35 @@ impl Studio {
             let message = message.id.clone();
             self.auto_page(doc, &message, false, w, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Viewers;
+
+    #[test]
+    fn card_read_and_values_stay_with_the_original_shelf_and_request() {
+        let mut views = Viewers::default();
+        let issue = |views: &mut Viewers, stamp: &str| {
+            views.pending.insert("same-chat".into(), stamp.into());
+        };
+        issue(&mut views, "read");
+        // A replacement shelf cannot launch Load with the retired Read reply.
+        assert!(!views.accept_screen_reply("same-chat", "read", false, false));
+        assert!(views.pending.is_empty());
+
+        issue(&mut views, "load");
+        assert!(views.accept_screen_reply("same-chat", "load", true, false));
+        // Nor may the old values populate a screen when the shelf changed.
+        assert!(!views.accept_screen_reply("same-chat", "load", false, true));
+        assert!(views.pending.is_empty());
+
+        issue(&mut views, "current");
+        assert!(!views.accept_screen_reply("same-chat", "load", false, true));
+        assert!(views.accept_screen_reply("same-chat", "current", true, false));
+        assert!(views.accept_screen_reply("same-chat", "current", true, true));
+        assert!(!views.accept_screen_reply("same-chat", "current", true, true));
+        assert!(views.pending.is_empty());
     }
 }

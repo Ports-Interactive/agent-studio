@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 async-channel = "2.5"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "js"] }

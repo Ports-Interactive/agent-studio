@@ -4,6 +4,25 @@ use async_channel::Receiver;
 use serde_json::json;
 use std::cell::RefCell;
 
+#[test]
+fn a_preview_revision_shares_the_exact_source_until_the_sandbox_boundary() {
+    use std::sync::Arc;
+    let page = Arc::<str>::from(format!("<svg>{}</svg>", "Δ ☀".repeat(1024 * 1024)));
+    let original = Content::artifact(page.clone());
+    let copy = original.clone();
+    let Content::Artifact { source } = &copy else {
+        unreachable!()
+    };
+    assert!(Arc::ptr_eq(&page, source));
+    assert!(original.same_page(&copy));
+    assert!(!original.same_page(&Content::visual(page.clone())));
+    assert!(!original.same_page(&Content::artifact("<svg/>")));
+    let payload = serde_json::to_value(&copy).unwrap();
+    assert_eq!(payload["kind"], "artifact");
+    assert_eq!(payload["source"].as_str(), Some(page.as_ref()));
+    assert!(original.same_page(&Content::artifact(payload["source"].as_str().unwrap())));
+}
+
 #[derive(Default)]
 struct TestFactory {
     mounted: Vec<Session>,

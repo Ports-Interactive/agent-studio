@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { buildSurfaces, headers, policies } from './assets.mjs';
 import { integrity } from '../alerts/build.mjs';
+import { artifactRevision } from './artifact-revision.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 process.chdir(here);
@@ -276,6 +277,7 @@ async function test(engine, mobile) {
       false,
     );
     await clear();
+    await artifactRevision({ page, preview, dimensions, mobile, name, clear, checkCount });
     await show(
       'chart',
       'visual',

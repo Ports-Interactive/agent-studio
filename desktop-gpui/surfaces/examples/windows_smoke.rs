@@ -143,6 +143,50 @@ mod smoke {
         });
         assert!(dir.path().join("web-content").is_dir());
         s.close(&artifact);
+        // Confirm the final script, a large SVG's exact Unicode metadata,
+        // and an independently scrollable child all survive the WebView2
+        // message boundary. Neither the native host nor the network is used.
+        let count = 11 * 1024 * 1024;
+        let large = mount(
+            &s,
+            "large-svg",
+            Content::artifact(format!(
+                r#"
+            <div style="height:180px;overflow:auto" id="inside">
+              <svg width="300" height="3200" xmlns="http://www.w3.org/2000/svg">
+                <metadata>{}☀</metadata><text y="46">Diagram</text>
+              </svg>
+            </div>
+            <script>
+              const body=document.querySelector('metadata').textContent;
+              parent.postMessage({{type:"studio-screen",method:"jobs",id:2}},"*");
+              if (body.length === {count} + 1 && body.endsWith('☀'))
+                setTimeout(()=>document.getElementById('inside').scrollTop=621,200);
+            </script>"#,
+                "a".repeat(count)
+            )),
+        );
+        let mut loaded = false;
+        until(
+            &s,
+            "large Unicode SVG and nested scroll",
+            |event| match event {
+                Event::Ready { key } => {
+                    assert_eq!(key, large);
+                    loaded = true;
+                    false
+                }
+                Event::Scroll { key, places } => {
+                    assert_eq!(key, large);
+                    assert!(loaded);
+                    places
+                        .iter()
+                        .any(|p| !p.path.is_empty() && (p.y - 621.).abs() <= 1.)
+                }
+                other => panic!("unexpected SVG message {other:?}"),
+            },
+        );
+        s.close(&large);
         let visual = mount(
             &s,
             "visual",

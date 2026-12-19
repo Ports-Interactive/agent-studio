@@ -2,6 +2,7 @@
 //! Source never enters the privileged page or a URL.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -233,10 +234,10 @@ pub struct RenderModel {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Content {
     Artifact {
-        source: String,
+        source: Arc<str>,
     },
     Visual {
-        source: String,
+        source: Arc<str>,
     },
     Screen {
         #[serde(skip)]
@@ -279,6 +280,10 @@ impl Content {
     /// of the last snapshot received from storage.
     pub fn same_page(&self, next: &Self) -> bool {
         match (self, next) {
+            (Self::Artifact { source: a }, Self::Artifact { source: b })
+            | (Self::Visual { source: a }, Self::Visual { source: b }) => {
+                Arc::ptr_eq(a, b) || a == b
+            }
             (
                 Self::Screen {
                     environment,
@@ -323,12 +328,12 @@ impl Content {
         }
         Ok(Self::Render { environment, model })
     }
-    pub fn artifact(source: impl Into<String>) -> Self {
+    pub fn artifact(source: impl Into<Arc<str>>) -> Self {
         Self::Artifact {
             source: source.into(),
         }
     }
-    pub fn visual(source: impl Into<String>) -> Self {
+    pub fn visual(source: impl Into<Arc<str>>) -> Self {
         Self::Visual {
             source: source.into(),
         }

@@ -34,7 +34,7 @@ impl Document {
             key: Key::new(chat, name),
             title: page.title.clone(),
             connection: String::new(),
-            data: Content::artifact(page.source.to_string()),
+            data: Content::artifact(page.source.clone()),
             page: Some(page),
             media: None,
             location: None,

@@ -88,6 +88,24 @@ fn viewer_or_stopped_client_has_no_requests_and_rejects_previous_host() {
 }
 
 #[test]
+fn a_server_keeps_its_reservation_state_but_never_controls_power() {
+    let mut c = Controller::default();
+    c.start_server();
+    request(&mut c, "pc_state");
+    c.toggle();
+    c.cancel();
+    c.finish_now();
+    c.start(0);
+    c.visibility(0, true, true);
+    c.show(0, Some(Page::Resources));
+    assert!(!c.tick(5000));
+    assert!(c.take().is_empty());
+    assert_eq!(c.page(), None);
+    c.show(5000, Some(Page::Reservations));
+    request(&mut c, "pc_history");
+}
+
+#[test]
 fn stream_wins_boot_race_and_tasks_reveal_without_a_poll() {
     let (mut c, initial, _) = new_host();
     let now = 1_770_000_000_000;

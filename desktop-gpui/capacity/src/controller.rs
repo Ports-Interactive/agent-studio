@@ -73,6 +73,7 @@ enum Pending {
 
 pub struct Controller {
     local: bool,
+    server: bool,
     shown: bool,
     focused: bool,
     style: Style,
@@ -94,6 +95,7 @@ impl Default for Controller {
     fn default() -> Self {
         Self {
             local: false,
+            server: false,
             shown: true,
             focused: true,
             style: Style::default(),
@@ -117,6 +119,9 @@ impl Default for Controller {
 impl Controller {
     pub fn is_local(&self) -> bool {
         self.local
+    }
+    pub fn is_desktop(&self) -> bool {
+        self.local && !self.server
     }
     pub fn page(&self) -> Option<Page> {
         self.page
@@ -183,7 +188,17 @@ impl Controller {
         }
     }
 
-    /// Start only after a local, non-server host is ready. A viewer has no PC.
+    /// The server still has a broker, but never requests power controls or
+    /// resource samples for a desktop. A viewer has no local broker.
+    pub fn start_server(&mut self) {
+        if self.local {
+            return;
+        }
+        self.local = true;
+        self.server = true;
+        self.request(Pending::Initial, "pc_state", json!({}));
+    }
+    /// Start after a local, non-server host is ready.
     pub fn start(&mut self, now: u64) {
         if self.local {
             return;
@@ -213,7 +228,7 @@ impl Controller {
     fn observe(&mut self, now: u64) {
         self.tracker.observe(
             now,
-            self.local && self.style != Style::Off,
+            self.is_desktop() && self.style != Style::Off,
             self.shown,
             self.page == Some(Page::Resources),
         );
@@ -225,7 +240,7 @@ impl Controller {
         }
     }
     pub fn show(&mut self, now: u64, page: Option<Page>) {
-        if !self.local || page == self.page {
+        if !self.local || page == self.page || self.server && page == Some(Page::Resources) {
             return;
         }
         self.page = page;
@@ -323,19 +338,19 @@ impl Controller {
     }
 
     pub fn toggle(&mut self) {
-        if self.local {
+        if self.is_desktop() {
             let effects = self.watch.toggle();
             self.effects(effects)
         }
     }
     pub fn cancel(&mut self) {
-        if self.local {
+        if self.is_desktop() {
             let effects = self.watch.cancel();
             self.effects(effects)
         }
     }
     pub fn finish_now(&mut self) {
-        if self.local {
+        if self.is_desktop() {
             let effects = self.watch.finish_now();
             self.effects(effects)
         }

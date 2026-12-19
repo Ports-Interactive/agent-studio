@@ -51,6 +51,7 @@ struct Session {
     orchard_fallback: bool,
     compact_tokens: Option<u64>,
     waiting: bool,
+    workflow: Option<String>,
     approval: Option<String>,
 }
 
@@ -73,6 +74,7 @@ impl Session {
             orchard_fallback: option(args, "--fallback-model") == Some("sonnet,haiku"),
             compact_tokens: option(args, "--autocompact").and_then(|v| v.parse().ok()),
             waiting: false,
+            workflow: None,
             approval: None,
         }
     }
@@ -220,6 +222,32 @@ impl Session {
             let mut replay = value.clone();
             replay["isReplay"] = json!(true);
             send(replay);
+        }
+        if let Some(task) = self.workflow.take() {
+            assert!(text.contains("Read the pending report"));
+            send(
+                json!({"type":"system","subtype":"task_updated","task_id":task,"patch":{"status":"completed"}}),
+            );
+            record(
+                CONFIG,
+                json!({"method":"workflow-complete","task":task,"process":process::id()}),
+            );
+            self.finish("Received the pending report.");
+            return;
+        }
+        if text.contains("[background-handoff]") {
+            let task = id();
+            record(
+                CONFIG,
+                json!({"method":"workflow-start","task":task,"process":process::id()}),
+            );
+            send(
+                json!({"type":"system","subtype":"task_started","task_type":"local_workflow","task_id":task,
+                "description":"Review the report","is_backgrounded":true}),
+            );
+            self.workflow = Some(task);
+            self.finish("Waiting for the background report.");
+            return;
         }
         if text.contains("[hold]") {
             self.assistant("Waiting for input");

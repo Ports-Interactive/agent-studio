@@ -439,6 +439,12 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--takeover') && !process.argv.includes('--web-only')) {
+      const { handoff } = await import('./handoff.mjs');
+      await handoff({name:'desktop', profile, press, saved, input, shot, send, state:()=>frame.state,
+        until:async (...args)=>{await until(...args);return frame.state;} });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--compaction') && !process.argv.includes('--web-only')) {
       const { compaction } = await import('./compaction.mjs');
       await compaction({ name: 'desktop', press, saved, input, shot, profile, send,
@@ -611,7 +617,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, type, send, saved, shot, navigation, sample, historyData, project, balance });
+    } else await exerciseViewer({ relay, out, profile, until, press, type, send, saved, shot, navigation, sample, historyData, project, balance });
     if (accounts && !process.argv.includes('--web-only')) await accounts.unlinkAccount(session);
   } finally {
     await relay.close();
@@ -1108,7 +1114,7 @@ try {
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
-    process.argv.includes('--idle-compact') || process.argv.includes('--queue') ||
+    process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1290,6 +1296,7 @@ try {
         '--compaction',
         '--idle-compact',
         '--queue',
+        '--takeover',
         '--administration',
         '--sync-recovery',
         '--portability',

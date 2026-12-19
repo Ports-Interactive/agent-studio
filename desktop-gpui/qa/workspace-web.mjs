@@ -302,6 +302,13 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--takeover')) {
+        const { handoff }=await import('./handoff.mjs');
+        await handoff({name,page,state,until,press:button,saved:desktop.saved,profile:desktop.profile,shot:screen,
+          send:async text=>{await type(text);await button('submit');}});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--queue')) {
         const { queuedMessages } = await import('./queue.mjs');
         await queuedMessages({desktop, page, name, type, button, until, state, screen});

@@ -48,6 +48,7 @@ impl Bar {
     }
 
     fn sample(&self, font: f32, running: bool) {
+        let running = running || self.reader.as_ref().is_some_and(Reader::has_gap);
         let bounds = self.viewport_bounds();
         let width = bounds.size.width;
         let count = self.list.item_count();
@@ -121,11 +122,7 @@ impl Bar {
             return actual;
         };
         let range = f32::from(estimate.height - self.viewport_bounds().size.height);
-        if actual <= 0.
-            || range <= 0.
-            || self.reader.as_ref().is_some_and(Reader::has_gap)
-            || self.list.is_scrolled_to_end().is_some()
-        {
+        if actual <= 0. || range <= 0. || self.reader.as_ref().is_some_and(Reader::has_gap) {
             actual
         } else {
             range

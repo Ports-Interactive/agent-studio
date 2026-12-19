@@ -160,7 +160,17 @@ impl Studio {
                     }
                 }
             };
-            result.push(body.into_any_element());
+            result.push(
+                body.when(self.ws().active == chat.id, |d| {
+                    d.relative().child(
+                        self.chat()
+                            .reader
+                            .marks
+                            .part(format!("message:{}:{tag}:{n}", m.id)),
+                    )
+                })
+                .into_any_element(),
+            );
         }
         result
     }

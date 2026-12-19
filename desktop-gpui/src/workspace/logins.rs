@@ -7,11 +7,32 @@ use studio_bridge::Command;
 
 #[derive(Default)]
 pub(super) struct Logins {
-    /// Keyed by connection. Values are the owning request ticket.
-    remote: HashMap<String, String>,
+    /// Keyed by connection. A queued cancellation is not a host receipt.
+    remote: HashMap<String, RemoteSignIn>,
     submitting: HashSet<String>,
     errors: HashMap<String, String>,
     opened: bool,
+}
+struct RemoteSignIn {
+    ticket: String,
+    cancelling: bool,
+}
+impl Logins {
+    fn cancelling(&self, connection: &str) -> bool {
+        self.remote.get(connection).is_some_and(|r| r.cancelling)
+    }
+    pub(super) fn cancel_failed(&mut self, ticket: &str, message: &str) -> bool {
+        let Some((connection, request)) = self
+            .remote
+            .iter_mut()
+            .find(|(_, r)| r.cancelling && r.ticket == ticket)
+        else {
+            return false;
+        };
+        request.cancelling = false;
+        self.errors.insert(connection.clone(), message.into());
+        true
+    }
 }
 impl Workspace {
     pub(super) fn can_sign_in(&self, id: &str) -> bool {
@@ -40,16 +61,31 @@ impl Workspace {
         let view = key.and_then(|k| self.signing.get(k));
         json!({"phase":view.map(|v|&v["phase"]), "code":view.is_some_and(|v|v["code"]==true),
          "device":view.is_some_and(|v|v["userCode"].is_string()),
+         "cancelling":key.is_some_and(|id|self.logins.cancelling(id)),
          "pending":self.logins.remote.len(), "error":key.is_some_and(|id|self.logins.errors.contains_key(id)),
          "opened":self.logins.opened})
     }
     pub(super) fn cancel_login_sessions(&mut self) {
-        for (id, ticket) in std::mem::take(&mut self.logins.remote) {
-            let _ = self.link.send(Command::Cancel(ticket.clone()));
-            self.calls.remove(&ticket);
-            self.signing.remove(&id);
-            self.logins.errors.remove(&id);
+        // Disconnect retires this generation before the next command is
+        // processed. The relay owns the scoped cancellation and its receipt.
+        for (id, request) in std::mem::take(&mut self.logins.remote) {
+            self.calls.remove(&request.ticket);
+            self.forget_login(&id);
         }
+    }
+    pub(super) fn forget_login(&mut self, id: &str) {
+        if let Some(request) = self.logins.remote.remove(id) {
+            self.calls.remove(&request.ticket);
+            if !request.cancelling && self.link.connected() {
+                let _ = self.link.send(Command::Cancel(request.ticket));
+            }
+        }
+        if let Some(view) = self.signing.remove(id)
+            && let Some(login) = view["id"].as_str()
+        {
+            self.logins.submitting.remove(login);
+        }
+        self.logins.errors.remove(id);
     }
 }
 impl Studio {
@@ -89,12 +125,31 @@ impl Studio {
             if let Err(e) = ws.remote_request(ticket.clone(), "sign_in", args) {
                 return self.login_result(&id, provider, Err(e), w, cx);
             }
-            ws.logins.remote.insert(id.clone(), ticket.clone());
+            ws.logins.remote.insert(
+                id.clone(),
+                RemoteSignIn {
+                    ticket: ticket.clone(),
+                    cancelling: false,
+                },
+            );
             ws.calls.insert(
                 ticket.clone(),
                 Box::new(move |s, r, w, cx| {
-                    if s.ws().logins.remote.get(&id) == Some(&ticket) {
+                    if s.ws()
+                        .logins
+                        .remote
+                        .get(&id)
+                        .is_some_and(|r| r.ticket == ticket)
+                    {
                         s.ws_mut().logins.remote.remove(&id);
+                        if r.as_ref().is_ok_and(|data| data == "cancelled") {
+                            s.ws_mut().signing.remove(&id);
+                            s.ws_mut().logins.errors.remove(&id);
+                            if s.ws().panel == Some(Panel::SignIn(id)) {
+                                s.dismiss_panel(w, cx);
+                            }
+                            return;
+                        }
                         s.login_result(&id, provider, r, w, cx);
                     }
                 }),
@@ -221,7 +276,7 @@ impl Studio {
         if data["connectionId"]
             .as_str()
             .and_then(|id| self.ws().logins.remote.get(id))
-            .is_some_and(|v| v == ticket)
+            .is_some_and(|v| v.ticket == ticket)
         {
             self.sign_in_event(data, w, cx)
         }
@@ -239,7 +294,10 @@ impl Studio {
         let Some(id) = view["id"].as_str().map(str::to_owned) else {
             return;
         };
-        if view["phase"] != "waiting" || view["code"] != true || ws.logins.submitting.contains(&id)
+        if view["phase"] != "waiting"
+            || view["code"] != true
+            || ws.logins.submitting.contains(&id)
+            || ws.logins.cancelling(&connection)
         {
             return;
         }
@@ -259,11 +317,12 @@ impl Studio {
         self.ws_mut().logins.submitting.insert(id.clone());
         self.request("sign_in_code", args, w, cx, move |s, r, w, cx| {
             s.ws_mut().logins.submitting.remove(&id);
-            if !s
-                .ws()
-                .signing
-                .get(&connection)
-                .is_some_and(|v| v["id"] == id && v["phase"] == "waiting")
+            if s.ws().logins.cancelling(&connection)
+                || !s
+                    .ws()
+                    .signing
+                    .get(&connection)
+                    .is_some_and(|v| v["id"] == id && v["phase"] == "waiting")
             {
                 return;
             }
@@ -288,14 +347,22 @@ impl Studio {
             return;
         }
         let id = view["id"].clone();
-        if let Some(ticket) = self.ws().logins.remote.get(connection).cloned() {
-            if let Err(e) = self.ws().link.send(Command::Cancel(ticket.clone())) {
+        if let Some(request) = self.ws().logins.remote.get(connection) {
+            if request.cancelling {
+                return;
+            }
+            if let Err(e) = self.ws().link.send(Command::Cancel(request.ticket.clone())) {
                 return self.warn(e, cx);
             }
-            self.ws_mut().calls.remove(&ticket);
-            self.ws_mut().logins.remote.remove(connection);
-            self.ws_mut().signing.remove(connection);
-            self.dismiss_panel(w, cx);
+            // Keep following the same job through a lost acknowledgement.
+            // A refusal restores Cancel without opening another provider UI.
+            let logins = &mut self.ws_mut().logins;
+            if let Some(request) = logins.remote.get_mut(connection) {
+                request.cancelling = true;
+                logins.errors.remove(connection);
+            }
+            self.discard_secret(w, cx);
+            cx.notify();
         } else if self.ws().local(connection) {
             let connection = connection.to_owned();
             self.request(
@@ -326,6 +393,11 @@ impl Studio {
         let ws = self.ws();
         let view = ws.signing.get(connection).unwrap_or(&Value::Null);
         let phase = view["phase"].as_str().unwrap_or("failed");
+        if phase == "waiting" && ws.logins.cancelling(connection) {
+            return col()
+                .w_full()
+                .child(label("Cancelling sign-in…", 13., p.sub));
+        }
         let caption = view["message"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -407,5 +479,32 @@ impl Studio {
                 );
         }
         content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Logins, RemoteSignIn};
+
+    #[test]
+    fn a_stale_cancellation_cannot_reopen_a_different_sign_in() {
+        let mut logins = Logins::default();
+        for (account, ticket) in [("first", "a"), ("second", "b")] {
+            logins.remote.insert(
+                account.into(),
+                RemoteSignIn {
+                    ticket: ticket.into(),
+                    cancelling: true,
+                },
+            );
+        }
+        logins.remote.get_mut("first").unwrap().ticket = "c".into();
+        assert!(!logins.cancel_failed("a", "stale"));
+        assert!(logins.errors.is_empty() && logins.cancelling("first"));
+        assert!(logins.cancel_failed("b", "Try again"));
+        assert!(!logins.cancelling("second"));
+        assert!(logins.cancelling("first"));
+        assert!(!logins.cancel_failed("b", "duplicate"));
+        assert_eq!(logins.errors["second"], "Try again");
     }
 }

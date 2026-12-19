@@ -85,11 +85,11 @@ impl Workspace {
             .and_then(|v| v["color"].as_str());
         (&c.account_id, color)
     }
-    fn forget_connection(&mut self, id: &str) {
+    pub(super) fn forget_connection(&mut self, id: &str) {
         self.balance.changed();
         self.statuses.remove(id);
         self.store.models.remove(id);
-        self.signing.remove(id);
+        self.forget_login(id);
     }
     pub(super) fn account_busy(&self, id: &str) -> bool {
         self.running.values().any(|t| t.connection == id)

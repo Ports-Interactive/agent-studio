@@ -9,6 +9,7 @@ mod pairing;
 mod publication;
 #[cfg(not(target_family = "wasm"))]
 mod replies;
+mod roster;
 #[cfg(target_family = "wasm")]
 mod signed_out;
 #[cfg(target_family = "wasm")]
@@ -455,6 +456,7 @@ impl Studio {
                 };
                 #[cfg(target_family = "wasm")]
                 let charts = upsert.clone();
+                let previous = meta.as_ref().map(|_| ws.store.meta.clone());
                 ws.store.receive(
                     meta.as_ref(),
                     upsert,
@@ -462,6 +464,24 @@ impl Studio {
                     kept,
                     !cfg!(target_family = "wasm"),
                 )?;
+                let mut close_login = false;
+                #[cfg(not(target_family = "wasm"))]
+                let mut recheck = Vec::new();
+                if let Some(old) = previous {
+                    let retired = roster::invalidated(&old.fleet, &ws.store.meta.fleet);
+                    for id in &retired {
+                        close_login |= matches!(&ws.panel, Some(Panel::SignIn(open)) if open == id);
+                        ws.forget_connection(id);
+                        #[cfg(not(target_family = "wasm"))]
+                        if ws.local(id) {
+                            recheck.push(id.clone());
+                        }
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    if !retired.is_empty() {
+                        ws.advertise();
+                    }
+                }
                 ws.link.stopping.retain(|run, id| {
                     ws.store.get(id).and_then(Conversation::active_run) == Some(run.as_str())
                 });
@@ -509,6 +529,13 @@ impl Studio {
                         self.refresh_rows(false);
                         self.hydrate(selected, cx);
                     }
+                }
+                if close_login {
+                    self.dismiss_panel(w, cx);
+                }
+                #[cfg(not(target_family = "wasm"))]
+                for id in recheck {
+                    self.check_account(id, w, cx);
                 }
                 for old in removed {
                     if self.ws().store.get(&old.id).is_none() {
@@ -743,7 +770,11 @@ impl Studio {
             }
             Event::CancelFailed { id, error } => {
                 self.ws_mut().link.stopping.remove(&id);
-                self.remote_cancel_failed(&id, error, cx);
+                if self.ws_mut().logins.cancel_failed(&id, &error) {
+                    cx.notify();
+                } else {
+                    self.remote_cancel_failed(&id, error, cx);
+                }
             }
             Event::RequestEvent { id, event } => {
                 if event["phase"].is_string() {

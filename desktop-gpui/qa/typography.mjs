@@ -11,6 +11,7 @@ import { createRelay } from '../../relay/server.ts';
 import { largeWorkspace, installation } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
+import { identityCheck, verifyIdentity } from './identity.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const webDirectory = resolve(root, 'build');
@@ -40,13 +41,15 @@ async function original() {
   };
 }
 
-async function reference(page, relay) {
+async function reference(page, relay, identity) {
   await page.goto(relay.origin);
   await page.getByLabel('Workspace key', { exact: true }).fill(relay.key);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Message', { exact: true }).waitFor();
+  await identity.welcome(page);
   const open = page.getByRole('button', { name: 'Open conversations', exact: true });
   if (await open.isVisible()) await open.click();
+  await identity.drawer(page);
   await page.locator('.conversation-item', { hasText: sample.title }).click();
   await page.waitForFunction(
     () => document.querySelectorAll('[data-testid=message]').length === 34,
@@ -111,7 +114,7 @@ async function reference(page, relay) {
   });
 }
 
-async function candidate(page, relay) {
+async function candidate(page, relay, identity) {
   const until = async (check, what) => {
     const end = Date.now() + 45000;
     for (;;) {
@@ -144,10 +147,12 @@ async function candidate(page, relay) {
       (s.controls['nav-search'] || s.controls['open-nav']),
     'Synthetic workspace',
   );
+  await identity.welcome(page);
   if (!loaded.controls['nav-search']) {
     await tap('open-nav');
     await until((s) => s.drawer && s.navigation.drawer.phase === 'rest', 'Open sidebar');
   }
+  await identity.drawer(page);
   await tap('nav-search');
   await page.keyboard.insertText(sample.title);
   await until(
@@ -198,7 +203,9 @@ async function capture(browser, width, height, gpui) {
       { revision: 0, workspace: { fleet, conversations } },
       'PUT',
     );
-    const metrics = await (gpui ? candidate : reference)(page, relay);
+    const identity = identityCheck(out, tag, width, gpui);
+    const metrics = await (gpui ? candidate : reference)(page, relay, identity);
+    metrics.identity = identity.result;
     await page.screenshot({ path: join(out, tag + '.png'), scale: 'css' });
     writeFileSync(join(out, tag + '.json'), JSON.stringify(metrics, null, 2));
     assert.deepEqual(errors, []);
@@ -295,6 +302,7 @@ for (const engine of [chromium, webkit]) {
       const original = await capture(browser, width, height, false);
       const gpui = await capture(browser, width, height, true);
       verify(original, gpui, width);
+      verifyIdentity(original.identity, gpui.identity, width);
       console.log(engine.name(), width, 'matched baseline geometry');
     }
   } finally {

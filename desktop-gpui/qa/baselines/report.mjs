@@ -158,3 +158,134 @@ writeFileSync(
   ].join('\n') + '\n',
 );
 console.log('Summarized all', runs.length, 'pairs', path);
+
+const names = {
+  'windows-tauri': 'Windows 1.x',
+  'windows-gpui': 'Windows GPUI',
+  'chromium-svelte': 'Chromium Svelte',
+  'chromium-gpui': 'Chromium GPUI',
+  'webkit-svelte': 'WebKit Svelte',
+  'webkit-gpui': 'WebKit GPUI',
+};
+const mm = (stats, n = 1) => (stats?.n ? stats.median.toFixed(n) : '—');
+const range = (stats) => (stats?.n ? stats.min.toFixed(1) + '–' + stats.max.toFixed(1) : '—');
+const tails = (stats) => (stats?.n ? mm(stats) + ' / ' + stats.p95.toFixed(1) : '—');
+const row = (cells) => '| ' + cells.join(' | ') + ' |';
+function table(headers, wanted, values) {
+  const lines = [
+    row(['Client', 'Messages', ...headers]),
+    row(['---', ...Array(headers.length + 1).fill('---:')]),
+  ];
+  for (const [length, results] of Object.entries(data)) {
+    for (const name of Object.keys(names).filter(wanted)) {
+      const metrics = results[name];
+      const fields = values(metrics);
+      assert.equal(fields.length, headers.length);
+      lines.push(row([names[name], length, ...fields]));
+    }
+  }
+  return lines.join('\n');
+}
+const windows = (name) => name.startsWith('windows');
+const browser = (name) => !windows(name);
+const every = () => true;
+const launch = table(
+  ['Show', 'Ready', 'Reopen', 'Ready again', 'Open', 'Open again', 'Switch', 'Return'],
+  windows,
+  (m) =>
+    [
+      m.firstWindowMs,
+      m.firstReadyMs,
+      m.nextWindowMs,
+      m.nextReadyMs,
+      m.firstChatMs,
+      m.nextChatMs,
+      m.otherChatMs,
+      m.restoreChatMs,
+    ].map((s) => mm(s)),
+);
+const web = table(
+  [
+    'Sign in',
+    'Restored editor',
+    'Open',
+    'Switch',
+    'Return',
+    'Input median / p95',
+    'Swipe median / p95',
+  ],
+  browser,
+  (m) => [
+    ...[m.firstReadyMs, m.nextReadyMs, m.nextChatMs, m.otherChatMs, m.restoreChatMs].map((s) =>
+      mm(s),
+    ),
+    tails(m.inputMs),
+    tails(m.animationGapMs),
+  ],
+);
+const bytes = table(
+  ['First load MiB', 'Through install MiB', 'Full session MiB', 'Main module responses'],
+  browser,
+  (m) => [
+    mm(m.firstTransferMiB, 2),
+    mm(m.installStaticMiB, 2),
+    mm(m.allStaticMiB, 2),
+    mm(m.wasmResponses, 0),
+  ],
+);
+const idle = table(
+  ['Processes', 'Private MiB', 'Working set MiB', 'CPU, one core %', 'CPU, system %', 'GPU %'],
+  every,
+  (m) => [
+    mm(m.processes, 0),
+    mm(m.privateMiB),
+    mm(m.workingMiB),
+    mm(m.cpuOneCorePercent, 2),
+    mm(m.cpuSystemPercent, 3),
+    mm(m.gpuPercent, 2),
+  ],
+);
+const hidden = table(
+  ['Private MiB', 'Working set MiB', 'CPU, one core %', 'CPU, system %', 'GPU %'],
+  windows,
+  (m) => [
+    mm(m.backgroundPrivateMiB),
+    mm(m.backgroundWorkingMiB),
+    mm(m.backgroundCpuOneCorePercent, 2),
+    mm(m.backgroundCpuSystemPercent, 3),
+    mm(m.backgroundGpuPercent, 2),
+  ],
+);
+const motion = table(
+  ['Typed', 'Scroll onset', 'Wheel intervals', 'Visible changes', 'Capture cost'],
+  windows,
+  (m) => [
+    tails(m.inputMs),
+    mm(m.firstMotionMs),
+    tails(m.wheelDeliveryMs),
+    tails(m.motionGapMs),
+    tails(m.captureMs),
+  ],
+);
+const spread = table(
+  ['First load', 'Warm load', 'Open', 'Return', 'Private memory MiB'],
+  every,
+  (m) => [m.firstReadyMs, m.nextReadyMs, m.nextChatMs, m.restoreChatMs, m.privateMiB].map(range),
+);
+const content = [
+  '## Windows opening and navigation in milliseconds',
+  launch,
+  '## Windows input and scrolling in milliseconds',
+  motion,
+  '## Phone browser opening, input and scrolling in milliseconds',
+  web,
+  '## Public response bodies',
+  bytes,
+  '## Visible, idle process trees',
+  idle,
+  '## Minimized Windows process trees',
+  hidden,
+  '## Observed ranges across rounds',
+  spread,
+].join('\n\n');
+writeFileSync(join(path, 'tables.md'), content + '\n');

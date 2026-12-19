@@ -1,4 +1,8 @@
-# Measurements before migration
+# Performance measurements
+
+The [matched Windows and phone results](qa/baselines/2026-12-19.md) supersede the separate preview measurements below for comparisons. They cover all 12 pairs, including long chats. Outside CPU activity affected the reserved window. Repeat after addressing idle CPU and the browser download and startup regressions. Use the [reproduction steps](qa/baselines/README.md).
+
+## Measurements before migration
 
 2026-12-18 UTC, source `a77256d`. Benchmarks ran in one Agent Studio computer reservation lasting 101 seconds. These are starting points for regression checks on this Windows PC. The starting workloads, switches and memory counters differ. They cannot establish a speedup.
 
@@ -24,4 +28,4 @@ Raw local records under ignored `artifacts` include `gpui/reference-measure-0DEL
 
 ## Still required
 
-Measure identical data, viewport and interaction on the integrated app, include independent native Tauri and GPUI process trees, visible versus hidden work, GPU, frame delivery, cold versus warm caches, concurrent replies, workspace growth and device measurements. Compare with matched endpoints. Review any gap before recommending adoption.
+Repeat the paired comparisons after corrections and add concurrent streaming, further workspace growth, hardware presentation and physical phone measurements. Review each regression before recommending adoption.

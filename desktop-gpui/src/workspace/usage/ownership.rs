@@ -41,7 +41,17 @@ impl Usage {
         Some((poll, current))
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::workspace) fn host_lost(&mut self) {
+        // The accounting cache, user decisions and drafts stay intact.
+        // Draining callbacks can no longer act on the old transport.
+        self.ownership.active.clear();
+        self.clear_limit_reads();
+    }
+
     pub(in crate::workspace) fn retire_login(&mut self, id: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        self.retire_limit_reads(id);
         self.accounts.remove(id);
         self.ownership.active.retain(|_, ticket| {
             self.pending
@@ -157,6 +167,7 @@ mod tests {
             force: false,
             callbacks: vec![],
             again: false,
+            superseded: false,
             revision: None,
         }
     }

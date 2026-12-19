@@ -90,6 +90,7 @@ impl Studio {
         ws.recovery.answered();
         ws.close_failed();
         ws.updates.retire();
+        ws.usage.host_lost();
         // Resolve every pre-disconnect continuation at most once. A save that
         // subsequently confirms can still advance the durable revision.
         let wait = std::mem::take(&mut ws.sync.wait);

@@ -39,6 +39,13 @@ struct Poll {
     force: bool,
     callbacks: Vec<Callback>,
     again: bool,
+    superseded: bool,
+}
+
+impl Poll {
+    fn join(&mut self, force: bool) {
+        self.again |= self.superseded || (force && !self.force);
+    }
 }
 
 impl Workspace {
@@ -161,7 +168,7 @@ impl Studio {
         let key = usage_key(&settings);
         if ws.usage.checking(&key) {
             let pending = self.ws_mut().usage.current(&key).unwrap();
-            pending.again |= force && !pending.force;
+            pending.join(force);
             pending.callbacks.extend(done);
             return;
         }
@@ -173,6 +180,7 @@ impl Studio {
             force,
             callbacks: done.into_iter().collect(),
             again: false,
+            superseded: false,
         };
         let scope = ws.usage.stamp.clone();
         let ticket = new_id();
@@ -199,10 +207,14 @@ impl Studio {
                     && ws.usage_identity(&id) == Some((&poll.host, &poll.owner));
                 let latest = ws.usage.readings.revision(&id);
                 let stale = latest != poll.revision.as_ref();
-                let changed = latest.is_some_and(|r| account_changed(poll.revision.as_ref(), r));
+                let changed = latest.is_some_and(|r| r.login_changed(poll.revision.as_ref()));
                 let available = known && ws.authenticated(&id);
                 let mut answer = Ok(Value::Null);
-                if !available {
+                if !available || poll.superseded {
+                    #[cfg(not(target_family = "wasm"))]
+                    if current && !available {
+                        s.ws_mut().usage.retire_limit_reads(&id);
+                    }
                     answer = Err("Account unavailable.".into());
                 } else if !stale {
                     let parsed = result.and_then(|v| {
@@ -219,6 +231,8 @@ impl Studio {
                                 s.ws_mut().usage.errors.remove(&key);
                                 s.keep_reading(&id, settings.model.is_empty(), cx);
                             } else {
+                                #[cfg(not(target_family = "wasm"))]
+                                s.ws_mut().usage.retire_limit_reads(&id);
                                 answer = Err("The account changed.".into());
                             }
                         }
@@ -322,7 +336,7 @@ impl Studio {
             .usage
             .readings
             .revision(&id)
-            .is_some_and(|r| account_changed(previous.as_ref(), r));
+            .is_some_and(|r| r.login_changed(previous.as_ref()));
         ws.usage
             .errors
             .retain(|_, (connection, _)| connection != &id);
@@ -332,6 +346,8 @@ impl Studio {
             ws.usage.updates.insert(id.clone(), data.clone());
         }
         if changed {
+            #[cfg(not(target_family = "wasm"))]
+            ws.usage.retire_limit_reads(&id);
             ws.usage.accounts.remove(&id);
             ws.store.models.remove(&id);
             if local {
@@ -396,9 +412,4 @@ impl Studio {
     pub(super) fn refresh_usage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.refresh_readings(true, w, cx)
     }
-}
-fn account_changed(old: Option<&AccountRevision>, latest: &AccountRevision) -> bool {
-    latest.account_changed > 0
-        && old
-            .is_none_or(|r| r.epoch != latest.epoch || r.account_changed != latest.account_changed)
 }

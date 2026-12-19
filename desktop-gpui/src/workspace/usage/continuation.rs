@@ -3,12 +3,15 @@
 //! it without starting a second scheduler.
 use super::*;
 
+#[cfg(not(target_family = "wasm"))]
+mod reads;
+
 #[derive(Default)]
 pub(super) struct Plans {
     ids: HashSet<String>,
     wake: Option<u64>,
     #[cfg(not(target_family = "wasm"))]
-    checks: HashMap<String, (String, u64)>,
+    checks: reads::Checks,
 }
 
 fn planned(chat: &Conversation) -> bool {
@@ -26,12 +29,12 @@ pub(in crate::workspace) fn due(chat: &Conversation, now: u64) -> bool {
 
 impl Workspace {
     pub(in crate::workspace) fn track_limit(&mut self, id: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        self.usage.reconcile_limit(id, self.store.get(id));
         if self.store.get(id).is_some_and(planned) {
             self.usage.plans.ids.insert(id.to_string());
         } else {
             self.usage.plans.ids.remove(id);
-            #[cfg(not(target_family = "wasm"))]
-            self.usage.plans.checks.remove(id);
         }
     }
     pub(in crate::workspace) fn planned_chats(&self) -> impl Iterator<Item = &Conversation> {
@@ -70,6 +73,8 @@ impl Workspace {
 impl Studio {
     pub(in crate::workspace) fn restore_limits(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
+        #[cfg(not(target_family = "wasm"))]
+        ws.usage.reconcile_limits(&ws.store);
         ws.usage.plans.ids = ws
             .store
             .chats()
@@ -136,7 +141,13 @@ impl Studio {
 
     #[cfg(not(target_family = "wasm"))]
     fn limit_step(&mut self, id: &str, read: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.ws().sync.closing {
+        let ws = self.ws_mut();
+        ws.usage.reconcile_limit(id, ws.store.get(id));
+        if !ws.ready
+            || ws.sync.closing
+            || ws.recovery.disconnected()
+            || ws.usage.plans.checks.pending(id)
+        {
             return;
         }
         let now = millis();
@@ -167,7 +178,7 @@ impl Studio {
             model: String::new(),
             ..ws.usage_settings(&connection)
         };
-        match quota::continue_step(chat, ws.reading(&settings).as_ref(), now, read) {
+        match quota::scheduled_step(chat, ws.reading(&settings).as_ref(), now, read) {
             quota::ContinueStep::Wait => {}
             quota::ContinueStep::Plan(plan) => {
                 if let Some(chat) = self.ws_mut().store.edit(id)
@@ -179,27 +190,26 @@ impl Studio {
                 }
             }
             quota::ContinueStep::Read => {
-                if !ws.authenticated(&connection)
-                    || ws.usage.plans.checks.get(id).is_some_and(|(key, at)| {
-                        *key == reply_id && now.saturating_sub(*at) < 60_000
-                    })
-                {
+                if !ws.authenticated(&connection) {
                     return;
                 }
+                let ws = self.ws_mut();
+                let Some(chat) = ws.store.get(id) else { return };
+                let Some(ticket) = ws.usage.plans.checks.begin(chat, usage_key(&settings), now)
+                else {
+                    return;
+                };
                 let key = id.to_owned();
-                self.ws_mut()
-                    .usage
-                    .plans
-                    .checks
-                    .insert(key.clone(), (reply_id.clone(), now));
                 self.poll_usage(
                     settings,
                     true,
                     Some(Box::new(move |s, _, w, cx| {
-                        if s.ws().store.get(&key).is_some_and(|c| {
-                            c.settings.connection_id.as_ref() == Some(&connection)
-                                && c.messages.last().is_some_and(|m| m.id == reply_id)
-                        }) {
+                        let ws = s.ws_mut();
+                        ws.usage.reconcile_limit(&key, ws.store.get(&key));
+                        if let Some(chat) = ws.store.get(&key)
+                            && ws.usage.plans.checks.finish(chat, &ticket)
+                            && ws.authenticated(&connection)
+                        {
                             s.limit_step(&key, true, w, cx);
                             s.check_limits(w, cx);
                         }

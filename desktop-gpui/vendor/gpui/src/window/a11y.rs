@@ -103,9 +103,11 @@
 use crate::*;
 
 pub(crate) mod debug;
+#[cfg(not(target_family = "wasm"))]
+mod modal;
 
 use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-use accesskit::{Action, NodeId, TreeUpdate};
+use accesskit::{self, Action, NodeId, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
@@ -147,6 +149,8 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) visible_surface: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
@@ -165,6 +169,16 @@ pub(crate) struct A11y {
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl Window {
+    /// Limit native accessibility to the visible surface. For apps where
+    /// dialogs are modal and menus are rendered as deferred elements.
+    /// Enable when constructing the window, before the first frame.
+    pub fn scope_accessibility_to_visible_surface(&mut self) {
+        self.a11y.visible_surface = true;
+    }
+}
+
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
@@ -175,6 +189,8 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            #[cfg(not(target_family = "wasm"))]
+            visible_surface: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
@@ -284,6 +300,19 @@ impl A11y {
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
         let update = self.nodes.finalize();
+        #[cfg(not(target_family = "wasm"))]
+        let update = {
+            let mut update = update;
+            if self.visible_surface
+                && let Some(visible) = modal::project(&mut update)
+            {
+                // Also reject late platform actions for covered controls.
+                self.focus_ids.retain(|id, _| visible.contains(id));
+                self.node_bounds.retain(|id, _| visible.contains(id));
+                self.action_listeners.retain(|id, _| visible.contains(id));
+            }
+            update
+        };
         self.debug.capture(
             &update,
             self.nodes.focus,

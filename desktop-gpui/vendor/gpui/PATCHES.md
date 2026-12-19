@@ -27,6 +27,23 @@ takes Group so the flag applies to the subtree. The phone workflow graph
 stays mounted under an opaque chat for navigation. Its hidden controls
 are excluded from the browser accessibility tree until it is uncovered.
 
+### Native dialogs
+
+`Window::scope_accessibility_to_visible_surface` opts a native window into
+the same clip as its visible controls. The default native tree is unchanged.
+For this app, Dialog and AlertDialog roles are modal. On the active
+AccessKit frame, `src/window/a11y/modal.rs` promotes the last visible dialog
+to the root's children, keeps its deferred choices and filters fully clipped
+or hidden subtrees. Covered focus, action and default-click targets are
+removed with the covered nodes. Empty text runs remain available for cursor
+selection. Visible frames with no modal or hidden nodes skip rebuilding
+the tree. No work is scheduled when the accessibility adapter is inactive.
+
+Run `cargo test --test native_access` and on Windows also
+`node qa/workspace-native.mjs --accessibility`. Retire this opt-in once
+upstream handles modal precedence, popovers, clipping and stale actions on
+these tests. The browser keeps its independent DOM projection.
+
 ## Disabled controls
 
 The opt-in `aria_disabled(bool)` property on Div preserves the supplied role,
@@ -97,8 +114,8 @@ The only local source changes should be the patches recorded below.
   Base password and private-field builders opt in, including on reveal.
 * `src/element.rs` clips browser accessibility geometry to the active content
   mask and visual viewport. An offscreen control has no available hit target. Partially scrolled
-  targets activate at the center of their visible region. Desktop coordinates
-  are unchanged.
+  targets activate at the center of their visible region. Native windows can opt into this clip
+  using the method above.
 
 The DOM adapter lives separately in `../gpui_platform_web`. A consumer without
 an accessibility adapter still receives no accessibility tree.

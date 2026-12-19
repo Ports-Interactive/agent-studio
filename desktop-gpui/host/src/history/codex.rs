@@ -163,6 +163,10 @@ impl Browser {
             }
         }
         self.files.lock().map_err(|_| UNAVAILABLE)?.extend(files);
+        *self.codex_names.lock().map_err(|_| UNAVAILABLE)? = rows
+            .values()
+            .filter_map(|row| Some((row.id.clone(), row.name.clone()?)))
+            .collect();
         Ok(rows.into_values().collect())
     }
 }

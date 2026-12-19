@@ -117,12 +117,18 @@ pub(crate) async fn convert_selected(
     replace_once(
         text,
         "    write_record(\n        &data,",
-        r#"    if let Some(reader) = device {
+        r#"    let selected_title=if let Some(reader) = device {
         reader.allow(&source, &crate::profiles::installation(app)?.id, &self::fleet(app)?)?;
-    }
+        reader.title(&source.provider,&session,conversion.title)?
+    } else {conversion.title};
     if let Some(copy) = &snapshot { transcript = Some(copy.marker()); }
     write_record(
         &data,"#,
+    );
+    replace_once(
+        text,
+        "    let title: String = conversion\n        .title\n",
+        "    let title: String = selected_title\n",
     );
     replace_once(
         text,

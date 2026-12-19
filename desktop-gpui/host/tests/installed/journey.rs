@@ -126,7 +126,9 @@ pub(super) fn test_synthetic_home() {
     let root = area.join("live");
     let private = area.join("private");
     let qa = area.join("qa");
-    Client::start(&private).unwrap().shutdown();
+    let normal = Client::start(&private).unwrap();
+    assert!(normal.device_history_available());
+    normal.shutdown();
     Client::start_with_cli_dir(&qa, &cli).unwrap().shutdown();
     for other in [qa, private] {
         assert!(Client::start_with_installed_clis(&other)
@@ -135,6 +137,8 @@ pub(super) fn test_synthetic_home() {
             .contains("separate profile"));
     }
     let host = Client::start_with_installed_clis(&root).unwrap();
+    assert!(!host.device_history_available());
+    assert!(host.device_history().is_err());
     assert!(host.begin_workspace_export().is_err());
     assert!(!root.join("exports").exists());
     assert!(root.join(".studio-installed-clis").is_file());

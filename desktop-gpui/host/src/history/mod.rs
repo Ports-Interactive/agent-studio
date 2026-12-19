@@ -40,7 +40,10 @@ pub(crate) struct Browser {
     fleet: Value,
     roots: Roots,
     files: Mutex<HashMap<(String, String), Entry>>,
-    desktops: Mutex<HashSet<String>>,
+    // Titles from the user's desktop and session indexes are absent
+    // from an isolated CLI's database. Keep them with the dialog only.
+    desktops: Mutex<HashMap<String, Option<String>>>,
+    codex_names: Mutex<HashMap<String, String>>,
     accounts: Mutex<HashMap<String, Option<String>>>,
 }
 
@@ -84,6 +87,7 @@ pub(super) async fn dispatch(app: AppHandle, value: Value) -> Result<Value> {
             roots,
             files: Mutex::default(),
             desktops: Mutex::default(),
+            codex_names: Mutex::default(),
             accounts: Mutex::default(),
         };
         let sources = browser.sources();
@@ -196,7 +200,11 @@ impl Browser {
         self.desktops
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .extend(entries.keys().cloned());
+            .extend(
+                entries
+                    .iter()
+                    .map(|(id, entry)| (id.clone(), entry.title.clone())),
+            );
         entries
     }
 
@@ -215,7 +223,7 @@ impl Browser {
                 .desktops
                 .lock()
                 .map_err(|_| UNAVAILABLE)?
-                .contains(session);
+                .contains_key(session);
         let chosen = proposed.filter(|id| {
             !tied
                 || self.fleet["connections"].as_array().is_some_and(|all| {
@@ -229,6 +237,31 @@ impl Browser {
             .map_err(|_| UNAVAILABLE)?
             .insert(key, chosen.clone());
         Ok(chosen)
+    }
+
+    pub(crate) fn title(
+        &self,
+        provider: &str,
+        session: &str,
+        converted: Option<String>,
+    ) -> Result<Option<String>> {
+        match provider {
+            "codex" => Ok(self
+                .codex_names
+                .lock()
+                .map_err(|_| UNAVAILABLE)?
+                .get(session)
+                .cloned()
+                .or(converted)),
+            "claude" => Ok(converted.or(self
+                .desktops
+                .lock()
+                .map_err(|_| UNAVAILABLE)?
+                .get(session)
+                .cloned()
+                .flatten())),
+            _ => Err(INVALID.into()),
+        }
     }
 
     fn review(&self, key: &str, selected: &Option<String>) -> Result<()> {

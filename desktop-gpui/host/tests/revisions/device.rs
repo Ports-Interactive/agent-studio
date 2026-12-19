@@ -45,7 +45,7 @@ fn desktop(home: &Path, project: &Path, org: &str, title: &str, large: bool) -> 
     };
     let records = [
         json!({"type":"user","uuid":first,"parentUuid":null,"isSidechain":false,"sessionId":session,
-            "message":{"role":"user","content":title},"timestamp":STAMP,"cwd":project,"entrypoint":"cli"}),
+            "message":{"role":"user","content":"How often should I water the trees?"},"timestamp":STAMP,"cwd":project,"entrypoint":"cli"}),
         json!({"type":"assistant","uuid":id(),"parentUuid":first,"isSidechain":false,"sessionId":session,"cwd":project,
             "timestamp":"2026-12-17T13:42:09.000Z","effort":"high","message":{"id":"a1","model":"claude-opus-4-7","role":"assistant",
             "content":[{"type":"text","text":answer}],"usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5}}}),
@@ -259,7 +259,7 @@ pub(super) fn journey(area: &Path) {
                 let answer = chat.messages[1].text();
                 assert!(answer.len() > BIG && answer.ends_with("End of device answer"));
             }
-            "Prune pear trees" => {
+            "Device Codex" => {
                 assert_eq!(chat.messages.len(), 4);
                 assert_eq!(chat.messages[1].text(), "Three green and two yellow.");
                 assert_eq!(chat.messages[3].status, Status::Cancelled);

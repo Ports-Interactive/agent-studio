@@ -9,6 +9,7 @@ fn reader(profile: &Path) -> Arc<Browser> {
         roots: Roots::fixture(profile),
         files: Mutex::default(),
         desktops: Mutex::default(),
+        codex_names: Mutex::default(),
         accounts: Mutex::default(),
     })
 }
@@ -106,7 +107,22 @@ fn only_the_original_computer_and_matching_account_can_be_selected() {
         .allow(&source, &scope.environment, &scope.fleet)
         .is_err());
     let id = Uuid::new_v4().to_string();
-    scope.desktops.lock().unwrap().insert(id.clone());
+    scope
+        .desktops
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Some("Desktop label".into()));
+    assert_eq!(
+        scope.title("claude", &id, None).unwrap().as_deref(),
+        Some("Desktop label")
+    );
+    assert_eq!(
+        scope
+            .title("claude", &id, Some("Custom".into()))
+            .unwrap()
+            .as_deref(),
+        Some("Custom")
+    );
     for (owners, proposed, result) in [
         (vec!["a".into()], "right", Some("right".to_string())),
         (vec!["a".into()], "other", None),

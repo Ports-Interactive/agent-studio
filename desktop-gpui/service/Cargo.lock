@@ -2326,6 +2326,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-repositories"
+version = "0.1.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+ "serde",
+ "serde_json",
+ "studio-domain",
+ "time",
+]
+
+[[package]]
 name = "studio-service"
 version = "0.1.0"
 dependencies = [
@@ -2336,6 +2348,8 @@ dependencies = [
  "studio-bridge",
  "studio-domain",
  "studio-host",
+ "studio-repositories",
+ "studio-usage",
  "studio-workflow",
  "tempfile",
  "tokio",

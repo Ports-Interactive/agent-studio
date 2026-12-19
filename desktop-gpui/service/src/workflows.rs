@@ -84,7 +84,9 @@ impl Controller {
 
     pub fn workflow(&mut self, event: WorkflowUpdate) -> ResultOf<()> {
         match event {
+            WorkflowUpdate::Index(index) => self.maintenance.workflows(&index),
             WorkflowUpdate::Clear => {
+                self.maintenance.clear_workflows();
                 self.flows.waiting.clear();
                 self.flows.queries.clear();
                 self.flows.release.clear();

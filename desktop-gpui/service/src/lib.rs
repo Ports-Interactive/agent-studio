@@ -19,6 +19,7 @@ use studio_workflow::{WorkflowAction, WorkflowService, WorkflowUpdate};
 mod application;
 mod conversations;
 mod inventory;
+mod maintenance;
 mod persistence;
 mod render;
 pub mod storage;

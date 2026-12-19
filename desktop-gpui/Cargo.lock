@@ -7582,6 +7582,8 @@ dependencies = [
  "studio-bridge",
  "studio-domain",
  "studio-host",
+ "studio-repositories",
+ "studio-usage",
  "studio-workflow",
  "tempfile",
  "tokio",

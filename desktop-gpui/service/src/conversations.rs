@@ -1,6 +1,6 @@
 //! An incoming bridge job launches on the bridge exactly once. Follow and
-//! Offer attach the local reducer to that job. Only the queue and workflow
-//! paths below can initiate additional provider calls.
+//! Offer attach the local reducer to that job. Further calls from the queue,
+//! workflow engine and maintenance scheduler go through the same launch path.
 use super::*;
 use application::{Controller, Notice};
 
@@ -41,7 +41,7 @@ impl Turns {
             .map(|(id, _)| id.as_str())
             .collect()
     }
-    fn offering(&self, chat: &str) -> bool {
+    pub fn offering(&self, chat: &str) -> bool {
         self.offers.values().any(|v| v.chat == chat)
     }
     fn track(&mut self, id: &str, local: bool) -> ResultOf<()> {
@@ -113,6 +113,8 @@ impl Controller {
                 (data["conversationId"].as_str(), data["runs"].as_array())
                 && self.store.get(id).is_some()
             {
+                self.maintenance
+                    .background(self.store.get(id).expect("known chat"), &data["own"]);
                 let active =
                     data["monitored"] == true || runs.iter().any(|r| r["kind"] == "monitor");
                 let changed = if active {
@@ -243,13 +245,17 @@ impl Controller {
                 Ok(_) => (Status::Error, Some("Unknown reply outcome.")),
                 Err(e) => (Status::Error, Some(e.as_str())),
             };
-            self.store.finish_message(
+            if let Some(chat) = self.store.finish_message(
                 id,
                 status,
                 error,
                 Some(task.started.elapsed().as_millis() as u64),
                 millis(),
-            );
+            ) && status == Status::Error
+                && task.local
+            {
+                self.plan_limit(&chat);
+            }
         }
         self.schedule(true);
         self.advertise()?;
@@ -308,6 +314,7 @@ impl Controller {
 
     pub fn reconcile(&mut self) -> ResultOf<()> {
         if !self.ready
+            || !self.maintenance.synced
             || self.persistence.failed
             || self.persistence.busy()
             || self.store.unsaved()

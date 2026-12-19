@@ -12,6 +12,8 @@ serde_json = "1"
 studio-bridge = { path = "../bridge" }
 studio-domain = { path = "../domain" }
 studio-host = { path = "../host" }
+studio-usage = { path = "../usage" }
+studio-repositories = { path = "../repositories" }
 studio-workflow = { path = "../workflow-engine" }
 tokio = { version = "1", features = ["rt", "macros", "time", "signal"] }
 

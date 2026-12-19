@@ -25,6 +25,12 @@ Startup consumes the settings before spawning workers. Only the anonymous host s
 
 A service manager should run the process in the foreground and restart it after failures. The controller retries a rejected pairing after ten seconds, and the shared bridge handles transient outages. Idle account checks are five minutes apart. On termination the supervisor queues a final disk checkpoint and shuts down the helper. A lost host, incomplete local workspace or fatal startup failure yields a nonzero exit. No provider invocation is replayed by a transport retry.
 
+## Scheduled turns
+
+The service checks usage resets and idle compaction every 15 seconds while a candidate exists. The shared desktop rules in `studio-usage` and `studio-domain` choose the next action. The scheduler tracks changed chats and parked-process snapshots. It rechecks the owning computer, saved history, workflow membership and local sign-in after a quota request, so a delayed response cannot start a cancelled turn or use a replaced account.
+
+A usage error can schedule a continuation. Held, stopped and archived chats stay put. Claude idle compaction is off unless this installation's local preferences contain a positive `idleCompactTokens`. A Viewer cannot opt the server into it. Compaction skips workflows, comparisons, queued messages and busy or exhausted sessions. The generated turn retains the conversation's position and leaves the draft alone.
+
 ## Optional model fallback
 
 A viewer with working 3D support loads the original model. A device without it can request eight 1600 × 1600 views. To enable this fallback, supply `STUDIO_GPUI_RENDERER` as an absolute path to a trusted Chromium executable in the service environment. Only the service manager sets this path. A missing executable gives the requesting viewer an explicit error on a cache miss. Saved pictures remain available without a browser.
@@ -41,7 +47,7 @@ cargo build --locked --bin studio-gpui
 node service/verify.mjs --gpui
 ```
 
-`--release` selects optimized builds. `CARGO_TARGET_DIR` may point to a dedicated absolute build directory. The Node verification uses the repository's relay on literal loopback, a fresh synthetic key and profile, and the staged CLI fixtures from `host/tests`. It checks the service probe, bad configuration, key rotation, exclusive profile ownership, account discovery, remote job streaming, queue delivery, an outage with cancellation, a workflow agent, replacement rejection and restart. Test-only control over stdin requires the explicitly marked local service fixture.
+`--release` selects optimized builds. `CARGO_TARGET_DIR` may point to a dedicated absolute build directory. The Node verification uses the repository's relay on literal loopback, a fresh synthetic key and profile, and the staged CLI fixtures from `host/tests`. It checks the service probe, bad configuration, key rotation, exclusive profile ownership, account discovery, remote job streaming, queue delivery, an outage with cancellation, a workflow agent, replacement rejection, restart, a usage reset and idle compaction. Test-only control over stdin requires the explicitly marked local service fixture.
 
 With a cached Playwright Chromium, `--renderer` also checks the closed network policy, data textures, a large synthetic asymmetric model spanning multiple pipe frames, eight distinct images and a cache hit after a restart without the renderer.
 
@@ -52,6 +58,6 @@ These tests exercise native processes against synthetic accounts. They cannot ce
 A disposable Rust 1.100.1 toolchain on Windows cross-built the standalone executable and fixture CLI for `x86_64-unknown-linux-gnu`, using Zig 0.15.2 as linker with a glibc 2.36 target and Debian ALSA libraries. An isolated QEMU TCG guest booted a Debian 6.1.0-50 cloud kernel with a RAM filesystem and loopback. No host disk, physical network adapter, account data or installed provider was available to the guest.
 
 - The normal `.studio-service` path used a fresh synthetic key file, an explicit `STUDIO_GPUI_PROFILE` and a loopback relay. The probe, missing service switch (exit 2), invalid settings, refusal of a populated unmarked directory (exit 1), computer registration, second-writer refusal, SIGTERM and two restarts passed. The fixture checked the profile JSON and captured output for leakage of its synthetic key.
-- The separate `.studio-qa` path used Node 24.19.0 and the Linux build of the synthetic CLI. The same verification body as `node service/verify.mjs` ran against the repository relay, substituting prebuilt executables for the build step. It covered key rotation, a typed remote Codex job, wrong-account and stale-job rejection, queue retry, an outage followed by cancellation, static workflows, the disabled-renderer error, loss of the host after commit and duplicate prevention.
+- The separate `.studio-qa` path used Node 24.19.0 and the Linux build of the synthetic CLI. The same verification body as `node service/verify.mjs` ran against the repository relay, substituting prebuilt executables for the build step. It covered key rotation, a typed remote Codex job, wrong-account and stale-job rejection, queue retry, an outage followed by cancellation, static workflows, the disabled-renderer error, loss of the host after commit, duplicate prevention, quota resumption, the negative controls for held, stopped and archived conversations, and opt-in idle compaction.
 
 This was emulated Linux execution. The Windows renderer passed separately. Linux Chromium, systemd integration, deployment, installed providers and production services remain unverified.

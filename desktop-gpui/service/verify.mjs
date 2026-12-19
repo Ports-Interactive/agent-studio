@@ -446,6 +446,173 @@ async function modelPictures(environment, args) {
   return images;
 }
 
+function emptyChat(provider, connectionId) {
+  const createdAt = new Date().toISOString();
+  return {
+    id: randomUUID(),
+    title: 'Service schedule ' + provider,
+    createdAt,
+    updatedAt: createdAt,
+    settings: { provider, connectionId, model: '', reasoning: '', instructions: '' },
+    messages: [],
+  };
+}
+
+async function automaticTurns(environment, codex) {
+  const { meta } = await peer.call('v1/state/meta');
+  const account = meta.fleet.accounts.find((a) => a.provider === 'claude');
+  const claude = meta.fleet.connections.find(
+    (c) => c.accountId === account.id && c.environmentId === environment,
+  );
+  const stopped = emptyChat('codex', codex);
+  const cached = emptyChat('claude', claude.id);
+  assert(!meta.queuedMessages?.length);
+  relay.counts.clear();
+  const first = start();
+  await until(() => relay.counts.get('POST /v1/heartbeat'), 'the schedule host');
+  await until(async () => {
+    const present = (await online(environment))?.connections ?? [];
+    return [codex, claude.id].every((id) =>
+      present.some((c) => c.connectionId === id && c.auth === 'ready'),
+    );
+  }, 'both scheduling accounts');
+  for (const [chat, text] of [
+    [cached, 'A cached conversation'],
+    [stopped, '[limit] Wait for the next reset'],
+  ]) {
+    const id = randomUUID(),
+      assistantId = randomUUID(),
+      createdAt = new Date().toISOString();
+    chat.messages = [
+      {
+        id: randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt,
+        blocks: [{ type: 'markdown', text }],
+      },
+      {
+        id: assistantId,
+        role: 'assistant',
+        status: 'running',
+        settings: chat.settings,
+        runId: id,
+        createdAt,
+        blocks: [],
+      },
+    ];
+    assert(!(await patch([chat])).conflict);
+    const request = {
+      agent: chat.settings,
+      runId: id,
+      conversationId: chat.id,
+      assistantId,
+      messages: [{ role: 'user', text }],
+    };
+    await peer.call('v1/jobs', {
+      source: peer.environment,
+      target: environment,
+      id,
+      method: 'run',
+      args: { connectionId: chat.settings.connectionId, request },
+    });
+    await until(
+      async () => ['complete', 'error'].includes((await read(chat.id))?.messages[1]?.status),
+      'a provider reply',
+    );
+  }
+  const limited = await until(async () => {
+    const c = await read(stopped.id);
+    return c?.messages[1]?.autoContinue?.at && c;
+  }, 'a scheduled reset after the provider usage error');
+  const idle = await read(cached.id);
+  const failure = limited.messages[1];
+  assert.equal(failure.status, 'error');
+  assert(failure.usageLimit.text.includes('usage limit'));
+  assert(Date.parse(failure.autoContinue.at) > Date.now());
+  assert.equal(calls(), 6);
+  assert.equal(idle.messages[1].status, 'complete');
+  assert.deepEqual(idle.messages[1].settings, idle.settings);
+  await first.stop();
+
+  // Advance the reset in disposable histories only. Clones have independent
+  // message IDs and no copied session identity. The original stays in the future.
+  const past = new Date(Date.now() - 2000).toISOString();
+  const examples = [{}, { held: true }, { off: true }, {}].map((flags, n) => {
+    const chat = emptyChat('codex', codex);
+    chat.messages = [
+      {
+        id: randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: past,
+        blocks: [{ type: 'markdown', text: 'Synthetic reset ' + n }],
+      },
+      {
+        id: randomUUID(),
+        role: 'assistant',
+        status: 'error',
+        settings: chat.settings,
+        createdAt: past,
+        blocks: [],
+        usageLimit: failure.usageLimit,
+        autoContinue: { changedAt: past, at: past, ...flags },
+      },
+    ];
+    if (n === 3) chat.archived = true;
+    return chat;
+  });
+  const [resume, held, off, archived] = examples;
+  const reply = idle.messages[1];
+  reply.usage.cache = { at: new Date(Date.now() - 54 * 60_000 - 1000).toISOString(), ttl: 3600 };
+  reply.usage.contextInput = 200000;
+  reply.usage.revision++;
+  assert(!(await patch([...examples, idle])).conflict);
+
+  // Only this machine's offline preference enables idle compaction.
+  assert(existsSync(join(profile, '.studio-qa')));
+  const path = realpathSync(join(profile, 'workspace.json'));
+  assert.equal(dirname(path), realpathSync(profile));
+  const index = json(path);
+  assert.equal(index.version, 4);
+  index.rest.preferences.idleCompactTokens = 200000;
+  writeFileSync(path, JSON.stringify(index));
+
+  const next = start();
+  const after = async (chat) => {
+    const found = await read(chat.id);
+    return found?.messages[3]?.status === 'complete' && found;
+  };
+  const continued = await until(() => after(resume), 'one automatic continuation');
+  const compacted = await until(() => after(idle), 'one scheduled idle compaction');
+  assert.equal(continued.messages[2].sentBy, 'limit');
+  assert.equal(continued.messages[2].blocks[0].text, 'Continue where you left off.');
+  assert.equal(continued.messages[3].blocks.at(-1).text, 'Codex answer');
+  assert.equal(compacted.updatedAt, idle.updatedAt);
+  assert.equal(compacted.messages[2].blocks[0].text, '/compact');
+  assert.equal(compacted.messages[2].idleCompact, true);
+  assert.equal(compacted.messages[3].idleCompact, true);
+  assert(
+    compacted.messages[3].compact &&
+      compacted.messages[3].compactions.some((c) => c.status === 'complete'),
+  );
+  await until(
+    async () => (await read(archived.id)).messages[1].autoContinue.held,
+    'hold an archived conversation at reset',
+  );
+  for (const c of [held, off, archived, limited]) {
+    assert.equal((await read(c.id)).messages.length, 2);
+    assert.equal(disk(c.id).messages.length, 2);
+  }
+  assert.equal(calls(), 7);
+  for (const c of [compacted, continued]) assert.equal(disk(c.id).messages[3].id, c.messages[3].id);
+  assert(!JSON.stringify((await peer.call('v1/state/meta')).meta).includes('idleCompactTokens'));
+  await next.stop();
+  console.log(
+    'A limit reset resumed exactly once. Held, stopped and archived replies stayed idle. Local Claude cache compaction passed.',
+  );
+}
+
 async function workflow(environment, connectionId) {
   const now = new Date().toISOString();
   const name = 'Create a note';
@@ -642,6 +809,7 @@ try {
     );
   }
   assert.equal(calls(), 5, 'A restored service cannot dispatch the completed turn again.');
+  await automaticTurns(install.id, connection.id);
   for (const name of readdirSync(profile, { recursive: true }).filter(
     (file) => file.endsWith('.json') || file.endsWith('.jsonl'),
   )) {

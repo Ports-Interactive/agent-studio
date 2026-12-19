@@ -27,6 +27,23 @@ impl Default for Inventory {
     }
 }
 
+impl Inventory {
+    /// A remote edit can move a connection to a new profile before the next
+    /// CLI check. Never advertise the previous account's login or usage.
+    pub fn recheck_owners(&mut self, before: &Fleet, after: &Fleet) {
+        let same = |id: &str| {
+            before.connection(id).is_some_and(|old| {
+                after.connection(id) == Some(old)
+                    && before.owner(id).map(|a| a.provider) == after.owner(id).map(|a| a.provider)
+                    && before.environment(&old.environment_id)
+                        == after.environment(&old.environment_id)
+            })
+        };
+        self.statuses.retain(|id, _| same(id));
+        self.updates.retain(|id, _| same(id));
+    }
+}
+
 pub(crate) struct Detection {
     fleet: Fleet,
     local: Vec<Provider>,
@@ -169,6 +186,7 @@ impl Controller {
         {
             return Ok(());
         }
+        self.maintenance.live(&value, &self.store.meta.fleet);
         self.flows.service.send(WorkflowAction::Usage {
             connection_id: id.clone(),
             snapshot: value["snapshot"].clone(),
@@ -197,5 +215,35 @@ impl Controller {
             "connections":connections,"running":self.turns.local_runs(),
             "monitoring":self.turns.monitoring, "accountUpdates":updates
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reassignment_retires_saved_login_and_usage_before_the_next_probe() {
+        let mut before = Fleet::default();
+        let mut current = Inventory::default();
+        for id in ["kept", "removed", "retargeted", "switched"] {
+            before.connections.push(Connection {
+                id: id.to_string(),
+                account_id: "account".into(),
+                environment_id: "computer".into(),
+                profile: "terminal".into(),
+                extra: Default::default(),
+            });
+            current.statuses.insert(id.into(), json!({"auth":"ready"}));
+            current.updates.insert(id.into(), json!({"snapshot":{}}));
+        }
+        let mut after = before.clone();
+        after.connections.retain(|c| c.id != "removed");
+        after.connections[1].profile = "managed".into();
+        after.connections[2].account_id = "new".into();
+        current.recheck_owners(&before, &after);
+        assert_eq!(current.statuses.len(), 1);
+        assert_eq!(current.updates.len(), 1);
+        assert!(current.statuses.contains_key("kept") && current.updates.contains_key("kept"));
     }
 }

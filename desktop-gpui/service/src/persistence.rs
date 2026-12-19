@@ -151,6 +151,7 @@ impl Controller {
         if let Some(patch) = sent.patch {
             p.saved = patch.revision;
             self.store.saved(patch.revision);
+            self.maintenance.record(&patch);
             self.flows.service.send(WorkflowAction::Sync(patch))?;
         }
         if let Some(outgoing) = sent.publish {

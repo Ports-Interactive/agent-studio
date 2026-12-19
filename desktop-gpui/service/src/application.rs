@@ -24,6 +24,7 @@ pub(crate) struct Controller {
     pub persistence: Persistence,
     pub models: render::Models,
     pub inventory: Inventory,
+    pub maintenance: maintenance::Maintenance,
     pub turns: Turns,
     pub flows: Workflows,
     pub unclaimed: UnclaimedReplies,
@@ -79,6 +80,8 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
     let (workflows, jobs) =
         WorkflowService::desktop(client.clone(), environment.clone(), bridge.sessions());
     let seed = store.seed();
+    let mut maintenance = maintenance::Maintenance::default();
+    maintenance.record(&seed);
     bridge.send(Command::Seed(seed.clone()))?;
     store.mark_published(seed.revision);
     workflows.send(WorkflowAction::Sync(seed))?;
@@ -94,6 +97,7 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
         models,
         ready: false,
         inventory: Inventory::default(),
+        maintenance,
         turns: Turns::default(),
         flows: Workflows::new(workflows),
         unclaimed: UnclaimedReplies::default(),
@@ -149,12 +153,14 @@ impl Controller {
             self.write_if_due(now)?;
             self.send_waiting(now)?;
             self.detect_if_due(now)?;
+            self.maintain(now)?;
             if self.reconnect.is_some_and(|time| time <= now) {
                 self.reconnect = None;
                 self.bridge.send(Command::Restore)?;
             }
             let next = [
                 self.inventory.next,
+                self.maintenance.next,
                 self.persistence.next,
                 self.next_turn(),
                 self.reconnect,
@@ -201,10 +207,20 @@ impl Controller {
                 ..
             } => {
                 self.ready = false;
+                self.maintenance.reset();
                 self.unclaimed = UnclaimedReplies::default();
                 // The bridge handles transient outages. A rejected or rotated
                 // key needs a new restore attempt from the service file.
                 self.reconnect = Some(Instant::now() + Duration::from_secs(10));
+            }
+            E::SyncStatus(status) => {
+                let was_synced = self.maintenance.synced;
+                self.maintenance.synced = status.synced_at.is_some()
+                    && !status.fleet_conflict
+                    && status.problem.is_none();
+                if self.maintenance.synced && !was_synced {
+                    self.reconcile()?;
+                }
             }
             E::Ready { environment_id, .. } => {
                 if environment_id != self.environment {
@@ -237,9 +253,17 @@ impl Controller {
                 }
                 self.store
                     .receive(shared.as_ref(), upsert, &remove, kept, true)?;
+                for id in remove {
+                    if self.store.get(&id).is_none() {
+                        self.maintenance.remove(&id);
+                    }
+                }
                 self.drafts = staged;
                 self.received(changes_id)?;
                 if shared.is_some() && before.fleet != self.store.meta.fleet {
+                    self.inventory
+                        .recheck_owners(&before.fleet, &self.store.meta.fleet);
+                    self.maintenance.accounts_changed();
                     self.refresh_accounts();
                 }
             }
@@ -272,7 +296,11 @@ impl Controller {
                     self.schedule(true);
                 }
             }
-            E::Response { id, result } => self.answer(id, result)?,
+            E::Response { id, result } => {
+                if !self.maintenance.answered(&id, &result) {
+                    self.answer(id, result)?;
+                }
+            }
             E::ModelViews { args, respond } => self.models.enqueue(args, respond),
             E::Error(_) => eprintln!("A remote operation failed."),
             _ => {}

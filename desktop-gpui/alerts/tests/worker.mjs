@@ -301,8 +301,38 @@ for (const args of [
   assert.equal(clicks.length, 1);
   await message(own.active);
   assert.equal(clicks.length, 2);
+  const delayed = Promise.withResolvers();
+  const notices = Promise.withResolvers();
+  set(delayed.promise);
+  const held = message(own.active);
+  const close = api.close({ ...own, getNotifications: () => notices.promise }, chat, '[]');
   stop();
   assert.equal(hooks.focus, undefined);
+  set(own);
+  // Drop a click that began in the retired session, and do not queue
+  // post-logout events for an unrelated pairing.
+  await message(own.active);
+  const replacement = [];
+  const done = api.listen((name, value) => {
+    if (name === 'open') replacement.push(value);
+  });
+  let closed = 0;
+  delayed.resolve(own);
+  notices.resolve([
+    {
+      data: { conversationId: chat },
+      close() {
+        closed++;
+      },
+    },
+  ]);
+  await Promise.all([held, close]);
+  await Promise.resolve();
+  assert.deepEqual(replacement, []);
+  assert.equal(closed, 0);
+  await message(own.active);
+  assert.deepEqual(replacement, ['#conversation=' + chat]);
+  done();
 }
 console.log(
   'Push and click lifetimes, stale alerts, scope isolation and inert preview passed using synthetic APIs.',

@@ -30,15 +30,21 @@ const validHash = (hash: unknown): hash is string =>
 type Observer = (name: string, value: string | boolean) => void;
 const observers = new Set<Observer>();
 let queued: string | undefined;
+// A worker message can arrive before the first authenticated workspace
+// opens. Once that workspace closes, retire delayed messages and reads.
+let generation = 0;
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', async (event) => {
+    const started = generation;
+    if (started && !observers.size) return;
     const { type, hash } = event.data ?? {};
     if (
       event.origin !== location.origin ||
       type !== 'studio-notification-open' ||
       !validHash(hash) ||
       !event.source ||
-      event.source !== (await registration().catch(() => null))?.active
+      event.source !== (await registration().catch(() => null))?.active ||
+      started !== generation
     )
       return;
     if (!observers.size) queued = hash;
@@ -68,7 +74,10 @@ function listen(notify: Observer) {
     } else route();
   });
   return () => {
-    observers.delete(notify);
+    if (observers.delete(notify) && !observers.size) {
+      ++generation;
+      queued = undefined;
+    }
     window.removeEventListener('focus', changed);
     window.removeEventListener('blur', hide);
     window.removeEventListener('pageshow', changed);
@@ -102,12 +111,14 @@ const api = {
   },
   close(current: ServiceWorkerRegistration, here: string, staleJson: string) {
     if (!active()) return;
+    const started = generation;
     const stale: StaleAlert[] = JSON.parse(staleJson);
     void closeNotifications(
       current,
       (alert) =>
-        (!!here && (alert.data as { conversationId?: unknown } | null)?.conversationId === here) ||
-        readSince(alert, stale),
+        started === generation &&
+        ((!!here && (alert.data as { conversationId?: unknown } | null)?.conversationId === here) ||
+          readSince(alert, stale)),
     ).catch(() => {});
   },
   permission: () => (supported() ? Notification.permission : 'default'),

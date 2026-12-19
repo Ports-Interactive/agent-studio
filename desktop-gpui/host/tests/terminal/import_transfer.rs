@@ -79,10 +79,15 @@ pub(super) fn exercise(
 
     // Device import captured exactly one private transcript. The original
     // may be gone when the selected terminal login is asked to continue it.
-    for missing in [false, true] {
+    for (missing, archived) in [(false, false), (false, true), (true, false)] {
         let session = id();
         let rollout = format!("sessions/rollout-2026-12-19T04-18-00-{session}.jsonl");
-        let origin = root.join("fixture-history/.codex").join(&rollout);
+        let original_path = if archived {
+            rollout.replacen("sessions/", "archived_sessions/", 1)
+        } else {
+            rollout.clone()
+        };
+        let origin = root.join("fixture-history/.codex").join(&original_path);
         fs::create_dir_all(origin.parent().unwrap()).unwrap();
         let meta = json!({"type":"session_meta","payload":{"id":session,"source":"cli","cwd":project,"timestamp":"2026-12-19T04:18:00.000Z"}});
         let content = json!({"type":"event_msg","payload":{"type":"user_message","message":"Inspect the orchard"}});
@@ -92,6 +97,7 @@ pub(super) fn exercise(
         let rows = reader.list(&format!("codex:{place}:default")).unwrap();
         let entry = &rows["chats"][0];
         assert_eq!(rows["chats"].as_array().unwrap().len(), 1);
+        assert_eq!(entry["archived"].as_bool().unwrap_or(false), archived);
         assert!(entry["session"]
             .as_str()
             .is_some_and(|key| !key.is_empty() && key != session));
@@ -166,6 +172,11 @@ pub(super) fn exercise(
             assert_eq!(fs::read_to_string(external.join(&rollout)).unwrap(), data);
             assert_eq!(fs::read_to_string(kept.join(&rollout)).unwrap(), data);
             assert_eq!(latest(), session);
+        }
+        if archived {
+            // New private snapshots are active only inside the reader.
+            // No external archive has been moved or modified.
+            assert!(!external.join(&original_path).exists());
         }
         assert!(!shadow.join(&rollout).exists());
         assert!(!origin.exists());

@@ -30,11 +30,9 @@ pub(crate) fn capture_selected_history(
         let relative = if provider == "claude" {
             PathBuf::from("projects/selected").join(format!("{id}.jsonl"))
         } else {
-            entry
-                .path
-                .strip_prefix(&root)
-                .map_err(|_| error)?
-                .to_owned()
+            // A retained snapshot is a new private CLI profile. Its
+            // active thread directory supports both reading and forking.
+            crate::history::active_rollout(entry.path.strip_prefix(&root).map_err(|_| error)?)?
         };
         let destination = target.join(&relative);
         std::fs::create_dir_all(destination.parent().ok_or(error)?).map_err(|_| error)?;

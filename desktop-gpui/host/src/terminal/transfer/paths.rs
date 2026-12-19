@@ -182,17 +182,24 @@ impl Directory {
             return Err(UNSAFE.into());
         }
         let claude = provider == "claude";
-        let first = self.root.join(if claude { "projects" } else { "sessions" });
-        if missing(&first) {
-            return Ok(None);
-        }
+        let folders: &[(&str, usize)] = if claude {
+            &[("projects", 1)]
+        } else {
+            // The CLI addresses both trees by thread ID. An existing
+            // archived record must not acquire a second, active alias.
+            &[("sessions", 3), ("archived_sessions", 3)]
+        };
         let suffix = if claude {
             format!("{id}.jsonl")
         } else {
             format!("-{id}.jsonl")
         };
         let mut found = None;
-        let mut todo = vec![(first, if claude { 1 } else { 3 })];
+        let mut todo: Vec<_> = folders
+            .iter()
+            .map(|(folder, depth)| (self.root.join(folder), *depth))
+            .filter(|(folder, _)| !missing(folder))
+            .collect();
         while let Some((dir, depth)) = todo.pop() {
             if !self.volume.folder(&dir) {
                 return Err(UNSAFE.into());
@@ -342,10 +349,10 @@ impl Locations {
             .path
             .strip_prefix(&self.from.root)
             .map_err(|_| UNSAFE)?;
-        if !relative(part) || !part.starts_with("sessions") {
+        if !relative(part) {
             return Err(UNSAFE.into());
         }
-        let destination = self.to.root.join(part);
+        let destination = self.to.root.join(history::active_rollout(part)?);
         if let Some(other) = self.to.locate("codex", id)? {
             if other != destination {
                 return Err("This thread already has a different rollout in the selected profile. Both copies were preserved.".into());

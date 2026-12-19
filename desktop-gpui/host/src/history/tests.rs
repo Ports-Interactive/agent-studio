@@ -185,6 +185,10 @@ async fn listed_rollouts_are_scoped_and_only_the_recorded_ancestor_prefix_is_kep
         .await
         .unwrap();
     let copy = result.root();
+    assert_eq!(result.selected(), rollout(&copy.join("sessions"), &child));
+    assert!(selected.exists());
+    assert!(!copy.join("archived_sessions").exists());
+    assert!(!rollout(&root.join("sessions"), &child).exists());
     assert_eq!(
         fs::read_to_string(copy.join(first.strip_prefix(root).unwrap())).unwrap(),
         prefix
@@ -206,6 +210,25 @@ async fn listed_rollouts_are_scoped_and_only_the_recorded_ancestor_prefix_is_kep
         .unwrap()
         .next()
         .is_none());
+}
+
+#[test]
+fn rollout_copies_are_relative_to_the_active_session_tree() {
+    for invalid in [
+        "other/rollout-x.jsonl",
+        "sessions",
+        "archived_sessions/../private/rollout-x.jsonl",
+        "/sessions/rollout-x.jsonl",
+    ] {
+        assert!(active_rollout(Path::new(invalid)).is_err());
+    }
+    for folder in ["sessions", "archived_sessions"] {
+        let original = Path::new(folder).join("2026/01/02/rollout-x.jsonl");
+        assert_eq!(
+            active_rollout(&original).unwrap(),
+            PathBuf::from("sessions/2026/01/02/rollout-x.jsonl")
+        );
+    }
 }
 
 #[test]

@@ -160,7 +160,10 @@ export async function afterRestore(driver, choose, terminal) {
   assert.ok(existsSync(join(profile, '.studio-qa')));
   const id = randomUUID();
   const project = join(profile, 'projects', 'Revise');
-  const relative = join('sessions', 'rollout-2026-12-19T04-18-00-' + id + '.jsonl');
+  const fileName = 'rollout-2026-12-19T04-18-00-' + id + '.jsonl';
+  const folder = process.argv.includes('--archived-transfer') ? 'archived_sessions' : 'sessions';
+  const origin = join(folder, fileName);
+  const relative = join('sessions', fileName);
   const fixture = join(profile, 'fixture-history', '.codex');
   const external = join(profile, 'terminal-test-home', '.codex');
   const shadow = join(profile, 'profiles', 'codex', terminal.id);
@@ -172,8 +175,8 @@ export async function afterRestore(driver, choose, terminal) {
     .map((line) => JSON.stringify(line) + '\n')
     .join('');
   mkdirSync(project, { recursive: true });
-  mkdirSync(join(fixture, 'sessions'), { recursive: true });
-  writeFileSync(join(fixture, relative), data, { flag: 'wx' });
+  mkdirSync(join(fixture, folder), { recursive: true });
+  writeFileSync(join(fixture, origin), data, { flag: 'wx' });
   writeFileSync(
     join(fixture, 'session_index.jsonl'),
     JSON.stringify({ id, thread_name: 'Orchard notes' }) + '\n',
@@ -226,7 +229,11 @@ export async function afterRestore(driver, choose, terminal) {
     (s) => !s.saving && !s.running && !s.panel && s.messages === 6 && s.outcome === 'complete',
     'Fork imported session in the terminal account',
   );
-  assert.equal(readFileSync(join(fixture, relative), 'utf8'), data);
+  assert.equal(readFileSync(join(fixture, origin), 'utf8'), data);
+  if (folder === 'archived_sessions') {
+    assert(!existsSync(join(fixture, relative)));
+    assert(!existsSync(join(external, origin)));
+  }
   assert.equal(readFileSync(join(external, relative), 'utf8'), data);
   assert(!existsSync(join(shadow, relative)));
   const logs = readFileSync(join(external, 'fixture.jsonl'), 'utf8')

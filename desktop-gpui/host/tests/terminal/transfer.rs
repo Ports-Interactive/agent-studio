@@ -242,6 +242,21 @@ pub(super) fn exercise(
     assert!(!target.exists());
     fs::remove_file(&alias).unwrap();
 
+    // A collision in the archive is still a duplicate thread ID even
+    // though the selected account has no active rollout for this thread.
+    let archive = private
+        .join("archived_sessions")
+        .join(relative.file_name().unwrap());
+    fs::create_dir_all(archive.parent().unwrap()).unwrap();
+    fs::write(&archive, &data).unwrap();
+    assert!(settled(&approve(&retry(&attempt), terminal, true))
+        .unwrap_err()
+        .contains("different rollout"));
+    assert!(!target.exists());
+    assert!(!private.join(&first).exists());
+    assert_eq!(fs::read(&archive).unwrap(), data);
+    fs::remove_file(&archive).unwrap();
+
     let accepted = retry(&attempt);
     complete(approve(&accepted, terminal, true));
     assert_eq!(fs::read(&target).unwrap(), data);

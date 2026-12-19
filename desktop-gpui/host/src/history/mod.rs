@@ -27,6 +27,23 @@ use paths::Roots;
 pub(crate) use paths::{directory, open, read_index, Entry};
 pub(crate) use snapshot::reopen;
 
+/// Codex enumerates both active and archived threads. Only copies in a
+/// new profile are made active. Do not move or unarchive the original.
+pub(crate) fn active_rollout(relative: &Path) -> Result<PathBuf> {
+    let path = relative
+        .strip_prefix("sessions")
+        .or_else(|_| relative.strip_prefix("archived_sessions"))
+        .map_err(|_| INVALID)?;
+    if path.file_name().is_none()
+        || !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(INVALID.into());
+    }
+    Ok(PathBuf::from("sessions").join(path))
+}
+
 pub(crate) const COMMAND: &str = "native_device_history";
 const STALE: &str = "The history changed. Read chats again.";
 const INVALID: &str = "Choose a chat from this computer.";

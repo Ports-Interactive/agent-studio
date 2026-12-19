@@ -227,12 +227,12 @@ impl Activity {
         let until = live.and_then(|m| m.get("resting")["until"].as_i64());
         let state = RowState {
             asking: live.is_some_and(studio_alerts::awaiting_answer),
+            // A /compact command labels the reply immediately. Its sidebar
+            // glyph starts with the provider's first running marker.
             compacting: live.is_some_and(|m| {
-                m.flag("compact")
-                    || m.get("compaction")["status"] == "running"
-                    || m.list("compactions")
-                        .iter()
-                        .any(|c| c["status"] == "running")
+                m.list("compactions")
+                    .iter()
+                    .any(|c| c["status"] == "running")
             }),
             snoozed: live.is_none() && snoozed,
             limited: live.is_none() && quota::at_limit(chat, now),
@@ -328,8 +328,12 @@ impl Activity {
             }
             None => {}
         }
+        // A tick must not move its neighbouring glyphs when 1 becomes 2.
+        static DIGITS: std::sync::LazyLock<FontFeatures> =
+            std::sync::LazyLock::new(|| FontFeatures(Arc::new([("tnum".into(), 1)].into())));
         let number = |text: String, color| {
             label(text, 11., color)
+                .font_features(DIGITS.clone())
                 .font_weight(FontWeight::MEDIUM)
                 .flex_none()
                 .into_any_element()

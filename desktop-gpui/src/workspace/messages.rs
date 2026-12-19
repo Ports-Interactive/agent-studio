@@ -23,6 +23,112 @@ fn notice_line(glyph: &str, text: String) -> Div {
         .child(label(text, 12., p.muted).min_w_0())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Live<'a> {
+    Answer,
+    Holding(&'a str, bool),
+    Arriving(&'a str),
+    Rest,
+    Background,
+    Compact,
+    Respond,
+}
+
+impl<'a> Live<'a> {
+    fn read(message: &Message, wait: Option<crate::capacity::WaitLabel<'a>>) -> Self {
+        use crate::capacity::WaitLabel;
+        // Nonblocking requests still light the sidebar. The provider continues
+        // to work, so the heading changes only when the reply actually waits.
+        if message
+            .list("questions")
+            .iter()
+            .any(|q| q["status"] == "pending" && q["nonblocking"] != true)
+            || message
+                .list("elicitations")
+                .iter()
+                .any(|e| e["status"] == "pending")
+        {
+            Self::Answer
+        } else if let Some(wait) = wait {
+            match wait {
+                WaitLabel::Holding { heading, ready } => Self::Holding(heading, ready),
+                WaitLabel::Arriving(heading) => Self::Arriving(heading),
+            }
+        } else if message.get("resting")["until"].is_number() {
+            Self::Rest
+        } else if message
+            .get("backgroundWait")
+            .as_u64()
+            .is_some_and(|ms| ms > 0)
+        {
+            Self::Background
+        } else if message.flag("compact")
+            || message
+                .list("compactions")
+                .last()
+                .is_some_and(|entry| entry["status"] == "running")
+        {
+            Self::Compact
+        } else {
+            Self::Respond
+        }
+    }
+    fn draw(self, motion: bool, key: &str) -> impl IntoElement + 'static {
+        let p = palette();
+        let (caption, mark, color, hint) = match self {
+            Self::Answer => (
+                "Waiting for you",
+                Some("message-circle-question-mark"),
+                p.orange,
+                None,
+            ),
+            Self::Holding(heading, ready) => (
+                heading,
+                Some("hourglass"),
+                if ready { p.accent_text } else { p.orange },
+                None,
+            ),
+            Self::Arriving(heading) => (heading, None, p.accent_text, None),
+            Self::Rest => (
+                "Resting",
+                Some("moon"),
+                p.muted,
+                Some("A message sent now wakes it."),
+            ),
+            Self::Background => (
+                "Waiting for background work",
+                Some("hourglass"),
+                p.muted,
+                Some("A message sent now goes at once."),
+            ),
+            Self::Compact => ("Compacting context", None, p.muted, None),
+            Self::Respond => ("Responding", None, p.accent_text, None),
+        };
+        let caption = SharedString::from(caption.to_owned());
+        let glyph = match mark {
+            Some(name) => icon(name, 13., color),
+            None => spinning(motion, color).size(control_px(13.)),
+        };
+        row()
+            .id(SharedString::from(format!("live-label-{key}")))
+            .role(gpui_kit::Role::Status)
+            .aria_label(caption.clone())
+            .ml_auto()
+            .gap(zoom_px(7.))
+            .max_w(relative(0.58))
+            .min_w_0()
+            .child(glyph)
+            .child(
+                label(caption, 11., color)
+                    .font_weight(FontWeight::MEDIUM)
+                    .min_w_0(),
+            )
+            .when_some(hint, |d, tip| {
+                d.tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+            })
+    }
+}
+
 /// Workflow transcripts include machine-readable conversation ids in their
 /// event lines. Omit them only in the collapsed title.
 fn workflow_update(text: &str) -> String {
@@ -501,19 +607,19 @@ impl Studio {
                 .or(part.since.as_deref());
             let time = ws.calendar.within(&message.created_at, at);
             let mut head = row()
-                .h(control_px(if compact { 26. } else { 28. }))
+                .w_full()
+                .min_h(control_px(if compact { 26. } else { 28. }))
                 .min_w_0()
                 .gap(zoom_px(9.))
                 .child(title(name.clone(), 13., p.txt).min_w_0().truncate())
-                .child(label(time, 11., p.dim));
+                .child(label(time, 11., p.dim).flex_none());
             if last && message.running() {
-                head = head.child(if message.get("resting")["until"].is_number() {
-                    icon("moon", 14., p.sub)
-                } else if studio_alerts::requests_attention(message) {
-                    icon("message-circle-question-mark", 14., p.orange)
-                } else {
-                    spinning(self.motion, p.accent)
-                });
+                let wait = ws
+                    .capacity
+                    .view
+                    .read(cx)
+                    .wait_label(&chat.id, reply.wait_call);
+                head = head.child(Live::read(message, wait).draw(self.motion, &key));
             }
             let mut details = col().flex_1().min_w_0().gap(zoom_px(8.)).child(head);
             if let Some(change) = mismatch.take() {
@@ -842,6 +948,44 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn heading_observes_latest_compaction_and_actual_waits_only() {
+        use super::{Live, Message};
+        use crate::capacity::WaitLabel;
+        use serde_json::json;
+        let mut m = Message::user(String::new(), 0);
+        m.extra.insert(
+            "questions".into(),
+            json!([{"status":"pending","nonblocking":true}]),
+        );
+        m.extra.insert(
+            "compactions".into(),
+            json!([{"status":"running"},{"status":"done"}]),
+        );
+        assert_eq!(Live::read(&m, None), Live::Respond);
+        m.extra.insert("compact".into(), json!(true));
+        assert_eq!(Live::read(&m, None), Live::Compact);
+        m.extra.insert("backgroundWait".into(), json!(50));
+        assert_eq!(Live::read(&m, None), Live::Background);
+        m.extra.insert("resting".into(), json!({"until":1000}));
+        assert_eq!(Live::read(&m, None), Live::Rest);
+        assert_eq!(
+            Live::read(&m, Some(WaitLabel::Arriving("On train"))),
+            Live::Arriving("On train")
+        );
+        let hold = WaitLabel::Holding {
+            heading: "Measurement",
+            ready: false,
+        };
+        assert_eq!(
+            Live::read(&m, Some(hold)),
+            Live::Holding("Measurement", false)
+        );
+        m.extra
+            .insert("elicitations".into(), json!([{"status":"pending"}]));
+        assert_eq!(Live::read(&m, Some(hold)), Live::Answer);
+    }
+
     #[test]
     fn workflow_summaries_keep_the_first_event_without_routing_ids() {
         let lines = "[Workflow update]\n- Read the report (3bcdd9a2-7f66-41f4-95b4-3ee8f35a0114)\n- Confirm figures\n\n## Reply";

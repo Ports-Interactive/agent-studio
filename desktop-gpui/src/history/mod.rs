@@ -108,6 +108,7 @@ pub struct Reply {
     pub usage_open: bool,
     pub duration_ms: Option<u64>,
     pub missing_times: usize,
+    pub wait_call: bool,
     pub has_reservation: bool,
 }
 
@@ -183,6 +184,7 @@ impl History {
         };
         let mut reply = Reply {
             answer: work.answer,
+            wait_call: view.waiting().is_some(),
             duration_ms: view.handovers.durations[index].0,
             missing_times: view.handovers.durations[index].1,
             ..Default::default()
@@ -194,7 +196,10 @@ impl History {
             let heading = last || !section.groups.is_empty() || settled;
             view.scope.part = section.key.clone();
             view.scope.live = message.running() && !settled;
-            let rows = view.activity(&section.groups, last, work.limited, section.folded);
+            let mut rows = view.activity(&section.groups, last, work.limited, section.folded);
+            if last && let Some(history) = activity::manual_history(message) {
+                rows.push(Row::View(history));
+            }
             reply.has_reservation |= rows.iter().any(|row| matches!(row, Row::Reservation));
             reply.parts.push(Part {
                 key: section.key,

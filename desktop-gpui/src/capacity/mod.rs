@@ -88,6 +88,12 @@ pub struct Capacity {
 }
 
 impl EventEmitter<Event> for Capacity {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitLabel<'a> {
+    Holding { heading: &'a str, ready: bool },
+    Arriving(&'a str),
+}
+
 impl Capacity {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let picker = cx.new(|cx| Picker::new("Hold other chats after", w, cx).field(true));
@@ -161,7 +167,34 @@ impl Capacity {
         self.state.watch().state.on()
     }
     pub fn waiting(&self, id: &str) -> bool {
-        self.cards.chats.get(id).is_some_and(|c| c.hold.is_some())
+        self.cards
+            .chats
+            .get(id)
+            .is_some_and(|c| c.hold.is_some() || c.active.iter().any(|a| a.kind == pc::Kind::Train))
+    }
+
+    /// An agent can prepare its benchmark before its own window opens. It
+    /// becomes a waiter only when it actually issues a pc_wait call.
+    pub(crate) fn wait_label(&self, id: &str, wait_call: bool) -> Option<WaitLabel<'_>> {
+        let cards = self.cards.chats.get(id)?;
+        if let Some(hold) = cards
+            .hold
+            .as_ref()
+            .filter(|h| h.kind != pc::HoldKind::Window || wait_call)
+        {
+            return Some(WaitLabel::Holding {
+                heading: &hold.heading,
+                ready: hold.ready == Some(true),
+            });
+        }
+        if !wait_call {
+            return None;
+        }
+        cards
+            .active
+            .iter()
+            .find(|a| a.kind == pc::Kind::Train)
+            .map(|a| WaitLabel::Arriving(&a.heading))
     }
     pub fn marks(&self, id: &str) -> &[pc::Mark] {
         self.cards.chats.get(id).map_or(&[], |c| &c.marks)

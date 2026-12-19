@@ -306,8 +306,15 @@ fn active_item(view: &Entity<Capacity>, item: &Active, index: usize, id: &str, c
 /// Replace the live pc_wait row. The history reducer already chooses that row.
 pub fn reservation_card(view: &Entity<Capacity>, id: &str, cx: &App) -> Option<AnyElement> {
     let cards = view.read(cx).cards.chats.get(id)?;
-    let hold = cards.hold.as_ref()?;
-    Some(holding(view, hold, id, cx).into_any_element())
+    if let Some(hold) = cards.hold.as_ref() {
+        return Some(holding(view, hold, id, cx).into_any_element());
+    }
+    // A call waiting only for its branch to land gets the train here.
+    cards
+        .active
+        .iter()
+        .any(|a| a.kind == Kind::Train)
+        .then(|| under_way(view, id, &cards.active, cx))
 }
 /// Append a hold only when it has not replaced a tool row. Active work follows it.
 pub fn reservation_tail(
@@ -319,40 +326,45 @@ pub fn reservation_tail(
     let s = view.read(cx);
     let cards = s.cards.chats.get(id)?;
     let mut list = col().w_full().min_w_0();
-    let show_hold = !has_reservation && cards.hold.is_some();
-    if !show_hold && cards.active.is_empty() {
+    let show_hold = !has_reservation
+        && cards
+            .hold
+            .as_ref()
+            .is_some_and(|h| h.kind != pc::HoldKind::Window);
+    let show_work = !(cards.active.is_empty() || has_reservation && cards.hold.is_none());
+    if !show_hold && !show_work {
         return None;
     }
     if let Some(hold) = cards.hold.as_ref().filter(|_| show_hold) {
         list = list.child(holding(view, hold, id, cx))
     }
-    if !cards.active.is_empty() {
-        let panel = col()
-            .id("pc-active")
-            .role(Role::Group)
-            .aria_label("Under way on this computer")
-            .w_full()
-            .relative()
-            .min_w_0()
-            .bg(rgb(palette().sheet))
-            .rounded(radius(10.))
-            .border_1()
-            .border_color(rgba(token_rgba("border")))
-            .mt(zoom_px(4.))
-            .mb(zoom_px(6.))
-            .children(s.at("active"))
-            .children(
-                cards
-                    .active
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| active_item(view, item, i, id, cx)),
-            );
-        list = list.child(appear(
-            panel,
-            format!("pc-active-{id}"),
-            !cx.reduce_motion(),
-        ));
+    if show_work {
+        list = list.child(under_way(view, id, &cards.active, cx));
     }
     Some(list.into_any_element())
+}
+
+fn under_way(view: &Entity<Capacity>, id: &str, active: &[Active], cx: &App) -> AnyElement {
+    let s = view.read(cx);
+    let panel = col()
+        .id("pc-active")
+        .role(Role::Group)
+        .aria_label("Under way on this computer")
+        .w_full()
+        .relative()
+        .min_w_0()
+        .bg(rgb(palette().sheet))
+        .rounded(radius(10.))
+        .border_1()
+        .border_color(rgba(token_rgba("border")))
+        .mt(zoom_px(4.))
+        .mb(zoom_px(6.))
+        .children(s.at("active"))
+        .children(
+            active
+                .iter()
+                .enumerate()
+                .map(|(i, item)| active_item(view, item, i, id, cx)),
+        );
+    appear(panel, format!("pc-active-{id}"), !cx.reduce_motion())
 }

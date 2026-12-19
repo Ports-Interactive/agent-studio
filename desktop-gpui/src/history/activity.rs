@@ -68,8 +68,7 @@ pub(super) fn command_label(info: live::Label, verb: Option<AnyElement>, running
     }
     content
 }
-fn compaction(item: &Value, reply: Status, live: bool, motion: bool) -> Div {
-    let p = palette();
+fn compaction_text(item: &Value, reply: Status) -> String {
     let busy = item["status"] == "running";
     let title = if busy {
         if reply == Status::Running {
@@ -86,20 +85,62 @@ fn compaction(item: &Value, reply: Status, live: bool, motion: bool) -> Div {
     if let Some(n) = item["preTokens"].as_u64() {
         caption.push_str(&format!(" · {} tokens before", grouped(n)));
         if let Some(after) = item["postTokens"].as_u64() {
-            caption.push_str(&format!(" · {} after", grouped(after)));
+            caption.push_str(&format!(" → {} after", grouped(after)));
         }
     }
+    caption
+}
+
+// Manual compactions are the entire reply. Automatic ones remain in the
+// timeline, ordered between the other calls, notes and tools as they ran.
+pub(super) fn manual_history(message: &studio_domain::Message) -> Option<Div> {
+    let entries = message.list("compactions");
+    if !message.flag("compact") || entries.is_empty() {
+        return None;
+    }
+    Some(
+        col()
+            .w_full()
+            .min_w_0()
+            .gap(zoom_px(4.))
+            .py(zoom_px(4.))
+            .children(entries.iter().enumerate().map(|(i, item)| {
+                let caption = compaction_text(item, message.status);
+                row()
+                    .id(("manual-compaction", i))
+                    .role(Role::Status)
+                    .aria_label(caption.clone())
+                    .w_full()
+                    .min_w_0()
+                    .gap(zoom_px(8.))
+                    .child(
+                        div()
+                            .w(zoom_px(14.))
+                            .flex_none()
+                            .h(px(1.))
+                            .bg(rgb(palette().strong)),
+                    )
+                    .child(note(caption))
+                    .into_any_element()
+            })),
+    )
+}
+
+fn compaction(item: &Value, reply: Status, live: bool, motion: bool) -> Div {
+    let p = palette();
+    let mark = if live && item["status"] == "running" {
+        spinning(motion, p.muted).size(control_px(16.))
+    } else {
+        icon("fold-vertical", 16., p.muted)
+    };
     row()
         .min_w_0()
         .gap(zoom_px(8.))
         .py(zoom_px(4.))
-        .child(if live && busy {
-            spinning(motion, p.accent_strong)
-        } else {
-            icon("fold-vertical", 16., p.dim)
-        })
-        .child(note(caption).text_color(rgb(p.sub)).text_size(ui_px(13.)))
+        .child(mark)
+        .child(note(compaction_text(item, reply)).text_size(ui_px(13.)))
 }
+
 impl View<'_, '_> {
     pub(super) fn activity(
         &mut self,
@@ -802,5 +843,35 @@ impl View<'_, '_> {
             rows = rows.child(self.agent_rows(call));
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::{Status, compaction_text};
+    use serde_json::json;
+
+    #[test]
+    fn labels_distinguish_active_failed_and_completed_compaction() {
+        let active = json!({"status":"running","preTokens":13406});
+        assert_eq!(
+            compaction_text(&active, Status::Running),
+            "Compacting context… · 13,406 tokens before"
+        );
+        assert_eq!(
+            compaction_text(&active, Status::Cancelled),
+            "Compaction was not confirmed · 13,406 tokens before"
+        );
+        assert_eq!(
+            compaction_text(
+                &json!({"trigger":"auto","preTokens":13406,"postTokens":1498}),
+                Status::Complete
+            ),
+            "Context compacted automatically · 13,406 tokens before → 1,498 after"
+        );
+        assert_eq!(
+            compaction_text(&json!({"postTokens":10}), Status::Complete),
+            "Context compacted"
+        );
     }
 }

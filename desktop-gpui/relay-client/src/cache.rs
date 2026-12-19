@@ -276,6 +276,18 @@ pub(crate) async fn write(
     checkpoint: Option<Checkpoint>,
     drafts: Vec<(String, Value)>,
 ) -> Result<String> {
+    write_checked(relay, expected, checkpoint, drafts, || Ok(())).await
+}
+
+/// A reviewed transfer has a second, external source generation. Check it
+/// in the same transaction as this device’s cache stamp before writing.
+pub(crate) async fn write_checked(
+    relay: &Relay,
+    expected: Option<String>,
+    checkpoint: Option<Checkpoint>,
+    drafts: Vec<(String, Value)>,
+    check: impl Fn() -> Result<()> + 'static,
+) -> Result<String> {
     let stamp = Uuid::new_v4().to_string();
     let next = stamp.clone();
     let generation = relay.epoch().to_string();
@@ -288,6 +300,7 @@ pub(crate) async fn write(
         if scope.stamp != expected {
             return Err(Error::Conflict);
         }
+        check()?;
         if let Some(data) = &checkpoint {
             for row in data.rows() {
                 let (id, bytes) = row?;

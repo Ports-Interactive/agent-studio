@@ -22,6 +22,8 @@ use web_time::Instant;
 #[cfg(not(target_family = "wasm"))]
 mod baseline;
 mod checkpoint;
+#[cfg(any(test, target_family = "wasm"))]
+pub(crate) mod handoff;
 #[cfg(not(target_family = "wasm"))]
 pub use baseline::{Baseline, BaselineRead};
 mod incremental;

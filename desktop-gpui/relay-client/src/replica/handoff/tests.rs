@@ -1,0 +1,280 @@
+use super::*;
+use uuid::Uuid;
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+fn row(name: &str) -> Value {
+    json!({
+        "id":id(), "title":name, "createdAt":"2026-12-10T10:00:00.000Z",
+        "updatedAt":"2026-12-10T10:00:01.000Z",
+        "settings":{"provider":"codex","model":"synthetic","reasoning":"high","instructions":""},
+        "messages":[{"id":id(),"role":"assistant","status":"complete",
+            "createdAt":"2026-12-10T10:00:01.000Z",
+            "blocks":[{"type":"markdown","text":"Previously saved"}]}]
+    })
+}
+
+fn viewer(live: &[Value]) -> Replica {
+    let meta = Arc::new(wire::empty());
+    let rows = live
+        .iter()
+        .map(|item| {
+            let chat = Arc::new(item.clone());
+            (
+                wire::id(item).unwrap().to_owned(),
+                Row {
+                    base: Some(chat.clone()),
+                    local: Some(chat),
+                    revision: Some(7),
+                },
+            )
+        })
+        .collect();
+    Replica {
+        binding: Binding {
+            origin: "http://127.0.0.1:7777".into(),
+            workspace_id: "owner".into(),
+            instance_id: id(),
+        },
+        base_meta: meta.clone(),
+        meta,
+        meta_revision: Some(3),
+        meta_dirty: false,
+        rows,
+        changed: BTreeSet::new(),
+        revision: Some(7),
+        remote_remaining: 0,
+        held: Default::default(),
+        fleet_conflict: false,
+        drafts: Default::default(),
+        unsaved: Default::default(),
+        notices: Default::default(),
+        dead: BTreeSet::new(),
+        uploaded: HashSet::new(),
+        light: true,
+        pages: true,
+        legacy: false,
+        pace: BTreeMap::new(),
+        delayed: BTreeMap::new(),
+        #[cfg(target_family = "wasm")]
+        generation: "test".into(),
+        #[cfg(target_family = "wasm")]
+        cache_stamp: None,
+    }
+}
+
+fn previous(v: &Replica, base: &[Value]) -> String {
+    json!({
+        "url":v.binding.origin,"instanceId":v.binding.instance_id,
+        "base":{"fleet":wire::empty()["fleet"],"conversations":base},
+        "revisions":{"revision":7}
+    })
+    .to_string()
+}
+fn index(v: &Replica, base: &[Value], local: &[Value]) -> Source {
+    let ids: Vec<_> = local.iter().map(|r| r["id"].clone()).collect();
+    Source {
+        index: Some(
+            json!({"version":3,"fleet":wire::empty()["fleet"],"chats":ids,
+            "unpublished":{"chats":ids,"meta":false},"pages":true})
+            .to_string(),
+        ),
+        previous: Some(previous(v, base)),
+        rows: local
+            .iter()
+            .map(|item| (wire::id(item).unwrap().to_owned(), item.to_string()))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn explicit_marks_only_select_changes_with_the_exact_ancestor() {
+    let mut a = row("A");
+    let b = row("B");
+    let c = row("C");
+    let old = vec![a.clone(), b.clone()];
+    let v = viewer(&old);
+    a["title"] = "Rename A".into();
+    a["transient"] = "ignore".into();
+    let mut source = index(&v, &old, &[a, b, c.clone()]);
+    let original_stamp = source.stamp();
+    source.rows.remove(wire::id(&old[1]).unwrap());
+    assert_ne!(source.stamp(), original_stamp);
+    let plan = Plan::collect(&source, &v).unwrap();
+    assert_eq!(plan.chats.len(), 2);
+    assert_eq!(plan.items.len(), 3);
+    assert_eq!(plan.chats[wire::id(&old[0]).unwrap()]["title"], "Rename A");
+    assert!(
+        plan.chats[wire::id(&old[0]).unwrap()]
+            .get("transient")
+            .is_none()
+    );
+    assert_eq!(plan.chats[wire::id(&c).unwrap()], c);
+    assert_eq!(v.chats().count(), 2);
+    assert!(!v.pending());
+}
+
+#[test]
+fn neither_old_conflicts_nor_unpublished_removals_or_running_chats_revive() {
+    let mut gone = row("Gone");
+    let mut conflicted = row("Remote changed");
+    let mut active = row("Unfinished");
+    let new = row("Unproven local chat");
+    let mut removed = row("Message removed");
+    let mut live = conflicted.clone();
+    live["title"] = "Other device".into();
+    let mut v = viewer(&[live, removed.clone()]);
+    v.revision = Some(8);
+    let old = vec![gone.clone(), conflicted.clone(), removed.clone()];
+    gone["title"] = "Previously deleted".into();
+    conflicted["title"] = "Competing edit".into();
+    active["messages"][0]["status"] = "running".into();
+    removed["messages"] = json!([]);
+    let mut source = index(&v, &old, &[gone, conflicted, active, new, removed]);
+    let mut index: Value = parsed(source.index.as_deref().unwrap()).unwrap();
+    index["unpublished"]["chats"]
+        .as_array_mut()
+        .unwrap()
+        .push(id().into());
+    source.index = Some(index.to_string());
+    let plan = Plan::collect(&source, &v).unwrap();
+    assert_eq!(plan.items.len(), 6);
+    assert!(
+        plan.items
+            .iter()
+            .all(|item| item.kind == ImportKind::Skipped)
+    );
+    assert!(plan.chats.is_empty());
+    v.revision = Some(7);
+    let fresh = Plan::collect(&source, &v).unwrap();
+    assert_eq!(fresh.chats.len(), 1);
+    assert_eq!(
+        fresh.chats.values().next().unwrap()["title"],
+        "Unproven local chat"
+    );
+}
+
+#[test]
+fn finished_replies_with_ongoing_work_are_skipped_even_on_an_aligned_server() {
+    let mut waiting = row("Background");
+    waiting["messages"][0]["backgroundWait"] = 123.into();
+    let mut resumed = row("Usage pause");
+    resumed["messages"][0]["autoContinue"] = json!({"at":456});
+    let mut off = row("Canceled continuation");
+    off["messages"][0]["autoContinue"] = json!({"at":456,"off":true});
+    let mut queued = row("Queued on the current device");
+    let mut v = viewer(std::slice::from_ref(&queued));
+    Arc::make_mut(&mut v.meta)["queuedMessages"] =
+        json!([{"conversationId":queued["id"],"text":"Pending"}]);
+    let original = [queued.clone()];
+    queued["title"] = "Rename queued chat".into();
+    let source = index(&v, &original, &[waiting, resumed, off.clone(), queued]);
+    let plan = Plan::collect(&source, &v).unwrap();
+    assert_eq!(plan.items.len(), 4);
+    assert_eq!(plan.chats.len(), 1);
+    assert_eq!(plan.chats[wire::id(&off).unwrap()], off);
+}
+
+#[test]
+fn index_and_old_whole_copy_keep_unchanged_work_light_and_ignore_execution_state() {
+    let a = row("A");
+    let mut heavy = a.clone();
+    heavy["messages"][0]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"activity","text":"Tool"}));
+    let v = viewer(std::slice::from_ref(&a));
+    let mut new = heavy.clone();
+    new["title"] = "Previous browser".into();
+    let mut legacy = json!({"version":3,"conversations":[new.clone()],
+        "fleet":wire::empty()["fleet"],"codexInstructions":"Reviewed",
+        "localPreference":"unrelated", "queuedMessages":[{"id":id(),"text":"Do not submit"}]});
+    let mut old = index(&v, std::slice::from_ref(&heavy), &[new]);
+    let whole = Source {
+        previous: old.previous.clone(),
+        whole: Some(legacy.to_string()),
+        ..Default::default()
+    };
+    legacy.as_object_mut().unwrap().remove("conversations");
+    legacy["chats"] = json!([a["id"]]);
+    old.index = Some(legacy.to_string());
+    for source in [whole, old] {
+        let plan = Plan::collect(&source, &v).unwrap();
+        let row = &plan.chats[wire::id(&a).unwrap()];
+        assert_eq!(row["messages"], a["messages"]);
+        let meta = plan.meta.unwrap();
+        assert_eq!(meta["codexInstructions"], "Reviewed");
+        assert!(meta.get("queuedMessages").is_none());
+        assert!(meta.get("localPreference").is_none());
+        assert!(
+            plan.items
+                .iter()
+                .any(|i| i.kind == ImportKind::Skipped && i.label == "Queued messages")
+        );
+    }
+}
+
+#[test]
+fn private_scope_and_corrupt_row_identity_are_refused() {
+    let a = row("A");
+    let mut v = viewer(std::slice::from_ref(&a));
+    let mut source = index(&v, std::slice::from_ref(&a), std::slice::from_ref(&a));
+    let binding = v.binding.clone();
+    v.binding.instance_id = id();
+    assert!(matches!(
+        Plan::collect(&source, &v),
+        Err(Error::WorkspaceChanged)
+    ));
+    v.binding = binding;
+    let old = source.previous.clone();
+    let mut state: Value = parsed(source.previous.as_deref().unwrap()).unwrap();
+    state["workspaceId"] = id().into();
+    source.previous = Some(state.to_string());
+    assert!(matches!(
+        Plan::collect(&source, &v),
+        Err(Error::WorkspaceChanged)
+    ));
+    source.previous = old;
+    source
+        .rows
+        .insert(wire::id(&a).unwrap().to_owned(), row("B").to_string());
+    assert!(matches!(Plan::collect(&source, &v), Err(Error::Storage)));
+    source.index = Some(json!({"chats":[],"unpublished":{"chats":[],"meta":false}}).to_string());
+    source.previous = None;
+    assert!(Plan::collect(&source, &v).unwrap().items.is_empty());
+}
+
+#[test]
+fn draft_handoff_refuses_existing_newer_cleared_and_already_shared_rows() {
+    let a = row("A");
+    let mut v = viewer(std::slice::from_ref(&a));
+    let key = format!("chat:{}", wire::id(&a).unwrap());
+    let cleared = format!("scratch:{}", id());
+    let present = format!("scratch:{}", id());
+    let shared = format!("scratch:{}", id());
+    let missing = format!("chat:{}", id());
+    v.drafts.put(&cleared, "", &Value::Null).unwrap();
+    v.drafts.put(&present, "Newer", &Value::Null).unwrap();
+    let source = Source {
+        drafts: Some(
+            json!({"version":1,"drafts":[
+                {"key":key,"text":"Recover","updatedAt":8},
+                {"key":present,"text":"Older","updatedAt":10},
+                {"key":cleared,"text":"Discarded","updatedAt":12},
+                {"key":missing,"text":"Unlinked","updatedAt":14},
+                {"key":shared,"text":"Published","updatedAt":16,"shared":16}
+            ]})
+            .to_string(),
+        ),
+        ..Default::default()
+    };
+    let plan = Plan::collect(&source, &v).unwrap();
+    assert_eq!(plan.drafts.len(), 1);
+    assert_eq!(plan.drafts[0]["key"], key);
+    assert_eq!(plan.drafts[0]["text"], "Recover");
+    assert_eq!(plan.items.len(), 4);
+    assert_eq!(v.drafts.save(&cleared).unwrap()["cleared"], true);
+}

@@ -3,7 +3,7 @@
 #![cfg(target_family = "wasm")]
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc};
-use studio_relay::{Error, Relay, Replica, SessionListener};
+use studio_relay::{Error, Handoff, Relay, Replica, SessionListener, ViewerReview};
 use wasm_bindgen::prelude::*;
 
 fn error(e: Error) -> JsValue {
@@ -17,6 +17,7 @@ pub struct Viewer {
     replica: Replica,
     lost: Rc<Cell<bool>>,
     _listener: SessionListener,
+    review: Option<Box<ViewerReview>>,
 }
 
 #[wasm_bindgen]
@@ -43,6 +44,7 @@ pub async fn open(key: String) -> Test<Viewer> {
         replica,
         lost,
         _listener: listener,
+        review: None,
     })
 }
 
@@ -104,6 +106,28 @@ impl Viewer {
     }
     pub async fn save(&mut self) -> Test<()> {
         self.replica.save(&self.relay).await.map_err(error)
+    }
+    pub async fn handoff(&mut self, mode: &str) -> Test<String> {
+        let review = if mode == "review" {
+            self.review = None;
+            None
+        } else {
+            Some(self.review.take().ok_or_else(|| error(Error::Conflict))?)
+        };
+        let open = Rc::new(Cell::new(true));
+        let active = open.clone();
+        match self.replica.handoff(&self.relay,review,move||active.get(),|_|{
+            if mode=="cancel"{open.set(false);}
+            if mode=="reject"{return Err(Error::InvalidResponse);}
+            Ok(())
+        }).await.map_err(error)?{
+            Handoff::Review(review)=>{
+                let status=json!({"ready":review.ready(),"skipped":review.items().len()-review.ready()});
+                self.review=Some(review);
+                Ok(status.to_string())
+            }
+            Handoff::Imported(changed)=>Ok(json!({"chats":changed.upsert.len(),"drafts":changed.drafts.len(),"meta":changed.meta.is_some()}).to_string())
+        }
     }
     pub async fn poll(&mut self) -> Test<usize> {
         let mut pages = 0;

@@ -26,6 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", features = ["time", "rt", "sync"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+serde_json = { version = "1", features = ["raw_value"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -38,4 +39,5 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }

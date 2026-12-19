@@ -254,6 +254,10 @@ pub(crate) struct Drafts {
 }
 
 impl Drafts {
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn current(&self, found: Option<&DraftStore>) -> bool {
+        found.is_none_or(|head| self.store.as_ref() == Some(head))
+    }
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Value> {
         self.entries.values().filter(|d| d["cleared"] != true)
     }

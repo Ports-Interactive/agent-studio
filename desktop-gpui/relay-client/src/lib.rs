@@ -23,6 +23,8 @@ pub use jobs::{
 };
 pub use light::restore as restore_work;
 pub use metadata::{assign_account_colors, folder_icon_key};
+#[cfg(target_family = "wasm")]
+pub use replica::handoff::{Handoff, ImportItem, ImportKind, ViewerReview};
 #[cfg(not(target_family = "wasm"))]
 pub use replica::{Baseline, BaselineRead};
 pub use replica::{Changes, Checkpoint, ImageHold, Replica};

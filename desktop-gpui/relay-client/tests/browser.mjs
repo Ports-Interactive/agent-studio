@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { fixture, testDevice } from './fixture.mjs';
+import { handoffCase, oldSource } from './handoff.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const out = join(cwd, 'target', 'browser-check');
@@ -38,6 +39,7 @@ if (!process.argv.includes('--built')) {
   ]);
 }
 const files = new Map([
+  ['/legacy.js', ['text/javascript', oldSource()]],
   ['/', ['text/html', '<!doctype html><meta charset="utf-8"><title>Isolated relay tests</title>']],
   ['/relay.js', ['text/javascript', readFileSync(join(out, 'relay.js'))]],
   ['/relay_bg.wasm', ['application/wasm', readFileSync(join(out, 'relay_bg.wasm'))]],
@@ -291,9 +293,32 @@ async function journey(engine) {
     assert.equal(await login(c), 'SignedOut');
     assert.deepEqual(await keys(c), []);
     await ctx.close();
+    const transfer = await fixture({ serve });
+    try {
+      const fresh = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      });
+      await fresh.route('**/*', (route) =>
+        new URL(route.request().url()).origin === transfer.origin
+          ? route.continue()
+          : route.abort(),
+      );
+      const previous = chat('Before review');
+      await testDevice(transfer).call('v1/state/patch', { revision: 0, upsert: [previous] });
+      const page = await open(fresh, transfer);
+      assert.equal(await login(page, transfer.key), 'ready');
+      await call(page, 'poll');
+      await call(page, 'save');
+      await handoffCase({ page, server: transfer, id: previous.id, call, login });
+      await fresh.close();
+    } finally {
+      await transfer.close();
+    }
     console.log(
       engine.name(),
-      'passed pairing, private sessions, jobs, offline caches and sign-out',
+      'passed pairing, private sessions, jobs, offline caches, reviewed 1.x changes and sign-out',
     );
   } finally {
     await browser?.close();

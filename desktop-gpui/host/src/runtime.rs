@@ -104,6 +104,9 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an installed CLI test".into());
     }
     let isolated = profile::cli_directory().is_some();
+    if crate::server::active() && crate::server::interactive(&command) {
+        return Err("Unavailable on an unattended computer.".into());
+    }
     if matches!(
         command.as_str(),
         "cli_update_status" | "check_cli_updates" | "set_cli_auto_update"
@@ -118,6 +121,11 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         .into());
     }
     if isolated
+        && !(crate::server::active()
+            && matches!(
+                command.as_str(),
+                "relay_resume" | "relay_request" | "upload_chat_images"
+            ))
         && matches!(
             command.as_str(),
             "desktop_notification"
@@ -262,7 +270,6 @@ pub(super) fn serve(
 ) -> Result<(), String> {
     let _profile_lock = profile::enter(&root, window, fixtures)?;
     panics::install(root.join("diagnostics"));
-    crate::server::init();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("studio-host-worker")

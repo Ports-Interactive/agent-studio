@@ -30,6 +30,7 @@ mod wire;
 pub use client::{Client, Port, Reply};
 pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
+pub use server::{Service, CHECK as SERVICE_CHECK, CHECKED as SERVICE_CHECKED};
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
 // user's HTML into the privileged parent or register native commands on the frame.
 pub use artifacts::{response as artifact_response, BOOTSTRAP, FRAME_CSP, PAGE_CSP};
@@ -136,6 +137,7 @@ mod window_recovery {
 include!(concat!(env!("OUT_DIR"), "/legacy/src-tauri/src/entry.rs"));
 
 const HELPER: &str = "--studio-native-host";
+const SERVICE_HELPER: &str = "--studio-service-host";
 // package.mjs checks for this complete marker before it will run a build.
 // A release optimizer can otherwise fold an OsString comparison into two
 // overlapping immediate words, removing the contiguous byte sequence.
@@ -164,7 +166,7 @@ pub fn run_helper() -> bool {
     if mode == providers::gemini_mcp::RELAY_ARG {
         std::process::exit(providers::gemini_mcp::relay_main());
     }
-    if mode != HELPER {
+    if mode != HELPER && mode != SERVICE_HELPER {
         return false;
     }
     let root = args.next().map(std::path::PathBuf::from);
@@ -188,7 +190,14 @@ pub fn run_helper() -> bool {
     #[cfg(not(unix))]
     let downloads = None;
     let result = match (root, window, args.next()) {
-        (Some(root), Some(window), None) => runtime::serve(root, window, cli, downloads),
+        (Some(root), Some(window), None) => {
+            let init = if mode == SERVICE_HELPER {
+                server::receive(&root, cli.as_deref())
+            } else {
+                Ok(())
+            };
+            init.and_then(|()| runtime::serve(root, window, cli, downloads))
+        }
         _ => Err("Invalid native host arguments".to_owned()),
     };
     if let Err(error) = result {

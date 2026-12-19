@@ -39,7 +39,16 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
     else {
         return false;
     };
-    assert!(env::var_os("STUDIO_HOST_MUST_NOT_INHERIT").is_none());
+    for setting in [
+        "STUDIO_HOST_MUST_NOT_INHERIT",
+        "AGENT_STUDIO_SERVER",
+        "AGENT_STUDIO_RELAY_URL",
+        "AGENT_STUDIO_RELAY_KEY_FILE",
+        "CREDENTIALS_DIRECTORY",
+        "AGENT_STUDIO_COMPUTER_NAME",
+    ] {
+        assert!(env::var_os(setting).is_none());
+    }
     let _ = home();
     let args: Vec<_> = env::args().skip(1).collect();
     assert!(!args.iter().any(|arg| arg.contains("CLI TEST MESSAGE")));

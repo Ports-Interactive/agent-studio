@@ -19,6 +19,7 @@ const MARKER: &str = ".studio-gpui";
 const FORMAT: &str = "agent-studio/2";
 const QA: &str = ".studio-qa";
 const NATIVE: &str = ".studio-native";
+const SERVICE: &str = ".studio-service";
 const INSTALLED: &str = ".studio-installed-clis";
 const WRONG: &str = "Choose a new directory or an existing Agent Studio 2.0 profile.";
 const BUSY: &str = "This Agent Studio 2.0 profile is already open.";
@@ -133,7 +134,9 @@ pub(super) fn inventory_fixture() -> Option<PathBuf> {
 }
 
 pub(super) fn update_mode(mode: Mode) -> studio_updates::Mode {
-    if mode != Mode::Private
+    if crate::server::active() {
+        studio_updates::Mode::Server
+    } else if mode != Mode::Private
         || cfg!(test)
         || [
             "STUDIO_GPUI_PROFILE",
@@ -167,7 +170,7 @@ pub(crate) fn cli_update_fixture() -> Option<PathBuf> {
     .then_some(path)
 }
 
-fn plain(path: &Path, directory: bool) -> bool {
+pub(super) fn plain(path: &Path, directory: bool) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
@@ -224,6 +227,17 @@ pub(crate) fn startup_probe() -> Result<PathBuf, String> {
 /// treated as a GPUI profile. The writer validates it again when opening it.
 pub fn desktop_profile() -> Option<PathBuf> {
     let root = startup_probe().ok()?;
+    inspected(root)
+}
+
+/// Server state cannot silently become a desktop's or a 1.x installation's.
+/// Tests supply a disposable, independently marked profile and fixture folder.
+pub(super) fn service_profile() -> Option<PathBuf> {
+    let mut root = selected_profile()?;
+    if env::var_os("STUDIO_GPUI_PROFILE").is_none() {
+        root.set_file_name("server");
+    }
+    ensure_dir(&root).ok()?;
     inspected(root)
 }
 
@@ -295,13 +309,18 @@ pub(super) enum Mode {
     Installed,
 }
 
-fn bind_mode(root: &Path, mode: Mode) -> Result<(), String> {
-    let expected = match mode {
+fn mode_marker(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Private if crate::server::active() => SERVICE,
         Mode::Private => NATIVE,
         Mode::Fixtures => QA,
         Mode::Installed => INSTALLED,
-    };
-    for other in [NATIVE, QA, INSTALLED] {
+    }
+}
+
+fn bind_mode(root: &Path, mode: Mode) -> Result<(), String> {
+    let expected = mode_marker(mode);
+    for other in [NATIVE, QA, INSTALLED, SERVICE] {
         if expected != other && root.join(other).try_exists().map_err(|_| CANNOT_OPEN)? {
             return Err("Choose a separate profile for each CLI mode.".into());
         }
@@ -340,7 +359,7 @@ pub(super) fn diagnostics(root: &Path) -> Option<PathBuf> {
         return None;
     }
     let mut active = false;
-    for name in [QA, NATIVE, INSTALLED] {
+    for name in [QA, NATIVE, INSTALLED, SERVICE] {
         let path = root.join(name);
         if path.try_exists().ok()? {
             if active || !plain(&path, false) {
@@ -421,11 +440,7 @@ pub(super) fn window_lease(root: &Path) -> Result<File, String> {
 }
 
 pub(super) fn reopen(root: &Path, mode: Mode) -> Result<(), String> {
-    let expected = match mode {
-        Mode::Private => NATIVE,
-        Mode::Fixtures => QA,
-        Mode::Installed => INSTALLED,
-    };
+    let expected = mode_marker(mode);
     if !plain(root, true)
         || !plain(&root.join(MARKER), false)
         || !plain(&root.join(expected), false)
@@ -551,7 +566,11 @@ pub(super) fn configure(
     basic_environment(command);
     command
         .current_dir(root)
-        .arg(crate::HELPER)
+        .arg(if crate::server::active() {
+            crate::SERVICE_HELPER
+        } else {
+            crate::HELPER
+        })
         .arg(root)
         .arg(std::process::id().to_string())
         .envs(environment(root))

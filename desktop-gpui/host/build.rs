@@ -362,7 +362,25 @@ fn mirror(from: &Path, to: &Path) {
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
-                Some("relay.rs") if file.ends_with("src/relay.rs") => relay_pairing(&mut text),
+                Some("server.rs") if file.ends_with("src/server.rs") => {
+                    // Recheck synthetic credential paths after a key rotation.
+                    replace_once(&mut text,
+                        "fn read_pairing(server: &Server) -> Result<(String, String), String> {",
+                        r#"fn read_pairing(server: &Server) -> Result<(String, String), String> {
+                            if let Some(dir) = crate::profile::cli_directory() {
+                                validate(server, Some(dir))?;
+                            }"#);
+                    text.push_str("\ninclude!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/service.rs\"));\n");
+                }
+                Some("relay.rs") if file.ends_with("src/relay.rs") => {
+                    relay_pairing(&mut text);
+                    // A service restore reads the service file again, including
+                    // after the owner has replaced a rejected pairing key.
+                    replace_once(&mut text, "if let Some((_, url, _, _)) = state", r#"if crate::server::active() {
+                        *state.connection.lock().map_err(|_| "Relay state failed")? = None;
+                    }
+                    if let Some((_, url, _, _)) = state"#);
+                }
                 Some("worktrees.rs") => repository(&mut text, false),
                 Some("wsl.rs") if file.ends_with("src/wsl.rs") => {
                     inventory_boundary(&mut text,"list");

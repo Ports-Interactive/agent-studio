@@ -119,7 +119,7 @@ impl Manager for AppHandle {
         &self.0.paths
     }
     fn get_webview_window(&self, name: &str) -> Option<&AppHandle> {
-        (name == "main").then_some(self)
+        (name == "main" && !crate::server::active()).then_some(self)
     }
 }
 
@@ -159,6 +159,9 @@ impl AppHandle {
     }
 
     pub fn open_url(&self, page: &str, _handler: Option<&str>) -> Result<(), String> {
+        if crate::server::active() {
+            return Err("An unattended computer cannot open a sign-in page.".into());
+        }
         let url = url::Url::parse(page).map_err(|_| "Invalid sign-in page")?;
         if url.scheme() != "https"
             || url.host_str().is_none()
@@ -192,7 +195,9 @@ impl AppHandle {
         sender: mpsc::Sender<Frame>,
         downloads: Option<PathBuf>,
     ) -> Self {
-        app_session_started();
+        if !crate::server::active() {
+            app_session_started();
+        }
         let mut services = Registry::default();
         services.add(cli_updates::CliUpdates::default());
         services.add(runner::Runs::default());
@@ -237,7 +242,7 @@ impl AppHandle {
             registry: services,
             broker: OnceLock::new(),
             sender,
-            visible: AtomicBool::new(true),
+            visible: AtomicBool::new(!crate::server::active()),
         }));
         let broker = reservations_broker(&app);
         assert!(app.0.broker.set(broker.clone()).is_ok());

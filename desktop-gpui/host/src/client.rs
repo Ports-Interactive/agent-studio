@@ -173,6 +173,11 @@ impl Client {
         let pid = child.id();
         let mut output = BufReader::new(child.stdout.take().ok_or(FAILED)?);
         let mut input = BufWriter::new(child.stdin.take().ok_or(FAILED)?);
+        if crate::server::send(&mut input).is_err() {
+            drop(input);
+            let _ = child.wait();
+            return Err(FAILED.into());
+        }
         let start = match wire::response(&mut output) {
             Ok(Some(Frame::Started(result))) => result,
             _ => Err(FAILED.to_owned()),

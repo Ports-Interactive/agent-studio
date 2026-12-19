@@ -2,6 +2,8 @@
 //! no authority to open this reader. Listing handles live only in this helper.
 mod codex;
 mod paths;
+mod project;
+pub(crate) use project::{place_allowed, project_folder};
 mod snapshot;
 #[cfg(test)]
 mod tests;

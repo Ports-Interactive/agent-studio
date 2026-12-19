@@ -93,7 +93,7 @@ impl Roots {
     }
 }
 
-fn local(path: &Path) -> bool {
+pub(super) fn local(path: &Path) -> bool {
     use std::path::Component;
     #[cfg(windows)]
     {

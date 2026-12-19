@@ -4,6 +4,40 @@
 use super::replace_once;
 
 pub fn imports(text: &mut String) {
+    replace_once(text, "fn wsl_share(", "pub(crate) fn wsl_share(");
+    replace_once(
+        text,
+        "struct Places<'a> {",
+        "struct Places<'a> { device: bool,",
+    );
+    replace_once(
+        text,
+        "folder: &|path| path.is_dir(),",
+        "device: false, folder: &|path| path.is_dir(),",
+    );
+    replace_once(
+        text,
+        "fn exists(&mut self, path: PathBuf) -> bool {",
+        r#"fn exists(&mut self, path: PathBuf) -> bool {
+        if self.device {
+            let (fleet, local) = (self.fleet, self.local);
+            return *self.checked.entry(path).or_insert_with_key(|path| crate::history::project_folder(fleet, local, path));
+        }"#,
+    );
+    replace_once(text,"if !crate::profile::revisions::available(cwd)", "if (self.device && !crate::history::place_allowed(self.fleet, self.local, cwd)) || !crate::profile::revisions::available(cwd)");
+    replace_once(
+        text,
+        "    let placed = {",
+        "    let device_paths = device.is_some();\n    let placed = {",
+    );
+    replace_once(text,"            let mut places = Places::new(&fleet, &local);\n            chats", "            let mut places = Places::new(&fleet, &local);\n            places.device = device_paths;\n            chats");
+    replace_once(
+        text,
+        "    let placement = {",
+        "    let device_paths = device.is_some();\n    let placement = {",
+    );
+    replace_once(text, "Places::new(&fleet, &local).place(&environment, &cwd, recorded.as_deref())", "let mut places=Places::new(&fleet,&local); places.device=device_paths; places.place(&environment, &cwd, recorded.as_deref())");
+
     for name in [
         "mod claude;",
         "mod codex;",

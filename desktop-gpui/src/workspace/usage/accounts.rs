@@ -130,6 +130,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ws_mut().inspect_spend();
         let ws = self.ws();
         let mounted = ws.ready
             && !ws.sync.closing

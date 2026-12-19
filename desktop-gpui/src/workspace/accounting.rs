@@ -6,6 +6,117 @@ use studio_usage::{
     LimitUseEstimate, ReportAction as Job, ReportEvent as ResultEvent, ReportWorker,
 };
 
+#[derive(Default)]
+struct SpendReading {
+    source: std::sync::Weak<Conversation>,
+    ticket: Option<u64>,
+    sent: Option<u64>,
+    estimates: std::sync::Weak<Vec<studio_usage::LimitUse>>,
+    totals: Vec<studio_usage::LimitTotal>,
+    result: Option<Result<studio_usage::ChatSpend, String>>,
+}
+
+impl SpendReading {
+    fn close(&mut self) {
+        self.sent = None;
+        self.estimates = Default::default();
+        self.totals.clear();
+        self.source = std::sync::Weak::new();
+        self.result = None;
+        // Retain only the in-flight id. A late worker answer belongs to
+        // this prior selection, including if the chat id is later reused.
+    }
+
+    fn select(&mut self, source: &Arc<Conversation>) -> bool {
+        if self.source.as_ptr() == Arc::as_ptr(source) {
+            return false;
+        }
+        self.source = Default::default();
+        self.result = None;
+        if self.ticket.is_some() {
+            return false;
+        }
+        self.source = Arc::downgrade(source);
+        true
+    }
+
+    fn settle(&mut self, ticket: u64, answer: Result<studio_usage::ChatSpend, String>) {
+        if self.ticket == Some(ticket) {
+            self.ticket = None;
+            if self.source.strong_count() > 0 {
+                self.result = Some(answer);
+            }
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn inspect_spend(&mut self) {
+        let visible = self.ready
+            && self.page == Page::Chats
+            && matches!(
+                self.panel,
+                Some(Panel::Usage | Panel::ResetCredit { usage: true, .. })
+            )
+            && matches!(self.settings().provider, Provider::Claude | Provider::Codex);
+        let Some(r) = self.reports.as_mut() else {
+            return;
+        };
+        if !visible {
+            r.spend.close();
+            return;
+        }
+        let Some(chat) = self.store.snapshot(&self.active) else {
+            r.spend.close();
+            return;
+        };
+        // Reuse the per-window totals until the worker publishes a change.
+        let uses = r.estimates.by_chat.get(&self.active);
+        if let Some(source) = uses {
+            if r.spend.estimates.as_ptr() != Arc::as_ptr(source) {
+                r.spend.totals = studio_usage::limit_totals(source);
+                r.spend.estimates = Arc::downgrade(source);
+            }
+        } else {
+            r.spend.estimates = Default::default();
+            r.spend.totals.clear();
+        }
+        // Once per coalesced ledger revision while streaming, then once
+        // more on completion. No repeated scans on animation frames.
+        if r.pending && r.queued.contains(&chat.id) && r.spend.sent == Some(r.sent) {
+            return;
+        }
+        if !r.spend.select(&chat) {
+            return;
+        }
+        r.spend.sent = Some(r.sent);
+        r.revision += 1;
+        let id = r.revision;
+        r.spend.ticket = Some(id);
+        if let Err(error) = r.worker.send(Job::Spend { id, chat }) {
+            r.spend.settle(id, Err(error));
+        }
+    }
+
+    pub(super) fn spend_limits(&self) -> &[studio_usage::LimitTotal] {
+        self.reports
+            .as_ref()
+            .map_or(&[], |r| r.spend.totals.as_slice())
+    }
+
+    pub(super) fn spend(&self) -> Option<Result<&studio_usage::ChatSpend, &str>> {
+        let r = self.reports.as_ref()?;
+        let chat = self.store.get(&self.active)?;
+        if !std::ptr::eq(r.spend.source.as_ptr(), chat) {
+            return None;
+        }
+        r.spend
+            .result
+            .as_ref()
+            .map(|v| v.as_ref().map_err(|e| e.as_str()))
+    }
+}
+
 struct Reading {
     source: std::sync::Weak<domain::Message>,
     ticket: u64,
@@ -13,6 +124,7 @@ struct Reading {
 }
 
 pub(super) struct Accounting {
+    spend: SpendReading,
     receipts: HashMap<String, HashMap<String, Reading>>,
     awaiting: HashMap<u64, (String, String)>,
     pub(super) view: Entity<Reports>,
@@ -205,6 +317,7 @@ impl Studio {
         .detach();
         let queued = self.ws().store.order().iter().cloned().collect();
         self.ws_mut().reports = Some(Accounting {
+            spend: Default::default(),
             receipts: Default::default(),
             awaiting: Default::default(),
             view,
@@ -244,6 +357,10 @@ impl Studio {
                             if id == r.sent {
                                 r.view.update(cx, |v, cx| v.refresh(cx))
                             }
+                        }
+                        ResultEvent::Spend { id, spend } => r.spend.settle(id, Ok(spend)),
+                        ResultEvent::Error { id, message } if r.spend.ticket == Some(id) => {
+                            r.spend.settle(id, Err(message))
                         }
                         ResultEvent::Receipt { id, receipt } => r.settle(id, Ok(receipt)),
                         ResultEvent::Error { id, message } if r.awaiting.contains_key(&id) => {
@@ -411,5 +528,48 @@ impl Studio {
             body = body.child(col().w_full().min_h_0().flex_1().child(report.view.clone()))
         }
         body
+    }
+}
+
+#[cfg(test)]
+mod spend_fixtures {
+    use super::{Arc, Conversation, SpendReading};
+    use studio_domain::Settings;
+    use studio_usage::ChatSpend;
+
+    #[test]
+    fn repeated_id_after_selection_change_does_not_accept_an_old_spend() {
+        let source = Arc::new(Conversation::new(Settings::default(), None, 1));
+        let replacement = Arc::new((*source).clone());
+        let mut reading = SpendReading::default();
+        assert!(reading.select(&source));
+        assert!(!reading.select(&source));
+        reading.ticket = Some(1);
+        assert!(!reading.select(&replacement));
+        reading.settle(1, Ok(ChatSpend::default()));
+        assert!(reading.result.is_none());
+        assert!(reading.select(&replacement));
+        reading.ticket = Some(2);
+        reading.settle(1, Err("old failure".into()));
+        assert!(reading.result.is_none());
+        reading.settle(
+            2,
+            Ok(ChatSpend {
+                input: Some(300),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            reading.result.as_ref().unwrap().as_ref().unwrap().input,
+            Some(300)
+        );
+        assert!(!reading.select(&replacement));
+        reading.close();
+        assert!(reading.result.is_none());
+        assert!(reading.select(&source));
+        reading.ticket = Some(3);
+        reading.close();
+        reading.settle(3, Err("dismissed".into()));
+        assert!(reading.result.is_none());
     }
 }

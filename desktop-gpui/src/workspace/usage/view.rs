@@ -711,6 +711,14 @@ impl Studio {
         }
         for win in ws.limits_for(settings, snap) {
             let pace = ws.pace(settings, &win, snap, now);
+            let share = ws.chat_share(&win);
+            let mut description = win.used_percent.map_or_else(
+                || "Checking usage".into(),
+                |used| format!("{} used", percentage(used)),
+            );
+            if share > 0. {
+                description.push_str(&format!(". This chat {}.", quota::share_label(share)));
+            }
             let old = snap.is_some_and(|s| s.kept)
                 || quota::is_stale(snap, &win, now, ws.renewing(settings));
             let mut card = col()
@@ -724,7 +732,32 @@ impl Studio {
                     Meter::limit(&win, &pace, Density::Strip)
                         .draw(Density::Strip)
                         .w_full()
-                        .flex_none(),
+                        .flex_none()
+                        .relative()
+                        .when(share > 0., |d| {
+                            d.child(
+                                spend::share_pattern()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left(relative(fraction(
+                                        win.used_percent.unwrap_or_default() - share,
+                                    )))
+                                    .w(relative(fraction(share)))
+                                    .min_w(zoom_px(2.))
+                                    .h(zoom_px(4.))
+                                    .rounded_full(),
+                            )
+                        })
+                        .id(SharedString::from(format!("panel-limit-{}", win.id)))
+                        .role(Role::ProgressIndicator)
+                        .aria_label(format!("{} limit used", win.label))
+                        .aria_min_numeric_value(0.)
+                        .aria_max_numeric_value(100.)
+                        .when_some(win.used_percent, |d, v| {
+                            d.aria_numeric_value(v.clamp(0., 100.))
+                        })
+                        .aria_value(description)
+                        .aria_description(format!("{} {}", pace.detail, pace.advice)),
                 )
                 .child(
                     row()
@@ -733,6 +766,24 @@ impl Studio {
                         .when(old, |d| d.child(label("Last reported", 11., p.orange)))
                         .child(label(quota::reset_label(&win.resets_at, now), 12., p.sub)),
                 );
+            if share > 0. {
+                card = card.child(
+                    row()
+                        .gap(zoom_px(6.))
+                        .child(
+                            spend::share_pattern()
+                                .w(zoom_px(14.))
+                                .h(zoom_px(7.))
+                                .bg(rgb(ink(pace.tone)))
+                                .rounded_full(),
+                        )
+                        .child(label(
+                            format!("This chat {}", quota::share_label(share)),
+                            12.,
+                            p.sub,
+                        )),
+                );
+            }
             if pace.state != PaceState::Unknown {
                 card = card.child(
                     row()
@@ -751,6 +802,7 @@ impl Studio {
             }
             info = info.child(card);
         }
+        info = info.children(ws.spend_card());
         if let Some(credits) = quota::credit_reading(settings.provider, snap) {
             info = info.child(pair("Credits", credits.value));
             for line in credits.rows {

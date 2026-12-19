@@ -12,6 +12,7 @@ mod changes;
 pub(super) mod continuation;
 mod credit;
 mod ownership;
+mod spend;
 mod view;
 
 #[derive(Default)]
@@ -69,6 +70,8 @@ impl Workspace {
             "limits":windows.iter().filter(|w|w.used_percent.is_some()).count(),
             "kept":snap.as_ref().is_some_and(|v|v.kept),
             "controls":self.control_probe(snap.as_ref()),
+            "chatSpend":self.spend().and_then(Result::ok),
+            "spendLimits":self.spend_limits().len(),
             "available":snap.is_some(),"credits":snap.is_some_and(|v|v.credits.is_some()),
             "live":self.usage.readings.revision(self.connection()).is_some(),
             "cache":self.usage.cache.is_some() && !self.usage.saving && !self.usage.dirty})

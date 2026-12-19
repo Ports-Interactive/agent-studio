@@ -471,15 +471,21 @@ impl Studio {
                 col()
                     .id("panel-scroll")
                     .relative()
-                    .when_some(ws.inspect.as_ref(), |d, p| {
-                        d.child(p.bounds("panel-scroll".into()))
-                    })
                     .when_some(ws.instructions.scroll(), |d, h| d.track_scroll(h))
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
                     .child(content),
-            );
+            )
+            .when_some(ws.inspect.clone(), |d, probe| {
+                // A probe inside the scrolling column moves with the form.
+                // Sample its viewport from the stationary dialog instead.
+                d.on_children_prepainted(move |bounds, _, _| {
+                    if let Some(viewport) = bounds.last() {
+                        probe.record("panel-scroll".into(), *viewport);
+                    }
+                })
+            });
         center()
             .absolute()
             .inset_0()

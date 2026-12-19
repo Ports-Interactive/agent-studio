@@ -55,22 +55,23 @@ impl Probe {
     pub fn start() -> Option<Self> {
         browser::inspecting().then(Self::default)
     }
+    pub fn record(&self, id: SharedString, bounds: Bounds<Pixels>) {
+        let point = bounds.origin;
+        let extent = bounds.size;
+        self.controls.borrow_mut().insert(
+            id,
+            [
+                point.x.into(),
+                point.y.into(),
+                extent.width.into(),
+                extent.height.into(),
+            ],
+        );
+    }
     pub fn bounds(&self, id: SharedString) -> impl IntoElement + use<> {
-        let items = self.controls.clone();
+        let probe = self.clone();
         canvas(
-            move |bounds, _, _| {
-                let point = bounds.origin;
-                let extent = bounds.size;
-                items.borrow_mut().insert(
-                    id,
-                    [
-                        point.x.into(),
-                        point.y.into(),
-                        extent.width.into(),
-                        extent.height.into(),
-                    ],
-                );
-            },
+            move |bounds, _, _| probe.record(id, bounds),
             |_, _, _, _| (),
         )
         .absolute()

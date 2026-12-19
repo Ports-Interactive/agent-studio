@@ -240,6 +240,15 @@ impl Library {
     pub fn folded(&self) -> &HashSet<String> {
         self.model.folded()
     }
+    /// Resolve a screen job's owner using the shelves already in memory.
+    pub fn title_for(&self, id: &str) -> Option<&str> {
+        self.model
+            .shelves()
+            .iter()
+            .flat_map(|shelf| &shelf.screens)
+            .find(|screen| screen.id == id)
+            .map(|screen| screen.title.as_str())
+    }
 
     fn save_folds(&self, cx: &mut Context<Self>) {
         let mut keys = self.folded().iter().cloned().collect::<Vec<_>>();

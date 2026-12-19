@@ -533,29 +533,10 @@ impl Store {
         let Some(kept) = self.kept.get(&whole.id) else {
             return Ok(());
         };
-        let live = self.chats.get_mut(&whole.id).ok_or("Chat unavailable.")?;
-        let lookup: HashMap<_, _> = whole.messages.iter().map(|m| (&m.id, m)).collect();
-        let mut missing: HashSet<_> = kept.iter().collect();
-        let mut next = live.as_ref().clone();
-        for m in &mut next.messages {
-            if !missing.remove(&m.id) {
-                continue;
-            }
-            let source = lookup.get(&m.id).ok_or("Missing saved work.")?;
-            if m.run_id != source.run_id || m.role != source.role || m.text() != source.text() {
-                return Err("Saved work changed. Reload the chat.".into());
-            }
-            let full = Arc::make_mut(m);
-            full.blocks = source.blocks.clone();
-            if let Some(value) = source.extra.get("fileChanges") {
-                full.extra.insert("fileChanges".into(), value.clone());
-            }
-        }
-        if !missing.is_empty() {
-            return Err("Missing saved message.".into());
-        }
-        self.kept.remove(&whole.id);
-        *live = Arc::new(next);
+        let id = whole.id.clone();
+        let live = self.chats.get_mut(&id).ok_or("Chat unavailable.")?;
+        recorded::hydrate(live, whole, kept)?;
+        self.kept.remove(&id);
         Ok(())
     }
     pub fn release_work(&mut self, id: &str) -> bool {
@@ -573,7 +554,8 @@ impl Store {
             return false;
         }
         let mut kept = Vec::new();
-        for m in &mut Arc::make_mut(c).messages {
+        let chat = Arc::make_mut(c);
+        for m in &mut chat.messages {
             if m.role != Role::Assistant
                 || (!m.extra.contains_key("fileChanges")
                     && m.blocks
@@ -588,6 +570,7 @@ impl Store {
             m.blocks
                 .retain(|b| matches!(b.as_ref(), Block::Markdown { .. }));
         }
+        recorded::release_removed(chat, &mut kept);
         if kept.is_empty() {
             return false;
         }
@@ -928,6 +911,8 @@ impl Fleet {
             .unwrap_or(id)
     }
 }
+
+mod recorded;
 
 #[cfg(test)]
 mod replace_tests {

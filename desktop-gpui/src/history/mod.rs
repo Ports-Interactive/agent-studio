@@ -44,6 +44,7 @@ mod reference;
 mod results;
 pub(crate) use results::{DecodedPicture, bytes as file_size, decode_picture};
 mod selection;
+pub(crate) use selection::file_placements;
 mod state;
 mod transcript;
 mod ui;

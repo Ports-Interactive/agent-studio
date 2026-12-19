@@ -330,6 +330,7 @@ pub(crate) fn plan(
             environment,
             group,
             selected,
+            ..
         } => {
             let document = visible
                 && group

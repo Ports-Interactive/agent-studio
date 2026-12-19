@@ -122,9 +122,15 @@ async function display(mount: Mount) {
   }
 }
 
-export function create(api: API, group: SentFiles, selected: number): FileBrowser {
+export function create(
+  api: API,
+  group: SentFiles,
+  selected: number,
+  sequence?: [number, number],
+): FileBrowser {
   const { files } = group;
   const comparison = group.compare === true;
+  const [offset, total] = sequence ?? [0, comparison ? 1 : files.length];
   const panes = new Map<string, SyncedPane>();
   const sync = new PaneSync(panes);
   const models = new Map<number, Model>();
@@ -136,7 +142,11 @@ export function create(api: API, group: SentFiles, selected: number): FileBrowse
 
   function move(by: number) {
     const index = selected + by;
-    if (comparison || index < 0 || index >= files.length) return;
+    if (!active || index + offset < 0 || index + offset >= total) return;
+    if (comparison || index < 0 || index >= files.length) {
+      api.emit({ type: 'adjacent', forward: by > 0 });
+      return;
+    }
     selected = index;
     api.emit({ type: 'select', index });
     draw();
@@ -159,17 +169,18 @@ export function create(api: API, group: SentFiles, selected: number): FileBrowse
       : [
           file.width && file.height ? file.width + ' × ' + file.height : '',
           formatBytes(file.bytes),
-          files.length > 1 ? selected + 1 + ' / ' + files.length : '',
         ]
           .filter(Boolean)
           .join(' · ');
-    label.append(title, element('span', 'detail', detail));
+    const position = total > 1 ? (offset + selected + 1) + ' of ' + total : '';
+    const text = [detail, position].filter(Boolean).join(' · ');
+    label.append(title, element('span', 'detail', text));
     top.append(label);
-    if (!comparison && files.length > 1) {
+    if (total > 1) {
       const back = icon('back', 'Previous file', () => move(-1));
-      back.disabled = selected === 0;
+      back.disabled = offset + selected === 0;
       const next = icon('next', 'Next file', () => move(1));
-      next.disabled = selected === files.length - 1;
+      next.disabled = offset + selected === total - 1;
       top.append(back, next);
     }
     top.append(icon('close', 'Close', () => api.emit({ type: 'close' })));
@@ -273,7 +284,7 @@ export function create(api: API, group: SentFiles, selected: number): FileBrowse
       )
         return;
       const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-      if (!step || comparison) return;
+      if (!step || total < 2) return;
       event.preventDefault();
       move(step);
     },

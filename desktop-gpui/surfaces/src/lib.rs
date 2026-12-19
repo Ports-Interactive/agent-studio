@@ -42,6 +42,10 @@ pub enum Event {
         key: Key,
         places: Vec<Scroll>,
     },
+    AdjacentGroup {
+        key: Key,
+        forward: bool,
+    },
     Selected {
         key: Key,
         index: usize,

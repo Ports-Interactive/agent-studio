@@ -116,6 +116,9 @@ enum IncomingMessage {
     Scroll {
         places: Vec<Scroll>,
     },
+    Adjacent {
+        forward: bool,
+    },
     Select {
         index: usize,
     },
@@ -422,10 +425,16 @@ impl<F: Factory> Controller<F> {
                 slot.scroll = places.clone();
                 self.emit(Event::Scroll { key, places });
             }
-            Select { index } => {
+            Adjacent { forward }
+                if slot.bounds.is_some() && slot.content.at_group_edge(forward) =>
+            {
+                self.emit(Event::AdjacentGroup { key, forward });
+            }
+            Select { index } if slot.bounds.is_some() => {
                 if let Content::Files {
                     group, selected, ..
                 } = &mut *slot.content
+                    && !group.compare
                     && index < group.files.len()
                 {
                     *selected = index;

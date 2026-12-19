@@ -21,7 +21,7 @@ type Content =
       values: Record<string, unknown>;
       shell: 'powershell' | 'bash';
     }
-  | { kind: 'files'; group: SentFiles; selected: number };
+  | { kind: 'files'; group: SentFiles; selected: number; sequence?: [number, number] };
 type Presentation = {
   type: 'display';
   content: Content;
@@ -244,7 +244,12 @@ async function present(message: Presentation) {
         })),
       stream: message.stream && native ? './media/' + token + '/' : undefined,
     };
-    files = window.StudioFiles.create(api, message.content.group, message.content.selected);
+    files = window.StudioFiles.create(
+      api,
+      message.content.group,
+      message.content.selected,
+      message.content.sequence,
+    );
     files.visible(visible);
     ready();
   } else startFrame(message);

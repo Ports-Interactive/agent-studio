@@ -35,7 +35,28 @@ impl Viewers {
         }
     }
     pub(in crate::workspace) fn report(&self, active: &str) -> Value {
+        let position = self.modal.as_ref().and_then(|pane| {
+            let Content::Files {
+                group,
+                selected,
+                sequence: Some([first, total]),
+                ..
+            } = &pane.doc.data
+            else {
+                return None;
+            };
+            let current = self
+                .grid
+                .borrow()
+                .slots
+                .get(&pane.doc.key)
+                .filter(|s| s.doc.as_ref().is_some_and(|doc| Rc::ptr_eq(doc, &pane.doc)))
+                .and_then(|s| s.selected)
+                .unwrap_or(*selected);
+            Some(json!({"index":first+current,"total":total,"comparison":group.compare}))
+        });
         json!({
+            "position":position,
             "docked":self.panes.contains_key(active),"modal":self.modal.is_some(),"cover":self.cover,
             "source":self.modal.as_ref().or_else(||self.panes.get(active)).is_some_and(|p|p.source),
             "width":self.width,

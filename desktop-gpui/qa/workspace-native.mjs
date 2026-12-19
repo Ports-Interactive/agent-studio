@@ -479,7 +479,7 @@ async function paired() {
   try {
     if (replyJourney && !process.argv.includes('--web-only')) {
       await replyJourney({
-        name: 'desktop', press, saved, input, shot, profile,
+        name: 'desktop', press, saved, input, shot, profile, fileButton,
         raw: async text => assert(await desktop.type(handle, text, 15)),
         type: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state,
@@ -767,6 +767,29 @@ async function paired() {
     await relay.close();
   }
 }
+async function fileButton(action = "Close") {
+  await until(
+    (s) =>
+      s.viewer.files &&
+      s.viewer.loaded &&
+      !s.controls['document-close'] &&
+      s.viewer.frames.length === 1,
+    'Embedded toolbar',
+  );
+  const [[x, y, width]] = frame.state.viewer.frames;
+  const scale = frame.state.scale;
+  const fromRight = { Close: 24, Next: 58, Previous: 92 }[action];
+  assert(fromRight);
+  const px = Math.round(
+    frame.window.x +
+      (frame.window.width - frame.state.width * scale) / 2 +
+      (x + width - fromRight) * scale,
+  );
+  const py = Math.round(frame.window.y + (y + 21) * scale);
+  const targets = await desktop.hit(px, py);
+  assert(targets.some((t) => t.window === handle) && targets[0].window !== handle);
+  await desktop.click(px, py);
+}
 async function content() {
   const hidden = async () => {
     await until((s) => !s.viewer.visible && !s.viewer.modal, 'Dismiss viewer');
@@ -777,27 +800,6 @@ async function content() {
       assert(Date.now() < end, 'Closed viewer still intercepts input');
       await pause(20);
     }
-  };
-  const closeFile = async () => {
-    await until(
-      (s) =>
-        s.viewer.files &&
-        s.viewer.loaded &&
-        !s.controls['document-close'] &&
-        s.viewer.frames.length === 1,
-      'Embedded toolbar',
-    );
-    const [[x, y, width]] = frame.state.viewer.frames;
-    const scale = frame.state.scale;
-    const px = Math.round(
-      frame.window.x +
-        (frame.window.width - frame.state.width * scale) / 2 +
-        (x + width - 24) * scale,
-    );
-    const py = Math.round(frame.window.y + (y + 21) * scale);
-    const targets = await desktop.hit(px, py);
-    assert(targets.some((t) => t.window === handle) && targets[0].window !== handle);
-    await desktop.click(px, py);
   };
   const loaded = async (modal = false) => {
     await until(
@@ -948,7 +950,7 @@ async function content() {
     await loaded(true);
     await shot(name);
     if (name === 'screen') await press('document-close');
-    else await closeFile();
+    else await fileButton();
     await hidden();
     if (name === 'files') {
       const files = chat.messages[1].extraSentFiles[0].files;
@@ -957,7 +959,7 @@ async function content() {
         await press(new RegExp('^open-files-.*-' + i + '$'));
         await loaded(true);
         await shot('file-' + i);
-        await closeFile();
+        await fileButton();
         await hidden();
       }
     }

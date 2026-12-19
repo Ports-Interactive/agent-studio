@@ -8,7 +8,9 @@ import { snapshot } from './model-snapshot.mjs';
 import { monitors } from './monitors.mjs';
 import { ownTurns } from './own-turns.mjs';
 import { gallery } from './gallery.mjs';
+import { sequence } from './file-sequence.mjs';
 const drivers = new Map([
+  ['--file-sequence', sequence],
   ['--gallery', gallery],
   ['--answers', answers],
   ['--writing-questions', writingQuestions],

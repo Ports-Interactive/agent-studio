@@ -17,6 +17,34 @@ fn append(parts: Vec<Part>, to: &mut Vec<String>) {
     }
 }
 
+/// Follow the visible sent sections and the final answer in display order.
+/// This path runs only on messages with file records, outside layout.
+pub(crate) fn file_placements(message: &Arc<Message>) -> Vec<(&'static str, usize)> {
+    let placement = |part| match part {
+        Part::Record(field @ ("sentFiles" | "extraSentFiles" | "laterSentFiles"), index) => {
+            Some((field, index))
+        }
+        _ => None,
+    };
+    let reply = if timeline::Closed::eligible(message) {
+        timeline::Closed::read(message).timeline(message)
+    } else {
+        timeline::Timeline::read(message)
+    };
+    let mut files = Vec::new();
+    let mut delivery = Delivery::new(message);
+    for sent in reply.sections.into_iter().filter_map(|s| s.sent) {
+        files.extend(delivery.sent(&sent.text).into_iter().filter_map(placement));
+    }
+    files.extend(
+        delivery
+            .finish(&reply.answer, message.running())
+            .into_iter()
+            .filter_map(placement),
+    );
+    files
+}
+
 impl History {
     pub(crate) fn copy_message(&self, chat: &str, message: &Message, workflow: bool) -> String {
         if message.role == Role::User {
@@ -75,6 +103,39 @@ mod tests {
     use super::History;
     use serde_json::json;
     use studio_domain::Message;
+
+    #[test]
+    fn viewer_places_revised_groups_by_marker_then_unplaced_files() {
+        let mut message = Message::reply(Default::default(), 1);
+        message.extra.insert("sentFiles".into(),json!([
+            {"id":"first","revision":1}, {"id":"unplaced","revision":1},{"id":"last","revision":1}
+        ]));
+        message.extra.insert(
+            "extraSentFiles".into(),
+            json!([{"id":"first","revision":2}]),
+        );
+        let text = "<!-- files:last -->\n\n~~~text\n<!-- files:unplaced -->\n~~~\n\n<!-- files:first -->\n\n<!-- files:last -->";
+        message
+            .blocks
+            .push(std::sync::Arc::new(studio_domain::Block::markdown(
+                text.into(),
+            )));
+        let expected = vec![("sentFiles", 2), ("extraSentFiles", 0), ("sentFiles", 1)];
+        assert_eq!(
+            super::file_placements(&std::sync::Arc::new(message.clone())),
+            expected
+        );
+        message
+            .blocks
+            .push(std::sync::Arc::new(studio_domain::Block::markdown(
+                String::new(),
+            )));
+        message.finish(studio_domain::Status::Complete, None, None);
+        assert_eq!(
+            super::file_placements(&std::sync::Arc::new(message)),
+            expected
+        );
+    }
 
     #[test]
     fn skipped_rows_omit_hidden_activity_and_media_sources() {

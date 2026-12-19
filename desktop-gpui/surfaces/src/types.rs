@@ -253,6 +253,10 @@ pub enum Content {
         environment: String,
         group: Group,
         selected: usize,
+        /// Offset and total in the conversation. Other groups, their account
+        /// identifiers and host locations stay out of the renderer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sequence: Option<[usize; 2]>,
     },
 }
 
@@ -351,6 +355,7 @@ impl Content {
             environment: environment.into(),
             group,
             selected,
+            sequence: None,
         };
         files.validate()?;
         Ok(files)
@@ -362,9 +367,36 @@ impl Content {
             environment: environment.into(),
             group,
             selected: 0,
+            sequence: None,
         };
         files.validate()?;
         Ok(files)
+    }
+    pub fn in_sequence(mut self, first: usize, total: usize) -> Result<Self, String> {
+        let Self::Files { sequence, .. } = &mut self else {
+            return Err("Only files have a position.".into());
+        };
+        *sequence = Some([first, total]);
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub(crate) fn at_group_edge(&self, forward: bool) -> bool {
+        let Self::Files {
+            group,
+            selected,
+            sequence: Some([first, total]),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let width = if group.compare { 1 } else { group.files.len() };
+        if forward {
+            *selected + 1 == width && *first + width < *total
+        } else {
+            *selected == 0 && *first > 0
+        }
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
         match self {
@@ -391,7 +423,13 @@ impl Content {
                 environment,
                 group,
                 selected,
+                sequence,
             } if !environment.is_empty()
+                && sequence.is_none_or(|[start, total]| {
+                    let count = if group.compare { 1 } else { group.files.len() };
+                    start.checked_add(count).is_some_and(|end| end <= total)
+                })
+                && (!group.compare || *selected == 0)
                 && Group::valid_source(&group.run_id, &group.tool_id)
                 && *selected < group.files.len()
                 && (!group.compare
@@ -440,6 +478,32 @@ pub fn published(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adjacent_groups_require_a_real_boundary_and_count_comparisons_once() {
+        let file = serde_json::json!({"name":"A","index":0,"mediaType":"image/png","bytes":8});
+        let group = serde_json::json!({"runId":Uuid::new_v4().to_string(),"toolId":"files","files":[file,file]});
+        let first = Content::files("A", group.clone(), 0).unwrap();
+        assert!(!first.at_group_edge(true));
+        assert!(!first.at_group_edge(false));
+        assert!(first.clone().in_sequence(usize::MAX, usize::MAX).is_err());
+        assert!(first.clone().in_sequence(1, 2).is_err());
+        let first = first.in_sequence(1, 5).unwrap();
+        assert!(!first.at_group_edge(true));
+        assert!(first.at_group_edge(false));
+        let last = Content::files("A", group.clone(), 1)
+            .unwrap()
+            .in_sequence(0, 3)
+            .unwrap();
+        assert!(last.at_group_edge(true));
+        assert!(!last.at_group_edge(false));
+        let compare = Content::compare("A", group).unwrap();
+        let middle = compare.clone().in_sequence(1, 3).unwrap();
+        assert!(middle.at_group_edge(true) && middle.at_group_edge(false));
+        let end = compare.in_sequence(1, 2).unwrap();
+        assert!(!end.at_group_edge(true));
+        assert!(end.at_group_edge(false));
+    }
+
     #[test]
     fn clipping_respects_the_content_size_and_window_coordinates() {
         let bounds = Bounds::new(60, -40, 400, 200).clipped_to(Bounds::new(70, 20, 600, 400));

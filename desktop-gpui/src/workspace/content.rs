@@ -46,6 +46,7 @@ struct Pane {
     source: bool,
     automatic: bool,
     cover_now: bool,
+    files: Option<files::Cursor>,
     scroll: ScrollHandle,
 }
 impl Pane {
@@ -55,6 +56,7 @@ impl Pane {
             source: false,
             automatic,
             cover_now: false,
+            files: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -323,6 +325,7 @@ impl Studio {
             Event::Request(request) => self.viewer_read(engine, request, w, cx),
             Event::Failure { key: None, message } => self.warn(message, cx),
             Event::Action { key, id, action } => self.viewer_action(engine, key, id, action, w, cx),
+            Event::AdjacentGroup { key, forward } => self.adjacent_group(&key, forward, w, cx),
             Event::Close { key } => self.close_document(&key, true, w, cx),
             Event::External { key, url } => {
                 if self.ws().active == key.chat {

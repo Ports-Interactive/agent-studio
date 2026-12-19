@@ -79,6 +79,9 @@ impl Browser {
             Event::Scroll { key, places } => {
                 json!({"kind":"scroll","surface":key.id,"places":places})
             }
+            Event::AdjacentGroup { key, forward } => {
+                json!({"kind":"adjacent","surface":key.id,"forward":forward})
+            }
             Event::Selected { key, index } => {
                 json!({"kind":"selected","surface":key.id,"index":index})
             }

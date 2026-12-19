@@ -147,7 +147,9 @@ impl Studio {
                         if !s.photo_waiting(&key, &ticket) {
                             return;
                         }
-                        s.hold_reading_position();
+                        // A retained read can finish during the send glide or
+                        // a touch gesture. Reader::settle already preserves an
+                        // existing anchor through late changes in geometry.
                         let state = match result {
                             Ok((image, dimensions)) => {
                                 image.claim_asset(cx);

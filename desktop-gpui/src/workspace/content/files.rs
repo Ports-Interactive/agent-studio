@@ -6,10 +6,12 @@ use serde::Deserialize as _;
 use studio_surfaces::{File, Kind};
 
 mod photos;
+mod sequence;
+pub(super) use sequence::Cursor;
 
 pub(super) use photos::Photos;
 
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct Source {
     instance: String,
     chat: String,
@@ -92,41 +94,6 @@ impl Source {
 
     fn control(&self, slot: usize) -> String {
         format!("open-files-{}-{}-{slot}", self.message, self.id)
-    }
-
-    fn open(&self, studio: &mut Studio, slot: usize, w: &mut Window, cx: &mut Context<Studio>) {
-        let Some(group) = self.locate(studio.ws()) else {
-            studio.warn("The file has changed.", cx);
-            return;
-        };
-        let data = if group["compare"] == true {
-            Content::compare(&self.environment, group.clone())
-        } else {
-            Content::files(&self.environment, group.clone(), slot)
-        };
-        match data {
-            Ok(data) => {
-                let key = Key::new(&self.chat, format!("{}:files:{}", self.message, self.id));
-                let title = group["files"][slot]["name"]
-                    .as_str()
-                    .unwrap_or("File")
-                    .to_owned();
-                studio.show_document(
-                    Rc::new(Document {
-                        key,
-                        title,
-                        connection: self.connection.clone(),
-                        data,
-                        page: None,
-                        location: None,
-                    }),
-                    true,
-                    w,
-                    cx,
-                );
-            }
-            Err(e) => studio.warn(e, cx),
-        }
     }
 }
 

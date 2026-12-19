@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][int]$Parent,
   [Parameter(Mandatory)][int]$Application,
   [Parameter(Mandatory)][long]$Window,
-  [Parameter(Mandatory)][ValidateSet('hover','wheel','reload','right','left','end','home','ctrlend','ctrlhome','escape','enter','down','up','tab','backtab','new','search','backspace','comma','selectall','altup','altdown','menu','drag','dragx','dragxhold','release','shiftleft','shiftright')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('hover','wheel','fullscreen','reload','right','left','end','home','ctrlend','ctrlhome','escape','enter','down','up','tab','backtab','new','search','backspace','comma','selectall','altup','altdown','menu','drag','dragx','dragxhold','release','shiftleft','shiftright')][string]$Action,
   [int]$X=0,[int]$Y=0,[int]$Delta=0
 )
 $ErrorActionPreference='Stop'
@@ -108,5 +108,5 @@ public static class FixtureInput {
   }
 }
 '@
-$keys=@{hover=-2;wheel=0;reload=82;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;down=40;up=38;tab=9;backtab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1;dragx=-3;dragxhold=-4;release=-5;shiftleft=37;shiftright=39}
+$keys=@{hover=-2;wheel=0;fullscreen=122;reload=82;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;down=40;up=38;tab=9;backtab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1;dragx=-3;dragxhold=-4;release=-5;shiftleft=37;shiftright=39}
 [FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma','selectall','ctrlend','ctrlhome'),$Action -in @('altup','altdown'),$Action -in @('menu','backtab','shiftleft','shiftright'))

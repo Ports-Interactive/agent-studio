@@ -973,18 +973,17 @@ async function content() {
       input, until: async (...args) => { await until(...args); return frame.state; },
     }, target);
     if (name === 'screen') await press(/^screen-/);
-    else {
+    else if (name === 'files') {
       const control = await file(/^open-files-.*-0$/);
-      if (name === 'compare' || name === 'models') {
-        await loaded(false);
-        assert.equal(frame.state.viewer.cards.length, 1);
-        await shot(name+'-card');
-      }
-      if (name === 'files') {
-        await shot('sent-files');
-        checkTinyImage(readFileSync(join(out, 'sent-files.png')), frame.state, control, frame.state.scale);
-      }
+      await shot('sent-files');
+      checkTinyImage(readFileSync(join(out, 'sent-files.png')), frame.state, control, frame.state.scale);
       await press(control);
+    } else {
+      await loaded(false);
+      assert.equal(frame.state.viewer.cards.length, 1);
+      await shot(name + '-card');
+      const [x, y, width, height] = frame.state.viewer.cards[0].bounds;
+      await embeddedClick(x + width - 13, y + height - 12);
     }
     await loaded(true);
     await shot(name);

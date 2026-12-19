@@ -24,6 +24,7 @@ import {
   type Model,
   type Mount,
 } from './controls';
+import { picker } from './picker';
 import { picture } from './image';
 import { participate } from './inline';
 import { media } from './media';
@@ -145,7 +146,7 @@ export function create(
   let active = true;
   let arrange = () => {};
   const modes: Lighting[] = ['studio','flat','realistic'];
-  let lights: ReturnType<typeof options> | undefined;
+  let lights: ReturnType<typeof picker> | undefined;
   function setLighting(mode: Lighting) {
     if (mode===lighting) return;
     lighting=mode;
@@ -227,7 +228,8 @@ export function create(
       const extra = (selector: string) => Math.max(0,...Array.from(grid.querySelectorAll<HTMLElement>(selector),node=>node.offsetHeight));
       const stage = kinds[0] === 'audio' ? Math.max(extra('.audio'),48)
         : (width-4*(columns-1))/columns/aspect;
-      const height = Math.ceil((stage+extra('.pane-label')+extra('.pane-tools'))*rows+4*(rows-1)+controls.offsetHeight);
+      const body = kinds[0]==='model' && !comparison ? Math.max(stage,220) : stage;
+      const height = Math.ceil((body+extra('.pane-caption')+(comparison?2:0))*rows+4*(rows-1)+controls.offsetHeight+(controls.offsetHeight?4:0));
       if (height > 0 && height !== sentHeight) {
         sentHeight = height;
         api.emit({type:'height', height});
@@ -252,12 +254,15 @@ export function create(
     });
     root.addEventListener('pointercancel', () => { pressed = false; });
     const grid = element('div', 'panes');
+    const expand = icon('expand','Expand comparison', ()=>api.emit({type:'expand'}));
+    expand.setAttribute('aria-haspopup','dialog');
     const full = viewerColumns(slots.length);
     const card = chatColumns(slots.length);
     arrange = () => {
       root.setAttribute('role', inline ? 'group' : 'dialog');
       root.classList.toggle('inline', inline);
       root.classList.toggle('stepping', !inline && total > 1);
+      expand.hidden = !inline;
       top.hidden = inline;
       next.hidden = back.hidden = position.hidden = inline || total <= 1;
       back.disabled = offset + selected === 0;
@@ -283,10 +288,11 @@ export function create(
       for (const state of animated()) state.play(next);
     });
     play.hidden = true;
+    if(!singleImage) controls.append(element('div','spacer'));
     lights=undefined;
     if (kinds.includes('model')) {
       controls.append(play);
-      lights=options(
+      lights=picker(
         controls,
         'Lighting',
         ['Studio', 'Flat', 'Realistic'],
@@ -295,20 +301,24 @@ export function create(
           const mode=modes[index];
           setLighting(mode);
           api.emit({type:'light',mode});
-        },
+        },drawing.signal,
       );
     }
     const zoomable = kinds.some((kind) => kind === 'image' || kind === 'model');
     if (zoomable && !singleImage) {
       controls.append(
-        element('div', 'spacer'),
         icon('plus', 'Zoom in', () => sync.zoom('expanded', 1.25)),
         icon('minus', 'Zoom out', () => sync.zoom('expanded', 0.8)),
         icon('reset', 'Reset views', () => sync.reset('expanded')),
       );
     }
-    root.append(grid);
-    if (zoomable) root.append(controls);
+    if(comparison)controls.append(expand);
+    const panel=element('div','file-panel');
+    if(comparison||kinds[0]==='model')panel.classList.add('framed');
+    if(kinds[0]==='audio')panel.classList.add('audio-view');
+    panel.append(grid);
+    if (zoomable) panel.append(controls);
+    root.append(panel);
     const keepFocus = document.body.contains(document.activeElement) && document.activeElement !== document.body;
     document.body.replaceChildren(root);
     root.style.setProperty('--heading', top.clientHeight+'px');
@@ -317,17 +327,20 @@ export function create(
       const file = files[slot];
       const pane = element('section', 'pane');
       pane.setAttribute('aria-label', paneLabel(file));
-      if (comparison) pane.append(element('div', 'pane-label', paneLabel(file)));
+
       const stage = element('div', 'stage');
       stage.append(element('div', 'notice', 'Loading…'));
       const tools = comparison ? element('div', 'pane-tools') : controls;
       pane.append(stage);
-      if (comparison) pane.append(tools);
-      grid.append(pane);
       if (comparison) {
-        sizing.observe(tools);
-        sizing.observe(pane.firstElementChild!);
+        const caption=element('div','pane-caption');
+        const description=[file.width && file.height ? file.width+' × '+file.height : file.name.split('.').at(-1)?.toUpperCase(), formatBytes(file.bytes)].filter(Boolean).join(' · ');
+        caption.title=file.name+' · '+description;
+        caption.append(element('span','pane-label',paneLabel(file)),element('span','pane-detail',description),tools);
+        pane.append(caption);
+        sizing.observe(caption);
       }
+      grid.append(pane);
       const mount: Mount = {
         api,
         file,

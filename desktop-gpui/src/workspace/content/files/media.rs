@@ -110,19 +110,19 @@ impl Studio {
             unreachable!()
         };
         let file = &group.files[0];
-        let glyph = if group.compare {
-            "git-compare"
-        } else if file.kind() == Kind::Model {
-            "box"
-        } else {
-            "play"
+        let comparison = group.compare;
+        let glyph = match file.kind() {
+            Kind::Model => "box",
+            Kind::Audio => "audio-lines",
+            _ => "play",
         };
         let head = doc.title.clone();
-        let hint = if group.compare {
-            String::new()
-        } else {
-            crate::history::file_size(file.bytes)
-        };
+        let mut hint = crate::history::file_size(file.bytes);
+        if let Some((_, format)) = file.name.rsplit_once('.')
+            && !format.is_empty()
+        {
+            hint = format!("{} · {hint}", format.to_uppercase());
+        }
         let bar = row()
             .w_full()
             .min_w_0()
@@ -179,7 +179,7 @@ impl Studio {
                     d.hover(|d| d.border_color(rgba(token_rgba("border-hover"))))
                 })
                 .child(stage.child(col().absolute().inset_0().child(view)))
-                .child(bar),
+                .when(!comparison, |d| d.child(bar)),
         )
     }
 }

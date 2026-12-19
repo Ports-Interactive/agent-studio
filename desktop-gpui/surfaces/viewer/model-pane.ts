@@ -8,7 +8,9 @@ import {
   type ToolOutputModelType,
 } from '../../../src/lib/tool-output';
 import type { ModelViewer, ViewerStatus } from '../../../src/lib/model-viewer';
-import { button, element, failure, icon, options, type Mount } from './controls';
+import { button, element, failure, icon, type Mount } from './controls';
+
+import { picker } from './picker';
 
 function views(mount: Mount, data: ModelViews, reason: string) {
   const { stage, sync, slot, controls } = mount;
@@ -74,6 +76,8 @@ export async function model(mount: Mount) {
   let viewer: ModelViewer | undefined;
   let fallingBack = false;
   let animated = false;
+  let clipPicker:AbortController | undefined;
+  signal.addEventListener('abort',()=>clipPicker?.abort(),{once:true});
   const loader = element('div', 'notice', 'Loading…');
   const canvas = element('div', 'model-canvas');
   const clips = element('div', 'clips');
@@ -134,10 +138,12 @@ export async function model(mount: Mount) {
     reflect();
     clips.replaceChildren();
     if (state.clips.length > 1) {
-      options(clips, 'Animation', state.clips, clip, (value) => {
+      clipPicker?.abort();
+      clipPicker=new AbortController();
+      picker(clips, 'Animation', state.clips, clip, (value) => {
         clip = value;
         viewer?.setClip(value);
-      });
+      },clipPicker.signal);
     }
     const shared = sync.shared(key, 'expanded', 'model');
     if (shared?.kind === 'model') viewer?.setView(shared.view);

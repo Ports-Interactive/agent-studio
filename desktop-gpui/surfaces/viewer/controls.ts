@@ -80,7 +80,7 @@ const paths = {
 export function labelIcon(node: HTMLButtonElement, name: keyof typeof paths, label: string) {
   node.title = label;
   node.setAttribute('aria-label', label);
-  node.className = 'icon';
+  node.classList.add('icon');
   node.replaceChildren(glyph(name));
 }
 export function glyph(name:keyof typeof paths) {
@@ -90,7 +90,6 @@ export function glyph(name:keyof typeof paths) {
   const path = document.createElementNS(svg.namespaceURI, 'path');
   path.setAttribute('d', paths[name]);
   svg.append(path);
-  svg.setAttribute("aria-hidden","true");
   return svg;
 }
 export function icon(name: keyof typeof paths, label: string, click: () => void) {

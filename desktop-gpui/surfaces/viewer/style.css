@@ -99,7 +99,8 @@ button.icon {
   width: var(--control-sm);
   padding: 0;
 }
-button.icon svg {
+button.icon svg,
+.framed button svg {
   width: 1.35em;
   height: 1.35em;
   fill: none;
@@ -356,11 +357,33 @@ header > * {
   border: 0;
   min-width: 0;
 }
-.inline.comparison .toolbar {
-  order: -1;
+.file-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
-.inline .choices {
-  background: var(--surface-2);
+.files:not(.inline) .framed {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-xl);
+  overflow: hidden;
+  container-type: size;
+}
+.inline .framed {
+  gap: 4px;
+}
+.framed .toolbar {
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 4px;
+  padding: 6px 10px;
+  background: transparent;
+}
+.inline .framed .toolbar {
+  padding: 0;
 }
 .inline .audio {
   width: 100%;
@@ -368,17 +391,78 @@ header > * {
   padding: 4px;
   gap: 4px;
 }
-.inline .pane-label {
-  font-size: var(--text-2xs);
-}
-.choices {
-  border-radius: var(--radius-md);
-  padding: 2px;
-  background: var(--surface-1);
+.framed .choices {
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  border-radius: var(--radius-sm);
+  padding: 1px;
   border: 1px solid var(--border);
 }
-.choices button {
+.file-panel.framed button {
+  min-height: 0;
+  min-width: 0;
+  width: auto;
+  height: calc(22px * var(--control-scale));
+  padding: 0 6px;
+  gap: 4px;
   font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.framed button svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.framed .choices button {
+  height: calc(20px * var(--control-scale));
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+}
+.framed button[aria-checked='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: none;
+}
+.framed button.picker-trigger {
+  padding-right: 4px;
+  max-width: 100%;
+}
+.picker-trigger span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.picker-list {
+  position: fixed;
+  z-index: 5;
+  min-width: min(126px, 100% - 8px);
+  width: max-content;
+  max-width: calc(100% - 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.framed .picker-list button {
+  color: var(--text-secondary);
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 5px 8px;
+  min-height: var(--control-sm);
+}
+.framed .picker-list button:is(:focus,[aria-selected='true']) {
+  background: var(--accent-soft);
+  color: var(--text);
 }
 .panes {
   min-width: 0;
@@ -391,11 +475,10 @@ header > * {
   background: var(--border);
 }
 .comparison .panes {
-  grid-auto-rows: minmax(10em, 1fr);
-  overflow: auto;
+  grid-auto-rows: minmax(0, 1fr);
 }
-@media (orientation: portrait) {
-  .panes {
+@container (orientation: portrait) {
+  .comparison .panes {
     grid-template-columns: repeat(var(--tall), minmax(0, 1fr));
   }
 }
@@ -421,12 +504,42 @@ header > * {
   border-radius: var(--radius-xs);
   overflow: hidden;
 }
-.pane-label {
+.inline.comparison .pane {
+  gap: 2px;
+  background: transparent;
+}
+.inline.comparison .stage {
+  background-color: var(--code-bg);
+  border-radius: var(--radius-xs);
+}
+.pane-caption {
   flex: none;
-  text-align: center;
-  padding: 0.45em 1em;
-  background: var(--surface-1);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+}
+.files:not(.inline) .pane-caption {
+  padding: 4px 10px;
+}
+.pane-label {
   color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.pane-detail {
+  flex-shrink: 100;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-tools {
+  margin-left: auto;
+  min-width: 0;
+  flex-shrink: 1;
 }
 .pane-tools:empty,
 .pane-tools:has(.clips:only-child:empty),
@@ -493,7 +606,7 @@ video {
   cursor: ew-resize;
 }
 .surface-model {
-  background: var(--model-surface);
+  background: radial-gradient(120% 90% at 50% 0%, var(--hover), transparent 70%), var(--code-bg);
 }
 .model-canvas {
   position: absolute;

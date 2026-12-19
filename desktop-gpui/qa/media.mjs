@@ -236,19 +236,28 @@ export async function media(driver) {
   await show(0);
   await until((s) => active(s, 0)?.bounds[3] > 150, 'Expose the actual model stage');
   if (page) {
-    const clip = card(0).getByRole('radio', { name: 'Return' });
+    const clip = card(0).getByRole('combobox', { name: 'Animation' });
     await expect(card(0).locator('.model-canvas canvas,img.turn').first()).toBeVisible({
       timeout: 45000,
     });
     if (name === 'chromium') {
       await clip.tap({ timeout: 20000 });
-      await expect(clip).toBeChecked();
+      await card(0).getByRole('option', { name: 'Return' }).tap();
+      await expect(clip).toHaveText('Return');
+      const light = card(0).getByRole('combobox', { name: 'Lighting' });
+      await light.tap();
+      await card(0).getByRole('option', { name: 'Flat' }).tap();
+      await expect(light).toHaveText('Flat');
+      await expect.poll(() => page.evaluate(() =>
+        localStorage.getItem('agent-studio.model-lighting'))).toBe('flat');
     }
   } else await pause(750);
   await shot('animated-card');
   await expand(0);
-  if (page && name === 'chromium')
-    await expect(card(0).getByRole('radio', { name: 'Return' })).toBeChecked();
+  if (page && name === 'chromium') {
+    await expect(card(0).getByRole('combobox', { name: 'Animation' })).toHaveText('Return');
+    await expect(card(0).getByRole('combobox', { name: 'Lighting' })).toHaveText('Flat');
+  }
   await shot('animated');
   await close(0);
   await newChat();

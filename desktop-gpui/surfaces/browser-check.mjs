@@ -508,9 +508,24 @@ async function test(engine, mobile) {
       await clear();
       await show('model', 'files', group([file(4, 'Slide.gltf', 'model/gltf+json')]));
       await expect(current().locator('.model-canvas canvas')).toBeVisible({ timeout: 25000 });
-      await expect(current().getByRole('radio', { name: 'Return' })).toBeVisible();
-      await current().getByRole('radio', { name: 'Return' }).click();
-      await current().getByRole('radio', { name: 'Flat' }).click();
+      const animation = current().getByRole('combobox', { name: 'Animation' });
+      await expect(animation).toBeVisible();
+      await animation.click();
+      await current().getByRole('option', { name: 'Return' }).click();
+      await expect(animation).toHaveText('Return');
+      const lighting = current().getByRole('combobox', { name: 'Lighting' });
+      await expect(lighting).toHaveText('Studio');
+      await lighting.click();
+      await page.keyboard.press('End');
+      await expect(current().getByRole('option', { name: 'Realistic' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(lighting).toHaveAttribute('aria-expanded', 'false');
+      await expect(lighting).toBeFocused();
+      await expect(lighting).toHaveText('Studio');
+      await lighting.click();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await expect(lighting).toHaveText('Flat');
       await current().getByRole('button', { name: 'Play animations' }).click();
       await current().getByRole('button', { name: 'Pause animations' }).click();
       await current().getByRole('button', { name: 'Reset views' }).click();
@@ -523,7 +538,8 @@ async function test(engine, mobile) {
     });
     await show('fallback', 'files', group([file(4, 'Slide.gltf', 'model/gltf+json')]));
     await expect(current().locator('img.turn')).toBeVisible({ timeout: 20000 });
-    if(engine===chromium) await expect(current().getByRole('radio',{name:'Flat'})).toBeChecked();
+    if (engine === chromium)
+      await expect(current().getByRole('combobox', { name: 'Lighting' })).toHaveText('Flat');
     const before = await current().locator('img.turn').getAttribute('src');
     await current().getByRole('button', { name: 'Turn right' }).click();
     assert.notEqual(await current().locator('img.turn').getAttribute('src'), before);

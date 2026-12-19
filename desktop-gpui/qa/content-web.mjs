@@ -150,7 +150,7 @@ export async function content({ page, state, screen, until, button, type }) {
   await loaded(false);
   await expect(card().locator('.model-canvas canvas,img.turn')).toHaveCount(2, { timeout: 45000 });
   await screen('models-card');
-  await button(await reachFile({page,until},/^open-files-/));
+  await card().getByRole('button', { name: 'Expand comparison' }).tap();
   await loaded();
   await expect(frame().locator('.model-canvas canvas,img.turn')).toHaveCount(2, { timeout: 45000 });
   await screen('compare-models');

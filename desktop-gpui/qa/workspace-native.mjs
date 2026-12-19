@@ -69,6 +69,11 @@ if(process.argv.includes('--reports')) {
   const {addReports}=await import('./reports.mjs');
   sample=addReports(profile);
 }
+if(process.argv.includes('--folders')){
+  assert(!fixture,'Requires a fresh test profile');
+  const {stageProjects}=await import('../src/composition/header/journey.mjs');
+  stageProjects(profile);
+}
 const panic = join(out, 'panic.txt');
 const env = Object.fromEntries(
   [
@@ -464,6 +469,11 @@ async function paired() {
         state: () => frame.state, input, shot, saved, send,
       });
       if (process.argv.includes('--native-only')) return;
+    }
+    if(process.argv.includes('--folders')&&!process.argv.includes('--web-only')){
+      const {nativeProjects}=await import('../src/composition/header/journey.mjs');
+      await nativeProjects({until,press,raw:(text)=>desktop.type(handle,text,18),state:()=>frame.state,input,shot,saved,send});
+      if(process.argv.includes('--native-only'))return;
     }
     let navigation;
     if (process.argv.includes('--navigation')) {
@@ -950,6 +960,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
@@ -1116,6 +1127,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--folders',
         '--composition',
         '--contexts',
         '--titles',

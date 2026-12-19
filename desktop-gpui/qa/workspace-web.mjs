@@ -324,6 +324,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors,[]);
         continue;
       }
+      if(process.argv.includes('--folders')){
+        const {viewerProjects}=await import('../src/composition/header/journey.mjs');
+        await viewerProjects({desktop,name,page,button,until,state,screen,type});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--composition')) {
         const { viewerComposer } = await import('../src/composition/journey.mjs');
         await viewerComposer({ desktop, name, page, button, until, state, screen, type });

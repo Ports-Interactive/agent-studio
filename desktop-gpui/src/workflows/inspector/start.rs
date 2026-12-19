@@ -7,7 +7,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace=studioHost,js_name=copy_theme,catch)]
-    async fn clipboard_write(text: &str) -> Result<JsValue, JsValue>;
+    fn clipboard_write(text: &str) -> Result<js_sys::Promise, JsValue>;
 }
 fn copy_url(value: &str, cx: &mut Context<Workflows>) {
     #[cfg(not(target_family = "wasm"))]
@@ -17,9 +17,15 @@ fn copy_url(value: &str, cx: &mut Context<Workflows>) {
     }
     #[cfg(target_family = "wasm")]
     {
-        let value = value.to_owned();
+        // Ask while the click is active, and observe immediate browser
+        // rejections before yielding control to GPUI.
+        let result = clipboard_write(value).map(wasm_bindgen_futures::JsFuture::from);
         cx.spawn(async move |weak, cx| {
-            let note = if clipboard_write(&value).await.is_ok() {
+            let copied = match result {
+                Ok(pending) => pending.await.is_ok(),
+                Err(_) => false,
+            };
+            let note = if copied {
                 "Copied"
             } else {
                 "Could not copy URL."
@@ -49,6 +55,11 @@ impl Step<'_> {
                     },
                 )
                 .role(Role::CheckBox)
+                .children(if key == "hours/days" {
+                    form.marks.item("active-day", i)
+                } else {
+                    None
+                })
                 .aria_toggled(if active {
                     Toggled::True
                 } else {
@@ -263,17 +274,20 @@ impl Step<'_> {
             } else {
                 format!("{endpoint}/••••••••")
             };
-            let copy = glyph_button("copy-webhook", "Copy the webhook URL", "copy");
+            let copy = glyph_button("copy-webhook", "Copy the webhook URL", "copy")
+                .children(form.marks.at("copy-webhook"));
             let url = format!("{endpoint}/{secret}");
             let copy = if secret.is_empty() {
                 inert(copy)
             } else {
                 copy.on_click(form.cx.listener(move |_, _, _, cx| copy_url(&url, cx)))
             };
-            let reset = glyph_button("new-webhook", "New URL", "rotate-ccw").on_click(
-                form.cx
-                    .listener(|s, _, w, cx| s.edit_step(Set::Secret, true.into(), w, cx)),
-            );
+            let reset = glyph_button("new-webhook", "New URL", "rotate-ccw")
+                .children(form.marks.at("new-webhook"))
+                .on_click(
+                    form.cx
+                        .listener(|s, _, w, cx| s.edit_step(Set::Secret, true.into(), w, cx)),
+                );
             let line = row()
                 .w_full()
                 .gap(zoom_px(5.))

@@ -8,6 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { chromium, webkit } from 'playwright';
 import { testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
+import { scroller } from './scroll.mjs';
 
 const destination = 'São Paulo';
 const name = 'Travel checklist';
@@ -255,23 +256,46 @@ export async function workflowViewer(engine, relay, out, exercise) {
       console.log(engine.name(), stage);
     };
     await page.goto(relay.origin + '/?qa=1');
-    const login = await until(
-      (s) => !s.ready && s.relay === 'Disconnected' && s.controls?.pair,
-      'Disposable viewer sign-in',
-      45000,
+    const login = async (token) => {
+      const gate = await until(
+        (s) => !s.ready && s.relay === 'Disconnected' && s.controls?.pair,
+        'Disposable viewer sign-in',
+        45000,
+      );
+      assert(!gate.controls['open-nav']);
+      if (token === relay.key) await shot('workflow-login');
+      const [x, y, w] = gate.controls.pair;
+      await page.touchscreen.tap(x + w / 2, y - 29);
+      await page.waitForFunction(() =>
+        ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName),
+      );
+      await page.keyboard.insertText(token);
+      await pause(200);
+      await press('pair');
+      await until((s) => s.ready && s.controls?.['open-nav'], 'Verified viewer');
+    };
+    await login(relay.key);
+    // A phone inspector occupies the canvas below its fixed heading.
+    // Use the common pointer gesture, supported on emulated mobile WebKit.
+    const { width, height } = page.viewportSize();
+    const scroll = scroller(
+      {
+        page,
+        state: () => ({
+          controls: { settings: [width * 0.6, height * 0.42, width * 0.4, height * 0.5] },
+        }),
+      },
+      'settings',
     );
-    assert(!login.controls['open-nav']);
-    await shot('workflow-login');
-    const [x, y, w] = login.controls.pair;
-    await page.touchscreen.tap(x + w / 2, y - 29);
-    await page.waitForFunction(() =>
-      ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName),
-    );
-    await page.keyboard.insertText(relay.key);
-    await pause(200);
-    await press('pair');
-    await until((s) => s.ready && s.controls?.['open-nav'], 'Verified viewer');
-    await exercise({ until, press, shot, page, name: engine.name() });
+    const visible = async (key) => {
+      for (let i = 0; i < 12; i++) {
+        const box = await page.evaluate((key) => window.studioFrame.controls[key], key);
+        if (box && box[1] + box[3] / 2 > 95 && box[1] + box[3] / 2 < height - 25) return;
+        await scroll(box && box[1] < 95 ? -180 : 180);
+      }
+      throw Error('Could not scroll to ' + key);
+    };
+    await exercise({ until, press, shot, page, visible, login, name: engine.name() });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

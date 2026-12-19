@@ -252,7 +252,7 @@ async function check(page, relay, host, engine, errors) {
   await host.call('v1/heartbeat', {
     environmentId: installation.id,
     connections: [
-      { connectionId: sample.settings.connectionId, installed: true, auth: 'ready', version: '1.2.3' },
+      { connectionId: sample.settings.connectionId, installed: true, auth: 'ready', version: '1.2.3', detail: 'Ready fixture' },
     ],
     running: [],
   });

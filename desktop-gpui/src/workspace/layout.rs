@@ -444,7 +444,7 @@ impl Studio {
                 .size(zoom_px(44.)),
             );
         }
-        if compact && cfg!(target_family = "wasm") {
+        if compact && cfg!(target_family = "wasm") && ws.page != Page::Settings {
             return bar
                 .child(
                     self.symbol(

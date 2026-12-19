@@ -304,7 +304,7 @@ impl Studio {
             })
             .bg(rgb(thumb));
         hit_track(self, track, name, cx)
-            .h(height())
+            .h(control_px(if touch_controls() { 36. } else { 24. }))
             .flex_1()
             .min_w_0()
             .flex()
@@ -546,6 +546,7 @@ impl Studio {
             .w(px(wide))
             .max_h(px(max))
             .overflow_y_scroll()
+            .track_scroll(&view.popup_scroll)
             .role(Role::Dialog)
             .aria_label(caption)
             .occlude()
@@ -619,6 +620,12 @@ impl Studio {
                     cx.stop_propagation();
                 }),
             );
+        let form = div()
+            .relative()
+            .w(px(wide))
+            .max_h(px(max))
+            .child(form)
+            .child(base::Scrollbar::vertical(&view.popup_scroll));
         let host = center().absolute().inset_0().child(shade);
         if anchored {
             host.child(form.absolute().left(px(local_x)).map(|d| {

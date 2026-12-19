@@ -105,6 +105,70 @@ async function preview(page, image, anchor, label) {
   );
 }
 
+async function typography(page, image, accent, gpui, stem) {
+  const fields = await page.evaluate((gpui) => {
+    if (gpui) {
+      const controls = window.studioFrame.controls;
+      if (controls['mobile-new']) throw Error('Unexpected mobile new chat in Settings');
+      return ['Interface', 'Chat', 'Code'].map((role, index) => ({
+        name: role,
+        selector: controls['look-font-' + index],
+        input: controls['look-' + role + '-1'],
+      }));
+    }
+    const rect = (item) => {
+      const b = item.getBoundingClientRect();
+      return [b.x, b.y, b.width, b.height];
+    };
+    return [...document.querySelectorAll('.font-row')].map((row) => ({
+      name: row.querySelector('.row-name').textContent.trim(),
+      selector: rect(row.querySelector('.picker-trigger')),
+      input: rect(row.querySelector('.stepper input')),
+    }));
+  }, gpui);
+  assert.deepEqual(
+    fields.map((f) => f.name),
+    ['Interface', 'Chat', 'Code'],
+  );
+  const pixel = (x, y) => {
+    const i = (Math.round(y) * image.width + Math.round(x)) * 4;
+    return image.data.subarray(i, i + 3);
+  };
+  for (const {
+    name,
+    selector: [x, y, , h],
+    input: [left, top, w, height],
+  } of fields) {
+    const bg = pixel(x + 6, y + h / 2);
+    const surface = pixel(left + 2, top + height / 2);
+    assert(
+      bg.every((v, i) => Math.abs(v - surface[i]) <= 2),
+      stem +
+        ' ' +
+        name +
+        ' input and selector background ' +
+        bg.toString('hex') +
+        ' / ' +
+        surface.toString('hex'),
+    );
+    assert(
+      top >= 0 && left >= 0 && left + w <= image.width && top + height <= image.height,
+      stem + ' ' + name + ' size control below swatches',
+    );
+  }
+  const metrics = fields.map(({ name, selector: [x, , width], input: [left, top, w, h] }) => ({
+    name,
+    x,
+    width,
+    left,
+    w,
+    h,
+    dy: top - accent.y,
+  }));
+  console.log(stem, 'type rows', JSON.stringify(metrics));
+  return metrics;
+}
+
 async function layout(page, hex, out, engine, source) {
   const rows = {};
   for (const name of ['Accent', 'Background', 'Sidebar', 'Text']) {
@@ -148,6 +212,7 @@ async function layout(page, hex, out, engine, source) {
       }
     }
     if (inset !== undefined) {
+      rows.typeRows = await typography(page, image, b, source === 'gpui', stem);
       await preview(page, image, b, stem);
       await accent.focus();
       break;
@@ -251,7 +316,16 @@ export async function paletteReference(browser, out, driver, hex) {
     for (let i = 0; i < 4 && Math.abs(await delta()) > 12; i++) await move(await delta());
     const actual = await layout(page, hex, out, engine, 'gpui');
     const compare = (what, p, q) => assert(Math.abs(p - q) <= 1, what + ' ' + p + ' vs ' + q);
-    for (const label of Object.keys(target)) {
+    for (const [i, row] of target.typeRows.entries()) {
+      const seen = actual.typeRows[i];
+      for (const key of ['x', 'width', 'left', 'w', 'h'])
+        compare(row.name + ' ' + key, row[key], seen[key]);
+      assert(
+        Math.abs(row.dy - seen.dy) <= 3,
+        row.name + ' row distance ' + row.dy + ' vs ' + seen.dy,
+      );
+    }
+    for (const label of ['Accent', 'Background', 'Sidebar', 'Text']) {
       const seen = actual[label],
         goal = target[label];
       compare(label + ' x', goal.x, seen.x);

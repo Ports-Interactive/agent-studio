@@ -449,7 +449,20 @@ fn toggle(
         )
         .child(label(name, 12., p.sub))
 }
-fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>) -> Div {
+fn step_button_width() -> Pixels {
+    control_px(if touch_controls() { 40. } else { 28. })
+}
+
+fn step_value_width() -> Pixels {
+    let field = ui_px(40.);
+    if touch_controls() {
+        field.max(zoom_px(52.))
+    } else {
+        field
+    }
+}
+
+fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>) -> Stateful<Div> {
     let value = n.value(&studio.look.settings);
     let (min, max) = n.bounds();
     let unit = if n == Number::Zoom { "%" } else { "" };
@@ -473,7 +486,7 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
                 Change::Step(n, direction),
                 cx,
             )
-            .w(height() - zoom_px(4.))
+            .w(step_button_width())
             .h_full()
             .child(body)
             .into_any_element()
@@ -484,20 +497,27 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
                     .role(Role::Button)
                     .aria_label(format!("{hint} {name}")),
             )
-            .w(height() - zoom_px(4.))
+            .w(step_button_width())
             .h_full()
             .opacity(0.35)
             .child(body)
             .into_any_element()
         }
     };
+    let value_size = if touch_controls() {
+        ui_px(13.).max(zoom_px(16.))
+    } else {
+        ui_px(13.)
+    };
     row()
-        .h(height())
+        .id(format!("stepper-{name}"))
+        .h(control_px(if touch_controls() { 44. } else { 36. }))
         .flex_none()
-        .bg(rgb(palette().sunken))
+        .bg(rgba(token_rgba("input-bg")))
         .rounded(radius(8.))
         .border_1()
         .border_color(rgba(token_rgba("border-strong")))
+        .hover(|d| d.border_color(rgba(token_rgba("border-hover"))))
         .child(step("minus", -1))
         .child(
             button(
@@ -508,12 +528,12 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
                 cx,
             )
             .h_full()
-            .w(ui_px(45.))
+            .w(step_value_width())
             .aria_value(format!("{value}{unit}"))
-            .child(
-                label(format!("{value}{unit}"), 12.5, palette().txt)
-                    .font_weight(FontWeight::MEDIUM),
-            ),
+            .font_features(tabular_digits())
+            .text_size(value_size)
+            .text_color(rgb(palette().txt))
+            .child(format!("{value}{unit}")),
         )
         .child(step("plus", 1))
 }
@@ -758,7 +778,9 @@ impl Studio {
         let header = if room < ui_px(119.) {
             col().min_w_0().child(header).child(actions.justify_end())
         } else {
-            header.child(actions)
+            header
+                .child(actions)
+                .when(touch_controls(), |d| d.my(-zoom_px(5.)))
         };
         let value = theme.contrast;
         let mut boxx = group()
@@ -769,14 +791,18 @@ impl Studio {
             .child(self.swatches(0..4, width, false, cx))
             .child(
                 row()
-                    .gap(zoom_px(10.))
+                    .gap(zoom_px(14.))
                     .child(label("Contrast", 12., p.sub))
                     .child(self.look_track(Track::Contrast, (value + 1.) / 2., cx)),
             );
         boxx = boxx.child(
             button(self, "more-colors", "More colors", Change::More, cx)
                 .aria_expanded(view.more)
-                .min_h(height() - zoom_px(12.))
+                // A one-line summary occupies 20px at the default scale. Let
+                // the hit area use the adjacent gap on both sides.
+                .min_h(height())
+                .mt(-zoom_px(if touch_controls() { 10. } else { 6. }))
+                .mb(-zoom_px(if touch_controls() { 15. } else { 6. }))
                 .justify_start()
                 .gap(zoom_px(5.))
                 .child(icon(
@@ -824,17 +850,23 @@ impl Studio {
             let selector = stepper(heading, Number::Size(role), self, cx);
             // A compressed field can lose both its value and chevron.
             // The stepper needs space for the value and two touch buttons.
-            let step_width = ui_px(45.) + (height() - zoom_px(4.)) * 2. + px(2.);
-            let available = px(width) - step_width - zoom_px(9.);
-            if available < ui_px(111.) {
+            let step_width = step_value_width() + step_button_width() * 2. + px(2.);
+            let available = px(width) - step_width - zoom_px(8.);
+            if available < ui_px(96.) {
                 body = body
                     .child(label(heading, 12., p.sub))
                     .child(choice.w_full())
                     .child(row().justify_end().child(selector));
             } else {
-                let mut line = row().w_full().gap(zoom_px(9.));
+                let mut line = row().w_full().gap(zoom_px(8.));
                 if narrow {
-                    body = body.child(label(heading, 12., p.sub));
+                    // The compact two-row field uses a tight label. Reserve
+                    // the full control height for the editable value.
+                    body = body.child(
+                        label(heading, 12., p.sub)
+                            .line_height(ui_px(15.5))
+                            .mb(-zoom_px(4.)),
+                    );
                 } else {
                     line = line.child(label(heading, 12., p.sub).w(ui_px(58.)));
                 }

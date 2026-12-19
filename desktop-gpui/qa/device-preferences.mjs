@@ -298,6 +298,28 @@ async function scaledPreferences(second) {
     await tap('look-accent');
     await look((a) => a.editor === 'color', 'Activate swatch ' + tag);
     await shot('device-' + name + '-editor-' + tag);
+    const tabTo = async (key, item, label) => {
+      await page.keyboard.press(key);
+      await pause(170);
+      const s = await driver.state();
+      const [x, y, w, h] = s.controls['look-' + item];
+      const [left, top, span, high] = s.controls['look-scroll'];
+      console.log(name, tag, 'reveal ' + item, [x, y, w, h], [left, top, span, high]);
+      assert(
+        x >= left && x + w <= left + span && y >= top && y + h <= top + high,
+        name + ' ' + tag + ' keyboard reveal ' + item,
+      );
+      await page.waitForFunction(
+        (target) => document.activeElement?.getAttribute('aria-label') === target,
+        label,
+        { timeout: 5000 },
+      );
+    };
+    await tabTo('Tab', 'Hue', 'Hue');
+    await tabTo('Tab', 'hex', 'Accent as text');
+    await shot('device-' + name + '-field-' + tag);
+    await tabTo('Shift+Tab', 'Hue', 'Hue');
+    await tabTo('Shift+Tab', 'Saturation and brightness', 'Saturation and brightness');
     await page.keyboard.press('Escape');
     await look((a) => !a.editor, 'Dismiss swatch ' + tag);
     const font = await verify('Interface-1', ['Interface-0', 'Interface-1', 'font-0']);

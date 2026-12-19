@@ -85,6 +85,7 @@ pub(crate) struct Appearance {
     pub(super) anchor: Point<Pixels>,
     pub(super) drag: Option<(Track, Bounds<Pixels>)>,
     pub(super) scroll: ScrollHandle,
+    pub(super) popup_scroll: ScrollHandle,
     pub(super) sample_top: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) font_pickers: [Entity<Picker>; 3],
     displayed_fonts: Option<[String; 3]>,
@@ -193,7 +194,8 @@ impl Appearance {
             shown: BTreeMap::new(),
             anchor: Point::default(),
             drag: None,
-            scroll: ScrollHandle::new(),
+            scroll: ScrollHandle::new().with_focus_reveal(zoom_px(5.)),
+            popup_scroll: ScrollHandle::new().with_focus_reveal(zoom_px(5.)),
             sample_top: Default::default(),
             font_pickers,
             displayed_fonts: None,
@@ -394,6 +396,7 @@ impl Studio {
     fn open_editor(&mut self, editor: Editor, w: &mut Window, cx: &mut Context<Self>) {
         let view = &mut self.look;
         view.editor = Some(editor);
+        view.popup_scroll.set_offset(Point::default());
         view.previous = w.focused(cx);
         view.error = None;
         let (hint, text) = match editor {

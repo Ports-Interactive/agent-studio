@@ -13,6 +13,7 @@ pub use http;
 pub use url::Url;
 
 mod client;
+mod export;
 mod installed;
 mod ipc;
 mod profile;
@@ -22,6 +23,7 @@ mod services;
 mod wire;
 
 pub use client::{Client, Reply};
+pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
 // user's HTML into the privileged parent or register native commands on the frame.

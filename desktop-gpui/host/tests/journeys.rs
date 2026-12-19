@@ -383,6 +383,24 @@ fn persistence(host: &Client, root: &Path) -> Value {
     let path = PathBuf::from(export["path"].as_str().unwrap());
     assert!(path.starts_with(root));
     assert_eq!(path.parent(), Some(root.join("exports").as_path()));
+    {
+        use std::io::Write;
+        let exports = root.join("exports");
+        let count = fs::read_dir(&exports).unwrap().count();
+        let mut partial = host.begin_workspace_export().unwrap();
+        partial.write_all(b"{").unwrap();
+        drop(partial);
+        assert_eq!(fs::read_dir(&exports).unwrap().count(), count);
+        let mut ready = host.begin_workspace_export().unwrap();
+        serde_json::to_writer_pretty(&mut ready, &saved).unwrap();
+        let finished = ready.finish().unwrap();
+        assert_eq!(finished.parent(), Some(exports.as_path()));
+        assert_ne!(finished, path);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(finished).unwrap()).unwrap(),
+            saved
+        );
+    }
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
         saved

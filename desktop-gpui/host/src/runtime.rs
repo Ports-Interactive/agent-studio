@@ -113,6 +113,7 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an isolated CLI test".into());
     }
     match command.as_str() {
+        crate::export::DIRECTORY => crate::export::directory(app).await.map(Payload::Json),
         "native_resource" => resource(&app, &args).await.map(Payload::Json),
         "native_window" => {
             let visible = args["visible"]

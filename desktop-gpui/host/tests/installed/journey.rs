@@ -135,6 +135,8 @@ pub(super) fn test_synthetic_home() {
             .contains("separate profile"));
     }
     let host = Client::start_with_installed_clis(&root).unwrap();
+    assert!(host.begin_workspace_export().is_err());
+    assert!(!root.join("exports").exists());
     assert!(root.join(".studio-installed-clis").is_file());
     assert!(call(&host, "load_workspace", json!({})).is_null());
     assert!(call(&host, "live_runs", json!({}))

@@ -1,0 +1,533 @@
+// No installed service, command-line provider, operating-system credential
+// store or preexisting profile participates in these checks.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { build, environment } from '../host/tests/qa.mjs';
+import { fixture, testDevice } from '../relay-client/tests/fixture.mjs';
+
+const folder = dirname(fileURLToPath(import.meta.url));
+const windows = process.platform === 'win32';
+const gpui = process.argv.includes('--gpui');
+const release = process.argv.includes('--release');
+const target = resolve(
+  process.env.CARGO_TARGET_DIR ?? (gpui ? join(folder, '../target') : join(folder, 'target')),
+);
+const program = join(
+  target,
+  release ? 'release' : 'debug',
+  (gpui ? 'studio-gpui' : 'studio-service') + (windows ? '.exe' : ''),
+);
+if (!gpui) {
+  const args = ['build', '--locked', ...(release ? ['--release'] : [])];
+  const proc = spawn('cargo', args, { cwd: folder, stdio: 'inherit', windowsHide: true });
+  assert.equal((await once(proc, 'exit'))[0], 0);
+}
+const executables = await build();
+const parent = join(folder, 'target');
+mkdirSync(parent, { recursive: true });
+const area = realpathSync(mkdtempSync(join(parent, 'verify-')));
+const profile = join(area, 'profile');
+const cli = join(area, 'cli');
+const files = join(cli, 'service');
+const key = join(files, 'relay-key');
+const clean = environment(area);
+for (const path of [clean.APPDATA, clean.LOCALAPPDATA, clean.HOME, profile]) mkdirSync(path);
+const child = spawn(executables.get('journeys'), ['--stage', cli], {
+  cwd: area,
+  stdio: ['ignore', 'ignore', 'inherit'],
+  windowsHide: true,
+  env: clean,
+});
+assert.equal((await once(child, 'exit'))[0], 0);
+mkdirSync(files);
+writeFileSync(join(files, '.studio-service-fixture'), '', { flag: 'wx' });
+writeFileSync(join(cli, '.studio-recovery'), '', { flag: 'wx' });
+writeFileSync(join(profile, '.studio-gpui'), 'agent-studio/2\n', { flag: 'wx' });
+writeFileSync(join(profile, '.studio-qa'), '', { flag: 'wx' });
+
+const relay = await fixture();
+const peer = testDevice(relay);
+const otherKey = randomBytes(32).toString('hex');
+writeFileSync(key, otherKey + '\n', { flag: 'wx', mode: 0o600 });
+const env = {
+  ...clean,
+  STUDIO_GPUI_PROFILE: profile,
+  STUDIO_GPUI_TEST_CLI_DIR: cli,
+  STUDIO_HOST_MUST_NOT_INHERIT: 'fixture',
+  AGENT_STUDIO_SERVER: '1',
+  AGENT_STUDIO_RELAY_URL: relay.origin,
+  CREDENTIALS_DIRECTORY: files,
+  AGENT_STUDIO_COMPUTER_NAME: 'Quiet test server',
+};
+const children = new Set();
+function checkNoSecrets(data) {
+  assert(
+    !data.includes(relay.key) && !data.includes(otherKey),
+    'A synthetic pairing key escaped the service.',
+  );
+}
+function start(overrides = {}, args = []) {
+  const app = spawn(program, args, {
+    cwd: area,
+    windowsHide: true,
+    env: { ...env, ...overrides },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  children.add(app);
+  let stdout = '',
+    stderr = '';
+  app.stdout.setEncoding('utf8').on('data', (s) => (stdout += s));
+  app.stderr.setEncoding('utf8').on('data', (s) => (stderr += s));
+  app.stdin.on('error', () => {});
+  const result = once(app, 'close').then(([code]) => {
+    children.delete(app);
+    checkNoSecrets(stdout + stderr);
+    return { code, stdout, stderr };
+  });
+  return {
+    app,
+    result,
+    stop: async () => {
+      app.stdin.end('stop\n');
+      const out = await result;
+      assert.equal(out.code, 0, 'The test service did not shut down cleanly.');
+      assert.equal(out.stdout, '');
+    },
+  };
+}
+async function until(read, label) {
+  const end = Date.now() + 45_000;
+  while (Date.now() < end) {
+    const value = await read();
+    if (value) return value;
+    await sleep(80);
+  }
+  throw new Error('Service check timed out waiting for ' + label);
+}
+async function fail(overrides) {
+  const { result } = start(overrides);
+  assert.equal((await result).code, 1);
+}
+function json(file) {
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+function disk(id) {
+  const meta = json(join(profile, 'workspace.json'));
+  const row = meta.chats.find((c) => c.id === id);
+  return row && json(join(profile, 'chats', row.file));
+}
+function calls() {
+  let total = 0;
+  for (const file of readdirSync(profile, { recursive: true }).filter((file) =>
+    file.endsWith('fixture.jsonl'),
+  )) {
+    for (const line of readFileSync(join(profile, file), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)) {
+      if (JSON.parse(line).method === 'turn/start') total++;
+    }
+  }
+  return total;
+}
+async function online(environment) {
+  const peers = await peer.call('v1/heartbeat', {
+    environmentId: peer.environment,
+    running: [],
+    connections: [],
+  });
+  return peers.find(
+    (p) => p.environmentId === environment && p.online && p.features?.includes('server'),
+  );
+}
+async function patch(upsert, meta) {
+  const { revision } = await peer.call('v1/state/revision');
+  return peer.call('v1/state/patch', { revision, upsert, remove: [], ...(meta && { meta }) });
+}
+async function read(id) {
+  return (await peer.call('v1/state/chats', { ids: [id] })).chats[0];
+}
+async function exercise(environment, connection) {
+  const settings = {
+    provider: 'codex',
+    model: '',
+    reasoning: '',
+    instructions: '',
+    connectionId: connection,
+  };
+  const at = new Date().toISOString();
+  const run = randomUUID();
+  const text = 'CLI TEST MESSAGE 1';
+  const assistant = {
+    id: randomUUID(),
+    role: 'assistant',
+    status: 'running',
+    settings,
+    runId: run,
+    createdAt: at,
+    blocks: [],
+  };
+  const chat = {
+    id: randomUUID(),
+    title: 'Unattended relay',
+    settings,
+    createdAt: at,
+    updatedAt: at,
+    messages: [
+      {
+        id: randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: at,
+        blocks: [{ type: 'markdown', text }],
+      },
+      assistant,
+    ],
+  };
+  const request = {
+    agent: settings,
+    runId: run,
+    conversationId: chat.id,
+    assistantId: assistant.id,
+    messages: [{ role: 'user', text }],
+  };
+  const submit = (id, method, args) =>
+    peer.call('v1/jobs', { source: peer.environment, target: environment, id, method, args });
+  const terminal = (id) =>
+    until(async () => {
+      const row = await peer.call('v1/jobs/' + id);
+      return ['error', 'complete', 'cancelled'].includes(row.status) && row;
+    }, 'a terminal reply');
+  await patch([chat]);
+  await submit(run, 'run', { request, connectionId: connection });
+  const result = await terminal(run);
+  assert.equal(result.status, 'complete');
+  assert(result.events.some((e) => e.kind === 'text' && e.text === 'Codex answer'));
+  await until(
+    async () => (await read(chat.id))?.messages.at(-1)?.status === 'complete',
+    'the reply checkpoint',
+  );
+  assert.equal(disk(chat.id).messages.at(-1).blocks.at(-1).text, 'Codex answer');
+  assert.equal(calls(), 1);
+  const stale = randomUUID();
+  await submit(stale, 'run', { request: { ...request, runId: stale }, connectionId: connection });
+  assert.equal((await terminal(stale)).status, 'error');
+  const wrong = randomUUID();
+  await submit(wrong, 'models', { connectionId: randomUUID(), provider: 'codex' });
+  assert.equal((await terminal(wrong)).status, 'error');
+  assert.equal(calls(), 1, 'Neither stale nor wrong-account requests can dispatch a reply.');
+  return chat;
+}
+
+async function queue(chat) {
+  const { meta } = await peer.call('v1/state/meta');
+  const message = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    from: peer.environment,
+    conversationId: chat.id,
+    text: 'CLI TEST MESSAGE 2',
+  };
+  meta.queuedMessages = [message];
+  await patch([], meta);
+  const saved = await until(async () => {
+    const updated = await read(chat.id);
+    return (
+      updated?.messages.length === 4 && updated.messages.at(-1)?.status === 'complete' && updated
+    );
+  }, 'a queued message from a disconnected sender');
+  assert.equal(saved.messages[2].blocks[0].text, message.text);
+  assert.equal(saved.messages[3].blocks.at(-1).text, 'Codex answer');
+  assert.equal(disk(chat.id).messages[3].id, saved.messages[3].id);
+  await until(async () => {
+    const { meta } = await peer.call('v1/state/meta');
+    return !meta.queuedMessages?.some((q) => q.id === message.id);
+  }, 'queue acknowledgement');
+  assert.equal(calls(), 2);
+}
+
+async function interruption(environment, settings) {
+  const time = new Date().toISOString();
+  const text = '[hold] wait for cancellation';
+  const id = randomUUID();
+  const target = randomUUID();
+  const assistant = randomUUID();
+  const chat = {
+    id: target,
+    title: 'Test cancellation',
+    settings,
+    createdAt: time,
+    updatedAt: time,
+    messages: [
+      {
+        id: randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: time,
+        blocks: [{ type: 'markdown', text }],
+      },
+      {
+        id: assistant,
+        role: 'assistant',
+        status: 'running',
+        settings,
+        runId: id,
+        createdAt: time,
+        blocks: [],
+      },
+    ],
+  };
+  await patch([chat]);
+  const request = {
+    agent: settings,
+    conversationId: target,
+    assistantId: assistant,
+    runId: id,
+    messages: [{ role: 'user', text }],
+  };
+  await peer.call('v1/jobs', {
+    source: peer.environment,
+    target: environment,
+    id,
+    method: 'run',
+    args: { request, connectionId: settings.connectionId },
+  });
+  await until(
+    async () =>
+      (await peer.call('v1/jobs/' + id)).events?.some((e) => e.text === 'Waiting for input'),
+    'a held turn',
+  );
+  assert.equal(calls(), 3);
+  const count = relay.counts.get('POST /v1/heartbeat') ?? 0;
+  relay.offline = true;
+  try {
+    await until(() => relay.counts.get('POST /v1/heartbeat') > count, 'a failed heartbeat');
+  } finally {
+    relay.offline = false;
+  }
+  await peer.call('v1/jobs/' + id + '/cancel', {});
+  await until(
+    async () => (await peer.call('v1/jobs/' + id)).status === 'cancelled',
+    'confirmed cancellation',
+  );
+  await until(
+    async () => (await read(target))?.messages.at(-1)?.status === 'cancelled',
+    'the cancelled checkpoint',
+  );
+  assert.equal(disk(target).messages.at(-1).status, 'cancelled');
+  assert.equal(calls(), 3, 'A transient outage while running must not launch a new turn.');
+}
+
+async function workflow(environment, connectionId) {
+  const now = new Date().toISOString();
+  const name = 'Create a note';
+  const definition = randomUUID();
+  const id = randomUUID();
+  const node = (key, type, config, index) => ({
+    id: key,
+    key,
+    type,
+    config,
+    position: { x: 0, y: index * 160 },
+    title: key,
+    onError: 'stop',
+    retries: 0,
+    retryDelay: 30,
+    notes: '',
+  });
+  const edge = (source, target) => ({ id: randomUUID(), source, target, sourcePort: 'out' });
+  const graph = {
+    nodes: [
+      node('start', 'start', { trigger: 'manual', inputs: [] }, 0),
+      node('write', 'agent', { provider: 'codex', connectionId, prompt: 'CLI TEST MESSAGE 3' }, 1),
+      node('finish', 'end', { status: 'completed', output: 'Note: {{write.output}}' }, 2),
+    ],
+    edges: [edge('start', 'write'), edge('write', 'finish')],
+  };
+  const actor = { kind: 'user' };
+  const common = { createdAt: now, updatedAt: now, createdBy: actor, graph };
+  const save = (record, kind, body) =>
+    peer.call('v1/workflows/' + record, { kind, body, events: [], expected: null }, 'PUT');
+  await save(definition, 'definition', {
+    ...common,
+    name,
+    description: '',
+    updatedBy: actor,
+    runsOn: environment,
+    elsewhere: false,
+  });
+  await save(id, 'run', {
+    ...common,
+    mode: 'static',
+    title: name,
+    status: 'running',
+    startedAt: now,
+    driver: { preferred: environment, elsewhere: false },
+    definition: { id: definition, name, revision: 1 },
+    trigger: { nodeId: 'start', kind: 'manual' },
+    inputs: {},
+    activations: [
+      { id: randomUUID(), revision: 1, nodeId: 'start', status: 'queued', createdAt: now },
+    ],
+  });
+  const result = await until(async () => {
+    const doc = (await peer.call('v1/workflows/read', { ids: [id], events: { [id]: 0 } })).docs[0]
+      .body;
+    assert(!['failed', 'cancelled'].includes(doc.status), 'The remote workflow failed.');
+    return doc.status === 'completed' && doc;
+  }, 'the remote workflow driver');
+  assert.deepEqual(
+    result.activations.map((a) => a.nodeId),
+    ['start', 'write', 'finish'],
+  );
+  assert.equal(result.output, 'Note: Codex answer');
+  const ref = result.activations[1].output.ref;
+  assert.equal(disk(ref.conversationId).messages[1].id, ref.messageId);
+  await until(
+    async () => (await read(ref.conversationId))?.messages[1]?.id === ref.messageId,
+    'the workflow conversation',
+  );
+  assert.equal(calls(), 4);
+}
+
+try {
+  const probe = await start({ AGENT_STUDIO_SERVER: '', AGENT_STUDIO_RELAY_URL: '' }, [
+    '--server-check',
+  ]).result;
+  assert.equal(probe.code, 0);
+  assert.equal(probe.stdout.trim(), 'agent-studio-server 1');
+  assert.equal(probe.stderr, '');
+  assert.equal(relay.counts.size, 0);
+  assert(!existsSync(join(profile, 'installation.json')));
+  if (!gpui) {
+    assert.equal(
+      (await start({ AGENT_STUDIO_SERVER: '0' }, ['--server-check-typo']).result).code,
+      2,
+    );
+  }
+  await fail({ AGENT_STUDIO_RELAY_URL: '' });
+  await fail({ CREDENTIALS_DIRECTORY: '' });
+  await fail({ AGENT_STUDIO_RELAY_URL: 'https://invalid.invalid' });
+  await fail({ AGENT_STUDIO_RELAY_KEY_FILE: join(area, 'outside-fixture') });
+  await fail({ STUDIO_GPUI_VERIFY_INSTALLED: 'codex' });
+  assert(!existsSync(join(profile, 'installation.json')));
+  const first = start();
+  await until(() => relay.counts.get('GET /v1/state/revision'), 'a rejected key attempt');
+  assert(!relay.counts.get('POST /v1/heartbeat'));
+  assert(!relay.counts.get('POST /v1/state/patch'));
+  writeFileSync(key, relay.key + '\n');
+  await until(() => relay.counts.get('POST /v1/heartbeat'), 'retry after key rotation');
+  const install = json(join(profile, 'installation.json'));
+  assert.equal(install.name, env.AGENT_STUDIO_COMPUTER_NAME);
+  const metadata = await until(async () => {
+    const { meta } = await peer.call('v1/state/meta');
+    return meta?.fleet?.connections?.length && meta;
+  }, 'the local CLI inventory');
+  const account = metadata.fleet.accounts.find((a) => a.provider === 'codex');
+  const connection = metadata.fleet.connections.find(
+    (c) => c.accountId === account.id && c.environmentId === install.id,
+  );
+  const presence = await until(async () => {
+    const item = await online(install.id);
+    return (
+      item?.connections.some(
+        (c) => c.connectionId === connection.id && c.auth === 'ready' && c.installed,
+      ) && item
+    );
+  }, 'a ready local account');
+  assert(presence.features.includes('signIn') && presence.queues && presence.repositories);
+  assert.equal(presence.start, undefined);
+  await fail({});
+  console.log(
+    'Configuration isolation, rejected key, key-file retry, server identity and exclusive writer passed.',
+  );
+  const chat = await exercise(install.id, connection.id);
+  console.log('Remote run, typed stream, durable checkpoint, stale request and wrong host passed.');
+  const writeFailure = join(cli, 'fail-save_workspace_patch');
+  writeFileSync(writeFailure, '', { flag: 'wx' });
+  await queue(chat);
+  assert(!existsSync(writeFailure));
+  console.log('Queue from another computer sent once and acknowledged.');
+  await interruption(install.id, chat.settings);
+  console.log('Transient outage, reconnect and explicit cancellation passed.');
+  await workflow(install.id, connection.id);
+  console.log('Static workflow acquired its own lease and saved its agent reply.');
+  await first.stop();
+  const binding = readFileSync(join(profile, 'relay-workspace.json'), 'utf8');
+  checkNoSecrets(binding);
+  await relay.replacement(true);
+  relay.counts.clear();
+  const replaced = start({
+    AGENT_STUDIO_RELAY_KEY_FILE: key,
+    CREDENTIALS_DIRECTORY: join(files, 'unused'),
+  });
+  await until(() => relay.counts.get('GET /v1/state/revision'), 'replacement binding validation');
+  await sleep(1000);
+  assert(!relay.counts.get('POST /v1/state/patch'));
+  assert(!relay.counts.get('POST /v1/heartbeat'));
+  assert.equal(readFileSync(join(profile, 'relay-workspace.json'), 'utf8'), binding);
+  await replaced.stop();
+  await relay.replacement(false);
+  relay.counts.clear();
+  const reopened = start({
+    AGENT_STUDIO_RELAY_KEY_FILE: key,
+    AGENT_STUDIO_COMPUTER_NAME: 'Ignore second name',
+  });
+  await until(() => relay.counts.get('POST /v1/heartbeat'), 'restored original server');
+  assert.equal(json(join(profile, 'installation.json')).name, env.AGENT_STUDIO_COMPUTER_NAME);
+  assert.equal((await read(chat.id)).messages.at(-1).status, 'complete');
+  // Losing the helper after a real commit must cause the supervisor to
+  // return failure, so a manager can restart it instead of keeping a
+  // disconnected process alive. Never kill a process by name or pid.
+  const update = await read(chat.id);
+  update.title = 'Durable after helper interruption';
+  update.updatedAt = new Date().toISOString();
+  const lost = join(cli, 'lose-save_workspace_patch');
+  writeFileSync(lost, '', { flag: 'wx' });
+  await patch([update]);
+  await until(() => !existsSync(lost), 'a committed edit without its acknowledgement');
+  await until(() => reopened.app.exitCode !== null, 'a nonzero supervisor exit');
+  assert.equal((await reopened.result).code, 1);
+  assert.equal(disk(chat.id).title, update.title);
+  relay.counts.clear();
+  const restored = start();
+  await until(
+    () => relay.counts.get('POST /v1/heartbeat'),
+    'a clean start after helper interruption',
+  );
+  assert.equal((await read(chat.id)).title, update.title);
+  await restored.stop();
+  assert.equal(calls(), 4, 'A restored service cannot dispatch the completed turn again.');
+  for (const name of readdirSync(profile, { recursive: true }).filter(
+    (file) => file.endsWith('.json') || file.endsWith('.jsonl'),
+  )) {
+    checkNoSecrets(readFileSync(join(profile, name), 'utf8'));
+  }
+  console.log('Replacement rejection, identity restoration and no duplicate turn passed.');
+} finally {
+  for (const proc of children) {
+    if (proc.exitCode === null) {
+      const end = once(proc, 'close');
+      proc.stdin.end('stop\n');
+      await end;
+    }
+  }
+  await relay.close();
+  assert.equal(dirname(area), realpathSync(parent));
+  rmSync(area, { recursive: true, force: true, maxRetries: 5 });
+}

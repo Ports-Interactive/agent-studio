@@ -252,12 +252,25 @@ export async function nativeProjects({ press, until, raw, input, state, saved, s
 }
 export async function viewerProjects({ button, until, page, state, screen, desktop, type, name }) {
   const keys = { down: 'ArrowDown', up: 'ArrowUp', end: 'End', escape: 'Escape', enter: 'Enter' };
+  // The first layout report is emitted during prepaint. Let the browser
+  // install the new hit regions and transfer focus from the software-keyboard
+  // input before targeting a newly opened menu or sending the next list key.
+  const presented = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
   await journey({
-    press: button,
+    press: async (id) => {
+      if (id === 'project-browse') await presented();
+      await button(id);
+    },
     until,
     shot: screen,
     type: (text) => page.keyboard.insertText(text),
-    key: (k) => page.keyboard.press(keys[k]),
+    key: async (k) => {
+      if (k === 'end') await presented();
+      await page.keyboard.press(keys[k]);
+    },
     state,
     saved: desktop.saved,
     send: async (text) => {

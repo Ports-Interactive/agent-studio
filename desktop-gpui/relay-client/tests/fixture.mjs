@@ -80,6 +80,8 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       if (!saved.ok) return res.writeHead(503).end('{}');
       await saved.arrayBuffer();
     }
+    if (fault === 'missing-image' && route.startsWith('GET /v1/images/'))
+      return res.writeHead(404).end('{}');
     const upstream = request(
       {
         hostname: loopback,

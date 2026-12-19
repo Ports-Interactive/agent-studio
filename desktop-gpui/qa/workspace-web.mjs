@@ -303,7 +303,7 @@ export async function exerciseViewer(desktop) {
       await screen('welcome');
       if (process.argv.includes('--portability')) {
         const { viewerData } = await import('../src/portability/qa.mjs');
-        await viewerData({ page, name, press: button, until, state, shot: screen, saved: desktop.saved });
+        await viewerData({ page, name, relay, press: button, until, state, shot: screen, saved: desktop.saved });
         assert.deepEqual(errors, []);
         continue;
       }

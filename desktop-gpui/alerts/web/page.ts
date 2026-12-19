@@ -33,6 +33,7 @@ let queued: string | undefined;
 // A worker message can arrive before the first authenticated workspace
 // opens. Once that workspace closes, retire delayed messages and reads.
 let generation = 0;
+let shown = '';
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', async (event) => {
     const started = generation;
@@ -76,6 +77,7 @@ function listen(notify: Observer) {
   return () => {
     if (observers.delete(notify) && !observers.size) {
       ++generation;
+      shown = '';
       queued = undefined;
     }
     window.removeEventListener('focus', changed);
@@ -109,6 +111,9 @@ const api = {
     if (!active()) return;
     applying = applying.then(() => applyAppBadge(navigator, count)).catch(() => {});
   },
+  showing(here: string) {
+    shown = here;
+  },
   close(current: ServiceWorkerRegistration, here: string, staleJson: string) {
     if (!active()) return;
     const started = generation;
@@ -117,7 +122,9 @@ const api = {
       current,
       (alert) =>
         started === generation &&
-        ((!!here && (alert.data as { conversationId?: unknown } | null)?.conversationId === here) ||
+        ((!!here &&
+          shown === here &&
+          (alert.data as { conversationId?: unknown } | null)?.conversationId === here) ||
           readSince(alert, stale)),
     ).catch(() => {});
   },

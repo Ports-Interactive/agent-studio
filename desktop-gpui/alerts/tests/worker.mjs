@@ -305,6 +305,7 @@ for (const args of [
   const notices = Promise.withResolvers();
   set(delayed.promise);
   const held = message(own.active);
+  api.showing(chat);
   const close = api.close({ ...own, getNotifications: () => notices.promise }, chat, '[]');
   stop();
   assert.equal(hooks.focus, undefined);
@@ -316,6 +317,8 @@ for (const args of [
   const done = api.listen((name, value) => {
     if (name === 'open') replacement.push(value);
   });
+  // Even a replacement workspace showing the same chat ID is a new owner.
+  api.showing(chat);
   let closed = 0;
   delayed.resolve(own);
   notices.resolve([

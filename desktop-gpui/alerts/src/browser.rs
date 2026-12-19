@@ -21,6 +21,8 @@ extern "C" {
     #[wasm_bindgen(catch, js_namespace = studioAlerts)]
     fn badge(count: f64) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_namespace = studioAlerts)]
+    fn showing(here: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_namespace = studioAlerts)]
     fn close(registration: &JsValue, here: &str, stale: &str) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_namespace = studioAlerts)]
     fn permission() -> Result<String, JsValue>;
@@ -170,6 +172,11 @@ impl Browser {
     /// viewer still suppresses alerts on other devices while reading a chat.
     pub fn publish(&self, lease: Lease, relay: &Relay) -> impl Future<Output = ()> + 'static {
         let active = self.active;
+        // Set the current foreground owner before either async read starts.
+        // A delayed service-worker lookup must not withdraw a later alert.
+        if active {
+            let _ = showing(lease.body["conversationId"].as_str().unwrap_or_default());
+        }
         let relay = relay.clone();
         async move {
             if active && let Some(here) = lease.close_here.clone() {

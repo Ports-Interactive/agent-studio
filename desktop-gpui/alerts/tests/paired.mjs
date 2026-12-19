@@ -219,6 +219,38 @@ export async function live(browser, options, wasm, release) {
     });
     assert(await a.enabled('enable'));
 
+    // Registration can return after focus has moved to another window.
+    // In this interval a new push for the old chat must survive. A fresh
+    // foreground lease then closes it locally as usual.
+    await a.page.evaluate((id) => {
+      log.length = 0;
+      fixture.current.alerts = [[id, 7001]];
+      const get = fixture.current.getNotifications;
+      fixture.current.getNotifications = async () => {
+        const alerts = await get();
+        fixture.current.getNotifications = get;
+        fixture.current.checked = true;
+        return alerts;
+      };
+      fixture.current.delay = new Promise((resolve) => {
+        window.resumeRegistration = resolve;
+      });
+      fixture.current.delayed = false;
+    }, other);
+    await a.read(other, true);
+    await a.page.waitForFunction(() => fixture.current.delayed);
+    await a.read(other, false);
+    await a.page.evaluate(() => {
+      delete fixture.current.delay;
+      window.resumeRegistration();
+      fixture.current.delayed = false;
+    });
+    await a.page.waitForFunction(() => fixture.current.checked);
+    assert.equal(await a.page.evaluate(() => log.includes('close:7001')), false);
+    await a.read(other, true);
+    await a.page.waitForFunction(() => log.includes('close:7001'));
+    await a.read(other, false);
+
     // Session revocation during a hold removes the pending alert for A
     // without swallowing B's alert. A new login must opt in explicitly.
     server.advance(16000);

@@ -125,12 +125,16 @@ export async function checkReorder({ f, page, until, screen }) {
         window.lifted = [];
       });
       await page.mouse.move(cx, y2 + h / 2 - 8, { steps: 4 });
+      // The fourth pointermove may still be waiting to paint. With
+      // motion reduced, the neighbor jumps to its destination as soon
+      // as the pointer crosses halfway, before the final drag position.
       const held = await until(
         (s) =>
           s.navigation.pressed &&
           s.controls['nav-lift'] &&
-          Math.abs(s.controls[second]?.[1] - y) < 1.1,
-        'Make room for the lifted pin',
+          Math.abs(s.controls[second]?.[1] - y) < 1.1 &&
+          Math.abs(s.controls[first]?.[1] - (y2 - 8)) < 1.1,
+        'Both the lifted pin and its neighbor reach their requested positions',
       );
       assert(Math.abs(held.controls[first][1] - (y2 - 8)) < 1.1, 'The pin follows the grab point');
       await screen('groups-lift' + (reduced ? '-reduced' : ''));
@@ -149,6 +153,8 @@ export async function checkReorder({ f, page, until, screen }) {
       assert(!returned.panel);
       const trace = await page.evaluate(() => window.lifted);
       if (reduced) {
+        if (trace.some((f) => f.dragging && Math.abs(f.second - y) < 1.1 && Math.abs(f.first - (y2 - 8)) >= 1.1))
+          console.log('Sibling moved before the final pointer sample painted');
         assert(
           trace.every((f) => !f.gliding),
           'Reduced motion skips landing',

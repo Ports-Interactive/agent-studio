@@ -60,6 +60,11 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+const fleet = process.argv.includes('--fleet') && await import('../src/workspace/accounts/qa.mjs');
+if (fleet) {
+  assert(!fixture && !historyData, 'Requires a new CLI fixture');
+  fleet.stageFleet(profile);
+}
 const inventory = process.argv.includes('--inventory');
 const cliUpdates = process.argv.includes('--cli-updates') && await import('../src/workspace/providers/updates/qa.mjs');
 const about = process.argv.includes('--about');
@@ -594,6 +599,14 @@ async function paired() {
       const { nativeInventory } = await import('../src/workspace/providers/qa.mjs');
       await nativeInventory({ press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
+    if (fleet && !process.argv.includes('--web-only')) {
+      await fleet.manageFleet({
+        press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+        type: (text) => desktop.type(handle, text, 18),
+      });
       if (process.argv.includes('--native-only')) return;
     }
     const accounts = process.argv.includes('--accounts') && await import('./accounts.mjs');
@@ -1351,7 +1364,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
-    inventory || about ||
+    inventory || fleet || about ||
     portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1526,6 +1539,7 @@ try {
         '--contexts',
         '--titles',
         '--accounts',
+        '--fleet',
         '--inventory',
         '--cli-updates',
         '--about',

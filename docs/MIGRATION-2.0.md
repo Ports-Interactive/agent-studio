@@ -4,6 +4,9 @@ Agent Studio 2.0 draws its desktop window natively in Rust with GPUI and does al
 Rust. The phone's Viewer stays the Svelte app it is. Written on 2026-12-19, from that day's
 evaluation and prototype.
 
+This plan covers the native window. The Rust base it stands on is planned in
+[RUST-MIGRATION.md](RUST-MIGRATION.md), on `development`.
+
 The plan follows one rule, the user's own: a rewrite is welcome, a worse app is not. Each step
 ends with the app working as before, and 2.0 ships only once it looks, moves and behaves at least
 as well as 1.x, and runs as fast.
@@ -38,7 +41,8 @@ as well as 1.x, and runs as fast.
 - **The Viewer stays Svelte**, with its browser tests. GPUI's web build draws one canvas, and GPUI
   Kit's own docs call it showcase-only.
 - **The relay stays as it is.**
-- **The work moves to Rust first**, inside 1.x, before any native screen exists.
+- **The work moves to Rust first**, inside 1.x, before any native screen exists
+  ([RUST-MIGRATION.md](RUST-MIGRATION.md)).
 
 ## What the prototype proved
 
@@ -62,48 +66,21 @@ and Kit always underlines links. The three crates' changes came to 1,291 lines.
 - `2.0-codex` keeps the first experiment as it was. Nothing is taken from it without a decision.
 - `2.0` holds this plan and the native app. It merges `development` at least once a week, so it
   never drifts far.
-- Part 1 lands on `development` and ships in 1.x releases, a ticket at a time; `2.0` receives it
-  by merging. A step that goes wrong there goes wrong small.
+- The Rust base (RUST-MIGRATION.md) lands on `development` and ships in 1.x releases, a ticket at
+  a time; `2.0` receives it by merging. A step that goes wrong there goes wrong small.
 
-Part 2 can start beside part 1. Part 3 needs ticket 11.
+The foundations below can start beside the Rust base. The screens need its ticket 11.
 
-## Part 1. Rust does the work (development, 1.x)
+## The Rust base
 
-### 1. Free the Rust core from Tauri
+The eleven tickets of [RUST-MIGRATION.md](RUST-MIGRATION.md), on `development`, shipped in
+1.x: the core freed from Tauri, the work the page does today moved to Rust, the server without a
+window. Its last two are what the native window stands on: the settings out of WebView2's
+storage (10), and one interface API (11).
 
-The Rust side reaches Tauri in 324 places in 42 files, through `AppHandle`. Put what it needs
-(telling an interface what changed, the app's folders, alerts, the windows it opens) behind an
-interface of its own, which Tauri implements now, and the native app and the server later.
+## Part 1. The native app's foundations (2.0)
 
-**Done when:** the core builds and runs its tests without Tauri.
-
-### 2–9. The eight tickets of RUST-MIGRATION.md
-
-In their order: Rust owns the chats, syncs them, records replies, sends messages, answers other
-devices and runs workflows; the server starts without a window; the VPS switches over.
-
-**Done when:** each ticket's own Done when holds, and the VPS runs without a webview.
-
-### 10. Settings out of the page
-
-Move what the desktop page keeps in WebView2's storage (the theme, appearance and opening looks,
-panel and sidebar widths, the installation's id, usage readings, workflow preferences and the
-other `agent-studio.*` keys) into app data, read and written through Rust, and copy each over once.
-
-**Done when:** a fresh WebView2 profile loses nothing.
-
-### 11. One interface API
-
-Everything an interface does goes through one Rust API: commands in, a stream of what changed
-out, chats read one at a time and never the whole workspace. The page's 122 commands become calls
-of it. It must be able to serve two interfaces at once ([Later](#later)).
-
-**Done when:** the page uses nothing else, and a test drives a chat from start to end through it
-without a window.
-
-## Part 2. The native app's foundations (2.0)
-
-### 12. The GPUI fork
+### 1. The GPUI fork
 
 Vendor `gpui`, `gpui_platform_windows` and `gpui_renderer_d3d11` with the prototype's changes,
 each change a commit of its own on top of the pristine sources, so that a new GPUI is a rebase.
@@ -115,7 +92,7 @@ the same core; GPUI needs Rust 1.100 or newer.
 **Done when:** the prototype's comparisons pass on Windows and macOS, and moving to a new GPUI is
 a rebase.
 
-### 13. The window
+### 2. The window
 
 A native window with the app's own title bar, the tray, a single instance, starting with Windows,
 desktop alerts and the chime, the taskbar badge, the watchdog and its diagnostics (watching GPUI's
@@ -124,7 +101,7 @@ signing key, so 1.x updates itself to 2.0.
 
 **Done when:** a 2.0 build installed over 1.x opens on the user's chats and updates itself.
 
-### 14. The design system
+### 3. The design system
 
 The theme's tokens, built-in themes and the user's own, the fonts, sizes, line spacing, corners,
 chat width and zoom of Settings → Appearance ([DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)), the motion
@@ -133,54 +110,55 @@ unstyled base: buttons, pickers, sliders, dialogs, menus, cards.
 
 **Done when:** a page of every control matches the same page in 1.x side by side, dark and light.
 
-### 15. Pictures and tests
+### 4. Pictures and tests
 
 A check that puts the native app and the 1.x page side by side in the same state and compares
 them, as the prototype did (frames read back from GPUI's renderer against Chromium's); Kit's UI
 tests for behaviour; frame-time budgets for a 240 Hz display; real-provider checks as today. Find
 out why GPUI's text is wider than Chromium's, and decide whether to match it.
 
-**Done when:** every screen of part 3 has its picture check and its behaviour tests.
+**Done when:** every screen of part 2 has its picture check and its behaviour tests.
 
-### 16. Web content
+### 5. Web content
 
-A pool of WebView2 views shown beneath the GPUI window, for artifacts, screens, visualizations,
-claude.ai pages, the 3D viewer, video and audio. Pages scrolled out of sight or under a dialog
-become stills, so a chat full of visualizations keeps few live views. Keyboard focus, the page's
-own cursor, and the wheel passing to the chat once the page cannot scroll further.
+A pool of WebView2 views shown beneath the GPUI window (ticket 1), for artifacts, screens,
+visualizations, claude.ai pages, the 3D viewer, video and audio. Pages scrolled out of sight or
+under a dialog become stills, so a chat full of visualizations keeps few live views. Keyboard
+focus, the page's own cursor, and the wheel passing to the chat once the page cannot scroll
+further.
 
 **Done when:** everything the 1.x app shows inside a reply or a panel shows the same way, and a
 long chat with many pages scrolls at full frame rate.
 
-## Part 3. The screens (2.0)
+## Part 2. The screens (2.0)
 
 Each ticket rebuilds an area to the rules of its file in `.claude/rules/`. It is done when its
 screens match 1.x side by side, in motion too, and its behaviour tests pass.
 
-17. Sidebar: Active, History, Pinned, snooze, reordering, the row marks, agents at work, the footer.
-18. Chat view: messages, markdown, code blocks with Copy and Run, following the end, reading
+ 6. Sidebar: Active, History, Pinned, snooze, reordering, the row marks, agents at work, the footer.
+ 7. Chat view: messages, markdown, code blocks with Copy and Run, following the end, reading
     positions, day divisions, collapsed content.
-19. Work history: live activity, tool calls and results, reasoning, hooks, files edited,
+ 8. Work history: live activity, tool calls and results, reasoning, hooks, files edited,
     memories, the reply footer.
-20. Composer: mentions, templates, drafts, slash commands, images, Build/Plan, Model, Reasoning,
+ 9. Composer: mentions, templates, drafts, slash commands, images, Build/Plan, Model, Reasoning,
     Steer.
-21. Questions and plans: question forms, MCP elicitation forms, Plan mode and proposed plans.
-22. Side panels: sub-agents, sent files, artifacts, screens, claude.ai pages.
-23. Viewers: images, tables, documents, 3D models, video, audio, files compared side by side.
-24. Connections and Settings.
-25. Usage and costs: limit bars, pace, the cost and time reports.
-26. Workflows: the editor's canvas, runs, dynamic workflows.
-27. The rest: reservations, resources, model context, plugins and MCP servers, worktrees and
+10. Questions and plans: question forms, MCP elicitation forms, Plan mode and proposed plans.
+11. Side panels: sub-agents, sent files, artifacts, screens, claude.ai pages.
+12. Viewers: images, tables, documents, 3D models, video, audio, files compared side by side.
+13. Connections and Settings.
+14. Usage and costs: limit bars, pace, the cost and time reports.
+15. Workflows: the editor's canvas, runs, dynamic workflows.
+16. The rest: reservations, resources, model context, plugins and MCP servers, worktrees and
     comparisons, rewind and fork, import, private workspaces.
 
-## Part 4. Release
+## Part 3. Release
 
-### 28. Previews
+### 17. Previews
 
 From the first screens on, a preview build installs beside 1.x with an identifier of its own and a
 copy of the user's data, so 2.0 can be tried without leaving 1.x.
 
-### 29. 2.0
+### 18. 2.0
 
 Once every screen has passed and the user has worked in previews for a while: the full pipeline,
 then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still read the data.
@@ -189,7 +167,8 @@ then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still 
 
 - **A second interface.** On 2026-12-18 the user asked for 2.0 to have two complete interfaces
   over the same chats: today's look, and one where the whole app reads like a game, a village of
-  agents at work. Ticket 11 keeps that possible: no screen owns what a chat does.
+  agents at work. RUST-MIGRATION.md's ticket 11 keeps that possible: no screen owns what a chat
+  does.
 - **Linux.** GPUI has no native views on Linux yet. Until it has, Linux shows web content in
   windows of its own, or stays on 1.x.
 
@@ -197,9 +176,9 @@ then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still 
 
 - GPUI is pre-1.0 and its API changes between releases, so the fork has to follow it. Keep the
   fork small, each change separate, and upstream what GPUI accepts.
-- A long-lived branch drifts. `2.0` merges `development` every week, and part 1 ships in 1.x
-  rather than waiting for 2.0.
-- Text measured differently from Chromium moves line breaks (ticket 15).
-- Every live web view costs memory; ticket 16's pool and stills keep few of them alive.
+- A long-lived branch drifts. `2.0` merges `development` every week, and the Rust base ships in
+  1.x rather than waiting for 2.0.
+- Text measured differently from Chromium moves line breaks (ticket 4).
+- Every live web view costs memory; ticket 5's pool and stills keep few of them alive.
 - Screen readers: GPUI exposes elements through AccessKit on all three desktops, and nothing may
   read worse than in 1.x.

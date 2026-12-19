@@ -411,8 +411,47 @@ impl Workflows {
     }
     fn grip(&self, size: Sizes, cx: &Context<Self>) -> Stateful<Div> {
         let p = palette();
+        // Capture from the first movement, even when the pointer has
+        // already left the gutter before the next frame. The temporary
+        // drag surface only paints a cursor and blocks underlying controls.
+        let owner = cx.weak_entity();
+        let listener = canvas(
+            |_, _, _| (),
+            move |_, _, w, _| {
+                let target = owner.clone();
+                w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, app| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = target.update(app, |s, cx| {
+                        let Some(drag) = s.size.drag else {
+                            return;
+                        };
+                        if !e.dragging() {
+                            s.size.cancel();
+                        } else {
+                            let offset = (drag.origin - f32::from(e.position.x)) / size.scale;
+                            let side = Some(size.clamp(drag.width + offset));
+                            if s.size.side == side {
+                                return;
+                            }
+                            s.size.side = side;
+                        }
+                        cx.notify();
+                    });
+                });
+                w.on_mouse_event(move |e: &MouseUpEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        let _ = owner.update(app, |s, cx| s.end_drag(e, size, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .id("workflow-divider")
+            .child(listener)
             .role(Role::Splitter)
             .aria_label("Resize side panel")
             .aria_value(format!("{} pixels", size.side.round()))
@@ -472,17 +511,6 @@ impl Workflows {
                     cx.notify();
                     cx.stop_propagation()
                 }),
-            )
-            // A click can finish before the drag overlay has a frame.
-            // Listen on the persistent grip as well, including fast drags
-            // that leave its hit rectangle. The first release owns the edit.
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |s, e, _, cx| s.end_drag(e, size, cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(move |s, e, _, cx| s.end_drag(e, size, cx)),
             )
     }
     fn save_width(&mut self, cx: &mut Context<Self>) {
@@ -751,33 +779,7 @@ impl Render for Workflows {
             .children(self.problem(cx))
             .child(area);
         if self.size.drag.is_some() {
-            body = body.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .cursor_col_resize()
-                    .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
-                        if e.pressed_button != Some(MouseButton::Left) {
-                            if s.size.cancel() {
-                                cx.notify();
-                            }
-                        } else if let Some(drag) = s.size.drag {
-                            s.size.side = Some(sizes.clamp(
-                                drag.width + (drag.origin - f32::from(e.position.x)) / sizes.scale,
-                            ));
-                            cx.notify()
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |s, e, _, cx| s.end_drag(e, sizes, cx)),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(move |s, e, _, cx| s.end_drag(e, sizes, cx)),
-                    ),
-            );
+            body = body.child(div().absolute().inset_0().occlude().cursor_col_resize());
         }
         body.children(self.draw_dialog(w, cx)).into_any_element()
     }

@@ -263,6 +263,8 @@ async function test(engine) {
     }
     console.log(name, 'drawer, keyboard traversal, search, visible transcript and Escape passed');
 
+    // Opening an existing chat leaves its phone composer at rest.
+    await activate(button('Write a message'));
     await activate(button('Templates'));
     await activate(button('New template'));
     await focusInput('Template name');

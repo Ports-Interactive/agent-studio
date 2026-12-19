@@ -39,6 +39,38 @@ pub(crate) async fn sleep(ms: u32) {
     tokio::time::sleep(std::time::Duration::from_millis(ms.into())).await;
 }
 
+/// The desktop and relay can move a reply between messages and previously
+/// removed work. Check the source and all recorded IDs before exposing either
+/// set to another device. A conflicting file must leave the light row intact.
+fn restore_saved(chat: &mut Value, original: &Value, kept: &[String]) -> Result<()> {
+    archive::check_source(chat, original, kept).map_err(|_| Error::Storage)?;
+    studio_relay::restore_work(chat, original);
+    Ok(())
+}
+
+#[test]
+fn initial_upload_includes_rewound_work_and_rejects_another_accounts_file() {
+    let row = json!({"id":"m","role":"assistant","createdAt":"today","runId":"r",
+        "settings":{"connectionId":"local"},"blocks":[{"type":"markdown","text":"Complete"}]});
+    let light = json!({"id":"c","createdAt":"yesterday","messages":[],
+        "rewind":{"removed":[row]}});
+    let mut saved = light.clone();
+    saved["rewind"]["removed"][0]["fileChanges"] = json!({"edits":[{"file":"example"}]});
+    let kept = ["m".to_owned()];
+    let mut same = light.clone();
+    restore_saved(&mut same, &saved, &kept).unwrap();
+    assert_eq!(same, saved);
+    let mut undone = json!({"id":"c","createdAt":"yesterday","messages":[row]});
+    restore_saved(&mut undone, &saved, &kept).unwrap();
+    assert_eq!(undone["messages"], saved["rewind"]["removed"]);
+    let mut next = light.clone();
+    saved["rewind"]["removed"][0]["settings"]["connectionId"] = json!("different");
+    assert!(restore_saved(&mut next, &saved, &kept).is_err());
+    saved["rewind"]["removed"] = json!([]);
+    assert!(restore_saved(&mut next, &saved, &kept).is_err());
+    assert_eq!(next, light);
+}
+
 pub(crate) async fn call(
     client: &Client,
     name: &str,
@@ -392,20 +424,7 @@ impl Platform {
         }
         let id = chat["id"].as_str().ok_or(Error::InvalidId)?;
         let list = request(&self.client, "read_saved_chats", json!({"ids":[id]})).await?;
-        let original = &list[0];
-        if original["id"] != id
-            || !kept.iter().all(|known| {
-                original["messages"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|m| m["id"] == *known)
-            })
-        {
-            return Err(Error::Storage);
-        }
-        studio_relay::restore_work(chat, original);
-        Ok(())
+        restore_saved(chat, &list[0], kept)
     }
     pub async fn replica(&self, relay: &Relay) -> Result<Replica> {
         let mut opened = request(&self.client, "open_sync_state", json!({})).await?;

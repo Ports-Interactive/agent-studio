@@ -132,13 +132,22 @@ pub(super) fn request(
 }
 
 // One child owns one profile for its entire lifetime. Reply preparation and
-// screen actions hold a shared lease until their future leaves the handler.
+// screen actions and CLI installation hold a shared lease until their future
+// leaves the handler. Scheduled CLI checks also enter through this gate.
 // An installer never waits behind them, and never interrupts a running job.
 static ADMISSION: RwLock<()> = RwLock::const_new(());
 static APPLYING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn admit(command: &str) -> Result<Option<RwLockReadGuard<'static, ()>>, String> {
-    if !matches!(command, "run_agent" | "undo_files" | "manage_screen") {
+    if !matches!(
+        command,
+        "run_agent"
+            | "undo_files"
+            | "manage_screen"
+            | "check_cli_updates"
+            | "set_cli_auto_update"
+            | "install_cli"
+    ) {
         return Ok(None);
     }
     let guard = ADMISSION.try_read().map_err(|_| INSTALLING)?;
@@ -241,15 +250,24 @@ mod tests {
     }
 
     #[test]
-    fn admission_closes_only_after_existing_reply_and_screen_calls_finish() {
-        let existing =
-            ["run_agent", "undo_files", "manage_screen"].map(|name| admit(name).unwrap());
-        assert!(ADMISSION.try_write().is_err());
-        drop(existing);
+    fn admission_closes_only_after_replies_screen_calls_and_cli_installs_finish() {
+        let commands = [
+            "run_agent",
+            "undo_files",
+            "manage_screen",
+            "check_cli_updates",
+            "set_cli_auto_update",
+            "install_cli",
+        ];
+        for command in commands {
+            let existing = admit(command).unwrap();
+            assert!(existing.is_some());
+            assert!(ADMISSION.try_write().is_err());
+        }
         let lease = ADMISSION.try_write().unwrap();
         APPLYING.store(true, Ordering::Release);
         drop(lease);
-        for command in ["run_agent", "undo_files", "manage_screen"] {
+        for command in commands {
             assert!(admit(command).is_err());
         }
         assert!(admit("save_workspace_patch").unwrap().is_none());

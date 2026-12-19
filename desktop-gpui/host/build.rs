@@ -312,7 +312,9 @@ fn mirror(from: &Path, to: &Path) {
                 }
                 Some("cli_updates.rs") => {
                     inventory_boundary(&mut text,"install_in");
-                    guard(&mut text, "check", " if !crate::profile::live_cli_updates() || crate::server::active() { return fixture_updates::check(app, forced).await; }");
+                    // The scheduled path has no request frame, so it must also
+                    // acquire the lease before changing any provider binary.
+                    guard(&mut text, "check", " if !crate::profile::live_cli_updates() || crate::server::active() { return fixture_updates::check(app, forced).await; } let Ok(_lease) = crate::client::updates::admit(\"check_cli_updates\") else { return snapshot(app); };");
                     text.push_str("\nmod fixture_updates { include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/profile/update_fixture.rs\")); }\n");
                 }
                 Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),

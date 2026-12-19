@@ -26,7 +26,7 @@ pub fn value_text(value: &Value) -> String {
         Value::Number(n) if n.is_f64() && n.as_f64().is_some_and(|v| v.fract() == 0.0) => {
             n.as_f64().unwrap().to_string()
         }
-        _ => serde_json::to_string_pretty(value).unwrap_or_default(),
+        _ => crate::tree::format(value, crate::tree::Style::Pretty),
     }
 }
 pub fn render_template(text: &str, mut resolve: impl FnMut(&str) -> Value) -> String {
@@ -57,18 +57,18 @@ pub fn value_at<'a>(mut value: &'a Value, path: &[&str]) -> Option<&'a Value> {
 pub fn reply_json(text: &str) -> Option<Value> {
     static FENCE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)```(?:json)?\s*\n(.*?)\n```").unwrap());
-    if let Ok(v) = serde_json::from_str(text.trim()) {
+    if let Ok(v) = crate::tree::read(text.trim()) {
         return Some(v);
     }
     if let Some(found) = FENCE.captures(text)
-        && let Ok(v) = serde_json::from_str(&found[1])
+        && let Ok(v) = crate::tree::read(&found[1])
     {
         return Some(v);
     }
     for (open, close) in [('{', '}'), ('[', ']')] {
         if let (Some(first), Some(last)) = (text.find(open), text.rfind(close))
             && first < last
-            && let Ok(v) = serde_json::from_str(&text[first..=last])
+            && let Ok(v) = crate::tree::read(&text[first..=last])
         {
             return Some(v);
         }

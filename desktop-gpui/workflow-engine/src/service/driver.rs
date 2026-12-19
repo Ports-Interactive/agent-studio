@@ -597,7 +597,7 @@ fn plain(text: impl Into<String>) -> StepOutput {
 }
 fn structured(value: Value) -> StepOutput {
     StepOutput {
-        text: Some(serde_json::to_string_pretty(&value).expect("JSON value")),
+        text: Some(crate::tree::format(&value, crate::tree::Style::Pretty)),
         json: Some(value),
         ..Default::default()
     }
@@ -615,7 +615,7 @@ fn screen_output(answer: &Value) -> Result<StepOutput, String> {
     let stdout = text(&answer["stdout"]);
     Ok(StepOutput {
         text: Some(stdout.into()),
-        json: serde_json::from_str(stdout).ok(),
+        json: crate::tree::read(stdout).ok(),
         ..Default::default()
     })
 }

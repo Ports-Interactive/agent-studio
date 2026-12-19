@@ -1,17 +1,41 @@
 //! Files, lists and API responses observed by a workflow's Watch trigger.
 //! The version text is part of the v1 deterministic run id, including its key ordering.
+use crate::tree::{self, Style, discard};
 use crate::{derived_id, summary::text, value_at};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct WatchItem {
     pub id: String,
     pub version: String,
     pub item: Value,
 }
 
+impl Clone for WatchItem {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            version: self.version.clone(),
+            item: tree::copy(&self.item),
+        }
+    }
+}
+impl WatchItem {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn into_versions(mut self) -> (String, String) {
+        (
+            std::mem::take(&mut self.id),
+            std::mem::take(&mut self.version),
+        )
+    }
+}
+impl Drop for WatchItem {
+    fn drop(&mut self) {
+        discard(self.item.take());
+    }
+}
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct WatchBatch {
     pub items: Vec<WatchItem>,
@@ -19,7 +43,7 @@ pub struct WatchBatch {
     pub problem: Option<String>,
 }
 
-fn number(n: &serde_json::Number) -> String {
+pub(crate) fn number(n: &serde_json::Number) -> String {
     let Some(x) = n.as_f64() else {
         return n.to_string();
     };
@@ -44,50 +68,17 @@ fn index(key: &str) -> u32 {
     key.parse().unwrap_or(u32::MAX)
 }
 
-fn sorted(value: &Value, out: &mut String) {
-    match value {
-        Value::Object(map) => {
-            // JSON.stringify enumerates array indexes first and other keys in
-            // insertion order, here the order of JavaScript's UTF-16 sort.
-            let mut entries = map.iter().collect::<Vec<_>>();
-            entries.sort_unstable_by(|a, b| {
-                index(a.0)
-                    .cmp(&index(b.0))
-                    .then_with(|| a.0.encode_utf16().cmp(b.0.encode_utf16()))
-            });
-            out.push('{');
-            for (i, (k, v)) in entries.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(k).expect("JSON string"));
-                out.push(':');
-                sorted(v, out);
-            }
-            out.push('}');
-        }
-        Value::Array(array) => {
-            out.push('[');
-            for (i, v) in array.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                sorted(v, out);
-            }
-            out.push(']');
-        }
-        Value::Number(n) => out.push_str(&number(n)),
-        _ => out.push_str(&value.to_string()),
-    }
+pub(crate) fn order(a: &str, b: &str) -> std::cmp::Ordering {
+    // JS enumerates array indices first; other keys are UTF-16 sorted.
+    index(a)
+        .cmp(&index(b))
+        .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
 }
 
 pub fn stable_text(value: &Value) -> String {
-    if let Some(s) = value.as_str() {
-        return s.to_owned();
-    }
-    let mut out = String::new();
-    sorted(value, &mut out);
-    out
+    value
+        .as_str()
+        .map_or_else(|| tree::format(value, Style::Watch), str::to_owned)
 }
 
 pub fn watch_signature(watch: &Value) -> String {
@@ -116,27 +107,42 @@ fn item_id(item: &Value, path: &[&str]) -> Option<String> {
     }
 }
 fn entries(input: &str, id: &[&str]) -> Option<Vec<Value>> {
-    match serde_json::from_str(input) {
+    match tree::read(input) {
         Ok(Value::Array(items)) => Some(items),
         Ok(object @ Value::Object(_)) if item_id(&object, id).is_some() => Some(vec![object]),
         Ok(Value::Object(m)) => {
-            let mut lists = m.into_iter().filter_map(|(_, v)| {
-                if let Value::Array(items) = v {
-                    Some(items)
+            let mut found = None;
+            let mut duplicate = false;
+            for v in m.into_values() {
+                if found.is_none() && v.is_array() {
+                    found = Some(v);
                 } else {
+                    duplicate |= v.is_array();
+                    discard(v);
+                }
+            }
+            match found? {
+                Value::Array(items) if !duplicate => Some(items),
+                other => {
+                    discard(other);
                     None
                 }
-            });
-            let first = lists.next()?;
-            lists.next().is_none().then_some(first)
+            }
         }
         Ok(_) => None,
-        Err(_) => input
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(serde_json::from_str)
-            .collect::<Result<_, _>>()
-            .ok(),
+        Err(_) => {
+            let mut items = Vec::new();
+            for line in input.lines().filter(|s| !s.trim().is_empty()) {
+                match tree::read(line) {
+                    Ok(v) => items.push(v),
+                    Err(_) => {
+                        discard(Value::Array(items));
+                        return None;
+                    }
+                }
+            }
+            Some(items)
+        }
     }
 }
 
@@ -159,9 +165,11 @@ pub fn watch_items(stdout: &str, id_path: &str, version_path: &str) -> WatchBatc
     for item in list {
         let Some(key) = item_id(&item, &id) else {
             missing += 1;
+            discard(item);
             continue;
         };
         if !ids.insert(key.clone()) {
+            discard(item);
             continue;
         }
         let version = value_at(&item, &version)

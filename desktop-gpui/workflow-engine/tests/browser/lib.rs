@@ -17,6 +17,22 @@ pub struct Viewer {
 }
 #[wasm_bindgen]
 pub fn viewer() -> Viewer {
+    // Exercise the browser's actual Wasm stack, including cleanup of
+    // ignored records and malformed newline-delimited command output.
+    let event = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+    let item = format!(r#"{{"id":"test","change":{event}}}"#);
+    let read = watch_items(&format!("{item}\n{item}"), "id", "change");
+    assert_eq!(read.items.len(), 1);
+    assert_eq!(read.items[0].version, event);
+    assert_eq!(
+        stable_text(&read.items[0].clone().item),
+        format!(r#"{{"change":{event},"id":"test"}}"#)
+    );
+    assert!(
+        watch_items(&format!("{item}\nbad"), "id", "change")
+            .problem
+            .is_some()
+    );
     let (bridge, sessions) = Bridge::viewer();
     let (service, events) = WorkflowService::viewer(bridge.sessions());
     Viewer {
@@ -48,6 +64,51 @@ fn definition() -> Result<WorkflowDefinition, String> {
 }
 #[wasm_bindgen]
 impl Viewer {
+    pub async fn deep_results(&self) -> Result<(), String> {
+        let relay = self
+            .bridge
+            .sessions()
+            .try_recv()
+            .ok()
+            .flatten()
+            .ok_or("No verified session")?;
+        let mut store = WorkflowStore::remote(relay)?;
+        let id = studio_domain::new_id();
+        let mut record = WorkflowDoc {
+            id: id.clone(),
+            kind: "run".into(),
+            revision: 1,
+            updated_at: studio_domain::iso(millis()),
+            body: json!({"mode":"static","status":"completed","title":"Nested worker output"}),
+        };
+        let mut payload = Value::Bool(true);
+        for _ in 0..512 {
+            payload = Value::Array(vec![payload]);
+        }
+        record.body["output"] = payload;
+        assert!(matches!(
+            store.put(&id, "run", None, &record.body, &[]).await?,
+            PutResult::Written { .. }
+        ));
+        let PutResult::Conflict(Some(current)) =
+            store.put(&id, "run", None, &record.body, &[]).await?
+        else {
+            return Err("The relay lost the current result.".into());
+        };
+        let restored = store.one(&id).await?.ok_or("The result is missing.")?;
+        for item in [&current, &restored] {
+            let mut value = &item.body["output"];
+            for _ in 0..512 {
+                value = &value[0];
+            }
+            assert_eq!(value, true);
+        }
+        assert!(matches!(
+            store.remove(&id, current.revision).await?,
+            PutResult::Written { .. }
+        ));
+        Ok(())
+    }
     pub fn act(&self, text: &str) -> Result<(), String> {
         let args: Value = serde_json::from_str(text).map_err(|_| "Invalid input")?;
         let key = |k: &str| args[k].as_str().unwrap_or_default().to_owned();

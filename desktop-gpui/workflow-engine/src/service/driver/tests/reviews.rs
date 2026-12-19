@@ -10,7 +10,7 @@ fn reviews(now: u64) -> WorkflowDoc {
         revision: 1,
         kind: "definition".into(),
         body: json!(definition),
-        ..Default::default()
+        updated_at: Default::default(),
     }
 }
 

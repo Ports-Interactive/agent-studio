@@ -135,6 +135,7 @@ async function exercise(engine) {
     const session = await a.wait('ready');
     const index = await a.wait('index', (e) => e.mode === 'relay');
     assert.deepEqual(index.summaries, {});
+    await a.page.evaluate(() => window.view.deep_results());
     const [definition, run, mission] = [randomUUID(), randomUUID(), randomUUID()];
     const saved = await a.request({ op: 'save', id: definition });
     assert.equal(saved.revision, 1);

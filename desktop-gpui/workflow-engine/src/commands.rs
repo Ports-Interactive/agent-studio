@@ -69,7 +69,7 @@ impl WorkflowStore {
             Ok(PutResult::Written {
                 revision: read.revision,
                 doc: crate::store::Written {
-                    id: saved.doc.id,
+                    id: saved.doc.id.clone(),
                     revision: saved.doc.revision,
                 },
                 seq: saved.seq,

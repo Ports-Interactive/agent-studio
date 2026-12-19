@@ -67,7 +67,7 @@ pub(in crate::service) fn outcome(whole: &Value, timeout: u64) -> Result<StepOut
         });
     }
     Ok(StepOutput {
-        json: serde_json::from_str(stdout.trim()).ok(),
+        json: crate::tree::read(stdout.trim()).ok(),
         text: Some(stdout),
         ..Default::default()
     })
@@ -135,7 +135,7 @@ impl Driver {
             _ => {
                 let text = render(&c["value"]);
                 let value = if c["json"] == true {
-                    serde_json::from_str(&text).map_err(|_| "The value is not valid JSON.")?
+                    crate::tree::read(&text).map_err(|_| "The value is not valid JSON.")?
                 } else {
                     Value::String(text.clone())
                 };

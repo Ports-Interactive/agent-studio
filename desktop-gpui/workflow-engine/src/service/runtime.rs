@@ -499,7 +499,7 @@ impl Catalogue {
                 self.definitions.insert(doc.id.clone(), doc);
             } else {
                 let run = doc.run()?;
-                self.runs.insert(doc.id, (doc.revision, run));
+                self.runs.insert(doc.id.clone(), (doc.revision, run));
             }
         }
         Ok(())

@@ -14,6 +14,7 @@ mod schedule;
 mod service;
 mod switch;
 mod templates;
+mod tree;
 mod watch;
 pub use merge::*;
 pub use presets::*;

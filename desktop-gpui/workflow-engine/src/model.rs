@@ -761,7 +761,7 @@ impl Default for WorkflowRun {
     }
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowDoc {
     pub id: String,
@@ -769,6 +769,22 @@ pub struct WorkflowDoc {
     pub revision: u64,
     pub updated_at: String,
     pub body: Value,
+}
+impl Clone for WorkflowDoc {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            kind: self.kind.clone(),
+            revision: self.revision,
+            updated_at: self.updated_at.clone(),
+            body: crate::tree::copy(&self.body),
+        }
+    }
+}
+impl Drop for WorkflowDoc {
+    fn drop(&mut self) {
+        crate::tree::discard(self.body.take());
+    }
 }
 impl std::fmt::Debug for WorkflowDoc {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1005,7 +1021,7 @@ impl WorkflowDoc {
         if self.kind != "definition" {
             return Err("Expected a saved workflow.".into());
         }
-        let body: WorkflowDefinition = studio_domain::decode(self.body.clone())?;
+        let body: WorkflowDefinition = studio_domain::decode(crate::tree::copy(&self.body))?;
         body.validate()?;
         Ok(body)
     }
@@ -1013,7 +1029,7 @@ impl WorkflowDoc {
         if self.kind != "run" {
             return Err("Expected a workflow run.".into());
         }
-        let body: WorkflowRun = studio_domain::decode(self.body.clone())?;
+        let body: WorkflowRun = studio_domain::decode(crate::tree::copy(&self.body))?;
         body.validate()?;
         Ok(body)
     }

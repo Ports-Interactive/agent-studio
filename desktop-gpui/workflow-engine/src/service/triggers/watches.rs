@@ -256,10 +256,11 @@ impl Watches {
         let mut next = BTreeMap::new();
         let mut error = batch.problem;
         let count = batch.items.len() as u64;
-        for item in batch.items {
+        for mut item in batch.items {
             let previous = seen.and_then(|records| records.get(&item.id));
             if seen.is_none() && config["initial"] != true || previous == Some(&item.version) {
-                next.insert(item.id, item.version);
+                let (id, version) = item.into_versions();
+                next.insert(id, version);
                 continue;
             }
             let old = previous.map_or("", String::as_str);
@@ -268,20 +269,21 @@ impl Watches {
                 kind: "watch".into(),
                 key: Some(item.id.clone()),
                 previous: Some(old.into()),
-                text: serde_json::to_string_pretty(&item.item).expect("JSON"),
-                payload: Some(item.item),
+                text: crate::tree::format(&item.item, crate::tree::Style::Pretty),
+                payload: Some(item.item.take()),
             };
             let job = Queued::from_event(recipe, point, tick.host.now, &change, event);
             match tick.accept(&job).await {
                 Ok(OverlapVerdict::Queue | OverlapVerdict::Start) => {
-                    next.insert(item.id, item.version);
+                    let (id, version) = item.into_versions();
+                    next.insert(id, version);
                     continue;
                 }
                 Ok(OverlapVerdict::Skip) => {}
                 Err(e) => error = Some(format!("Could not start a run: {e}")),
             }
             if let Some(value) = previous {
-                next.insert(item.id, value.clone());
+                next.insert(item.into_versions().0, value.clone());
             }
         }
         let record = Observation {

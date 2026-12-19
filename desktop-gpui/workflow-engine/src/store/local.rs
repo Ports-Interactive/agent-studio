@@ -61,13 +61,9 @@ struct Index {
     #[serde(default)]
     leases: BTreeMap<String, Lease>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Stored {
-    #[serde(flatten)]
     doc: WorkflowDoc,
     changed_at: u64,
-    #[serde(default)]
     seq: u64,
 }
 #[derive(Clone)]
@@ -148,7 +144,13 @@ impl Local {
         let Some(text) = read_file(&self.client, &doc_name(id)).await? else {
             return Ok(None);
         };
-        let item: Stored = serde_json::from_str(&text).map_err(|_| invalid_file())?;
+        let record: super::wire::Record =
+            serde_json::from_str(&text).map_err(|_| invalid_file())?;
+        let item = Stored {
+            changed_at: record.changed_at.ok_or_else(invalid_file)?,
+            seq: record.seq.unwrap_or_default(),
+            doc: record.document(),
+        };
         if item.doc.id != id || !item.doc.valid() {
             return Err(invalid_file());
         }
@@ -286,12 +288,17 @@ impl Local {
                 kind: kind.into(),
                 revision: doc_revision,
                 updated_at,
-                body: body.clone(),
+                body: crate::tree::copy(body),
             },
             changed_at: revision,
             seq,
         };
-        write_file(&self.client, &doc_name(id), &stored).await?;
+        write_file(
+            &self.client,
+            &doc_name(id),
+            &super::wire::Snapshot::new(&stored.doc, revision, seq),
+        )
+        .await?;
         self.remember(&stored);
         write_file(&self.client, "index.json", &self.index).await?;
         Ok(PutResult::Written {

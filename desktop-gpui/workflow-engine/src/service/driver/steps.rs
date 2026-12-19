@@ -317,7 +317,7 @@ impl Driver {
                     let name = text(&entry["name"]);
                     let value = render(&entry["value"]);
                     values[name] = if entry["json"] == true {
-                        serde_json::from_str(&value)
+                        crate::tree::read(&value)
                             .map_err(|_| format!("{name} is not valid JSON."))?
                     } else {
                         value.into()

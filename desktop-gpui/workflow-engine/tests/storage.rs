@@ -194,6 +194,37 @@ mod platform {
             PutResult::Conflict(None)
         ));
         assert!(reopened.list(0).await.unwrap().docs.is_empty());
+        let wide = new_id();
+        let mut record = WorkflowDoc {
+            id: wide.clone(),
+            kind: "run".into(),
+            revision: 1,
+            updated_at: iso(1),
+            body: body.clone(),
+        };
+        let mut payload = Value::Bool(true);
+        for _ in 0..8192 {
+            payload = Value::Array(vec![payload]);
+        }
+        record.body["output"] = payload;
+        assert!(matches!(
+            reopened
+                .put(&wide, "run", None, &record.body, &[])
+                .await
+                .unwrap(),
+            PutResult::Written { .. }
+        ));
+        drop(reopened);
+        drop(record);
+        let mut restored = WorkflowStore::desktop(client.clone(), new_id())
+            .await
+            .unwrap();
+        let current = restored.one(&wide).await.unwrap().unwrap();
+        let mut value = &current.body["output"];
+        for _ in 0..8192 {
+            value = &value[0];
+        }
+        assert_eq!(value, true);
         client.shutdown();
         println!(
             "Passed native workflow store, v1 interoperability, crash recovery and tombstones."

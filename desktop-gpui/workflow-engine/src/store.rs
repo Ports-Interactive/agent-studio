@@ -8,6 +8,7 @@ use studio_relay::Relay;
 
 #[cfg(not(target_family = "wasm"))]
 mod local;
+mod wire;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use local::{host_call, read_file, write_file};
 
@@ -47,7 +48,7 @@ pub struct Written {
     pub revision: u64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, try_from = "wire::Write")]
 enum WriteResponse {
     Written {
         ok: bool,
@@ -209,7 +210,11 @@ impl WorkflowStore {
             check_id(id)?;
         }
         let result: ReadResult = match &mut self.0 {
-            Backend::Remote(relay) => relay.workflow_read(ids, after).await.map_err(relay_error)?,
+            Backend::Remote(relay) => relay
+                .workflow_read::<wire::Read>(ids, after)
+                .await
+                .map_err(relay_error)?
+                .decode()?,
             #[cfg(not(target_family = "wasm"))]
             Backend::Local(local) => local.read(ids, after).await?,
         };
@@ -248,7 +253,13 @@ impl WorkflowStore {
         }
         match &mut self.0 {
             Backend::Remote(relay) => relay
-                .workflow_put::<WriteResponse, _, _>(id, kind, expected, body, events)
+                .workflow_put::<WriteResponse, _, _>(
+                    id,
+                    kind,
+                    expected,
+                    &crate::tree::Body(body),
+                    events,
+                )
                 .await
                 .map_err(relay_error)?
                 .checked(id),
@@ -290,20 +301,35 @@ impl WorkflowStore {
 /// coordinate such as 160.0 therefore comes back as 160. No coercion for text,
 /// null, missing keys, non-integral fractions or unsafe integers is allowed.
 pub(crate) fn wire_equal(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
-            matches!((a.as_f64(),b.as_f64()), (Some(x),Some(y)) if x == y && x.abs()<9_007_199_254_740_992.0)
+    let mut work = vec![(left, right)];
+    while let Some((a, b)) = work.pop() {
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
+                if !matches!((x.as_f64(),y.as_f64()), (Some(x),Some(y)) if x == y && x.abs()<9_007_199_254_740_992.0)
+                {
+                    return false;
+                }
+            }
+            (Value::Array(x), Value::Array(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                work.extend(x.iter().zip(y));
+            }
+            (Value::Object(x), Value::Object(y)) => {
+                if x.len() != y.len() {
+                    return false;
+                }
+                for (k, v) in x {
+                    let Some(other) = y.get(k) else { return false };
+                    work.push((v, other));
+                }
+            }
+            _ if a != b => return false,
+            _ => {}
         }
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| wire_equal(x, y))
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(k, v)| b.get(k).is_some_and(|other| wire_equal(v, other)))
-        }
-        _ => left == right,
     }
+    true
 }
 
 #[cfg(test)]

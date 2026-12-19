@@ -59,7 +59,7 @@ impl Recipe {
             });
         }
         Ok(Self {
-            id: doc.id,
+            id: doc.id.clone(),
             revision: doc.revision,
             definition,
             points,

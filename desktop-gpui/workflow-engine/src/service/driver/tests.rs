@@ -103,7 +103,7 @@ impl Scene {
             kind: "definition".into(),
             body: json!(def),
             revision: 1,
-            ..Default::default()
+            updated_at: Default::default(),
         };
         let run = static_run(
             &doc,

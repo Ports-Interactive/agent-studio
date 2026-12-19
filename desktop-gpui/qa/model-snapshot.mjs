@@ -37,9 +37,18 @@ export async function snapshot(driver) {
     await press('model-item-' + index);
     await until((s) => s.composition.modelIndex === index && !s.panel, 'Select model');
   };
+  const checkFast = async (pressed) => {
+    if (page) {
+      const fast = page.getByRole('button', { name: 'Fast mode', exact: true, pressed });
+      await fast.waitFor({ timeout: 8000 });
+      assert.equal(await fast.getAttribute('aria-pressed'), String(pressed));
+    }
+    await shot('model-fast-' + (pressed ? 'on' : 'off'));
+  };
   await choose(1);
   if (!(await state()).fast) await press('fast-mode');
   await until((s) => s.fast, 'Fast mode on');
+  await checkFast(true);
   await press('effort');
   await until((s) => s.controls['level-3'], 'Open reasoning');
   await press('level-3');
@@ -64,6 +73,7 @@ export async function snapshot(driver) {
   await expand();
   await press('fast-mode');
   await until((s) => !s.fast, 'Choose standard speed for the next turn');
+  await checkFast(false);
   await choose(2);
   await until((s) => !s.controls['fast-mode'] && !s.saving, 'Hide incompatible settings');
   await shot('model-rerouted');

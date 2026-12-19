@@ -25,7 +25,7 @@ function accounts(saved, provider) {
     .filter((a) => a.provider === provider)
     .map((a) => 'agent-' + fleet.connections.find((c) => c.accountId === a.id).id);
 }
-async function journey({ press, shot, until, type, key, state, saved, phone, send, tag }) {
+async function journey({ press, shot, until, type, key, state, saved, phone, send, tag, page }) {
   const wait = async (fn, title) => {
     await until(fn, title, 30000);
     return await state();
@@ -232,6 +232,30 @@ async function journey({ press, shot, until, type, key, state, saved, phone, sen
   await control('chat-time');
   await control('model-context');
   await shot('toolbar-active');
+  const pressed = async (name, value) => {
+    if (!page) return;
+    const toggle = page.getByRole('button', { name, exact: true, pressed: value });
+    await toggle.waitFor({ timeout: 8000 });
+    assert.equal(await toggle.getAttribute('aria-pressed'), String(value));
+  };
+  await pressed('Snooze', false);
+  await pressed('Pin', false);
+  const activeId = chat().id;
+  for (const pinned of [true, false]) {
+    await tap('chat-pin');
+    if (phone) {
+      await wait((s) => !s.controls['chat-pin'], 'Close the folded toolbar');
+      await tap('conversation-actions');
+      await control('chat-pin');
+    }
+    await pressed('Pin', pinned);
+    const end = Date.now() + 30000;
+    while (!!saved().meta.pins?.some((p) => p.conversationId === activeId) !== pinned) {
+      assert(Date.now() < end, 'Persist pin state ' + pinned);
+      await new Promise((r) => setTimeout(r, 160));
+    }
+    if (pinned) await shot('toolbar-pinned');
+  }
   if (phone) await key('escape');
   await tap('location-1');
   assert(!(await state()).controls['project-browse'], 'Saved chats stay in their project');
@@ -278,6 +302,7 @@ export async function viewerProjects({ button, until, page, state, screen, deskt
       await button('submit');
     },
     tag: name,
+    page,
     phone: true,
   });
 }

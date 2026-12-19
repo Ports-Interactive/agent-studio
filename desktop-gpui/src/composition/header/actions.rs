@@ -28,6 +28,7 @@ fn disabled(id: &'static str, name: &'static str, glyph: &'static str) -> Statef
         .id(id)
         .role(Role::Button)
         .aria_label(name)
+        .aria_disabled(true)
         .opacity(0.48)
         .flex_none()
         .child(icon(glyph, 16., palette().muted))
@@ -116,27 +117,22 @@ impl Studio {
                         pinned,
                     ),
                 ] {
-                    let b = if busy && key == "snoozes" {
-                        disabled(id, label, glyph)
+                    let enabled = !busy || key != "snoozes";
+                    let button = if enabled {
+                        item(self.action_base(id, label, cx, move |s, w, cx| {
+                            let id = s.ws().active.clone();
+                            s.toggle_mark(key, &id, w, cx)
+                        }))
                     } else {
-                        item(
-                            self.action(id, label, cx, move |s, w, cx| {
-                                let id = s.ws().active.clone();
-                                s.toggle_mark(key, &id, w, cx)
-                            })
-                            .justify_center()
-                            .child(icon(
-                                glyph,
-                                16.,
-                                if lit {
-                                    palette().accent
-                                } else {
-                                    palette().muted
-                                },
-                            ))
-                            .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx)),
-                        )
+                        center()
+                            .id(id)
+                            .role(Role::Button)
+                            .aria_label(label)
+                            .flex_none()
+                            .rounded(radius(7.))
                     };
+                    let b = crate::controls::toggle_icon(button, glyph, lit, false, enabled)
+                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
                     buttons.push(b);
                 }
             }

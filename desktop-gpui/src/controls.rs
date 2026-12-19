@@ -8,7 +8,7 @@ mod picker;
 mod press;
 pub use model::Choice;
 pub use picker::{FooterPressed, Opened, Picked, Picker};
-pub(crate) use press::press_icon;
+pub(crate) use press::{press_icon, toggle_icon};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {

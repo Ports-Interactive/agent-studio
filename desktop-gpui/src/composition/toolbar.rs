@@ -381,26 +381,18 @@ impl Studio {
         if ws.offers_fast() {
             let tip = fast_tip(ws);
             let blocked = ws.model().is_some_and(|m| m["fastModeBlocked"].is_string());
-            let b = self
-                .composer_button("fast-mode", "Fast mode", cx, |s, w, cx| {
-                    let mut next = s.ws().settings().clone();
-                    next.extra
-                        .insert("fastMode".into(), json!(!next.flag("fastMode")));
-                    s.update_settings(next, false, w, cx);
-                })
-                .aria_selected(fast)
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .child(icon(
-                    "zap",
-                    16.,
-                    if blocked {
-                        p.orange
-                    } else if fast {
-                        p.accent
-                    } else {
-                        p.muted
-                    },
-                ));
+            let session = self.session;
+            let fast_button = self.action_base("fast-mode", "Fast mode", cx, move |s, w, cx| {
+                if s.session != session || !s.ws().offers_fast() {
+                    return;
+                }
+                let mut next = s.ws().settings().clone();
+                next.extra
+                    .insert("fastMode".into(), json!(!next.flag("fastMode")));
+                s.update_settings(next, false, w, cx);
+            });
+            let b = controls::toggle_icon(fast_button, "zap", fast, blocked, true)
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
             line = line.child(tool_size(b, tool_width, phone));
         } else if reserve_fast {
             line = line.child(div().w(tool_width).h(action_size(phone)));

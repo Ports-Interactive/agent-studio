@@ -48,6 +48,52 @@ fn press(state: &Entity<bool>, held: bool, cx: &mut App) {
     }
 }
 
+/// Stateful square controls share the same accessible value, foreground
+/// and tint in the header, overflow menu and composer. The caller supplies
+/// the named button and its click action, without a hover rule.
+pub(crate) fn toggle_icon(
+    button: Stateful<Div>,
+    glyph: &str,
+    on: bool,
+    blocked: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    use gpui::accesskit::Toggled;
+    let p = palette();
+    let warning = on && blocked;
+    let (fg, hover_fg, hover_bg) = if warning {
+        (p.orange, p.orange, token_rgba("warning-soft"))
+    } else if on {
+        (
+            p.accent_text,
+            token("accent-hover"),
+            token_rgba("accent-soft-hover"),
+        )
+    } else {
+        (p.muted, p.txt, p.hover)
+    };
+    let button = button
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .justify_center()
+        .when(on, |d| {
+            d.bg(rgba(token_rgba(if warning {
+                "warning-soft"
+            } else {
+                "accent-soft"
+            })))
+        });
+    let icon = icon(glyph, 16., fg);
+    if !enabled {
+        return button.opacity(0.48).aria_disabled(true).child(icon);
+    }
+    button
+        .group("icon-toggle")
+        .hover(move |style| style.bg(rgba(hover_bg)))
+        .child(Face(icon.group_hover("icon-toggle", move |style| {
+            style.text_color(rgb(hover_fg))
+        })))
+}
+
 /// Use as the only in-flow child of a square icon button. Never on a row.
 pub(crate) fn press_icon(name: &str, size: f32, tint: u32) -> impl IntoElement + use<> {
     Face(icon(name, size, tint))

@@ -24,6 +24,8 @@ The conversation drawer opens with a finger dragged in from the left border and 
 
 Shared dropdowns open next to their trigger, shift inside the visible screen, and open upward when there is more room above. The browser top layer keeps them outside the horizontally scrolling settings row and dialog clipping. Scrolling a dropdown does not scroll the surrounding page or toolbar.
 
+A tap on a choice leaves focus on the dropdown's button, or in the message for the composer's `/` and `@` lists, since a list closes once that loses focus. The app cancels the tap's `mousedown` for this (`src/lib/keep-focus.ts`): iOS 27 sends that event even when the page cancelled the `pointerdown` before it ([WebKit bug 329600](https://bugs.webkit.org/show_bug.cgi?id=329600), corrected in WebKit on 2026-10-31 and still in iOS 27.3), so up to 1.5.9 no dropdown took a tap there.
+
 ## Hosting
 
 The existing Docker setup builds the frontend in a separate stage and includes it in the relay image:

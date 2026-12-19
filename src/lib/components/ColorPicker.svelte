@@ -4,6 +4,7 @@
   import { anchorPopover } from '$lib/anchorPopover';
   import { appearance } from '$lib/appearance.svelte';
   import { fromHsv, parseColor, toHex, toHsv, type Hsv } from '$lib/colors';
+  import { keepFocus } from '$lib/keep-focus';
   import { desktop } from '$lib/transport';
   import ValueSlider from './ValueSlider.svelte';
 
@@ -141,9 +142,9 @@
     aria-haspopup="dialog"
     aria-expanded={open}
     aria-controls={open ? `${id}-picker` : undefined}
-    onpointerdown={(event) => {
+    onmousedown={(event) => {
       // Focus stays in the open picker until the click closes it.
-      if (open) event.preventDefault();
+      if (open) keepFocus(event);
     }}
     onclick={() => (open ? close() : void show())}
     onblur={left}

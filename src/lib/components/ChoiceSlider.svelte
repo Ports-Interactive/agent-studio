@@ -16,6 +16,8 @@
 </script>
 
 <script lang="ts">
+  import { keepFocus } from '$lib/keep-focus';
+
   type Option = {
     id: string;
     name: string;
@@ -98,8 +100,7 @@
 
   function press(event: PointerEvent) {
     if (event.button !== 0 || options.length < 2) return;
-    // Focus stays on the slider, whose keys go on working.
-    event.preventDefault();
+    // Focus stays on the slider (`keepFocus` below), whose keys go on working.
     focus();
     pointer = event.pointerId;
     pressedAt = event.clientX;
@@ -179,6 +180,7 @@
     onpointerup={release}
     onpointercancel={release}
     onlostpointercapture={release}
+    onmousedown={keepFocus}
   >
     <div class="slider-track" bind:this={track}>
       <span class="slider-line" aria-hidden="true"><span class="slider-fill"></span></span>

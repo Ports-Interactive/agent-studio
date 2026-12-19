@@ -3,6 +3,7 @@
   import { Check, ChevronDown, CircleAlert, Search } from '@lucide/svelte';
   import { anchorPopover } from '$lib/anchorPopover';
   import { appearance } from '$lib/appearance.svelte';
+  import { keepFocus } from '$lib/keep-focus';
   import AccountMark from './AccountMark.svelte';
   import ChoiceSlider, { sliderWidth } from './ChoiceSlider.svelte';
   type Option = {
@@ -368,10 +369,10 @@
         ? `${id}-option-${highlighted}`
         : undefined}
       bind:this={trigger}
-      onpointerdown={(event) => {
-        // Focus stays in the open slider, the list's field or what is below the list, until the
-        // click closes it.
-        if ((slider || searchable || footer) && open) event.preventDefault();
+      onmousedown={(event) => {
+        // Focus stays in the open slider, the list's field or what is below the list, or on this
+        // button, which Safari takes it from, until the click closes it.
+        if (open) keepFocus(event);
       }}
       onclick={() =>
         open ? (slider || searchable || footer ? closePanel() : (open = false)) : show()}
@@ -465,7 +466,7 @@
               title={option.title}
               tabindex="-1"
               onpointermove={() => (highlighted = index)}
-              onpointerdown={(event) => event.preventDefault()}
+              onmousedown={keepFocus}
               onclick={() => choose(index)}
             >
               {#if optionIcon}<span class="option-icon" aria-hidden="true"
@@ -507,7 +508,7 @@
           bind:this={footerBox}
           onkeydown={footerKeys}
           onfocusout={left}
-          onpointerdown={(event) => event.preventDefault()}
+          onmousedown={keepFocus}
         >
           {@render footer()}
         </div>

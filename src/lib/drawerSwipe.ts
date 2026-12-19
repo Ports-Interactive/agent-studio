@@ -137,9 +137,11 @@ export function trackDrawerSwipe(options: DrawerSwipeOptions) {
     if (released?.moving) options.settle(swipeSettles(released, event.timeStamp));
   }
 
+  // None of these cancels a touch, and says so: a `touchend` listener that might is what sets off
+  // iOS 27's mistake with cancelled taps (`keep-focus.ts`), as its reports have it.
   window.addEventListener('touchstart', start, { passive: true });
-  window.addEventListener('touchend', end);
-  window.addEventListener('touchcancel', drop);
+  window.addEventListener('touchend', end, { passive: true });
+  window.addEventListener('touchcancel', drop, { passive: true });
   return () => {
     drop();
     window.removeEventListener('touchstart', start);

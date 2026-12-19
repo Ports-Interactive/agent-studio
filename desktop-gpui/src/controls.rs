@@ -3,6 +3,7 @@
 use super::*;
 
 mod model;
+pub(crate) mod pan;
 mod picker;
 mod press;
 pub use model::Choice;

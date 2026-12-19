@@ -488,6 +488,7 @@ fn painted(
         .border_color(rgba(token_rgba("border")))
         .rounded(radius(10.))
         .child(area)
+        .children(crate::controls::pan::horizontal(&data.scroll))
         .child(ScrollableMask::new(Axis::Horizontal, &data.scroll))
         .child(Scrollbar::horizontal(&data.scroll))
         .on_hover(move |hover, _, cx| {

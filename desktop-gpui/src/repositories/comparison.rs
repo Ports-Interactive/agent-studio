@@ -727,6 +727,7 @@ impl Repositories {
                     .flex_1()
                     .overflow_hidden()
                     .child(columns)
+                    .children(crate::controls::pan::horizontal(horizontal))
                     .child(Scrollbar::horizontal(horizontal))
                     .children(self.marks.at("grid")),
             )

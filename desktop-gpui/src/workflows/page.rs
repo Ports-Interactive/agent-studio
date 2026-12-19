@@ -458,6 +458,10 @@ impl Render for Workflows {
         let heading = self.heading(name, sizes, cx);
         let tools = self.tools(sizes, cx);
         let toolbar = if sizes.phone && !self.is_draft() {
+            let handle = w.use_keyed_state("workflow-actions-scroll", cx, |_, _| {
+                ScrollHandle::default()
+            });
+            let scroll = handle.read(cx).clone();
             col()
                 .gap(zoom_px(5.))
                 .w_full()
@@ -465,10 +469,17 @@ impl Render for Workflows {
                 .child(heading)
                 .child(
                     div()
-                        .id("workflow-actions")
                         .w_full()
-                        .overflow_x_scroll()
-                        .child(tools),
+                        .relative()
+                        .child(
+                            div()
+                                .id("workflow-actions")
+                                .w_full()
+                                .overflow_x_scroll()
+                                .track_scroll(&scroll)
+                                .child(tools),
+                        )
+                        .children(crate::controls::pan::horizontal(&scroll)),
                 )
         } else {
             row()

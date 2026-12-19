@@ -879,6 +879,7 @@ impl Picker {
             .p(pad)
             .gap(gap)
             .occlude()
+            .children(super::pan::popover())
             .overflow_y_scroll()
             .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| {
                 if !s.bounds.get().contains(&e.position) {

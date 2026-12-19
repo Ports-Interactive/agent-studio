@@ -171,6 +171,7 @@ pub(super) fn scroll(
         .w_full()
         .overflow_hidden()
         .child(area)
+        .children(crate::controls::pan::horizontal(&scroll))
         .child(ScrollableMask::new(Axis::Horizontal, &scroll))
         .child(Scrollbar::horizontal(&scroll))
         .when(height.is_some(), |d| d.child(Scrollbar::vertical(&scroll)))

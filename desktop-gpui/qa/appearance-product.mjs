@@ -30,6 +30,61 @@ export async function prepareAppearance(page) {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
 }
 
+// Install a synthetic FontData source only after the denied-permission
+// path. No user fonts, OS dialog, network or font enumeration are needed.
+// The family below is this repository's OFL face. The device selection
+// uses its internal name, distinct from the normal bundled preference.
+const deviceFamily = 'Atkinson Hyperlegible Next';
+async function supplyTestFont(page) {
+  const font = readFileSync(
+    new URL('../assets/fonts/atkinson-hyperlegible-next.ttf', import.meta.url),
+    'base64',
+  );
+  await page.evaluate(
+    ({ name, font }) => {
+      window.fontReads = 0;
+      const bytes = Uint8Array.from(atob(font), (c) => c.charCodeAt(0));
+      Object.defineProperty(window, 'queryLocalFonts', {
+        configurable: true,
+        value: async () => {
+          window.fontRequests++;
+          return [
+            {
+              family: name,
+              style: 'Bold',
+              async blob() {
+                throw Error('Regular face expected');
+              },
+            },
+            {
+              family: name,
+              style: 'Regular',
+              async blob() {
+                window.fontReads++;
+                return new Blob([bytes], { type: 'font/ttf' });
+              },
+            },
+          ];
+        },
+      });
+    },
+    { name: deviceFamily, font },
+  );
+}
+
+async function faceCache(page) {
+  return page.evaluate(async () => {
+    const urls = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const row of await cache.keys()) {
+        if (row.url.endsWith('atkinson-hyperlegible-next.ttf')) urls.push(row.url);
+      }
+    }
+    return urls.sort();
+  });
+}
+
 const faces = ['Inter Variable', 'Source Serif 4 Variable', 'JetBrains Mono Variable'];
 const device = ({ page, profile }) => {
   if (page)
@@ -50,6 +105,126 @@ async function eventually(read, what) {
     assert(Date.now() < end, what);
     await pause(80);
   }
+}
+
+// Coordinates must land inside both the window and the clipping chat
+// surface. Layout extents alone once let an invisible Send button pass.
+function inside(s, ids, box = [0, 0, s.width, s.height]) {
+  const [left, top, width, height] = box;
+  for (const id of ids) {
+    const actual = s.controls[id];
+    assert(actual, 'Missing ' + id);
+    const [x, y, w, h] = actual;
+    assert(
+      x >= left - 1 && y >= top - 1 && w > 0 && h > 0 &&
+        x + w <= left + width + 1 && y + h <= top + height + 1,
+      id + ' outside ' + box + ' at zoom ' + s.appearance.zoom + ': ' + actual,
+    );
+  }
+}
+
+async function desktopZoom({ press, input, until, raw, saved, resize }, screen, first) {
+  const menu = async () => {
+    await press('open-nav');
+    const open = await until(
+      (s) => s.drawer && s.navigation.drawer.progress === 1 && s.controls.settings,
+      'Conversations on a zoomed desktop',
+    );
+    inside(open, ['close-nav', 'nav-search', 'settings', 'connections'], open.controls['phone-nav']);
+    return open;
+  };
+  const closed = async () =>
+    until((s) => !s.drawer && s.navigation.drawer.progress === 0, 'Zoomed drawer closed');
+  inside(first, ['open-nav', 'Minimize', 'Maximize', 'Close']);
+  await menu();
+  await screen('zoom-300-nav');
+  input('escape');
+  assert.equal((await closed()).navigation.drawer.focus, 'toggle');
+  await menu();
+  await press('settings');
+  await closed();
+  await until((s) => s.page === 'Settings' && s.controls['look-scroll'], 'Pinned settings action');
+  await screen('zoom-300-settings');
+  input('escape');
+  await until((s) => s.page === 'Chats' && s.controls['composer-text'], 'Back to the new chat');
+
+  // The window is narrow. It still has a hardware keyboard, and Enter
+  // must preserve the desktop send behavior through a layout change.
+  const ask = async (text, submit) => {
+    const before = await until(
+      (s) => s.ready && s.auth === 'ready' && s.controls['composer-text'],
+      'Ready to type',
+    );
+    await press('composer-text');
+    await raw(text);
+    await until((s) => s.draft === text.length, 'Message reached the desktop editor');
+    if (submit) await press('submit');
+    else input('enter');
+    const reply = await until(
+      (s) => !s.running && !s.saving && !s.draft && s.outcome === 'complete' &&
+        s.messages >= before.messages + 2 && s.reader?.height > 0 && s.feed?.max > 0,
+      'Synthetic reply in a zoomed conversation',
+    );
+    inside(reply, ['composer-text', 'submit', 'usage-strip'], reply.controls['chat-card']);
+    return reply;
+  };
+  await ask('Zoomed desktop', false);
+  const answer = await ask('[prose] Read a long answer', true);
+  await screen('zoom-300-reply');
+  const [x, y, w, h] = answer.reader.bounds;
+  input('wheel', x + w * 0.65, y + h * 0.58, 600);
+  const earlier = await until(
+    (s) => !s.reader.following && s.reader.jump && s.controls['jump-tail'],
+    'A wheel can read previous messages at 300%',
+  );
+  assert(earlier.feed.position < answer.feed.max - 1);
+  await screen('zoom-300-read');
+  await press('jump-tail');
+  await until((s) => s.feed.tail && s.reader.following && !s.reader.glide, 'Back to latest');
+  await menu();
+  await press('close-nav');
+  await closed();
+
+  await resize(690, 530);
+  const mini = await until(
+    (s) => s.controls['editor-scroll'] && s.reader?.height > 0 && s.navigation.drawer.compact,
+    'Minimum window preserves a reading area',
+  );
+  await screen('zoom-300-minimum');
+  inside(mini, ['open-nav', 'Minimize', 'Maximize', 'Close', 'editor-scroll']);
+  const drawer = await menu();
+  const [left, top] = drawer.controls['phone-nav'];
+  const chat = 'open-' + saved().chats[0].id;
+  const panel = (s) => [left, top, s.controls['phone-nav'][2], s.controls.settings[1] - top];
+  const visible = (s, id, [_, t, , h]) =>
+    s.controls[id] && s.controls[id][1] >= t - 1 && s.controls[id][1] + s.controls[id][3] <= t + h + 1;
+  if (!visible(drawer, chat, panel(drawer))) {
+    input('wheel', left + 12, drawer.controls['nav-search'][1] + 12, -1200);
+    await until((s) => visible(s, chat, panel(s)), 'Scroll the list into view over the pinned footer');
+  }
+  await screen('zoom-300-minimum-nav');
+  await press(chat);
+  await closed();
+  const scrollEditor = async (button, delta) => {
+    const pane = await until((s) => s.controls['editor-scroll'], 'The short desktop editor');
+    const bounds = pane.controls['editor-scroll'];
+    if (!visible(pane, button, bounds)) input('wheel', bounds[0] + 9, bounds[1] + 15, delta);
+    return until((s) => visible(s, button, s.controls['editor-scroll']), 'Reach ' + button);
+  };
+  await scrollEditor('composer-text', 1200);
+  await press('composer-text');
+  await raw('Compact');
+  await until((s) => s.draft === 7, 'Type in a narrow, zoomed window');
+  await screen('zoom-300-minimum-editor');
+  const reachSend = await scrollEditor('submit', -1200);
+  inside(reachSend, ['submit'], reachSend.controls['editor-scroll']);
+  await press('submit');
+  await until(
+    (s) => !s.draft && !s.running && !s.saving && s.outcome === 'complete' &&
+      s.messages >= answer.messages + 2 && s.reader?.height > 0,
+    'Send while the short window leaves the conversation visible',
+  );
+  await resize(1200, 760);
 }
 
 export async function appearanceProduct(driver) {
@@ -274,11 +449,17 @@ export async function appearanceProduct(driver) {
   await screen('fonts');
   await key('escape', 'Escape');
   await look((a) => a.fonts.every((f) => !f.open), 'Escape closes font menu only');
+  let granted = false;
   const selectFont = async (index, search, expected) => {
     await openFont(index);
     // Touch opens the menu without summoning the software keyboard.
     // Visit the device-font footer and move back to the search field.
-    if (page) {
+    if (page && granted) {
+      // With no footer, typing into an open picker transfers focus to search.
+      await page.keyboard.press('a');
+      await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+      await key('selectall', 'Control+a');
+    } else if (page) {
       await key('tab', 'Tab');
       await key('backtab', 'Shift+Tab');
     }
@@ -292,6 +473,47 @@ export async function appearanceProduct(driver) {
   const missing = 'Synthetic Orchard Missing Font';
   await selectFont(0, missing, missing);
   await look((a) => !a.fonts[0].ready, 'Display unavailable face without losing selection');
+  const resolveFont = async (index, search, expected) => {
+    await selectFont(index, search, expected);
+    await look((a) => a.fonts[index].ready && a.fonts[index].resolved, 'Resolve ' + search);
+  };
+  if (page) {
+    const before = await faceCache(page);
+    await supplyTestFont(page);
+    await openFont(0);
+    await key('tab', 'Tab');
+    await key('enter', 'Enter');
+    await look((a) => a.listed && a.installed === 1, 'List one synthetic device family');
+    granted = true;
+    assert.deepEqual(
+      await page.evaluate(() => [window.fontRequests, window.fontReads]),
+      [2, 0],
+      'Enumerating choices does not load font bytes',
+    );
+    await key('escape', 'Escape');
+    await look((a) => !a.fonts[0].open, 'Close the device-font menu');
+    await resolveFont(0, deviceFamily, deviceFamily);
+    assert.deepEqual(
+      await page.evaluate(() => [window.fontRequests, window.fontReads]),
+      [2, 1],
+      'Read only the matching regular face',
+    );
+    assert.deepEqual(
+      await faceCache(page),
+      before,
+      'Device selection did not populate the bundled font cache',
+    );
+    assert(!JSON.stringify(saved().meta).includes(deviceFamily));
+  } else {
+    await resolveFont(0, 'System', 'system');
+    await resolveFont(1, 'System serif', 'serif');
+    await resolveFont(2, 'System', 'system');
+    await screen('system-fonts');
+  }
+  await resolveFont(0, 'Atkinson Hyperlegible', 'Atkinson Hyperlegible Next Variable');
+  await resolveFont(1, 'OpenDyslexic', 'OpenDyslexic');
+  await resolveFont(2, 'Fira Code', 'Fira Code Variable');
+  await screen('additional-fonts');
   for (const [index, search] of ['Inter', 'Source Serif', 'JetBrains Mono'].entries()) {
     await selectFont(index, search, faces[index]);
     await look((a) => a.fonts[index].ready, 'Use bundled ' + search);
@@ -376,5 +598,40 @@ export async function appearanceProduct(driver) {
   await look((a) => !a.own && a.preset === 'graphite', 'Restore built-in theme');
   await persisted((s, d) => !s && d.mode === 'dark', 'Sparse appearance after reset');
   await visit('Chats');
+  if (page) {
+    assert.equal(
+      await page.evaluate(() => window.fontRequests),
+      0,
+      'Never re-query fonts on reload',
+    );
+  } else {
+    for (const [command, steps] of [
+      ['zoomin', [1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]],
+      ['zoomout', [0.9, 0.8, 0.75, 0.67, 0.5]],
+    ]) {
+      for (const expected of steps) {
+        input(command);
+        await look((a) => a.zoom === expected, 'Zoom ' + expected);
+        if ([0.5, 1.75, 3].includes(expected)) {
+          await screen('zoom-' + Math.round(expected * 100));
+          const s = await until(
+            (s) => s.controls.submit && s.controls['composer-text'],
+            'Show composer after zoom',
+          );
+          const ids = ['submit', 'composer-text', 'usage-strip'];
+          inside(s, ids);
+          assert(s.controls['chat-card']);
+          inside(s, ids, s.controls['chat-card']);
+          if (expected === 3) await desktopZoom(driver, screen, s);
+        }
+      }
+      input('zoomreset');
+      await look((a) => a.zoom === 1, 'Ctrl+0 restores 100%');
+    }
+    await persisted(
+      (s, d) => !s && d.mode === 'dark',
+      'Do not store the default zoom as an override',
+    );
+  }
   console.log(name, 'appearance, accessibility settings, device-only storage and relaunch passed');
 }

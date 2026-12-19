@@ -583,6 +583,14 @@ async function paired() {
       const { appearanceProduct } = await import('./appearance-product.mjs');
       await appearanceProduct({
         name: 'desktop', profile, input, press, shot, saved, start, shutdown,
+        resize: async (targetWidth, targetHeight) => {
+          const { window, state: { width, height, scale } } = frame;
+          assert(await desktop.place(handle, 0, 0,
+            Math.round(window.width + (targetWidth - width) * scale),
+            Math.round(window.height + (targetHeight - height) * scale)));
+          await until((s) => Math.abs(s.width - targetWidth) < 1 && Math.abs(s.height - targetHeight) < 1,
+            'Resize zoomed desktop');
+        },
         raw: async text => assert(await desktop.type(handle, text, 12)),
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },

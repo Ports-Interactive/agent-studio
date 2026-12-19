@@ -13,30 +13,37 @@ const COLORS: [&str; 10] = [
 ];
 const NAMED: [&str; 2] = ["workflows", "inputTemplates"];
 
+/// Stable identity shared by the folder picker, sidebar and replica merge.
+/// Windows drives and UNC names are case-insensitive, POSIX folders are not.
+pub fn folder_icon_key(environment: &str, path: &str) -> String {
+    let path = path.trim();
+    let drive = matches!(path.as_bytes(),[b'a'..=b'z'|b'A'..=b'Z',b':'] | [b'a'..=b'z'|b'A'..=b'Z',b':',b'/'|b'\\',..]);
+    let path = if drive || path.starts_with("\\\\") {
+        let mut folder = path
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
+        if folder.ends_with(':') {
+            folder.push('\\');
+        }
+        folder
+    } else {
+        let folder = path.trim_end_matches('/');
+        if folder.is_empty() {
+            "/".into()
+        } else {
+            folder.into()
+        }
+    };
+    format!("{environment}:{path}")
+}
+
 fn key(k: &str, v: &Value) -> Result<String> {
     let id = match k {
         "folderIcons" => {
             let host = v["environmentId"].as_str().ok_or(Error::InvalidRequest)?;
-            let path = v["path"].as_str().ok_or(Error::InvalidRequest)?.trim();
-            let drive = matches!(path.as_bytes(),[b'a'..=b'z'|b'A'..=b'Z',b':'] | [b'a'..=b'z'|b'A'..=b'Z',b':',b'/'|b'\\',..]);
-            let path = if drive || path.starts_with("\\\\") {
-                let mut folder = path
-                    .replace('/', "\\")
-                    .trim_end_matches('\\')
-                    .to_lowercase();
-                if folder.ends_with(':') {
-                    folder.push('\\');
-                }
-                folder
-            } else {
-                let folder = path.trim_end_matches('/');
-                if folder.is_empty() {
-                    "/".into()
-                } else {
-                    folder.into()
-                }
-            };
-            return Ok(format!("{host}:{path}"));
+            let path = v["path"].as_str().ok_or(Error::InvalidRequest)?;
+            return Ok(folder_icon_key(host, path));
         }
         "accountColors" => "accountId",
         "pins" | "snoozes" => "conversationId",
@@ -391,6 +398,14 @@ mod tests {
     }
     #[test]
     fn folder_identity_is_platform_sensitive_and_colors_respect_explicit_choices() {
+        assert_eq!(folder_icon_key("env", " C:/ "), r"env:c:\");
+        assert_eq!(
+            folder_icon_key("env", r"\\Host\SHARE/"),
+            r"env:\\host\share"
+        );
+        assert_eq!(folder_icon_key("wsl", " /Folder// "), "wsl:/Folder");
+        assert_eq!(folder_icon_key("wsl", "/"), "wsl:/");
+        assert_ne!(folder_icon_key("other", "/"), folder_icon_key("wsl", "/"));
         let mut a = empty();
         a["fleet"]["accounts"] =
             json!([{"id":"a","provider":"codex"},{"id":"b","provider":"codex"}]);

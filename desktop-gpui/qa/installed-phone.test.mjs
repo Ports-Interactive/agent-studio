@@ -1,6 +1,42 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { approve, selection } from './installed-approval.mjs';
+import { approve, checkProposal, nativeSelection, selection } from './installed-approval.mjs';
+
+test('native Plan requires authorized Codex and excludes every other test mode', () => {
+  const consent = '--use-installed-login';
+  const args = ['codex', consent, '--plan'];
+  assert.deepEqual(nativeSelection(args), {
+    provider: 'codex', plan: true, compact: false, structured: false, haiku: false,
+  });
+  for (const argv of [
+    [], ['codex', '--plan'], ['gemini', consent, '--plan'], ['claude', consent, '--plan'],
+    ['claude', consent, '--haiku', '--plan'], ['codex', consent, '--structured', '--compact'],
+    ['gemini', consent, '--structured'], ['other', consent],
+    ...['--haiku', '--compact', '--structured', '--plan', '--webkit', '--profile', 'prompt']
+      .map((extra) => [...args, extra]),
+  ]) assert.throws(() => nativeSelection(argv));
+  assert.throws(() => selection(args));
+  assert(nativeSelection(['claude', consent, '--compact', '--haiku']).compact);
+  assert(nativeSelection(['claude', consent, '--haiku', '--structured']).structured);
+  assert(nativeSelection(['codex', consent, '--structured']).structured);
+});
+
+test('only a single complete exact verified proposal may reach Implement', () => {
+  const step = 'Reply with exactly WILLOW123 and no other text.';
+  const plan = { complete: true, text: step };
+  const good = {
+    role: 'assistant', status: 'complete', settings: { provider: 'codex', planMode: true },
+    usage: { inputTokens: 55 }, proposedPlans: [plan],
+  };
+  const accepts = (proposal) => Object.values(checkProposal(proposal, step)).every(Boolean);
+  assert(accepts(good));
+  for (const change of [
+    { role: 'user' }, { status: 'running' }, { usage: null }, { proposedPlans: [] },
+    { settings: { provider: 'claude', planMode: true } }, { settings: { provider: 'codex' } },
+    { proposedPlans: [plan, plan] }, { proposedPlans: [{ ...plan, complete: false }] },
+    { proposedPlans: [{ ...plan, text: step + ' Or something else.' }] },
+  ]) assert(!accepts({ ...good, ...change }));
+});
 
 const context = {
   provider: 'codex',

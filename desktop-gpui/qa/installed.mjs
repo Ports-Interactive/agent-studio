@@ -20,26 +20,10 @@ import assert from 'node:assert/strict';
 
 import { installedEnvironment } from './installed-environment.mjs';
 import { preferences } from './preferences.mjs';
+import { checkProposal, nativeSelection } from './installed-approval.mjs';
 
-const [provider, consent, ...options] = process.argv.slice(2);
-const haiku = provider === 'claude' && options.includes('--haiku');
-const structured = provider !== 'gemini' && options.includes('--structured');
-const compact = provider !== 'gemini' && !structured && options.includes('--compact');
-if (
-  process.platform !== 'win32' ||
-  !['codex', 'claude', 'gemini'].includes(provider) ||
-  consent !== '--use-installed-login' ||
-  new Set(options).size !== options.length ||
-  options.some(
-    (flag) =>
-      !(flag === '--haiku' && haiku) &&
-      !(flag === '--structured' && structured) &&
-      !(flag === '--compact' && compact),
-  )
-)
-  throw Error(
-    'Specify a provider and --use-installed-login only with authorization to use its quota.',
-  );
+const { provider, haiku, structured, compact, plan } = nativeSelection(process.argv.slice(2));
+if (process.platform !== 'win32') throw Error('Requires Windows.');
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const base = resolve(cwd, '../artifacts/gpui');
 mkdirSync(base, { recursive: true });
@@ -61,7 +45,7 @@ const test = {
 process.chdir(output);
 const desktop = hiddenDesktop(test);
 const geometry = join(profile, 'tmp', 'geometry.json');
-const report = { provider, structured, auth: 'pending', models: 0, replies: [], closed: false };
+const report = { provider, structured, compact, plan, auth: 'pending', models: 0, replies: [], closed: false };
 let pid, handle, state, window;
 const alive = () => {
   if (!pid) return false;
@@ -132,10 +116,10 @@ async function start() {
   // Verification never starts a relay bridge or a connection loop.
   assert.equal(state.relay, null);
   report.auth = state.auth || (state.available === 1 ? 'ready' : 'unverified');
-  // Other startup services can report a warning before discovery finishes.
-  // A test that requires a named model must never fall through to CLI default.
-  if (haiku && report.auth === 'ready')
-    await until('Claude catalog', (s) => s.models > 0, 60000);
+  // Startup warnings can precede discovery. Require the authenticated
+  // provider's real catalog before counting models or sending a paid prompt.
+  if (report.auth === 'ready')
+    await until('provider catalog', (s) => s.provider === provider && s.models > 0, 60000);
   report.models = state.models;
   console.log(provider, 'CLI readiness', report.auth, 'catalog size', state.models);
   if (report.auth !== 'ready') throw Error('CLI login is not available.');
@@ -317,11 +301,68 @@ async function compactChat() {
   console.log(provider, 'compaction', JSON.stringify(result));
   assert(result.status === 'complete' && result.manual && result.events > 0 && result.sameSession);
 }
-async function send(number, prompt) {
+async function typeDraft(prompt) {
   const [, y] = state.controls.submit;
   await click(548, y - 42);
   assert(await desktop.type(handle, prompt, 9));
   await until('draft', (s) => s.draft === prompt.length);
+}
+
+// The test provider can only be asked to repeat a disposable random word.
+// A different generated proposal must stop before the Implement button.
+async function proposedPlan() {
+  if (!state.plan) {
+    await press('plan-mode');
+    await press('mode-plan');
+  }
+  await until('Plan mode', (s) => s.plan && !s.saving);
+  const step = 'Reply with exactly ' + nonce + ' and no other text.';
+  const request =
+    'This is a text-only test. Do not use tools, inspect files or change anything. ' +
+    'Use Plan mode to propose this one-step plan. The body inside the proposed_plan ' +
+    'tags must be this exact sentence with no other content, heading or formatting. ' +
+    step;
+  await typeDraft(request);
+  await press('submit');
+  await until('submitted proposal request', (s) => s.messages === 2 && !s.draft);
+  await until('plan delivery', (s) => !s.running && !s.saving && s.outcome !== 'running');
+  const first = saved();
+  const proposal = first.messages[1];
+  assert(first.messages.length === 2 && first.messages[0].blocks[0].text === request);
+  const verified = checkProposal(proposal, step);
+  console.log(provider, 'proposal', JSON.stringify(verified));
+  report.proposal = verified;
+  assert(Object.values(verified).every(Boolean), 'Expected the exact text-only plan');
+  const session = binding(first);
+  await until('Implement control', (s) => s.plan && s.controls['implement-plan']);
+  const draft = 'Preserve this separate draft';
+  await typeDraft(draft);
+  await press('implement-plan');
+  await until(
+    'implement in Build mode',
+    (s) => s.messages === 4 && !s.plan && !s.running && !s.saving && s.outcome !== 'running',
+  );
+  const final = saved();
+  const [,, implementation, reply] = final.messages;
+  const response = reply.blocks.filter((b) => b.type === 'markdown').map((b) => b.text).join('\n').trim();
+  const result = {
+    complete: reply.status === 'complete',
+    matched: response === nonce,
+    build: !reply.settings.planMode && !final.settings.planMode,
+    retained: final.messages[1].proposedPlans?.[0]?.text?.trim() === step,
+    triggered: implementation.role === 'user' && implementation.blocks[0].text === 'Please implement the plan.',
+    single: final.messages.length === 4 && !state.controls['implement-plan'],
+    sameSession: final.id === first.id && binding(final) === session,
+    draft: state.draft === draft.length,
+    usage: !!reply.usage,
+  };
+  report.implementation = result;
+  console.log(provider, 'implementation', JSON.stringify(result));
+  assert(Object.values(result).every(Boolean), 'Expected completed implementation with preserved draft');
+}
+
+async function send(number, prompt) {
+  await typeDraft(prompt);
   await press('submit');
   await until('submit', (s) => s.messages === number * 2 && !s.draft);
   await until(
@@ -404,7 +445,9 @@ async function chooseHaiku() {
 try {
   await start();
   if (haiku) await chooseHaiku();
-  if (structured) {
+  if (plan) {
+    await proposedPlan();
+  } else if (structured) {
     await configureOutput();
     await send(
       1,

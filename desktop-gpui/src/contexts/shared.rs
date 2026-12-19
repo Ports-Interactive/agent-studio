@@ -252,6 +252,7 @@ impl SharedContext {
                 after.source = Some(json!(value));
             }
             edits.push(Edit {
+                provider: self.provider,
                 id: c.id.clone(),
                 account: c.account_id.clone(),
                 environment: c.environment_id.clone(),
@@ -303,11 +304,26 @@ impl Record {
     }
 }
 struct Edit {
+    provider: Provider,
     id: String,
     account: String,
     environment: String,
     before: Record,
     after: Record,
+}
+
+impl Edit {
+    fn current(&self, fleet: &Fleet) -> bool {
+        fleet
+            .owner(&self.id)
+            .is_some_and(|a| a.provider == self.provider)
+            && fleet.connection(&self.id).is_some_and(|c| {
+                c.account_id == self.account
+                    && c.environment_id == self.environment
+                    && !c.terminal_login()
+                    && Record::read(c) == self.after
+            })
+    }
 }
 
 /// Keep until the workspace save succeeds. Only then should the shell update
@@ -321,15 +337,20 @@ impl Committed {
     pub fn changed(&self) -> bool {
         !self.edits.is_empty()
     }
+    /// A completed save must not start a sign-in on a replacement account.
+    pub fn current(&self, fleet: &Fleet) -> Vec<String> {
+        self.edits
+            .iter()
+            .filter(|edit| edit.current(fleet))
+            .map(|edit| edit.id.clone())
+            .collect()
+    }
     /// Returns how many edits were still ours to undo.
     pub fn rollback(self, fleet: &mut Fleet) -> usize {
         let mut reverted = 0;
         for edit in self.edits {
-            if let Some(c) = fleet.connections.iter_mut().find(|c| {
-                c.id == edit.id
-                    && c.account_id == edit.account
-                    && c.environment_id == edit.environment
-            }) && Record::read(c) == edit.after
+            if edit.current(fleet)
+                && let Some(c) = fleet.connections.iter_mut().find(|c| c.id == edit.id)
             {
                 edit.before.write(c);
                 reverted += 1;
@@ -439,6 +460,26 @@ mod tests {
         assert_eq!(fleet.connections[0].profile, "isolated");
         assert_eq!(edits.rollback(&mut fleet), 2);
         assert_eq!(fleet, original);
+    }
+    #[test]
+    fn do_not_act_on_a_later_provider_or_a_terminal_grant() {
+        for grant in [false, true] {
+            let mut fleet = fixture();
+            let mut set = SharedContext::new(&fleet, ["three"]).unwrap();
+            set.set("three", "").unwrap();
+            let changes = set.apply(&mut fleet, false, |_| true, |_, _| true).unwrap();
+            assert_eq!(changes.current(&fleet), ["three"]);
+            if grant {
+                fleet.connections[2]
+                    .extra
+                    .insert("terminalLogin".into(), json!(true));
+            } else {
+                fleet.accounts[1].provider = Provider::Codex;
+            }
+            assert!(changes.current(&fleet).is_empty());
+            assert_eq!(changes.rollback(&mut fleet), 0);
+            assert_eq!(shared_choice(&fleet.connections[2]), "");
+        }
     }
     #[test]
     fn reject_stale_dialog_and_never_undo_a_later_source_choice() {

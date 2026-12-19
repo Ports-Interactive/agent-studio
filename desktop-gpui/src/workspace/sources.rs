@@ -482,31 +482,42 @@ impl Studio {
             w,
             cx,
             Box::new(move |s, result, w, cx| {
-                if !s
+                // Closing the dialog does not cancel a pending write. Always
+                // settle the edits still owned by that transaction.
+                let visible = s
                     .ws()
                     .sources
                     .as_ref()
-                    .is_some_and(|v| v.view.entity_id() == instance)
-                {
-                    return;
-                }
+                    .is_some_and(|v| v.view.entity_id() == instance);
                 match result {
                     Ok(_) => {
+                        let current = committed.current(&s.ws().store.meta.fleet);
                         s.reset_catalog(cx);
-                        view.update(cx, |v, cx| v.shared_saved(Ok(()), w, cx));
-                        for id in &committed.converted {
+                        if visible {
+                            view.update(cx, |v, cx| v.shared_saved(Ok(()), w, cx));
+                        }
+                        for id in current {
+                            if !s.ws().local(&id) {
+                                continue;
+                            }
                             let ws = s.ws_mut();
                             ws.balance.changed();
-                            ws.statuses.remove(id);
-                            ws.store.models.remove(id);
-                        }
-                        for id in committed.converted {
-                            s.sign_in(&id, w, cx);
+                            ws.statuses.remove(&id);
+                            ws.store.models.remove(&id);
+                            if committed.converted.contains(&id) && visible {
+                                s.sign_in(&id, w, cx);
+                            } else {
+                                s.check_account(id, w, cx);
+                            }
                         }
                     }
                     Err(error) => {
                         committed.rollback(&mut s.ws_mut().store.meta_mut().fleet);
-                        view.update(cx, |v, cx| v.shared_saved(Err(error), w, cx));
+                        if visible {
+                            view.update(cx, |v, cx| v.shared_saved(Err(error), w, cx));
+                        } else {
+                            s.warn(error, cx);
+                        }
                     }
                 }
                 cx.notify();

@@ -190,7 +190,7 @@ impl Watch {
             op,
         }
     }
-    fn valid(&self, ticket: Ticket) -> bool {
+    pub(crate) fn valid(&self, ticket: Ticket) -> bool {
         ticket.epoch == self.epoch && self.pending == Some(ticket.op)
     }
     fn reset(&mut self, state: State) {

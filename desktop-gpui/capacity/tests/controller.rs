@@ -373,6 +373,21 @@ fn hidden_countdown_throttles_notifications_and_waits_on_new_work_or_failed_stat
     assert_eq!(c.watch().state, State::Counting { until: 125000 });
 }
 #[test]
+fn cancel_before_a_batch_is_dispatched_retires_the_pending_power_command() {
+    let mut c = restored(0);
+    check(&mut c, 0, &[], 0, 0);
+    c.finish_now();
+    let id = prepare(&mut c);
+    assert!(c.prepared(1, id, Ok(())));
+    check(&mut c, 1, &[], 0, 0);
+    c.cancel();
+    let (_, args) = request(&mut c, "set_shutdown_watch");
+    assert_eq!(args, json!({"armed":false}));
+    assert!(!c.watch().state.on());
+    assert!(c.take().is_empty());
+}
+
+#[test]
 fn countdown_cancellable_through_prepare_and_do_not_submit_on_save_failure() {
     let mut c = restored(0);
     check(&mut c, 0, &[], 0, 0);

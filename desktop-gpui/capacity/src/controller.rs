@@ -156,6 +156,18 @@ impl Controller {
         &self.tracker
     }
     pub fn take(&mut self) -> Vec<Output> {
+        // A cancellation can occur while a save is pending or before a
+        // queued submit reaches the host. Retire both the previous ticket
+        // and its unsent effect, including when the save task is dropped.
+        self.pending
+            .retain(|_, p| !matches!(p, Pending::Shutdown(ticket) if !self.watch.valid(*ticket)));
+        self.events.retain(|event| match event {
+            Output::Request { id, .. }
+            | Output::CheckWork { id, .. }
+            | Output::PrepareShutdown { id } => self.pending.contains_key(id),
+            Output::Notify => self.watch.state.countdown(),
+            Output::Warning(_) => true,
+        });
         std::mem::take(&mut self.events)
     }
 

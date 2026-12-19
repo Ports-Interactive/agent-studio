@@ -61,8 +61,32 @@ pub(super) fn actor(here: &str) -> Value {
 }
 /// The fields to persist and pass to the first reply after a successful save.
 /// None means the remote driver opens the orchestrator on its computer.
+// A conversion crosses the menu and a durable save. Recheck the user's
+// account, instructions, location and last turn at both boundaries. Retain
+// only this descriptor while the write is pending, not a second transcript.
+#[derive(Clone, PartialEq)]
+struct Source {
+    id: String,
+    settings: Settings,
+    location: Option<Location>,
+    messages: usize,
+    last: Option<String>,
+}
+
+impl From<&Chat> for Source {
+    fn from(chat: &Chat) -> Self {
+        Self {
+            id: chat.id.clone(),
+            settings: chat.settings.clone(),
+            location: chat.location.clone(),
+            messages: chat.messages.len(),
+            last: chat.messages.last().map(|m| m.id.clone()),
+        }
+    }
+}
 #[derive(Clone)]
 pub struct Binding {
+    source: Option<Box<Source>>,
     pub conversation_id: Option<String>,
     pub document_id: String,
     pub instructions: String,
@@ -72,6 +96,14 @@ pub struct Binding {
     pub prompt: Option<String>,
 }
 impl Binding {
+    pub fn can_convert(expected: &Chat, current: &Chat) -> bool {
+        expected.running().is_none()
+            && current.running().is_none()
+            && Source::from(expected) == Source::from(current)
+    }
+    pub fn accepts_source(&self, current: &Chat) -> bool {
+        current.running().is_none() && self.source.as_deref() == Some(&Source::from(current))
+    }
     pub fn matches(&self, result: &Value) -> bool {
         result["id"] == self.document_id
             && if self.request["workflowAssistant"] == true {
@@ -195,6 +227,7 @@ impl Start<'_> {
             return Ok((
                 action,
                 Binding {
+                    source: converting.map(|chat| Box::new(Source::from(chat))),
                     conversation_id: here.then_some(chat_id),
                     document_id: id.clone(),
                     instructions: combine(ORCHESTRATOR_INSTRUCTIONS),
@@ -244,6 +277,7 @@ impl Start<'_> {
                 body: Box::new(body),
             },
             Binding {
+                source: converting.map(|chat| Box::new(Source::from(chat))),
                 conversation_id: Some(chat_id),
                 document_id: id.clone(),
                 instructions: combine(&assistant_instructions(&id)),
@@ -342,6 +376,42 @@ mod tests {
         assert_eq!(body.name, c.title);
         assert_eq!(contract.conversation_id, Some(c.id));
         assert_eq!(contract.prompt.as_deref(), Some(STATIC_FROM_CHAT));
+    }
+    #[test]
+    fn conversion_cannot_cross_an_account_change_or_overtake_a_new_reply() {
+        let base = chat();
+        let (_, binding) = Start {
+            converting: Some(&base),
+            ..start(&base)
+        }
+        .prepare(&catalog(), 1)
+        .unwrap();
+        let accepts = |chat: &Chat| {
+            let confirmed = binding.accepts_source(chat);
+            assert_eq!(Binding::can_convert(&base, chat), confirmed);
+            confirmed
+        };
+        assert!(accepts(&base));
+        let mut changed = base.clone();
+        changed.settings.connection_id = Some("other".into());
+        assert!(!accepts(&changed));
+        changed = base.clone();
+        changed.settings.instructions = "A newer instruction".into();
+        assert!(!accepts(&changed));
+        changed = base.clone();
+        changed.location = Some(Location::default());
+        assert!(!accepts(&changed));
+        changed = base.clone();
+        changed.messages.pop();
+        changed
+            .messages
+            .push(Message::user("New goal".into(), 4).into());
+        assert!(!accepts(&changed));
+        changed = base.clone();
+        changed
+            .messages
+            .push(Message::reply(base.settings.clone(), 5).into());
+        assert!(!accepts(&changed));
     }
     #[test]
     fn converting_uses_the_last_real_question_on_this_installation_only() {

@@ -64,14 +64,19 @@ impl Studio {
     ) -> Result<(), String> {
         let ws = self.ws_mut();
         let file = ws.flows.as_mut().ok_or("Workflow unavailable.")?;
+        let sent_by = if binding.prompt.is_some() {
+            domain::TurnSource::Workflow
+        } else {
+            domain::TurnSource::User
+        };
         let (message, mut settings, location, draft) = if let Some(prompt) = binding.prompt.take() {
             let chat = binding
                 .conversation_id
                 .as_deref()
                 .and_then(|id| ws.store.get(id))
                 .ok_or("Chat unavailable.")?;
-            if chat.running().is_some() {
-                return Err("The chat started another reply.".into());
+            if !binding.accepts_source(chat) {
+                return Err("The conversation changed. The workflow prompt was not sent.".into());
             }
             (
                 Submission::from(prompt.as_str()),
@@ -125,6 +130,7 @@ impl Studio {
             ws.store.insert(chat)?;
         }
         let options = RunOptions {
+            sent_by,
             workflow_assistant: binding.request["workflowAssistant"] == true,
             mission: binding.request.get("mission").cloned(),
             ..Default::default()
@@ -333,8 +339,14 @@ impl Studio {
             }
         } else {
             let previous = f.previous.clone();
+            let converted = f
+                .view
+                .read(cx)
+                .chat_role(&previous)
+                .is_some_and(|role| role.owned);
             self.leave_flows(cx);
             if !previous.is_empty()
+                && !converted
                 && (self.ws().store.get(&previous).is_some()
                     || self
                         .ws()

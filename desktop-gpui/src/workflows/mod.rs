@@ -77,6 +77,10 @@ pub enum Event {
         workflow: Value,
     },
     DraftChanged(Value),
+    Convert {
+        kind: Kind,
+        chat: Arc<Chat>,
+    },
     Bound(Binding),
     BindFailed {
         document_id: String,
@@ -208,10 +212,11 @@ impl Workflows {
         cx.subscribe_in(
             &conversion,
             w,
-            |s, _, choice: &navigation::ConvertTo, _, cx| {
-                if let Err(message) = s.convert(choice.kind, &choice.chat, cx) {
-                    cx.emit(Event::Flash(message))
-                }
+            |_, _, choice: &navigation::ConvertTo, _, cx| {
+                cx.emit(Event::Convert {
+                    kind: choice.kind,
+                    chat: choice.chat.clone(),
+                })
             },
         )
         .detach();

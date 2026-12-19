@@ -340,6 +340,22 @@ impl Studio {
                     self.schedule_save(w, cx)
                 }
             }
+            Event::Convert { kind, chat } => {
+                let ws = self.ws();
+                let (Some(view), Some(current)) = (ws.workflow_view(), ws.selected()) else {
+                    return;
+                };
+                if ws.workflow_mode()
+                    || ws.page != Page::Chats
+                    || !workflows::Binding::can_convert(&chat, current)
+                {
+                    self.warn("The conversation changed. Open the menu again.", cx);
+                    return;
+                }
+                if let Err(e) = view.update(cx, |v, cx| v.convert(kind, current, cx)) {
+                    self.warn(e, cx);
+                }
+            }
             Event::Bound(binding) => {
                 if let Err(e) = self.finish_binding(binding, w, cx) {
                     self.warn(e, cx)

@@ -76,6 +76,10 @@ mod platform {
         session.try_send(None).unwrap();
         let (service, events) = WorkflowService::desktop(client.clone(), host.clone(), rx);
         assert!(index(&events, "local").await.summaries.is_empty());
+        assert_eq!(
+            service.export().await.unwrap().unwrap(),
+            json!({"docs":[],"events":{}})
+        );
         let id = new_id();
         let original = new_definition("Local", json!({"kind":"user"}), millis()).unwrap();
         service.send(A::Watch(vec![id.clone()])).unwrap();
@@ -89,6 +93,12 @@ mod platform {
             .unwrap();
         assert_eq!(response(&events, &id).await.unwrap()["revision"], 1);
         assert_eq!(open(&events, &id).await.doc.revision, 1);
+        let archived = service.export().await.unwrap().unwrap();
+        assert_eq!(archived["docs"][0]["id"], id);
+        assert_eq!(archived["docs"][0]["body"]["name"], "Local");
+        assert!(archived["docs"][0].get("seq").is_none());
+        assert!(archived.get("leases").is_none());
+        let expired_export = service.export();
         let a = Relay::pair(&relay.origin, &host, &relay.key, None)
             .await
             .unwrap();
@@ -99,6 +109,7 @@ mod platform {
         session.try_send(Some(a.clone())).unwrap();
         assert!(matches!(event(&events).await, U::Clear));
         assert_eq!(index(&events, "relay").await.summaries[&id].title, "Local");
+        assert!(expired_export.await.is_err());
         let mut remote = second
             .one(&id)
             .await
@@ -152,6 +163,16 @@ mod platform {
         let opened = open(&events, &run).await;
         assert_eq!(opened.events.len(), 1);
         assert_eq!(opened.seq, 1);
+        let archived = service.export().await.unwrap().unwrap();
+        assert_eq!(archived["docs"].as_array().unwrap().len(), 2);
+        assert_eq!(archived["events"][&run], json!(opened.events));
+        assert!(
+            archived["docs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|doc| doc.get("seq").is_none())
+        );
         let mut active = opened.doc.run().unwrap();
         let question = new_id();
         active.questions.push(RunQuestion {

@@ -122,6 +122,24 @@ impl WorkflowService {
     pub fn driven_runs(&self) -> usize {
         self.driven.load(Ordering::Acquire)
     }
+    /// Enqueue immediately, preserving this generation even if the caller
+    /// awaits its result only after flushing other workspace changes.
+    pub fn export(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Option<serde_json::Value>, String>> + use<> {
+        let generation = self.generation.clone();
+        let original = generation.load(Ordering::Acquire);
+        let (tx, rx) = async_channel::bounded(1);
+        let sent = self.input.try_send((original, WorkflowAction::Export(tx)));
+        async move {
+            sent.map_err(|_| "The workflow service stopped.".to_string())?;
+            let result = rx.recv().await;
+            if generation.load(Ordering::Acquire) != original {
+                return Err("The workspace changed during export.".into());
+            }
+            result.map_err(|_| "Workflow export was interrupted.".to_string())?
+        }
+    }
     /// Queue without blocking the GPUI window. Each write returns a Response event.
     pub fn send(&self, command: WorkflowAction) -> Result<(), String> {
         self.input
@@ -346,6 +364,23 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                     Ok(())
                 }
                 WorkflowAction::Refresh => service.refresh(context).await,
+                WorkflowAction::Export(tx) => {
+                    if let Some(store) = service.store.as_ref() {
+                        let read = store.export_task();
+                        let job = async move {
+                            if !tx.is_closed() {
+                                let _ = tx.try_send(read.await.map(Some));
+                            }
+                        };
+                        #[cfg(target_family = "wasm")]
+                        wasm_bindgen_futures::spawn_local(job);
+                        #[cfg(not(target_family = "wasm"))]
+                        tokio::spawn(job);
+                    } else {
+                        let _ = tx.try_send(Ok(None));
+                    }
+                    Ok(())
+                }
                 WorkflowAction::Watch(ids) => service.watch(context, ids).await,
                 change => service.change(context, change).await,
             };

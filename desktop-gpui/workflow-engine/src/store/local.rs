@@ -70,10 +70,12 @@ struct Stored {
     #[serde(default)]
     seq: u64,
 }
+#[derive(Clone)]
 struct Entry {
     changed_at: u64,
     summary: WorkflowSummary,
 }
+#[derive(Clone)]
 pub(super) struct Local {
     client: Client,
     environment_id: String,

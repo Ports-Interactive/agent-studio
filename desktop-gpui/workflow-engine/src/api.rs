@@ -10,6 +10,9 @@ use studio_relay::Presence;
 #[derive(Clone)]
 pub enum WorkflowAction {
     Refresh,
+    /// Private request channel, so exporting a chat archive never changes the
+    /// current editor, watched documents, driver state or event cursors.
+    Export(async_channel::Sender<Result<Option<Value>, String>>),
     /// Replace the current set of watched documents. Include open child runs.
     Watch(Vec<String>),
     Save {

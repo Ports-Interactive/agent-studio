@@ -107,6 +107,55 @@ fn relay_error(e: studio_relay::Error) -> String {
     e.to_string()
 }
 impl WorkflowStore {
+    /// The service can continue to poll, write and renew leases as an archive
+    /// reads the captured local index or the existing verified relay session.
+    /// Never expose a second writable store to a caller.
+    pub(crate) fn export_task(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + use<> {
+        let mut reader = Self(match &self.0 {
+            Backend::Remote(relay) => Backend::Remote(relay.clone()),
+            #[cfg(not(target_family = "wasm"))]
+            Backend::Local(local) => Backend::Local(local.clone()),
+        });
+        async move { reader.export_all().await }
+    }
+
+    /// Same format as the public 1.x workflow export. Live leases, local
+    /// checkpoints and document sequence cursors stay with the service.
+    pub async fn export_all(&mut self) -> Result<Value, String> {
+        let ids: Vec<_> = self.list(0).await?.docs.into_iter().map(|d| d.id).collect();
+        if ids.is_empty() {
+            return Ok(serde_json::json!({"docs":[],"events":{}}));
+        }
+        let after = ids.iter().map(|id| (id.clone(), 0)).collect();
+        let read = self.read(&ids, &after).await?;
+        let mut missing = after;
+        if read.events.keys().any(|key| !missing.contains_key(key)) {
+            return Err("Unexpected workflow events.".into());
+        }
+        let mut docs = Vec::with_capacity(read.docs.len());
+        for item in read.docs {
+            if missing.remove(&item.doc.id).is_none() {
+                return Err("Duplicate workflow document.".into());
+            }
+            let events = read.events.get(&item.doc.id).map_or(&[][..], Vec::as_slice);
+            if events.len() as u64 != item.seq
+                || events
+                    .iter()
+                    .enumerate()
+                    .any(|(index, e)| e.seq != index as u64 + 1)
+            {
+                return Err("Workflow history is incomplete.".into());
+            }
+            docs.push(item.doc);
+        }
+        if !missing.is_empty() {
+            return Err("The workflow list changed. Try again.".into());
+        }
+        Ok(serde_json::json!({"docs":docs,"events":read.events}))
+    }
+
     pub fn remote(relay: Relay) -> Result<Self, String> {
         if !relay.is_connected() || relay.initial_revision().workflows.is_none() {
             return Err("The workspace has no workflow store.".into());

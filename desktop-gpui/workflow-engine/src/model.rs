@@ -11,7 +11,7 @@ fn object() -> Value {
 fn optional_boolean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     Ok(Value::deserialize(d)?.as_bool())
 }
-fn present_value<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn present_value<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<WorkflowValue>, D::Error> {
     WorkflowValue::deserialize(d).map(Some)

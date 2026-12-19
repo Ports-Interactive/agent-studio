@@ -44,7 +44,11 @@ pub(super) struct Event {
     pub kind: String,
     #[serde(default)]
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::model::present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub payload: Option<crate::WorkflowValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -232,6 +236,22 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_queued_json_null_does_not_turn_into_missing_data() {
+        for (wire, present) in [
+            (r#"{"kind":"watch","payload":null}"#, true),
+            (r#"{"kind":"watch"}"#, false),
+        ] {
+            let event: Event = serde_json::from_str(wire).unwrap();
+            assert_eq!(event.trigger("start").payload.is_some(), present);
+            let restored = serde_json::to_value(&event).unwrap();
+            assert_eq!(restored.get("payload").is_some(), present);
+            if present {
+                assert!(restored["payload"].is_null());
+            }
+        }
+    }
+
     #[test]
     fn nested_watch_jobs_survive_restarting_in_another_private_workspace() {
         let branch = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));

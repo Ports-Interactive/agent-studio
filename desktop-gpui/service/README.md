@@ -45,4 +45,13 @@ node service/verify.mjs --gpui
 
 With a cached Playwright Chromium, `--renderer` also checks the closed network policy, data textures, a large synthetic asymmetric model spanning multiple pipe frames, eight distinct images and a cache hit after a restart without the renderer.
 
-These tests exercise native processes against synthetic accounts. They cannot certify an installed service manager, production pairing, real provider logins or Linux execution on a Windows build machine.
+These tests exercise native processes against synthetic accounts. They cannot certify an installed service manager, production pairing or real provider logins.
+
+### Linux checks on 2026-12-19
+
+A disposable Rust 1.100.1 toolchain on Windows cross-built the standalone executable and fixture CLI for `x86_64-unknown-linux-gnu`, using Zig 0.15.2 as linker with a glibc 2.36 target and Debian ALSA libraries. An isolated QEMU TCG guest booted a Debian 6.1.0-50 cloud kernel with a RAM filesystem and loopback. No host disk, physical network adapter, account data or installed provider was available to the guest.
+
+- The normal `.studio-service` path used a fresh synthetic key file, an explicit `STUDIO_GPUI_PROFILE` and a loopback relay. The probe, missing service switch (exit 2), invalid settings, refusal of a populated unmarked directory (exit 1), computer registration, second-writer refusal, SIGTERM and two restarts passed. The fixture checked the profile JSON and captured output for leakage of its synthetic key.
+- The separate `.studio-qa` path used Node 24.19.0 and the Linux build of the synthetic CLI. The same verification body as `node service/verify.mjs` ran against the repository relay, substituting prebuilt executables for the build step. It covered key rotation, a typed remote Codex job, wrong-account and stale-job rejection, queue retry, an outage followed by cancellation, static workflows, the disabled-renderer error, loss of the host after commit and duplicate prevention.
+
+This was emulated Linux execution. The Windows renderer passed separately. Linux Chromium, systemd integration, deployment, installed providers and production services remain unverified.

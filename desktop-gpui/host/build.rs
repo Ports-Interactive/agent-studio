@@ -531,6 +531,7 @@ fn mirror(from: &Path, to: &Path) {
 }
 
 mod history_build;
+mod screen_values_build;
 
 fn import_history(text: &mut String) {
     *text = text.replace("\r\n", "\n");
@@ -711,6 +712,7 @@ fn main() {
     );
     syn::parse_file(&source).expect("recovered workspace adapter");
     write(&file, source);
+    screen_values_build::adapt(&target);
     // Shutdown permanently rejects later MCP calls. A failed installer must
     // leave the running desktop usable, so share only the retirement body.
     let calls = target.join("screens/mcp.rs");

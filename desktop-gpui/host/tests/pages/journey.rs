@@ -25,6 +25,37 @@ fn tool(host: &Client, connection: &str, prompt: &str, kind: &str, key: &str) ->
     latest[key].clone()
 }
 
+// The internal carrier is JSON text. Screen files still contain ordinary
+// 1.x JSON, including after a sibling edit, a refused save and a clear.
+fn saved_values(host: &Client, root: &Path, id: &Value) {
+    let path = root
+        .join("screens")
+        .join(format!("{}.data.json", id.as_str().unwrap()));
+    let manage = |request: Value| call(host, "manage_screen", json!({"request":request}));
+    let save = |text: &str| json!({"op":"save","id":id,"key":"data","encoded":true,"value":text});
+    for depth in [124, 126, 127, 129, 8192] {
+        let data = format!("{}42{}", "[".repeat(depth), "]".repeat(depth));
+        manage(save(&data));
+        manage(json!({"op":"save","id":id,"key":"sibling","value":"false"}));
+        let original = std::fs::read_to_string(&path).unwrap();
+        let expected = format!(r#"{{"data":{data},"sibling":"false"}}"#);
+        assert_eq!(original, expected);
+        assert_eq!(manage(json!({"op":"load","id":id}))["values"], expected);
+        for invalid in [data.replace("42]", "42,]"), format!("{data}[]")] {
+            let why = error(host, "manage_screen", json!({"request":save(&invalid)}));
+            assert!(why.contains("unreadable"), "{why}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        }
+        manage(save(" null "));
+        assert_eq!(
+            manage(json!({"op":"load","id":id}))["values"],
+            json!({"sibling":"false"})
+        );
+    }
+    manage(json!({"op":"save","id":id,"key":"sibling","value":null}));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
+}
+
 pub(super) fn journey(host: &Client, connection: &str, root: &Path) {
     let visual = tool(
         host,
@@ -125,6 +156,7 @@ pub(super) fn journey(host: &Client, connection: &str, root: &Path) {
     assert!(manage(json!({"op":"load","id":id}))["values"]
         .get("count")
         .is_none());
+    saved_values(host, root, id);
     let started = manage(json!({"op":"start","id":id,"action":"count","keep":true}));
     let job = started["id"].as_str().unwrap();
     let (mut after, mut output) = (0u64, String::new());

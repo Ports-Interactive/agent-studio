@@ -263,7 +263,13 @@ impl Element for &'static str {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(SharedString::new_static(self), None, window, cx);
+        let layout_id = state.layout(
+            SharedString::new_static(self),
+            None,
+            Pixels::ZERO,
+            window,
+            cx,
+        );
         (layout_id, state)
     }
 
@@ -329,7 +335,7 @@ impl Element for SharedString {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(self.clone(), None, window, cx);
+        let layout_id = state.layout(self.clone(), None, Pixels::ZERO, window, cx);
         (layout_id, state)
     }
 
@@ -369,6 +375,7 @@ pub struct StyledText {
     runs: Option<Vec<TextRun>>,
     delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
     delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
+    tracking: Pixels,
     layout: TextLayout,
 }
 
@@ -380,8 +387,17 @@ impl StyledText {
             runs: None,
             delayed_highlights: None,
             delayed_font_family_overrides: None,
+            tracking: Pixels::ZERO,
             layout: TextLayout::default(),
         }
+    }
+
+    /// Change the spacing between shaped clusters of a display label.
+    /// A zero adjustment keeps the shared layout intact. Text truncation,
+    /// when requested, is still decided using the original advances.
+    pub fn with_tracking(mut self, tracking: Pixels) -> Self {
+        self.tracking = tracking;
+        self
     }
 
     /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
@@ -547,7 +563,9 @@ impl Element for StyledText {
             Self::apply_font_family_overrides(runs, overrides);
         }
 
-        let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
+        let layout_id = self
+            .layout
+            .layout(self.text.clone(), runs, self.tracking, window, cx);
         (layout_id, ())
     }
 
@@ -607,6 +625,7 @@ pub(crate) struct TextMeasure {
     font_size: Pixels,
     line_height: Pixels,
     scale_factor: f32,
+    tracking: Pixels,
     font_generation: usize,
     element_state: TextLayout,
 }
@@ -619,6 +638,7 @@ impl TextMeasure {
             || self.font_size != previous.font_size
             || self.line_height != previous.line_height
             || self.scale_factor != previous.scale_factor
+            || self.tracking != previous.tracking
             || self.font_generation != previous.font_generation
             || self.runs != previous.runs
             || self.text_style != previous.text_style
@@ -752,7 +772,7 @@ impl TextMeasure {
         let len = text.len();
 
         // Text that fails to shape is measured as empty.
-        let (lines, len) = window
+        let (mut lines, len) = window
             .text_system()
             .shape_text(
                 text,
@@ -765,6 +785,13 @@ impl TextMeasure {
             .map(|lines| (lines, len))
             .unwrap_or_default();
 
+        if self.tracking != Pixels::ZERO {
+            for line in &mut lines {
+                line.layout =
+                    line.layout
+                        .with_tracking(&line.text, self.tracking, text_style.line_clamp);
+            }
+        }
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);
@@ -813,12 +840,15 @@ impl TextLayout {
         &self,
         text: SharedString,
         runs: Option<Vec<TextRun>>,
+        tracking: Pixels,
         window: &mut Window,
         _: &mut App,
     ) -> LayoutId {
+        let mut measure = self.measurement(text, runs, window);
+        measure.tracking = tracking;
         window.request_keyed_measure(
             &crate::Style::default(),
-            self.measurement(text, runs, window),
+            measure,
             TextMeasure::reuse_measurement,
             TextMeasure::measure,
         )
@@ -850,6 +880,7 @@ impl TextLayout {
             font_size,
             line_height,
             scale_factor: window.scale_factor(),
+            tracking: Pixels::ZERO,
             font_generation: window.text_system().font_generation(),
             element_state: self.clone(),
         }

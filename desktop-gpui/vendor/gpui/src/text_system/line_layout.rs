@@ -494,6 +494,76 @@ pub struct WrapBoundary {
 }
 
 impl WrappedLineLayout {
+    /// Preserve the shaper's glyphs, kerning and visual order while changing
+    /// the gap between clusters. Keeps a cached untracked layout immutable.
+    /// Text must be the source string for this layout.
+    pub fn with_tracking(
+        self: &Arc<Self>,
+        text: &str,
+        tracking: Pixels,
+        max_lines: Option<usize>,
+    ) -> Arc<Self> {
+        use unicode_segmentation::UnicodeSegmentation;
+
+        if tracking == Pixels::ZERO
+            || !f32::from(tracking).is_finite()
+            || text.is_empty()
+            || text.len() != self.len()
+        {
+            return self.clone();
+        }
+
+        // A combining mark or joiner may have a separate byte index even
+        // when the font emitted several glyphs for a single grapheme.
+        let graphemes: SmallVec<[usize; 32]> = if text.is_ascii() {
+            SmallVec::new()
+        } else {
+            text.grapheme_indices(true).map(|(i, _)| i).collect()
+        };
+        let source = &*self.unwrapped_layout;
+        let mut runs = source.runs.clone();
+        let mut prior = None;
+        let mut offset = Pixels::ZERO;
+        for run in &mut runs {
+            for glyph in &mut run.glyphs.glyphs {
+                if glyph.index >= text.len() {
+                    return self.clone();
+                }
+                let index = if graphemes.is_empty() {
+                    glyph.index
+                } else {
+                    graphemes.partition_point(|&start| start <= glyph.index)
+                };
+                if prior
+                    .replace(index)
+                    .is_some_and(|previous| previous != index)
+                {
+                    offset += tracking;
+                }
+                glyph.position.x += offset;
+            }
+        }
+        if offset == Pixels::ZERO {
+            return self.clone();
+        }
+        let unwrapped_layout = Arc::new(LineLayout {
+            runs,
+            width: (source.width + offset).max(Pixels::ZERO),
+            ..*source
+        });
+        let wrap_width = self.wrap_width;
+        let wrap_boundaries = match wrap_width {
+            Some(width) if width < unwrapped_layout.width => unwrapped_layout
+                .compute_wrap_boundaries(text, width, max_lines, &mut WrapScratch::default()),
+            _ => SmallVec::new(),
+        };
+        Arc::new(Self {
+            unwrapped_layout,
+            wrap_boundaries,
+            wrap_width,
+        })
+    }
+
     /// The length of the underlying text, in utf8 bytes.
     pub fn len(&self) -> usize {
         self.unwrapped_layout.len

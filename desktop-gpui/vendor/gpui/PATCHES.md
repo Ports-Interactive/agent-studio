@@ -43,6 +43,17 @@ sprites at paint time. Layout, shapes, hitboxes and semantic bounds stay
 fixed. The default matrix is identity. Reduced motion returns immediately.
 Only the initial 120 ms of each press or release asks for another frame.
 
+## Display label tracking
+
+`StyledText::with_tracking` is opt-in for short display labels. Each
+new measurement moves the shaped clusters of an unmodified copy by
+the requested number of pixels between clusters, reflowing the result
+when needed. Every span in a grapheme shares the same translation. Cached
+untracked lines, shaping, kerning, source indices and advances inside a
+cluster are unchanged. A zero adjustment retains the shared line.
+Input fields, truncating labels, chat bodies and code do not opt in.
+Run `cargo test --test tracking` from the app.
+
 ## Scope
 
 The import preserves `src/`, `build.rs`, `resources/`, `README.md`, `tests/`, `test_fonts/`

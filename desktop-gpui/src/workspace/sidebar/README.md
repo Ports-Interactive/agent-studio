@@ -49,16 +49,45 @@ The grouped journey seeds 112 conversations in an isolated loopback workspace. I
 
 The reset journey starts with two archived, held resets with due snoozes. It checks distinct 44-pixel touch regions and dismissal of both kinds of reminder, cancellation of a different chat after the phone dismissed one, history, a phone-confirmed deletion, desktop cancel and confirmation, and preservation of the other chat on disk and on both replicas. The original stale-upsert failure appeared in the disposable product-W9pGT7 run. Targeted regressions include deleting during a save, re-creating the same ID, acknowledging an older revision, replaying an earlier poll and permitting a later update.
 
+## Touch drawer and responsive widths
+
+The Viewer draws the conversation sidebar as a drawer through 650 CSS pixels. At 651–760 it is pinned beside an unframed conversation. At 761 and above the conversation uses the same 12px gutters as a 1.x card. The 4px resize grip sits inside that leading gutter. Toolbar actions in a card fold at the reference 40em, earlier for large text. With the sidebar pinned and the viewport short (touch input, landscape, at most 500px high), the composer and action menu keep their phone behavior. Tapping Write a message expands the editor. Tapping outside returns to the resting composer and retains the draft. This is an intentional improvement to the 1.x 844×390 layout, where a three-line editor left little besides the reply footer in view. A conventional desktop keeps its editor and Enter behavior.
+
+`swipe.rs` implements the single-finger edge, axis lock, release speed and distance rules in the 1.x drawer. `pointer.rs` observes the raw movement before GPUI axis locking and prediction. A second finger and browser cancellation roll back to the prior state. A claimed pan consumes pointerup to prevent the GPUI recognizer treating the next tap as a request to stop a fling. The rationale and removal check are in `vendor/gpui_platform_web/PATCHES.md`. `gesture.rs` keeps navigation and focus in GPUI. The panel follows the finger and glides the remaining distance on release unless reduced motion is on. Buttons move it immediately. A revealed sidebar traps keyboard traversal, Escape closes it and restores focus, and the 44px buttons remain available without gestures. `controls/pan.rs` lets modal surfaces, popovers and horizontal content keep their gestures. An edge swipe is available once the inner view returns to its leading edge.
+
+### Reproduction
+
+From the repository root with the production Svelte build in `build`, run `node desktop-gpui/src/workspace/sidebar/reference.mjs`. It starts a private relay on loopback for each width and uses only synthetic accounts and the existing large-workspace fixture. The original Viewer sees the reference machine offline. The GPUI journey below pairs a real temporary GPUI host with a synthetic Codex process and the same reference transcript. Test conversation and location IDs belong only to that isolated workspace.
+
+After building both GPUI targets, run these from `desktop-gpui`.
+
+```powershell
+node qa/workspace-native.mjs --drawer
+node qa/workspace-native.mjs --reading --web-only
+node qa/workspace-native.mjs --recovery
+node qa/workspace-native.mjs --content --native-only
+```
+
+`--drawer` uses actual taps, Chromium CDP touch input and synthetic PointerEvents for WebKit pans. It exercises 320, 390, 650, 651, 760 and 761px widths, rotation to 844×390, button geometry, gesture ownership, short and cancelled drags, secondary touch, release, immediate tap, Tab traversal, Escape, reduced motion, toolbar menus, project headings and a horizontally scrollable comparison. `--reading` also checks presentation and visible prose through rotation on a 997-turn transcript. The native journeys use an isolated Windows desktop. Browser emulation cannot establish behavior of Safari on real hardware, system back navigation, the iOS keyboard or safe areas. Use the device checklist in `desktop-gpui/README.md` before replacing the Svelte Viewer.
+
+The comparison test exercises both horizontal edges. In the first failure, predicted motion exceeded the available space by about 27px. The finger stopped, the grid clipped the translation and the normal correction on release pulled it back again. The web platform now predicts vertical movement only. The regression repeats a simulated 27px lead in both directions and checks actual post-layout column positions. A render-time scroll handle can still contain an unclamped request.
+
+After rotation, the driver selects both draft lines and deletes them before the browser's textarea catches up. It composes Japanese text through CDP on Chromium and synthetic composition events on WebKit. It checks that both missing glyphs reach canvas fallback, then copies and pastes a Unicode string with an emoji, skin tone and line break through an isolated in-memory clipboard. A second selection and Delete occur in one task against a nonempty, stale textarea. GPUI handles the deletion only while synchronization is pending, composition is inactive, the textarea has no new selection or edits, the caret sits at the requested boundary and the editor has a selection. Playwright's WebKit keyboard insertion can translate a line break to Enter at tablet widths, so both pastes dispatch a clipboard event.
+
 ## Evidence in the isolated QA lab
 
-| Journey                    | Result                                                                                                      |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `--sidebar`                | product-HAJZDb passed on Windows, Chromium and WebKit, including decoded moving and stationary mark pixels. |
-| `--sidebar-groups`         | product-stbrHg passed on all three.                                                                         |
-| `--navigation`             | product-GR1Sum passed on all three.                                                                         |
-| `--limits`                 | product-IvyRWK passed with two app restarts.                                                                |
-| `--paired-limits`          | product-7VR81p and product-HT2ySH passed on all three.                                                      |
-| `--alerts`                 | product-vt701V passed with a question, deep link and per-device unread changes.                             |
-| `--composition --web-only` | product-s6rVpo passed in both browser engines.                                                              |
+| Journey                    | Result                                                                                                                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--sidebar`                | product-HAJZDb passed on Windows, Chromium and WebKit, including decoded moving and stationary mark pixels.                                                                |
+| `--sidebar-groups`         | product-stbrHg passed on all three.                                                                                                                                        |
+| `--navigation`             | product-GR1Sum passed on all three.                                                                                                                                        |
+| `--limits`                 | product-IvyRWK passed with two app restarts.                                                                                                                               |
+| `--paired-limits`          | product-7VR81p and product-HT2ySH passed on all three.                                                                                                                     |
+| `--alerts`                 | product-vt701V passed with a question, deep link and per-device unread changes.                                                                                            |
+| `--composition --web-only` | product-w56l0n passed in both browser engines after separating the Model and Reasoning touch regions.                                                                      |
+| `--drawer`                 | product-VvrJWT passed all six widths in both browser engines. Chromium used OffscreenCanvas and WebKit used a detached canvas. Both rendered distinct Japanese characters. |
+| `--reading --web-only`     | product-ltyEOO passed in both engines with visible prose in landscape and retained reading position through rotation.                                                      |
+| `--recovery`               | product-UoAbfo passed at 690×530 on the hidden Windows desktop, including the Search placeholder and folded toolbar.                                                       |
+| `--content --native-only`  | product-e94V5W passed with the keyboard divider, docked previews and native WebView2.                                                                                      |
 
 The 1.x comparison used a synthetic local desktop transport at desktop and phone dimensions. An earlier private Windows QA build also exercised the mail overlay with a synthetic broker snapshot and a stale revision. The visible envelope progressed from moving to stationary, cleared on read, and stayed clear after the stale snapshot. The temporary injection was removed. These journeys establish neither live broker or provider behavior nor physical iPhone acceptance. No installed workspaces, provider sessions or credentials were used.

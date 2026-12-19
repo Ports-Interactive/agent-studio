@@ -25,6 +25,8 @@ A `Prepare` ticket requires saving drafts and conversations and publishing them 
 
 Retain the token from `Browser::listen`. A dropped listener removes its callbacks. `Event::Foreground` updates the view lease and `Event::Open` enters the router. Reapply `badge` after a checkpoint because a background notification can change the displayed count. In the notification settings panel check `supported` and `permission`, refresh while visible on return and every `REFRESH_MS`, and skip refresh while `busy`. Call `push(&relay, Action::Enable)` directly in the button handler **before** spawning the returned future. Safari needs the gesture for permission. Use `Action::Disable` to revoke on the relay before unsubscribing, and `Action::Test` only on the user's request. Drop settings and retire the relay on workspace change. Never log subscription objects.
 
+When the permission is blocked, the control stays disabled until the permission changes in device settings. A refresh on focus or visibility change picks up the new permission. Revocation takes effect when the relay acknowledges the DELETE. If browser cleanup fails, keep the device off and show the returned warning. A browser that opts in again can reuse a still-valid subscription.
+
 The shell cache holds only the named public files of the build. It checks the digest of each asset, rejects redirects and private responses, and discards failed updates. A scope's old caches can be cleaned without touching Svelte, another GPUI install or its optional fonts. Navigation to a chat carries its identifier in a fragment. The worker focuses a matching app window without navigating away from its draft.
 
 ## Verification
@@ -40,8 +42,17 @@ npx --no-install tsc -p desktop-gpui/alerts/tsconfig.json
 node desktop-gpui/alerts/tests/worker.mjs
 node desktop-gpui/alerts/browser-check.mjs
 node desktop-gpui/surfaces/browser-check.mjs
+node desktop-gpui/qa/notification-permissions.mjs
 ```
 
 The 29 Rust cases exercise pure state with synthetic data. No host, power command, chime or OS notification executes. The worker tests use a JavaScript VM and synthetic registration. The browser checks compile the Rust adapter to Wasm and run in fresh Chromium and mobile WebKit contexts. A real loopback worker installs and reloads offline after the local server closes. A second context uses intercepted HTTPS, synthetic permission and PushManager objects, and simulated relay replies. It checks stale session retirement, key rotation, expired subscriptions, request order, badge serialization, click routing and read receipts. No push service or external destination is contacted.
+
+The paired browser case connects two independent Wasm clients to a real 1.x relay in a temporary directory. The HTTPS test origin is intercepted in memory. Its only outbound transport is a fixed loopback connection. A local push sender checks urgency and captures the synthetic notices. The case covers the hold interval, lease expiry, stale reads on a second device, temporary and permanent delivery failures, retries, session rotation, seven-day expiry, re-enabling and delayed registration. A native bearer request to manage a browser subscription must fail.
+
+On Windows, Playwright intercepts WebKit requests before their HttpOnly cookie is attached. This proxy uses only the fresh context’s cookie for the requested API path, after checking the origin, path and Secure and HttpOnly flags. It checks SameSite=Strict on the real response header because this WebKit build reports the cookie as SameSite=None. The separate loopback tests exercise the browser’s network layer directly.
+
+The app-level journey needs a freshly built GPUI web bundle. It composes the release notification bridge with the same app entry point, serves it inside the intercepted origin and drives the regular GPUI settings. It checks disabled and pending controls, opt-in, test, revocation, failed cleanup, re-enablement, an unsent draft, opening another chat via the worker, expired login and badge clearing. It does not expose test controls on the release path. Permissions, registration, badges, vendor delivery and the system notification UI are simulated.
+
+Playwright’s built-in service worker blocker on Chromium throws a SecurityError when it reads navigator.serviceWorker in a sandboxed iframe, even with an otherwise empty document. The isolated app case rejects real registration calls on the browser prototype and requires the synthetic registration and permission objects before starting the app. Every route is intercepted. The independent driver cases still use Playwright’s built-in blocker.
 
 Windows Playwright WebKit can return “WebKit encountered an internal error” on navigation with its network-emulation switch, before the worker receives a fetch. Closing the disposable listener tests offline startup in both engines. That WebKit build also attached a synthetic root cookie to an independent fetch with `credentials: 'omit'`, even without request interception. The checks compare this control and prove the relay's `Path=/v1` cookie reaches only the simulated API. No private response or failed update entered the shell cache. Physical iPhone behavior, real delivery, OS notifications and actual shutdown remain unverified.

@@ -8,6 +8,7 @@ use studio_alerts::{
 pub(super) struct System {
     pub(super) browser: Browser,
     pub(super) settings: Option<Settings>,
+    pub(super) changing: Option<Action>,
     listener: Option<Listener>,
     blurred: bool,
     refresh: u64,
@@ -120,6 +121,7 @@ impl Studio {
         // Call push in the click handler before the first await. In particular
         // WebKit ties the permission prompt to this exact user gesture.
         let result = alerts.platform.browser.push(&relay, action);
+        alerts.platform.changing = Some(action);
         alerts.platform.refresh = millis().saturating_add(REFRESH_MS);
         alerts.error = None;
         let stamp = alerts.stamp.clone();
@@ -130,6 +132,7 @@ impl Studio {
                 if a.stamp != stamp || !relay.is_connected() {
                     return;
                 }
+                a.platform.changing = None;
                 match result {
                     Ok(settings) => {
                         a.platform.settings = Some(settings);

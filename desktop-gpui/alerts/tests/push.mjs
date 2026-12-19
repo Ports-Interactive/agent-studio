@@ -9,7 +9,8 @@ const other = '298fe841-0876-4d15-a5c2-b260dd33ef84';
 
 // All browser objects used by the release bundle are local plain objects.
 // The test context also has serviceWorkers disabled and every route mocked.
-function synthetic({ chat, other }) {
+export function synthetic({ chat, other, subscription }) {
+  if (window.top !== window) return;
   window.log = [];
   const permission = {
     permission: 'default',
@@ -40,10 +41,11 @@ function synthetic({ chat, other }) {
       this.sub = {
         options: { applicationServerKey: options.applicationServerKey.buffer },
         toJSON() {
-          return { synthetic: true };
+          return subscription ?? { synthetic: true };
         },
         async unsubscribe() {
           log.push('unsubscribe');
+          if (manager.rejectUnsubscribe) throw Error('Simulated browser unsubscribe failure');
           manager.sub = null;
           return true;
         },
@@ -57,11 +59,13 @@ function synthetic({ chat, other }) {
     active: { scriptURL: new URL('sw.js', location.href).href },
     pushManager: manager,
     async getNotifications() {
-      return [
-        [chat, 99],
-        [other, 10],
-        [other, 11],
-      ].map(([conversationId, sentAt]) => ({
+      return (
+        current.alerts ?? [
+          [chat, 99],
+          [other, 10],
+          [other, 11],
+        ]
+      ).map(([conversationId, sentAt]) => ({
         data: { conversationId, sentAt },
         close() {
           log.push('close:' + sentAt);
@@ -71,8 +75,13 @@ function synthetic({ chat, other }) {
   };
   messages.getRegistration = async (scope) => {
     if (scope !== new URL('./', location.href).href) throw Error('Wrong registration');
+    if (current.delay) {
+      current.delayed = true;
+      await current.delay;
+    }
     return current;
   };
+  messages.register = async () => current;
   const set = (object, name, value) =>
     Object.defineProperty(object, name, { value, configurable: false });
   set(window, 'Notification', permission);
@@ -83,9 +92,20 @@ function synthetic({ chat, other }) {
     log.push('badge:' + n);
   });
   set(navigator, 'clearAppBadge', async () => log.push('badge:0'));
-  window.fixture = { permission, manager, current };
+  window.fixture = { permission, manager, current, worker: messages };
   const fetch = window.fetch.bind(window);
   set(window, 'fetch', (request, init) => {
+    if (subscription) {
+      const url = new URL(request instanceof Request ? request.url : request, location.href);
+      const credentials =
+        init?.credentials ?? (request instanceof Request ? request.credentials : 'same-origin');
+      if (
+        url.pathname.startsWith('/v1/') &&
+        (url.origin !== location.origin || credentials !== 'same-origin')
+      ) {
+        throw Error('Expected same-origin session request');
+      }
+    }
     if (request instanceof Request)
       log.push(
         request.method +
@@ -222,7 +242,12 @@ export async function push(context, wasm, release) {
     fixture.permission.next = 'denied';
   });
   assert.match(await invoke('enable'), /blocked/);
+  const attempts = (await log()).filter((x) => x === 'request').length;
+  assert.match(await invoke('enable'), /blocked/);
+  assert.equal((await log()).filter((x) => x === 'request').length, attempts);
   await page.evaluate(() => {
+    // Changed by the user outside the app.
+    fixture.permission.permission = 'default';
     fixture.permission.next = 'default';
   });
   assert.match(await invoke('enable'), /not enabled/);

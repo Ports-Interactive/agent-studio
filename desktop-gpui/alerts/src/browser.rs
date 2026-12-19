@@ -71,6 +71,8 @@ pub struct Settings {
     pub last_sent: Option<u64>,
     pub permission: String,
     pub expired: bool,
+    /// The relay has confirmed a change, even if browser cleanup failed.
+    pub warning: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -206,6 +208,9 @@ impl Browser {
         if !relay.is_connected() {
             return Err(SESSION.into());
         }
+        if action == Action::Enable && self.permission() == "denied" {
+            return Err(PERMISSION.into());
+        }
         if self.busy.replace(true) {
             return Err("Notifications are being updated.".into());
         }
@@ -287,7 +292,18 @@ impl Job {
             last_sent: state.last_sent,
             permission,
             expired,
+            warning: None,
         })
+    }
+    async fn unsubscribe(&self) -> Result<(), String> {
+        let reg = self.wait(registration()).await?;
+        if reg.is_object() {
+            let sub = self.wait(subscription(&reg)).await?;
+            if sub.is_object() && self.wait(unsubscribe(&sub)).await?.as_bool() != Some(true) {
+                return Err(FAILED.into());
+            }
+        }
+        Ok(())
     }
     async fn run(&self, action: Action, prompt: Option<Promise>) -> Result<Settings, String> {
         self.current()?;
@@ -318,21 +334,32 @@ impl Job {
                 }
                 let value = serde_json::from_str(&serialize(&sub).map_err(|_| FAILED)?)
                     .map_err(|_| FAILED)?;
-                self.relay
-                    .push_register(&value)
+                let received = self
+                    .relay
+                    .push_register_status(&value)
                     .await
                     .map_err(|e| e.to_string())?;
+                if let Some(status) = received {
+                    let status = serde_json::from_value(status)
+                        .map_err(|_| "Cannot read notification settings.")?;
+                    return self.settings(status).await;
+                }
             }
             Action::Disable => {
-                // Revoke on the server first. A browser unsubscribe can fail offline.
+                // Once the relay revokes delivery, a browser failure or a lost
+                // follow-up GET must not put the setting back to "Enabled".
                 self.relay.push_remove().await.map_err(|e| e.to_string())?;
-                let reg = self.wait(registration()).await?;
-                if reg.is_object() {
-                    let sub = self.wait(subscription(&reg)).await?;
-                    if sub.is_object() {
-                        self.wait(unsubscribe(&sub)).await?;
-                    }
-                }
+                let failed = self.unsubscribe().await.is_err();
+                self.current()?;
+                return Ok(Settings {
+                    enabled: false,
+                    unavailable: false,
+                    delivery_failed: false,
+                    last_sent: None,
+                    permission: permission().unwrap_or_else(|_| "default".into()),
+                    expired: false,
+                    warning: failed.then_some("Could not remove the browser subscription."),
+                });
             }
             Action::Test => {
                 self.relay.push_test().await.map_err(|e| e.to_string())?;

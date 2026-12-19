@@ -37,6 +37,27 @@ impl Driver {
         }
         Ok(())
     }
+    pub async fn pair(&mut self, device: &str, code: &str) -> Result<(), JsValue> {
+        let relay = Relay::pair("", device, code, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(previous) = self.relay.replace(relay) {
+            previous.retire();
+        }
+        self.view = View::default();
+        Ok(())
+    }
+    pub fn connected(&self) -> bool {
+        self.relay.as_ref().is_some_and(Relay::is_connected)
+    }
+    pub async fn disconnect(&self) -> Result<(), JsValue> {
+        self.relay
+            .as_ref()
+            .unwrap()
+            .disconnect()
+            .await
+            .map_err(|e| e.to_string().into())
+    }
     pub fn supported(&self) -> bool {
         self.browser.supported()
     }
@@ -75,10 +96,14 @@ impl Driver {
         let task = self.browser.push(self.relay.as_ref().unwrap(), a);
         future_to_promise(async move {
             let data = task.await?;
-            Ok(json!({
+            let mut response = json!({
                 "enabled":data.enabled,"unavailable":data.unavailable,"deliveryFailed":data.delivery_failed,
                 "lastSent":data.last_sent,"permission":data.permission,"expired":data.expired,
-            }).to_string().into())
+            });
+            if let Some(warning) = data.warning {
+                response["warning"] = warning.into();
+            }
+            Ok(response.to_string().into())
         })
     }
     pub fn publish(&mut self, id: &str, shown: bool) -> Promise {

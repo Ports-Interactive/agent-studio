@@ -1,5 +1,5 @@
 // Real Worker and Wasm checks on isolated origins. PushManager, Notification
-// and every relay response are synthetic. No request may leave the fixture.
+// and push delivery are synthetic. No request may leave the fixture.
 import { chromium, webkit, devices } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildAlerts } from './build.mjs';
 import { shell } from './tests/shell.mjs';
 import { push } from './tests/push.mjs';
+import { live } from './tests/paired.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const out = resolve('target/browser-check');
@@ -67,6 +68,11 @@ for (const engine of [chromium, webkit]) {
     console.log(
       engine.name(),
       'Wasm lease and event bridge, synthetic permission and subscription lifecycle passed',
+    );
+    await live(browser, options, wasm, release);
+    console.log(
+      engine.name(),
+      'two paired browser sessions, real 1.x leases and simulated push delivery passed',
     );
   } finally {
     await browser.close();

@@ -66,7 +66,7 @@ impl Studio {
             )
         };
         #[cfg(target_family = "wasm")]
-        let (busy, enabled, error) = {
+        let (busy, enabled, error, denied) = {
             if !self.ws().link.connected() {
                 return card.child(label("Connect to workspace sync first.", 13., p.muted));
             }
@@ -78,25 +78,31 @@ impl Studio {
                 ));
             }
             let settings = platform.settings.as_ref();
-            let enabled = settings.is_some_and(|v| v.enabled);
+            let permission = platform.browser.permission();
+            let denied = permission == "denied";
+            let enabled = permission == "granted" && settings.is_some_and(|v| v.enabled);
             let state = if enabled {
                 "Enabled on this device"
-            } else if platform.browser.permission() == "denied" {
+            } else if denied {
                 "Blocked in device settings"
             } else {
                 "Off on this device"
             };
             card = card.child(label(state, 13., p.muted));
-            let error = a.error.as_deref().or_else(|| {
-                if settings.is_some_and(|v| v.expired) {
-                    Some("Subscription expired. Enable notifications again.")
-                } else if settings.is_some_and(|v| v.unavailable || v.delivery_failed) {
-                    Some("Delivery temporarily unavailable.")
-                } else {
-                    None
-                }
-            });
-            (platform.browser.busy(), enabled, error)
+            let error = a
+                .error
+                .as_deref()
+                .or_else(|| settings.and_then(|v| v.warning))
+                .or_else(|| {
+                    if settings.is_some_and(|v| v.expired) {
+                        Some("Subscription expired. Enable notifications again.")
+                    } else if settings.is_some_and(|v| v.unavailable || v.delivery_failed) {
+                        Some("Delivery temporarily unavailable.")
+                    } else {
+                        None
+                    }
+                });
+            (platform.browser.busy(), enabled, error, denied)
         };
         let mut actions = row().w_full().flex_wrap().gap(zoom_px(6.));
         for (id, text) in [
@@ -115,6 +121,14 @@ impl Studio {
             if (testing && !enabled) || (id == "alerts-retry" && error.is_none()) {
                 continue;
             }
+            #[cfg(target_family = "wasm")]
+            let busy = busy || (id == "alerts-toggle" && denied);
+            #[cfg(target_family = "wasm")]
+            let text = if id == "alerts-toggle" && platform.changing == Some(Action::Enable) {
+                "Enabling…"
+            } else {
+                text
+            };
             actions = actions.child(
                 self.action(id, text, cx, move |s, w, cx| {
                     if busy {
@@ -153,7 +167,7 @@ impl Studio {
                 .when(testing || !enabled, |d| {
                     d.border_1().border_color(rgb(p.line))
                 })
-                .when(busy, |d| d.opacity(0.55).cursor_default())
+                .when(busy, |d| d.opacity(0.55).cursor_default().tab_index(-1))
                 .child(label(text, 12.5, p.txt)),
             );
         }

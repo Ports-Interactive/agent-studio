@@ -21,10 +21,21 @@ impl Relay {
 
     /// Supply the unwrapped result of PushSubscription.toJSON().
     pub async fn push_register(&self, subscription: &Value) -> Result<()> {
-        self.request("PUT", "v1/push", Body::json(subscription)?)
+        self.push_register_status(subscription).await.map(|_| ())
+    }
+
+    /// The 1.x PUT returns the subscription state it committed. An older
+    /// endpoint may acknowledge the request without returning that state.
+    pub async fn push_register_status(&self, subscription: &Value) -> Result<Option<Value>> {
+        let response = self
+            .request("PUT", "v1/push", Body::json(subscription)?)
             .await?
             .checked()?;
-        Ok(())
+        if response.bytes.is_empty() {
+            return Ok(None);
+        }
+        let status = response.json::<Value>()?;
+        Ok(status.get("enabled").is_some().then_some(status))
     }
 
     pub async fn push_remove(&self) -> Result<()> {

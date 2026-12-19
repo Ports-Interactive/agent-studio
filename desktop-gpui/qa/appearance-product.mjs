@@ -363,7 +363,13 @@ async function desktopZoom({ press, input, until, raw, saved, resize, automation
   );
   assert(Math.abs(restored.controls['time-' + id][1] - tail.controls['time-' + id][1]) < 1,
     'Receipt disclosure keeps the reading position');
-  const [x, y, w, h] = answer.reader.bounds;
+  // The first response frame can still have a differently sized editor.
+  // Address the settled reader, after both receipt layout changes.
+  const [x, y, w, h] = restored.reader.bounds;
+  console.log('Zoomed wheel bounds', JSON.stringify({
+    first: answer.reader.bounds, restored: restored.reader.bounds,
+    initial: answer.feed.max, extent: restored.feed.max,
+  }));
   input('wheel', x + w * 0.65, y + h * 0.58, 600);
   const earlier = await until(
     (s) => !s.reader.following && s.reader.jump && s.controls['jump-tail'],

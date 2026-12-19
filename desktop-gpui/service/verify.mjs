@@ -23,6 +23,11 @@ import { fixture, testDevice } from '../relay-client/tests/fixture.mjs';
 const folder = dirname(fileURLToPath(import.meta.url));
 const windows = process.platform === 'win32';
 const gpui = process.argv.includes('--gpui');
+const renderer = process.argv.includes('--renderer')
+  ? (await import('playwright')).chromium.executablePath()
+  : undefined;
+if (renderer)
+  assert(existsSync(renderer), 'Install the isolated Playwright Chromium browser first.');
 const release = process.argv.includes('--release');
 const target = resolve(
   process.env.CARGO_TARGET_DIR ?? (gpui ? join(folder, '../target') : join(folder, 'target')),
@@ -36,6 +41,21 @@ if (!gpui) {
   const args = ['build', '--locked', ...(release ? ['--release'] : [])];
   const proc = spawn('cargo', args, { cwd: folder, stdio: 'inherit', windowsHide: true });
   assert.equal((await once(proc, 'exit'))[0], 0);
+}
+if (renderer) {
+  const tmp = join(folder, 'target', 'renderer-test');
+  mkdirSync(tmp, { recursive: true });
+  const check = spawn(
+    'cargo',
+    ['test', '--locked', '--lib', 'isolated_browser_accepts', '--', '--ignored'],
+    {
+      cwd: folder,
+      windowsHide: true,
+      stdio: 'inherit',
+      env: { ...process.env, STUDIO_RENDER_TEST: renderer, TEMP: tmp, TMP: tmp, TMPDIR: tmp },
+    },
+  );
+  assert.equal((await once(check, 'exit'))[0], 0);
 }
 const executables = await build();
 const parent = join(folder, 'target');
@@ -333,6 +353,99 @@ async function interruption(environment, settings) {
   assert.equal(calls(), 3, 'A transient outage while running must not launch a new turn.');
 }
 
+async function viewsJob(environment, args) {
+  const id = randomUUID();
+  await peer.call('v1/jobs', {
+    source: peer.environment,
+    target: environment,
+    id,
+    method: 'toolOutputModelViews',
+    args,
+  });
+  return until(async () => {
+    const row = await peer.call('v1/jobs/' + id);
+    return ['error', 'complete', 'cancelled'].includes(row.status) && row;
+  }, 'a model view response');
+}
+async function unavailableRenderer(environment, settings) {
+  const time = new Date().toISOString();
+  const text = '[models]';
+  const id = randomUUID();
+  const conversationId = randomUUID();
+  const assistantId = randomUUID();
+  await patch([
+    {
+      id: conversationId,
+      title: 'Two small models',
+      settings,
+      createdAt: time,
+      updatedAt: time,
+      messages: [
+        {
+          id: randomUUID(),
+          role: 'user',
+          status: 'complete',
+          createdAt: time,
+          blocks: [{ type: 'markdown', text }],
+        },
+        {
+          id: assistantId,
+          role: 'assistant',
+          status: 'running',
+          settings,
+          runId: id,
+          createdAt: time,
+          blocks: [],
+        },
+      ],
+    },
+  ]);
+  const request = {
+    agent: settings,
+    conversationId,
+    assistantId,
+    runId: id,
+    messages: [{ role: 'user', text }],
+  };
+  await peer.call('v1/jobs', {
+    source: peer.environment,
+    target: environment,
+    id,
+    method: 'run',
+    args: { request, connectionId: settings.connectionId },
+  });
+  const files = await until(async () => {
+    const row = await peer.call('v1/jobs/' + id);
+    assert.notEqual(row.status, 'error');
+    return row.status === 'complete' && row.events.find((e) => e.kind === 'sentfiles')?.sentFiles;
+  }, 'a real retained model pair');
+  const args = { connectionId: settings.connectionId, runId: id, toolId: files.toolId, index: 0 };
+  const disabled = await viewsJob(environment, args);
+  assert.equal(disabled.status, 'error');
+  assert.match(disabled.error, /configured Chromium/);
+  await until(
+    async () => (await read(conversationId))?.messages.at(-1)?.status === 'complete',
+    'the model pair checkpoint',
+  );
+  return args;
+}
+async function modelPictures(environment, args) {
+  const rendered = await viewsJob(environment, args);
+  assert.equal(rendered.status, 'complete', rendered.error);
+  const images = rendered.result.views;
+  assert.equal(images.length, 8);
+  assert(new Set(images.map((view) => view.data)).size > 1);
+  for (const view of images) {
+    assert.equal(view.width, 1600);
+    assert.equal(view.height, 1600);
+    assert(['image/webp', 'image/png'].includes(view.mediaType));
+    const raw = Buffer.from(view.data, 'base64');
+    assert.equal(raw.length, view.bytes);
+    if (view.mediaType === 'image/webp') assert.equal(raw.subarray(8, 12).toString(), 'WEBP');
+  }
+  return images;
+}
+
 async function workflow(environment, connectionId) {
   const now = new Date().toISOString();
   const name = 'Create a note';
@@ -467,6 +580,9 @@ try {
   console.log('Transient outage, reconnect and explicit cancellation passed.');
   await workflow(install.id, connection.id);
   console.log('Static workflow acquired its own lease and saved its agent reply.');
+  const model = await unavailableRenderer(install.id, chat.settings);
+  assert.equal(calls(), 5);
+  console.log('A retained model on a server without Chromium reports unsupported views.');
   await first.stop();
   const binding = readFileSync(join(profile, 'relay-workspace.json'), 'utf8');
   checkNoSecrets(binding);
@@ -505,14 +621,27 @@ try {
   assert.equal((await reopened.result).code, 1);
   assert.equal(disk(chat.id).title, update.title);
   relay.counts.clear();
-  const restored = start();
+  const restored = start({ STUDIO_GPUI_RENDERER: renderer });
   await until(
     () => relay.counts.get('POST /v1/heartbeat'),
     'a clean start after helper interruption',
   );
   assert.equal((await read(chat.id)).title, update.title);
+  const views = renderer ? await modelPictures(install.id, model) : undefined;
   await restored.stop();
-  assert.equal(calls(), 4, 'A restored service cannot dispatch the completed turn again.');
+  if (renderer) {
+    assert(!readdirSync(join(profile, 'tmp')).some((file) => file.startsWith('model-')));
+    relay.counts.clear();
+    const cache = start();
+    await until(() => relay.counts.get('POST /v1/heartbeat'), 'cached model host');
+    const second = await modelPictures(install.id, model);
+    assert.deepEqual(second, views);
+    await cache.stop();
+    console.log(
+      'Eight 1600px model pictures rendered, stored and served again without a renderer.',
+    );
+  }
+  assert.equal(calls(), 5, 'A restored service cannot dispatch the completed turn again.');
   for (const name of readdirSync(profile, { recursive: true }).filter(
     (file) => file.endsWith('.json') || file.endsWith('.jsonl'),
   )) {

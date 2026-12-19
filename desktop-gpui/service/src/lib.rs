@@ -20,6 +20,7 @@ mod application;
 mod conversations;
 mod inventory;
 mod persistence;
+mod render;
 pub mod storage;
 mod workflows;
 

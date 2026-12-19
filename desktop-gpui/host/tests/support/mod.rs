@@ -46,6 +46,7 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
         "AGENT_STUDIO_RELAY_KEY_FILE",
         "CREDENTIALS_DIRECTORY",
         "AGENT_STUDIO_COMPUTER_NAME",
+        "STUDIO_GPUI_RENDERER",
     ] {
         assert!(env::var_os(setting).is_none());
     }

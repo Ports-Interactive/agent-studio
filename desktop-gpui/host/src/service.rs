@@ -36,6 +36,7 @@ pub struct Service {
     pub client: Client,
     pub profile: PathBuf,
     pub isolated: bool,
+    pub renderer: Option<PathBuf>,
 }
 
 impl Service {
@@ -58,6 +59,9 @@ impl Service {
         {
             return Err(BAD_SERVICE.into());
         }
+        let renderer = env::var_os("STUDIO_GPUI_RENDERER").map(PathBuf::from);
+        // SAFETY: this is the same single-threaded startup as server::init.
+        unsafe { env::remove_var("STUDIO_GPUI_RENDERER") };
         let cli = env::var_os("STUDIO_GPUI_TEST_CLI_DIR").map(PathBuf::from);
         if cli.is_some() && env::var_os("STUDIO_GPUI_PROFILE").is_none() {
             return Err(BAD_FIXTURE.into());
@@ -78,6 +82,7 @@ impl Service {
             client,
             profile,
             isolated: cli.is_some(),
+            renderer,
         }))
     }
 }

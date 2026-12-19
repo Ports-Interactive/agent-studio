@@ -161,6 +161,12 @@ async function bundle(entry, name, sources) {
   }
 }
 
+// The standalone service has no window or WebView. It embeds just the same
+// three.js renderer for an optional, sandboxed headless browser.
+export async function modelBundle(sources = new Set()) {
+  return bundle('model', 'StudioModel', sources);
+}
+
 export async function buildSurfaces(target, native = false) {
   await mkdir(target, { recursive: true });
   const csp = await policies(native);
@@ -197,7 +203,7 @@ export async function buildSurfaces(target, native = false) {
     ),
     'surface-viewer.js': await bundle('viewer', 'StudioViewer', sources),
     'surface-files.js': await bundle('files', 'StudioFiles', sources),
-    'surface-model.js': await bundle('model', 'StudioModel', sources),
+    'surface-model.js': await modelBundle(sources),
   };
   const outputs = native ? pages : webPages(pages, csp, viewer, css);
   await Promise.all(

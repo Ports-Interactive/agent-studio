@@ -2330,12 +2330,16 @@ name = "studio-service"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "base64 0.22.1",
+ "libc",
  "serde_json",
  "studio-bridge",
  "studio-domain",
  "studio-host",
  "studio-workflow",
+ "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

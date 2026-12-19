@@ -4,7 +4,7 @@ The native desktop and the separate `studio-service` executable start the same s
 
 ## Build and check
 
-Run from `desktop-gpui`.
+Install the repository's locked npm dependencies using `npm ci` at the repository root. Node bundles the shared three.js viewer during compilation. The resulting native binary runs without Node. Run these commands from `desktop-gpui`.
 
 ```bash
 cargo build --locked --release --manifest-path service/Cargo.toml
@@ -25,15 +25,24 @@ Startup consumes the settings before spawning workers. Only the anonymous host s
 
 A service manager should run the process in the foreground and restart it after failures. The controller retries a rejected pairing after ten seconds, and the shared bridge handles transient outages. Idle account checks are five minutes apart. On termination the supervisor queues a final disk checkpoint and shuts down the helper. A lost host, incomplete local workspace or fatal startup failure yields a nonzero exit. No provider invocation is replayed by a transport retry.
 
+## Optional model fallback
+
+A viewer with working 3D support loads the original model. A device without it can request eight 1600 × 1600 views. To enable this fallback, supply `STUDIO_GPUI_RENDERER` as an absolute path to a trusted Chromium executable in the service environment. Only the service manager sets this path. A missing executable gives the requesting viewer an explicit error on a cache miss. Saved pictures remain available without a browser.
+
+The service creates one temporary browser profile per uncached model and runs the same three.js scene, loaders and lighting as the interactive viewer. It leaves the browser sandbox on, disables external resource access and sends model data through private [Chromium debugging pipes](https://chromium.googlesource.com/chromium/src/+/lkgr/content/browser/devtools/devtools_agent_host_impl.cc). No debugging listener or page URL exposes the model. The browser receives no provider settings or pairing data. Large models travel in chunks and are rendered at their full original detail.
+
 ## Verification
 
 ```powershell
 cargo test --locked --manifest-path service/Cargo.toml
 node service/verify.mjs
+node service/verify.mjs --renderer
 cargo build --locked --bin studio-gpui
 node service/verify.mjs --gpui
 ```
 
 `--release` selects optimized builds. `CARGO_TARGET_DIR` may point to a dedicated absolute build directory. The Node verification uses the repository's relay on literal loopback, a fresh synthetic key and profile, and the staged CLI fixtures from `host/tests`. It checks the service probe, bad configuration, key rotation, exclusive profile ownership, account discovery, remote job streaming, queue delivery, an outage with cancellation, a workflow agent, replacement rejection and restart. Test-only control over stdin requires the explicitly marked local service fixture.
+
+With a cached Playwright Chromium, `--renderer` also checks the closed network policy, data textures, a large synthetic asymmetric model spanning multiple pipe frames, eight distinct images and a cache hit after a restart without the renderer.
 
 These tests exercise native processes against synthetic accounts. They cannot certify an installed service manager, production pairing, real provider logins or Linux execution on a Windows build machine.

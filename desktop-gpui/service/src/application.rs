@@ -22,6 +22,7 @@ pub(crate) struct Controller {
     pub store: Store,
     pub drafts: Drafts,
     pub persistence: Persistence,
+    pub models: render::Models,
     pub inventory: Inventory,
     pub turns: Turns,
     pub flows: Workflows,
@@ -30,6 +31,7 @@ pub(crate) struct Controller {
 }
 
 pub(crate) fn run(service: Service) -> ResultOf<()> {
+    let models = render::Models::new(&service);
     let client = service.client;
     let events = client.events();
     let record = storage::call(&client, "get_installation", json!({}))?;
@@ -89,6 +91,7 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
         drafts,
         environment,
         persistence,
+        models,
         ready: false,
         inventory: Inventory::default(),
         turns: Turns::default(),
@@ -270,11 +273,7 @@ impl Controller {
                 }
             }
             E::Response { id, result } => self.answer(id, result)?,
-            E::ModelViews { respond, .. } => {
-                let _ = respond.try_send(Err(
-                    "Open this model on a computer with a display.".to_owned()
-                ));
-            }
+            E::ModelViews { args, respond } => self.models.enqueue(args, respond),
             E::Error(_) => eprintln!("A remote operation failed."),
             _ => {}
         }

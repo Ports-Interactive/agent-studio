@@ -124,6 +124,7 @@ impl Catalog {
                     .and_then(Value::as_str)
                     .filter(|id| !id.is_empty());
                 let driver = owner.is_none() && e.platform != "wsl";
+                let host = owner.unwrap_or(&e.id);
                 let name = fleet
                     .computers
                     .iter()
@@ -132,15 +133,15 @@ impl Catalog {
                 Machine {
                     id: e.id.clone(),
                     computer_id: e.computer_id.clone(),
-                    host: owner.unwrap_or(&e.id).into(),
+                    host: host.into(),
                     name: if !driver && !e.name.is_empty() && name != e.name {
                         format!("{name} · {}", e.name)
                     } else {
                         name.into()
                     },
                     driver,
-                    server: server(&e.id),
-                    online: online(&e.id) || e.id == here,
+                    server: server(host),
+                    online: online(host) || host == here,
                 }
             })
             .collect();
@@ -473,6 +474,12 @@ mod tests {
         assert_eq!(c.default_driver, "cloud");
         assert_eq!(c.drivers().count(), 3);
         assert_eq!(c.computer("guest").unwrap().host, "local");
+        let offline = Catalog::from_meta(&meta, "local", |_| false, |_| false);
+        assert!(offline.computer("guest").unwrap().online);
+        assert!(!offline.computer("box").unwrap().online);
+        let peer = Catalog::from_meta(&meta, "", |host| host == "local", |_| true);
+        assert!(peer.computer("guest").unwrap().online);
+        assert!(!peer.computer("guest").unwrap().driver);
         assert_eq!(
             Catalog::from_meta(&meta, "local", |_| true, |_| true).default_driver,
             "local"

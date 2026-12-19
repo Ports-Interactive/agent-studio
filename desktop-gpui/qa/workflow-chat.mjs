@@ -139,6 +139,10 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
     const { tools } = await import('./workflow-tools.mjs');
     return tools({ relay, out, until, press, send, saved, shot, device, conn: connection });
   }
+  return runMission({ until, press, send, saved, shot, device, connection, out });
+}
+
+async function runMission({ until, press, send, saved, shot, device, connection, out, restart }) {
   await press('nav-workflow');
   await until(
     (s) => s.workflows?.scratch && s.controls['flow-kind-1'] && s.auth === 'ready',
@@ -173,17 +177,19 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
     45000,
   );
   await shot('workflow-dynamic-completed');
-  const list = await device.call('v1/workflows/list', { since: 0 });
-  const runs = list.docs.filter((d) => d.kind === 'run');
-  assert.equal(runs.length, 1);
-  const response = await device.call('v1/workflows/read', {
-    ids: [runs[0].id],
-    events: { [runs[0].id]: 0 },
-  });
-  const run = response.docs[0].body;
-  assert.equal(run.mode, 'dynamic');
-  assert.equal(run.status, 'completed');
-  assert.deepEqual(run.questions[0].answers[0].values, ['Train']);
+  if (device) {
+    const list = await device.call('v1/workflows/list', { since: 0 });
+    const runs = list.docs.filter((d) => d.kind === 'run');
+    assert.equal(runs.length, 1);
+    const response = await device.call('v1/workflows/read', {
+      ids: [runs[0].id],
+      events: { [runs[0].id]: 0 },
+    });
+    const run = response.docs[0].body;
+    assert.equal(run.mode, 'dynamic');
+    assert.equal(run.status, 'completed');
+    assert.deepEqual(run.questions[0].answers[0].values, ['Train']);
+  }
   const { chats } = saved();
   assert.equal(chats.length, 2);
   const agent = chats.find((c) =>
@@ -202,13 +208,53 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
     (s) => !chats.some((c) => s.controls['open-' + c.id]),
     'Both workflow chats stay out of Active',
   );
+  if (restart) {
+    await restart();
+    await until(
+      (s) => s.relay === 'Disconnected' && s.workflows?.count === 1 && !s.running,
+      'Restore the local mission',
+    );
+    await press('nav-workflow');
+    await press('flow-item-0');
+    await until(
+      (s) =>
+        s.workflows?.dynamic &&
+        s.workflows.status === 'completed' &&
+        s.workflows.answers === 1 &&
+        !s.running &&
+        !s.saving &&
+        !s.workflows.error,
+      'Reopen the completed mission after restart without a relay',
+    );
+    const restored = saved().chats;
+    assert.deepEqual(
+      restored.map((c) => [c.id, c.messages.length]),
+      chats.map((c) => [c.id, c.messages.length]),
+    );
+    await shot('workflow-offline-reopened');
+  }
   console.log(
     'Dynamic plan, question, resumed driver, worker, completion and chat ownership passed',
-    out,
+    out ?? 'on this computer without a relay, including restart',
   );
 }
 
 export async function chats({ until, press, send, saved, shot, restart, input }) {
+  if (process.argv.includes('--offline-run')) {
+    await until(
+      (s) => s.relay === 'Disconnected' && !s.panel && s.auth === 'ready',
+      'Local accounts only',
+    );
+    return runMission({
+      until,
+      press,
+      send,
+      saved,
+      shot,
+      connection: codex(saved().meta),
+      restart,
+    });
+  }
   if (process.argv.includes('--convert')) {
     const { convert } = await import('./workflow-convert.mjs');
     return convert({ until, press, send, saved, shot, restart, input });

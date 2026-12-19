@@ -152,38 +152,81 @@ impl Workspace {
         self.link.send(Command::Run(run))
     }
     #[cfg(not(target_family = "wasm"))]
-    pub(super) fn advertise(&self) {
-        if !self.link.connected() {
-            return;
-        }
+    pub(super) fn local_workflow_presence(&self) -> Presence {
         let connections = self
             .statuses
             .iter()
             .filter(|(id, _)| self.local(id))
-            .map(|(id, state)| {
-                json!({"connectionId":id,"installed":state["installed"]==true,
-            "auth":state["auth"].as_str().unwrap_or("unknown"),"version":state["version"],
-            "detail":state["detail"].as_str().unwrap_or_default()})
+            .map(|(id, state)| studio_bridge::ConnectionStatus {
+                connection_id: id.clone(),
+                installed: state["installed"] == true,
+                auth: state["auth"].as_str().unwrap_or("unknown").to_owned(),
+                version: state["version"].as_str().map(str::to_owned),
+                detail: state["detail"].as_str().unwrap_or_default().to_owned(),
             })
-            .collect::<Vec<_>>();
+            .collect();
         let running = self
             .running
             .iter()
             .filter(|(_, task)| !task.remote)
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>();
-        let mut details = json!({
-            "connections":connections,"running":running,"monitoring":self.work.monitored,
-            "accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true
-        });
-        if let Some(host) = self.native.as_ref() {
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut features = vec!["signIn".to_owned()];
+        let mut start = None;
+        if let Some(host) = &self.native {
             if host.server {
-                details["features"] = json!(["signIn", "server"]);
-            } else if let Some(start) = host.start_id.as_deref() {
-                details["start"] = start.into();
+                features.push("server".to_owned());
+            } else {
+                start.clone_from(&host.start_id);
             }
         }
-        let _ = self.link.send(Command::Presence(details));
+        Presence {
+            environment_id: self.environment.clone(),
+            online: true,
+            seen_at: millis(),
+            connections,
+            running,
+            features,
+            queues: true,
+            repositories: true,
+            start,
+            // Workflows consume Usage events separately. Keep these two
+            // heartbeat-only payloads out of the local driver.
+            monitoring: Vec::new(),
+            account_updates: Vec::new(),
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    fn workflow_presence(&self, local: Presence) -> Result<(), String> {
+        let mut available = vec![local];
+        if self.link.connected() {
+            available.extend(
+                self.link
+                    .computers
+                    .values()
+                    .filter(|p| p.environment_id != self.environment)
+                    .cloned(),
+            );
+        }
+        self.workflow_action(studio_workflow::WorkflowAction::Presence(available))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn advertise(&self) {
+        let local = self.local_workflow_presence();
+        if self.link.connected() {
+            let mut details = json!({
+                "connections":local.connections,"running":local.running,"monitoring":self.work.monitored,
+                "accountUpdates":self.live_readings(),"features":local.features,
+                "queues":local.queues,"repositories":local.repositories
+            });
+            if let Some(start) = local.start.as_deref() {
+                details["start"] = start.into();
+            }
+            let _ = self.link.send(Command::Presence(details));
+        }
+        if self.flows.is_some() {
+            let _ = self.workflow_presence(local);
+        }
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn prepare_save(&mut self) {
@@ -387,6 +430,7 @@ impl Studio {
                                 .connection(id)
                                 .is_some_and(|c| fleet.host_of(&c.environment_id) == here)
                         });
+                        ws.advertise();
                     }
                 }
                 #[cfg(not(target_family = "wasm"))]
@@ -774,8 +818,13 @@ impl Studio {
                 if dirty {
                     ws.screen_hosts(cx)
                 }
-                if let Some(f) = &ws.flows {
-                    f.service.send(studio_workflow::WorkflowAction::Presence(
+                if ws.flows.is_some() {
+                    // Local account checks outrank a stale relay echo. An
+                    // unpaired computer also runs workflows on its own.
+                    #[cfg(not(target_family = "wasm"))]
+                    ws.workflow_presence(ws.local_workflow_presence())?;
+                    #[cfg(target_family = "wasm")]
+                    ws.workflow_action(studio_workflow::WorkflowAction::Presence(
                         ws.link.computers.values().cloned().collect(),
                     ))?;
                     if dirty {

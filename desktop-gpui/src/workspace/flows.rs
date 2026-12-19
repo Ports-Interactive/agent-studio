@@ -36,6 +36,39 @@ impl Workspace {
             .service
             .send(action)
     }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn local_workflow_usage(&self) {
+        let Some(f) = &self.flows else { return };
+        for c in &self.store.meta.fleet.connections {
+            if self.store.meta.fleet.host_of(&c.environment_id) != self.environment {
+                continue;
+            }
+            // The driver can start before the first chat is selected. Read
+            // connection identity only, never the active composer's model.
+            let Some(provider) = self.provider(&c.id) else {
+                continue;
+            };
+            let settings = Settings {
+                connection_id: Some(c.id.clone()),
+                provider,
+                ..Default::default()
+            };
+            if let Some(snapshot) = self.usage.readings.get(&settings) {
+                let _ = f.service.send(Action::Usage {
+                    connection_id: c.id.clone(),
+                    snapshot: json!(snapshot),
+                });
+            }
+        }
+    }
+    // Startup, re-pair and sign-out replace the driver's session. Supply
+    // local checks immediately, even when the relay never answers. Let
+    // only the newly bound session supply the first set of remote hosts.
+    #[cfg(not(target_family = "wasm"))]
+    fn seed_workflow_accounts(&self) {
+        let _ = self.workflow_action(Action::Presence(vec![self.local_workflow_presence()]));
+        self.local_workflow_usage();
+    }
     pub(super) fn workflow_mode(&self) -> bool {
         self.flows.as_ref().is_some_and(|f| f.active)
     }
@@ -66,6 +99,10 @@ impl Workspace {
             here,
             |env| self.link.computers.get(env).is_some_and(|p| p.online),
             |env| {
+                #[cfg(not(target_family = "wasm"))]
+                if env == self.environment {
+                    return self.native.as_ref().is_some_and(|host| host.server);
+                }
                 self.link
                     .computers
                     .get(env)
@@ -159,6 +196,8 @@ impl Studio {
             calls: Default::default(),
             starting: Default::default(),
         });
+        #[cfg(not(target_family = "wasm"))]
+        self.ws().seed_workflow_accounts();
         self.ws().workflow_catalog(cx);
         self.load_split(cx);
         cx.spawn(async move |weak, app| {
@@ -226,7 +265,11 @@ impl Studio {
                                     f.last = None;
                                 }
                                 #[cfg(not(target_family = "wasm"))]
-                                let _ = s.ws().workflow_action(Action::Sync(s.ws().store.seed()));
+                                {
+                                    let _ =
+                                        s.ws().workflow_action(Action::Sync(s.ws().store.seed()));
+                                    s.ws().seed_workflow_accounts();
+                                }
                             }
                             view.update(cx, |v, cx| v.receive(&update, w, cx));
                             if matches!(update, UpdateEvent::Clear) {

@@ -122,6 +122,8 @@ impl Studio {
                 let known = ws.known();
                 ws.usage.readings.restore_missing(cached);
                 ws.usage.readings.retain_connections(&known);
+                #[cfg(not(target_family = "wasm"))]
+                ws.local_workflow_usage();
                 if !ws.usage.dirty {
                     ws.usage.shown = previous;
                 }

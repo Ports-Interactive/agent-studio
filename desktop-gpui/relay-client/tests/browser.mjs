@@ -265,8 +265,10 @@ async function journey(engine) {
     assert.deepEqual(await keys(c), []);
     assert.equal(await login(c, server.key), 'ready');
     assert.equal(await call(c, 'device'), device);
-    assert.equal(await call(c, 'poll'), 0);
+    // Even a newly created, empty server needs one revision probe.
+    assert.equal(await call(c, 'poll'), 1);
     assert.equal(await call(c, 'count'), 0);
+    assert.deepEqual((await testDevice(server).call('v1/state/manifest')).chats, {});
     assert.equal(await call(c, 'draft', 'scratch:' + first.id), undefined);
     assert.equal(await call(c, 'get_pref', 'test'), undefined);
     await server.replacement(false);

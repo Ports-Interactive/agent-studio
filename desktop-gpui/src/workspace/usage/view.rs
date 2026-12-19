@@ -286,32 +286,153 @@ impl Studio {
         list
     }
     pub(in crate::workspace) fn picker_limits(&self, id: &str) -> Option<Div> {
+        self.picker_quota(id, None, true)
+    }
+    pub(in crate::workspace) fn agent_columns<'a>(
+        &self,
+        accounts: impl Iterator<Item = &'a str>,
+    ) -> Vec<LimitSlot> {
+        let ws = self.ws();
+        let mut slots = HashSet::new();
+        for id in accounts.filter(|id| ws.authenticated(id)) {
+            let settings = Settings {
+                model: String::new(),
+                ..ws.usage_settings(id)
+            };
+            let reading = ws.reading(&settings);
+            slots.extend(
+                ws.limits_for(&settings, reading.as_ref())
+                    .iter()
+                    .map(quota::limit_slot),
+            );
+        }
+        LimitSlot::ALL
+            .into_iter()
+            .filter(|slot| slots.contains(slot))
+            .collect()
+    }
+    pub(in crate::workspace) fn picker_quota(
+        &self,
+        id: &str,
+        slots: Option<&[LimitSlot]>,
+        compact: bool,
+    ) -> Option<Div> {
         let ws = self.ws();
         let settings = Settings {
             model: String::new(),
             ..ws.usage_settings(id)
         };
-        let snapshot = ws.reading(&settings);
-        let visible = ws.limits_for(&settings, snapshot.as_ref());
+        let reading = ws.reading(&settings);
+        let snap = reading.as_ref();
+        let visible = ws.limits_for(&settings, snap);
         if visible.is_empty() {
             return None;
         }
+        let selected;
+        let slots = match slots {
+            Some(slots) => slots,
+            None => {
+                selected = visible.iter().map(quota::limit_slot).collect::<Vec<_>>();
+                selected.as_slice()
+            }
+        };
         let now = millis();
-        let mut group = row().gap(zoom_px(9.)).min_w_0();
-        for window in visible {
-            let pace = ws.pace(&settings, &window, snapshot.as_ref(), now);
-            let value = window
-                .used_percent
-                .map(percentage)
-                .unwrap_or_else(|| "…".into());
-            group = group.child(
+        let mut group = row()
+            .gap(zoom_px(if compact { 9. } else { 12. }))
+            .min_w_0()
+            .when(!compact, |d| d.w_full());
+        let failed = ws.usage_error(&settings).is_some();
+        let p = palette();
+        for &slot in slots {
+            let area = col()
+                .min_w_0()
+                .gap(zoom_px(if compact { 3. } else { 5. }))
+                .map(|d| {
+                    if compact {
+                        d.w(ui_px(48.))
+                    } else {
+                        d.flex_1().max_w(ui_px(154.))
+                    }
+                });
+            let Some(window) = visible.iter().find(|w| quota::limit_slot(w) == slot) else {
+                group = group.child(area);
+                continue;
+            };
+            let pace = quota::quota_pace(window, snap, now, failed, !failed);
+            let color = ink(pace.tone);
+            let value = match window.used_percent {
+                Some(v) if compact => percentage(v),
+                Some(v) => format!("{} used", percentage(v)),
+                None if compact => "…".into(),
+                None => "Checking…".into(),
+            };
+            let title_bar = if compact {
                 col()
-                    .w(ui_px(48.))
                     .gap(zoom_px(3.))
-                    .child(label(window.label, 10., palette().muted).truncate())
-                    .child(title(value, 11., palette().sub))
-                    .child(track(window.used_percent, ink(pace.tone), pace.guide, 3.)),
-            );
+                    .child(label(window.label.clone(), 10., p.muted).truncate())
+                    .child(title(value, 11., p.sub))
+            } else {
+                let arrow = match pace.state {
+                    PaceState::Below => Some("trending-down"),
+                    PaceState::OnTrack => Some("move-right"),
+                    PaceState::Ahead | PaceState::Exhausted => Some("trending-up"),
+                    PaceState::Unknown => None,
+                };
+                row()
+                    .w_full()
+                    .min_w_0()
+                    .gap(zoom_px(5.))
+                    .child(
+                        label(window.label.clone(), 11., p.muted)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(title(value, 11., p.sub).min_w_0().truncate())
+                    .when_some(arrow, |d, mark| d.child(icon(mark, 16., color)))
+            };
+            let note = window.used_percent.map(|_| {
+                let stale =
+                    if snap.is_some() && (failed || quota::is_stale(snap, window, now, !failed)) {
+                        "Last reported. "
+                    } else {
+                        ""
+                    };
+                format!(
+                    "{stale}{}. {}. {}",
+                    quota::reset_label(&window.resets_at, now),
+                    pace.label,
+                    pace.advice
+                )
+                .trim()
+                .to_string()
+            });
+            let graph = track(
+                window.used_percent,
+                color,
+                None,
+                if compact { 3. } else { 4. },
+            )
+            .when_some(pace.expected_percent, |d, guide| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .rounded_full()
+                        .w(relative(fraction(guide)))
+                        .bg(rgb(color).alpha(0.38)),
+                )
+            });
+            let body = area
+                .id(format!("{}-{}", id, slot.id()))
+                .child(title_bar)
+                .child(graph)
+                .when_some(note, |d, n| {
+                    d.tooltip(move |w, cx| Tooltip::new(n.clone()).build(w, cx))
+                });
+            group = group.child(body)
         }
         Some(group)
     }

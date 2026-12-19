@@ -165,7 +165,7 @@ impl Studio {
                 Entry::Group { .. } => self.toggle_section(row.id(), cx),
                 Entry::Workflow(id) => self.open_run_row(id, w, cx),
                 Entry::Heading(_) => {}
-                _ => self.select_chat(row.id(), w, cx),
+                _ => self.open_navigation_entry(row, w, cx),
             },
             "f10" | "contextmenu"
                 if (k.key != "f10" || k.modifiers.shift)

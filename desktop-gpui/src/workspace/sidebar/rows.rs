@@ -128,7 +128,7 @@ impl Studio {
                     format!("reminder-{}-{id}", if reset { "limit" } else { "chat" }),
                     c.title.clone(),
                     cx,
-                    move |s, w, cx| s.select_chat(&open, w, cx),
+                    move |s, w, cx| s.open_reminder(&open, w, cx),
                 )
                 .flex_1()
                 .min_w_0()
@@ -153,7 +153,7 @@ impl Studio {
                     format!("reminder-open-{id}"),
                     "Open",
                     cx,
-                    move |s, w, cx| s.select_chat(&key, w, cx),
+                    move |s, w, cx| s.open_reminder(&key, w, cx),
                 ))
                 .tooltip(|w, cx| Tooltip::new("Open").build(w, cx))
                 .child(icon(
@@ -523,7 +523,7 @@ impl Studio {
                             if let Some(l) = &location
                                 && s.ws().can_start_in(l)
                             {
-                                s.new_at(l.clone(), w, cx)
+                                s.start_in_group(l.clone(), w, cx)
                             }
                         })
                         .aria_disabled(!enabled)

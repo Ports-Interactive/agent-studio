@@ -2,7 +2,45 @@
 //! Build the computer list once while regrouping. A saved conversation keeps
 //! its execution host. A new draft in a Linux folder runs in its distribution.
 use super::*;
-use studio_domain::Fleet;
+use studio_domain::{Fleet, Meta};
+
+fn pinned(s: &Scratch) -> bool {
+    // Even a removed connection is the identity of a saved draft. A new
+    // profile under the same label cannot silently replace that login.
+    s.settings
+        .as_ref()
+        .is_some_and(|v| v.connection_id.is_some())
+        || s.extra.contains_key("workflow")
+}
+
+fn restore(meta: &Meta, saved: &Scratch, installed: impl Fn(&str) -> bool) -> Scratch {
+    let mut next = saved.clone();
+    if pinned(saved) {
+        return next;
+    }
+    // Do not turn an unplaced Viewer draft into an implicit first send.
+    // Its sidebar heading can still group it under the chosen computer.
+    next.location = next
+        .location
+        .map(|l| location::for_new_chat(&meta.fleet, l));
+    let moved = next.location != saved.location;
+    if moved && let Some(location) = &next.location {
+        next.computer_id = location::computer_id(&meta.fleet, location).to_owned();
+    }
+    if moved || next.settings.is_none() {
+        let mut settings = next.settings.take().unwrap_or_else(|| meta.settings());
+        settings.connection_id = None;
+        if let Some(l) = next
+            .location
+            .as_ref()
+            .filter(|l| location::target(&meta.fleet, l).is_some())
+        {
+            settings = meta.at_location(&settings, l, installed);
+        }
+        next.settings = Some(settings);
+    }
+    next
+}
 
 pub(in crate::workspace) struct Places<'a> {
     fleet: &'a Fleet,
@@ -30,6 +68,12 @@ impl<'a> Places<'a> {
     pub(in crate::workspace) fn recorder(&self, env: &studio_domain::Environment) -> &'a str {
         self.name(location::view(env))
     }
+    pub(in crate::workspace) fn saved(&self, draft: &Scratch) -> Option<Location> {
+        if draft.location.is_some() && pinned(draft) {
+            return draft.location.clone();
+        }
+        self.scratch(&draft.computer_id, draft.location.as_ref())
+    }
     pub(in crate::workspace) fn scratch(
         &self,
         id: &str,
@@ -45,6 +89,11 @@ impl<'a> Places<'a> {
 impl Workspace {
     pub(in crate::workspace) fn sidebar_places(&self) -> Places<'_> {
         Places::new(&self.store.meta.fleet)
+    }
+    pub(in crate::workspace) fn restore_scratch(&self, saved: &Scratch) -> Scratch {
+        restore(&self.store.meta, saved, |id| {
+            self.status(id)["installed"] == true
+        })
     }
     pub(in crate::workspace) fn can_start_in(&self, place: &Location) -> bool {
         self.ready
@@ -69,7 +118,52 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::reference::fixture, Location, Places};
+    use super::{super::reference::fixture, Location, Meta, Places, Scratch, restore};
+    use studio_domain::Settings;
+
+    #[test]
+    fn only_unpinned_legacy_scratch_may_move_to_the_distribution() {
+        let mut meta = Meta {
+            fleet: fixture(),
+            ..Meta::default()
+        };
+        let account = |id: &str| Settings {
+            connection_id: Some(id.to_owned()),
+            ..Settings::default()
+        };
+        let mut saved = Scratch {
+            computer_id: "win".into(),
+            location: Some(Location {
+                computer_id: "win".into(),
+                environment_id: "distro".into(),
+                execution_environment_id: Some("windows".into()),
+                path: "/home/test".into(),
+                ..Default::default()
+            }),
+            settings: Some(account("1")),
+            ..Default::default()
+        };
+        let check = |meta: &Meta| {
+            let visible = Places::new(&meta.fleet);
+            let actual = restore(meta, &saved, |_| true);
+            assert_eq!(actual, saved);
+            assert_eq!(visible.saved(&saved), actual.location);
+            assert_eq!(visible.computer(actual.location.as_ref()), "win");
+        };
+        check(&meta);
+        meta.fleet.connections.retain(|c| c.id != "1");
+        check(&meta);
+        saved.settings = None;
+        let target = restore(&meta, &saved, |_| true);
+        assert_eq!(target.computer_id, "distro");
+        assert_eq!(target.location.as_ref().unwrap().target(), "distro");
+        assert_eq!(target.settings.unwrap().connection_id.as_deref(), Some("2"));
+        assert_eq!(Places::new(&meta.fleet).saved(&saved), target.location);
+        saved.location = None;
+        let unplaced = restore(&meta, &saved, |_| true);
+        assert!(unplaced.location.is_none());
+        assert!(unplaced.settings.unwrap().connection_id.is_none());
+    }
     #[test]
     fn group_plus_preserves_the_view_and_folder_plus_resolves_the_distribution() {
         let mut fleet = fixture();

@@ -30,7 +30,18 @@ impl Studio {
     }
 
     pub(super) fn resume_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(draft) = self.ws().drafts.latest() {
+        // Workflow drafts reopen from Workflows, not on the Agent tab.
+        let latest = self
+            .ws()
+            .drafts
+            .scratches()
+            .filter(|d| {
+                d.scratch
+                    .as_ref()
+                    .is_some_and(|s| !s.extra.contains_key("workflow"))
+            })
+            .max_by_key(|d| d.updated_at);
+        if let Some(draft) = latest {
             let id = draft.id().to_string();
             self.select_chat(&id, w, cx);
         } else {
@@ -66,14 +77,26 @@ impl Studio {
         self.history = false;
     }
     pub(super) fn select_chat(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_selection(id, true, w, cx)
+    }
+    pub(super) fn open_selection(
+        &mut self,
+        id: &str,
+        reveal: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let scratch = if self.ws().store.get(id).is_some() {
             None
         } else if let Some(d) = self.ws().scratch_draft(&format!("scratch:{id}")) {
-            d.scratch.clone()
+            d.scratch.as_ref().map(|s| self.ws().restore_scratch(s))
         } else {
             return;
         };
         self.open_related_flow(id, scratch.as_ref(), w, cx);
+        if reveal {
+            self.reveal_selection(id, scratch.as_ref(), cx);
+        }
         self.activate_selection(id.to_owned(), scratch, w, cx);
     }
     pub(super) fn activate_selection(

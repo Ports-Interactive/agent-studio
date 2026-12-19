@@ -5,6 +5,7 @@ mod activity;
 mod menu;
 mod motion;
 mod movement;
+mod reveal;
 mod search;
 
 mod drag;

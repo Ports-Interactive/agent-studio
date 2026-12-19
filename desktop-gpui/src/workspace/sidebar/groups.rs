@@ -146,6 +146,15 @@ fn folder_name(location: Option<&Location>) -> String {
 }
 
 impl Workspace {
+    pub(super) fn history_key(&self, used: Option<u64>, session: Option<&str>) -> String {
+        if let Some(id) = session {
+            return id.to_owned();
+        }
+        used.filter(|&ms| ms != 0)
+            .and_then(|ms| self.calendar.local(ms))
+            .map(|d| format!("day:{}", d.date()))
+            .unwrap_or_else(|| "earlier".into())
+    }
     fn reminders(
         &self,
         rows: &mut Vec<Entry>,
@@ -294,13 +303,8 @@ impl Workspace {
             let session = used.and_then(|ms| timeline.at(ms));
             let key = if !history {
                 computer_id
-            } else if let Some(session) = session {
-                session.id.to_string()
             } else {
-                used.filter(|&ms| ms != 0)
-                    .and_then(|ms| self.calendar.local(ms))
-                    .map(|d| format!("day:{}", d.date()))
-                    .unwrap_or_else(|| "earlier".into())
+                self.history_key(used, session.map(|s| s.id))
             };
             let index = *indices.entry(key.clone()).or_insert_with(|| {
                 let i = sections.len();
@@ -358,7 +362,7 @@ impl Workspace {
                         if !search {
                             return true;
                         }
-                        let place = places.scratch(&s.computer_id, s.location.as_ref());
+                        let place = places.saved(s);
                         let path = place.as_ref().map_or("", |p| p.path.as_str());
                         let computer = places.name(places.computer(place.as_ref()));
                         [self.scratch_title(d).as_str(), path, computer]
@@ -378,7 +382,7 @@ impl Workspace {
                 let Some(s) = d.scratch.as_ref() else {
                     continue;
                 };
-                let place = places.scratch(&s.computer_id, s.location.as_ref());
+                let place = places.saved(s);
                 insert(d.id(), place, None);
             }
         }

@@ -115,7 +115,7 @@ impl Studio {
                 Entry::Conversation { .. } | Entry::Scratch(_) | Entry::Reminder { .. }
             )
         }) {
-            self.select_chat(row.id(), w, cx)
+            self.open_navigation_entry(row, w, cx)
         }
     }
     pub(crate) fn search_workspace(

@@ -308,12 +308,41 @@ async function filters({ fixture: f, press, until, shot, type, erase }) {
   );
   await shot('groups-renamed');
   await clear();
+  // The filter temporarily expands folded parents. Opening a hit must
+  // reveal both ancestors permanently once the query has gone away.
+  const projectKey = expected === f.first ? f.north : f.south;
+  await press(projectKey);
+  await until((s) => s.controls[f.a] && !s.controls[expected], 'Fold the matching project');
+  await press(f.a);
+  await until((s) => !s.controls[projectKey], 'Fold the matching computer as well');
+  const filtered = await check('Glass lake', [expected], [old]);
+  await press(expected);
+  const opened = await until(
+    (s) => !s.drawer && !s.navigation.history && s.messages === 2 && s.session !== filtered.session,
+    'Open a chat with both ancestors folded',
+  );
+  if (filtered.drawer) await press('open-nav');
+  await clear();
+  await until(
+    (s) => s.controls[f.a] && s.controls[projectKey] && s.controls[expected],
+    'The selected hit remains visible after clearing the filter',
+  );
+  await press(f.north);
+  await until((s) => !s.controls[f.first], 'Fold North before starting there from History');
+  await press(f.a);
+  await until((s) => !s.controls[f.north], 'Fold Aster before switching tabs');
   await press('History');
   await until(
     (s) => s.navigation.history && ordered(s, f.session, f.west) && ordered(s, f.session, f.east),
     'Group two computers by app start',
   );
+  const retained = await until(
+    (s) => s.navigation.history && s.messages === 2,
+    'Preserve selection across tabs',
+  );
+  assert.equal(retained.session, opened.session);
   await shot('groups-session');
+  await check('Western passage', [f.addHistoryProject, f.west], [f.east]);
   // History is grouped by recorder. Start in the folder's own computer
   // even though a different computer recorded the session.
   const session = await until((s) => s.controls[f.addHistoryProject], 'History folder action');
@@ -331,7 +360,14 @@ async function filters({ fixture: f, press, until, shot, type, erase }) {
   await shot('groups-from-history');
   await verifyPlace(true);
   if (session.drawer) await press('open-nav');
-  await until((s) => s.controls[f.addComputer] && s.controls[f.north], 'New chat on computer');
+  await until(
+    (s) =>
+      !s.controls['clear-search'] &&
+      s.controls[f.addComputer] &&
+      s.controls[f.north] &&
+      s.controls[f.first],
+    'The project action clears the filter and reveals both ancestors',
+  );
   await press(f.addComputer);
   await until(
     (s) =>

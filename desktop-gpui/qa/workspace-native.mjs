@@ -777,16 +777,20 @@ async function fileButton(action = "Close") {
       s.viewer.frames.length === 1,
     'Embedded toolbar',
   );
-  const [[x, y, width]] = frame.state.viewer.frames;
+  const [[x, y, width, height]] = frame.state.viewer.frames;
   const scale = frame.state.scale;
-  const fromRight = { Close: 24, Next: 58, Previous: 92 }[action];
-  assert(fromRight);
+  const phone = width <= 640;
+  const center = phone
+    ? { Close: width - 26, Next: width - 68, Previous: width - 110 }
+    : { Close: width - 30, Next: width - 40, Previous: 40 };
+  assert(center[action] > 0);
   const px = Math.round(
     frame.window.x +
       (frame.window.width - frame.state.width * scale) / 2 +
-      (x + width - fromRight) * scale,
+      (x + center[action]) * scale,
   );
-  const py = Math.round(frame.window.y + (y + 21) * scale);
+  const dy = phone ? 26 : action === 'Close' ? 30 : height / 2;
+  const py = Math.round(frame.window.y + (y + dy) * scale);
   const targets = await desktop.hit(px, py);
   assert(targets.some((t) => t.window === handle) && targets[0].window !== handle);
   await desktop.click(px, py);

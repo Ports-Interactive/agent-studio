@@ -5,9 +5,10 @@ import {
   type Point,
   type SharedView,
   type Size,
+  type Stage,
 } from '../../../src/lib/image-zoom';
 import { toolOutputImageSchema, toolOutputImageUrl } from '../../../src/lib/tool-output';
-import { element, type Mount } from './controls';
+import { button, element, icon, type Mount } from './controls';
 
 export async function picture(mount: Mount) {
   const { stage, api, slot, signal, sync, comparison } = mount;
@@ -21,13 +22,34 @@ export async function picture(mount: Mount) {
   await image.decode();
   if (signal.aborted) return;
   const size: Size = { width: image.naturalWidth, height: image.naturalHeight };
-  const room = () => ({ width: stage.clientWidth, height: stage.clientHeight });
+  const heading = comparison ? null : document.querySelector('header');
+  const room = (): Stage => {
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    if (comparison) return { width, height };
+    const phone = width <= 640;
+    const side = phone ? 8 : stage.closest('.stepping') ? 76 : 28;
+    return {
+      width,
+      height,
+      left: side,
+      right: side,
+      top: (heading?.clientHeight || 0) + (phone ? 4 : 8),
+      bottom: phone ? 64 : 72,
+    };
+  };
   const key = String(slot);
   const zoom = imageZoom(comparison);
   let area = room();
   let view = zoom.fitView(size, area);
   const scale = element('output', 'scale');
-  if (!comparison) mount.controls.append(scale);
+  const smaller = icon('minus', 'Zoom out', () => adjust(0.8));
+  const larger = icon('plus', 'Zoom in', () => adjust(1.25));
+  const fit = icon('fit', 'Fit to window', () => reset());
+  const actual = button('1:1', () => adjust(1 / view.scale));
+  actual.setAttribute('aria-label','Actual size');
+  actual.title = 'Actual size';
+  if (!comparison) mount.controls.append(smaller, scale, larger, fit, actual);
   stage.classList.add('surface-image');
   stage.tabIndex = 0;
   stage.replaceChildren(image);
@@ -37,6 +59,13 @@ export async function picture(mount: Mount) {
       'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
     stage.classList.toggle('zoomed', zoom.isZoomed(view, size, area));
     scale.textContent = zoomLabel(view.scale);
+    if (!comparison) {
+      const limits = zoom.scaleLimits(size, area);
+      smaller.disabled = view.scale <= limits.min * 1.001;
+      larger.disabled = view.scale >= limits.max / 1.001;
+      fit.disabled = Math.abs(view.scale / zoom.fitScale(size,area) - 1) < 1e-3;
+      actual.disabled = Math.abs(view.scale - 1) < 1e-3;
+    }
     if (tell) sync.moved(key, 'expanded', { kind: 'image', view: report() });
   }
   const take = (state: SharedView) => {
@@ -74,7 +103,7 @@ export async function picture(mount: Mount) {
     pending = 0;
     if (signal.aborted) return;
     const next = room();
-    if (!next.width || !next.height || (next.width === area.width && next.height === area.height))
+    if (!next.width || !next.height || (next.width === area.width && next.height === area.height && next.top === area.top))
       return;
     const prior = report();
     area = next;
@@ -84,6 +113,7 @@ export async function picture(mount: Mount) {
     if (!pending && !signal.aborted) pending = requestAnimationFrame(resize);
   });
   sizes.observe(stage);
+  if (heading) sizes.observe(heading);
   signal.addEventListener(
     'abort',
     () => {

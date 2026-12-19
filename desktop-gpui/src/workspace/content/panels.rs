@@ -264,7 +264,17 @@ impl Studio {
         }
         let panel = self.document_panel(modal, cx);
         let p = palette();
-        let inset = if cfg!(target_family = "wasm") || views.cover {
+        let files = views
+            .modal
+            .as_ref()
+            .is_some_and(|p| matches!(p.doc.data, Content::Files { .. }));
+        let label = views
+            .modal
+            .as_ref()
+            .or_else(|| views.panes.get(&ws.active))
+            .map(|p| p.doc.title.clone())
+            .unwrap_or_default();
+        let inset = if files || cfg!(target_family = "wasm") || views.cover {
             px(0.)
         } else {
             zoom_px(16.)
@@ -274,14 +284,17 @@ impl Studio {
             .inset_0()
             .size_full()
             .p(inset)
-            .bg(rgba(token_rgba("backdrop")))
+            .when(!files, |layer| layer.bg(rgba(token_rgba("backdrop"))))
             .occlude()
             .child(
                 col()
                     .size_full()
                     .overflow_hidden()
                     .rounded(inset)
-                    .bg(rgb(p.bg))
+                    .when(!files, |content| content.bg(rgb(p.bg)))
+                    .id("document-overlay")
+                    .role(Role::Dialog)
+                    .aria_label(label)
                     .child(panel),
             );
         Some(layer)

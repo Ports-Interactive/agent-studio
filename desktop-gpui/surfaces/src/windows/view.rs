@@ -248,6 +248,7 @@ impl Factory for Browser {
         let mut context = WebContext::new(Some(path));
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_visible(false)
+            .with_transparent(matches!(content, Content::Files { .. }))
             .with_focused(false)
             .with_devtools(false)
             .with_browser_extensions_enabled(false)

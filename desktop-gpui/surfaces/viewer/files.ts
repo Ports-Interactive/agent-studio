@@ -172,18 +172,47 @@ export function create(
         ]
           .filter(Boolean)
           .join(' · ');
-    const position = total > 1 ? (offset + selected + 1) + ' of ' + total : '';
-    const text = [detail, position].filter(Boolean).join(' · ');
-    label.append(title, element('span', 'detail', text));
-    top.append(label);
+    const position = total > 1 ? offset + selected + 1 + ' of ' + total : '';
+    const line = element('div', 'file-line');
+    line.append(title, element('span', 'detail', detail));
+    if (position) line.append(element('span', 'position', position));
+    label.setAttribute('aria-live','polite');
+    label.append(line);
+    if (group.caption) label.append(element('div', 'caption', group.caption));
+    const close = () => api.emit({ type: 'close' });
+    const exit = icon('close', 'Close', close);
+    exit.classList.add('exit');
+    top.append(label, exit);
+    root.classList.toggle('stepping', total > 1);
+    root.setAttribute('role','dialog');
+    root.setAttribute('aria-label', title.textContent);
+    root.tabIndex = -1;
+    root.append(top);
     if (total > 1) {
       const back = icon('back', 'Previous file', () => move(-1));
       back.disabled = offset + selected === 0;
+      back.classList.add('step','previous');
       const next = icon('next', 'Next file', () => move(1));
       next.disabled = offset + selected === total - 1;
-      top.append(back, next);
+      next.classList.add('step','next');
+      root.append(back,next);
     }
-    top.append(icon('close', 'Close', () => api.emit({ type: 'close' })));
+    const singleImage = !comparison && fileKind(file) === 'image';
+    root.classList.toggle('view-image', singleImage);
+    const sizing = new ResizeObserver(() => {
+      if (root.isConnected) root.style.setProperty('--heading', top.clientHeight+'px');
+    });
+    sizing.observe(top);
+    drawing.signal.addEventListener('abort', () => sizing.disconnect(), { once:true });
+    let pressed = false;
+    root.addEventListener('pointerdown', e => {
+      pressed = e.target === root && e.button === 0;
+    });
+    root.addEventListener('pointerup', e => {
+      if (pressed && e.target === root) close();
+      pressed = false;
+    });
+    root.addEventListener('pointercancel', () => { pressed = false; });
     const grid = element('div', 'panes');
     const shape = viewerColumns(slots.length);
     grid.style.setProperty('--wide', String(shape.wide));
@@ -217,7 +246,7 @@ export function create(
       );
     }
     const zoomable = kinds.some((kind) => kind === 'image' || kind === 'model');
-    if (zoomable) {
+    if (zoomable && !singleImage) {
       controls.append(
         element('div', 'spacer'),
         icon('plus', 'Zoom in', () => sync.zoom('expanded', 1.25)),
@@ -225,10 +254,12 @@ export function create(
         icon('reset', 'Reset views', () => sync.reset('expanded')),
       );
     }
-    root.append(top, grid);
-    if (group.caption) root.append(element('div', 'caption', group.caption));
+    root.append(grid);
     if (zoomable) root.append(controls);
+    const keepFocus = document.body.contains(document.activeElement) && document.activeElement !== document.body;
     document.body.replaceChildren(root);
+    root.style.setProperty('--heading', top.clientHeight+'px');
+    if (keepFocus) root.focus({preventScroll:true});
     for (const slot of slots) {
       const file = files[slot];
       const pane = element('section', 'pane');

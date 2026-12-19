@@ -75,7 +75,7 @@ export async function sequence(driver) {
       await pause(320);
       return;
     }
-    await expect(frame().locator('header .detail')).toContainText(
+    await expect(frame().locator('header .position')).toContainText(
       index + 1 + ' of ' + names.length,
     );
     if (names[index]) await expect(frame().locator('header strong')).toHaveText(names[index]);

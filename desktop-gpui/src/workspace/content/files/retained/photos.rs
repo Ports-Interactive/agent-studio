@@ -75,6 +75,7 @@ impl Studio {
             Some(State::Ready((pic, _))) => img(pic.clone())
                 .size_full()
                 .object_fit(ObjectFit::Contain)
+                .rounded(radius(4.))
                 .with_fallback(|| icon("circle-alert", 18., palette().orange).into_any_element())
                 .into_any_element(),
             Some(State::Failed(error)) => {

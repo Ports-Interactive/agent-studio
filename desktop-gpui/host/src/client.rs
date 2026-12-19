@@ -455,6 +455,35 @@ impl Client {
         Port(self.0.active.read().unwrap().clone())
     }
 
+    /// Startup worker only. Never serialize a large list for a profile with
+    /// no claims. Verification with an installed login has no such authority.
+    pub fn reconcile_chats(&self, open: &[String], folders: impl Iterator<Item = Value>) {
+        if self.0.mode == profile::Mode::Installed {
+            return;
+        }
+        let claims = |directory: &str| {
+            let path = self.0.root.join(directory);
+            profile::plain(&path, true)
+                && std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+        };
+        if claims("leases") {
+            // Finish the local scan before the first new turn can create its
+            // lease. A failed cleanup is retried at the next start.
+            let _ = self
+                .request("prune_leases", serde_json::json!({"open":open}))
+                .recv();
+        }
+        if claims("chat-worktrees") {
+            // Git and WSL can take time. The host's own age, ownership and
+            // clean-tree checks protect new work. No window waits on Git.
+            let open = Value::Array(folders.collect());
+            drop(self.request(
+                "prune_worktrees",
+                Value::Object([("open".into(), open)].into_iter().collect()),
+            ));
+        }
+    }
+
     /// One receiver per call. Drop a receiver to detach from a stream. Only an explicit
     /// cancel_run stops that reply, so a reconstructed window can follow it again.
     pub fn request(&self, command: &str, args: Value) -> Receiver<Reply> {

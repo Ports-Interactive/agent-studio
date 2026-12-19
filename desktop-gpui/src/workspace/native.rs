@@ -153,7 +153,8 @@ impl Native {
     ) -> Result<Startup, String> {
         let incoming = client.desktop_events()?;
         let installation = call(&client, "get_installation", json!({}))?;
-        let (mut store, warning) = read_workspace(&client)?;
+        let (mut store, index) = read_workspace(&client)?;
+        let warning = index.warning();
         let environment_id = install(&mut store, &installation)?;
         let server = installation["server"].as_bool().unwrap_or(false);
         let (follow, missed) = recover(&mut store, &client, &environment_id, server)?;
@@ -167,6 +168,7 @@ impl Native {
         let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
         let (writes, queue) = mpsc::channel();
         let window = super::window::WindowLink::start(path, &client, &events)?;
+        index.reconcile(&client, &store);
         let shell = window.shell.clone();
         let writer = client.clone();
         let tx = events.clone();

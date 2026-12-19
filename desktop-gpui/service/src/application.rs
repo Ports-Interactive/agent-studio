@@ -40,8 +40,8 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
     if record["server"] != true {
         return Err("Expected an unattended installation.".into());
     }
-    let (mut store, warning) = storage::read_workspace(&client)?;
-    if warning.is_some() {
+    let (mut store, index) = storage::read_workspace(&client)?;
+    if index.warning().is_some() {
         // With nobody available to resolve missing rows, fail closed before
         // either a local save or a shared deletion can lose more history.
         return Err("Missing saved conversations.".into());
@@ -54,6 +54,7 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
         store.saved(patch.revision);
     }
 
+    index.reconcile(&client, &store);
     let (tx, rx) = async_channel::unbounded();
     let incoming = tx.clone();
     worker("events", move || {

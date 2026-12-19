@@ -155,18 +155,61 @@ pub fn saved_chat(client: &Client, id: &str) -> Result<Chat, String> {
     Ok(chat)
 }
 
-pub fn read_workspace(client: &Client) -> Result<(Store, Option<String>), String> {
+/// A missing manifest is not evidence of deletion. Only a complete index,
+/// including an explicitly empty one, can identify abandoned local claims.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Index {
+    Fresh,
+    Missing(u64),
+    Complete,
+}
+
+impl Index {
+    pub fn warning(self) -> Option<String> {
+        if let Self::Missing(n) = self {
+            Some(format!(
+                "{n} missing chats. Check the disk and sync checkpoint."
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub fn reconcile(self, client: &Client, store: &Store) {
+        if self == Self::Complete {
+            client.reconcile_chats(store.order(), folders(store));
+        }
+    }
+}
+
+// This includes archived, snoozed and light rows. A folder keeps its own
+// environment even if a different environment executes the chat.
+fn folders(store: &Store) -> impl Iterator<Item = Value> + '_ {
+    store.chats().filter_map(|chat| {
+        let location = chat.location.as_ref()?;
+        (!location.path.is_empty()).then(|| {
+            json!({
+                "computerId": location.computer_id,
+                "environmentId": location.environment_id,
+                "executionEnvironmentId": location.execution_environment_id,
+                "path": location.path,
+            })
+        })
+    })
+}
+
+pub fn read_workspace(client: &Client) -> Result<(Store, Index), String> {
     let mut file = call(client, "open_workspace", json!({}))?;
     if file.get("fresh").is_some() {
-        return Ok((Store::default(), None));
+        return Ok((Store::default(), Index::Fresh));
     }
     if let Some(whole) = file.get_mut("whole") {
         if whole.is_null() {
-            return Ok((Store::default(), None));
+            return Ok((Store::default(), Index::Fresh));
         }
         let mut workspace = Store::open(whole.take())?;
         workspace.mark_all();
-        return Ok((workspace, None));
+        return Ok((workspace, Index::Complete));
     }
     let parts = file
         .get_mut("parts")
@@ -212,11 +255,11 @@ pub fn read_workspace(client: &Client) -> Result<(Store, Option<String>), String
         }
         start = end;
     }
-    let warning = parts["lost"]
+    let index = parts["lost"]
         .as_u64()
         .filter(|n| *n > 0)
-        .map(|n| format!("{n} missing chats. Check the disk and sync checkpoint."));
-    Ok((store, warning))
+        .map_or(Index::Complete, Index::Missing);
+    Ok((store, index))
 }
 
 pub fn install(store: &mut Store, record: &Value) -> Result<String, String> {
@@ -284,6 +327,33 @@ pub fn save(client: &Client, writer: &mut PatchWriter, patch: &Patch) -> Result<
 mod tests {
     use super::*;
     use studio_domain::new_id;
+
+    #[test]
+    fn startup_keeps_original_environment_and_history_without_loading_full_chats() {
+        use studio_domain::{Location, Settings};
+        let mut store = Store::default();
+        let location = Location {
+            computer_id: new_id(),
+            environment_id: new_id(),
+            execution_environment_id: Some(new_id()),
+            path: "/home/fixture/studio/app".into(),
+            ..Default::default()
+        };
+        let mut history = Chat::new(Settings::default(), Some(location.clone()), 1);
+        history.extra.insert("archived".into(), json!(true));
+        let id = history.id.clone();
+        store.load(history, vec![new_id()]).unwrap();
+        let mut empty = location.clone();
+        empty.path.clear();
+        for where_ in [Some(empty), None] {
+            store
+                .load(Chat::new(Settings::default(), where_, 2), vec![])
+                .unwrap();
+        }
+        assert_eq!(store.order().len(), 3);
+        assert_eq!(folders(&store).collect::<Vec<_>>(), [json!(location)]);
+        assert!(store.is_light(&id));
+    }
 
     #[test]
     fn interrupted_naming_must_not_hold_the_queue_of_a_successful_turn() {

@@ -10,6 +10,8 @@ import { rememberSettings, restoreWorkspace, workspaceSchema } from "../../../sr
 import { largeWorkspace } from "../../../tests/large-workspace.ts";
 import { settings } from "./qa.mjs";
 
+import { claims, startup as reconcile } from "./startup.mjs";
+
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const decoded = file => JSON.parse(readFileSync(file, "utf8"));
 const json = value => JSON.stringify(value);
@@ -258,6 +260,7 @@ function unavailable(kind, profile, original) {
   assert(!existsSync(held));
   const expected = {conversations:structuredClone(original.chats)};
   const copy = kind === "checkpoint";
+  const check = claims(profile, row.id);
   if (copy) {
     expected.conversations[0].messages[1].blocks[0].text = "Recovered from checkpoint.";
     writeFileSync(join(profile,"sync-state.json"),json({
@@ -270,6 +273,7 @@ function unavailable(kind, profile, original) {
   return {
     opened: s => s.ready && s.chats === count && !s.saving,
     async exercise(ui) {
+      check(copy);
       if (copy) {
         assert.equal(ui.state().warning,false);
         sameMessages(ui.saved,expected);
@@ -293,6 +297,7 @@ function unavailable(kind, profile, original) {
       sameMessages(ui.saved,expected);
     },
     verifyClosed() {
+      check(true);
       assert.equal(decoded(index).missing,undefined);
       console.log("Native storage journey",kind,"passed through close");
     },
@@ -316,6 +321,7 @@ export function prepareStorage(kind, profile, data, saved) {
   assert(!existsSync(seed));
   let source;
   switch (kind) {
+    case "startup": return reconcile(profile, original);
     case "checkpoint": case "missing-chat": return unavailable(kind,profile,original);
     case "v1": case "v2": source = legacy(Number(kind[1]),original.chats[0]); break;
     case "v1-unlisted": source = legacy(1, original.chats[0], true); break;

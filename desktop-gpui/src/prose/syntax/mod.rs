@@ -25,7 +25,7 @@ enum Tint {
 type Ranges = Vec<(Range<usize>, Tint)>;
 type Styles = Vec<(Range<usize>, HighlightStyle)>;
 type Painter = Arc<dyn Fn(&CodeBlock) -> Styles + Send + Sync>;
-type Colors = [u32; 7];
+pub(super) type Colors = [u32; 7];
 
 struct Language {
     name: &'static str,
@@ -104,7 +104,7 @@ fn ranges(code: &str, language: &str) -> Ranges {
     }
     spans
 }
-fn colors() -> Colors {
+pub(super) fn colors() -> Colors {
     [
         "syntax-comment",
         "syntax-keyword",

@@ -38,6 +38,8 @@ impl Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
     Text(String),
+    /// A structured provider answer is literal throughout streaming and on error.
+    Json(String),
     /// Stable field and index in the very same, immutable message snapshot.
     Record(&'static str, usize),
     Fence(usize, Page),
@@ -220,8 +222,17 @@ fn split(
 /// top-level marker owns each card. Unplaced cards follow the final answer,
 /// even if they arrived before the text or have no marker in older saves.
 pub struct Delivery {
+    structured: bool,
     records: HashMap<String, Part>,
     order: Vec<String>,
+}
+
+fn structured(message: &Message) -> bool {
+    !message.flag("compact")
+        && message
+            .settings
+            .as_ref()
+            .is_some_and(|s| !s.string("outputSchema").is_empty())
 }
 
 impl Delivery {
@@ -240,7 +251,11 @@ impl Delivery {
                 }
             }
         }
-        Self { records, order }
+        Self {
+            records,
+            order,
+            structured: structured(message),
+        }
     }
     fn matched(&mut self, text: &str, running: bool) -> Vec<Part> {
         split(text, running, |kind, id| {
@@ -251,7 +266,15 @@ impl Delivery {
         self.matched(text, false)
     }
     pub fn finish(mut self, text: &str, running: bool) -> Vec<Part> {
-        let mut result = self.matched(text, running);
+        let mut result = if self.structured {
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![Part::Json(text.into())]
+            }
+        } else {
+            self.matched(text, running)
+        };
         result.extend(
             self.order
                 .into_iter()
@@ -302,7 +325,12 @@ pub fn delivered(message: &Message) -> Option<(String, Page)> {
         }
         page_result
     };
-    last(&message.text(), "answer").or_else(|| {
+    let answer = if structured(message) {
+        None
+    } else {
+        last(&message.text(), "answer")
+    };
+    answer.or_else(|| {
         message
             .blocks
             .iter()

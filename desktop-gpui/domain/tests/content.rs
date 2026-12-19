@@ -3,6 +3,26 @@ use std::sync::Arc;
 use studio_domain::{Block, Message, Settings, Status, content::*};
 
 #[test]
+fn structured_answers_cannot_place_markers_open_artifacts_or_run_commands() {
+    let mut settings = Settings::default();
+    settings
+        .extra
+        .insert("outputSchema".into(), json!(r#"{"type":"object"}"#));
+    let mut m = Message::reply(settings, 1);
+    let text = "~~~html Title\n<!DOCTYPE html><html><title>Sample</title>\n~~~\n\n<!-- files:one -->\n\n~~~bash\necho unsafe\n~~~";
+    m.extra.insert("sentFiles".into(), json!([{"id":"one"}]));
+    m.blocks.push(Arc::new(Block::markdown(text.into())));
+    let expected = vec![Part::Json(text.into()), Part::Record("sentFiles", 0)];
+    assert_eq!(answer(&m, text), expected);
+    m.finish(Status::Error, None, None);
+    assert_eq!(answer(&m, text), expected);
+    assert!(delivered(&m).is_none());
+    assert_eq!(answer(&m, ""), vec![Part::Record("sentFiles", 0)]);
+    m.extra.insert("compact".into(), json!(true));
+    assert!(matches!(answer(&m, "Result").first(), Some(Part::Text(_))));
+}
+
+#[test]
 fn place_recorded_content_once_at_standalone_markers() {
     let mut m = Message::reply(Settings::default(), 1);
     m.extra

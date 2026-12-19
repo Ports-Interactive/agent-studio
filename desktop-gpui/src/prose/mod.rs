@@ -117,7 +117,7 @@ pub fn markdown(id: String, text: String, compact: bool, size: f32, streaming: b
     render(id, text, compact, size, streaming, Console::default())
 }
 
-pub use code::copy_button;
+pub use code::{copy_button, structured};
 
 /// Resolve only an explicit web page, for example a reported search source.
 pub fn web_link(href: &str) -> Option<String> {

@@ -58,6 +58,13 @@ impl Studio {
         let mut result = Vec::with_capacity(rows.len());
         for (n, part) in rows.into_iter().enumerate() {
             let body = match part {
+                Part::Json(text) => {
+                    crate::prose::structured(format!("reply-json-{}-{tag}-{n}", m.id), text)
+                        .relative()
+                        .when_some(self.ws().inspect.as_ref(), |d, p| {
+                            d.child(p.bounds("structured-output".into()))
+                        })
+                }
                 Part::Text(text) => {
                     let size = if progress {
                         self.chat_size * 0.94

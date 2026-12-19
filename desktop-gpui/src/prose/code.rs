@@ -361,8 +361,95 @@ pub(super) fn surface(
     if state.read(cx).text != code {
         state.update(cx, |s, _| s.sync(code));
     }
+    painted(
+        state,
+        console,
+        fence::actions(block, source),
+        "Code",
+        content,
+        w,
+        cx,
+    )
+}
+
+pub fn structured(id: String, text: String) -> Div {
+    div().w_full().min_w_0().child(Json {
+        key: id.into(),
+        text: text.into(),
+    })
+}
+
+/// Use the code viewport directly. Even a partial response containing a
+/// complete Markdown example must never be parsed as a page or command.
+#[derive(IntoElement)]
+struct Json {
+    key: SharedString,
+    text: SharedString,
+}
+
+#[derive(Default)]
+struct Highlights {
+    source: SharedString,
+    colors: super::syntax::Colors,
+    spans: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+}
+impl RenderOnce for Json {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.key;
+        let text = self.text;
+        let state = w.use_keyed_state((key.clone(), 0usize), cx, |_, cx| {
+            Block::new(text.clone(), cx)
+        });
+        if state.read(cx).text != text {
+            state.update(cx, |s, _| s.sync(text.clone()));
+        }
+        let cache = w.use_keyed_state((key.clone(), 1usize), cx, |_, _| Highlights::default());
+        let colors = super::syntax::colors();
+        if cache.read(cx).source != text || cache.read(cx).colors != colors {
+            cache.update(cx, |value, _| {
+                *value = Highlights {
+                    source: text.clone(),
+                    colors,
+                    spans: super::highlight(&text, "json"),
+                }
+            });
+        }
+        let content = div()
+            .font_family(code_font())
+            .font_features(code_features())
+            .text_size(code_px(13.))
+            .line_height(code_px(20.))
+            .text_color(rgb(token("code-text")))
+            .child(
+                gpui_kit::base::SelectableText::new("literal", text)
+                    .highlights(cache.read(cx).spans.iter().cloned())
+                    .selection_color(rgba(token_rgba("selection")).into()),
+            );
+        let area = painted(
+            state,
+            &Console::default(),
+            fence::Actions {
+                copy: true,
+                run: None,
+            },
+            "Structured output",
+            content,
+            w,
+            cx,
+        );
+        div().id(key).w_full().min_w_0().child(area)
+    }
+}
+fn painted(
+    state: Entity<Block>,
+    console: &Console,
+    allowed: fence::Actions,
+    label_text: &'static str,
+    content: Div,
+    w: &mut Window,
+    cx: &mut App,
+) -> Div {
     let data = state.read(cx);
-    let allowed = fence::actions(block, source);
     let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
     let top = if touch && allowed.copy {
         control_px(30.) + zoom_px(10.)
@@ -391,7 +478,7 @@ pub(super) fn surface(
     let mut body = div()
         .id("code-surface")
         .role(Role::Group)
-        .aria_label("Code")
+        .aria_label(label_text)
         .w_full()
         .min_w_0()
         .relative()

@@ -35,6 +35,7 @@ pub struct Picker {
     leading: Option<Leading>,
     trigger: Option<Trigger>,
     aside: Option<(f32, Aside)>,
+    aside_height: f32,
     field: bool,
     searchable: bool,
     icon_only: bool,
@@ -98,6 +99,7 @@ impl Picker {
             leading: None,
             trigger: None,
             aside: None,
+            aside_height: 21.,
             field: false,
             searchable: false,
             icon_only: false,
@@ -266,6 +268,29 @@ impl Picker {
     pub fn set_tooltip(&mut self, tooltip: Option<SharedString>, cx: &mut Context<Self>) {
         if self.tooltip != tooltip {
             self.tooltip = tooltip;
+            cx.notify();
+        }
+    }
+    /// Preserve focus and keyboard selection as readings arrive. A zero-width
+    /// aside hides it. The height also reserves its row below a narrow label.
+    pub fn set_aside_size(&mut self, area: Size<f32>, menu_width: f32, cx: &mut Context<Self>) {
+        let Some((width, _)) = self.aside.as_mut() else {
+            return;
+        };
+        let width_new = area.width.max(0.);
+        let height = area.height.max(1.);
+        let wide = menu_width.max(1.);
+        if (*width, self.aside_height, self.wide) != (width_new, height, wide) {
+            *width = width_new;
+            self.aside_height = height;
+            self.wide = wide;
+            cx.notify();
+        }
+    }
+    pub fn set_placeholder(&mut self, value: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let value = value.into();
+        if self.placeholder != value {
+            self.placeholder = value;
             cx.notify();
         }
     }
@@ -607,7 +632,7 @@ impl Picker {
                 ));
             }
         }
-        if self.icon_only {
+        if self.icon_only || self.tooltip.is_some() {
             let tip = if let Some(tooltip) = &self.tooltip {
                 tooltip.clone()
             } else if self.label == name {
@@ -633,7 +658,7 @@ impl Picker {
         );
         if self.disabled {
             return trigger
-                .opacity(0.45)
+                .opacity(0.62)
                 .cursor_default()
                 .aria_description("Unavailable");
         }
@@ -680,6 +705,7 @@ impl Picker {
             .children(self.prefix(c))
             .child(body);
         if let Some((width, aside)) = &self.aside
+            && *width > 0.
             && !stacked
         {
             line = line.child(div().w(ui_px(*width)).min_w_0().child(aside(c, false)));
@@ -758,7 +784,7 @@ impl Picker {
         let stacked = self
             .aside
             .as_ref()
-            .is_some_and(|(need, _)| width < ui_px(*need + 211.));
+            .is_some_and(|(need, _)| *need > 0. && width < ui_px(*need + 211.));
         let gap = zoom_px(5.);
         let pad = zoom_px(6.);
         let chrome = pad * 2.
@@ -775,8 +801,14 @@ impl Picker {
             } else {
                 px(0.)
             };
-        let row_height = (ui_px(if self.options.has_details() { 46. } else { 32. })
-            + if stacked { ui_px(21.) } else { px(0.) })
+        let row_height = ui_px(if self.options.has_details() { 46. } else { 32. });
+        let row_height = if stacked {
+            row_height + ui_px(self.aside_height)
+        } else if self.aside.as_ref().is_some_and(|(width, _)| *width > 0.) {
+            row_height.max(ui_px(self.aside_height + 8.))
+        } else {
+            row_height
+        }
         .max(button_height());
         let row_height = if self.caption.is_some() {
             row_height.max(control_px(if touch_controls() { 48. } else { 38. }))

@@ -104,6 +104,7 @@ impl Studio {
                 && !ws.inspecting_context(cx)
                 && !ws.repos.view.read(cx).overlay_visible()
                 && !ws.revisions.view.read(cx).visible()
+                && self.transcript_layer().is_none()
                 && !self.capacity_open(cx)
                 && !ws.library_overlay()
                 && ws.content.grid.borrow().visible.contains(&key)

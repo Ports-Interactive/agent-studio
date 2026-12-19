@@ -199,26 +199,19 @@ impl Studio {
             .w_full()
             .child(self.settings_card(appearance, width))
             .child(self.notifications_card(width, _cx))
-            .child(self.balance_settings(width, _cx));
+            .child(self.balance_settings(width, _cx))
+            .children(self.administration_card(width, _cx))
+            .children(self.instruction_sections(width, _cx))
+            .child(self.workspace_data(width, _cx));
         #[cfg(not(target_family = "wasm"))]
         let body = {
             let section = self.ws().repos.view.update(_cx, |r, cx| r.settings(cx));
-            body.child(
-                self.setting("import", "Workspace data", width)
-                    .child(self.pill(
-                        "import-chats",
-                        "Import chats",
-                        false,
-                        _cx,
-                        Self::open_import,
-                    )),
-            )
-            .child(self.settings_card(col().w_full().child(section), width))
-            .children(
-                crate::capacity::settings(&self.ws().capacity.view, _cx)
-                    .map(|card| self.settings_card(card, width)),
-            )
-            .child(self.background_card(width, _cx))
+            body.child(self.settings_card(col().w_full().child(section), width))
+                .children(
+                    crate::capacity::settings(&self.ws().capacity.view, _cx)
+                        .map(|card| self.settings_card(card, width)),
+                )
+                .child(self.background_card(width, _cx))
         };
         body.child(
             self.setting("info", "About", width).child(

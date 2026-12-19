@@ -33,6 +33,7 @@ export async function exerciseViewer(desktop) {
     });
     const state = () => page.evaluate(() => window.studioFrame);
     const screen = async (stage) => {
+      if (process.argv.includes('--administration') && (stage === 'failure' || (await state())?.administration?.dialog === 'Key')) return;
       await page.waitForTimeout(280);
       const path = join(out, name + '-' + stage + '.png');
       // An event reaching Rust doesn't prove the GPU presented a frame. Wait
@@ -301,6 +302,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--administration')) {
+        const { administration } = await import('../src/administration/qa/journey.mjs');
+        await administration({ relay, press:button, until, state, shot:screen, raw:text=>page.keyboard.insertText(text), page, engine:name });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--portability')) {
         const { viewerData } = await import('../src/portability/qa.mjs');
         await viewerData({ page, name, relay, press: button, until, state, shot: screen, saved: desktop.saved });

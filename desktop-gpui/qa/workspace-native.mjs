@@ -151,6 +151,7 @@ const frames = [];
 const closed = async () =>
   !(await desktop.windows(pid)).some((w) => w.visible && w.window === handle);
 async function shot(name) {
+  if (process.argv.includes('--administration') && (name === 'failure' || frame.state?.administration?.dialog === 'Key')) return;
   await pause(350);
   await desktop.picture(handle, join(out, name + '.png'));
   console.log(name, JSON.stringify({ ...frame.state, controls: undefined }));
@@ -522,6 +523,13 @@ async function paired() {
       navigation=await nativeNavigation({send,press,until,input,shot,saved,state:()=>frame.state});
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--administration') && !process.argv.includes('--web-only')) {
+      const { administration } = await import('../src/administration/qa/journey.mjs');
+      await administration({ relay, press, shot, input, state: () => frame.state,
+        raw: text => desktop.type(handle,text,18),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--sidebar')) {
       const { nativeSidebar } = await import('../src/workspace/sidebar/journey.mjs');
       await nativeSidebar({
@@ -1034,7 +1042,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
-    balance || viewerRevisions ||
+    balance || viewerRevisions || process.argv.includes('--administration') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1210,6 +1218,7 @@ try {
         '--titles',
         '--accounts',
         '--history',
+        '--administration',
         '--portability',
         '--screens',
         '--reports',

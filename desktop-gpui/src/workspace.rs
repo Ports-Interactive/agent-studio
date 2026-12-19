@@ -13,6 +13,7 @@ use studio_domain::{
 };
 mod accounting;
 mod accounts;
+mod administration;
 mod balancing;
 mod capacity;
 mod commands;
@@ -24,6 +25,7 @@ mod content;
 mod conversations;
 mod dates;
 mod flows;
+mod instructions;
 mod interviews;
 mod layout;
 mod logins;
@@ -35,6 +37,7 @@ mod native;
 mod notifications;
 mod panels;
 mod persistence;
+mod portability;
 mod probe;
 mod prose;
 mod relay;
@@ -113,6 +116,7 @@ enum Panel {
     Remove(String, Vec<(String, String)>),
     Discard(String, u64),
     Configure,
+    Administration,
     Folder,
     Account(String),
     SignIn(String),
@@ -168,6 +172,9 @@ pub(super) struct Workspace {
     reports: Option<accounting::Accounting>,
     usage: usage::Usage,
     balance: balancing::Balance,
+    instructions: instructions::Editors,
+    administration: administration::AdministrationUi,
+    portability: portability::WorkspaceData,
     alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
@@ -247,6 +254,9 @@ impl Workspace {
             reports: None,
             usage: usage::Usage::default(),
             balance: Default::default(),
+            instructions: Default::default(),
+            administration: Default::default(),
+            portability: Default::default(),
             alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),

@@ -220,6 +220,7 @@ impl Studio {
             || ws.inspecting_context(cx)
             || ws.repos.view.read(cx).overlay_visible()
             || ws.revisions.view.read(cx).visible()
+            || self.transcript_layer().is_some()
             || self.capacity_open(cx)
             || ws.library_overlay();
         #[cfg(target_family = "wasm")]

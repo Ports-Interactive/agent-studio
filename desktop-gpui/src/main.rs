@@ -13,6 +13,7 @@ use std::time::Duration;
 use std::time::Instant;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
+pub(crate) mod administration;
 mod appearance;
 mod backdrop;
 #[cfg(target_family = "wasm")]
@@ -26,6 +27,7 @@ mod engine;
 pub mod history;
 pub mod interview;
 pub mod library;
+pub mod portability;
 mod preview;
 pub mod prose;
 mod reasoning;

@@ -91,6 +91,7 @@ impl Studio {
         }
         if previous == Page::Settings && page != previous {
             self.leave_appearance(cx);
+            self.ws_mut().reset_administration();
         }
         self.capture_draft(cx);
         if page != Page::Connections {
@@ -100,9 +101,11 @@ impl Studio {
         self.read_alerts(false, w, cx);
         if page == Page::Settings {
             self.refresh_alert_settings(true, w, cx);
+            self.sync_instruction_fields(w, cx);
         }
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);
+        self.ws_mut().instructions.close();
         self.ws_mut().panel = None;
         self.drawer = false;
         self.stop_scroll();
@@ -127,6 +130,9 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.transcript_layer().is_some() {
+            return;
+        }
         if self.ws().revisions.view.read(cx).visible() {
             if k.key == "escape" {
                 self.ws().revisions.view.update(cx, |v, cx| v.dismiss(cx));
@@ -181,6 +187,16 @@ impl Studio {
             }
             return;
         }
+        if matches!(
+            self.ws().panel,
+            Some(Panel::Configure | Panel::Administration)
+        ) && k.key != "escape"
+        {
+            return;
+        }
+        if self.nav_menu_key(k, w, cx) {
+            return;
+        }
         if self.composition_key(k, w, cx) {
             return;
         }
@@ -214,6 +230,9 @@ impl Studio {
                 self.focus(w, cx);
             }
             (false, "escape") if self.ws().page != Page::Chats => self.visit(Page::Chats, w, cx),
+            (true, "o") if self.ws().panel.is_none() && !k.modifiers.shift && !k.modifiers.alt => {
+                self.open_transcript(w, cx)
+            }
             (true, "n") => self.new_chat(None, w, cx),
             (true, "b") => self.toggle_nav(w, cx),
             (true, ",") => self.visit(
@@ -377,6 +396,7 @@ impl Studio {
         }
         self.balance_accounts(w, cx);
         self.sync_repository(cx);
+        self.observe_administration(w, cx);
         self.sync_revisions(w, cx);
         self.sync_context(w, cx);
         self.maintain_images(w, cx);
@@ -540,7 +560,8 @@ impl Studio {
             root = root
                 .children(screen_layer)
                 .child(self.ws().repos.view.clone())
-                .child(self.ws().revisions.view.clone());
+                .child(self.ws().revisions.view.clone())
+                .children(self.transcript_layer());
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
@@ -688,6 +709,11 @@ impl Studio {
             report["filesUndone"]=json!(active.is_some_and(|c|c.messages.last().is_some_and(|m|m.flag("filesUndone"))));
             report["naming"] = json!(ws.pending_names());
             report["balance"] = self.balance_probe(cx);
+            report["instructions"] = ws.instructions.report();
+            report["administration"] = self.administration_probe(cx);
+            report["data"] = ws.portability.report(cx);
+            report["lightChats"] = json!(ws.store.order().iter().filter(|id|ws.store.is_light(id)).count());
+            report["loadingChat"] = json!(ws.store.is_light(&ws.active));
             report["pc"] = ws.capacity.view.read(cx).report();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
             report["repos"] = ws.repos.view.read(cx).report(cx);

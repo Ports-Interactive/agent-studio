@@ -7,6 +7,10 @@ impl Studio {
         if !self.leaving_templates() {
             return;
         }
+        if self.ws().panel == Some(Panel::Administration) {
+            return self.dismiss_administration(w, cx);
+        }
+        self.ws_mut().instructions.close();
         if self.ws().panel == Some(Panel::Effort) {
             self.close_reasoning(w, cx);
             return;
@@ -31,7 +35,6 @@ impl Studio {
             Panel::Rename(id) => ws.store.get(id).map(|c| c.title.clone()),
             Panel::Add(..) => Some(String::new()),
             Panel::Account(id) => ws.store.meta.fleet.owner(id).map(|a| a.name.clone()),
-            Panel::Configure => Some(ws.settings().instructions.clone()),
             Panel::Relay => Some(ws.relay_origin()),
             _ => None,
         };
@@ -49,6 +52,7 @@ impl Studio {
             });
         }
         match panel {
+            Panel::Configure => self.open_chat_instructions(w, cx),
             Panel::Folder => self.open_browser(w, cx),
             Panel::Usage => self.refresh_readings(false, w, cx),
             Panel::Effort => self.open_reasoning(w, cx),
@@ -72,11 +76,8 @@ impl Studio {
                 }
                 self.copy_comparison_title(&id);
             }
-            Some(Panel::Configure) => {
-                let mut settings = self.ws().settings().clone();
-                settings.instructions = value;
-                self.update_settings(settings, false, w, cx);
-            }
+            Some(Panel::Administration) => return,
+            Some(Panel::Configure) => return self.apply_chat_instructions(w, cx),
             Some(Panel::Account(id)) => return self.edit_account(&id, &value, w, cx),
             Some(Panel::Add(provider, env)) => {
                 return self.connect_account(env, provider, &value, w, cx);
@@ -369,7 +370,8 @@ impl Studio {
                 396.,
             ),
             Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
-            Panel::Configure => ("Chat settings", editor("Instructions"), 540.),
+            Panel::Administration => self.administration_panel(cx),
+            Panel::Configure => ("Chat instructions", self.chat_instructions(cx), 540.),
             Panel::Order(key) => ("Move", self.position_actions(col().w_full(), key, cx), 238.),
             Panel::Chat(id) => (
                 if ws.store.get(id).is_some() {
@@ -468,6 +470,11 @@ impl Studio {
             .child(
                 col()
                     .id("panel-scroll")
+                    .relative()
+                    .when_some(ws.inspect.as_ref(), |d, p| {
+                        d.child(p.bounds("panel-scroll".into()))
+                    })
+                    .when_some(ws.instructions.scroll(), |d, h| d.track_scroll(h))
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()

@@ -286,6 +286,7 @@ impl Studio {
                 let ws = self.ws_mut();
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
                     ws.cancel_login_sessions();
+                    ws.reset_administration();
                     ws.link.binding = None;
                     ws.link.computers.clear();
                     ws.balance.changed();
@@ -320,6 +321,7 @@ impl Studio {
                     return Err("The paired computer changed.".into());
                 }
                 ws.environment = environment_id;
+                ws.reset_administration();
                 ws.link.binding = Some(binding);
                 ws.link.detail.clear();
                 self.read_alerts(true, w, cx);
@@ -485,6 +487,7 @@ impl Studio {
                 self.flush(w, cx);
                 if first || meta.is_some() {
                     self.prune_usage(cx);
+                    self.sync_instruction_fields(w, cx);
                     self.refresh_accounts(w, cx);
                 }
             }

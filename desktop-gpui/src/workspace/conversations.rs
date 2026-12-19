@@ -124,6 +124,7 @@ impl Studio {
         ws.media.preview = None;
         ws.select_default();
         ws.activate_balance();
+        ws.instructions.close();
         ws.panel = None;
         ws.page = Page::Chats;
         ws.resting = Self::composer_phone(w) && ws.selected().is_some();

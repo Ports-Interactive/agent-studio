@@ -67,7 +67,8 @@ async function journey(engine, gpui) {
   const page = await context.newPage();
   page.setDefaultTimeout(180000);
   const testRest = !measure && gpui && switches.includes('--rest');
-  if (testRest) await page.addInitScript(watchPaint);
+  const detail = measure && engine === chromium && switches.includes('--idle-detail');
+  if (testRest || detail) await page.addInitScript(watchPaint);
   await page.addInitScript(onDocument, measure);
   const cdp = engine === chromium ? await context.newCDPSession(page) : null;
   const errors = [];
@@ -243,8 +244,8 @@ async function journey(engine, gpui) {
       record.idle = await controller.observe(server.process().pid);
       assert(record.idle.live > 1, 'Include the renderer processes');
       if (cdp) record.v8 = await cdp.send('Runtime.getHeapUsage');
-      if (cdp && switches.includes('--idle-detail')) {
-        record.detail = await idleDetail({ browser, cdp, controller, pid: server.process().pid });
+      if (cdp && detail) {
+        record.detail = await idleDetail({ browser, cdp, controller, page, pid: server.process().pid });
       }
     }
     await edit('Message');

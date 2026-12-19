@@ -43,7 +43,7 @@ export function interval(a, b) {
   };
 }
 
-export async function idleDetail({ browser, cdp, controller, pid }) {
+export async function idleDetail({ browser, cdp, controller, pid, page }) {
   assert(process.argv.includes('--measure'), 'Requires a measurement reservation');
   const processSession = await browser.newBrowserCDPSession();
   await cdp.send('Performance.enable');
@@ -61,10 +61,15 @@ export async function idleDetail({ browser, cdp, controller, pid }) {
     const records = [];
     for (const wait of [0, 3500, 6400]) {
       await pause(wait);
+      const start = await page.evaluate(() => window.paintActivity());
       const before = await snapshot();
       const tree = await controller.observe(pid);
       const sample = interval(before, await snapshot());
-      records.push({ ...sample, tree });
+      const end = await page.evaluate(() => window.paintActivity());
+      const frames = end.requested - start.requested;
+      const draws = end.drawing - start.drawing;
+      assert(frames >= 0 && draws >= 0, 'The measured document was replaced');
+      records.push({ ...sample, frames, draws, tree });
     }
     return records;
   } finally {

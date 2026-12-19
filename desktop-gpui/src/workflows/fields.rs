@@ -455,6 +455,12 @@ impl Form<'_, '_> {
         let mark = match &key {
             Edit::Step(StepEdit::Trigger) => self.marks.at("trigger"),
             Edit::Step(StepEdit::Active) => self.marks.at("active-hours"),
+            Edit::Step(StepEdit::ScreenComputer) => self.marks.at("screen-computer"),
+            Edit::Step(StepEdit::Value(k)) if k == "screenId" => self.marks.at("screen"),
+            Edit::Step(StepEdit::Provider) => self.marks.at("step-provider"),
+            Edit::Step(StepEdit::Account) => self.marks.at("step-account"),
+            Edit::Step(StepEdit::Model) => self.marks.at("step-model"),
+            Edit::Step(StepEdit::Reasoning) => self.marks.at("step-reasoning"),
             Edit::Step(StepEdit::Value(k)) if k == "overlap" => self.marks.at("overlap"),
             _ => None,
         };

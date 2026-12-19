@@ -96,7 +96,7 @@ impl Step<'_> {
                 self.catalog
                     .chats
                     .iter()
-                    .filter(|(_, c)| !c.hidden)
+                    .filter(|(id, c)| !c.hidden && !self.registry.hides_chat(id))
                     .map(|(id, c)| Choice::new(id.clone(), c.title.clone())),
             );
             let template = selected.contains("{{");

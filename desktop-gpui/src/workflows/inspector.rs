@@ -76,7 +76,7 @@ struct Step<'a> {
     node: &'a WorkflowNode,
     c: Value,
     catalog: &'a Catalog,
-    index: &'a WorkflowIndex,
+    registry: &'a Registry,
 }
 impl Step<'_> {
     fn prop<'a>(&'a self, path: &str) -> &'a Value {
@@ -141,6 +141,7 @@ impl Step<'_> {
     }
     fn workflows(&self) -> Vec<Choice> {
         let mut items = self
+            .registry
             .index
             .summaries
             .values()
@@ -372,7 +373,7 @@ pub(super) fn render(
     draft: &Draft,
     pane: &Pane,
     catalog: &Catalog,
-    index: &WorkflowIndex,
+    registry: &Registry,
     issues: &[GraphIssue],
     scroll: &ScrollHandle,
 ) -> Option<AnyElement> {
@@ -443,7 +444,7 @@ pub(super) fn render(
                 node,
                 c: node_config(&node.kind, &node.config).unwrap_or_else(|_| node.config.clone()),
                 catalog,
-                index,
+                registry,
             };
             let mut header = head
                 .child(icon(glyph(&labels::icon_key(node)), 16., p.sub))

@@ -8,6 +8,7 @@ const FOLDS: &str = "screen-groups";
 
 #[derive(Default)]
 pub(super) struct Shelf {
+    binding: Option<studio_bridge::Binding>,
     pub(super) view: Option<Entity<Library>>,
     active: bool,
     pub(super) overlay: bool,
@@ -42,7 +43,11 @@ fn roster(fleet: &domain::Fleet, online: impl Fn(&str) -> bool) -> Vec<Computer>
 
 impl Workspace {
     pub(in crate::workspace) fn shelf_view(&self) -> Option<&Entity<Library>> {
-        self.content.shelf.view.as_ref()
+        let shelf = &self.content.shelf;
+        shelf
+            .view
+            .as_ref()
+            .filter(|_| shelf.binding == self.link.binding)
     }
     pub(in crate::workspace) fn shelf_tab(&self) -> Option<&Entity<Library>> {
         self.shelf_view()
@@ -69,6 +74,38 @@ impl Workspace {
 }
 
 impl Studio {
+    /// A desktop keeps its Studio and local data while changing workspaces.
+    /// A new entity id invalidates outstanding tickets, even for a computer
+    /// with the same id in the next workspace. The Viewer replaces Studio's
+    /// entire workspace on sign-out and creates its shelf on the first sync.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::workspace) fn rebind_screens(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        if !ws.ready || ws.content.shelf.binding == ws.link.binding {
+            return;
+        }
+        let active = ws.content.shelf.active;
+        let local = ws.environment.clone();
+        let hosts = ws.store.meta.clone();
+        self.retire_screens(
+            |doc| {
+                !doc.location
+                    .as_ref()
+                    .is_some_and(|l| hosts.fleet.host_of(&l.environment_id) == local)
+            },
+            w,
+            cx,
+        );
+        self.ws_mut().content.shelf = Shelf::default();
+        if let Some(v) = self.ws().workflow_view() {
+            v.update(cx, |v, cx| v.set_screen_choices(Default::default(), cx));
+        }
+        self.start_screens(w, cx);
+        if active {
+            self.open_shelf(w, cx)
+        }
+        cx.notify();
+    }
     pub(in crate::workspace) fn start_screens(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let probe = self.ws().inspect.clone();
         let view = cx.new(|cx| {
@@ -90,7 +127,10 @@ impl Studio {
         })
         .detach();
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        self.ws_mut().content.shelf.view = Some(view);
+        let binding = self.ws().link.binding.clone();
+        let shelf = &mut self.ws_mut().content.shelf;
+        shelf.binding = binding;
+        shelf.view = Some(view);
         self.ws().screen_hosts(cx);
         let read = device_prefs::Store::device().read(FOLDS);
         cx.spawn(async move |weak, app| {
@@ -158,6 +198,13 @@ impl Studio {
     }
     fn shelf_event(&mut self, event: &LibraryEvent, w: &mut Window, cx: &mut Context<Self>) {
         match event {
+            LibraryEvent::Catalog => {
+                let ws = self.ws();
+                if let (Some(shelf), Some(workflows)) = (ws.shelf_view(), ws.workflow_view()) {
+                    let choices = shelf.read(cx).workflow_choices();
+                    workflows.update(cx, |v, cx| v.set_screen_choices(choices, cx));
+                }
+            }
             LibraryEvent::Request {
                 ticket,
                 environment,
@@ -240,6 +287,15 @@ impl Studio {
                 .is_some_and(|l| l.computer_id == computer)
                 && matches!(&doc.data, Content::Screen{detail,..} if detail.id==screen)
         };
+        self.retire_screens(matches, w, cx);
+    }
+    fn retire_screens(
+        &mut self,
+        predicate: impl Fn(&Document) -> bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let matches = |doc: &Document| matches!(doc.data, Content::Screen { .. }) && predicate(doc);
         if let Some(pane) = self.ws().content.modal.as_ref().filter(|p| matches(&p.doc)) {
             let key = pane.doc.key.clone();
             self.close_document(&key, false, w, cx);
@@ -354,7 +410,11 @@ impl Studio {
             (true, "remove-screen", "Delete screen", "trash"),
         ] {
             let (computer, screen) = (computer.clone(), screen.clone());
+            let owner = self.ws().shelf_view().map(|v| v.entity_id());
             bar = bar.child(self.symbol(id, label, glyph, cx, move |s, w, cx| {
+                if owner.is_none() || s.ws().shelf_view().map(|v| v.entity_id()) != owner {
+                    return;
+                }
                 s.open_shelf(w, cx);
                 if let Some(view) = s.ws().shelf_view() {
                     view.update(cx, |v, cx| {

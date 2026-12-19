@@ -449,7 +449,7 @@ impl Render for Workflows {
                 d,
                 &self.page.pane,
                 &self.catalog,
-                &self.registry.index,
+                &self.registry,
                 &self.issues,
                 &self.scroll,
             )

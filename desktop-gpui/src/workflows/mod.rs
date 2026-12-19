@@ -11,7 +11,7 @@ mod routes;
 mod surface;
 mod ui;
 pub use binding::{Binding, Kind};
-pub use catalog::{Account, Catalog, ChatInfo, Machine, Model};
+pub use catalog::{Account, Catalog, ChatInfo, Machine};
 pub use registry::ChatRole;
 mod dialog;
 mod fields;
@@ -55,8 +55,8 @@ use std::{
 };
 use studio_domain::{Chat, Location, Settings, millis, new_id};
 use studio_workflow::{
-    GraphIssue, OpenDoc, RunDriverChoice, WorkflowAction, WorkflowDefinition, WorkflowIndex,
-    WorkflowNode, WorkflowRun, WorkflowSummary, WorkflowUpdate,
+    GraphIssue, OpenDoc, RunDriverChoice, WorkflowAction, WorkflowDefinition, WorkflowNode,
+    WorkflowRun, WorkflowSummary, WorkflowUpdate,
 };
 use surface::Surface;
 use ui::{Item, Menu, checkbox, glyph, inert};
@@ -88,6 +88,7 @@ pub enum Event {
     },
     OpenChat(String),
     NeedChat(String),
+    NeedScreens(String),
     DeleteChats(Vec<String>),
     Interview {
         form: WeakEntity<Interview>,
@@ -367,6 +368,35 @@ impl Workflows {
         self.update_runs(cx);
         cx.notify()
     }
+    pub fn set_folders(&mut self, recent: &[Location], cx: &mut Context<Self>) {
+        Arc::make_mut(&mut self.catalog).set_folders(recent);
+        if self.page.visible && matches!(self.page.pane, Pane::Step(_)) {
+            cx.notify();
+        }
+    }
+    pub fn set_screen_choices(
+        &mut self,
+        screens: std::collections::BTreeMap<String, Vec<(String, String)>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.catalog.screens != screens {
+            Arc::make_mut(&mut self.catalog).screens = screens;
+            if self.page.visible && matches!(self.page.pane, Pane::Step(_)) {
+                cx.notify();
+            }
+        }
+    }
+    fn need_screens(&self, cx: &mut Context<Self>) {
+        if let Pane::Step(key) = &self.page.pane
+            && let Some(node) = self.drafts.get(&self.page.id).and_then(|d| d.node(key))
+            && matches!(node.kind.as_str(), "screenData" | "screenAction")
+            && let Some(env) = node.config["environmentId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+        {
+            cx.emit(Event::NeedScreens(env.to_owned()));
+        }
+    }
     pub fn set_chat(&mut self, chat: Arc<Chat>, hidden: bool, cx: &mut Context<Self>) {
         if !self.page.visible {
             return;
@@ -467,6 +497,7 @@ impl Workflows {
             self.fields = Fields::default();
             self.scroll = ScrollHandle::new();
             self.page.pane = pane;
+            self.need_screens(cx);
             self.surface.update(cx, |s, cx| {
                 s.highlight(self.page.pane.selected(), false, cx)
             });

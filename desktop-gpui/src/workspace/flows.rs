@@ -72,45 +72,20 @@ impl Workspace {
                     .is_some_and(|p| p.features.iter().any(|f| f == "server"))
             },
         );
+        if let Some(view) = self.shelf_view() {
+            catalog.screens = view.read(cx).workflow_choices();
+        }
         catalog.timezone.clone_from(&f.zone);
         catalog.webhook_base = self.link.binding.as_ref().map(|b| b.origin.clone());
         for (connection, models) in &self.store.models {
             let Some(provider) = self.provider(connection) else {
                 continue;
             };
-            catalog.models.insert(
-                (provider.id().into(), connection.clone()),
-                models
-                    .iter()
-                    .filter_map(|m| {
-                        Some(workflows::Model {
-                            id: m["id"].as_str()?.into(),
-                            name: m["name"].as_str()?.into(),
-                            levels: m["reasoningLevels"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|v| v.as_str().map(str::to_owned))
-                                .collect(),
-                            persistent: m["persistent"] == true,
-                        })
-                    })
-                    .collect(),
-            );
+            catalog.set_models(provider, connection, models);
         }
-        let mut folders = HashSet::new();
+        catalog.set_folders(self.workflow_locations());
         for c in self.store.chats() {
-            catalog.put_chat(c, c.archived());
-            if let Some(l) = &c.location
-                && !l.path.is_empty()
-                && folders.insert((&l.environment_id, &l.path))
-            {
-                catalog
-                    .folders
-                    .entry(l.environment_id.clone())
-                    .or_default()
-                    .push(l.path.clone());
-            }
+            catalog.put_chat(c, !self.repos.index.listed(&c.id));
         }
         f.view
             .update(cx, |v, cx| v.set_catalog(Arc::new(catalog), cx));
@@ -122,7 +97,7 @@ impl Workspace {
         view.update(cx, |v, cx| {
             for chat in items {
                 if !self.store.is_light(&chat.id) {
-                    v.set_chat(chat.clone(), chat.archived(), cx)
+                    v.set_chat(chat.clone(), !self.repos.index.listed(&chat.id), cx)
                 }
             }
         });
@@ -376,6 +351,11 @@ impl Studio {
             }
             Event::OpenChat(id) => self.select_chat(&id, w, cx),
             Event::NeedChat(id) => self.supply_flow_chat(&id, cx),
+            Event::NeedScreens(environment) => {
+                if let Some(view) = self.ws().shelf_view() {
+                    view.update(cx, |v, cx| v.request_choices(&environment, cx));
+                }
+            }
             Event::DeleteChats(ids) => {
                 for id in ids {
                     if self.ws().store.get(&id).is_some() {
@@ -417,10 +397,7 @@ impl Studio {
             return;
         }
         view.update(cx, |v, cx| match ws.store.snapshot(id) {
-            Some(chat) => {
-                let archived = chat.archived();
-                v.set_chat(chat, archived, cx)
-            }
+            Some(chat) => v.set_chat(chat, !ws.repos.index.listed(id), cx),
             None => v.chat_unavailable(id, cx),
         })
     }

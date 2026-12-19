@@ -169,6 +169,16 @@ fn apply(
         }
         _ => {}
     }
+    if matches!(node.kind.as_str(), "screenData" | "screenAction")
+        && matches!(&key, Value(path) if path == "screenId")
+        && !text.is_empty()
+        && !catalog
+            .screens
+            .get(string(&node.config["environmentId"]))
+            .is_some_and(|choices| choices.iter().any(|(id, _)| id == text))
+    {
+        return Err("That screen is no longer available here.".into());
+    }
     let defaults = studio_workflow::node_config(&node.kind, &node.config)?;
     normalize_missing(&mut node.config, &defaults);
     let cfg = &mut node.config;
@@ -381,6 +391,7 @@ impl Workflows {
         let Some(draft) = self.drafts.get_mut(&self.page.id) else {
             return;
         };
+        let refresh_screens = key == StepEdit::ScreenComputer;
         let mut result = Ok(false);
         if !draft.patch(id, |node| {
             result = apply(node, key, value, &self.catalog, &self.prefs, millis())
@@ -403,6 +414,9 @@ impl Workflows {
             Ok(false) => {}
             Err(error) => cx.emit(Event::Flash(error)),
         }
+        if refresh_screens {
+            self.need_screens(cx);
+        }
         self.changed(cx);
     }
     pub(in crate::workflows) fn insert_value(
@@ -418,7 +432,7 @@ impl Workflows {
 }
 #[cfg(test)]
 mod tests {
-    use super::super::{Catalog, Machine, Model, Preferences};
+    use super::super::{Catalog, Machine, Preferences, catalog::Model};
     use super::{StepEdit, apply, valid_clock};
     use serde_json::json;
     use studio_workflow::{Point, new_definition, new_node};
@@ -474,6 +488,38 @@ mod tests {
         assert!(before.as_str().is_some_and(|s| !s.is_empty()));
         apply(&mut node, StepEdit::Secret, json!(true), &c, &prefs, 9500).unwrap();
         assert_ne!(node.config["webhook"]["secret"], before);
+    }
+    #[test]
+    fn screen_choices_follow_the_step_environment_and_retire_on_catalog_replacement() {
+        let graph = new_definition("Steps", json!({"kind":"user"}), 0)
+            .unwrap()
+            .graph;
+        let mut node = new_node("screenAction", Point::default(), &graph).unwrap();
+        let host = studio_domain::new_id();
+        let peer = studio_domain::new_id();
+        let first = studio_domain::new_id();
+        let second = studio_domain::new_id();
+        let mut c = Catalog::default();
+        c.screens
+            .insert(host.clone(), vec![(first.clone(), "Report".into())]);
+        c.screens
+            .insert(peer.clone(), vec![(second.clone(), "Report".into())]);
+        let prefs = Preferences::default();
+        let change = |node: &mut _, c: &Catalog, key, text: &str| {
+            apply(node, key, json!(text), c, &prefs, 0)
+        };
+        let pick = StepEdit::field("screenId");
+        change(&mut node, &c, StepEdit::ScreenComputer, &host).unwrap();
+        change(&mut node, &c, pick.clone(), &first).unwrap();
+        assert_eq!(node.config["screenId"], first);
+        change(&mut node, &c, StepEdit::ScreenComputer, &peer).unwrap();
+        assert_eq!(node.config["screenId"], "");
+        assert!(change(&mut node, &c, pick.clone(), &first).is_err());
+        assert_eq!(node.config["screenId"], "");
+        change(&mut node, &c, pick.clone(), &second).unwrap();
+        assert_eq!(node.config["screenId"], second);
+        c.screens.clear();
+        assert!(change(&mut node, &c, pick, &second).is_err());
     }
     #[test]
     fn agent_model_and_computer_changes_preserve_only_valid_selections() {

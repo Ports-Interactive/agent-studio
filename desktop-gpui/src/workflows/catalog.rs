@@ -173,7 +173,7 @@ impl Catalog {
                 })
             })
             .collect();
-        Self {
+        let mut catalog = Self {
             computers,
             accounts,
             balancing: meta.preferences["balanceAccounts"] == true,
@@ -181,6 +181,44 @@ impl Catalog {
             default_driver,
             timezone: "UTC".into(),
             ..Self::default()
+        };
+        for provider in [Provider::Claude, Provider::Codex, Provider::Gemini] {
+            catalog.set_models(provider, "", studio_domain::catalog::fallback(provider));
+        }
+        catalog
+    }
+    pub fn set_models(&mut self, provider: Provider, connection: &str, models: &[Value]) {
+        self.models.insert(
+            (provider.id().into(), connection.to_owned()),
+            models
+                .iter()
+                .filter_map(|m| {
+                    Some(Model {
+                        id: m["id"].as_str()?.into(),
+                        name: m["name"].as_str()?.into(),
+                        levels: m["reasoningLevels"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect(),
+                        persistent: m["persistent"] == true,
+                    })
+                })
+                .collect(),
+        );
+    }
+    pub fn set_folders(&mut self, recent: &[Location]) {
+        let mut seen = std::collections::HashSet::new();
+        self.folders.clear();
+        for location in recent {
+            let env = location.target();
+            if !location.path.is_empty() && seen.insert((env, &location.path)) {
+                self.folders
+                    .entry(env.to_owned())
+                    .or_default()
+                    .push(location.path.clone());
+            }
         }
     }
     pub fn put_chat(&mut self, chat: &Chat, hidden: bool) {
@@ -348,6 +386,49 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fallback_models_are_shared_with_chat_but_remote_account_discovery_is_isolated() {
+        let mut catalog = Catalog::from_meta(&Meta::default(), "", |_| false, |_| false);
+        assert_eq!(
+            catalog
+                .models_for("claude", "")
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["", "opus", "sonnet", "fable", "haiku"]
+        );
+        assert_eq!(
+            catalog.models_for("claude", "new")[1].levels,
+            ["low", "medium", "high", "xhigh", "max"]
+        );
+        let model = json!({"id":"fixture","name":"Visible only here","reasoningLevels":["low","high"],"persistent":true});
+        catalog.set_models(Provider::Codex, "one", &[model]);
+        assert!(catalog.models_for("codex", "one")[0].persistent);
+        assert_eq!(catalog.models_for("codex", "two")[0].id, "");
+        assert_eq!(catalog.models_for("gemini", "one")[0].id, "");
+    }
+    #[test]
+    fn recent_folders_are_scoped_to_the_execution_environment_in_device_order() {
+        let loc = |path: &str, target: Option<&str>| Location {
+            environment_id: "desktop".into(),
+            execution_environment_id: target.map(str::to_owned),
+            path: path.into(),
+            ..Default::default()
+        };
+        let mut c = Catalog::default();
+        c.set_folders(&[
+            loc("studio", Some("linux")),
+            loc("a", None),
+            loc("studio", Some("linux")),
+            loc("", None),
+            loc("z", Some("linux")),
+            loc("studio", None),
+        ]);
+        assert_eq!(c.folders["desktop"], ["a", "studio"]);
+        assert_eq!(c.folders["linux"], ["studio", "z"]);
+        c.set_folders(&[]);
+        assert!(c.folders.is_empty());
+    }
     #[test]
     fn preferences_retain_levels_and_match_provider_and_environment() {
         let mut prefs = Preferences(json!({"byProvider":1,"provider":"unknown"}));

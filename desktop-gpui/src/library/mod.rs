@@ -40,6 +40,9 @@ use tree::height;
 use tree::{Key, Line};
 
 pub enum LibraryEvent {
+    /// The visible catalog changed, including shelves fetched on behalf of
+    /// workflow steps while the Screens drawer is closed.
+    Catalog,
     Request {
         ticket: Ticket,
         environment: String,
@@ -215,6 +218,7 @@ impl Library {
             return;
         }
         self.roster = computers;
+        cx.emit(LibraryEvent::Catalog);
         if self.visible && !self.suspended {
             for id in changed {
                 self.model.refresh_one(&id);
@@ -248,6 +252,33 @@ impl Library {
             .flat_map(|shelf| &shelf.screens)
             .find(|screen| screen.id == id)
             .map(|screen| screen.title.as_str())
+    }
+
+    /// Only public screen summaries for the environment that owns each
+    /// screen. No document bodies, values or commands enter the inspector.
+    pub fn workflow_choices(&self) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+        let mut choices = std::collections::BTreeMap::new();
+        for shelf in self.model.shelves() {
+            for screen in &shelf.screens {
+                if shelf.computer.owns(&screen.environment_id) {
+                    choices
+                        .entry(screen.environment_id.clone())
+                        .or_insert_with(Vec::new)
+                        .push((screen.id.clone(), screen.title.clone()));
+                }
+            }
+        }
+        choices
+    }
+
+    /// The picker can open before the first visit to Screens. Fetch just
+    /// the owning computer, using the same ticket and roster validation.
+    pub fn request_choices(&mut self, environment: &str, cx: &mut Context<Self>) {
+        let Some(host) = self.roster.iter().find(|h| h.online && h.owns(environment)) else {
+            return;
+        };
+        self.model.refresh_one(&host.id);
+        self.drain(false, cx);
     }
 
     fn save_folds(&self, cx: &mut Context<Self>) {
@@ -361,6 +392,9 @@ impl Library {
             self.reconcile(cx);
         }
         self.drain_after(refresh, purpose, cx);
+        if refresh {
+            cx.emit(LibraryEvent::Catalog);
+        }
         true
     }
 

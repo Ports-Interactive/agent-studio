@@ -24,6 +24,16 @@ fn merge(recent: &mut Vec<Location>, prior: Vec<Location>) {
             .filter(|loc| observed.insert(location::key(loc))),
     );
 }
+impl Workspace {
+    pub(in crate::workspace) fn workflow_locations(&self) -> &[Location] {
+        &self.writing.header.prefs.recent
+    }
+    fn update_workflow_locations(&self, cx: &mut Context<Studio>) {
+        if let Some(view) = self.workflow_view() {
+            view.update(cx, |v, cx| v.set_folders(self.workflow_locations(), cx));
+        }
+    }
+}
 impl Studio {
     pub(super) fn setup_project_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.ws().writing.header.prefs.loading {
@@ -105,6 +115,8 @@ impl Studio {
                         prefs.store = Some(store);
                         if prefs.dirty {
                             s.write_projects(cx)
+                        } else {
+                            s.ws().update_workflow_locations(cx);
                         }
                         cx.notify();
                     }
@@ -115,6 +127,7 @@ impl Studio {
         .detach();
     }
     fn write_projects(&mut self, cx: &mut Context<Self>) {
+        self.ws().update_workflow_locations(cx);
         let session = self.session;
         let prefs = &mut self.ws_mut().writing.header.prefs;
         let Some(store) = prefs.store.as_ref() else {

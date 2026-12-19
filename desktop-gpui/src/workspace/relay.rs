@@ -389,6 +389,10 @@ impl Studio {
                         });
                     }
                 }
+                #[cfg(not(target_family = "wasm"))]
+                if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
+                    self.rebind_screens(w, cx);
+                }
                 let ws = self.ws_mut();
                 if ws.link.phase == Some(phase) && ws.link.detail == detail {
                     return Ok(());
@@ -425,6 +429,8 @@ impl Studio {
                     }
                 }
                 ws.link.detail.clear();
+                #[cfg(not(target_family = "wasm"))]
+                self.rebind_screens(w, cx);
                 self.read_alerts(true, w, cx);
                 #[cfg(not(target_family = "wasm"))]
                 {

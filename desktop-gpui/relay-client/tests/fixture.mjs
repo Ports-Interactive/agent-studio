@@ -131,7 +131,12 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     }
     let delaySteer;
     if (
-      (runs || signIns || methods || fault === 'lose-login' || pauseMeta?.route === 'steer-response') &&
+      (runs ||
+        signIns ||
+        methods ||
+        fault === 'lose-login' ||
+        pauseMeta?.route === 'steer-response' ||
+        pauseMeta?.route === 'screen-list-response') &&
       route === 'POST /v1/jobs'
     ) {
       // Instrument only explicitly opted-in synthetic job tests. Keep run
@@ -140,7 +145,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       posted = Buffer.concat(chunks);
-      const { method, id } = JSON.parse(posted);
+      const { method, id, args } = JSON.parse(posted);
       methods?.push(method);
       if (
         method === 'steer' &&
@@ -153,6 +158,14 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
         res.once('finish', () => {
           delaySteer.status = res.statusCode;
         });
+      }
+      if (
+        method === 'screens' &&
+        pauseMeta?.route === 'screen-list-response' &&
+        req.headers['user-agent']?.includes('Mozilla') &&
+        args?.request?.op === 'list'
+      ) {
+        pauseMeta.job = id;
       }
       if (method === 'signIn') signIns?.push(id);
       if (method === 'signIn' && fault === 'lose-login') {
@@ -241,6 +254,26 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
               delete data.drafts;
             }
             res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+          });
+          return;
+        }
+        if (
+          pauseMeta?.job &&
+          !pauseMeta.pending &&
+          response.statusCode === 200 &&
+          route === 'GET /v1/jobs/' + pauseMeta.job &&
+          req.headers['user-agent']?.includes('Mozilla')
+        ) {
+          const held = pauseMeta;
+          const chunks = [];
+          response.on('data', (chunk) => chunks.push(chunk));
+          response.on('end', async () => {
+            const body = Buffer.concat(chunks);
+            if (JSON.parse(body).status === 'complete') {
+              held.pending = true;
+              await held.resume;
+            }
+            res.writeHead(response.statusCode, response.headers).end(body);
           });
           return;
         }
@@ -343,6 +376,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
         throw new Error('Unexpected probe route');
       const method = ['chats', 'patch'].includes(endpoint) ? 'POST' : 'GET';
       return pause(web, method + ' /v1/state/' + endpoint, skip);
+    },
+    // Pause the first completed list reply without delaying sign-out.
+    pauseScreenList() {
+      return pause(true, 'screen-list-response');
     },
     // Let the desktop consume and finish the job. Hold only the response
     // to the viewer's steering POST, leaving its run stream and sync live.

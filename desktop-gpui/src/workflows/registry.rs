@@ -158,6 +158,9 @@ impl Registry {
         }
         out
     }
+    pub(super) fn hides_chat(&self, id: &str) -> bool {
+        self.roles.get(id).is_some_and(|r| r.owned || r.isolated)
+    }
     pub fn active_runs(&self) -> impl Iterator<Item = &WorkflowSummary> {
         self.active
             .iter()
@@ -259,6 +262,8 @@ mod tests {
         assert!(r.roles["current"].orchestrator && !r.roles["current"].read_only);
         assert_eq!(r.roles["old"].home.as_deref(), Some("current"));
         assert_eq!(r.roles["nested"].home, None);
+        assert!(r.hides_chat("current") && r.hides_chat("old"));
+        assert!(!r.hides_chat("visited") && !r.hides_chat("archived"));
         let external = &r.roles["visited"];
         assert!(!external.read_only && !external.owned && !external.isolated);
         assert_eq!(r.library, ["Run"]);

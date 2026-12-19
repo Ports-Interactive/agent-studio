@@ -337,6 +337,7 @@ impl Step<'_> {
             .child(split(item, version))
             .child(self.check(form, "watch/initial", "Start runs for items already listed"));
         if let Some(status) = self
+            .registry
             .index
             .watches
             .get(&format!("{}:{}", self.draft.id, self.node.id))

@@ -48,6 +48,18 @@ impl Workflows {
         }
         let draft = self.drafts.get(&self.page.id);
         let run = self.data.as_ref().map(|d| &d.run);
+        let screen_choices = self
+            .page
+            .pane
+            .selected()
+            .and_then(|key| draft?.node(key))
+            .filter(|n| matches!(n.kind.as_str(), "screenData" | "screenAction"))
+            .and_then(|n| {
+                self.catalog
+                    .screens
+                    .get(n.config["environmentId"].as_str()?)
+            })
+            .map_or(0, Vec::len);
         let state = match run.map(|r| r.status.as_str()) {
             Some("completed") => "completed",
             Some("paused") => "paused",
@@ -71,6 +83,7 @@ impl Workflows {
             "steps":draft.map(|d|d.body.graph.nodes.len()),
             "links":draft.map(|d|d.body.graph.edges.len()),
             "issues":self.issues.len(),
+            "screenChoices":screen_choices,
             "pending":self.busy(),
             "revision":draft.map(|d|d.revision),
             "panel":panel,

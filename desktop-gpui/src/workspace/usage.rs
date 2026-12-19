@@ -7,6 +7,7 @@ use studio_usage::{
     UsageSnapshot, usage_key,
 };
 mod cache;
+mod changes;
 pub(super) mod continuation;
 mod ownership;
 mod view;

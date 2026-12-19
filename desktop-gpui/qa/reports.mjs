@@ -14,6 +14,24 @@ export function addReports(profile) {
   assert.equal(index.chats.length, 0);
   mkdirSync(join(profile, 'chats'), { recursive: true });
   const { workspace, chatId, replyId } = reportFixture(Date.now());
+  // This is an account-wide observation and deliberately differs from
+  // per-reply spend. Preserve a one-millionth-credit change and a billing reset.
+  const reply = workspace.conversations.find((c) => c.id === chatId).messages.at(-1);
+  assert.equal(reply.id, replyId);
+  const end = Math.floor(Date.parse(reply.createdAt) / 1000);
+  reply.accountUsage = {
+    version: 1,
+    revision: 2,
+    runId: reply.runId,
+    before: {
+      checkedAt: end - 600,
+      windows: [],
+      balance: 25.000001,
+      extraUsed: 13.5,
+      currency: 'USD',
+    },
+    after: { checkedAt: end, windows: [], balance: 25, extraUsed: 11, currency: 'USD' },
+  };
   // Validate with the actual 1.x relay before pairing the disposable desktop.
   sharedSchema.parse(workspace);
   for (const [key, list] of Object.entries(workspace.fleet)) index.rest.fleet[key].push(...list);
@@ -190,5 +208,43 @@ export async function reports({ sample, until, press, state, click, input, shot,
   await press('report-close');
   await until((s) => s.reports?.page === 'Closed' && s.controls[summary],
     'The expanded response survives closing the full report');
+  const toggle = 'account-changes-' + chatId + '-' + replyId;
+  const rows = 'account-readings-' + chatId + '-' + replyId;
+  await reveal(toggle);
+  assert(!(await state()).controls[rows], 'Account observations start collapsed.');
+  await point(toggle, 0.5, 0.5);
+  await until((s) => s.controls[rows], 'Open the recorded account observations');
+  await reveal(rows);
+  const [x, y, w, h] = await rect(rows);
+  const view = await state();
+  assert(
+    x >= 0 && x + w <= view.width + 1 && y >= 0 && y + h <= view.height + 1,
+    'Observation rows visible',
+  );
+  await shot('account-observations');
+  if (page) {
+    const group = page.getByRole('group', { name: 'Account observations' }).first();
+    await group.waitFor();
+    const reading = await group.textContent();
+    for (const value of [
+      'Account credit balance',
+      '-0.000001 credits',
+      'Account extra usage',
+      '−$2.50',
+      'Other chats may contribute to these account changes.',
+    ])
+      assert(reading.includes(value), 'Missing account observation ' + value);
+    assert(/\d+:\d\d:\d\d.+–.+\d+:\d\d:\d\d/.test(reading), 'Both local times include seconds.');
+  }
+  await reveal(toggle);
+  await point(toggle, 0.5, 0.5);
+  await until(
+    (s) => s.controls[toggle] && !s.controls[rows] && s.controls[summary],
+    'Collapsing observations leaves the receipt open',
+  );
+  console.log(
+    name || 'Windows',
+    'Shared account observations, credit precision and extra usage passed',
+  );
   console.log(name || 'Windows', 'Cost, inline time and full time reports passed');
 }

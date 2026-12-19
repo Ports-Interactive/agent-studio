@@ -1291,14 +1291,7 @@ impl Studio {
                 studio_usage::reply_cost(cost),
             );
         }
-        if let Some(changes) = studio_usage::account_changes(message) {
-            if let Some(credits) = changes.credits {
-                entry("Account credits", format!("{credits:+.4}"));
-            }
-            if let Some((currency, extra)) = changes.extra {
-                entry("Account extra usage", format!("{extra:+.2} {currency}"));
-            }
-        }
+        let changes = self.reply_account_changes(&chat.id, message, cx);
         let breakdown = ready.and_then(Result::ok).map(|receipt| {
             let id = chat.id.clone();
             let msg = message.id.clone();
@@ -1315,7 +1308,7 @@ impl Studio {
             .min_w_0()
             .gap(zoom_px(6.))
             .children(breakdown)
-            .child(body.children(entries).when(
+            .child(body.children(entries).children(changes).when(
                 session || cumulative && usage["costUsd"].is_number(),
                 |d| {
                     d.child(label(

@@ -50,6 +50,15 @@ impl Calendar {
             .map(|date| self.dates.zoned(&date, DateStyle::Time))
             .unwrap_or_default()
     }
+    pub(super) fn observation(&self, seconds: u64) -> Option<String> {
+        let when = self.local(seconds.checked_mul(1000)?)?;
+        Some(format!(
+            "{}, {}",
+            self.dates.zoned(&when, DateStyle::NumericDate),
+            self.dates.zoned(&when, DateStyle::TimeWithSeconds)
+        ))
+    }
+
     pub(super) fn message_time(&self, iso: &str) -> String {
         domain::timestamp(iso)
             .and_then(|ms| self.local(ms))
@@ -204,6 +213,21 @@ mod tests {
         assert!(calendar.new_day(&chat, 0, prior).is_none());
         assert!(calendar.time("").is_empty());
         assert_eq!(calendar.next_day(prior), timestamp("2026-12-18T03:00:00Z"));
+    }
+
+    #[test]
+    fn observation_seconds_follow_the_viewers_local_date() {
+        let calendar = Calendar {
+            zone: TimeZone::get("America/Sao_Paulo").unwrap(),
+            dates: DateLabels::new("en-US"),
+            boundary: Default::default(),
+        };
+        let ms = timestamp("2026-12-18T02:45:19Z").unwrap();
+        assert_eq!(
+            calendar.observation(ms / 1000).as_deref(),
+            Some("12/17/2026, 11:45:19 PM")
+        );
+        assert!(calendar.observation(u64::MAX).is_none());
     }
 
     #[test]

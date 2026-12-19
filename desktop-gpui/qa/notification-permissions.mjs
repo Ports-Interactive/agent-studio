@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
 import { chromium, webkit } from 'playwright';
 import { launch, phone } from './phone.mjs';
+import { browserEntry } from '../web/entry.mjs';
 import { buildAlerts } from '../alerts/build.mjs';
 import { localRelay, origin, path, code } from '../alerts/tests/local-push.mjs';
 import { synthetic } from '../alerts/tests/push.mjs';
@@ -19,10 +20,12 @@ const dir = mkdtempSync(join(out, 'notifications-'));
 console.log(dir);
 const staticFile = (name) => readFileSync(new URL('../target/web/' + name, import.meta.url));
 const release = await buildAlerts(true);
+const moduleBytes = staticFile('studio_bg.wasm');
+const { id, script } = browserEntry(moduleBytes);
 const files = new Map([
   ['prepare.html', ['text/html', '<!doctype html><title>Setup</title>']],
   ['index.html', ['text/html', staticFile('index.html')]],
-  ['studio_bg.wasm', ['application/wasm', staticFile('studio_bg.wasm')]],
+  ['studio_bg.wasm?v=' + id, ['application/wasm', moduleBytes]],
   ['studio.js', ['text/javascript', staticFile('studio.js')]],
   ['usage-worker.js', ['text/javascript', staticFile('usage-worker.js')]],
   ['usage_bg.wasm', ['application/wasm', staticFile('usage_bg.wasm')]],
@@ -34,7 +37,7 @@ const files = new Map([
       'text/javascript',
       'if (!window.fixture?.worker || navigator.serviceWorker !== window.fixture.worker || Notification !== window.fixture.permission) throw Error("Expected an isolated notification test");\n' +
         release.page +
-        readFileSync(new URL('../web/app.js', import.meta.url), 'utf8'),
+        script,
     ],
   ],
   ['icon-192.png', ['image/png', staticFile('icon-192.png')]],
@@ -209,6 +212,8 @@ async function app(engine) {
     await shot('settings');
     const y = await notificationRow(page, name);
     await shot('notifications');
+    const enable = page.getByRole('button', { name: 'Enable notifications', exact: true });
+    await enable.waitFor();
     const toggle = () => page.touchscreen.tap(86, y);
     const permission = (state) =>
       page.evaluate((state) => {
@@ -228,6 +233,7 @@ async function app(engine) {
     await toggle();
     await page.waitForFunction(() => fixture.permission.permission === 'denied');
     await shot('blocked');
+    assert(await enable.isDisabled(), 'Blocked state disables the permission action');
     await toggle();
     await pause(300);
     assert.equal(await attempts(), 2, 'Blocked permissions must not prompt again');
@@ -243,10 +249,13 @@ async function app(engine) {
       window.dispatchEvent(new Event('focus'));
     });
     await until(() => count('GET /v1/push') > checked, 'Refresh permission after returning');
-    await pause(275);
+    // A server response may arrive before the browser resolves the push
+    // registration and before the next accessible frame. Wait for both.
+    await until(() => enable.isEnabled(), 'Permission control re-enabled after focus');
     await toggle();
     await page.waitForFunction(() => typeof window.accept === 'function');
     await shot('prompting');
+    assert(await page.getByRole('button', { name: 'Enabling…' }).isDisabled());
     await toggle();
     await pause(300);
     assert.equal(await attempts(), 3);

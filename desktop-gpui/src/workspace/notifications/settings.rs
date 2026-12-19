@@ -167,7 +167,12 @@ impl Studio {
                 .when(testing || !enabled, |d| {
                     d.border_1().border_color(rgb(p.line))
                 })
-                .when(busy, |d| d.opacity(0.55).cursor_default().tab_index(-1))
+                .when(busy, |d| {
+                    d.opacity(0.55)
+                        .cursor_default()
+                        .tab_index(-1)
+                        .aria_disabled(true)
+                })
                 .child(label(text, 12.5, p.txt)),
             );
         }

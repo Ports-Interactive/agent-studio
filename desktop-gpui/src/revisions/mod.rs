@@ -414,5 +414,5 @@ fn disabled(d: Stateful<Div>) -> Stateful<Div> {
     d.tab_stop(false)
         .cursor_default()
         .opacity(0.45)
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }

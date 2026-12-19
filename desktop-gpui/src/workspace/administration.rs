@@ -341,7 +341,10 @@ impl Studio {
                 d.child(probe.bounds(id))
             })
             .when(!enabled, |d| {
-                d.cursor_default().tab_stop(false).opacity(0.5)
+                d.cursor_default()
+                    .tab_stop(false)
+                    .aria_disabled(true)
+                    .opacity(0.5)
             })
             .when(enabled, |d| {
                 d.on_click(cx.listener(move |s, _, w, cx| {

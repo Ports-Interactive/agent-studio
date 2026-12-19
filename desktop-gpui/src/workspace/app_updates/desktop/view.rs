@@ -106,6 +106,7 @@ impl Studio {
                 d.cursor_default()
                     .opacity(0.55)
                     .tab_stop(false)
+                    .aria_disabled(true)
                     .tooltip(move |w, cx| Tooltip::new(message).build(w, cx))
             })
             .when(spinning_now, |d| {

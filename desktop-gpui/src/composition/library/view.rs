@@ -477,7 +477,11 @@ impl Studio {
         .child(icon(icon_name, 16., palette().sub))
         .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
         .when(!enabled, |button| {
-            button.cursor_default().opacity(0.48).tab_stop(false)
+            button
+                .cursor_default()
+                .opacity(0.48)
+                .tab_stop(false)
+                .aria_disabled(true)
         })
     }
     fn template_button(
@@ -502,7 +506,11 @@ impl Studio {
                 d.child(p.bounds(id.into()))
             })
             .when(!enabled, |button| {
-                button.cursor_default().opacity(0.48).tab_stop(false)
+                button
+                    .cursor_default()
+                    .opacity(0.48)
+                    .tab_stop(false)
+                    .aria_disabled(true)
             })
             .when(enabled, |button| {
                 button.on_click(cx.listener(move |s, _, w, cx| {

@@ -159,7 +159,7 @@ fn inactive(d: Stateful<Div>) -> Stateful<Div> {
     d.tab_stop(false)
         .cursor_default()
         .opacity(0.46)
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }
 
 fn ratio(n: u64, total: u64) -> f32 {

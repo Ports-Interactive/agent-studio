@@ -51,7 +51,7 @@ impl Studio {
                 base.tab_stop(false)
                     .cursor_default()
                     .opacity(0.45)
-                    .aria_description("Unavailable")
+                    .aria_disabled(true)
             } else {
                 base.on_click(cx.listener(move |s, _, w, cx| {
                     cx.stop_propagation();

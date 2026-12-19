@@ -69,7 +69,7 @@ pub(super) fn inert(d: Stateful<Div>) -> Stateful<Div> {
     d.tab_stop(false)
         .opacity(0.48)
         .cursor_default()
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }
 pub(super) fn checkbox(
     id: impl Into<ElementId>,

@@ -112,7 +112,10 @@ impl Studio {
         .gap(zoom_px(10.))
         .min_h(control_px(if touch_controls() { 36. } else { 20. }))
         .when(disabled, |d| {
-            d.cursor_default().tab_stop(false).opacity(0.56)
+            d.cursor_default()
+                .tab_stop(false)
+                .aria_disabled(true)
+                .opacity(0.56)
         })
         .child(check(value, disabled))
     }

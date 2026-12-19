@@ -656,7 +656,11 @@ impl Studio {
     }
 }
 fn locked_button(button: Stateful<Div>) -> Stateful<Div> {
-    button.cursor_default().tab_stop(false).opacity(0.55)
+    button
+        .cursor_default()
+        .tab_stop(false)
+        .aria_disabled(true)
+        .opacity(0.55)
 }
 
 #[cfg(test)]

@@ -586,7 +586,7 @@ fn inactive(button: Stateful<Div>) -> Stateful<Div> {
         .tab_stop(false)
         .opacity(0.5)
         .cursor_default()
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }
 
 #[cfg(test)]

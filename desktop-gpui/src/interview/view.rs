@@ -1076,9 +1076,7 @@ fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }
 }
 fn inert(d: Stateful<Div>) -> Stateful<Div> {
-    d.tab_stop(false)
-        .cursor_default()
-        .aria_description("Unavailable")
+    d.tab_stop(false).cursor_default().aria_disabled(true)
 }
 fn input_frame(invalid: bool) -> Div {
     col()

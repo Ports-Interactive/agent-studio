@@ -53,7 +53,7 @@ pub(super) fn disabled(d: Stateful<Div>) -> Stateful<Div> {
     d.cursor_default()
         .opacity(0.46)
         .tab_stop(false)
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }
 pub(super) fn framed_text(
     id: impl Into<ElementId>,

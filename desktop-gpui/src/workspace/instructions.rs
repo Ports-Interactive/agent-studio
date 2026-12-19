@@ -227,7 +227,10 @@ impl Studio {
                 d.child(p.bounds(id.into()))
             })
             .when(!enabled, |d| {
-                d.cursor_default().tab_stop(false).opacity(0.48)
+                d.cursor_default()
+                    .tab_stop(false)
+                    .aria_disabled(true)
+                    .opacity(0.48)
             })
             .when(enabled, |d| {
                 d.on_click(cx.listener(move |s, _, w, cx| {

@@ -53,7 +53,7 @@ pub(super) fn unavailable(d: Stateful<Div>) -> Stateful<Div> {
     d.tab_stop(false)
         .cursor_default()
         .opacity(0.46)
-        .aria_description("Unavailable")
+        .aria_disabled(true)
 }
 pub(super) fn age(now: u64, since: u64) -> String {
     pc::elapsed(now.saturating_sub(since))

@@ -278,16 +278,21 @@ async function start() {
     window,
     state: { width, height, scale },
   } = frame;
+  const compact = terminalLogin && process.argv.includes('--narrow');
+  const [targetWidth, targetHeight] = compact ? [690, 530] : [1200, 760];
   assert(
     await desktop.place(
       handle,
       0,
       0,
-      Math.round(window.width + (1200 - width) * scale),
-      Math.round(window.height + (760 - height) * scale),
+      Math.round(window.width + (targetWidth - width) * scale),
+      Math.round(window.height + (targetHeight - height) * scale),
     ),
   );
-  await until((s) => Math.abs(s.width - 1200) < 1 && Math.abs(s.height - 760) < 1, 'Resize');
+  await until(
+    (s) => Math.abs(s.width - targetWidth) < 1 && Math.abs(s.height - targetHeight) < 1,
+    'Resize to ' + targetWidth + '×' + targetHeight,
+  );
 }
 async function shutdown() {
   await click(frame.state.width - 21, 22);

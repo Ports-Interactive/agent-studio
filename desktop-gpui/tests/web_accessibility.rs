@@ -1,6 +1,65 @@
 //! Exercise the occlusion flag against the GPUI build linked by both targets.
 use gpui_kit::{Element, InteractiveElement, StatefulInteractiveElement, accesskit, div};
 
+use gpui_kit::accesskit::{Node, Role};
+
+#[path = "../vendor/gpui_platform_web/src/accessibility_values.rs"]
+mod values;
+
+#[test]
+fn changing_a_visible_choice_preserves_the_name_and_removes_stale_values() {
+    for role in [Role::Button, Role::ComboBox] {
+        let mut node = Node::new(role);
+        node.set_label("Model");
+        assert!(values::description(&node).is_none());
+        node.set_value("Opus 5");
+        assert_eq!(values::description(&node).as_deref(), Some("Opus 5"));
+        node.set_value("Sonnet 5");
+        assert_eq!(values::description(&node).as_deref(), Some("Sonnet 5"));
+        node.set_description("Unavailable");
+        assert_eq!(
+            values::description(&node).as_deref(),
+            Some("Sonnet 5. Unavailable")
+        );
+        node.set_value("Unavailable");
+        assert_eq!(values::description(&node).as_deref(), Some("Unavailable"));
+        node.clear_value();
+        assert_eq!(values::description(&node).as_deref(), Some("Unavailable"));
+        node.clear_description();
+        assert!(values::description(&node).is_none());
+        node.set_value("Model");
+        assert!(values::description(&node).is_none());
+        node.set_value("Opus 5");
+        node.set_hidden();
+        assert!(values::description(&node).is_none());
+        assert_eq!(node.label(), Some("Model"));
+    }
+}
+
+#[test]
+fn only_visible_select_controls_can_describe_their_string_value() {
+    for role in [
+        Role::TextInput,
+        Role::MultilineTextInput,
+        Role::SearchInput,
+        Role::PasswordInput,
+        Role::EditableComboBox,
+        Role::TextRun,
+        Role::Slider,
+        Role::GenericContainer,
+    ] {
+        let mut node = Node::new(role);
+        node.set_value("synthetic test input");
+        assert!(values::description(&node).is_none(), "{role:?}");
+        node.set_description("Visible hint");
+        assert_eq!(values::description(&node).as_deref(), Some("Visible hint"));
+    }
+    let mut node = Node::new(Role::Button);
+    node.set_value("51 percent");
+    node.set_numeric_value(51.);
+    assert!(values::description(&node).is_none());
+}
+
 fn semantics(element: impl Element) -> accesskit::Node {
     let mut node = accesskit::Node::new(element.a11y_role().unwrap());
     element.write_a11y_info(&mut node);

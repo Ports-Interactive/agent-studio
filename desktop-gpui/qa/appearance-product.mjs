@@ -140,6 +140,43 @@ function desktopFooter(s) {
   }
 }
 
+async function selectedValues({ name, page }, model, level) {
+  const effort = level === 'xhigh' ? 'Extra high' :
+    level ? level[0].toUpperCase() + level.slice(1) : 'Default';
+  const cdp = name === 'chromium' ? await page.context().newCDPSession(page) : null;
+  try {
+    if (cdp) await cdp.send('Accessibility.enable');
+    for (const [role, label, value] of [
+      ['combobox', 'Model', model], ['button', 'Reasoning', effort],
+    ]) {
+      // Keep the original accessible name. The value belongs in the
+      // description, and must change even when the same node is reused.
+      const item = page.getByRole(role, { name: label, exact: true });
+      await item.waitFor({ state: 'visible' });
+      assert.equal(await item.count(), 1);
+      const selector = '#gpui-accessibility [role="' + role + '"][aria-label="' + label + '"]';
+      await page.waitForFunction(
+        ({ selector, value }) =>
+          document.querySelector(selector)?.getAttribute('aria-description') === value,
+        { selector, value },
+        { timeout: 7500 },
+      );
+      assert.equal(await item.getAttribute('aria-description'), value);
+      if (!cdp) continue;
+      const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      const { nodes } = await cdp.send('Accessibility.getPartialAXTree', {
+        nodeId, fetchRelatives: false,
+      });
+      const control = nodes.find((c) => !c.ignored && c.name?.value === label);
+      assert.equal(control?.role?.value, role, 'AX role for ' + label);
+      assert.equal(control?.description?.value, value, 'AX selection for ' + label);
+    }
+  } finally {
+    if (cdp) await cdp.detach();
+  }
+}
+
 // The Codex fixture advertises the unknown “Fixture” model. Its CPU
 // fallback must not replace the print + version on a known product.
 async function versionedModel(driver, screen) {
@@ -155,6 +192,18 @@ async function versionedModel(driver, screen) {
       input(provider === 'claude' ? 'end' : 'home');
     },
   }).select(provider);
+  if (page) {
+    // Reloading Appearance with no draft can restore the initial unplaced
+    // scratch. Only an explicit + assigns the default computer and account.
+    const initial = await until(
+      (s) => s.ready && s.available === 4 && s.composition?.projectsReady,
+      'Restore the paired fleet and local project choices',
+    );
+    if (initial.composition.scratch && !initial.composition.placed) {
+      assert(!initial.draft && !initial.attachments && !initial.uploads);
+      await preferences(driver).newChat();
+    }
+  }
   const first = await until((s) => s.controls.model && s.models > 0, 'Model catalog');
   if (first.provider !== 'claude') await select('claude');
   // Use the explicit Opus entry in the synthetic CLI's discovered
@@ -190,6 +239,20 @@ async function versionedModel(driver, screen) {
   assert(height >= 31 * scale && width >= height + 12 * scale,
     'Space for the full print and version at ' + scale + '×: ' + [width, height]);
   await screen('model-opus-5');
+  if (page) {
+    await selectedValues(driver, 'Opus 5', s.composition.level);
+    for (const [index, label] of [[2, 'Sonnet 5'], [0, 'CLI default']]) {
+      await press('model');
+      await press('model-item-' + index);
+      const changed = await until(
+        (s) => !s.composition.picker && s.composition.modelIndex === index,
+        'Change model to ' + label,
+      );
+      await selectedValues(driver, label, changed.composition.level);
+      if (index === 0)
+        await until((s) => !s.controls['model-art'], 'Clear the previous print and version');
+    }
+  }
   await select('codex');
   const fallback = await until(
     (s) => s.provider === 'codex' && s.controls.model && !s.controls['model-art'],

@@ -22,6 +22,9 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent};
 
+#[path = "accessibility_values.rs"]
+mod values;
+
 const ID: &str = "data-gpui-node";
 
 fn aria_role(role: Role) -> Option<&'static str> {
@@ -130,7 +133,7 @@ fn write_semantics(el: &Element, node: &Node) {
     attribute(el, "role", aria);
     attribute(el, "tabindex", interactive(node).then_some("-1"));
     attribute(el, "aria-label", node.label());
-    attribute(el, "aria-description", node.description());
+    attribute(el, "aria-description", values::description(node).as_deref());
     attribute(el, "aria-keyshortcuts", node.keyboard_shortcut());
     attribute(el, "aria-placeholder", node.placeholder());
     attribute(el, "aria-expanded", node.is_expanded().map(boolean));

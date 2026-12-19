@@ -24,6 +24,16 @@ touch cancellation is synthetic.
 
 ## Browser accessibility
 
+`src/accessibility_values.rs` includes the current selection in the
+description of a select-only combo box or a button with an explicit,
+nonnumeric value. Previously a model had a name but its current choice,
+such as Opus 5, did not reach the browser accessibility tree. Keep the
+control name stable and preserve other descriptions. Reconciliation
+removes the attribute when no value or hint remains. Editor, password
+and numeric range values never enter this path. Test using
+`cargo test --test web_accessibility` and
+`node qa/workspace-native.mjs --appearance-product --web-only`.
+
 `src/accessibility.rs` maps all seven AccessKit `AriaCurrent` values
 and removes the attribute when no longer current. Sidebar destinations
 use this state for the active conversation. Tab selection is separate.

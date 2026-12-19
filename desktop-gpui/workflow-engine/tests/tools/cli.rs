@@ -54,6 +54,40 @@ fn read(thread: &str, name: &str, input: Value) -> Value {
 fn scenario(thread: &str, input: &str) -> &'static str {
     let call = |tool: &str, body: Value| request(thread, tool, body, true);
     let data = |tool: &str, body: Value| read(thread, tool, body);
+    if input.contains("Trial cross-host coordinator") {
+        let state = data("dynamic_state", json!({}));
+        if input.contains("This is session 2") {
+            assert!(input.contains("Retain the departure station"));
+            assert!(input.contains("Book the route"));
+            assert!(input.contains("Florence"));
+            assert_eq!(state["plan"][0]["id"], "book");
+            assert_eq!(state["notes"][0]["text"], "Retain the departure station");
+            assert_eq!(state["questions"][0]["answer"], "Florence");
+            call(
+                "dynamic_plan",
+                json!({"tasks":[{"id":"book","title":"Book the route","status":"done"}]}),
+            );
+            call(
+                "dynamic_complete",
+                json!({"summary":"Florence booking checked"}),
+            );
+            return "Second coordinator received the answer";
+        }
+        assert_eq!(state["plan"], json!([]));
+        call(
+            "dynamic_plan",
+            json!({"tasks":[{"id":"book","title":"Book the route"}]}),
+        );
+        call(
+            "dynamic_note",
+            json!({"title":"Booking","text":"Retain the departure station"}),
+        );
+        call(
+            "dynamic_ask",
+            json!({"questions":[{"id":"station","question":"Departure station?"}]}),
+        );
+        return "First coordinator awaiting departure";
+    }
     if input.contains("Trial parent agent") {
         assert!(request("foreign-thread", "workflow_list", json!({}), false).contains("parent"));
         assert!(

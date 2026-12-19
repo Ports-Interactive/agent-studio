@@ -10,6 +10,9 @@ mod common;
 #[path = "tools/cli.rs"]
 mod cli;
 #[cfg(not(target_family = "wasm"))]
+#[path = "tools/handover.rs"]
+mod handover;
+#[cfg(not(target_family = "wasm"))]
 #[path = "tools/pipe.rs"]
 mod pipe;
 #[cfg(not(target_family = "wasm"))]
@@ -37,7 +40,7 @@ mod platform {
     use studio_host::{Client, Reply};
     use studio_relay::Relay;
     use studio_workflow::{WorkflowAction as A, WorkflowUpdate as U, *};
-    fn call(client: &Client, method: &str, args: Value) -> Value {
+    pub(super) fn call(client: &Client, method: &str, args: Value) -> Value {
         match client
             .request(method, args)
             .recv_timeout(Duration::from_secs(30))
@@ -59,6 +62,22 @@ mod platform {
         answers: Vec<String>,
     }
     impl Harness {
+        pub(super) fn native(client: Client, store: Store, diagnostic: std::path::PathBuf) -> Self {
+            Self {
+                client,
+                bridge: None,
+                diagnostic,
+                store,
+                service: None,
+                active: Default::default(),
+                sessions: Default::default(),
+                releases: vec![],
+                answers: vec![],
+            }
+        }
+        pub(super) fn idle_after(&self, reply: &str) -> bool {
+            self.active.is_empty() && self.answers.iter().any(|s| s == reply)
+        }
         pub fn sync(&mut self) {
             if let Some(patch) = self.store.patch() {
                 call(&self.client, "save_workspace_patch", patch.args());
@@ -220,17 +239,7 @@ mod platform {
         "connections":[{"id":connection,"environmentId":local,"accountId":account,"profile":"isolated","sharedContext":"none"}]
     },"conversations":[{"id":caller,"title":"Caller","settings":{"provider":"codex","connectionId":connection,"model":"","reasoning":"","instructions":""},"createdAt":at,"updatedAt":at,"messages":[]}]})).unwrap();
         store.mark_all();
-        let mut harness = Harness {
-            client: client.clone(),
-            bridge: None,
-            diagnostic: dir.join("fixture-failure.txt"),
-            store,
-            service: None,
-            active: Default::default(),
-            sessions: Default::default(),
-            releases: vec![],
-            answers: vec![],
-        };
+        let mut harness = Harness::native(client.clone(), store, dir.join("fixture-failure.txt"));
         if std::env::args().any(|s| s == "--pipe") {
             return super::pipe::paired(
                 harness,
@@ -337,6 +346,7 @@ mod platform {
         service.send(A::Shutdown).unwrap();
         while events.recv().await.is_ok() {}
         client.shutdown();
+        super::handover::exercise().await;
         println!(
             "Passed Codex protocol journey with pending call recovery, modified duplicate events, a static run, two blocking waits, autonomous mission and worker, answer and completion. Calls: {tools:?}"
         );

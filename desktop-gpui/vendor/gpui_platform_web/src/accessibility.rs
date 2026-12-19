@@ -10,8 +10,8 @@ use crate::{events::EventListenerHandle, window::WebWindowInner};
 use gpui::{
     A11yCallbacks,
     accesskit::{
-        Action, ActionRequest, AriaCurrent, Node, NodeId, Orientation, Rect, Role, Toggled, TreeId,
-        TreeUpdate,
+        Action, ActionRequest, AriaCurrent, HasPopup, Live, Node, NodeId, Orientation, Rect, Role,
+        Toggled, TreeId, TreeUpdate,
     },
 };
 use gpui_util::collections::FxHashMap;
@@ -129,12 +129,14 @@ fn attribute(el: &Element, key: &str, value: Option<&str>) {
 fn write_semantics(el: &Element, node: &Node) {
     let role = node.role();
     let aria = aria_role(role);
-    attribute(el, "aria-live", (role == Role::Timer).then_some("off"));
+    attribute(el, "aria-live", values::live(node));
+    attribute(el, "aria-atomic", node.is_live_atomic().then_some("true"));
     attribute(el, "role", aria);
     attribute(el, "tabindex", interactive(node).then_some("-1"));
     attribute(el, "aria-label", node.label());
     attribute(el, "aria-description", values::description(node).as_deref());
     attribute(el, "aria-keyshortcuts", node.keyboard_shortcut());
+    attribute(el, "aria-haspopup", values::popup(node));
     attribute(el, "aria-placeholder", node.placeholder());
     attribute(el, "aria-expanded", node.is_expanded().map(boolean));
     attribute(el, "aria-selected", node.is_selected().map(boolean));

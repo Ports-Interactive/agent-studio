@@ -1,8 +1,36 @@
-//! Values for select-only controls whose current choice is painted by GPUI.
+//! Values for live regions, popups and select-only controls painted by GPUI.
 //! Editor values and numeric range text use separate, existing paths.
 
-use super::{Node, Role};
+use super::{HasPopup, Live, Node, Role};
 use std::borrow::Cow;
+
+pub(super) fn live(node: &Node) -> Option<&'static str> {
+    if node.is_hidden() {
+        return None;
+    }
+    if node.role() == Role::Timer {
+        // Never announce every tick, even inside a live region.
+        return Some("off");
+    }
+    Some(match node.live()? {
+        Live::Off => "off",
+        Live::Polite => "polite",
+        Live::Assertive => "assertive",
+    })
+}
+
+pub(super) fn popup(node: &Node) -> Option<&'static str> {
+    if node.is_hidden() {
+        return None;
+    }
+    Some(match node.has_popup()? {
+        HasPopup::Menu => "menu",
+        HasPopup::Listbox => "listbox",
+        HasPopup::Tree => "tree",
+        HasPopup::Grid => "grid",
+        HasPopup::Dialog => "dialog",
+    })
+}
 
 pub(super) fn description(node: &Node) -> Option<Cow<'_, str>> {
     if node.is_hidden() {

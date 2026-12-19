@@ -38,6 +38,13 @@ and numeric range values never enter this path. Test using
 and removes the attribute when no longer current. Sidebar destinations
 use this state for the active conversation. Tab selection is separate.
 `--sidebar-keys` checks activation and replacement focus in both engines.
+The same adapter maps all five AccessKit `HasPopup` variants through
+`src/accessibility_values.rs`. Chat rows use the menu variant and keep
+`aria-current` when selected. The `web_accessibility` integration test
+checks clearing and hiding a recycled node. `qa/sidebar-parity.mjs`
+compares the rendered metadata and touch targets to the 1.x app. Explicit
+`Live` settings also reach `aria-live`. Timers keep `off` even in a live
+region so only status changes, such as a new pending chat, are announced.
 
 `src/accessibility.rs` translates GPUI's AccessKit frame to browser roles,
 names, descriptions, states, clipped geometry and visible text. The

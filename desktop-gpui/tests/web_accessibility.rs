@@ -1,10 +1,52 @@
 //! Exercise the occlusion flag against the GPUI build linked by both targets.
 use gpui_kit::{Element, InteractiveElement, StatefulInteractiveElement, accesskit, div};
 
-use gpui_kit::accesskit::{Node, Role};
+use gpui_kit::accesskit::{HasPopup, Live, Node, Role};
 
 #[path = "../vendor/gpui_platform_web/src/accessibility_values.rs"]
 mod values;
+
+#[test]
+fn polite_counts_must_not_turn_elapsed_time_into_live_announcements() {
+    let mut node = Node::new(Role::Status);
+    assert_eq!(values::live(&node), None);
+    for (level, expected) in [
+        (Live::Polite, "polite"),
+        (Live::Assertive, "assertive"),
+        (Live::Off, "off"),
+    ] {
+        node.set_live(level);
+        assert_eq!(values::live(&node), Some(expected));
+    }
+    node.clear_live();
+    assert_eq!(values::live(&node), None);
+    node.set_live(Live::Polite);
+    node.set_role(Role::Timer);
+    assert_eq!(values::live(&node), Some("off"));
+    node.set_hidden();
+    assert_eq!(values::live(&node), None);
+}
+
+#[test]
+fn popup_kind_tracks_visibility_updates_and_pooled_row_reuse() {
+    let mut node = Node::new(Role::Button);
+    assert_eq!(values::popup(&node), None);
+    for (kind, expected) in [
+        (HasPopup::Menu, "menu"),
+        (HasPopup::Listbox, "listbox"),
+        (HasPopup::Tree, "tree"),
+        (HasPopup::Grid, "grid"),
+        (HasPopup::Dialog, "dialog"),
+    ] {
+        node.set_has_popup(kind);
+        assert_eq!(values::popup(&node), Some(expected));
+    }
+    node.clear_has_popup();
+    assert_eq!(values::popup(&node), None);
+    node.set_has_popup(HasPopup::Menu);
+    node.set_hidden();
+    assert_eq!(values::popup(&node), None);
+}
 
 #[test]
 fn changing_a_visible_choice_preserves_the_name_and_removes_stale_values() {

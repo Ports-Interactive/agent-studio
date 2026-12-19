@@ -48,7 +48,7 @@ fn dim(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
     button.when(!enabled, |d| {
         d.opacity(0.48)
             .cursor_default()
-            .tab_index(-1)
+            .tab_stop(false)
             .aria_disabled(true)
     })
 }
@@ -168,7 +168,7 @@ impl Studio {
         if !enabled {
             button = button
                 .aria_disabled(true)
-                .tab_index(-1)
+                .tab_stop(false)
                 .cursor_default()
                 .when(!stop, |d| d.bg(rgba(p.active)));
         }

@@ -532,7 +532,7 @@ impl Studio {
                 })
                 .when(blocked, |d| {
                     d.cursor_default()
-                        .tab_index(-1)
+                        .tab_stop(false)
                         .aria_disabled(true)
                         .opacity(0.62)
                 })
@@ -655,7 +655,7 @@ impl Studio {
                             .mr(zoom_px(-6.))
                             .when(install.prompting, |d| {
                                 d.cursor_default()
-                                    .tab_index(-1)
+                                    .tab_stop(false)
                                     .aria_disabled(true)
                                     .opacity(0.48)
                             }),

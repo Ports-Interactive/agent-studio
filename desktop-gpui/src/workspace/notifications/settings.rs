@@ -170,7 +170,7 @@ impl Studio {
                 .when(busy, |d| {
                     d.opacity(0.55)
                         .cursor_default()
-                        .tab_index(-1)
+                        .tab_stop(false)
                         .aria_disabled(true)
                 })
                 .child(label(text, 12.5, p.txt)),

@@ -10,11 +10,88 @@ import { largeWorkspace, installation } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
 import { sample } from './press-sample.mjs';
+import { scroller } from './scroll.mjs';
 
 const root = fileURLToPath(new URL('../../artifacts/gpui/', import.meta.url));
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, 'motion-'));
 console.log(dir);
+
+async function menuTransitions(page, name, at, tap, reduced) {
+  const gutter = scroller(
+    { page, state: () => ({ controls: { margin: [14, 60, 2, 767] } }) },
+    'margin',
+  );
+  for (const [kind, target] of [
+    ['color', 'look-accent'],
+    ['font', 'look-font-0'],
+  ]) {
+    // Keep the target well away from the viewport edge. A finger on
+    // Settings' margin never changes the contrast or opens a field.
+    const time = Date.now();
+    for (;;) {
+      const [, y, , height] = await at(target);
+      const dy = y + height / 2 - 400;
+      if (Math.abs(dy) < 130) break;
+      assert(Date.now() - time < 25000, 'Reach ' + target);
+      await gutter(dy);
+    }
+    const original = await at(target);
+    await page.evaluate(() => {
+      window.motionSamples = [];
+    });
+    await tap(target);
+    await page.waitForFunction(
+      (kind) => window.motionSamples.some((frame) => frame[kind]?.alpha === 1),
+      kind,
+      { timeout: 8000 },
+    );
+    const frames = await page.evaluate(
+      (kind) => window.motionSamples.map((frame) => frame[kind]).filter(Boolean),
+      kind,
+    );
+    const samples = frames.map((f) => f.alpha);
+    assert.equal(samples[0], reduced ? 1 : 0, name + ' ' + kind + ' first paint ' + samples);
+    assert.equal(samples.at(-1), 1);
+    for (const [index, frame] of frames.entries()) {
+      assert(!index || frame.alpha >= samples[index - 1], kind + ' monotonic');
+      assert.deepEqual(frame.rect, original, kind + ' trigger fixed throughout opening');
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForFunction((kind) => window.motionSamples.at(-1)?.[kind] === null, kind);
+    assert.equal(await page.evaluate(() => window.studioFrame.page), 'Settings', kind + ' Escape');
+    if (!reduced) {
+      // Exercise the very first key during the transition. Dispatch from
+      // the first published paint, before Playwright's next round-trip,
+      // instead of relying on machine speed to beat a 120ms animation.
+      await page.evaluate((kind) => {
+        window.motionSamples = [];
+        window.firstKey = null;
+        window.escapeOnOpen = kind;
+      }, kind);
+      await tap(target);
+      await page.waitForFunction(
+        (kind) => window.firstKey !== null && window.motionSamples.at(-1)?.[kind] === null,
+        kind,
+        { timeout: 8000 },
+      );
+      assert.equal(await page.evaluate(() => window.firstKey), 0, kind + ' first-frame dispatch');
+      assert.equal(
+        await page.evaluate(() => window.studioFrame.page),
+        'Settings',
+        kind + ' active while fading',
+      );
+    }
+    console.log(
+      name,
+      kind,
+      reduced ? 'reduced' : 'normal',
+      'fixed trigger',
+      samples.length,
+      'paints',
+    );
+  }
+}
 
 async function exerciseTransitions(page, server, name) {
   const { fleet, conversations } = largeWorkspace();
@@ -44,7 +121,38 @@ async function exerciseTransitions(page, server, name) {
             bg: next.appearance.background,
             y: next.controls?.['chat-welcome']?.[1],
             submit: next.controls?.submit,
+            color:
+              next.appearance.editor === 'color'
+                ? {
+                    alpha: next.appearance.editorOpacity,
+                    rect: next.controls['look-accent'],
+                  }
+                : null,
+            font: next.appearance.fonts[0].open
+              ? {
+                  alpha: next.appearance.fonts[0].opacity,
+                  rect: next.controls['look-font-0'],
+                }
+              : null,
           });
+          const test = window.escapeOnOpen;
+          if (test && window.motionSamples.at(-1)[test]?.alpha === 0) {
+            window.escapeOnOpen = null;
+            queueMicrotask(() => {
+              window.firstKey = window.motionSamples.at(-1)[test]?.alpha;
+              for (const type of ['keydown', 'keyup']) {
+                (document.activeElement ?? document).dispatchEvent(
+                  new KeyboardEvent(type, {
+                    key: 'Escape',
+                    code: 'Escape',
+                    bubbles: true,
+                    cancelable: true,
+                    view: window,
+                  }),
+                );
+              }
+            });
+          }
         }
       },
     });
@@ -120,6 +228,7 @@ async function exerciseTransitions(page, server, name) {
       reduced,
     );
     assert.equal(back.at(-1).bg, dark, 'Dark theme restored');
+    await menuTransitions(page, name, at, tap, reduced);
     await page.keyboard.press('Escape');
     await page.waitForFunction(
       () =>

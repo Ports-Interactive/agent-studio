@@ -86,6 +86,7 @@ pub(crate) struct Appearance {
     pub(super) drag: Option<(Track, Bounds<Pixels>)>,
     pub(super) scroll: ScrollHandle,
     pub(super) popup_scroll: ScrollHandle,
+    pub(super) editor_fade: crate::controls::PickerFade,
     pub(super) sample_top: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) font_pickers: [Entity<Picker>; 3],
     displayed_fonts: Option<[String; 3]>,
@@ -196,6 +197,7 @@ impl Appearance {
             drag: None,
             scroll: ScrollHandle::new().with_focus_reveal(zoom_px(5.)),
             popup_scroll: ScrollHandle::new().with_focus_reveal(zoom_px(5.)),
+            editor_fade: Default::default(),
             sample_top: Default::default(),
             font_pickers,
             displayed_fonts: None,
@@ -219,6 +221,7 @@ impl Appearance {
                 "ready": self.fonts.status(key,role).is_none(),
                 "resolved": self.fonts.resolves(key, role, cx),
                 "open":self.font_pickers[i].read(cx).is_open(),
+                "opacity":self.font_pickers[i].read(cx).open_opacity(),
             })
         });
         let editor = self.editor.map(|edit| match edit {
@@ -241,6 +244,7 @@ impl Appearance {
             "fonts":fonts,"listed":self.fonts.listed,
             "installed":self.fonts.installed_count(),
             "more":self.more, "error":self.error.is_some(), "editor":editor,
+            "editorOpacity":if editor.is_some() { self.editor_fade.alpha() } else { 1. },
             "scroll": -f32::from(self.scroll.offset().y),
             "maxScroll":f32::from(self.scroll.max_offset().y)
         })
@@ -397,6 +401,8 @@ impl Studio {
         let view = &mut self.look;
         view.editor = Some(editor);
         view.popup_scroll.set_offset(Point::default());
+        view.editor_fade
+            .begin(matches!(editor, Editor::Color(..)) && !cx.reduce_motion());
         view.previous = w.focused(cx);
         view.error = None;
         let (hint, text) = match editor {

@@ -31,6 +31,7 @@ pub struct Picker {
     query: SharedString,
     typeahead: String,
     searched_at: Option<Instant>,
+    entrance: PickerFade,
     typed: Option<Typed>,
     leading: Option<Leading>,
     trigger: Option<Trigger>,
@@ -95,6 +96,7 @@ impl Picker {
             query: SharedString::default(),
             typeahead: String::new(),
             searched_at: None,
+            entrance: PickerFade::default(),
             typed: None,
             leading: None,
             trigger: None,
@@ -341,6 +343,13 @@ impl Picker {
     pub fn selected(&self) -> Option<&Choice> {
         self.options.selected.as_ref()
     }
+    pub(crate) fn open_opacity(&self) -> f32 {
+        if self.is_open() {
+            self.entrance.alpha()
+        } else {
+            1.
+        }
+    }
     pub fn is_open(&self) -> bool {
         self.keys.is_some() || self.suggesting
     }
@@ -360,6 +369,7 @@ impl Picker {
         if self.disabled || self.is_open() {
             return;
         }
+        self.entrance.begin(!cx.reduce_motion());
         self.query = SharedString::default();
         self.typeahead.clear();
         self.searched_at = None;
@@ -1010,7 +1020,7 @@ impl Picker {
             anchored()
                 .position(at)
                 .snap_to_window_with_margin(margin)
-                .child(popup),
+                .child(self.entrance.paint(popup, cx)),
         )
         .with_priority(2)
     }

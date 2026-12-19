@@ -621,11 +621,13 @@ impl Studio {
                 }),
             );
         let form = div()
+            .id("appearance-popup")
             .relative()
             .w(px(wide))
             .max_h(px(max))
             .child(form)
             .child(base::Scrollbar::vertical(&view.popup_scroll));
+        let form = view.editor_fade.paint(form, cx);
         let host = center().absolute().inset_0().child(shade);
         if anchored {
             host.child(form.absolute().left(px(local_x)).map(|d| {

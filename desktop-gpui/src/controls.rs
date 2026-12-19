@@ -6,11 +6,13 @@ mod availability;
 mod model;
 pub(crate) mod pan;
 mod picker;
+mod picker_fade;
 mod press;
 mod search;
 pub(crate) use availability::unavailable;
 pub use model::Choice;
 pub use picker::{FooterPressed, Opened, Picked, Picker};
+pub(crate) use picker_fade::PickerFade;
 pub(crate) use press::{press_icon, toggle_icon};
 pub(crate) use search::{clear_search_button, sidebar_search};
 

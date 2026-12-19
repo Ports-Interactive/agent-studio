@@ -158,6 +158,8 @@ impl Server {
                 json!({"fromModel":"fixture","toModel":"gpt-fixture-alternative","reason":"capacity"}),
             );
             self.message("Checking the earlier connection.", "commentary");
+        } else if latest.contains("[quiet-turn]") {
+            // Remain quiet until the first steer or interrupt.
         } else if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
         } else if latest.contains("[schema-ok]") {

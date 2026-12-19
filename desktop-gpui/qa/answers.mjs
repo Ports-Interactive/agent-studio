@@ -155,5 +155,20 @@ export async function answers(driver) {
   assert.equal(second.response.skipped, true);
   assert.deepEqual(second.response.answers, []);
   assert.equal(trace().filter((r) => r.method === 'question/steer').length, before);
+  await send('[quiet-turn] ' + name);
+  await until(
+    (s) => s.messages === 6 && s.outcome === 'running' && s.controls['reply-waiting'],
+    'Display live dots before the first message',
+  );
+  await persisted(6, (m) => m.status === 'running');
+  await shot('awaiting-first-word');
+  await pause(700);
+  await press('submit');
+  await until(
+    (s) => s.outcome === 'cancelled' && !s.controls['reply-waiting'] && !s.saving,
+    'Stop the waiting animation with the turn',
+    40_000,
+  );
+  await persisted(6, (m) => m.status === 'cancelled');
   console.log(name, 'passed continuing work, answer recall, explicit retry, skip and interrupt');
 }

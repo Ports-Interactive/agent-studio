@@ -23,6 +23,40 @@ fn notice_line(glyph: &str, text: String) -> Div {
         .child(label(text, 12., p.muted).min_w_0())
 }
 
+// Match the three staggered dots in styles.css. One animation drives all
+// three, and a reduced-motion window never schedules the next frame.
+fn waiting_dots(id: String, motion: bool) -> Div {
+    fn dots(phase: Option<f32>) -> Div {
+        let ink = rgb(palette().accent_strong);
+        row().gap(zoom_px(5.)).children((0..3).map(|i| {
+            let opacity = phase.map_or(1., |t| {
+                let offset = t - i as f32 * 150. / 1100.;
+                0.725 - 0.275 * (std::f32::consts::TAU * offset).cos()
+            });
+            div()
+                .size(zoom_px(6.))
+                .rounded_full()
+                .bg(ink)
+                .opacity(opacity)
+        }))
+    }
+    let mut line = row().min_h(zoom_px(28.));
+    if motion {
+        line = line.child(
+            div().with_animation(
+                SharedString::from(format!("reply-waiting-{id}")),
+                Animation::new(std::time::Duration::from_millis(1100))
+                    .repeat_synced()
+                    .with_max_fps(30.),
+                |d, t| d.child(dots(Some(t))),
+            ),
+        );
+    } else {
+        line = line.child(dots(None));
+    }
+    line
+}
+
 /// A reduced chat may carry the current rest without its activity block.
 /// The full activity already owns both the clock and the next action.
 fn rest_summary(message: &Message) -> Option<(i64, Option<&str>)> {
@@ -748,6 +782,9 @@ impl Studio {
             if ws.loading.contains(&chat.id) && ws.store.is_light(&chat.id) {
                 details = details.child(label("Loading work…", 12., p.muted));
             }
+            let awaiting_activity = last
+                && (message.blocks.is_empty()
+                    || (i > 0 && part.rows.is_empty() && part.sent.is_none()));
             for (item_index, item) in part.rows.into_iter().enumerate() {
                 match item {
                     crate::history::Row::View(d) => {
@@ -794,8 +831,18 @@ impl Studio {
                     .take()
                     .expect("one answer")
                     .finish(&reply.answer, message.running());
+                let show_waiting =
+                    message.running() && awaiting_activity && rows.is_empty() && forms.is_empty();
                 details = details
                     .children(self.message_parts(chat, message, rows, "answer", compact, cx))
+                    .when(show_waiting, |d| {
+                        d.child(
+                            waiting_dots(key.clone(), self.motion)
+                                .when_some(ws.inspect.as_ref(), |d, probe| {
+                                    d.relative().child(probe.bounds("reply-waiting".into()))
+                                }),
+                        )
+                    })
                     .children(std::mem::take(&mut forms));
                 if !message.running() {
                     if let Some(error) = message.get("usageLimit")["text"]
@@ -857,11 +904,10 @@ impl Studio {
         let requests = self.expand_interviews(&chat.id, message, cx);
         let expanded = reply.usage_open;
         if message.running() {
-            if !requests.is_empty() {
-                controls = controls
-                    .child(label("Waiting for input", 12., p.muted))
-                    .children(requests);
-            } else if let Some((until, next)) = rest_summary(message) {
+            // Only Live::read knows whether this turn is waiting. An
+            // expandable form may stay open while the agent works or rests.
+            controls = controls.children(requests);
+            if let Some((until, next)) = rest_summary(message) {
                 let clock = crate::history::resting(Some(until), millis() as i64);
                 let mut rest = col()
                     .min_w_0()
@@ -875,8 +921,6 @@ impl Studio {
                     );
                 }
                 controls = controls.child(rest);
-            } else if message.blocks.is_empty() {
-                controls = controls.child(label("Working…", 12., p.muted));
             }
         } else {
             let duration = message.get("durationMs").as_u64();

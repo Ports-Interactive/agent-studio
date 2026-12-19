@@ -367,6 +367,7 @@ struct Bridge {
     // Mouse/touch editing keeps GPUI's normal keyboard receiver. A user who
     // visits a semantic control or uses Tab follows the real GPUI focus.
     tracking: Cell<bool>,
+    pending_focus: Cell<Option<NodeId>>,
     updating: Cell<bool>,
 }
 
@@ -375,6 +376,7 @@ impl Bridge {
         self.root.set_text_content(None);
         self.cache.replace(Cache::default());
         self.tracking.set(false);
+        self.pending_focus.set(None);
         let ime: &Element = window.ime_mirror.event_target().unchecked_ref();
         attribute(ime, "aria-label", Some("Agent Studio keyboard"));
         attribute(ime, "aria-multiline", None);
@@ -402,6 +404,11 @@ impl Bridge {
             return;
         }
         let editable = editor(item.node.role());
+        // The GPUI focus request goes through the asynchronous AccessKit
+        // queue. An older frame can arrive between DOM focus and the next
+        // keydown. Do not steal that key for the previously focused button.
+        self.pending_focus
+            .set((event.type_() == "focusin" && interactive(&item.node)).then_some(id));
         let action = match event.type_().as_str() {
             "focusin" => Action::Focus,
             "click" if editable => Action::Focus,
@@ -457,6 +464,14 @@ impl Bridge {
             let focused = self.document.active_element();
             if focused.as_ref().is_some_and(|el| el.tag_name() == "IFRAME") {
                 self.tracking.set(false);
+            } else if self.pending_focus.get().is_some_and(|id| {
+                id != focus
+                    && cache.elements.get(&id).is_some_and(|node| {
+                        !node.node.is_disabled() && focused.as_ref() == Some(node.element.as_ref())
+                    })
+            }) {
+                // Still on the requested semantic node. Reconcile labels and
+                // the keyboard receiver below even while its focus is pending.
             } else if editor.is_some() || active.is_none() {
                 if !window.ime_mirror.is_focused() {
                     window.ime_mirror.focus();
@@ -469,6 +484,13 @@ impl Bridge {
                 options.set_prevent_scroll(true);
                 item.element.focus_with_options(&options).ok();
             }
+        }
+        if self
+            .pending_focus
+            .get()
+            .is_some_and(|id| id == focus || !cache.elements.contains_key(&id))
+        {
+            self.pending_focus.set(None);
         }
         let editing = editor
             .filter(|_| window.ime_mirror.is_focused())
@@ -526,6 +548,7 @@ impl BrowserTree {
             callbacks,
             cache: RefCell::new(Cache::default()),
             tracking: Cell::new(false),
+            pending_focus: Cell::new(None),
             updating: Cell::new(false),
         });
         let target = bridge.root.as_ref();
@@ -553,7 +576,32 @@ impl BrowserTree {
             "pointerdown",
             {
                 let bridge = bridge.clone();
-                move |_| bridge.tracking.set(false)
+                let weak = Rc::downgrade(window);
+                move |event| {
+                    // A keyboard user can switch to a finger and remove the
+                    // very semantic control that was receiving hardware keys.
+                    // Recover the IME receiver before that happens, without
+                    // asking for a software keyboard on a pan or moving GPUI
+                    // focus. A tap on an input still summons it on pointerup.
+                    bridge.pending_focus.set(None);
+                    if bridge.tracking.replace(false)
+                        && event
+                            .unchecked_ref::<web_sys::PointerEvent>()
+                            .pointer_type()
+                            == "touch"
+                        && let Some(window) = weak.upgrade()
+                        && !window.is_composing.get()
+                        && bridge
+                            .document
+                            .active_element()
+                            .is_some_and(|el| bridge.root.contains(Some(&el)))
+                    {
+                        if window.touch_input && window.ime_mirror.virtual_keyboard_enabled() {
+                            window.set_virtual_keyboard_enabled(false);
+                        }
+                        window.focus_ime_mirror();
+                    }
+                }
             },
         ));
         // A suspended tab may lose its verified binding before it paints the

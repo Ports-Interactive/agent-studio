@@ -14,6 +14,21 @@ Hidden, scrolled-out, covered and suspended content leaves the tree.
 
 Focus and activation go through GPUI's AccessKit action channel. Arrow keys,
 Tab and Escape share the existing platform handlers in `src/events.rs`.
+
+A focus request is asynchronous. On Windows WebKit a previous frame could
+take focus between choosing a Workflow tab or Connections button and
+pressing Enter. The hardware key then closed the drawer. Keep the specific
+visible target until GPUI acknowledges it, another event supersedes it or
+it leaves the tree. Exercise the mode changes in `qa/accessibility.mjs`
+against a fresh workflow manifest without pausing before activation.
+
+A pan following Tab navigation can dismiss a drawer that owns browser
+focus. Chromium then sends the next Escape to the document body. On touch,
+when an assistive node still has focus, move the hardware key receiver
+back to the non-editing textarea before that node disappears. Leave GPUI
+focus, live composition and independently hosted frames untouched. Check
+Tab, swipe, reopen and Escape in `--drawer` at every phone width.
+
 `src/ime_mirror.rs` stays the only DOM editor. The adapter supplies its
 current accessible name without copying field values into other nodes.
 For private fields the browser transfers cancellable insertions straight

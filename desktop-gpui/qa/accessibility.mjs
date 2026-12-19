@@ -107,7 +107,16 @@ async function test(engine) {
   try {
     if (cdp) await cdp.send('Accessibility.enable');
     await testDevice(relay, installation.id).call('v1/state', { revision: 0, workspace }, 'PUT');
-    await seedWorkflow(relay);
+    const seeded = await seedWorkflow(relay);
+    let received;
+    page.on('response', (response) => {
+      if (response.url().endsWith('/workflows/list') && response.ok()) {
+        received ??= response.json().then(
+          (manifest) => manifest.docs.some((doc) => doc.id === seeded.id),
+          () => false,
+        );
+      }
+    });
     await page.goto(relay.origin);
     await signedOut();
     assert(!(await page.evaluate(() => window.studioFrame)), 'No QA hooks');
@@ -227,7 +236,20 @@ async function test(engine) {
     console.log(name, 'drawer, keyboard traversal, search, visible transcript and Escape passed');
 
     await activate(open, 'click');
-    await activate(role('tab', 'Workflow'));
+    const workflows = async () => {
+      await activate(role('tab', 'Workflow'));
+      await wait(role('tabpanel', 'Workflows'));
+      await wait(button('Travel checklist'));
+    };
+    // Do not delay the first Enter until a network response. A stale
+    // GPUI focus update used to send that key to Close conversations.
+    await workflows();
+    assert(await received, 'Viewer received the seeded workflow before showing its row');
+    for (let i = 0; i < 3; i++) {
+      await activate(role('tab', /^Agent(,|$)/));
+      await wait(button('New conversation'));
+      await workflows();
+    }
     await activate(button('Travel checklist'));
     const graph = role('group', 'Workflow');
     await wait(graph);
@@ -262,6 +284,8 @@ async function test(engine) {
           index: index.indexOf(focused),
           labels: index.filter((e) => e.hasAttribute('aria-label')).length,
           modals: index.filter((e) => e.hasAttribute('aria-modal')).length,
+          drawer: !!root?.querySelector('[role="dialog"][aria-label="Conversations"]'),
+          workflowTab: !!root?.querySelector('[role="tabpanel"][aria-label="Workflows"]'),
         };
       })
       .catch(() => null);

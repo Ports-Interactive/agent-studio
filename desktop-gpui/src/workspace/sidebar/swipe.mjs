@@ -559,6 +559,12 @@ export async function drawer({
   await release();
   const back = await rest(false, (s) => at(s).focus === 'toggle');
   assert(!back.controls['drawer-backdrop']);
+  // The drawer had real browser focus via Tab. Closing by touch removes
+  // the focused semantic node. Hardware keys must still reach GPUI.
+  assert(
+    await page.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'),
+    'A pan following keyboard traversal restores the GPUI key receiver',
+  );
   // Tap as soon as the drawer has slid shut. No inertia from the pan
   // should remain to catch that first tap instead of opening the drawer.
   await button('open-nav');

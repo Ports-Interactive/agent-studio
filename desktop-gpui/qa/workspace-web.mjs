@@ -301,6 +301,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--portability')) {
+        const { viewerData } = await import('../src/portability/qa.mjs');
+        await viewerData({ page, name, press: button, until, state, shot: screen, saved: desktop.saved });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (desktop.balance) {
         const { runBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
         await runBalance({ fixture:desktop.balance, press:button, until, state, shot:screen,

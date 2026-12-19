@@ -40,8 +40,9 @@ const dir = fixture
   : join(out, 'workspace');
 const revision = process.argv.find(a=>/^--revision=(fork|imports|files|rewind)$/.test(a))?.split('=')[1];
 const viewerRevisions = process.argv.includes('--viewer-revisions');
+const portability = process.argv.includes('--portability');
 let historyData;
-if (revision || viewerRevisions) {
+if (revision || viewerRevisions || portability) {
   assert(!fixture, 'History tests require a new isolated profile');
   const {createHistory} = await import('../host/history.mjs');
   historyData = await createHistory(dir);
@@ -142,6 +143,7 @@ const desktop = hiddenDesktop({
   STUDIO_GPUI_PROFILE: profile,
   STUDIO_GPUI_TEST_CLI_DIR: selectedCli,
   STUDIO_GPUI_PROBE: '1',
+  ...(portability ? { STUDIO_GPUI_TRANSCRIPT_FIXTURE: '1' } : {}),
   STUDIO_PREVIEW_LOG: panic,
 });
 let pid, handle, frame;
@@ -424,6 +426,11 @@ async function paired() {
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const relay = await pwaFixture();
   try {
+    if (portability && !process.argv.includes('--web-only')) {
+      const { nativeData } = await import('../src/portability/qa.mjs');
+      await nativeData({ profile, press, until, saved, shot, input, state: () => frame.state });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--prose')) {
       await send('[prose]');
       await until(
@@ -1021,6 +1028,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
+    portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
@@ -1189,6 +1197,7 @@ try {
         '--titles',
         '--accounts',
         '--history',
+        '--portability',
         '--screens',
         '--reports',
         '--prose',

@@ -33,52 +33,99 @@ fn trigger(input: &str, round: usize) -> Check<()> {
     }
 }
 
+// Never pass provider-controlled output through to the test log. Distinguish
+// formatting from an outage while still rejecting every non-prefix response.
+fn rejection(text: &str, word: &str) -> &'static str {
+    let lower = text.to_ascii_lowercase();
+    let contains = |hints: &[&str]| hints.iter().any(|hint| lower.contains(hint));
+    if text.eq_ignore_ascii_case(word) {
+        "unexpected case"
+    } else if text.trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace()) == word {
+        "unexpected formatting"
+    } else if lower.contains(&word.to_ascii_lowercase()) {
+        "unexpected extra text"
+    } else if contains(&["limit", "quota", "credit", "429", "resource_exhausted"]) {
+        "possible quota message"
+    } else if contains(&["login", "sign in", "authenticat"]) {
+        "possible login message"
+    } else if contains(&["unavailable", "overload", "internal error", "try again"]) {
+        "possible service message"
+    } else {
+        "unexpected answer"
+    }
+}
+
 fn allowed_text<'a>(event: &'a Value, word: &str) -> Check<Option<&'a str>> {
     if event["kind"] != "text" {
         return Ok(None);
     }
     let text = event["text"].as_str().ok_or("format")?.trim();
     if !word.starts_with(text) {
-        return Err("unexpected answer");
+        return Err(rejection(text, word));
     }
     Ok((!text.is_empty()).then_some(text))
 }
 
+#[derive(Default)]
+struct Answer {
+    matched: bool,
+    rejected: Option<&'static str>,
+}
+
+impl Answer {
+    fn observe<'a>(&mut self, event: &'a Value, word: &str) -> Option<&'a str> {
+        // Antigravity can stream its refusal as text before the provider
+        // finishes decoding the typed limit. Drain through completion, but
+        // never forward any text after an unexpected fragment.
+        if event["kind"] == "usagelimit" {
+            self.rejected = Some("quota");
+        }
+        if self.rejected == Some("quota") {
+            return None;
+        }
+        match allowed_text(event, word) {
+            Ok(Some(text)) if self.rejected.is_none() => {
+                self.matched = text == word;
+                Some(text)
+            }
+            Err(reason) => {
+                self.rejected = Some(reason);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn finish(self, complete: bool) -> Check<()> {
+        match self.rejected {
+            Some(reason) => Err(reason),
+            None if complete && self.matched => Ok(()),
+            None => Err("reply"),
+        }
+    }
+}
+
 fn run(host: &Client, args: Value, word: &str) -> Check<()> {
     let stream = host.request("run_agent", args);
-    let mut matched = false;
-    let mut failure = "reply";
+    let mut answer = Answer::default();
     loop {
         match stream.recv() {
             Ok(Reply::Event(event)) => {
-                if event["kind"] == "usagelimit" {
-                    failure = "quota";
-                }
-                if let Some(text) = allowed_text(&event, word)? {
-                    matched = text == word;
+                if let Some(text) = answer.observe(&event, word) {
                     publish(json!({"text":text}))?;
                 }
             }
-            Ok(Reply::Done(Ok(result))) if result == "complete" && matched => return Ok(()),
-            Ok(Reply::Done(Err(message))) => {
-                let lower = message.to_ascii_lowercase();
-                return Err(
-                    if ["quota", "limit", "credit"]
-                        .iter()
-                        .any(|text| lower.contains(text))
-                    {
-                        "quota"
-                    } else if ["login", "sign in", "authenticat"]
-                        .iter()
-                        .any(|text| lower.contains(text))
-                    {
-                        "login"
-                    } else {
-                        failure
-                    },
-                );
+            Ok(Reply::Done(Ok(result))) => return answer.finish(result == "complete"),
+            Ok(Reply::Done(Err(message))) if answer.rejected != Some("quota") => {
+                let reason = rejection(&message, word);
+                return match reason {
+                    "possible quota message"
+                    | "possible login message"
+                    | "possible service message" => Err(reason),
+                    _ => answer.finish(false),
+                };
             }
-            _ => return Err(failure),
+            _ => return answer.finish(false),
         }
     }
 }
@@ -239,6 +286,35 @@ mod tests {
     }
 
     #[test]
+    fn reject_a_refusal_even_if_the_stream_later_contains_the_correct_answer() {
+        let word = "IRIS123";
+        let event = |text| json!({"kind":"text","text":text});
+        let mut stream = Answer::default();
+        assert_eq!(stream.observe(&event("IRI"), word), Some("IRI"));
+        assert_eq!(
+            stream.observe(&event("You have exhausted your quota"), word),
+            None
+        );
+        assert_eq!(stream.observe(&event(word), word), None);
+        assert_eq!(stream.rejected, Some("possible quota message"));
+        assert_eq!(stream.observe(&json!({"kind":"usagelimit"}), word), None);
+        assert_eq!(stream.observe(&event("private"), word), None);
+        assert_eq!(stream.finish(true), Err("quota"));
+        let mut rejected = Answer::default();
+        rejected.observe(&event("other"), word);
+        assert_eq!(rejected.observe(&event(word), word), None);
+        assert_eq!(rejected.finish(true), Err("unexpected answer"));
+        let mut incomplete = Answer::default();
+        incomplete.observe(&event("IRI"), word);
+        assert_eq!(incomplete.finish(true), Err("reply"));
+        for complete in [true, false] {
+            let mut exact = Answer::default();
+            assert_eq!(exact.observe(&event(word), word), Some(word));
+            assert_eq!(exact.finish(complete).is_ok(), complete);
+        }
+    }
+
+    #[test]
     fn only_the_expected_answer_can_leave() {
         let word = "IRIS123";
         let event = |text| json!({"kind":"text","text":text,"detail":"private"});
@@ -250,5 +326,16 @@ mod tests {
         );
         assert!(allowed_text(&event("IRIS123 and more"), word).is_err());
         assert!(allowed_text(&event("other"), word).is_err());
+        for (value, reason) in [
+            ("iris123", "unexpected case"),
+            ("**IRIS123**.", "unexpected formatting"),
+            ("IRIS123 and more", "unexpected extra text"),
+            ("Rate limit reached: private", "possible quota message"),
+            ("Sign in as private", "possible login message"),
+            ("Service unavailable", "possible service message"),
+            ("other private output", "unexpected answer"),
+        ] {
+            assert_eq!(allowed_text(&event(value), word), Err(reason));
+        }
     }
 }

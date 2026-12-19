@@ -120,7 +120,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       if (fault === 'no-administration') return res.writeHead(404).end('{}');
       if (fault === 'administration-unavailable') return res.writeHead(503).end('{}');
     }
-    if (fault === 'fail-workflow' && route.startsWith('PUT /v1/workflows/')) {
+    if (
+      (fault === 'fail-workflow' && route.startsWith('PUT /v1/workflows/')) ||
+      (fault?.startsWith('fail-workflow:') &&
+        route === 'PUT /v1/workflows/' + fault.slice('fail-workflow:'.length))
+    ) {
       fault = '';
       return res.writeHead(503).end('{}');
     }
@@ -564,7 +568,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         ].includes(line)
       )
         relay.fault = line;
-      if (line === 'lose-workflow' || line === 'fail-workflow') relay.fault = line;
+      if (
+        line === 'lose-workflow' ||
+        line === 'fail-workflow' ||
+        /^fail-workflow:[0-9a-f-]{36}$/i.test(line)
+      )
+        relay.fault = line;
       if (['lose-login', 'reject-cancel', 'lose-cancel'].includes(line)) relay.fault = line;
       if (['no-administration', 'administration-unavailable', 'normal'].includes(line))
         relay.fault = line;

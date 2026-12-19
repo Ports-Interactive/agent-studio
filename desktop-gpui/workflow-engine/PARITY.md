@@ -136,6 +136,17 @@ key was ignored. `workflow-graph.mjs` uses an ordinary down and up, a
 keyboard step, a subsequent drag, Escape and reset. It also checks that
 these view changes leave the saved definition revision alone.
 
+## Watch recovery
+
+A schedule can become due as the Watch restarts. Refusing a generic next
+workflow write in this case can fail the schedule unexpectedly with
+`Relay request failed (503)`. The Watch test scopes its rejection to the
+run ID derived from the observation key and version. It checks that the
+server has no document and the previous version remains in local
+history, then advances only the disposable profile's next check. A
+second check commits the item once. A third check makes no further
+changes. Other tests retain the generic interrupted-write case.
+
 ## Nested JSON
 
 Watch results, Set fields and command output can contain arbitrary JSON.

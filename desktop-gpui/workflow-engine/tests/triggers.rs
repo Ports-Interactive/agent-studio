@@ -525,6 +525,75 @@ mod platform {
         let id = event_run_id(&watch, &watch_node, "watch:b:>1");
         assert_eq!(output(&mut store, &id).await, "b 1");
         app.close().await;
+
+        // A single JSON object is a one-item observation, just like one
+        // line in NDJSON. Refusing its first write must not consume the
+        // version. Only the check time in this synthetic profile advances.
+        let history = || -> Value {
+            let file = host(
+                &client,
+                "workflow_file_read",
+                json!({"name":"triggers.json"}),
+            );
+            serde_json::from_str(file.as_str().unwrap()).unwrap()
+        };
+        let next_check = || {
+            let mut file = history();
+            file["watches"][&key]["checkedAt"] = iso(millis() - 3_600_000).into();
+            host(
+                &client,
+                "workflow_file_write",
+                json!({"name":"triggers.json","text":file.to_string()}),
+            );
+        };
+        std::fs::write(&items, r#"{"id":"b","v":2}"#).unwrap();
+        next_check();
+        let retry = event_run_id(&watch, &watch_node, "watch:b:1>2");
+        fixture.command(&format!("fail-workflow:{retry}"));
+        let mut app = Run::open(&client, &session);
+        app.chat(&patch, &b);
+        app.until("refused single item", |app| {
+            app.index
+                .watches
+                .get(&key)
+                .and_then(|watch| watch.error.as_deref())
+                .is_some_and(|error| error.starts_with("Could not start a run:"))
+        })
+        .await;
+        assert_eq!(app.commands, 1);
+        assert_eq!(app.finished("watch").len(), 3);
+        app.close().await;
+        assert!(store.one(&retry).await.unwrap().is_none());
+        assert_eq!(history()["watches"][&key]["seen"]["b"], "1");
+
+        next_check();
+        let mut app = Run::open(&client, &session);
+        app.chat(&patch, &b);
+        app.until("retry the same item", |app| {
+            app.finished("watch").len() == 4
+        })
+        .await;
+        assert_eq!(app.commands, 1);
+        assert_eq!(output(&mut store, &retry).await, "b 2");
+        app.close().await;
+        assert_eq!(history()["watches"][&key]["seen"]["b"], "2");
+        let accepted = store.one(&retry).await.unwrap().unwrap();
+
+        next_check();
+        let mut app = Run::open(&client, &session);
+        app.chat(&patch, &b);
+        app.until("do not retry a committed item", |app| {
+            app.commands == 1
+                && app
+                    .index
+                    .watches
+                    .get(&key)
+                    .is_some_and(|v| !v.looking && v.error.is_none() && v.items == Some(1))
+        })
+        .await;
+        assert_eq!(app.runs("watch").len(), 4);
+        app.close().await;
+        assert_eq!(store.one(&retry).await.unwrap().unwrap(), accepted);
         client.shutdown();
         println!(
             "Passed all seven automatic trigger types with a native watch job, signed webhook deduplication, restart, queued events and output handoff."

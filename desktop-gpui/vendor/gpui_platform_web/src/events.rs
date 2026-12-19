@@ -348,6 +348,15 @@ impl WebWindowInner {
                     }
                     _ => false,
                 };
+                // Preserve a new focus transfer made by the tap itself. A
+                // frame that had focus before a GPUI action can otherwise
+                // keep every hardware key after the user has left its page.
+                let previous_frame = completes_tap
+                    .then(|| {
+                        let active = this.browser_window.document()?.active_element()?;
+                        (active.tag_name() == "IFRAME").then_some(active)
+                    })
+                    .flatten();
                 // A recognized tap is dispatched synchronously inside this
                 // call, so the text-input check below sees the state the tap
                 // produced.
@@ -375,10 +384,31 @@ impl WebWindowInner {
                 if completes_tap
                     && !consumed
                     && viewport_stable
-                    && dispatch_result.is_some_and(|result| !result.default_prevented)
-                    && this.pointer_targets_text_input(position)
+                    && let Some(result) = dispatch_result
                 {
-                    this.show_virtual_keyboard();
+                    let editor = this.pointer_targets_text_input(position);
+                    if !result.default_prevented && editor {
+                        this.show_virtual_keyboard();
+                    } else if !editor
+                        // Focusable GPUI divs prevent the default on the
+                        // press so a containing control cannot grab focus.
+                        // That press still needs a hardware key receiver.
+                        && (!result.propagate || result.default_prevented)
+                        && !this.ime_mirror.virtual_keyboard_enabled()
+                        && !this.ime_mirror.is_focused()
+                        && !this.is_composing.get()
+                        && let Some(document) = this.browser_window.document()
+                        && !document.hidden()
+                        && let Some(active) = document.active_element()
+                        && (matches!(active.tag_name().as_str(), "BODY" | "CANVAS" | "HTML")
+                            || previous_frame.as_ref() == Some(&active))
+                    {
+                        // Only a handled tap outside a frame can reclaim
+                        // the non-editable keyboard receiver. Leave a DOM
+                        // editor, AT node, newly opened frame or pan alone.
+                        // A removed frame leaves BODY focused in Chromium.
+                        this.focus_ime_mirror();
+                    }
                 }
                 this.schedule_ime_mirror_sync();
                 return;

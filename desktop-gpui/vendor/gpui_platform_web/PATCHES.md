@@ -83,6 +83,15 @@ an IME is still composing. A suspended document and an editor that loses
 focus retire their committed baseline, including after assistive navigation
 with no pointer or keyboard input.
 
+On Chromium a tap inside a preview can leave the embedded iframe holding
+hardware input. Replacing the frame can instead leave focus on the body.
+When a GPUI control handles the next tap outside the frame, `src/events.rs`
+returns keys to the disabled-keyboard mirror only if the old frame or page
+itself still has focus. It leaves new focus targets, input controls, virtual
+keyboards, composition, consumed gestures and pans alone. Recheck the
+modal and live-replacement paths with `node qa/artifact-layout.mjs` and
+`node qa/workspace-native.mjs --artifact-revisions` before retiring this patch.
+
 Sibling sandboxed frame documents keep their own browser-managed semantic
 trees. The adapter does not enter or read them.
 

@@ -436,13 +436,22 @@ impl Studio {
             if word {
                 b = b.child(label("Steer", 13., p.txt)).px(zoom_px(11.));
             }
-            line = line.child(
-                row()
-                    .flex_grow(1.)
-                    .justify_end()
-                    .min_h(action_size(phone))
-                    .child(dim(b, state.steer || state.steering)),
-            );
+            let steering = row()
+                .flex_grow(1.)
+                .justify_end()
+                .min_h(action_size(phone))
+                .child(dim(b, state.steer || state.steering));
+            line = line.child(if self.motion {
+                steering
+                    .with_animation(
+                        ("show-steer", self.session),
+                        Animation::new(Duration::from_millis(180)),
+                        |v, t| v.opacity(css_ease(t)),
+                    )
+                    .into_any_element()
+            } else {
+                steering.into_any_element()
+            });
         }
         let group = row()
             .ml_auto()

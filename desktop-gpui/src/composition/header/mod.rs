@@ -154,12 +154,15 @@ impl Studio {
             Some(_) => "What should it do?",
             None => "What’s on your mind?",
         };
-        appear(
+        super::super::entrance::rise(
             col()
                 .max_w_full()
                 .px(zoom_px(12.))
                 .items_center()
                 .text_center()
+                .when_some(ws.inspect.as_ref(), |d, p| {
+                    d.relative().child(p.bounds("chat-welcome".into()))
+                })
                 .child(
                     center()
                         .size(zoom_px(64.))
@@ -177,8 +180,7 @@ impl Studio {
                         .line_height(ui_px(if compact { 30. } else { 36. }))
                         .mt(zoom_px(5.)),
                 ),
-            ("welcome", self.session),
-            self.motion,
+            ws.entrances.welcome.alpha,
         )
     }
 }

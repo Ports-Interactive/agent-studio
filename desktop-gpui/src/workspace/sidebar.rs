@@ -69,6 +69,7 @@ impl Studio {
         let p = palette();
         let ws = self.ws();
         let entries = ws.navigation_rows(self.history, cx);
+        let alpha = ws.entrances.sidebar.alpha;
         let [active, archived] = entries.count;
         let compact = Self::compact(w);
         let padding = zoom_px(if compact { 12. } else { 10. });
@@ -131,7 +132,14 @@ impl Studio {
             .child(header)
             .child(self.flow_tabs(available, cx));
         if let Some(view) = ws.workflow_view().filter(|_| ws.workflow_mode()) {
-            sidebox = sidebox.child(crate::workflows::sidebar(view, cx));
+            sidebox = sidebox.child(
+                col()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .opacity(alpha)
+                    .child(crate::workflows::sidebar(view, cx)),
+            );
         } else {
             let library = ws.shelf_tab();
             let search = library
@@ -318,6 +326,7 @@ impl Studio {
                         .flex_1()
                         .min_h_0()
                         .mt(zoom_px(7.))
+                        .opacity(alpha)
                         .child(view.clone()),
                 );
             } else {
@@ -337,6 +346,7 @@ impl Studio {
                             .min_h_0()
                             .w_full()
                             .items_center()
+                            .opacity(alpha)
                             .pt(zoom_px(44.))
                             .gap(zoom_px(10.))
                             .child(
@@ -374,6 +384,7 @@ impl Studio {
                                 })
                             },
                         )
+                        .opacity(alpha)
                         .track_scroll(&ws.nav.scroll[self.history as usize])
                         .track_focus(&ws.nav.focus)
                         .tab_index(0)

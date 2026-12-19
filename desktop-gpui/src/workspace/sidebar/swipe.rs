@@ -72,15 +72,7 @@ impl Swipe {
     }
 }
 
-/// CSS ease, cubic-bezier(.25, .1, .25, 1), applied to the remaining distance.
-pub(super) fn ease(x: f32) -> f32 {
-    let mut t = x.clamp(0., 1.);
-    for _ in 0..5 {
-        let dx = ((t - 0.75) * t + 0.75) * t - x;
-        t = (t - dx / ((3. * t - 1.5) * t + 0.75)).clamp(0., 1.);
-    }
-    ((-1.7 * t + 2.4) * t + 0.3) * t
-}
+pub(super) use crate::appearance::css_ease as ease;
 
 #[cfg(test)]
 mod tests {

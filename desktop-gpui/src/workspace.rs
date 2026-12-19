@@ -26,6 +26,7 @@ mod composition;
 mod content;
 mod conversations;
 mod dates;
+mod entrance;
 mod flows;
 mod instructions;
 mod interviews;
@@ -175,6 +176,7 @@ pub(super) struct Workspace {
     prefs: settings::Preferences,
     updates: app_updates::Updates,
     sidebar_focus: FocusHandle,
+    entrances: entrance::Entrances,
     dialog_focus: panels::DialogFocus,
     image_focus: panels::DialogFocus,
     #[cfg(target_family = "wasm")]
@@ -267,6 +269,7 @@ impl Workspace {
             prefs: Default::default(),
             updates: Default::default(),
             sidebar_focus: cx.focus_handle(),
+            entrances: entrance::Entrances::default(),
             dialog_focus: panels::DialogFocus::new(cx),
             image_focus: panels::DialogFocus::new(cx),
             #[cfg(target_family = "wasm")]

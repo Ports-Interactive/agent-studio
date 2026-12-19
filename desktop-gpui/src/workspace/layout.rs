@@ -606,6 +606,7 @@ impl Studio {
             width_doc = 0.;
         }
         if self.ws().ready && self.ws().error.is_none() {
+            self.advance_entrances(side > 0. || self.drawer, width_doc > 0., agents, w);
             root = root.children(self.drawer_input(side, w, cx));
             let screen_layer = self.shelf_layer(side > 0. || self.drawer, cx);
             if side > 0. {
@@ -640,7 +641,7 @@ impl Studio {
                             .shadow_md()
                     })
             };
-            let mut frame = card(col().flex_1().h_full());
+            let mut frame = card(col().flex_1().h_full()).opacity(self.ws().entrances.page.alpha);
             #[cfg(target_family = "wasm")]
             {
                 frame = frame.children(self.viewer_status(width, cx));
@@ -702,6 +703,7 @@ impl Studio {
                             .take()
                             .unwrap_or_else(|| self.document_panel(false, cx));
                         let dock = card(col().w(px(width_doc)).h_full().flex_none())
+                            .opacity(ws.entrances.dock.alpha)
                             .when_some(ws.inspect.as_ref(), |d, p| {
                                 d.child(p.bounds("docked-panel".into()))
                             })
@@ -922,6 +924,7 @@ impl Studio {
         }));
         let report = report.map(|mut report| {
             report["searchHint"] = self.search.read(cx).presentation().placeholder().to_string().into();
+            report["entrances"] = ws.entrances.report();
             report["dialogFocus"] = json!(ws.dialog_focus.report(w, cx));
             report["appearance"] = self.look.report(cx);
             report["login"] = ws.sign_in_report();

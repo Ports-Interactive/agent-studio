@@ -1,0 +1,423 @@
+// Run through workspace-native.mjs with the disposable loopback service.
+// Reuse the 1.x heavy-workspace conversations, never a user's profile.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
+import { largeWorkspace } from '../../../../tests/large-workspace.ts';
+import { testDevice } from '../../../relay-client/tests/fixture.mjs';
+
+const button = (id) => 'open-' + id;
+const group = (id) => 'group-section-' + id;
+const pins = 'group-pinned-false';
+const folder = (host, path) =>
+  group(host.computerId) +
+  '-' +
+  [host.computerId, host.environmentId, host.environmentId, path].join('/');
+const ordered = (s, ...keys) =>
+  keys.every(
+    (k, i) => s.controls[k]?.[1] > 0 && (!i || s.controls[k][1] > s.controls[keys[i - 1]][1]),
+  );
+
+async function publish(peer, edits) {
+  const { revision } = await peer.call('v1/state/revision');
+  const result = await peer.call('v1/state/patch', { revision, ...edits });
+  assert(!result.conflict, 'Another test writer edited the same workspace');
+}
+
+async function seed(service) {
+  const peer = testDevice(service);
+  const deadline = Date.now() + 18000;
+  let meta;
+  do {
+    const { revision } = await peer.call('v1/state/revision');
+    if (revision > 0) {
+      const response = await peer.call('v1/state/meta');
+      if (response.meta?.fleet?.connections?.length) {
+        meta = response.meta;
+        break;
+      }
+    }
+    await pause(120);
+  } while (Date.now() < deadline);
+  assert(meta?.fleet, 'Wait for first publication from the isolated Windows host');
+  const initial = await peer.call('v1/state/manifest');
+  assert.equal(Object.keys(initial.chats).length, 0);
+  const stamp = Date.now();
+  const at = (minutes) => new Date(stamp - minutes * 60_000).toISOString();
+  const upsert = [];
+  const host = (name, account, platform) => {
+    const environmentId = randomUUID(),
+      computerId = randomUUID();
+    const connectionId = randomUUID(),
+      accountId = randomUUID();
+    meta.fleet.computers.push({ id: computerId, name });
+    meta.fleet.environments.push({
+      id: environmentId,
+      computerId,
+      name: name + ' desktop',
+      platform,
+    });
+    meta.fleet.accounts.push({
+      id: accountId,
+      name: account,
+      provider: 'claude',
+      purpose: 'personal',
+    });
+    meta.fleet.connections.push({
+      id: connectionId,
+      environmentId,
+      accountId,
+      profile: 'isolated',
+    });
+    return { environmentId, computerId, connectionId };
+  };
+  const a = host('Aster', 'Ivy', 'windows');
+  const b = host('Boreal', 'Larch', 'linux');
+  const row = (machine, path, title, age, archived = false) => {
+    const id = randomUUID(),
+      createdAt = at(age);
+    const settings = {
+      provider: 'claude',
+      model: 'sonnet',
+      reasoning: 'high',
+      instructions: '',
+      connectionId: machine.connectionId,
+    };
+    const message = (role, text) => ({
+      id: randomUUID(),
+      createdAt,
+      role,
+      status: 'complete',
+      blocks: [{ type: 'markdown', text }],
+      ...(role === 'assistant' ? { runId: randomUUID(), settings } : {}),
+    });
+    const chat = {
+      id,
+      title,
+      createdAt,
+      updatedAt: createdAt,
+      archived,
+      settings,
+      titleStatus: 'generated',
+      messages: [message('user', 'Read the briefing.'), message('assistant', 'The dock is clear.')],
+    };
+    if (path)
+      chat.location = {
+        computerId: machine.computerId,
+        environmentId: machine.environmentId,
+        path,
+      };
+    upsert.push(chat);
+    return chat;
+  };
+  const north = 'C:\\Maps\\North',
+    south = 'C:\\Maps\\South';
+  const pinA = row(a, north, 'Weather report', 8);
+  const pinB = row(b, '/maps/North', 'Chart review', 9);
+  meta.pins = [
+    { conversationId: pinA.id, at: at(3) },
+    { conversationId: pinB.id, at: at(4) },
+  ];
+  const beacon = row(a, north, 'Glass lake', 10);
+  const twin = row(a, south, 'Field notes', 11);
+  const stand = row(b, '', 'Dock audit', 12);
+  const another = row(b, '/maps/North', 'Anchor lights', 13);
+  const queue = Array.from({ length: 80 }, (_, i) =>
+    row(b, '/maps/Atlas', 'Atlas page ' + (i + 1), 14 + i),
+  );
+  const session = { id: randomUUID(), environmentId: b.environmentId, startedAt: at(300) };
+  meta.appSessions = [...(meta.appSessions ?? []), session];
+  const west = row(a, north, 'Western passage', 180, true);
+  const east = row(b, '/maps/North', 'Eastern passage', 181, true);
+
+  // Leave all 64 complete replies, diffs and tool blocks intact. Only the
+  // execution location and date change to match this isolated workspace.
+  const large = largeWorkspace().conversations;
+  for (const [index, chat] of large.entries()) {
+    chat.settings.connectionId = a.connectionId;
+    chat.location.computerId = a.computerId;
+    chat.location.environmentId = a.environmentId;
+    chat.createdAt = chat.updatedAt = at((40 - index) * 1440);
+    chat.archived = true;
+    for (const message of chat.messages) {
+      message.createdAt = chat.createdAt;
+      if (message.settings) message.settings.connectionId = a.connectionId;
+    }
+    upsert.push(chat);
+  }
+  assert(Buffer.byteLength(JSON.stringify(large)) > 2_400_000);
+  await publish(peer, { meta, upsert });
+  let glass = beacon;
+  return {
+    total: upsert.length,
+    pinA: button(pinA.id),
+    pinB: button(pinB.id),
+    a: group(a.computerId),
+    b: group(b.computerId),
+    north: folder(a, north),
+    south: folder(a, south),
+    atlas: folder(b, '/maps/Atlas'),
+    stand: button(stand.id),
+    another: button(another.id),
+    first: button(beacon.id),
+    second: button(twin.id),
+    queue: queue.map((c) => button(c.id)),
+    session: group(session.id),
+    west: button(west.id),
+    east: button(east.id),
+    long: large.slice(0, 2).map((c) => button(c.id)),
+    current: () => button(glass.id),
+    async placed(key) {
+      const deadline = Date.now() + 16000;
+      do {
+        const { meta } = await peer.call('v1/state/meta');
+        const chats = meta.sidebarOrder?.chats ?? [];
+        const index = chats
+          .toSorted((a, b) => (a.rank < b.rank ? -1 : 1))
+          .findIndex((c) => button(c.id) === key);
+        if (index > 5) return;
+        await pause(180);
+      } while (Date.now() < deadline);
+      throw Error('The remote replica never received the placement after the edge drag');
+    },
+    async swap() {
+      const other = glass === beacon ? twin : beacon;
+      glass.title = 'Field notes';
+      other.title = 'Glass lake';
+      glass = other;
+      await publish(peer, { upsert: [beacon, twin] });
+      return button(glass.id);
+    },
+  };
+}
+
+async function filters({ fixture: f, press, until, shot, type }) {
+  const check = async (phrase, yes, no = []) => {
+    await press('nav-search');
+    await type(phrase);
+    const matches = await until(
+      (s) =>
+        !s.navigation.searching &&
+        s.controls['clear-search'] &&
+        yes.every((id) => s.controls[id]) &&
+        no.every((id) => !s.controls[id]),
+      'Filter by ' + phrase,
+    );
+    return matches;
+  };
+  const clear = async () => {
+    await press('clear-search');
+    await until(
+      (s) => !s.navigation.searching && !s.controls['clear-search'],
+      'Restore all groups',
+    );
+  };
+  // Search reveals children even for groups deliberately left collapsed.
+  await check('North', [f.a, f.b, f.first, f.another], [f.stand]);
+  await clear();
+  await check('Boreal', [f.stand, f.another], [f.a]);
+  await clear();
+  await check('Ivy', [f.first, f.second], [f.b]);
+  await clear();
+  const old = f.current();
+  const other = old === f.first ? f.second : f.first;
+  await check('Glass lake', [old], [other]);
+  const expected = await f.swap();
+  assert.equal(expected, other);
+  await until(
+    (s) => !s.saving && !s.navigation.searching && s.controls[expected] && !s.controls[old],
+    'Apply a remote rename to the existing filter without retyping',
+  );
+  await shot('groups-renamed');
+  await clear();
+  await press('History');
+  await until(
+    (s) => s.navigation.history && ordered(s, f.session, f.west) && ordered(s, f.session, f.east),
+    'Group two computers by app start',
+  );
+  await shot('groups-session');
+  const long = await check('update module 16.', f.long, [f.west, f.east]);
+  assert.equal(
+    Object.keys(long.controls).filter((key) => /^open-[a-f0-9-]{36}$/.test(key)).length,
+    2,
+  );
+  await shot('groups-long');
+  await press(f.long[0]);
+  await until(
+    (s) => !s.drawer && s.messages === 34 && s.outcome === 'complete',
+    'Open the 17-turn search result',
+  );
+  await shot('groups-chat');
+}
+
+export async function nativeGroups({ service, press, until, shot, input, type, saved }) {
+  const f = await seed(service);
+  const initial = await until(
+    (s) =>
+      s.chats === f.total &&
+      !s.saving &&
+      ordered(s, f.pinA, f.pinB, f.a, f.north, f.first, f.south, f.second, f.b, f.stand, f.another),
+    'Save the heavy workspace with pinned, standalone and project chats',
+    90000,
+  );
+  const liveRows = Object.keys(initial.controls).filter((key) => /^open-[a-f0-9-]{36}$/.test(key));
+  assert(liveRows.length < f.queue.length, 'Inactive rows should stay virtual');
+  await shot('groups-initial');
+  const cursor = async (key, index) => {
+    input(key);
+    await until(
+      (s) => s.navigation.keyboard && s.navigation.focused && s.navigation.index === index,
+      key + ' at row ' + index,
+    );
+  };
+  await press('Active');
+  await until((s) => s.navigation.focused, 'Focus the navigation list');
+  input('end');
+  await until((s) => s.controls[f.queue.at(-1)] && !s.controls[f.pinA], 'Reach the virtual end');
+  await shot('groups-end');
+  await cursor('home', 0);
+  await cursor('down', 1);
+  input('altdown');
+  await until((s) => !s.saving && ordered(s, f.pinB, f.pinA), 'Reorder only the pinned rows');
+  await press(pins);
+  await until(
+    (s) => !s.controls[f.pinA] && ordered(s, f.a, f.b, f.stand),
+    'Fold the pinned section',
+  );
+  await press(f.b);
+  await until(
+    (s) => !s.controls[f.stand] && !s.controls[f.pinA] && ordered(s, f.a, f.b),
+    'Collapse pins and second computer',
+  );
+  await press('Active');
+  await cursor('home', 0);
+  await cursor('down', 1);
+  input('altdown');
+  await until(
+    (s) => !s.saving && s.navigation.index === 2 && ordered(s, f.b, f.a, f.north, f.first),
+    'Move the whole computer with its children',
+  );
+  await cursor('down', 3);
+  input('altdown');
+  await until(
+    (s) => !s.saving && ordered(s, f.b, f.a, f.south, f.second, f.north, f.first),
+    'Move the whole project within the computer',
+  );
+  await press(pins);
+  await until(
+    (s) => ordered(s, f.pinB, f.pinA, f.b, f.a, f.second, f.first),
+    'Remember the pin order',
+  );
+  await shot('groups-moved');
+  await filters({ fixture: f, press, until, shot, type });
+  await press('clear-search');
+  await press('Active');
+  await until(
+    (s) => !s.navigation.history && ordered(s, f.pinB, f.pinA, f.b, f.a, f.second, f.first),
+    'Return to active groups',
+  );
+  const { chats, meta } = saved();
+  assert.equal(chats.length, f.total);
+  assert(
+    chats.find((c) => button(c.id) === f.long[0]).messages.some((m) => m.fileChanges?.edits.length),
+  );
+  for (const key of ['pinned', 'computers', 'folders']) assert(meta.sidebarOrder[key]?.length, key);
+  console.log(
+    'Windows grouped history, standalone, virtual tail, pin/computer/folder movement and reactive search passed',
+  );
+  return f;
+}
+
+async function edgeDrag(f, page, press, until, screen) {
+  // Collapse the pins to expose the long list on a 390px phone.
+  await press(pins);
+  const first = await until(
+    (s) => s.controls[f.atlas] && !s.controls[f.pinA] && f.queue.some((id) => s.controls[id]),
+    'Find the first Atlas page',
+  );
+  const visible = f.queue
+    .filter((id) => first.controls[id])
+    .sort((a, b) => first.controls[a][1] - first.controls[b][1]);
+  const row = visible[0];
+  const [x, y, w, h] = first.controls[row];
+  const left = x + w / 2;
+  await page.mouse.move(left, y + h / 2);
+  await page.mouse.down();
+  await page.mouse.move(left, first.height - 77, { steps: 10 });
+  try {
+    await until(
+      (s) =>
+        s.navigation.pressed && f.queue.some((id, i) => i > visible.length + 5 && s.controls[id]),
+      'Auto-scroll past the viewport during a pointer drag',
+    );
+    await screen('groups-edge');
+  } finally {
+    await page.mouse.up();
+  }
+  await until((s) => !s.navigation.pressed && !s.saving, 'Release the pointer after scrolling');
+  await f.placed(row);
+  await press('Active');
+  await page.keyboard.press('Home');
+  await until(
+    (s) => s.controls[f.b] && s.controls[pins] && !s.controls[row],
+    'Scroll back to the top',
+  );
+  await press(pins);
+  await until(
+    (s) => ordered(s, f.pinB, f.pinA, f.b),
+    'Reopen the pins before folding the computer',
+  );
+}
+
+export async function viewerGroups({ desktop, page, button: press, until, screen, name }) {
+  const f = desktop.groups;
+  await until((s) => s.chats === f.total, 'Read every conversation page', 90000);
+  await press('open-nav');
+  await until(
+    (s) => ordered(s, f.pinB, f.pinA, f.b, f.stand, f.another),
+    'Receive desktop pin and computer order',
+  );
+  await screen('groups-synced');
+  await edgeDrag(f, page, press, until, screen);
+  await press(f.b);
+  const parents = await until(
+    (s) =>
+      !s.controls[f.stand] && ordered(s, f.b, f.a) && s.controls[f.north] && s.controls[f.south],
+    'Collapse the long computer and expose the other folders',
+  );
+  const [upper, lower] = [f.north, f.south].sort(
+    (a, b) => parents.controls[a][1] - parents.controls[b][1],
+  );
+  const [x, y, w, h] = parents.controls[lower];
+  if (name === 'chromium') {
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x + w / 2, y: y + h / 2 }],
+    });
+    try {
+      await until((s) => s.panel && s.controls['move-up'], 'Long press to move a project');
+    } finally {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await screen('groups-menu');
+    await press('move-up');
+  } else {
+    await page.mouse.move(x + w / 2, y + h / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + w / 2, parents.controls[upper][1] + 5, { steps: 12 });
+    await page.mouse.up();
+  }
+  const moved = (s) => !s.panel && !s.saving && ordered(s, f.b, f.a, lower, upper);
+  await until(moved, 'Move a folder without changing computers');
+  await desktop.until(moved, 'Persist the folder movement on the desktop');
+  await screen('groups-moved');
+  await filters({
+    fixture: f,
+    press,
+    until,
+    shot: screen,
+    type: (query) => page.keyboard.insertText(query),
+  });
+  console.log(name, 'paired large history, reactive query, group gestures and edge drag passed');
+}

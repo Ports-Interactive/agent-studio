@@ -1,7 +1,7 @@
 //! Shared controller. It owns the only mapping from a page request to a host
 //! operation. Neither the browser nor WebView2 directly invokes the host.
 use crate::{
-    Bounds, Content, Event, Key, Look, Scroll,
+    Bounds, Content, Event, Key, Lighting, Look, Scroll,
     request::{self, ResultShape},
 };
 use async_channel::Sender;
@@ -49,6 +49,7 @@ pub(crate) enum Command {
     Remove(String),
     Clear,
     Look(Key, Look),
+    Lighting(Lighting),
     Local(Option<String>),
     Scroll(Key, Vec<Scroll>),
     Complete(u64, Result<Value, String>),
@@ -83,6 +84,8 @@ enum Message<'a> {
         look: &'a Look,
         scroll: &'a [Scroll],
         stream: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lighting: Option<Lighting>,
     },
     Appearance {
         look: &'a Look,
@@ -90,6 +93,9 @@ enum Message<'a> {
     FileView {
         inline: bool,
         sequence: Option<[usize; 2]>,
+    },
+    Light {
+        mode: Lighting,
     },
     Pause,
     Visibility {
@@ -125,6 +131,9 @@ enum IncomingMessage {
     ReadPast {
         pixels: f32,
         wheel: bool,
+    },
+    Light {
+        mode: Lighting,
     },
     Playing,
     Adjacent {
@@ -230,6 +239,7 @@ pub(crate) struct Controller<F: Factory> {
     pending: HashMap<u64, Pending>,
     sequence: u64,
     local: Option<String>,
+    lighting: Lighting,
     #[cfg(windows)]
     rendering: Option<Key>,
     #[cfg(windows)]
@@ -245,6 +255,7 @@ impl<F: Factory> Controller<F> {
             pending: HashMap::new(),
             sequence: 0,
             local: None,
+            lighting: Lighting::default(),
             #[cfg(windows)]
             rendering: None,
             #[cfg(windows)]
@@ -375,6 +386,24 @@ impl<F: Factory> Controller<F> {
         self.pending.insert(id, Pending { session, response });
         self.emit(event);
     }
+    fn set_lighting(&mut self, mode: Lighting) {
+        if mode == self.lighting {
+            return;
+        }
+        self.lighting = mode;
+        let mut failed = Vec::new();
+        for (key, slot) in &self.slots {
+            if slot.initialized
+                && slot.content.contains_models()
+                && let Err(message) = slot.send(Message::Light { mode })
+            {
+                failed.push((key.clone(), message));
+            }
+        }
+        for (key, message) in failed {
+            self.fail(key, message);
+        }
+    }
     fn incoming(&mut self, session: Session, text: String) -> Result<(), String> {
         use IncomingMessage::*;
         if !self.current(&session) {
@@ -404,6 +433,7 @@ impl<F: Factory> Controller<F> {
                     content: &slot.content,
                     look: &slot.look,
                     scroll: &slot.scroll,
+                    lighting: slot.content.contains_models().then_some(self.lighting),
                     stream,
                 })?;
             }
@@ -448,6 +478,15 @@ impl<F: Factory> Controller<F> {
                     && pixels != 0. =>
             {
                 self.emit(Event::ReadPast { key, pixels, wheel });
+            }
+            Light { mode }
+                if slot.ready
+                    && slot.bounds.is_some()
+                    && slot.content.has_model()
+                    && self.lighting != mode =>
+            {
+                self.set_lighting(mode);
+                self.emit(Event::Lighting { mode });
             }
             Playing
                 if slot.ready
@@ -622,6 +661,7 @@ impl<F: Factory> Controller<F> {
                 self.pending
                     .retain(|_, p| self.slots.contains_key(&p.session.key));
             }
+            Command::Lighting(mode) => self.set_lighting(mode),
             Command::Clear => self.clear(),
             Command::Local(local) => self.local = local,
             Command::Scroll(key, places) => {

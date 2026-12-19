@@ -313,6 +313,15 @@ impl Server {
             self.dynamic("gallery", "send_files", super::pages::gallery());
         } else if latest.contains("[captions]") {
             self.dynamic("iris", "send_files", super::pages::tile("iris", 0));
+        } else if latest.contains("[media]") {
+            let base = super::home().join("media");
+            let files = ["Slide.gltf", "Harbour.webm", "Morning.wav", "Evening.wav"]
+                .map(|path| base.join(path));
+            self.dynamic(
+                "tracks",
+                "send_files",
+                json!({"id":"tracks","files":files,"caption":"At the harbour"}),
+            );
         } else if latest.contains("[workbook]") {
             self.dynamic("trail", "send_files", super::pages::batch());
         } else if latest.contains("[files]") {
@@ -700,7 +709,7 @@ impl Server {
                         return;
                     }
                     key @ ("version-two" | "published" | "screen" | "files" | "pair" | "models"
-                    | "gallery" | "iris" | "peach" | "jade" | "trail") => {
+                    | "tracks" | "gallery" | "iris" | "peach" | "jade" | "trail") => {
                         if result["success"] != true {
                             self.message(
                                 result["contentItems"][0]["text"]
@@ -715,6 +724,7 @@ impl Server {
                             "version-two" => "<!-- visualize:sample -->",
                             "published" => "<!-- artifact:atlas -->",
                             "files" => "<!-- files:sample -->",
+                            "tracks" => "<!-- files:tracks -->",
                             "trail" => "<!-- files:trail -->",
                             "gallery" => "<!-- files:landscapes -->",
                             "jade" => {

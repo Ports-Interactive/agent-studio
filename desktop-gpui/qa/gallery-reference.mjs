@@ -35,9 +35,14 @@ try {
     [chromium, 390, 844, 2],
     [webkit, 390, 844, 2],
   ]) {
-    const browser = await engine.launch();
+    const browser = await engine.launch(engine === chromium ? {args:['--enable-unsafe-swiftshader']} : {});
     const prefix = engine.name() + '-' + width + '-';
     try {
+      if (process.argv.includes('--media')) {
+        const { comparison } = await import('./media-reference.mjs');
+        await comparison({browser, width,height,dpr,prefix,out,url,files,images});
+        continue;
+      }
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: dpr });
       await mockDesktop(page, 'capabilities');
       await page.goto(url);

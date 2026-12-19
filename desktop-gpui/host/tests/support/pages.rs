@@ -46,6 +46,10 @@ pub fn files(compare: bool) -> Value {
     let second = dir.join("Two.png");
     fs::write(&first, STANDARD.decode(PNG).unwrap()).unwrap();
     if compare {
+        let pair = super::home().join("comparison");
+        if pair.exists() {
+            return json!({"id":"pair","files":[pair.join("View 00.png"),pair.join("View 01.png")],"labels":["Before","After"]});
+        }
         fs::write(&second, STANDARD.decode(PNG).unwrap()).unwrap();
         return json!({"id":"pair","files":[first,second],"labels":["Before","After"]});
     }

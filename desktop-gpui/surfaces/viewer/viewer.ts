@@ -6,6 +6,7 @@ import { screenPreview } from '../../../src/lib/screen-preview';
 import { screenCall, screenReply, screenTheme } from '../../../src/lib/screens';
 import type { FrameLook } from '../../../src/lib/frame-look';
 import type { SentFiles } from '../../../src/lib/sent-files';
+import type { Lighting } from '../../../src/lib/model-scene';
 import type { API, FileBrowser } from './files';
 
 type Look = FrameLook & { scale?: number };
@@ -28,12 +29,14 @@ type Presentation = {
   scroll: PageScroll[];
   look: Look;
   stream: boolean;
+  lighting?: Lighting;
 };
 type Response = { type: 'reply'; id: number; result: { Ok: unknown } | { Err: string } };
 type Message =
   | Presentation
   | Response
   | { type: 'appearance'; look: Look }
+  | { type: 'light'; mode: Lighting }
   | { type: 'pause' }
   | { type: 'fileView'; inline: boolean; sequence: [number, number] | null }
   | { type: 'visibility'; visible: boolean };
@@ -252,6 +255,7 @@ async function present(message: Presentation) {
       message.content.selected,
       message.content.sequence,
       message.content.inline,
+      message.lighting,
     );
     files.visible(visible);
     ready();
@@ -270,6 +274,12 @@ function command(text: unknown) {
         page.content.inline = message.inline;
         page.content.sequence = message.sequence ?? undefined;
         files?.present(message.inline, page.content.sequence);
+      }
+      break;
+    case 'light':
+      if (page?.content.kind==='files') {
+        page.lighting=message.mode;
+        files?.light(message.mode);
       }
       break;
     case 'pause':

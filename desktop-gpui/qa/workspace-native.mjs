@@ -154,6 +154,10 @@ const env = Object.fromEntries(
   ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
 );
 const home = join(profile, 'home');
+if (!fixture && process.argv.some(a => ['--content','--paired-content'].includes(a))) {
+  const { scenery } = await import('./gallery-data.mjs');
+  scenery(join(home,'comparison'),2);
+}
 process.chdir(out);
 copyFileSync(executable, exe, constants.COPYFILE_EXCL);
 const desktop = hiddenDesktop({
@@ -482,7 +486,7 @@ async function paired() {
   try {
     if (replyJourney && !process.argv.includes('--web-only')) {
       await replyJourney({
-        name: 'desktop', press, saved, input, shot, profile, fileButton,
+        name: 'desktop', press, saved, input, shot, profile, fileButton, embeddedClick,
         raw: async text => assert(await desktop.type(handle, text, 15)),
         type: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state,
@@ -780,6 +784,16 @@ async function paired() {
     await relay.close();
   }
 }
+async function embeddedClick(x, y) {
+  const {window, state: {scale,width}} = frame;
+  const point = [
+    Math.round(window.x + (window.width - width * scale) / 2 + x*scale),
+    Math.round(window.y + y*scale),
+  ];
+  const hits = await desktop.hit(...point);
+  assert(hits.some((t) => t.window === handle) && hits[0].window !== handle);
+  await desktop.click(...point);
+}
 async function fileButton(action = "Close") {
   await until(
     (s) =>
@@ -790,22 +804,13 @@ async function fileButton(action = "Close") {
     'Embedded toolbar',
   );
   const [[x, y, width, height]] = frame.state.viewer.frames;
-  const scale = frame.state.scale;
   const phone = width <= 640;
   const center = phone
     ? { Close: width - 26, Next: width - 68, Previous: width - 110 }
     : { Close: width - 30, Next: width - 40, Previous: 40 };
   assert(center[action] > 0);
-  const px = Math.round(
-    frame.window.x +
-      (frame.window.width - frame.state.width * scale) / 2 +
-      (x + center[action]) * scale,
-  );
   const dy = phone ? 26 : action === 'Close' ? 30 : height / 2;
-  const py = Math.round(frame.window.y + (y + dy) * scale);
-  const targets = await desktop.hit(px, py);
-  assert(targets.some((t) => t.window === handle) && targets[0].window !== handle);
-  await desktop.click(px, py);
+  await embeddedClick(x + center[action], y + dy);
 }
 async function content() {
   const hidden = async () => {

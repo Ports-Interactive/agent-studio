@@ -13,7 +13,9 @@ use async_channel::Receiver;
 use core::{Command, Feedback};
 pub use request::{Action, Operation, Request};
 use serde_json::Value;
-pub use types::{Bounds, Content, File, Group, Key, Kind, Look, Screen, Scroll, Theme, published};
+pub use types::{
+    Bounds, Content, File, Group, Key, Kind, Lighting, Look, Screen, Scroll, Theme, published,
+};
 
 /// Each request or action ID belongs to one opening of one viewer. Supply its
 /// result through complete. Late results after reload or close are discarded.
@@ -41,6 +43,9 @@ pub enum Event {
     Scroll {
         key: Key,
         places: Vec<Scroll>,
+    },
+    Lighting {
+        mode: Lighting,
     },
     Expand {
         key: Key,
@@ -125,6 +130,9 @@ impl Surfaces {
     }
     pub fn place(&self, key: &Key, bounds: Bounds) {
         let _ = self.submit.send(Command::Place(key.clone(), Some(bounds)));
+    }
+    pub fn set_lighting(&self, mode: Lighting) -> Result<(), String> {
+        self.submit.send(Command::Lighting(mode))
     }
     pub fn hide(&self, key: &Key) {
         let _ = self.submit.send(Command::Place(key.clone(), None));

@@ -82,6 +82,7 @@ pub(super) struct Viewers {
     touched: bool,
     agent_width: Option<f32>,
     agent_touched: bool,
+    lighting_touched: bool,
     resizing_agent: bool,
     resizing: Option<FocusHandle>,
     max_width: f32,
@@ -263,6 +264,24 @@ impl Studio {
         engine.set_local_environment(Some(self.ws().environment.clone()));
         self.ws_mut().content.resizing = Some(cx.focus_handle().tab_stop(true));
         self.load_document_width(cx);
+        let light = device_prefs::Store::device().read(device_prefs::MODEL_LIGHTING);
+        let same = Rc::downgrade(&engine);
+        cx.spawn(async move |weak, app| {
+            if let Ok(Some(value)) = light.await
+                && let Ok(mode) = serde_json::from_value(value)
+            {
+                let _ = weak.update(app, |s, _| {
+                    let views = &s.ws().content;
+                    if !views.lighting_touched
+                        && let Some(active) = &views.engine
+                        && same.ptr_eq(&Rc::downgrade(active))
+                    {
+                        let _ = active.set_lighting(mode);
+                    }
+                });
+            }
+        })
+        .detach();
         let events = engine.events();
         let owner = Rc::downgrade(&engine);
         self.ws_mut().content.engine = Some(engine);
@@ -346,6 +365,17 @@ impl Studio {
             Event::Failure { key: None, message } => self.warn(message, cx),
             Event::Action { key, id, action } => self.viewer_action(engine, key, id, action, w, cx),
             Event::AdjacentGroup { key, forward } => self.adjacent_group(&key, forward, w, cx),
+            Event::Lighting { mode } => {
+                self.ws_mut().content.lighting_touched = true;
+                let write =
+                    device_prefs::Store::device().write(device_prefs::MODEL_LIGHTING, json!(mode));
+                cx.spawn(async move |weak, app| {
+                    if let Err(message) = write.await {
+                        let _ = weak.update(app, |s, cx| s.warn(message, cx));
+                    }
+                })
+                .detach();
+            }
             Event::Expand { key } => {
                 if let Some(card) = self.active_card(&key) {
                     card.expand(self, w, cx);

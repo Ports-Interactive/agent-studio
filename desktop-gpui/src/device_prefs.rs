@@ -11,6 +11,8 @@ use studio_relay::Relay;
 #[cfg(not(target_family = "wasm"))]
 pub use platform::{Guard, prepare};
 
+pub const MODEL_LIGHTING: &str = "model-lighting";
+
 #[derive(Clone)]
 enum Scope {
     Device,
@@ -558,6 +560,12 @@ mod platform {
         match &request.operation {
             Operation::Read => {
                 let raw = match &request.scope {
+                    // 1.x keeps the lighting name as a bare word in localStorage.
+                    Scope::Device if key == MODEL_LIGHTING => {
+                        return get(&format!("agent-studio.{key}"))
+                            .map(|raw| raw.map(Value::String))
+                            .map_err(storage_error);
+                    }
                     Scope::Device => get(&format!("agent-studio.{key}")).map_err(storage_error)?,
                     Scope::Workspace(relay) => relay
                         .read_preference(key)
@@ -579,7 +587,11 @@ mod platform {
                 match &request.scope {
                     Scope::Device => {
                         let key = format!("agent-studio.{key}");
-                        if let Some(value) = raw {
+                        if request.key == MODEL_LIGHTING
+                            && let Some(value) = body.as_ref().and_then(Value::as_str)
+                        {
+                            set(&key, value)
+                        } else if let Some(value) = raw {
                             set(&key, &value)
                         } else {
                             remove(&key)

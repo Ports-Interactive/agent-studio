@@ -91,6 +91,17 @@ pub enum Theme {
     Light,
 }
 
+/// A device choice shared by the interactive scenes in this window. Fallback
+/// pictures always use Studio lighting, independent of the operator's setting.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Lighting {
+    #[default]
+    Studio,
+    Flat,
+    Realistic,
+}
+
 /// Match frame-look.ts. Colors are CSS declarations and rules contain the
 /// font-face and typography rules selected in Settings. No HTML is accepted.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -387,6 +398,14 @@ impl Content {
         };
         content.validate()?;
         Ok(content)
+    }
+    pub(crate) fn contains_models(&self) -> bool {
+        matches!(self, Self::Files{group,..} if group.files.iter().any(|file|file.kind()==Kind::Model))
+    }
+    pub(crate) fn has_model(&self) -> bool {
+        matches!(self, Self::Files{ group, selected, .. } if
+            if group.compare { group.files.iter().any(|file| file.kind()==Kind::Model) }
+            else { group.files[*selected].kind() == Kind::Model })
     }
     pub fn can_embed(&self) -> bool {
         matches!(self, Self::Files { group, .. } if group.compare ||

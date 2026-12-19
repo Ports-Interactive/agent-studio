@@ -42,7 +42,9 @@ export async function sequence(driver) {
   await until(
     (s) =>
       s.reader.following && !s.reader.glide && s.feed.tail &&
-      (s.viewer.pictures.loaded > 0 || s.viewer.previews.loaded > 0),
+      (s.viewer.pictures.loaded > 0 || s.viewer.previews.loaded > 0 ||
+        (!s.viewer.pictures.visible && !s.viewer.previews.visible &&
+          s.viewer.cards.some(card=>card.loaded && card.name==='Sail.obj'))),
     'Resolving visible files during send must preserve end following',
   );
   await reachFile(driver, id);

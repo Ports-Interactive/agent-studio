@@ -131,6 +131,7 @@ export function create(
   selected: number,
   sequence?: [number, number],
   inline = false,
+  lighting: Lighting = 'studio',
 ): FileBrowser {
   const { files } = group;
   const comparison = group.compare === true;
@@ -143,7 +144,14 @@ export function create(
   let drawing = new AbortController();
   let active = true;
   let arrange = () => {};
-  let lighting: Lighting = 'studio';
+  const modes: Lighting[] = ['studio','flat','realistic'];
+  let lights: ReturnType<typeof options> | undefined;
+  function setLighting(mode: Lighting) {
+    if (mode===lighting) return;
+    lighting=mode;
+    lights?.choose(modes.indexOf(mode));
+    for (const model of models.values()) model.light(mode);
+  }
 
   function move(by: number) {
     const index = selected + by;
@@ -198,9 +206,15 @@ export function create(
     const singleImage = !comparison && fileKind(file) === 'image';
     root.classList.toggle('view-image', singleImage);
     let sentHeight = 0;
-    const sizing = new ResizeObserver(() => {
+    let sizingFrame=0;
+    // A placement can switch this same DOM from a clipped card to the whole
+    // window. Applying a new heading inset while delivering a resize would
+    // immediately resize its observed descendants again in WebKit.
+    function measure() {
+      sizingFrame=0;
       if (!root.isConnected) return;
-      root.style.setProperty('--heading', top.clientHeight+'px');
+      const inset=top.clientHeight+'px';
+      if(root.style.getPropertyValue('--heading')!==inset) root.style.setProperty('--heading',inset);
       // Compute from width and natural tool heights only. A clipped frame keeps
       // its actual width even when only a strip of the card is being painted.
       const width = root.clientWidth;
@@ -218,10 +232,16 @@ export function create(
         sentHeight = height;
         api.emit({type:'height', height});
       }
+    }
+    const sizing = new ResizeObserver(()=>{
+      if (!sizingFrame) sizingFrame=requestAnimationFrame(measure);
     });
     sizing.observe(top);
     sizing.observe(root);
-    drawing.signal.addEventListener('abort', () => sizing.disconnect(), { once:true });
+    drawing.signal.addEventListener('abort', () => {
+      sizing.disconnect();
+      cancelAnimationFrame(sizingFrame);
+    }, {once:true});
     let pressed = false;
     root.addEventListener('pointerdown', e => {
       pressed = !inline && e.target === root && e.button === 0;
@@ -263,17 +283,18 @@ export function create(
       for (const state of animated()) state.play(next);
     });
     play.hidden = true;
+    lights=undefined;
     if (kinds.includes('model')) {
-      const modes: Lighting[] = ['studio', 'flat', 'realistic'];
       controls.append(play);
-      options(
+      lights=options(
         controls,
         'Lighting',
         ['Studio', 'Flat', 'Realistic'],
         modes.indexOf(lighting),
         (index) => {
-          lighting = modes[index];
-          for (const state of models.values()) state.light(lighting);
+          const mode=modes[index];
+          setLighting(mode);
+          api.emit({type:'light',mode});
         },
       );
     }
@@ -364,6 +385,7 @@ export function create(
       [offset, total] = place ?? [0, comparison ? 1 : files.length];
       arrange();
     },
+    light: setLighting,
     pause() {
       document.querySelector('audio')?.pause();
     },

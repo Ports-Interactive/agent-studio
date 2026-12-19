@@ -114,6 +114,42 @@ fn media(host: &str, media_type: &str) -> Result<Content, String> {
 }
 
 #[test]
+fn the_device_light_changes_only_from_a_live_model_and_reaches_later_models() {
+    let (mut c, events) = new();
+    let (a, b) = (Key::new("a", "model"), Key::new("b", "movie"));
+    let model = mount(&mut c, &a, media("desk", "model/obj").unwrap());
+    let video = mount(&mut c, &b, media("desk", "video/mp4").unwrap());
+    let ready = json!({"type":"ready"});
+    let light = json!({"type":"light","mode":"flat"});
+    send(&mut c, &model, light.clone());
+    send(&mut c, &model, ready.clone());
+    send(&mut c, &video, ready);
+    assert_eq!(events.len(), 2);
+    let _ = events.try_recv();
+    let _ = events.try_recv();
+    send(&mut c, &video, light.clone());
+    send(&mut c, &model, json!({"type":"light","mode":"neon"}));
+    assert_eq!(c.lighting, Lighting::Studio);
+    assert!(events.is_empty());
+    send(&mut c, &model, light.clone());
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::Lighting {
+            mode: Lighting::Flat
+        })
+    ));
+    assert_eq!(last(&c, &a), light);
+    c.handle(Command::Place(a, None));
+    send(&mut c, &model, json!({"type":"light","mode":"studio"}));
+    assert_eq!(c.lighting, Lighting::Flat);
+    let later = Key::new("b", "model");
+    mount(&mut c, &later, media("desk", "model/stl").unwrap());
+    assert_eq!(last(&c, &later)["lighting"], "flat");
+    c.handle(Command::Lighting(Lighting::Realistic));
+    assert_eq!(last(&c, &later)["mode"], "realistic");
+}
+
+#[test]
 fn only_a_visible_media_card_can_expand_and_reposition_the_reader() {
     assert!(media("one", "text/markdown").is_err());
     let (mut controller, events) = new();

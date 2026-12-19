@@ -10,7 +10,9 @@ import { ownTurns } from './own-turns.mjs';
 import { gallery } from './gallery.mjs';
 import { sequence } from './file-sequence.mjs';
 import { workbook } from './workbook.mjs';
+import { media } from './media.mjs';
 const drivers = new Map([
+  ['--media', media],
   ['--workbook', workbook],
   ['--file-sequence', sequence],
   ['--gallery', gallery],

@@ -12,6 +12,7 @@ export type FileBrowser = {
   visible(show: boolean): void;
   present(inline: boolean, sequence?: [number, number]): void;
   pause(): void;
+  light(mode: Lighting): void;
   destroy(): void;
 };
 export type Mount = {
@@ -58,6 +59,12 @@ export function button(label: string, click: () => void) {
 // A single path per control keeps all icon-only buttons keyboard and screen
 // reader accessible without depending on a Svelte runtime inside the sandbox.
 const paths = {
+  down: 'm6 9 6 6 6-6',
+  sun: 'M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4 M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z',
+  expand: 'M15 3h6v6 M21 3l-7 7 M3 15v6h6 M3 21l7-7',
+  free: 'M9 7H7a5 5 0 0 0 0 10h2 M15 7h2a5 5 0 0 1 0 10h-2',
+  linked: 'M9 7H7a5 5 0 0 0 0 10h2 M15 7h2a5 5 0 0 1 0 10h-2 M8 12h8',
+  wave: 'M2 10v4m4-9v14m4-17v20m4-14v8m4-12v16m4-10v4',
   next: 'm9 6 6 6-6 6',
   back: 'm15 6-6 6 6 6',
   plus: 'M11 7v8m-4-4h8m4.5 0a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0Zm-2.5 6 5 5',
@@ -74,13 +81,17 @@ export function labelIcon(node: HTMLButtonElement, name: keyof typeof paths, lab
   node.title = label;
   node.setAttribute('aria-label', label);
   node.className = 'icon';
+  node.replaceChildren(glyph(name));
+}
+export function glyph(name:keyof typeof paths) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');
   path.setAttribute('d', paths[name]);
   svg.append(path);
-  node.replaceChildren(svg);
+  svg.setAttribute("aria-hidden","true");
+  return svg;
 }
 export function icon(name: keyof typeof paths, label: string, click: () => void) {
   const node = button('', click);
@@ -123,6 +134,7 @@ export function options(
       active(index);
       choose(index);
     });
+    if(title==='Views') option.prepend(glyph(index?'linked':'free'));
     option.setAttribute('role', 'radio');
     option.onkeydown = (event) => {
       const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
@@ -137,5 +149,5 @@ export function options(
   active(selected);
   group.append(...nodes);
   parent.append(group);
-  return group;
+  return Object.assign(group,{ choose: active });
 }

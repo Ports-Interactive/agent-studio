@@ -2,6 +2,7 @@
 // only test service is a loopback-only origin with a fresh, synthetic host.
 import { chromium, devices, expect, webkit } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { sample, animated, recordVideo } from '../qa/sample-media.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -81,66 +82,6 @@ function image(width, height) {
     height,
     mediaType: 'image/png',
   };
-}
-function sample() {
-  const pcm = Buffer.alloc(44 + 32000);
-  pcm.write('RIFF');
-  pcm.writeUInt32LE(pcm.length - 8, 4);
-  pcm.write('WAVEfmt ', 8);
-  pcm.writeUInt32LE(16, 16);
-  pcm.writeUInt16LE(1, 20);
-  pcm.writeUInt16LE(1, 22);
-  pcm.writeUInt32LE(8000, 24);
-  pcm.writeUInt32LE(16000, 28);
-  pcm.writeUInt16LE(2, 32);
-  pcm.writeUInt16LE(16, 34);
-  pcm.write('data', 36);
-  pcm.writeUInt32LE(pcm.length - 44, 40);
-  return { data: pcm.toString('base64'), bytes: pcm.length, mediaType: 'audio/wav' };
-}
-function animated() {
-  const bytes = Buffer.from(
-    new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0.33, 0, 0]).buffer,
-  );
-  const motion = (name) => ({
-    name,
-    channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }],
-    samplers: [{ input: 1, output: 2, interpolation: 'LINEAR' }],
-  });
-  const gltf = Buffer.from(
-    JSON.stringify({
-      asset: { version: '2.0' },
-      scene: 0,
-      scenes: [{ nodes: [0] }],
-      nodes: [{ mesh: 0 }],
-      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-      buffers: [
-        {
-          uri: 'data:application/octet-stream;base64,' + bytes.toString('base64'),
-          byteLength: bytes.length,
-        },
-      ],
-      bufferViews: [
-        { buffer: 0, byteLength: 36 },
-        { buffer: 0, byteOffset: 36, byteLength: 8 },
-        { buffer: 0, byteOffset: 44, byteLength: 24 },
-      ],
-      accessors: [
-        {
-          bufferView: 0,
-          componentType: 5126,
-          count: 3,
-          type: 'VEC3',
-          min: [-1, -1, 0],
-          max: [1, 1, 0],
-        },
-        { bufferView: 1, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] },
-        { bufferView: 2, componentType: 5126, count: 2, type: 'VEC3' },
-      ],
-      animations: [motion('Slide'), motion('Return')],
-    }),
-  );
-  return { format: 'gltf', bytes: gltf.length, data: gltf.toString('base64') };
 }
 const fixture = {
   pictures: [image(240, 160), image(480, 320)],
@@ -391,6 +332,37 @@ async function test(engine, mobile) {
     await clear();
     console.log(name + ' sandbox, clipping, screen bridge and scroll restoration passed');
 
+    const paired={...pictures,compare:true};
+    await show('card','inline',paired);
+    const surface=()=>current().locator('.surface-image').first();
+    await expect(current().locator('img.picture')).toHaveCount(2);
+    await expect(current().getByRole('button',{name:'Close',exact:true})).toHaveCount(0);
+    await expect(current().getByRole('group',{name:/After.*Before/}).first()).toBeVisible();
+    const wheel=async (ctrlKey=false)=>surface().evaluate((node,ctrlKey)=>node.dispatchEvent(
+      new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-110,ctrlKey})
+    ),ctrlKey);
+    assert.equal(await wheel(),false);
+    await checkCount('card','readPast',1);
+    await expect(current().locator('.surface-image.zoomed')).toHaveCount(0);
+    assert.equal(await wheel(true),false);
+    await expect(current().locator('.surface-image.zoomed')).toHaveCount(2);
+    await current().getByRole('button',{name:'Reset views'}).click();
+    await surface().focus();
+    assert.equal(await wheel(),false);
+    await expect(current().locator('.surface-image.zoomed')).toHaveCount(2);
+    await surface().press('Enter');
+    await checkCount('card','expand',1);
+    await show('card','compare',paired);
+    await expect(current().getByRole('dialog')).toBeVisible();
+    await expect(current().locator('.surface-image.zoomed')).toHaveCount(2);
+    await current().getByRole('radio',{name:'Free'}).click();
+    await show('card','inline',paired);
+    await expect(current().locator('main.inline')).toBeVisible();
+    await expect(current().getByRole('radio',{name:'Free'})).toBeChecked();
+    assert.deepEqual(await page.evaluate(()=>events.filter(e=>e.surface==='card' && ['ready','expand','readPast','request'].includes(e.kind)).map(e=>e.kind).sort()),['expand','readPast','ready','request','request']);
+    await clear();
+    console.log(name+' inline scroll, focus, pinch, Enter, zoom and mode handoff passed');
+
     await show('compare', 'compare', pictures);
     await expect(current().locator('img.picture')).toHaveCount(2);
     const scale = (index) =>
@@ -523,30 +495,7 @@ async function test(engine, mobile) {
 
     if (engine === chromium) {
       // A short silent video generated in this test's own browser.
-      await page.evaluate(async () => {
-        const canvas = document.createElement('canvas');
-        const paint = canvas.getContext('2d');
-        const stream = canvas.captureStream(12);
-        const capture = new MediaRecorder(stream, { mimeType: 'video/webm' });
-        const chunks = [];
-        capture.ondataavailable = (e) => chunks.push(e.data);
-        const done = new Promise((resolve) => (capture.onstop = resolve));
-        capture.start();
-        for (let i = 0; i < 8; i++) {
-          paint.fillStyle = i % 2 ? 'red' : 'blue';
-          paint.fillRect(0, 0, 300, 150);
-          await new Promise((resolve) => setTimeout(resolve, 90));
-        }
-        capture.stop();
-        await done;
-        stream.getTracks().forEach((t) => t.stop());
-        const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
-        window.video = {
-          data: btoa(Array.from(bytes, (v) => String.fromCharCode(v)).join('')),
-          bytes: bytes.length,
-          mediaType: 'video/webm',
-        };
-      });
+      await page.evaluate((video) => { window.video = video; }, await page.evaluate(recordVideo));
       await show('movie', 'files', group([file(3, 'Test.webm', 'video/webm')]));
       await current().getByRole('button', { name: 'Play', exact: true }).click();
       await expect
@@ -574,6 +523,7 @@ async function test(engine, mobile) {
     });
     await show('fallback', 'files', group([file(4, 'Slide.gltf', 'model/gltf+json')]));
     await expect(current().locator('img.turn')).toBeVisible({ timeout: 20000 });
+    if(engine===chromium) await expect(current().getByRole('radio',{name:'Flat'})).toBeChecked();
     const before = await current().locator('img.turn').getAttribute('src');
     await current().getByRole('button', { name: 'Turn right' }).click();
     assert.notEqual(await current().locator('img.turn').getAttribute('src'), before);

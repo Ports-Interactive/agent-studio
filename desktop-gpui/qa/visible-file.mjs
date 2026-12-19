@@ -76,9 +76,8 @@ export async function reachFile(driver, target) {
         // sandbox covers its centre. Interactive frames get their own tests.
         const {reader, viewer} = await read();
         const [x, y, width, height] = reader.bounds;
-        const over = viewer.cards?.some(({bounds:[l,t,w,h]}) =>
-          l <= x+width/2 && x+width/2 < l+w && t <= y+height/2 && y+height/2 < t+h);
-        return { controls: { chat: [x, y, over ? 20 : width, height] } };
+        const clear = viewer.cards?.length ? Math.min(...viewer.cards.map(c=>c.bounds[0]-x)) : width;
+        return { controls: { chat: [x, y, Math.max(1,clear), height] } };
       } },
       'chat',
     )(center - top - span / 2);

@@ -215,13 +215,22 @@ async function app(engine) {
         fixture.permission.next = state;
       }, state);
     const attempts = () => page.evaluate(() => log.filter((s) => s === 'request').length);
+    // Some engines reject synchronously when a system prompt cannot
+    // open. A subsequent explicit press must still be able to request it.
+    await permission('reject');
+    await toggle();
+    await page.waitForFunction(() => log.includes('request'));
+    await shot('permission-failed');
+    assert.deepEqual(errors, []);
+    assert.equal(count('PUT /v1/push'), 0);
+    assert.equal(await attempts(), 1);
     await permission('denied');
     await toggle();
     await page.waitForFunction(() => fixture.permission.permission === 'denied');
     await shot('blocked');
     await toggle();
     await pause(300);
-    assert.equal(await attempts(), 1, 'Blocked permissions must not prompt again');
+    assert.equal(await attempts(), 2, 'Blocked permissions must not prompt again');
     assert.equal(count('PUT /v1/push'), 0);
 
     // Permission changes in the operating system are observed again when
@@ -240,7 +249,7 @@ async function app(engine) {
     await shot('prompting');
     await toggle();
     await pause(300);
-    assert.equal(await attempts(), 2);
+    assert.equal(await attempts(), 3);
     await page.evaluate(() => accept());
     await until(() => count('PUT /v1/push') === 1, 'Subscribe after a grant');
     await shot('subscribed');
@@ -264,7 +273,7 @@ async function app(engine) {
     await toggle();
     await until(() => count('PUT /v1/push') === 2, 'Re-enable after local cleanup failure');
     await shot('enabled-again');
-    assert.equal(await attempts(), 3);
+    assert.equal(await attempts(), 4);
     assert.equal(count('POST /v1/push/test'), 1);
     assert.equal(relay.sent.filter((e) => e.notice.kind === 'test').length, 1);
 

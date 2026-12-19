@@ -201,7 +201,7 @@ impl Browser {
             job.run(action, permission).await
         }
     }
-    fn begin(&self, relay: &Relay, action: Action) -> Result<(Job, Option<Promise>), String> {
+    fn begin(&self, relay: &Relay, action: Action) -> Result<(Job, Option<JsFuture>), String> {
         if !self.supported() {
             return Err(UNSUPPORTED.into());
         }
@@ -219,7 +219,9 @@ impl Browser {
             busy: self.busy.clone(),
         };
         let prompt = if action == Action::Enable {
-            Some(request_permission().map_err(|_| FAILED)?)
+            // Observe immediate permission failures during the gesture.
+            // WebKit reports a rejection before GPUI polls the next frame.
+            Some(JsFuture::from(request_permission().map_err(|_| FAILED)?))
         } else {
             None
         };
@@ -263,7 +265,11 @@ impl Job {
         }
     }
     async fn wait(&self, pending: Result<Promise, JsValue>) -> Result<JsValue, String> {
-        let value = JsFuture::from(pending.map_err(|_| FAILED)?).await;
+        self.completed(JsFuture::from(pending.map_err(|_| FAILED)?))
+            .await
+    }
+    async fn completed(&self, pending: JsFuture) -> Result<JsValue, String> {
+        let value = pending.await;
         self.current()?;
         value.map_err(|_| FAILED.into())
     }
@@ -305,12 +311,12 @@ impl Job {
         }
         Ok(())
     }
-    async fn run(&self, action: Action, prompt: Option<Promise>) -> Result<Settings, String> {
+    async fn run(&self, action: Action, prompt: Option<JsFuture>) -> Result<Settings, String> {
         self.current()?;
         match action {
             Action::Refresh => {}
             Action::Enable => {
-                let granted = self.wait(Ok(prompt.ok_or(FAILED)?)).await?;
+                let granted = self.completed(prompt.ok_or(FAILED)?).await?;
                 match granted.as_string().as_deref() {
                     Some("granted") => {}
                     Some("denied") => return Err(PERMISSION.into()),

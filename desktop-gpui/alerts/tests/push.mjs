@@ -17,6 +17,10 @@ export function synthetic({ chat, other, subscription }) {
     next: 'granted',
     requestPermission() {
       log.push('request');
+      if (this.next === 'reject')
+        return Promise.reject(
+          new DOMException('Synthetic permission rejection', 'NotAllowedError'),
+        );
       if (this.next === 'wait')
         return new Promise((resolve) => {
           window.accept = () => {

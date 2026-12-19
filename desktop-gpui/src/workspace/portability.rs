@@ -243,6 +243,8 @@ impl Studio {
                 prompt: Some("Open Agent Studio JSON".into()),
             })
         });
+        #[cfg(target_family = "wasm")]
+        let picker = crate::browser::open_transcript();
         cx.notify();
         cx.spawn_in(w, async move |weak, app| {
             #[cfg(not(target_family = "wasm"))]
@@ -273,7 +275,7 @@ impl Studio {
             }
             .await;
             #[cfg(target_family = "wasm")]
-            let result = match crate::browser::open_transcript().await {
+            let result = match picker.await {
                 Ok(text) => text
                     .as_string()
                     .map(|value| portability::read(value.as_bytes()))

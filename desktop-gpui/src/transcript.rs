@@ -100,6 +100,8 @@ impl Studio {
                 prompt: Some("Open Agent Studio JSON".into()),
             })
         });
+        #[cfg(target_family = "wasm")]
+        let picker = browser::open_transcript();
         cx.spawn(async move |weak, app| {
             #[cfg(not(target_family = "wasm"))]
             let docs = {
@@ -132,7 +134,7 @@ impl Studio {
             #[cfg(target_family = "wasm")]
             let docs = {
                 let _ = path;
-                match browser::open_transcript().await {
+                match picker.await {
                     Ok(value) => match value.as_string() {
                         Some(text) => parse(text.as_bytes()),
                         None => return,

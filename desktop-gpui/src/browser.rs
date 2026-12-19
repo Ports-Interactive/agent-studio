@@ -8,14 +8,21 @@ thread_local! {
     static APP: OnceCell<ApplicationHandle> = const { OnceCell::new() };
 }
 
+// Open the picker on the original user gesture, before scheduling work.
+// Subscribe immediately so a synchronous rejection cannot go unhandled.
+pub fn open_transcript() -> impl Future<Output = Result<JsValue, JsValue>> {
+    let request = choose_transcript().map(wasm_bindgen_futures::JsFuture::from);
+    async move { request?.await }
+}
+
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = studioHost)]
     pub fn chart(x: i32, y: i32, width: i32, height: i32);
     #[wasm_bindgen(js_namespace = studioHost)]
     pub fn set_chart(html: &str);
-    #[wasm_bindgen(js_namespace = studioHost, catch)]
-    pub async fn open_transcript() -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_namespace = studioHost, catch, js_name = open_transcript)]
+    fn choose_transcript() -> Result<js_sys::Promise, JsValue>;
     #[wasm_bindgen(js_namespace = studioHost)]
     pub(crate) fn ready();
     #[wasm_bindgen(js_namespace = studioHost)]

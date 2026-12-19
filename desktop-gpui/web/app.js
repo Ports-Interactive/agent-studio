@@ -21,6 +21,46 @@ const boot = document.getElementById('boot');
 const preview = document.getElementById('chart');
 const inspect = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && new URLSearchParams(location.search).has('qa');
 
+// A native picker can outlive the event and the JS stack that opened it.
+// Keep its input in the document until a selection, cancellation or page exit.
+// Snapshot File objects while the change event still owns the FileList.
+let cancelPicker;
+function filesFor(accept, multiple = false) {
+  cancelPicker?.();
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.multiple = multiple;
+    input.hidden = true;
+    const retire = () => {
+      input.onchange = input.oncancel = null;
+      window.removeEventListener('pagehide', cancel);
+      input.remove();
+      if (cancelPicker === cancel) cancelPicker = undefined;
+    };
+    const cancel = () => {
+      retire();
+      resolve([]);
+    };
+    cancelPicker = cancel;
+    input.oncancel = cancel;
+    input.onchange = () => {
+      const files = Array.from(input.files || []);
+      retire();
+      resolve(files);
+    };
+    window.addEventListener('pagehide', cancel);
+    try {
+      document.body.append(input);
+      input.click();
+    } catch (error) {
+      retire();
+      reject(error);
+    }
+  });
+}
+
 function failed(message) {
   boot.querySelector('span').textContent = message;
   const reload = boot.querySelector('button');
@@ -141,15 +181,7 @@ window.studioHost = {
     return file.arrayBuffer();
   },
   choose_images() {
-    return new Promise((resolve) => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.multiple = true;
-      picker.accept = 'image/png,image/jpeg,image/webp';
-      picker.onchange = () => resolve([...picker.files]);
-      picker.oncancel = () => resolve([]);
-      picker.click();
-    });
+    return filesFor('image/png,image/jpeg,image/webp', true);
   },
   demo: () => new URLSearchParams(location.search).get('demo') === '1',
   ...appearanceHost,
@@ -178,15 +210,9 @@ window.studioHost = {
       height: height + 'px',
     });
   },
-  open_transcript() {
-    return new Promise((resolve) => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = '.json,application/json';
-      picker.onchange = () => resolve(picker.files[0]?.text());
-      picker.oncancel = () => resolve(null);
-      picker.click();
-    });
+  async open_transcript() {
+    const [file] = await filesFor('.json,application/json');
+    return file ? file.text() : null;
   },
 };
 // The first document starts before it has a controller. Offer its

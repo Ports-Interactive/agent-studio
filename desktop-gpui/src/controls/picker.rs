@@ -18,7 +18,7 @@ impl EventEmitter<FooterPressed> for Picker {}
 type Trigger = Rc<dyn Fn(Option<&Choice>, bool, bool) -> AnyElement>;
 type Inspect = Rc<dyn Fn(usize, &Choice) -> AnyElement>;
 type Leading = Rc<dyn Fn(&Choice) -> AnyElement>;
-type Aside = Rc<dyn Fn(&Choice, bool) -> AnyElement>;
+type Aside = Rc<dyn Fn(&Choice, bool, bool, &App) -> (AnyElement, Option<SharedString>)>;
 
 pub struct Picker {
     label: SharedString,
@@ -227,9 +227,20 @@ impl Picker {
     /// The second argument tells the renderer whether the aside sits below
     /// the name. Its row should fit in one text line.
     pub fn render_aside(
-        mut self,
+        self,
         width: f32,
         f: impl Fn(&Choice, bool) -> AnyElement + 'static,
+    ) -> Self {
+        self.render_described_aside(width, move |c, stacked, _, _| (f(c, stacked), None))
+    }
+    /// Compute both the visible aside and its accessible description once
+    /// per rendered option. A reading can change while keyboard focus is on
+    /// a different option without replacing the list or its active row.
+    /// The flags report stacked layout and the current keyboard highlight.
+    pub fn render_described_aside(
+        mut self,
+        width: f32,
+        f: impl Fn(&Choice, bool, bool, &App) -> (AnyElement, Option<SharedString>) + 'static,
     ) -> Self {
         self.aside = Some((width.max(1.), Rc::new(f)));
         self
@@ -729,11 +740,23 @@ impl Picker {
             .gap(zoom_px(8.))
             .children(self.prefix(c))
             .child(body);
+        let mut below = None;
+        let mut description = c.detail.clone();
         if let Some((width, aside)) = &self.aside
             && *width > 0.
-            && !stacked
         {
-            line = line.child(div().w(ui_px(*width)).min_w_0().child(aside(c, false)));
+            let (rendered, note) = aside(c, stacked, active, cx);
+            if let Some(note) = note {
+                description = Some(match description {
+                    Some(detail) => format!("{detail} {note}").into(),
+                    None => note,
+                });
+            }
+            if stacked {
+                below = Some(rendered);
+            } else {
+                line = line.child(div().w(ui_px(*width)).min_w_0().child(rendered));
+            }
         }
         line = line.child(
             center()
@@ -749,7 +772,7 @@ impl Picker {
             .aria_size_of_set(self.options.len())
             .aria_selected(selected)
             .when(active, |d| d.aria_active_descendant().bg(rgb(p.fill)))
-            .when_some(c.detail.clone(), |d, n| d.aria_description(n))
+            .when_some(description, |d, n| d.aria_description(n))
             .justify_center()
             .h(height)
             .w_full()
@@ -758,12 +781,8 @@ impl Picker {
             .when_some(self.inspect.as_ref(), |d, probe| {
                 d.relative().child(probe(index, c))
             })
-            .child(line);
-        if let Some((_, aside)) = &self.aside
-            && stacked
-        {
-            item = item.child(aside(c, true));
-        }
+            .child(line)
+            .children(below);
         if let Some(title) = c.title.as_ref().filter(|t| **t != c.name).cloned() {
             item = item.tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
         }

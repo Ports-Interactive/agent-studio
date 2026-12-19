@@ -504,8 +504,7 @@ impl Studio {
         &self,
         id: &str,
         slots: Option<&[LimitSlot]>,
-        compact: bool,
-    ) -> Option<Div> {
+    ) -> Option<(Div, SharedString)> {
         let ws = self.ws();
         let settings = Settings {
             model: String::new(),
@@ -526,23 +525,12 @@ impl Studio {
             }
         };
         let now = millis();
-        let mut group = row()
-            .gap(zoom_px(if compact { 9. } else { 12. }))
-            .min_w_0()
-            .when(!compact, |d| d.w_full());
+        let mut group = row().gap(zoom_px(12.)).min_w_0().w_full();
+        let mut readings = Vec::with_capacity(visible.len());
         let failed = ws.usage_error(&settings).is_some();
         let p = palette();
         for &slot in slots {
-            let area = col()
-                .min_w_0()
-                .gap(zoom_px(if compact { 3. } else { 5. }))
-                .map(|d| {
-                    if compact {
-                        d.w(ui_px(48.))
-                    } else {
-                        d.flex_1().max_w(ui_px(154.))
-                    }
-                });
+            let area = col().min_w_0().gap(zoom_px(5.)).flex_1().max_w(ui_px(154.));
             let Some(window) = visible.iter().find(|w| quota::limit_slot(w) == slot) else {
                 group = group.child(area);
                 continue;
@@ -550,17 +538,10 @@ impl Studio {
             let pace = quota::quota_pace(window, snap, now, failed, !failed);
             let color = ink(pace.tone);
             let value = match window.used_percent {
-                Some(v) if compact => percentage(v),
                 Some(v) => format!("{} used", percentage(v)),
-                None if compact => "…".into(),
                 None => "Checking…".into(),
             };
-            let title_bar = if compact {
-                col()
-                    .gap(zoom_px(3.))
-                    .child(label(window.label.clone(), 10., p.muted).truncate())
-                    .child(title(value, 11., p.sub))
-            } else {
+            let title_bar = {
                 let arrow = match pace.state {
                     PaceState::Below => Some("trending-down"),
                     PaceState::OnTrack => Some("move-right"),
@@ -577,7 +558,7 @@ impl Studio {
                             .min_w_0()
                             .truncate(),
                     )
-                    .child(title(value, 11., p.sub).min_w_0().truncate())
+                    .child(title(value.clone(), 11., p.sub).min_w_0().truncate())
                     .when_some(arrow, |d, mark| d.child(icon(mark, 16., color)))
             };
             let note = window.used_percent.map(|_| {
@@ -596,34 +577,58 @@ impl Studio {
                 .trim()
                 .to_string()
             });
-            let graph = track(
-                window.used_percent,
-                color,
-                None,
-                if compact { 3. } else { 4. },
-            )
-            .when_some(pace.expected_percent, |d, guide| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .rounded_full()
-                        .w(relative(fraction(guide)))
-                        .bg(rgb(color).alpha(0.38)),
-                )
-            });
+            let graph = track(window.used_percent, color, None, 4.).when_some(
+                pace.expected_percent,
+                |d, guide| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .rounded_full()
+                            .w(relative(fraction(guide)))
+                            .bg(rgb(color).alpha(0.38)),
+                    )
+                },
+            );
+            // The option itself exposes this summary. Descendants of
+            // listbox options can be presentational on some platforms.
+            // Keep reset and pace detail available when hover is absent.
+            let mut spoken = format!("{} {value}", window.label);
+            if let Some(message) = note.as_ref() {
+                spoken.push_str(". ");
+                spoken.push_str(message);
+            }
+            readings.push(spoken);
             let body = area
                 .id(format!("{}-{}", id, slot.id()))
+                .role(Role::ProgressIndicator)
+                .aria_label(format!("{} limit used", window.label))
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value(100.)
+                .when_some(window.used_percent, |d, v| {
+                    d.aria_numeric_value(v.clamp(0., 100.))
+                })
+                .aria_value(value)
                 .child(title_bar)
                 .child(graph)
                 .when_some(note, |d, n| {
-                    d.tooltip(move |w, cx| Tooltip::new(n.clone()).build(w, cx))
+                    d.aria_description(n.clone())
+                        .tooltip(move |w, cx| Tooltip::new(n.clone()).build(w, cx))
+                })
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    let state = if window.used_percent.is_some() {
+                        "used"
+                    } else {
+                        "checking"
+                    };
+                    d.relative()
+                        .child(probe.bounds(format!("picker-{id}-{}-{state}", slot.id()).into()))
                 });
             group = group.child(body)
         }
-        Some(group)
+        Some((group, readings.join(" ").into()))
     }
     pub(in crate::workspace) fn usage_panel(&self, cx: &Context<Self>) -> Div {
         let p = palette();

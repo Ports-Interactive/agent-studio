@@ -112,6 +112,11 @@ if (process.argv.includes('--titles') || process.argv.includes('--instructions')
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
 }
+if (process.argv.includes('--delayed-meter')) {
+  assert(!fixture && process.argv.includes('--usage'), 'Delayed usage requires a fresh QA profile');
+  const { delayMeter } = await import('./usage.mjs');
+  delayMeter(profile);
+}
 if (process.argv.includes('--account-wait')) {
   assert(!fixture && process.argv.includes('--workflow-worker') && !process.argv.includes('--balance'),
     'Account wait requires a fresh workflow fixture');
@@ -645,7 +650,8 @@ async function paired() {
     }
     if (process.argv.includes('--usage')) {
       const { nativeUsage } = await import('./usage.mjs');
-      await nativeUsage({ profile, press, until, send, shot, saved });
+      await nativeUsage({ profile, press, until, send, shot, saved, input });
+      if (process.argv.includes('--native-only')) return;
     }
     if(process.argv.includes('--screens')){
       const {screens}=await import('./screens.mjs');

@@ -152,6 +152,7 @@ impl List {
         let fit = Rc::new(Cell::new(Face::default()));
         let state = fit.clone();
         let glyphs = marks.clone();
+        let inspect = ws.inspect.clone();
         let owner = cx.weak_entity();
         let picker = cx.new(|cx| {
             let mut picker = Picker::new(field.name(), w, cx)
@@ -181,17 +182,28 @@ impl List {
                         provider_mark(c.icon.unwrap_or_default(), c.mark.as_deref(), 28.)
                             .into_any_element()
                     })
-                    .render_aside(1., move |c, stacked| {
+                    .render_described_aside(1., move |c, stacked, active, cx| {
                         if c.attention || c.disabled {
-                            return div().into_any_element();
+                            return (div().into_any_element(), None);
                         }
-                        agents::Bars {
-                            owner: owner.clone(),
-                            account: c.id.clone(),
-                            stacked,
-                            columns: columns.clone(),
-                        }
-                        .into_any_element()
+                        let cols = columns.borrow();
+                        let selected = (!stacked).then_some(cols.as_slice());
+                        let Some((bars, description)) = owner
+                            .upgrade()
+                            .and_then(|owner| owner.read(cx).picker_quota(&c.id, selected))
+                        else {
+                            return (div().into_any_element(), None);
+                        };
+                        let group = div()
+                            .min_w_0()
+                            .w_full()
+                            .when(stacked, |d| d.pl(zoom_px(36.)).pt(zoom_px(3.)))
+                            .child(bars)
+                            .when_some(inspect.as_ref().filter(|_| active), |d, probe| {
+                                d.relative()
+                                    .child(probe.bounds(format!("agent-highlight-{}", c.id).into()))
+                            });
+                        (group.into_any_element(), Some(description))
                     }),
             }
         });

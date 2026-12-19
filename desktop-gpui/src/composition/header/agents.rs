@@ -2,7 +2,6 @@
 //! switch in a running chat edits the *next* reply, never the current run.
 use super::*;
 use studio_domain::Connection;
-use studio_usage::LimitSlot;
 
 const PROVIDERS: [Provider; 3] = [Provider::Codex, Provider::Claude, Provider::Gemini];
 
@@ -266,29 +265,5 @@ impl Studio {
             });
         })
         .detach();
-    }
-}
-#[derive(IntoElement)]
-pub(super) struct Bars {
-    pub owner: WeakEntity<Studio>,
-    pub account: SharedString,
-    pub stacked: bool,
-    pub columns: Rc<RefCell<Vec<LimitSlot>>>,
-}
-impl RenderOnce for Bars {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let group = self.owner.upgrade().and_then(|owner| {
-            let cols = self.columns.borrow();
-            owner.read(cx).picker_quota(
-                &self.account,
-                (!self.stacked).then_some(cols.as_slice()),
-                false,
-            )
-        });
-        div()
-            .min_w_0()
-            .w_full()
-            .when(self.stacked, |d| d.pl(zoom_px(36.)).pt(zoom_px(3.)))
-            .children(group)
     }
 }

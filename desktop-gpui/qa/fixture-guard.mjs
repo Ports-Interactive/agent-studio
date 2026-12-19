@@ -24,16 +24,23 @@ export function guardFixture(exe) {
     const command = [
       "$ErrorActionPreference='Stop'",
       "foreach($child in $env:STUDIO_QA_PIDS.Split(',')){",
-      '  $app=Get-Process -Id ([int]$child) -ErrorAction SilentlyContinue',
-      '  if (!$app) {continue}',
+      '  try { $app=Get-Process -Id ([int]$child) -ErrorAction Stop } catch {',
+      "    if ($_.FullyQualifiedErrorId -eq 'NoProcessFoundForGivenId,Microsoft.PowerShell.Commands.GetProcessCommand') {continue}",
+      '    throw',
+      '  }',
       '  try {',
       '    $null=$app.Handle',
-      '    if (!$app.HasExited -and $app.MainModule.FileName -eq $env:STUDIO_QA_EXE) {',
+      '    if ($app.HasExited) {continue}',
+      '    $image=$app.MainModule.FileName',
+      "    if (!$image) {throw 'Cannot check disposable process image'}",
+      '    if ($image -eq $env:STUDIO_QA_EXE) {',
       '      $app.Kill()',
       "      if (!$app.WaitForExit(10000)) {throw 'Disposable window still running'}",
       '    }',
       '  } catch {if (!$app.HasExited) {throw}} finally {$app.Dispose()}',
       '}',
+      // PowerShell otherwise exits 1 after a missing last PID.
+      'exit 0',
     ].join('\n');
     execFileSync(
       join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),

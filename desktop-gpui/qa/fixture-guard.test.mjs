@@ -61,3 +61,48 @@ test(
     }
   },
 );
+
+test(
+  'a disposable image that already exited cannot mask the original failure',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const folder = fresh('product-');
+    const exe = join(folder, 'studio-gpui.exe');
+    copyFileSync(process.execPath, exe, constants.COPYFILE_EXCL);
+    const guard = guardFixture(exe);
+    const child = spawnSync(exe, ['-e', 'process.exit(0)'], {
+      cwd: folder,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    try {
+      assert.equal(child.status, 0);
+      guard.watch(child.pid);
+      assert.doesNotThrow(() => guard.close());
+      assert.doesNotThrow(() => guard.close());
+    } finally {
+      guard.exited(child.pid);
+      unlinkSync(exe);
+    }
+  },
+);
+
+test(
+  'an invalid PID lookup still reports failure to check the process',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const folder = fresh('product-');
+    const exe = join(folder, 'studio-gpui.exe');
+    copyFileSync(process.execPath, exe, constants.COPYFILE_EXCL);
+    const guard = guardFixture(exe);
+    // Get-Process needs Int32. Fail before looking up any real process.
+    const invalid = 2 ** 31;
+    try {
+      guard.watch(invalid);
+      assert.throws(() => guard.close(), /Command failed/);
+    } finally {
+      guard.exited(invalid);
+      unlinkSync(exe);
+    }
+  },
+);

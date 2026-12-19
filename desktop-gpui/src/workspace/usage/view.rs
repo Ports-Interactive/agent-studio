@@ -3,6 +3,8 @@ use quota::{
     ContextReading, PaceGuide, PaceState, PaceTone, QuotaPace, compact_tokens, percentage,
 };
 
+const BAR_HEIGHT: f32 = 4.;
+
 fn ink(tone: PaceTone) -> u32 {
     let p = palette();
     match tone {
@@ -176,7 +178,7 @@ impl Meter {
             };
             group = group.child(heading);
         }
-        group.child(track(self.amount, self.color, self.guide, 4.))
+        group.child(track(self.amount, self.color, self.guide, BAR_HEIGHT))
     }
 }
 
@@ -211,14 +213,29 @@ impl Workspace {
 }
 
 impl Studio {
+    fn compact_usage_padding(w: &Window) -> (f32, f32) {
+        if Self::low_window(w) {
+            // At minimum window size and 300% this is still a 42px
+            // button. Save the space for the last line of the answer.
+            (4., 6.)
+        } else {
+            (6., 11.)
+        }
+    }
+    pub(in crate::workspace) fn compact_usage_height(w: &Window) -> Pixels {
+        let (above, below) = Self::compact_usage_padding(w);
+        zoom_px(above + BAR_HEIGHT + below)
+    }
+
     pub(in crate::workspace) fn usage_strip(
         &self,
         width: f32,
-        phone: bool,
+        w: &Window,
         resting: bool,
         keyboard: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let phone = Self::composer_phone(w);
         let ws = self.ws();
         let settings = ws.settings();
         let reading = ws.reading(settings);
@@ -263,7 +280,10 @@ impl Studio {
         }))
         // The last ten pixels of the resting phone layout belong to the
         // meter's touch target. Safe-area padding is outside the editor.
-        .when(keyboard, |d| d.pt(zoom_px(6.)).pb(zoom_px(11.)))
+        .when(keyboard, |d| {
+            let (above, below) = Self::compact_usage_padding(w);
+            d.pt(zoom_px(above)).pb(zoom_px(below))
+        })
         .when(resting && !keyboard, |d| d.pt(zoom_px(8.)).pb(zoom_px(14.)))
         .when(!resting && !keyboard, |d| {
             // The composer stack already separates adjacent children by 6px.

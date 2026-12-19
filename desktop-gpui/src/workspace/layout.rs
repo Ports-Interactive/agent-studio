@@ -128,12 +128,14 @@ impl Studio {
         }
         cx.notify();
     }
-    fn low_window(w: &Window) -> bool {
+    // This tier is only for the shortest zoomed desktop windows. Keep
+    // the full 32px targets in both rows and the border below the second.
+    pub(in crate::workspace) fn low_window(w: &Window) -> bool {
         Self::short_desktop(w) && w.fully_visible_bounds().size.height < zoom_px(230.)
     }
     pub(in crate::workspace) fn bar_height(w: &Window) -> Pixels {
         zoom_px(if Self::low_window(w) {
-            36.
+            32.
         } else if Self::drawer_layout(w) {
             48.
         } else {
@@ -142,7 +144,7 @@ impl Studio {
     }
     pub(in crate::workspace) fn chat_bar_height(w: &Window) -> Pixels {
         control_px(if Self::low_window(w) {
-            38.
+            33.
         } else if Self::composer_phone(w) {
             56.
         } else {

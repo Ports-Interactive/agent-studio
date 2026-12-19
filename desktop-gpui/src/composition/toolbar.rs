@@ -866,7 +866,7 @@ impl Studio {
             && px(width) >= ui_px(340.)
             && w.fully_visible_bounds().size.height
                 >= Self::bar_height(w) + Self::chat_bar_height(w) + control_px(152.);
-        let meter = self.usage_strip(width, phone, resting, keyboard && !detailed, cx);
+        let meter = self.usage_strip(width, w, resting, keyboard && !detailed, cx);
         area = if resting && !keyboard {
             // There is no gap between the resting editor and its meter.
             // Keep the six-pixel separation above this pair for notices.
@@ -910,10 +910,17 @@ impl Studio {
                 .when(short, |d| {
                     let visible = w.fully_visible_bounds().size.height;
                     let header = Self::bar_height(w) + Self::chat_bar_height(w);
-                    let reading = zoom_px(if ws.selected().is_some() { 48. } else { 0. });
+                    let reading = zoom_px(if ws.selected().is_none() {
+                        0.
+                    } else if Self::low_window(w) {
+                        54.
+                    } else {
+                        48.
+                    });
                     // Leave the send row entirely above the compact usage
-                    // meter when scrolled to the end, even at 300% zoom.
-                    let actions = action_size(phone) + zoom_px(33.);
+                    // meter when scrolled to the end, including the frame
+                    // inset, border and gap between these two controls.
+                    let actions = action_size(phone) + zoom_px(12.) + Self::compact_usage_height(w);
                     d.max_h((visible - header - reading).max(actions))
                 })
                 .flex_none()

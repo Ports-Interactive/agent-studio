@@ -383,8 +383,18 @@ async function desktopZoom({ press, input, until, raw, saved, resize, automation
     'Minimum window preserves a reading area',
   );
   await screen('zoom-300-minimum');
-  replyFooter(mini, id);
-  inside(mini, ['open-nav', 'Minimize', 'Maximize', 'Close', 'editor-scroll']);
+  assert(replyFooter(mini, id) >= 21 * zoom, 'The last answer line survives minimum height');
+  const title = ['open-nav', 'Minimize', 'Maximize', 'Close'];
+  const bar = ['location-0', 'location-1', 'location-2', 'conversation-actions'];
+  inside(mini, [...title, ...bar, 'editor-scroll']);
+  const bottom = (key) => mini.controls[key][1] + mini.controls[key][3];
+  const titleEdge = Math.max(...title.map(bottom));
+  for (const key of bar) {
+    const [, y, , height] = mini.controls[key];
+    assert(y >= titleEdge - 1 && bottom(key) <= mini.reader.bounds[1] + 1,
+      key + ' clears both the native controls and transcript');
+    assert(height >= zoom * 32 - 1, key + ' keeps its full target');
+  }
   const drawer = await menu();
   const [left, top] = drawer.controls['phone-nav'];
   const chat = 'open-' + saved().chats[0].id;
@@ -412,7 +422,8 @@ async function desktopZoom({ press, input, until, raw, saved, resize, automation
   await until((s) => s.draft === 7, 'Type in a narrow, zoomed window');
   await screen('zoom-300-minimum-editor');
   const reachSend = await scrollEditor('submit', -1200);
-  inside(reachSend, ['submit'], reachSend.controls['editor-scroll']);
+  inside(reachSend, ['submit', 'usage-strip'], reachSend.controls['editor-scroll']);
+  assert(reachSend.controls['usage-strip'][3] >= 40, 'Meter remains clickable');
   await press('submit');
   await until(
     (s) => !s.draft && !s.running && !s.saving && s.outcome === 'complete' &&
@@ -844,6 +855,15 @@ export async function appearanceProduct(driver) {
       await look((a) => a.zoom === level, 'Large interface zoom ' + level);
     }
     await driver.resize(690, 530);
+    const large = await until((s) =>
+      s.width <= 691 && s.height <= 531 && s.reader?.height > 0 && s.controls['editor-scroll'],
+      'Reading area with largest text and zoom',
+    );
+    inside(large, [
+      'open-nav', 'Minimize', 'Maximize', 'Close', 'editor-scroll', 'location-0',
+      'location-1', 'location-2', 'conversation-actions',
+    ]);
+    await screen('zoom-300-large-chat');
     await press('open-nav');
     const full = await until(
       (s) => s.drawer && s.navigation.drawer.progress === 1 && s.controls['pc-resources'],

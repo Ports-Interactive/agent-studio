@@ -15,6 +15,10 @@ export async function worker({ relay, out, until, press, saved, shot }) {
   assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const device = testDevice(relay);
   const conn = codex(saved().meta);
+  if (process.argv.includes('--drafts')) {
+    const { drafts } = await import('./workflow-drafts.mjs');
+    return drafts({ relay, out, until, saved, device, conn });
+  }
   const body = travelChecklist();
   body.name = 'Brief for the trip';
   const [start, agent, , end] = body.graph.nodes;

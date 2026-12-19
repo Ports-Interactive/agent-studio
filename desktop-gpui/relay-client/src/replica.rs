@@ -34,6 +34,7 @@ mod inline;
 mod legacy;
 #[cfg(target_family = "wasm")]
 mod viewer;
+mod visible;
 pub use checkpoint::Checkpoint;
 
 /// Updated records from a poll. Affected ids appear once, with their latest value.
@@ -41,6 +42,8 @@ pub use checkpoint::Checkpoint;
 #[derive(Default)]
 pub struct Changes {
     pub upsert: Vec<Arc<Value>>,
+    /// Transient work for the displayed row, absent on all other rows.
+    pub display: Option<Arc<Value>>,
     pub remove: Vec<String>,
     /// Prior rows for an asynchronous editor. These are in-memory pointers,
     /// never checkpointed or sent to the server.
@@ -76,6 +79,7 @@ impl Dirty {
 }
 #[derive(Default)]
 struct Notices {
+    work: Option<visible::Work>,
     changed: BTreeSet<String>,
     previous: BTreeMap<String, EditorRow>,
     meta: bool,
@@ -129,6 +133,7 @@ pub struct Replica {
     dead: merge::Interruptions,
     uploaded: HashSet<String>,
     light: bool,
+    visible: Option<String>,
     pages: bool,
     legacy: bool,
     pace: BTreeMap<String, Instant>,
@@ -166,6 +171,7 @@ impl Replica {
             dead: BTreeSet::new(),
             uploaded: HashSet::new(),
             light,
+            visible: None,
             pages: light && relay.initial_revision().pages == 1,
             legacy: false,
             pace: BTreeMap::new(),
@@ -596,8 +602,14 @@ impl Replica {
             retry: notifications.retry,
             ..Changes::default()
         };
+        let mut work = notifications.work;
         for id in notifications.changed {
             if let Some(chat) = self.chat_handle(&id) {
+                if self.visible.as_ref() == Some(&id)
+                    && let Some(held) = work.take_if(|w| w.for_row(&chat))
+                {
+                    result.display = Some(held.body());
+                }
                 result.upsert.push(chat);
             } else {
                 result.remove.push(id);
@@ -662,7 +674,14 @@ impl Replica {
         } else {
             merge::choose(base, local.clone(), remote.clone(), received, &self.dead)
         };
-        if local != result.original {
+        // A work-only change can have exactly the same Markdown projection.
+        // It still needs to reach the open chat once.
+        let display = self
+            .notices
+            .work
+            .as_ref()
+            .is_some_and(|w| remote.as_ref().is_some_and(|row| w.for_row(row)));
+        if local != result.original || display {
             self.notices.project(&self.editor, id, local);
             if result.original.is_none() {
                 self.remove_draft(id)?;

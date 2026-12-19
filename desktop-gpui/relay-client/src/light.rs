@@ -39,6 +39,9 @@ fn each(chat: &mut Value, mut f: impl FnMut(&mut Value)) {
 fn heavy(m: &Value) -> bool {
     array(&m["blocks"]).iter().any(|b| b["type"] != "markdown")
 }
+pub(crate) fn keep_field(key: &str, pages: bool) -> bool {
+    key != "fileChanges" && (!pages || key != "artifacts")
+}
 pub(crate) fn light(chat: &mut Value, known: Option<&Value>, pages: bool) {
     let held: HashSet<_> = known
         .into_iter()
@@ -53,9 +56,10 @@ pub(crate) fn light(chat: &mut Value, known: Option<&Value>, pages: bool) {
             list.retain(|v| v["type"] == "markdown");
         }
         if let Some(obj) = m.as_object_mut() {
-            obj.remove("fileChanges");
-            if pages {
-                obj.remove("artifacts");
+            for key in ["fileChanges", "artifacts"] {
+                if !keep_field(key, pages) {
+                    obj.remove(key);
+                }
             }
         }
     });

@@ -182,10 +182,7 @@ impl Replica {
         ids.sort_by_key(|id| (!self.changed.contains(id), Reverse(manifest.chats[id])));
         if !ids.is_empty() {
             let page: Page = relay
-                .post(
-                    "v1/state/chats",
-                    &json!({"ids":ids,"light":self.light,"pages":self.pages}),
-                )
+                .post("v1/state/chats", &self.page_request(&ids))
                 .await?;
             let (latest, chats) = page.checked(relay, &ids).await?;
             manifest = latest;
@@ -194,6 +191,7 @@ impl Replica {
                 if head.images != 1 && inline::present(&chat) {
                     self.inline.insert(id.clone());
                 }
+                let chat = self.project_received(&id, chat);
                 self.take_chat(relay, &id, Some(chat), Some(manifest.chats[&id]))
                     .await?;
             }

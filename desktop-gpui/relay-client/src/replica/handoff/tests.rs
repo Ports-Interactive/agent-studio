@@ -55,6 +55,7 @@ fn viewer(live: &[Value]) -> Replica {
         dead: BTreeSet::new(),
         uploaded: HashSet::new(),
         light: true,
+        visible: None,
         pages: true,
         legacy: false,
         pace: BTreeMap::new(),
@@ -67,6 +68,57 @@ fn viewer(live: &[Value]) -> Replica {
         cache_origin: Default::default(),
         #[cfg(target_family = "wasm")]
         inline: BTreeSet::new(),
+    }
+}
+
+#[test]
+fn a_visible_body_is_transient_and_only_for_the_current_projected_snapshot() {
+    let mut v = viewer(&[]);
+    let mut one = row("Visible");
+    let id = one["id"].as_str().unwrap().to_owned();
+    let peer = Uuid::new_v4().to_string();
+    one["messages"][0]["artifacts"] = json!([{"source":"offline"}]);
+    let all = [id.clone(), peer.clone()];
+    assert!(v.page_request(&all).get("full").is_none());
+    v.viewing(id.clone());
+    assert_eq!(v.page_request(&all)["full"], json!([id]));
+    assert!(
+        v.page_request(std::slice::from_ref(&peer))
+            .get("full")
+            .is_none()
+    );
+    for mode in ["edit", "visit", "accept"] {
+        v.viewing(id.clone());
+        let short = v.project_received(&id, Arc::new(one.clone()));
+        assert!(short["messages"][0].get("artifacts").is_none());
+        let mut local = short.clone();
+        if mode == "edit" {
+            Arc::make_mut(&mut local)["title"] = json!("Changed");
+        }
+        if mode == "visit" {
+            v.viewing(peer.clone());
+        }
+        v.rows.insert(
+            id.clone(),
+            Row {
+                base: Some(short),
+                local: Some(local),
+                revision: Some(8),
+            },
+        );
+        v.notices.changed.insert(id.clone());
+        let changes = v.drain_changes();
+        assert_eq!(changes.upsert.len(), 1);
+        assert!(changes.upsert[0]["messages"][0].get("artifacts").is_none());
+        assert_eq!(
+            changes.display.as_deref(),
+            (mode == "accept").then_some(&one)
+        );
+        assert!(v.drain_changes().display.is_none());
+        assert_eq!(
+            v.chat_handle(&id).unwrap()["messages"][0]["artifacts"],
+            Value::Null
+        );
     }
 }
 

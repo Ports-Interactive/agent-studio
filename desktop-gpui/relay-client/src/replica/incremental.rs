@@ -94,7 +94,7 @@ impl Replica {
         }
         let remote = match relay.get::<Settings>("v1/state/meta").await {
             Ok(response) => {
-                response.manifest.check(relay)?;
+                response.manifest.check(relay).await?;
                 response.meta
             }
             Err(Error::Http(404)) => legacy::workspace(relay).await?,
@@ -166,10 +166,10 @@ impl Replica {
             Err(Error::Http(404)) => return Err(Error::Unsupported),
             manifest => manifest?,
         };
-        manifest.check(relay)?;
+        manifest.check(relay).await?;
         if self.meta_revision != Some(manifest.meta_revision) {
             let response: Settings = relay.get("v1/state/meta").await?;
-            response.manifest.check(relay)?;
+            response.manifest.check(relay).await?;
             manifest = response.manifest;
             self.take_meta(response.meta, Some(manifest.meta_revision))?;
         }
@@ -187,7 +187,7 @@ impl Replica {
                     &json!({"ids":ids,"light":self.light,"pages":self.pages}),
                 )
                 .await?;
-            let (latest, chats) = page.checked(relay, &ids)?;
+            let (latest, chats) = page.checked(relay, &ids).await?;
             manifest = latest;
             for (id, chat) in chats {
                 self.take_chat(&id, Some(chat), Some(manifest.chats[&id]))?;
@@ -223,14 +223,14 @@ impl Replica {
             .await?;
         if response.status == 409 {
             let newer: Manifest = response.json()?;
-            newer.check(relay)?;
+            newer.check(relay).await?;
             self.notices.retry = true;
             self.notices.more = true;
             self.note_revision(None);
             return Ok(());
         }
         let saved: Manifest = response.checked()?.json()?;
-        saved.check(relay)?;
+        saved.check(relay).await?;
         if saved.revision <= manifest.revision
             || patch
                 .rows

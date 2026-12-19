@@ -15,20 +15,14 @@ struct State {
 
 pub(super) async fn workspace(relay: &Relay) -> Result<Value> {
     let state: State = relay.get("v1/state").await?;
-    state.check(relay)?;
+    state.check(relay).await?;
     Ok(state.workspace)
 }
 impl State {
-    fn check(&self, relay: &Relay) -> Result<()> {
-        relay.verify_instance(&self.instance_id)?;
-        if self
-            .workspace_id
-            .as_deref()
-            .is_some_and(|id| id != relay.binding().workspace_id)
-        {
-            return Err(Error::WorkspaceChanged);
-        }
-        Ok(())
+    async fn check(&self, relay: &Relay) -> Result<()> {
+        relay
+            .verify_binding(&self.instance_id, self.workspace_id.as_deref())
+            .await
     }
     fn apply(mut self, replica: &mut Replica) -> Result<()> {
         let Some(Value::Array(list)) = self
@@ -79,7 +73,7 @@ impl Replica {
         }
         if self.revision != Some(head.revision) {
             let state: State = relay.get("v1/state").await?;
-            state.check(relay)?;
+            state.check(relay).await?;
             state.apply(self)?;
         }
         if !self.pending() {
@@ -141,14 +135,14 @@ impl Replica {
         let response = relay.request("PUT", "v1/state", Body::Json(body)).await?;
         if response.status == 409 {
             let next: State = response.json()?;
-            next.check(relay)?;
+            next.check(relay).await?;
             next.apply(self)?;
             self.notices.retry = true;
             self.notices.more = true;
             return Ok(());
         }
         let answer: State = response.checked()?.json()?;
-        answer.check(relay)?;
+        answer.check(relay).await?;
         if Some(answer.revision) <= self.revision || !answer.workspace["conversations"].is_array() {
             return Err(Error::InvalidResponse);
         }

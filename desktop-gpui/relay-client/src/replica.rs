@@ -668,13 +668,16 @@ struct Held {
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     instance_id: String,
+    workspace_id: Option<String>,
     revision: u64,
     meta_revision: u64,
     chats: BTreeMap<String, u64>,
 }
 impl Manifest {
-    fn check(&self, relay: &Relay) -> Result<()> {
-        relay.verify_instance(&self.instance_id)?;
+    async fn check(&self, relay: &Relay) -> Result<()> {
+        relay
+            .verify_binding(&self.instance_id, self.workspace_id.as_deref())
+            .await?;
         if self.meta_revision > self.revision
             || self
                 .chats
@@ -691,6 +694,7 @@ impl Manifest {
 #[serde(rename_all = "camelCase")]
 struct Page {
     instance_id: String,
+    workspace_id: Option<String>,
     revision: u64,
     meta_revision: u64,
     chat_revisions: BTreeMap<String, u64>,
@@ -699,14 +703,19 @@ struct Page {
     rest: Vec<String>,
 }
 impl Page {
-    fn checked(self, relay: &Relay, ids: &[String]) -> Result<(Manifest, BTreeMap<String, Chat>)> {
+    async fn checked(
+        self,
+        relay: &Relay,
+        ids: &[String],
+    ) -> Result<(Manifest, BTreeMap<String, Chat>)> {
         let manifest = Manifest {
             instance_id: self.instance_id,
+            workspace_id: self.workspace_id,
             revision: self.revision,
             meta_revision: self.meta_revision,
             chats: self.chat_revisions,
         };
-        manifest.check(relay)?;
+        manifest.check(relay).await?;
         let mut expected: BTreeSet<_> = ids
             .iter()
             .filter(|id| manifest.chats.contains_key(*id))
@@ -743,7 +752,7 @@ impl Relay {
         let page: Page = self
             .post("v1/state/chats", &json!({"ids":ids,"full":ids}))
             .await?;
-        let (_, mut chats) = page.checked(self, &ids)?;
+        let (_, mut chats) = page.checked(self, &ids).await?;
         Ok(chats.remove(id).map(Arc::unwrap_or_clone))
     }
 }

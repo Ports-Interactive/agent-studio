@@ -372,12 +372,23 @@ impl Relay {
             .json()
     }
 
-    pub(crate) fn verify_instance(&self, instance: &str) -> Result<()> {
-        if instance != self.binding().instance_id {
-            self.invalidate();
-            return Err(Error::Replaced);
-        }
-        Ok(())
+    /// An accepted HTTP request can still belong to a replacement relay.
+    /// Retire every tab and clear the old binding before returning control.
+    pub(crate) async fn verify_binding(
+        &self,
+        instance: &str,
+        workspace: Option<&str>,
+    ) -> Result<()> {
+        let error = if instance != self.binding().instance_id {
+            Error::Replaced
+        } else if workspace.is_some_and(|id| id != self.binding().workspace_id) {
+            Error::WorkspaceChanged
+        } else {
+            return Ok(());
+        };
+        self.invalidate();
+        self.0.client.abandon().await?;
+        Err(error)
     }
 
     /// Cheap identity and change probe. Fetch an older relay's full state only when it does not
@@ -387,11 +398,8 @@ impl Relay {
             Err(Error::Http(404)) => self.get("v1/state").await?,
             response => response?,
         };
-        self.verify_instance(&revision.instance_id)?;
-        if revision.workspace_id != self.binding().workspace_id {
-            self.invalidate();
-            return Err(Error::WorkspaceChanged);
-        }
+        self.verify_binding(&revision.instance_id, Some(&revision.workspace_id))
+            .await?;
         let mut changes = self.0.workflow_changes.lock().unwrap();
         if let Some(id) = revision.workflows
             && changes.revision.replace(id) != Some(id)

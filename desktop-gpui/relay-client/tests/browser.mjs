@@ -260,6 +260,16 @@ async function journey(engine) {
     assert.equal(await call(c, 'count'), 4);
     assert.equal(await call(c, 'draft', 'scratch:' + first.id), 'draft A');
     await call(c, 'set_pref', 'test', 'owner only');
+    // An authenticated response with the wrong server id retires the same
+    // browser binding as an explicit session revocation.
+    server.fault = 'changed-instance';
+    await assert.rejects(call(c, 'poll'), /Replaced/);
+    assert.deepEqual(await keys(c), []);
+    assert.equal(await login(c), 'SignedOut');
+    assert.equal(await login(c, server.key), 'ready');
+    await call(c, 'poll');
+    assert.equal(await call(c, 'count'), 4);
+    await call(c, 'set_pref', 'test', 'owner only');
     await server.replacement(true);
     await assert.rejects(call(c, 'poll'), /SignedOut|Replaced/);
     assert.deepEqual(await keys(c), []);

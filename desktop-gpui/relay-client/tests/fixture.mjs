@@ -143,6 +143,24 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       },
       (response) => {
         if (
+          response.statusCode === 200 &&
+          route === 'GET /v1/state/revision' &&
+          fault === 'changed-instance'
+        ) {
+          fault = '';
+          let body = '';
+          response.setEncoding('utf-8');
+          response.on('data', (chunk) => {
+            body += chunk;
+          });
+          response.on('end', () =>
+            res
+              .writeHead(200, { 'Content-Type': 'application/json' })
+              .end(JSON.stringify({ ...JSON.parse(body), instanceId: randomUUID() })),
+          );
+          return;
+        }
+        if (
           loseReply ||
           (fault === 'lose-draft' && route === 'POST /v1/drafts/write') ||
           (fault === 'lose-workflow' && route.startsWith('PUT /v1/workflows/'))

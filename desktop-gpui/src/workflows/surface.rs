@@ -25,6 +25,7 @@ use studio_workflow::node_catalog;
 use web_time::Instant;
 mod card;
 mod paint;
+mod touch;
 use paint::Scene;
 
 fn unit() -> f64 {
@@ -63,6 +64,7 @@ pub(super) enum Action {
     Fit,
 }
 enum Motion {
+    PendingTouch(Instant),
     Pan(Pos),
     Move(HashMap<String, Pos>),
     Box,
@@ -75,6 +77,7 @@ struct Drag {
     motion: Motion,
     moved: bool,
     multi: bool,
+    touch: Option<(Point<Pixels>, Viewport, bool)>,
 }
 pub(super) struct Surface {
     pub(super) marks: super::probe::Marks,
@@ -306,22 +309,7 @@ impl Surface {
             self.finish_link(out, e.position, w, cx);
             return;
         } else if let Some(c) = self.scene.hit_card(p) {
-            let id = c.id.clone();
-            if multi {
-                if !self.selected.remove(&id) {
-                    self.selected.insert(id.clone());
-                }
-            } else if !self.selected.contains(&id) {
-                self.selected.clear();
-                self.selected.insert(id.clone());
-            }
-            self.edge = None;
-            Motion::Move(
-                self.selected
-                    .iter()
-                    .filter_map(|id| self.scene.graph.card(id).map(|c| (id.clone(), c.at)))
-                    .collect(),
-            )
+            self.card_motion(c.id.clone(), multi)
         } else if let Some(edge) = self.scene.hit_edge(p, 7. / self.view.zoom) {
             Motion::Edge(edge.into())
         } else if e.modifiers.shift {
@@ -334,8 +322,26 @@ impl Surface {
             motion,
             moved: false,
             multi,
+            touch: None,
         });
         cx.notify()
+    }
+    fn card_motion(&mut self, id: String, multi: bool) -> Motion {
+        if multi {
+            if !self.selected.remove(&id) {
+                self.selected.insert(id.clone());
+            }
+        } else if !self.selected.contains(&id) {
+            self.selected.clear();
+            self.selected.insert(id.clone());
+        }
+        self.edge = None;
+        Motion::Move(
+            self.selected
+                .iter()
+                .filter_map(|id| self.scene.graph.card(id).map(|c| (id.clone(), c.at)))
+                .collect(),
+        )
     }
     fn map(&self, w: &Window) -> Option<(Viewport, Rect)> {
         if w.viewport_size().width <= px(700.) {
@@ -345,7 +351,17 @@ impl Surface {
             .mini(self.area(), self.view.visible(self.area()), unit())
     }
     fn moved(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let at = self.point(e.position);
+        if self.drag.as_ref().is_some_and(|d| d.touch.is_some()) {
+            return;
+        }
+        if e.pressed_button.is_none() && self.drag.is_some() {
+            self.abort_drag(cx);
+            return;
+        }
+        self.drag_to(e.position, cx);
+    }
+    fn drag_to(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
+        let at = self.point(point);
         self.pointer = self.view.to_graph(at);
         let area = self.area();
         let Some(drag) = &mut self.drag else {
@@ -354,10 +370,6 @@ impl Surface {
             }
             return;
         };
-        if e.pressed_button.is_none() {
-            self.abort_drag(cx);
-            return;
-        }
         let delta = at - drag.start;
         if !drag.moved && delta.len() < 3. {
             return;
@@ -377,12 +389,19 @@ impl Surface {
                 Rc::make_mut(&mut self.scene).move_to(&points, false);
                 self.panned = true;
             }
-            Motion::Map(map) => self.view.offset = area * 0.5 - map.to_graph(at) * self.view.zoom,
+            Motion::Map(map) => {
+                self.view.offset = area * 0.5 - map.to_graph(at) * self.view.zoom;
+                self.panned = true;
+            }
             _ => {}
         }
         cx.notify();
     }
     fn abort_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, view, panned)) = self.drag.as_ref().and_then(|d| d.touch) {
+            self.view = view;
+            self.panned = panned;
+        }
         if let Some(Drag {
             motion: Motion::Move(previous),
             ..
@@ -421,12 +440,24 @@ impl Surface {
         cx.notify()
     }
     fn released(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.as_ref().is_some_and(|d| d.touch.is_some()) {
+            return;
+        }
+        self.release_at(e.position, e.click_count > 1, w, cx);
+    }
+    fn release_at(
+        &mut self,
+        position: Point<Pixels>,
+        double: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = self.drag.take() else { return };
-        let p = self.view.to_graph(self.point(e.position));
+        let p = self.view.to_graph(self.point(position));
         match drag.motion {
             Motion::Link(out) => {
                 if drag.moved || self.port(p, false).as_ref() != Some(&out) {
-                    self.finish_link(out, e.position, w, cx)
+                    self.finish_link(out, position, w, cx)
                 }
             }
             Motion::Move(saved) => {
@@ -459,7 +490,7 @@ impl Surface {
                 self.edge = None;
             }
             Motion::Pan(_) if !drag.moved => {
-                if e.click_count > 1 {
+                if double {
                     self.zoom(1.25, cx)
                 } else {
                     self.select_none(cx);
@@ -847,7 +878,8 @@ impl Render for Surface {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(self.lines(cx));
+            .child(self.lines(cx))
+            .child(self.gestures(cx));
         if area.x > 0. && area.y > 0. {
             let visible = self.view.visible(area).pad(36.);
             graph = graph.children(

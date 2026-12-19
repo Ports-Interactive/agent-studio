@@ -243,3 +243,17 @@ The test substitutes the screen job host and launches no user command.
 There is no durable recovery of an unresolved job ID across a process
 crash. A host failure while stopping the late job needs separate host
 or operator intervention.
+
+## Editing with touch
+
+`node desktop-gpui/qa/workflow-graph.mjs` uses the built app with a
+temporary 1.x relay. It combines browser taps with synthetic pointer
+sequences dispatched through the application's canvas. The checks cover
+tap-to-connect, dragging a port to another card, a stationary hold for
+step actions, live preview and cancellation of a card drag, and touch
+resizing and cancellation of the side inspector. They check camera and
+step geometry together with the saved graph and document revision.
+The mouse and keyboard cases remain in the same journey.
+
+Chromium and WebKit emulation do not establish behavior on iPhone or
+Windows touch hardware.

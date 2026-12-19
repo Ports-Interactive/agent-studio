@@ -16,6 +16,51 @@ console.log(out);
 const center = ([x, y, w, h]) => [x + w / 2, y + h / 2];
 const bottom = ([x, y, w, h]) => [x + w / 2, y + h];
 
+// Mobile WebKit exposes taps through Playwright. For drags use real canvas
+// event handlers and the same pointer coordinates as the app. The frame before
+// release lets the test distinguish a cancelled drag from an ignored gesture.
+async function touch(page, from, to, preview, cancel = false) {
+  const step = (phase) =>
+    page.evaluate(
+      async ({ from, to, phase }) => {
+        const target = document.elementFromPoint(...from);
+        if (!(target instanceof HTMLCanvasElement)) throw Error('Gesture must reach the canvas');
+        const dispatch = (type, ratio) => {
+          const event = new PointerEvent(type, {
+            view: window,
+            bubbles: true,
+            cancelable: true,
+            pointerType: 'touch',
+            pointerId: 93,
+            isPrimary: true,
+            clientX: from[0] + (to[0] - from[0]) * ratio,
+            clientY: from[1] + (to[1] - from[1]) * ratio,
+            buttons: type === 'pointerdown' || type === 'pointermove' ? 1 : 0,
+          });
+          target.dispatchEvent(event);
+        };
+        if (phase === 'move') {
+          dispatch('pointerdown', 0);
+          for (let i = 1; i <= 11; i++) {
+            await new Promise(requestAnimationFrame);
+            dispatch('pointermove', i / 11);
+          }
+        } else {
+          dispatch(phase, 1);
+        }
+        await new Promise(requestAnimationFrame);
+      },
+      { from, to, phase },
+    );
+  await step('move');
+  try {
+    await preview?.();
+  } finally {
+    await step(cancel ? 'pointercancel' : 'pointerup');
+  }
+  await pause(200);
+}
+
 async function edit({ until, page, press, shot, name }, { id, device }) {
   const read = async () =>
     (await device.call('v1/workflows/read', { ids: [id], events: {} })).docs[0];
@@ -127,10 +172,52 @@ async function edit({ until, page, press, shot, name }, { id, device }) {
   await drag(pick, pick[0] > x + w / 2 ? -32 : 32, 20);
   const moved = await saved(6, 5, connected.revision);
   assert.notDeepEqual(moved.body.graph.nodes[5].position, arranged.body.graph.nodes[5].position);
+  // Moving the duplicate must not pan the camera or move another card.
+  const original = await card(5);
+  const startBox = await card(0);
+  const [tx, ty] = center(original);
+  const dx = tx > x + w / 2 ? -24 : 24;
+  const preview = () =>
+    until((s) => {
+      const pos = s.controls['flow-card-5'];
+      const start = s.controls['flow-card-0'];
+      return (
+        pos &&
+        start &&
+        Math.abs(pos[0] - original[0] - dx) < 2 &&
+        Math.abs(start[0] - startBox[0]) < 2
+      );
+    }, 'Preview the touched card without moving the camera');
+  await touch(page, [tx, ty], [tx + dx, ty - 13], preview, true);
+  await until(
+    (s) => Math.abs(s.controls['flow-card-5']?.[0] - original[0]) < 2,
+    'Cancelled touch restores the card',
+  );
+  assert.equal((await read()).revision, moved.revision);
+  await touch(page, [tx, ty], [tx + dx, ty - 13], preview);
+  const repositioned = await saved(6, 5, moved.revision);
+  assert.notDeepEqual(
+    repositioned.body.graph.nodes[5].position,
+    moved.body.graph.nodes[5].position,
+  );
+  assert.deepEqual(repositioned.body.graph.nodes[0], moved.body.graph.nodes[0]);
+  await touch(page, bottom(await card(1)), center(await card(5)));
+  const linked = await saved(6, 6, repositioned.revision);
+  const finger = linked.body.graph.edges.at(-1);
+  assert.equal(finger.source, 'route');
+  assert.equal(finger.sourcePort, 'out');
+  assert.equal(finger.target, copy.id);
+  const held = center(await card(5));
+  await touch(page, held, held, () =>
+    until((s) => s.controls['flow-menu-0'], 'Holding a touched step opens its actions'),
+  );
+  await page.keyboard.press('Escape');
+  await until((s) => !s.controls['flow-menu-0'], 'Dismiss touch actions');
+  assert.equal((await read()).revision, linked.revision);
   await context(center(await card(5)));
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
-  const cleaned = await saved(5, 4, moved.revision);
+  const cleaned = await saved(5, 4, linked.revision);
   assert(!cleaned.body.graph.nodes.some((n) => n.id === copy.id));
   assert(!cleaned.body.graph.edges.some((e) => e.target === copy.id));
   await fit();
@@ -182,7 +269,15 @@ async function edit({ until, page, press, shot, name }, { id, device }) {
   await page.mouse.up();
   await changed(-20, 'Cancel the drag without closing the inspector');
   await page.keyboard.press('Enter');
-  await changed(0, 'Reset the inspector to its automatic width');
+  const reset = await changed(0, 'Reset the inspector to its automatic width');
+  const [gx, gy] = center(reset.controls[divider]);
+  const adjusting = () => changed(-38, 'Touch adjusts the divider while the finger is down');
+  await touch(page, [gx, gy], [gx - 38, gy], adjusting, true);
+  await changed(0, 'Cancelling the gesture restores the automatic width');
+  await touch(page, [gx, gy], [gx - 38, gy], adjusting);
+  await changed(-38, 'Accept the adjusted width');
+  await page.keyboard.press('Enter');
+  await changed(0, 'Reset the width after touch');
   await shot('wide-settings');
   await page.setViewportSize(phone);
   await until(

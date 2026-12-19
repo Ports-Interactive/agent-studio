@@ -416,33 +416,65 @@ impl Workflows {
         // drag surface only paints a cursor and blocks underlying controls.
         let owner = cx.weak_entity();
         let listener = canvas(
-            |_, _, _| (),
-            move |_, _, w, _| {
+            |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hit, w, _| {
+                let target = owner.clone();
+                w.on_mouse_event(move |e: &TouchDragEvent, phase, w, app| {
+                    if phase != DispatchPhase::Bubble
+                        || e.phase == TouchPhase::Started
+                            && (w.default_prevented() || !hit.is_hovered_at(e.start_position, w))
+                    {
+                        return;
+                    }
+                    let _ = target.update(app, |s, cx| {
+                        if e.phase == TouchPhase::Started {
+                            s.size.grip.focus(w, cx);
+                            s.begin_drag(e.start_position, true, size);
+                        }
+                        if s.size
+                            .drag
+                            .is_none_or(|d| !d.touch || d.origin != e.start_position)
+                        {
+                            return;
+                        }
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        match e.phase {
+                            TouchPhase::Started | TouchPhase::Moved => {
+                                s.preview_drag(e.position.x, size, cx)
+                            }
+                            TouchPhase::Ended => s.end_drag(e.position.x, size, cx),
+                            TouchPhase::Cancelled => {
+                                s.size.cancel();
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
                 let target = owner.clone();
                 w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, app| {
                     if phase != DispatchPhase::Capture {
                         return;
                     }
                     let _ = target.update(app, |s, cx| {
-                        let Some(drag) = s.size.drag else {
+                        if s.size.drag.is_none_or(|d| d.touch) {
                             return;
-                        };
+                        }
                         if !e.dragging() {
                             s.size.cancel();
+                            cx.notify();
                         } else {
-                            let offset = (drag.origin - f32::from(e.position.x)) / size.scale;
-                            let side = Some(size.clamp(drag.width + offset));
-                            if s.size.side == side {
-                                return;
-                            }
-                            s.size.side = side;
+                            s.preview_drag(e.position.x, size, cx);
                         }
-                        cx.notify();
                     });
                 });
                 w.on_mouse_event(move |e: &MouseUpEvent, phase, _, app| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = owner.update(app, |s, cx| s.end_drag(e, size, cx));
+                        let _ = owner.update(app, |s, cx| {
+                            if s.size.drag.is_some_and(|d| !d.touch) {
+                                s.end_drag(e.position.x, size, cx);
+                            }
+                        });
                     }
                 });
             },
@@ -502,11 +534,7 @@ impl Workflows {
                         s.size.side = None;
                         s.save_width(cx);
                     } else {
-                        s.size.drag = Some(PanelDrag {
-                            origin: e.position.x.into(),
-                            width: size.side,
-                            previous: s.size.side,
-                        });
+                        s.begin_drag(e.position, false, size);
                     }
                     cx.notify();
                     cx.stop_propagation()
@@ -527,9 +555,27 @@ impl Workflows {
             .detach();
         }
     }
-    fn end_drag(&mut self, event: &MouseUpEvent, size: Sizes, cx: &mut Context<Self>) {
+    fn begin_drag(&mut self, origin: Point<Pixels>, touch: bool, size: Sizes) {
+        self.size.drag = Some(PanelDrag {
+            origin,
+            touch,
+            width: size.side,
+            previous: self.size.side,
+        });
+    }
+    fn preview_drag(&mut self, x: Pixels, size: Sizes, cx: &mut Context<Self>) {
+        if let Some(drag) = self.size.drag {
+            let offset = f32::from(drag.origin.x - x) / size.scale;
+            let side = Some(size.clamp(drag.width + offset));
+            if self.size.side != side {
+                self.size.side = side;
+                cx.notify();
+            }
+        }
+    }
+    fn end_drag(&mut self, x: Pixels, size: Sizes, cx: &mut Context<Self>) {
         if let Some(drag) = self.size.drag.take() {
-            let offset = (drag.origin - f32::from(event.position.x)) / size.scale;
+            let offset = f32::from(drag.origin.x - x) / size.scale;
             self.size.side = if offset.abs() < 0.5 {
                 drag.previous
             } else {

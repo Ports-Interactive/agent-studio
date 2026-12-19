@@ -145,7 +145,8 @@ struct PageSize {
 }
 #[derive(Clone, Copy)]
 struct PanelDrag {
-    origin: f32,
+    origin: Point<Pixels>,
+    touch: bool,
     width: f32,
     previous: Option<f32>,
 }

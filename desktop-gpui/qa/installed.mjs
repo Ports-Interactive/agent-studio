@@ -18,13 +18,17 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 
-const [provider, consent, option] = process.argv.slice(2);
-const haiku = provider === 'claude' && option === '--haiku';
+import { preferences } from './preferences.mjs';
+
+const [provider, consent, ...options] = process.argv.slice(2);
+const haiku = provider === 'claude' && options.includes('--haiku');
+const structured = provider !== 'gemini' && options.includes('--structured');
 if (
   process.platform !== 'win32' ||
   !['codex', 'claude', 'gemini'].includes(provider) ||
   consent !== '--use-installed-login' ||
-  (option && !haiku)
+  new Set(options).size !== options.length ||
+  options.some((flag) => !(flag === '--haiku' && haiku) && !(flag === '--structured' && structured))
 )
   throw Error(
     'Specify a provider and --use-installed-login only with authorization to use its quota.',
@@ -81,7 +85,7 @@ for (const key of ['HOME', 'LOCALAPPDATA', 'APPDATA']) mkdirSync(test[key]);
 process.chdir(output);
 const desktop = hiddenDesktop(test);
 const geometry = join(profile, 'tmp', 'geometry.json');
-const report = { provider, auth: 'pending', models: 0, replies: [], closed: false };
+const report = { provider, structured, auth: 'pending', models: 0, replies: [], closed: false };
 let pid, handle, state, window;
 const alive = () => {
   if (!pid) return false;
@@ -188,6 +192,70 @@ function saved() {
   assert.equal(dirname(file), join(profile, 'chats'));
   return JSON.parse(readFileSync(file, 'utf8'));
 }
+const schema = JSON.stringify({
+  type: 'object',
+  properties: { word: { type: 'string' }, count: { type: 'integer' } },
+  required: ['word', 'count'],
+  additionalProperties: false,
+});
+async function configureOutput() {
+  const { tap } = preferences({
+    press,
+    until: (test, title) => until(title, test),
+    input: (action, x, y, dy) => {
+      assert.equal(action, 'wheel');
+      const px = Math.round(
+        window.x + (window.width - state.width * state.scale) / 2 + x * state.scale,
+      );
+      const py = Math.round(window.y + y * state.scale);
+      execFileSync(
+        join(test.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-File',
+          join(cwd, 'qa/window-input.ps1'),
+          '-Parent',
+          String(process.pid),
+          '-Application',
+          String(pid),
+          '-Window',
+          String(handle),
+          '-Action',
+          action,
+          '-X',
+          String(px),
+          '-Y',
+          String(py),
+          '-Delta',
+          String(dy),
+        ],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+    },
+  });
+  await press('chat-settings');
+  await until('output editor', (s) => s.panel && s.instructions.dialog?.provider === provider);
+  await tap('output-schema', true);
+  assert(await desktop.type(handle, schema, 9));
+  await until(
+    'output schema',
+    (s) => s.instructions.dialog?.valid && !s.instructions.dialog.errors[0],
+  );
+  await tap('save-panel', true);
+  await until('save schema', (s) => !s.panel && !s.saving && !s.instructions.dialog);
+}
+
+function expectedOutput(text) {
+  if (!structured) return text === nonce;
+  try {
+    const value = JSON.parse(text);
+    return value?.word === nonce && value.count === 3 && Object.keys(value).length === 2;
+  } catch {
+    return false;
+  }
+}
+
 const nonce = 'WILLOW' + randomBytes(5).toString('hex').toUpperCase();
 // Only compare identities in our own profile. Never emit the session or transcript.
 let session;
@@ -229,11 +297,19 @@ async function send(number, prompt) {
                 : 'provider';
   const result = {
     status: message.status,
-    matched: answer === nonce,
+    matched: expectedOutput(answer),
     usage: Boolean(message.usage),
     category,
   };
   if (message.status === 'complete') {
+    if (structured) {
+      assert(message.settings.outputSchema === schema && chat.settings.outputSchema === schema);
+      const frame = await until(
+        'structured reply',
+        (s) => s.controls['structured-output'] && s.controls['copy-code'],
+      );
+      assert(!frame.controls['run-code'] && !frame.viewer.visible);
+    }
     assert(/^[a-f\d-]{36}$/i.test(chat.id));
     const path = realpathSync(join(profile, 'native-sessions', chat.id + '.json'));
     assert.equal(dirname(path), join(profile, 'native-sessions'));
@@ -246,41 +322,68 @@ async function send(number, prompt) {
   console.log(provider, 'turn', number, JSON.stringify(result));
   if (message.status !== 'complete' || !result.matched) throw Error('Test reply did not match.');
 }
+async function chooseHaiku() {
+  // Model probes expose position only. Verify the saved selection in our
+  // disposable workspace, without logging the catalog or sending a prompt
+  // to an unrequested model.
+  const selected = () => {
+    const { rest } = JSON.parse(readFileSync(join(profile, 'workspace.json'), 'utf8'));
+    return /haiku/i.test(rest.preferences.modelByProvider.claude || '');
+  };
+  const count = state.models;
+  for (let i = 0; i < count; i++) {
+    if (state.composition.modelIndex !== i) {
+      await press('model');
+      const item = 'model-item-' + i;
+      await until('provider models', (s) => s.controls[item]);
+      await press(item);
+      await until(
+        'select model',
+        (s) => s.composition.modelIndex === i && !s.controls[item] && !s.saving,
+      );
+    }
+    if (selected()) return;
+  }
+  throw Error('Haiku unavailable in the catalog.');
+}
+
 try {
   await start();
-  if (haiku) {
-    await press('model');
-    await until(
-      'provider models',
-      (s) => s.panel && Object.keys(s.controls).some((k) => /^model-.+/.test(k)),
+  if (haiku) await chooseHaiku();
+  if (structured) {
+    await configureOutput();
+    await send(
+      1,
+      'Return the object specified by the output schema. Set count to 3 and word to ' +
+        nonce +
+        '. Return only the structured answer. Do not run commands, browse or access files.',
     );
-    const choice = Object.keys(state.controls).find((k) => /^model-.*haiku/i.test(k));
-    if (!choice) throw Error('Haiku unavailable in the catalog.');
-    await press(choice);
-    await until('select model', (s) => !s.panel && !s.saving);
+    assert(report.replies[0].usage);
+    console.log(provider, 'validated schema, JSON, usage and literal output controls');
+  } else {
+    await send(
+      1,
+      'Reply with exactly this case-sensitive test word, without punctuation or formatting. Do not use any tools. ' +
+        nonce,
+    );
+    const chat = saved().id;
+    await send(2, 'Repeat only the test word from my first message. Do not use tools.');
+    await close();
+    report.closed = false;
+    await start();
+    if (!state.messages) {
+      if (!state.controls['open-' + chat]) await press('History');
+      await press('open-' + chat);
+    }
+    await until('restore', (s) => s.messages === 4 && !s.saving);
+    await send(
+      3,
+      'Return the case-sensitive word I asked you to repeat earlier. Only the word, without tools or formatting.',
+    );
+    assert.equal(saved().id, chat);
+    assert(report.replies.every((reply) => reply.sameSession), 'The CLI changed sessions.');
+    console.log(provider, 'continued with the same native session after restart');
   }
-  await send(
-    1,
-    'Reply with exactly this case-sensitive test word, without punctuation or formatting. Do not use any tools. ' +
-      nonce,
-  );
-  const chat = saved().id;
-  await send(2, 'Repeat only the test word from my first message. Do not use tools.');
-  await close();
-  report.closed = false;
-  await start();
-  if (!state.messages) {
-    if (!state.controls['open-' + chat]) await press('History');
-    await press('open-' + chat);
-  }
-  await until('restore', (s) => s.messages === 4 && !s.saving);
-  await send(
-    3,
-    'Return the case-sensitive word I asked you to repeat earlier. Only the word, without tools or formatting.',
-  );
-  assert.equal(saved().id, chat);
-  assert(report.replies.every((reply) => reply.sameSession), 'The CLI changed sessions.');
-  console.log(provider, 'continued with the same native session after restart');
 } finally {
   // Never kill a provider or modify a CLI profile to finish this check.
   try {

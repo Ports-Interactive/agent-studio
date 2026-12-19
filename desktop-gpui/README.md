@@ -43,9 +43,11 @@ cargo build --release --locked -p studio-gpui --features verify-installed
 node qa/installed.mjs codex --use-installed-login
 node qa/installed.mjs claude --use-installed-login --haiku
 node qa/installed.mjs gemini --use-installed-login
+node qa/installed.mjs codex --use-installed-login --structured
+node qa/installed.mjs claude --use-installed-login --haiku --structured
 ```
 
-Each run creates a separate profile and project under ignored artifacts, starts the Windows window on a private desktop, exercises a fresh conversation and continuation across a restart, and checks the saved v4 chat. The QA build disables relay, setup, external actions and tool use in this mode. It uses installed CLI authentication. A real CLI can create its own session history. No keys, login data or installed workspace files are inputs to the script. This is excluded from ordinary verification. Build again without the feature for the standard executable.
+Each run creates a separate profile and project under ignored artifacts, starts the app on a private Windows desktop and checks the saved v4 chat. The default check sends three messages and compares native session identity across a restart. With `--structured`, the check configures the schema in chat settings, sends one request, checks the exact JSON fields, saved schema and usage, and verifies that the result offers Copy and omits Run. This mode is available for Codex and Claude. The QA build disables relay, setup, external actions and tool use in this mode. It uses installed CLI authentication. A real CLI can create its own session history. No keys, login data or installed workspace files are inputs to the script. This is excluded from ordinary verification. Build again without the feature for the standard executable.
 
 ## Browser and PWA preview
 

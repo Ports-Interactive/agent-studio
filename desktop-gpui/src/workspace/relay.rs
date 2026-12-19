@@ -94,6 +94,28 @@ impl Workspace {
             "generate_folder_icon" => "folderIcon",
             "list_folders" => "folders",
             "read_context" => "context",
+            "check_context_change" => {
+                let selected = args["connectionId"]
+                    .as_str()
+                    .and_then(|id| self.store.meta.fleet.connection(id))
+                    .ok_or("Account unavailable.")?;
+                let owner = self.store.meta.fleet.host_of(&selected.environment_id);
+                if !self.link.connected()
+                    || !self
+                        .link
+                        .computers
+                        .get(owner)
+                        .is_some_and(|host| host.online)
+                {
+                    return Err(
+                        "Computer offline. Reconnect before changing shared context.".into(),
+                    );
+                }
+                // Older 1.x hosts require a model for this method. Leave it
+                // absent so they cannot mistake the check for an inventory.
+                args["op"] = json!("checkContextChange");
+                "context"
+            }
             "search_mentions" => "mentions",
             "manage_mcp" => "mcp",
             "manage_plugins" => "plugins",

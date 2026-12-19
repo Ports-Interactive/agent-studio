@@ -5,6 +5,24 @@ use crate::contexts::{Badge, Contexts, Event, Kind, Selection, SharedContext, Sn
 
 const DISMISSALS: &str = "instruction-warnings";
 
+fn checked_context(reply: Reply) -> Result<(), String> {
+    const OLD: &str =
+        "Open Agent Studio 2.0 on the selected computer to check these profile links.";
+    match reply {
+        Ok(value) if value == json!({"checked":true}) => Ok(()),
+        Ok(_) => Err(OLD.into()),
+        Err(message)
+            if message.contains("model")
+                && (message.contains("missing")
+                    || message.contains("required")
+                    || message.contains("invalid")) =>
+        {
+            Err(OLD.into())
+        }
+        Err(message) => Err(message),
+    }
+}
+
 pub(super) struct Sources {
     pub(super) view: Entity<Contexts>,
     callbacks: Vec<Callback>,
@@ -435,6 +453,17 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.inspect_sharing(view, candidate, &[], w, cx);
+    }
+
+    fn inspect_sharing(
+        &mut self,
+        view: Entity<Contexts>,
+        candidate: &SharedContext,
+        checked: &[Value],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ws = self.ws();
         let ids = candidate
             .rows()
@@ -474,6 +503,34 @@ impl Studio {
             Ok(change) => change,
             Err(error) => return view.update(cx, |v, cx| v.shared_saved(Err(error), w, cx)),
         };
+        let checks = committed.preflights(&fleet);
+        if !checks.starts_with(checked) {
+            return view.update(cx, |v, cx| {
+                v.shared_saved(Err("Account changed. Reopen Manage account.".into()), w, cx)
+            });
+        }
+        if let Some(args) = checks.get(checked.len()) {
+            let mut done = checked.to_vec();
+            done.push(args.clone());
+            let copy = candidate.clone();
+            return self.request(
+                "check_context_change",
+                args.clone(),
+                w,
+                cx,
+                move |s, reply, w, cx| {
+                    if !s.ws().sources.as_ref().is_some_and(|src| src.view == view)
+                        || !view.read(cx).saving_shared(&copy)
+                    {
+                        return;
+                    }
+                    match checked_context(reply) {
+                        Ok(()) => s.inspect_sharing(view, &copy, &done, w, cx),
+                        Err(e) => view.update(cx, |v, cx| v.shared_saved(Err(e), w, cx)),
+                    }
+                },
+            );
+        }
         if committed.changed() {
             self.ws_mut().store.meta_mut().fleet = fleet;
         }
@@ -502,8 +559,15 @@ impl Studio {
                             }
                             let ws = s.ws_mut();
                             ws.balance.changed();
-                            ws.statuses.remove(&id);
-                            ws.store.models.remove(&id);
+                            if committed.converted.contains(&id) {
+                                ws.statuses.remove(&id);
+                                ws.store.models.remove(&id);
+                            } else if let Some(status) =
+                                ws.statuses.get_mut(&id).and_then(Value::as_object_mut)
+                            {
+                                status.remove("sharing");
+                                status.remove("sharingPermission");
+                            }
                             if committed.converted.contains(&id) && visible {
                                 s.sign_in(&id, w, cx);
                             } else {
@@ -523,5 +587,28 @@ impl Studio {
                 cx.notify();
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use super::checked_context;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn ordinary_snapshots_legacy_missing_model_and_offline_replies_cannot_commit_links() {
+        for reply in [
+            Ok(Value::Null),
+            Ok(json!({"checked":false})),
+            Ok(json!({"checked":true,"inventory":[]})),
+            Ok(json!({"provider":"codex","inventory":[]})),
+            Err("invalid args for command read_context: missing required key model".to_string()),
+        ] {
+            assert!(checked_context(reply).unwrap_err().contains("2.0"));
+        }
+        for error in ["Computer offline.", "Existing transcript changed."] {
+            assert_eq!(checked_context(Err(error.into())).unwrap_err(), error);
+        }
+        checked_context(Ok(json!({"checked":true}))).unwrap();
     }
 }

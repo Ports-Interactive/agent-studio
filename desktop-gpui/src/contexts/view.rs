@@ -411,6 +411,11 @@ impl Contexts {
             cx.notify()
         }
     }
+    pub fn saving_shared(&self, candidate: &SharedContext) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|s| s.saving && &s.state == candidate)
+    }
     pub fn shared_saved(
         &mut self,
         result: Result<(), String>,

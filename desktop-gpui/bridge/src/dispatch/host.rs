@@ -96,6 +96,34 @@ fn command_for(method: &str) -> Result<&'static str, String> {
     })
 }
 
+/// Version 1 accepts context jobs scoped to one connection. It also requires
+/// a model for read_context, so old hosts decline a model-less preflight
+/// before looking at any profile. Never turn this into a command passthrough.
+fn request_command(method: &str, args: &mut Value) -> Result<&'static str, String> {
+    if method == "context" && args["op"] == "checkContextChange" {
+        let Some(map) = args.as_object_mut() else {
+            return Err("Invalid context check.".into());
+        };
+        map.remove("op");
+        if map.len() != 4
+            || !map.get("attach").is_some_and(Value::is_boolean)
+            || !matches!(
+                map.get("provider").and_then(Value::as_str),
+                Some("codex" | "claude")
+            )
+            || ["connectionId", "accountId"].into_iter().any(|name| {
+                map.get(name)
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            })
+        {
+            return Err("Invalid context check.".into());
+        }
+        return Ok("check_context_change");
+    }
+    command_for(method)
+}
+
 struct Reporter {
     state: Mutex<Job>,
     alert: Notify,
@@ -366,7 +394,7 @@ impl Work {
         }
     }
     async fn invoke(&self, method: &str, mut args: Value) -> Result<Value, String> {
-        let command = command_for(method)?;
+        let command = request_command(method, &mut args)?;
         if method == "signIn" {
             return self.sign_in(args).await;
         }
@@ -548,6 +576,36 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+    #[test]
+    fn context_preflight_is_the_only_extension_and_accepts_no_launch_fields() {
+        let args = json!({"op":"checkContextChange","provider":"claude","connectionId":"selected","accountId":"owner","attach":false});
+        let mut request = args.clone();
+        assert_eq!(
+            request_command("context", &mut request).unwrap(),
+            "check_context_change"
+        );
+        assert_eq!(
+            request,
+            json!({"provider":"claude","connectionId":"selected","accountId":"owner","attach":false})
+        );
+        assert!(request_command("check_context_change", &mut request).is_err());
+        assert_eq!(
+            request_command("context", &mut request).unwrap(),
+            "read_context"
+        );
+        for (name, value) in [
+            ("connectionId", Value::Null),
+            ("accountId", json!("")),
+            ("provider", json!("gemini")),
+            ("attach", json!("false")),
+            ("model", json!("unwanted")),
+            ("path", json!("../other")),
+        ] {
+            let mut invalid = args.clone();
+            invalid[name] = value;
+            assert!(request_command("context", &mut invalid).is_err());
+        }
     }
     #[test]
     fn relay_methods_do_not_dispatch_native_command_names() {

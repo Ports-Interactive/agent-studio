@@ -76,7 +76,7 @@ fn available(
             .is_some_and(|a| a.provider == provider)
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SharedRow {
     pub connection_id: String,
     pub environment: String,
@@ -90,7 +90,7 @@ impl SharedRow {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SharedContext {
     pub account: String,
     pub provider: Provider,
@@ -334,6 +334,33 @@ pub struct Committed {
     pub converted: Vec<String>,
 }
 impl Committed {
+    /// A change between isolated and account-supplied context only changes
+    /// instructions. Entering or leaving the computer source also changes
+    /// provider directory links. Prove that transition safe before saving.
+    pub fn preflights(&self, fleet: &Fleet) -> Vec<Value> {
+        fn linked(r: &Record) -> bool {
+            r.profile == "isolated"
+                && r.source.as_ref().is_none_or(Value::is_null)
+                && r.mode.as_ref().and_then(Value::as_str) != Some("none")
+        }
+        self.edits
+            .iter()
+            .filter(|e| {
+                matches!(e.provider, Provider::Codex | Provider::Claude)
+                    && e.before.profile == "isolated"
+                    && linked(&e.before) != linked(&e.after)
+                    && !fleet
+                        .environment(&e.environment)
+                        .is_some_and(|env| env.platform == "wsl")
+            })
+            .map(|e| {
+                json!({
+                    "connectionId":e.id,"accountId":e.account,"provider":e.provider,
+                    "attach":linked(&e.after)
+                })
+            })
+            .collect()
+    }
     pub fn changed(&self) -> bool {
         !self.edits.is_empty()
     }
@@ -379,6 +406,26 @@ mod tests {
                 {"id":"four","accountId":"c","environmentId":"win","profile":"isolated"},
                 {"id":"five","accountId":"d","environmentId":"win","profile":"existing"}]
         })).unwrap()
+    }
+    #[test]
+    fn only_real_profile_links_need_preflight_and_choosing_an_account_detaches_them() {
+        let mut f = fixture();
+        f.connections[0].profile = "isolated".into();
+        let change = |fleet: &mut Fleet, choice: &str| {
+            let mut c = SharedContext::new(fleet, ["one"]).unwrap();
+            c.set("one", choice).unwrap();
+            c.apply(fleet, false, |_| true, |_, _| true)
+                .unwrap()
+                .preflights(fleet)
+        };
+        let check = |attach: bool| {
+            vec![json!({"connectionId":"one","accountId":"a","provider":"claude","attach":attach})]
+        };
+        assert_eq!(change(&mut f, "three"), check(false));
+        assert!(change(&mut f, "").is_empty());
+        assert_eq!(change(&mut f, "computer"), check(true));
+        assert_eq!(change(&mut f, ""), check(false));
+        assert!(change(&mut f, "three").is_empty());
     }
     #[test]
     fn a_local_terminal_permission_is_not_a_shared_source() {

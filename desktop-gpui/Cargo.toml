@@ -77,7 +77,8 @@ opt-level = 2
 
 [dev-dependencies]
 markdown = "1.0"
-# Test the target-independent browser fallback classifier on the desktop.
+# Test the browser glyph classifiers against the real font tables on desktop.
+ttf-parser = "0.25"
 unicode-properties = "=0.1.3"
 unicode-script = "0.5.7"
 unicode-segmentation = "1.10"

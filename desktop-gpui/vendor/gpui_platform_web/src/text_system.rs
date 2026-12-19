@@ -1,6 +1,7 @@
 use crate::canvas_fallback::{CanvasFontFallback, classify_canvas_fallback};
 use crate::canvas_text::{self, CanvasTextMetrics};
 use crate::glyph_cache::{CanvasGlyph, GlyphCache};
+use crate::mixed_colors::ColorFace;
 use crate::run_replacements::{Replacement, apply_replacements, collect_candidates};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -27,6 +28,7 @@ pub(crate) struct WebTextSystem {
 struct State {
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
     descriptors: FxHashMap<FontId, Font>,
+    color_faces: Vec<ColorFace>,
     canvas_fonts: Vec<Arc<CanvasFont>>,
     canvas_font_ids: FxHashMap<FontId, FontId>,
     glyphs: GlyphCache,
@@ -254,8 +256,24 @@ impl PlatformTextSystem for WebTextSystem {
     }
 
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
+        let mut color_faces = Vec::new();
+        for bytes in &fonts {
+            let faces = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
+            // A collection stores one 32-bit offset per face after the
+            // 12-byte header. Don't iterate a truncated count field.
+            if u64::from(faces) * 4 + 12 > bytes.len() as u64 {
+                continue;
+            }
+            for index in 0..faces {
+                if let Some(face) = ColorFace::read(bytes, index) {
+                    color_faces.push(face);
+                }
+            }
+        }
         self.native.add_fonts(fonts)?;
-        self.state.write().measurements.clear();
+        let mut state = self.state.write();
+        state.color_faces.extend(color_faces);
+        state.measurements.clear();
         Ok(())
     }
 
@@ -413,6 +431,32 @@ impl PlatformTextSystem for WebTextSystem {
                 Cow::Borrowed(runs)
             };
         let mut layout = self.native.layout_line(text, font_size, &native_runs);
+        // Agent Studio: the face-level flag used by Cosmic cannot choose
+        // between the mono and color atlases in a partial COLR face. Correct
+        // it before fallback so a missing emoji can still use Canvas.
+        for run in &mut layout.runs {
+            if !run.glyphs.first().is_some_and(|glyph| glyph.is_emoji) {
+                continue;
+            }
+            let state = self.state.read();
+            let Some(font) = state.descriptors.get(&run.font_id) else {
+                continue;
+            };
+            let Some(face) = state.color_faces.iter().find(|face| {
+                face.matches(
+                    &font.family,
+                    font.weight.0 as u16,
+                    font.style != FontStyle::Normal,
+                )
+            }) else {
+                continue;
+            };
+            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            for glyph in &mut glyphs {
+                glyph.is_emoji = face.color(glyph.id.0);
+            }
+            run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
+        }
         self.apply_fallback(text, &native_runs, &mut layout);
         let sink = self.state.read().missing_glyph_sink.clone();
         if let Some(sink) = sink {

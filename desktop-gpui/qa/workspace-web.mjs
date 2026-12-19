@@ -388,6 +388,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--inventory')) {
+        const { viewerInventory } = await import('../src/workspace/providers/qa.mjs');
+        await viewerInventory({ name, state, press:button, shot:screen, until, saved:desktop.saved, page });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--accounts')) {
         const { exerciseAccounts } = await import('./accounts.mjs');
         await exerciseAccounts({

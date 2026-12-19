@@ -58,6 +58,12 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+const inventory = process.argv.includes('--inventory');
+if (inventory) {
+  assert(!fixture, 'Requires a fresh inventory test profile');
+  const { stageInventory } = await import('../src/workspace/providers/qa.mjs');
+  stageInventory(profile, cli);
+}
 let storage;
 if (storageCase) {
   const { prepareStorage } = await import('../src/portability/storage.mjs');
@@ -148,6 +154,7 @@ const desktop = hiddenDesktop({
   APPDATA: join(profile, 'roaming'),
   STUDIO_GPUI_PROFILE: profile,
   STUDIO_GPUI_TEST_CLI_DIR: selectedCli,
+  ...(inventory ? { STUDIO_GPUI_TEST_INVENTORY: '1' } : {}),
   STUDIO_GPUI_PROBE: '1',
   ...(portability ? { STUDIO_GPUI_TRANSCRIPT_FIXTURE: '1' } : {}),
   STUDIO_PREVIEW_LOG: panic,
@@ -510,6 +517,12 @@ async function paired() {
       const { runBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
       await runBalance({ fixture: balance, press, shot, saved, type, input,
         state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
+    if (inventory) {
+      const { nativeInventory } = await import('../src/workspace/providers/qa.mjs');
+      await nativeInventory({ press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
@@ -1129,6 +1142,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
+    inventory ||
     portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1300,6 +1314,7 @@ try {
         '--contexts',
         '--titles',
         '--accounts',
+        '--inventory',
         '--history',
         '--instructions',
         '--compaction',

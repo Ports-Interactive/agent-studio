@@ -97,7 +97,7 @@ async function exercise(engine) {
     const workers = [];
     page.on('worker', (worker) => workers.push(worker.url()));
     await page.addInitScript(() => {
-      window.inspection = { sparse: [], batches: 0, headers: 0, excluded: false };
+      window.inspection = { sparse: [], spend: [], batches: 0, headers: 0, excluded: false };
       const state = window.inspection;
       window.Worker = class extends Worker {
         postMessage(value, ...rest) {
@@ -107,6 +107,10 @@ async function exercise(engine) {
             if (item.Message) state.headers++;
             if (item.Sync) {
               state.sparse.push(state.headers);
+              state.headers = 0;
+            }
+            if (item.Spend) {
+              state.spend.push([item.Spend.id, state.headers]);
               state.headers = 0;
             }
             if (item.ReadTime) state.headers = 0;
@@ -125,12 +129,18 @@ async function exercise(engine) {
     assert.equal(result.result, 'passed');
     assert.equal(result.excluded, false);
     assert.deepEqual(result.sparse, [606, 0, 1, 0]);
+    // The existing chat shares the compact ledger with the limit worker.
+    // Only the new Codex chat needs to project its two session readings.
+    assert.deepEqual(result.spend, [
+      [11, 0],
+      [12, 2],
+    ]);
     assert.ok(result.batches > 10);
     assert.deepEqual(workers, [origin + '/usage-worker.js']);
     assert.deepEqual(served, new Set(files));
     console.log(
       engine.name(),
-      'passed 303 replies, fork deduplication, one-message updates, report paging, scoped time, command privacy and sign-out in a dedicated WASM worker',
+      'passed 303 replies, fork deduplication, one-message updates, active spend, report paging, scoped time, command privacy and sign-out in a dedicated WASM worker',
     );
   } finally {
     await browser?.close();

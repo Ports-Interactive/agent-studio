@@ -3,11 +3,14 @@
 use super::*;
 use gpui_kit::base::FocusTrapElement as _;
 
+mod keys;
+
 pub(super) struct Navigation {
     root: FocusHandle,
     close: FocusHandle,
     tab: FocusHandle,
     opener: Option<(String, gpui::WeakFocusHandle)>,
+    drawer: Option<Key>,
 }
 
 impl Navigation {
@@ -17,6 +20,7 @@ impl Navigation {
             close: cx.focus_handle().tab_stop(true),
             tab: cx.focus_handle().tab_stop(true),
             opener: None,
+            drawer: None,
         }
     }
     pub(super) fn inside(&self, w: &Window, cx: &App) -> bool {
@@ -424,7 +428,9 @@ impl Studio {
                 d.bg(rgb(if overlay { p.overlay } else { p.nav }))
             })
             .when(!overlay, |d| {
-                d.role(Role::Dialog).aria_label(doc.title.clone())
+                // The browser adapter hides earlier siblings of dialogs.
+                // Keep the chat accessible beside a docked reader.
+                d.role(Role::Region).aria_label(doc.title.clone())
             })
             .child(self.page_header(pane, modal, px(views.viewport) <= zoom_px(600.), cx));
         if let Some(page) = &doc.page {

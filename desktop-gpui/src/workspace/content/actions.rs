@@ -202,7 +202,7 @@ impl Studio {
             .as_ref()
             .or_else(|| {
                 views.panes.get(&self.ws().active).filter(|p| {
-                    !p.automatic
+                    (!p.doc.is_page() && !p.automatic)
                         || views.cover
                         || views
                             .navigation

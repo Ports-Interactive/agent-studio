@@ -239,6 +239,9 @@ impl Studio {
         {
             return;
         }
+        if self.artifact_key(k, w, cx) {
+            return;
+        }
         if self.ws().agent_open(cx)
             && self.ws().panel.is_none()
             && !self.ws().time_overlay()
@@ -645,6 +648,7 @@ impl Studio {
         }
         let agents = self.ws().agent_open(cx);
         let mut width_doc = self.layout_documents(width, agents);
+        self.reconcile_artifact_focus(w, cx);
         let mut agent_panel = agents
             .then(|| self.agent_panel(width_doc == 0., w, cx))
             .flatten();

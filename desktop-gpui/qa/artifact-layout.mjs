@@ -13,6 +13,7 @@ import { installation, largeWorkspace } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
 import { keyboardRing } from './artifact-ring.mjs';
+import { documentKeys } from './artifact-keys.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const reference = resolve(process.env.STUDIO_TEST_REFERENCE || join(root, 'build'));
@@ -290,6 +291,19 @@ async function capture(browser, gpui, width, height, reduce) {
     await expect(opened).toHaveCount(0);
     await expect(card).toBeFocused();
     if (gpui) await keyboardRing(page, card, 'Card on return');
+    if (width === 320) {
+      await documentKeys({
+        page,
+        title,
+        chat: chat.title,
+        card,
+        opened,
+        controls,
+        gpui,
+        width,
+        height,
+      });
+    }
     assert.deepEqual(errors, []);
     return rects;
   } catch (error) {

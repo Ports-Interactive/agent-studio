@@ -180,8 +180,16 @@ export async function artifactRevisions({
       } else await input(native);
     };
     await selected(true);
+    // Application-wide commands cannot target an obscured conversation.
+    // A real tab change is our dispatch barrier on the private desktop.
+    await key('Control+n', 'new');
+    await key('Control+,', 'comma');
     await key('Home');
     await selected(false);
+    const stillReading = await state();
+    assert.equal(stillReading.page, 'Chats');
+    assert.equal(stillReading.messages, 2);
+    assert(stillReading.viewer.modal);
     await key('End');
     await selected(true);
     await key('ArrowLeft', 'left');

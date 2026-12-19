@@ -219,11 +219,20 @@ pub fn install(store: &mut Store, record: &Value) -> Result<String, String> {
     let platform = record["platform"].as_str().ok_or("Missing platform.")?;
     // A rejected identity must not mutate the working copy or mark it dirty.
     let known = store.meta.fleet.environment(id);
-    if known.is_some_and(|env| env.computer_id != computer || env.platform != platform) {
+    // The immutable installation ID owns the execution environment. A user
+    // can group it under another *display* computer in Connections. In that
+    // case the original and selected computer must both remain in this fleet.
+    let registered = |id: &str| store.meta.fleet.computers.iter().any(|c| c.id == id);
+    if known.is_some_and(|env| {
+        env.platform != platform
+            || !env.string("discoveredOn").is_empty()
+            || (env.computer_id != computer
+                && !(registered(computer) && registered(&env.computer_id)))
+    }) {
         return Err("This installation belongs to a different computer.".into());
     }
     let missing = known.is_none();
-    if !store.meta.fleet.computers.iter().any(|c| c.id == computer) {
+    if !registered(computer) {
         store.meta_mut().fleet.computers.push(Computer {
             id: computer.into(),
             name: name.into(),
@@ -277,6 +286,33 @@ mod tests {
         assert!(!owned_here(fleet, &id, true, None, Some(&remote), None));
         assert!(!owned_here(fleet, &id, true, None, None, None));
         assert!(owned_here(fleet, &id, false, None, None, None));
+    }
+
+    #[test]
+    fn display_groups_survive_reload_but_invalid_or_discovered_environments_do_not() {
+        let mut workspace = Store::default();
+        let record =
+            json!({"id":new_id(),"computerId":new_id(),"name":"Laptop","platform":"windows"});
+        let id = install(&mut workspace, &record).unwrap();
+        let group = new_id();
+        workspace.meta_mut().fleet.environments[0].computer_id = group.clone();
+        let orphan = workspace.meta.fleet.clone();
+        assert!(install(&mut workspace, &record).is_err());
+        assert_eq!(workspace.meta.fleet, orphan);
+        workspace.meta_mut().fleet.computers.push(Computer {
+            id: group,
+            name: "Group".into(),
+            extra: Fields::new(),
+        });
+        let before = workspace.meta.fleet.clone();
+        assert_eq!(install(&mut workspace, &record).unwrap(), id);
+        assert_eq!(workspace.meta.fleet, before);
+        workspace.meta_mut().fleet.environments[0]
+            .extra
+            .insert("discoveredOn".into(), json!(new_id()));
+        let discovered = workspace.meta.fleet.clone();
+        assert!(install(&mut workspace, &record).is_err());
+        assert_eq!(workspace.meta.fleet, discovered);
     }
 
     #[test]

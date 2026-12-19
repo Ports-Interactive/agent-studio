@@ -468,7 +468,13 @@ impl Studio {
                             ),
                     );
                 }
-                if let Some(version) = ids
+                #[cfg(not(target_family = "wasm"))]
+                let update = ws.cli_version(env, provider);
+                #[cfg(target_family = "wasm")]
+                let update: Option<Div> = None;
+                if let Some(row) = update {
+                    card = card.child(row);
+                } else if let Some(version) = ids
                     .iter()
                     .find_map(|id| ws.status(id)["version"].as_str().filter(|s| !s.is_empty()))
                 {

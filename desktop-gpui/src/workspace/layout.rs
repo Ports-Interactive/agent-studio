@@ -102,6 +102,8 @@ impl Studio {
         if page == Page::Settings {
             self.refresh_alert_settings(true, w, cx);
             self.sync_instruction_fields(w, cx);
+            #[cfg(not(target_family = "wasm"))]
+            self.read_cli_updates(w, cx);
         }
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);

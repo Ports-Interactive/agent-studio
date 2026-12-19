@@ -7,6 +7,8 @@ use domain::{
 };
 #[cfg(not(target_family = "wasm"))]
 mod refresh;
+#[cfg(not(target_family = "wasm"))]
+mod updates;
 mod view;
 
 #[derive(Default)]
@@ -16,6 +18,8 @@ pub(super) struct Inventories {
     warning: Option<String>,
     #[cfg(not(target_family = "wasm"))]
     completed: u64,
+    #[cfg(not(target_family = "wasm"))]
+    updates: updates::Updates,
     #[cfg(not(target_family = "wasm"))]
     refresh: Option<refresh::Cycle>,
     #[cfg(not(target_family = "wasm"))]
@@ -122,7 +126,7 @@ impl Workspace {
         }
         #[cfg(not(target_family = "wasm"))]
         return json!({"managed":managed, "checking":self.clis.refresh.is_some(),"warning":self.clis.warning.is_some(),
-            "completed":self.clis.completed,
+            "completed":self.clis.completed, "updates":self.clis.updates.report(),
             "installing":self.clis.installs.values().filter(|v|v.error.is_none()).count(),
             "failed":self.clis.installs.values().filter(|v|v.error.is_some()).count()});
         #[cfg(target_family = "wasm")]

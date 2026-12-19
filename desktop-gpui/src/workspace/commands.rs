@@ -78,6 +78,7 @@ impl Studio {
         let meta = self.ws().store.meta.clone();
         #[cfg(not(target_family = "wasm"))]
         if native::installed_verification().is_none() {
+            self.read_cli_updates(w, cx);
             self.query("sign_ins", json!({}), w, cx, |s, result, w, cx| {
                 if let Ok(items) = result {
                     for item in items.as_array().into_iter().flatten() {
@@ -237,6 +238,8 @@ impl Studio {
             "studio-peer-reply" => self.peer_event(data, w, cx),
             "studio-account-update" => self.live_usage(&self.ws().environment.clone(), data, w, cx),
             "studio-sign-in" => self.sign_in_event(data, w, cx),
+            #[cfg(not(target_family = "wasm"))]
+            "studio-cli-update" => self.cli_updates_event(data, w, cx),
             "studio-show-window" => {
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(host) = &self.ws().native {

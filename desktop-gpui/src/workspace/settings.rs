@@ -212,6 +212,7 @@ impl Studio {
                     crate::capacity::settings(&self.ws().capacity.view, _cx)
                         .map(|card| self.settings_card(card, width)),
                 )
+                .children(self.cli_update_card(width, _cx))
                 .child(self.background_card(width, _cx))
         };
         body.child(

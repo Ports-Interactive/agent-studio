@@ -16,8 +16,10 @@ pub(crate) use press::{press_icon, toggle_icon};
 pub enum ButtonKind {
     #[default]
     Quiet,
+    QuietBorder,
     Primary,
     Secondary,
+    MutedSecondary,
     Danger,
 }
 
@@ -96,18 +98,35 @@ pub fn command(
     let p = palette();
     let common = button_base(id, name);
     match kind {
-        ButtonKind::Quiet => common
-            .hover(|s| s.bg(rgba(palette().hover)).text_color(rgb(palette().txt)))
+        ButtonKind::Quiet | ButtonKind::QuietBorder => common
+            .hover(move |s| {
+                let s = s.bg(rgba(palette().hover)).text_color(rgb(palette().txt));
+                if kind == ButtonKind::QuietBorder {
+                    s.border_color(rgba(token_rgba("border-hover")))
+                } else {
+                    s
+                }
+            })
             .active(|s| s.bg(rgba(palette().active))),
-        ButtonKind::Secondary => common
-            .text_color(rgb(p.txt))
+        ButtonKind::Secondary | ButtonKind::MutedSecondary => common
+            .text_color(rgb(if kind == ButtonKind::MutedSecondary {
+                p.sub
+            } else {
+                p.txt
+            }))
             .font_weight(FontWeight::MEDIUM)
             .border_1()
             .border_color(rgba(token_rgba("border-strong")))
             .bg(rgb(p.layer))
-            .hover(|s| {
-                s.bg(rgb(palette().fill))
-                    .border_color(rgba(token_rgba("border-hover")))
+            .hover(move |s| {
+                let s = s
+                    .bg(rgb(palette().fill))
+                    .border_color(rgba(token_rgba("border-hover")));
+                if kind == ButtonKind::MutedSecondary {
+                    s.text_color(rgb(palette().txt))
+                } else {
+                    s
+                }
             })
             .active(|s| s.bg(rgb(palette().sheet))),
         ButtonKind::Primary => common

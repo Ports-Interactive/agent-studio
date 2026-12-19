@@ -346,24 +346,7 @@ impl View<'_, '_> {
             } else {
                 format!("Show all {n} files")
             };
-            rows = rows.child(
-                row().child(
-                    self.action(key, title.clone(), expanded)
-                        .mt(zoom_px(2.))
-                        .px(zoom_px(10.))
-                        .py(zoom_px(5.))
-                        .min_h(control_px(if touch_controls() { 30. } else { 24. }))
-                        .text_size(ui_px(11.))
-                        .line_height(ui_px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .rounded(radius(6.))
-                        .border_1()
-                        .border_color(rgba(token_rgba("border-strong")))
-                        .bg(rgb(palette().layer))
-                        .hover(|s| s.border_color(rgba(token_rgba("border-hover"))))
-                        .child(title),
-                ),
-            );
+            rows = rows.child(row().child(self.action(key, title.clone(), expanded).child(title)));
         }
         if summary.limited {
             rows = rows.child(note(

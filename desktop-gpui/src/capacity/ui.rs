@@ -41,13 +41,11 @@ pub(super) fn compact_button(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    command(id, name, ButtonKind::Secondary)
+    command(id, name, ButtonKind::MutedSecondary)
         .h(control_px(30.))
         .px(zoom_px(10.))
         .gap(zoom_px(6.))
         .text_size(ui_px(12.))
-        .text_color(rgb(palette().sub))
-        .hover(|d| d.text_color(rgb(palette().txt)))
 }
 pub(super) fn unavailable(d: Stateful<Div>) -> Stateful<Div> {
     d.tab_stop(false)
@@ -236,5 +234,13 @@ impl Capacity {
             _ => self.dates.zoned(&date, DateStyle::YearMonthDay),
         };
         format!("{day} {}", self.dates.zoned(&date, DateStyle::PaddedTime))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn one_pointer_style_for_reservation_navigation() {
+        let _button = super::compact_button("pc-all", "All");
     }
 }

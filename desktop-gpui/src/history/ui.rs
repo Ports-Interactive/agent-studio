@@ -58,6 +58,31 @@ pub(super) fn button(id: impl Into<ElementId>, name: impl Into<SharedString>) ->
         .text_size(ui_px(12.))
         .line_height(ui_px(17.))
 }
+// Only the action that expands the file list has a bordered surface.
+fn action_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    key: &Flag,
+) -> Stateful<Div> {
+    if matches!(key, Flag::List(..)) {
+        command(id, label, ButtonKind::QuietBorder)
+            .gap(zoom_px(5.))
+            .mt(zoom_px(2.))
+            .px(zoom_px(10.))
+            .py(zoom_px(5.))
+            .min_h(control_px(if touch_controls() { 30. } else { 24. }))
+            .text_size(ui_px(11.))
+            .line_height(ui_px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .rounded(radius(6.))
+            .border_1()
+            .border_color(rgba(token_rgba("border-strong")))
+            .bg(rgb(palette().layer))
+    } else {
+        button(id, label)
+    }
+}
+
 pub(super) fn disclosure(expanded: bool) -> Svg {
     icon(
         if expanded {
@@ -208,7 +233,7 @@ impl View<'_, '_> {
     ) -> Stateful<Div> {
         let scope = self.scope.clone();
         let id = SharedString::from(scope.id(&format!("{key:?}")));
-        button(id.clone(), label)
+        action_button(id.clone(), label, &key)
             .relative()
             .children(
                 self.history
@@ -245,5 +270,23 @@ impl View<'_, '_> {
                 cx.stop_propagation();
                 state.open(scope.clone(), cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Build the actual long-list action. GPUI checks duplicate interaction
+    // registrations when constructing a button in debug builds.
+    #[test]
+    fn one_pointer_style_for_the_file_list_disclosure() {
+        for memory in [false, true] {
+            for all in [false, true] {
+                let _button = super::action_button(
+                    "list",
+                    "Show all 7 files",
+                    &super::Flag::List(memory, all),
+                );
+            }
+        }
     }
 }

@@ -40,6 +40,7 @@ struct Reading {
     seen: SeenEnd,
     gap: f32,
     fill_first: bool,
+    live_gap: bool,
     hand: Option<bool>,
     interrupted: bool,
     jump: bool,
@@ -54,6 +55,14 @@ impl Reading {
             || self.sending.is_some()
             || list.is_following_tail()
             || self.gap > 0. && self.fill_first
+    }
+    /// Only padding created for an actively shrinking reply expires when
+    /// the provider stops. A user action turns it into an ordinary hold.
+    fn release_live_gap(&mut self, running: bool, moved: bool, held: bool) -> bool {
+        if moved || held || self.gap <= 0. {
+            self.live_gap = false;
+        }
+        self.live_gap && self.fill_first && !running
     }
     fn stop(&mut self) {
         self.sending = None;
@@ -89,6 +98,7 @@ impl Reading {
     fn follow(&mut self, list: &ListState) {
         self.stop();
         self.gap = 0.;
+        self.live_gap = false;
         self.hand = None;
         self.held = None;
         self.jump = false;
@@ -207,6 +217,7 @@ impl Reader {
         if r.held.is_some() {
             return;
         }
+        r.live_gap = false;
         r.fill_first = r.follows(&self.list);
         r.stop();
         r.hand = None;
@@ -341,7 +352,14 @@ impl Reader {
                 repaint = true;
             }
         }
-        if held.is_some() || was_gap > 0. {
+        // A live tool can fold before the final history and file layout. Its
+        // spacer expires at completion when still following. A disclosure,
+        // drag or a reader who scrolled away owns the position independently.
+        let moved = interrupted || hand == Some(false) || list.is_scrollbar_dragging();
+        if r.release_live_gap(running, moved, held.is_some()) {
+            r.follow(list);
+            repaint = true;
+        } else if held.is_some() || was_gap > 0. {
             let needed = space(wanted, bottom.map(|y| y - (wanted - top)), height);
             r.gap = if held.is_some() {
                 needed
@@ -375,6 +393,7 @@ impl Reader {
         {
             // A running tool row folded. Keep the visible space until the
             // next text fills it rather than dragging the whole reply down.
+            r.live_gap = true;
             r.gap = (previous.top - top).min((height - 1.).max(0.));
             r.fill_first = true;
             list.set_follow_mode(FollowMode::Normal);
@@ -506,6 +525,29 @@ mod tests {
         });
         r.hold_through_resize(tall, first, 0., 0.);
         assert!(r.parked.is_none());
+    }
+
+    #[test]
+    fn finishing_a_reply_releases_only_uninterrupted_live_padding() {
+        let pending = || Reading {
+            gap: 34.,
+            live_gap: true,
+            fill_first: true,
+            ..Reading::default()
+        };
+        let mut following = pending();
+        assert!(!following.release_live_gap(true, false, false));
+        assert!(following.release_live_gap(false, false, false));
+        for (moved, held) in [(true, false), (false, true)] {
+            let mut paused = pending();
+            assert!(!paused.release_live_gap(true, moved, held));
+            assert!(!paused.release_live_gap(false, false, false));
+        }
+        let mut manual = Reading {
+            live_gap: false,
+            ..pending()
+        };
+        assert!(!manual.release_live_gap(false, false, false));
     }
 
     #[test]

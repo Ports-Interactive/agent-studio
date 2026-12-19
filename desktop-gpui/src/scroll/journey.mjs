@@ -272,12 +272,16 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
   const steady = async (before, description) => {
     const id = row(before.feed.first);
     const top = (s) => s.controls[id][1] - s.reader.bounds[1];
+    const place = (s) => [s.feed.first, s.feed.offset, s.reader.bounds[3], s.controls[id] && top(s)];
     await pause(320);
     await until(
       (s) => s.controls[id] && Math.abs(top(before) - top(s)) < 2 && !s.reader.following,
       description,
       6500,
-    );
+    ).catch(async (error) => {
+      console.error(description, id, 'before and after', place(before), place(await state()));
+      throw error;
+    });
   };
   const away = async () => {
     await wheel(false);
@@ -496,13 +500,41 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
 
   const ready = await select(f.send, (s) => s.messages >= 40);
   const old = await away();
+  const trace = page && process.argv.includes('--trace-reading');
+  if (trace) await page.evaluate((first) => {
+    const sample = () => {
+      const s=window.studioFrame;
+      if (!s?.feed || !s?.reader) return;
+      const frame = [s.messages, +s.loadingChat, s.draft, s.reader.height,
+        s.feed.first, s.feed.offset, s.reader.runs[0]?.[2],
+        ...[first, first+1].map(i => s.controls['reading-row-'+i]?.slice(1,4))];
+      const text = JSON.stringify(frame);
+      if (text !== window.lastPlace) {
+        window.lastPlace = text;
+        window.positionChanges.push(frame);
+      }
+      window.placeRequest = requestAnimationFrame(sample);
+    };
+    window.positionChanges = [];
+    sample();
+  },old.feed.first);
   await send('Check the next station.');
   await until(
     (s) => s.messages === ready.messages + 2 && s.outcome === 'complete' && !s.saving,
     'Reply while reading',
     24000,
   );
-  await steady(old, 'Sending above the end preserves position');
+  try {
+    await steady(old, 'Sending above the end preserves position');
+  } finally {
+    if (trace) {
+      const positions = await page.evaluate(() => {
+        cancelAnimationFrame(window.placeRequest);
+        return window.positionChanges;
+      });
+      console.log(name, 'Reader transitions', JSON.stringify(positions));
+    }
+  }
   await jump();
   const { selectVisibleRows, selectAcrossRows } = await import('./selection.mjs');
   if (page) {

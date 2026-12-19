@@ -1423,6 +1423,7 @@ try {
       state: () => frame.state });
   } else if (recovery) {
     await recovery.journey({ profile, cli, press, shot, input, start, shutdown, saved, send, type, secondInstance,
+      env, out, pid, handle,
       state: () => frame.state, window: () => frame.window,
       until: async (...args) => { await until(...args); return frame.state; },
       activate: () => desktop.activate(handle), restore: () => desktop.show(handle, 9),

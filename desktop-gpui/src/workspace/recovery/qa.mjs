@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { client } from '../../../qa/native-access.mjs';
 
 let opening = true;
 let lostWrite = false;
@@ -69,8 +70,7 @@ function inspect(files) {
 
 async function windowControls(d) {
   const { state, window, place, current, press, until, shot } = d;
-  const resize = async (width, height) => {
-    const [x, y] = [23, 19];
+  const resize = async (width, height, x = 23, y = 19) => {
     const w = window();
     const s = state();
     assert(await place(x, y,
@@ -102,7 +102,7 @@ async function windowControls(d) {
     assert.deepEqual(await bounds(), before);
   };
   await resize(690, 530);
-  const minimum = await bounds();
+  const initial = await bounds();
   await shot('native-minimum');
   const small = state();
   assert.equal(small.searchHint, 'Search', 'Use the compact search hint at minimum size');
@@ -120,6 +120,32 @@ async function windowControls(d) {
   await press('settings');
   await until(s=>s.page==='Chats','Close Settings at minimum size');
   await press('composer-text');
+  const [left, top, , h] = state().controls.home;
+  const point = [left + 49, top + h / 2].map(v => Math.round(v * state().scale));
+  // The hidden desktop does not own hardware input and Windows will not
+  // start a real drag there. Require the actual HTCAPTION response first,
+  // then simulate its path by moving only the verified test HWND. No
+  // pointer or foreground APIs, and no process-wide placement settings.
+  const probe = client(d);
+  assert.deepEqual(probe('hit', '', point).hits, [2], 'Wordmark starts a caption region');
+  for (const [dx, dy] of [[11, 7], [29, 14], [47, 21]]) {
+    const x = initial.x + Math.round(dx * state().scale);
+    const y = initial.y + Math.round(dy * state().scale);
+    assert(await place(x, y, initial.width, initial.height));
+    await wait(async () => {
+      const actual = await current();
+      return actual.x === x && actual.y === y;
+    }, 'Move the hidden window along the test path');
+    assert.deepEqual(await bounds(), { ...initial, x, y });
+  }
+  const minimum = await bounds();
+  // GPUI suppresses a duplicate WM_MOUSEMOVE at exactly the last
+  // client coordinate after a repaint. Require two real neighboring
+  // physical columns and end on the original wordmark pixel.
+  assert.deepEqual(probe('hit', '', [point[0] - 1, point[1], ...point]).hits,
+    [2, 2], 'Wordmark remains a caption after moving');
+  console.log('Moved the minimum window after checking HTCAPTION', { initial, minimum });
+  await shot('native-caption-position');
   await fullscreen(false);
   await press('Maximize');
   await until(s=>s.maximized&&s.width>720&&s.height>550, 'Maximize the child desktop window');
@@ -134,7 +160,13 @@ async function windowControls(d) {
   await d.restore();
   await d.activate();
   await wait(async()=> !(await current()).minimized, 'Restore the child desktop window');
-  await resize(1200,760);
+  assert.deepEqual(await bounds(), minimum);
+  await resize(1200, 760, minimum.x, minimum.y);
+  const stamp = await bounds();
+  return async () => {
+    assert.equal((await current()).window, d.handle, 'Same HWND through recovery');
+    assert.deepEqual(await bounds(), stamp, 'Preserve the moved placement through recovery');
+  };
 }
 
 export async function journey(d) {
@@ -151,7 +183,7 @@ export async function journey(d) {
   await until(s=>s.warning && s.controls['close-warning'],'Show the recovered command failure');
   await press('close-warning');
   assert.equal(reports('panic')[0].processId, original);
-  await windowControls(d);
+  const verifyPlacement = await windowControls(d);
   await until(s=>s.ready&&!s.saving&&!s.failedSave,'Finish opening');
   const marker = 'Through a stall';
   mark(cli,'hold-native_window');
@@ -170,11 +202,13 @@ export async function journey(d) {
     await shot('host-stalled');
     await press('reload-stalled');
     await until(s=>s.window.reloads===1 && s.running===1 && s.draft===marker.length, 'Rebuild editors while the host status call waits');
+    await verifyPlacement();
     await wait(()=>reports('windowCalls').some(r=>r.calls.some(c=>c.command==='native_window')), 'Local window call diagnostic');
     release(cli,'hold-native_window');
     await until(s=>!s.recovery.stalled && s.recovery.late && s.running===1 && s.draft===marker.length,
       'Keep the late save warning while other requests resume',26000);
     await shot('save-stalled');
+    await verifyPlacement();
     await wait(()=>reports('windowCalls').some(r=>r.calls.some(c=>c.command==='save_workspace_patch'&&c.waitedMs>=29000)),
       'Local save wait diagnostic');
   } finally {
@@ -206,6 +240,7 @@ export async function journey(d) {
   assert(drafts().includes(text));
   await shot('host-exited');
   await d.secondInstance();
+  await verifyPlacement();
   await press('composer-text');
   await type(extra);
   await press('Close');

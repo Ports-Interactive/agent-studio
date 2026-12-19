@@ -36,6 +36,7 @@ struct Reading {
     last: Option<Frame>,
     page: Page,
     place: Option<Place>,
+    parked: Option<ListOffset>,
     seen: SeenEnd,
     gap: f32,
     fill_first: bool,
@@ -58,6 +59,32 @@ impl Reading {
         self.sending = None;
         self.append = false;
         self.place = None;
+        self.parked = None;
+    }
+    // A taller viewport can temporarily fit the entire remaining transcript.
+    // The list clamps its own position in that layout. Save the old logical
+    // anchor until it fits again, without extending the scrollable surface.
+    fn hold_through_resize(
+        &mut self,
+        size: Size<Pixels>,
+        at: ListOffset,
+        top: f32,
+        range: f32,
+    ) -> Option<ListOffset> {
+        let last = self.last?;
+        let resized = size != last.size;
+        if let Some(parked) = self.parked {
+            if resized && at != parked {
+                return Some(parked);
+            }
+            if range - top >= 2. {
+                self.parked = None;
+            }
+        } else if resized && !last.following && last.range - last.top >= 2. && range - top < 2. {
+            self.parked = Some(last.at);
+            self.seen.up();
+        }
+        None
     }
     fn follow(&mut self, list: &ListState) {
         self.stop();
@@ -99,7 +126,9 @@ impl Reader {
         }
     }
     pub(crate) fn focus(&self, cx: &App) -> FocusHandle {
-        self.focus.get_or_init(|| cx.focus_handle()).clone()
+        self.focus
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+            .clone()
     }
     pub(crate) fn latest(&self) {
         self.provisional.set(false);
@@ -170,7 +199,9 @@ impl Reader {
     pub(crate) fn reopen(&self) {
         let mut r = self.reading.borrow_mut();
         r.seen = SeenEnd::default();
-        if r.follows(&self.list) || r.last.is_some_and(|f| f.range - f.top < 2.) {
+        if r.follows(&self.list)
+            || (r.parked.is_none() && r.last.is_some_and(|f| f.range - f.top < 2.))
+        {
             self.provisional.set(false);
             r.follow(&self.list);
         }
@@ -183,18 +214,23 @@ impl Reader {
             && let Some(id) = r.place.as_ref().and_then(Place::message)
             && chat
                 .messages
-                .get(frame.at.item_ix)
+                .get(r.parked.unwrap_or(frame.at).item_ix)
                 .is_none_or(|m| m.id != id)
         {
             // Splices received while another chat was open can move a row.
             // Resolve by message identity only when its old index no longer fits.
             if let Some(ix) = chat.messages.iter().position(|m| m.id == id) {
-                self.list.scroll_to(ListOffset {
-                    item_ix: ix,
-                    ..frame.at
-                });
+                if let Some(parked) = &mut r.parked {
+                    parked.item_ix = ix;
+                } else {
+                    self.list.scroll_to(ListOffset {
+                        item_ix: ix,
+                        ..frame.at
+                    });
+                }
             } else {
                 r.place = None;
+                r.parked = None;
             }
         }
         px(r.gap)
@@ -247,9 +283,22 @@ impl Reader {
         let was_gap = r.gap;
         let mut wanted = top;
 
+        if list.is_scrollbar_dragging() {
+            r.parked = None;
+        } else if hand.is_none()
+            && !interrupted
+            && held.is_none()
+            && was_gap == 0.
+            && !r.follows(list)
+            && let Some(target) = r.hold_through_resize(bounds.size, at, top, range)
+        {
+            list.scroll_to(target);
+            repaint = true;
+        }
+
         // Keep the top region steady through a late hydration, a panel
         // resize or a disclosure. Deliberate input always takes precedence.
-        let anchor = if hand.is_none() && !list.is_scrollbar_dragging() {
+        let anchor = if r.parked.is_none() && hand.is_none() && !list.is_scrollbar_dragging() {
             held.as_ref().or(r.place.as_ref())
         } else {
             None
@@ -315,9 +364,12 @@ impl Reader {
             && r.gap == 0.
             && held.is_none()
             && !r.follows(list)
+            && r.parked.is_none()
             && ((hand == Some(true) && range - top < 2.)
                 || (old.is_some_and(|p| top > p.top) && r.seen.reached(top, now))
-                || (!interrupted && old.is_some_and(|p| p.range > range && range <= top)))
+                || (!interrupted
+                    && old
+                        .is_some_and(|p| p.size == bounds.size && p.range > range && range <= top)))
         {
             r.follow(list);
             repaint = true;
@@ -348,7 +400,7 @@ impl Reader {
             r.place = None;
         } else if let Some(place) = held {
             r.place = Some(place);
-        } else if r.place.is_none()
+        } else if (r.parked.is_none() && r.place.is_none())
             || hand.is_some()
             || list.is_scrollbar_dragging()
             || correction.is_some_and(|(distance, complete)| complete && distance.abs() < 0.5)
@@ -385,7 +437,53 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::space;
+    use super::{Frame, ListOffset, Reading, px, size, space};
+
+    #[test]
+    fn temporarily_fitting_the_viewport_does_not_discard_a_paused_anchor() {
+        let normal = size(px(330.), px(460.));
+        let tall = size(px(710.), px(1060.));
+        let at = ListOffset {
+            item_ix: 3,
+            offset_in_item: px(51.),
+        };
+        let first = ListOffset::default();
+        let frame = Frame {
+            at,
+            top: 480.,
+            range: 518.,
+            count: 8,
+            following: false,
+            running: false,
+            size: normal,
+        };
+        let mut r = Reading {
+            last: Some(frame),
+            ..Reading::default()
+        };
+        assert_eq!(r.hold_through_resize(tall, first, 0., 0.), None);
+        r.last = Some(Frame {
+            at: first,
+            size: tall,
+            top: 0.,
+            range: 0.,
+            ..frame
+        });
+        assert_eq!(r.hold_through_resize(tall, first, 0., 0.), None);
+        assert_eq!(r.hold_through_resize(normal, first, 0., 518.), Some(at));
+        r.last = Some(frame);
+        assert_eq!(r.hold_through_resize(normal, at, 480., 518.), None);
+        assert!(r.parked.is_none());
+        r.hold_through_resize(tall, first, 0., 0.);
+        r.stop();
+        assert!(r.parked.is_none());
+        r.last = Some(Frame {
+            following: true,
+            ..frame
+        });
+        r.hold_through_resize(tall, first, 0., 0.);
+        assert!(r.parked.is_none());
+    }
 
     #[test]
     fn blank_space_fills_only_below_a_real_held_position() {

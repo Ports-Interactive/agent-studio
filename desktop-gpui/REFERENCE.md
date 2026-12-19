@@ -6,7 +6,7 @@ Generated with `node desktop-gpui/qa/inventory.mjs`. The [ledger](FEATURE-PARITY
 
 The [command registry](../src-tauri/src/lib.rs#L2600) exposes 121 commands. Each host action must be routed, replaced by a platform equivalent, or accounted for in the ledger.
 
-`badges::set_pending_chat_badge`, `notifications::desktop_notification_settings`, `notifications::set_desktop_notifications`, `notifications::desktop_notification`, `updates::app_update_status`, `updates::check_app_update`, `updates::set_app_update_channel`, `updates::install_app_update`, `cli_updates::cli_update_status`, `cli_updates::set_cli_auto_update`, `cli_updates::check_cli_updates`, `cli_updates::install_cli`, `artifacts::save_artifact`, `claude_pages::claude_page`, `claude_pages::close_claude_pages`, `site_icons::site_icon`, `app_session`, `get_installation`, `discover_wsl`, `inspect_environment_clis`, `list_folders`, `worktree_folder`, `set_worktree_folder`, `create_comparison_worktrees`, `comparison_changes`, `remove_comparison_worktrees`, `manage_repository`, `detect_connection`, `share_claude_files`, `detect_environment_login`, `relay_connect`, `relay_resume`, `relay_disconnect`, `relay_request`, `load_sync_state`, `open_sync_state`, `read_sync_state_chats`, `read_checkpoint_chats`, `close_sync_state`, `stage_sync_state_chats`, `save_sync_state`, `detect_providers`, `list_models`, `read_usage`, `live_account_updates`, `background_work`, `pc_state`, `pc_history`, `resource_usage`, `pc_settings`, `set_pc_settings`, `manage_account`, `read_context`, `read_instruction_files`, `search_mentions`, `manage_mcp`, `manage_plugins`, `read_native_instructions`, `list_import_sources`, `list_importable_chats`, `import_chat`, `read_tool_output`, `read_tool_output_image`, `read_tool_output_table`, `read_tool_output_document`, `read_tool_output_file`, `read_tool_output_model`, `read_tool_output_model_file`, `read_tool_output_model_views`, `store_tool_output_model_views`, `load_workspace`, `open_workspace`, `read_workspace_chats`, `read_saved_chats`, `unsynced_chats`, `stage_workspace_chats`, `save_workspace`, `save_workspace_patch`, `store_chat_image`, `read_chat_image`, `upload_chat_images`, `drafts::load_drafts`, `drafts::save_drafts`, `run_agent`, `live_runs`, `follow_run`, `generate_title`, `cancel_title`, `generate_folder_icon`, `cancel_run`, `release_conversation`, `prune_leases`, `prune_worktrees`, `undo_files`, `answer_question`, `answer_workflow_call`, `pending_workflow_calls`, `workflow_files::workflow_file_read`, `workflow_files::workflow_file_write`, `workflow_files::workflow_file_remove`, `workflow_files::workflow_file_names`, `manage_elicitation`, `steer_run`, `sign_in`, `sign_ins`, `sign_in_code`, `cancel_sign_in`, `run_in_console`, `screens::manage_screen`, `export_workspace`, `appearance::set_window_look`, `appearance::installed_fonts`, `tray::window_behavior`, `tray::set_close_to_tray`, `shutdown::shutdown_watch`, `shutdown::set_shutdown_watch`, `shutdown::shut_down_computer`, `watchdog::window_heartbeat`, `watchdog::record_window_stall`, `watchdog::record_ipc_fallback`, `window_recovery::window_reload_ready`
+[Trace all host commands](#host-command-coverage)
 
 The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [activity](../src/lib/activity.ts), the page and [transport](../src/lib/transport.ts).
 
@@ -2920,3 +2920,131 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
 - [relay/web.ts](../relay/web.ts)
 - [relay/workflows.ts](../relay/workflows.ts) · F01, F02, F08
 - [relay/workspaces.ts](../relay/workspaces.ts)
+
+## Host command coverage
+
+Each row names the [feature ledger](FEATURE-PARITY.md) entry and a production call site, replacement or remaining gap. This index checks source references. The ledger records which behavior has run and with what data.
+
+| 1.x command | Feature | 2.0 caller or replacement |
+| --- | --- | --- |
+| `badges::set_pending_chat_badge` | H10 | [`src/workspace/notifications/desktop.rs`](src/workspace/notifications/desktop.rs) · The shell updates its taskbar overlay directly. |
+| `notifications::desktop_notification_settings` | H10 | [`alerts/src/delivery.rs`](alerts/src/delivery.rs) |
+| `notifications::set_desktop_notifications` | H10 | [`alerts/src/delivery.rs`](alerts/src/delivery.rs) |
+| `notifications::desktop_notification` | H10 | [`alerts/src/delivery.rs`](alerts/src/delivery.rs) |
+| `updates::app_update_status` | H12 | [`src/workspace/app_updates/desktop.rs`](src/workspace/app_updates/desktop.rs) |
+| `updates::check_app_update` | H12 | [`src/workspace/app_updates/desktop.rs`](src/workspace/app_updates/desktop.rs) |
+| `updates::set_app_update_channel` | H12 | [`src/workspace/app_updates/desktop.rs`](src/workspace/app_updates/desktop.rs) |
+| `updates::install_app_update` | H12 | [`src/workspace/app_updates/desktop.rs`](src/workspace/app_updates/desktop.rs) |
+| `cli_updates::cli_update_status` | H12 | [`src/workspace/providers/updates.rs`](src/workspace/providers/updates.rs) |
+| `cli_updates::set_cli_auto_update` | H12 | [`src/workspace/providers/updates.rs`](src/workspace/providers/updates.rs) |
+| `cli_updates::check_cli_updates` | H12 | [`src/workspace/providers/updates.rs`](src/workspace/providers/updates.rs) |
+| `cli_updates::install_cli` | B01 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) |
+| `artifacts::save_artifact` | D14 | [`src/workspace/content/panels.rs`](src/workspace/content/panels.rs) |
+| `claude_pages::claude_page` | D15 | [`src/workspace/content/actions.rs`](src/workspace/content/actions.rs) · A published page belongs to its account and document. |
+| `claude_pages::close_claude_pages` | D15 | [`src/workspace/content/grid.rs`](src/workspace/content/grid.rs) · The surface manager retires each closed document. |
+| `site_icons::site_icon` | D03 | [`src/workspace/prose.rs`](src/workspace/prose.rs) |
+| `app_session` | A01 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `get_installation` | A01 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `discover_wsl` | B22 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) |
+| `inspect_environment_clis` | B22 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) |
+| `list_folders` | C09 | [`src/composition/header/browser.rs`](src/composition/header/browser.rs) |
+| `worktree_folder` | C20 | [`repositories/src/controller.rs`](repositories/src/controller.rs) |
+| `set_worktree_folder` | C20 | [`repositories/src/controller.rs`](repositories/src/controller.rs) |
+| `create_comparison_worktrees` | C21 | [`repositories/src/controller/prepare.rs`](repositories/src/controller/prepare.rs) |
+| `comparison_changes` | C21 | [`repositories/src/controller/dialogs.rs`](repositories/src/controller/dialogs.rs) |
+| `remove_comparison_worktrees` | C21 | [`repositories/src/controller.rs`](repositories/src/controller.rs) |
+| `manage_repository` | C20 | [`repositories/src/controller.rs`](repositories/src/controller.rs) |
+| `detect_connection` | B02 | [`src/workspace/commands.rs`](src/workspace/commands.rs) |
+| `share_claude_files` | B10 | [`src/workspace/accounts/sharing.rs`](src/workspace/accounts/sharing.rs) · Consent belongs to one confirmed connection. |
+| `detect_environment_login` | B01 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) |
+| `relay_connect` | E02 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `relay_resume` | E02 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `relay_disconnect` | E02 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `relay_request` | E02 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `load_sync_state` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) · One reader handles legacy whole snapshots and split files. |
+| `open_sync_state` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `read_sync_state_chats` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `read_checkpoint_chats` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) · The baseline reader loads the checkpoint in batches. |
+| `close_sync_state` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `stage_sync_state_chats` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `save_sync_state` | E04 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `detect_providers` | B01 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) · The refresh checks each environment separately. |
+| `list_models` | B13 | [`src/workspace/commands.rs`](src/workspace/commands.rs) |
+| `read_usage` | G02 | [`src/workspace/usage.rs`](src/workspace/usage.rs) |
+| `live_account_updates` | G02 | [`src/workspace/usage/cache.rs`](src/workspace/usage/cache.rs) |
+| `background_work` | A15 | [`src/workspace/work.rs`](src/workspace/work.rs) |
+| `pc_state` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
+| `pc_history` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
+| `resource_usage` | F10 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
+| `pc_settings` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
+| `set_pc_settings` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
+| `manage_account` | G04 | **Open** · The relay dispatches account actions. The reset-credit control is still being integrated. |
+| `read_context` | B18 | [`src/contexts/inventory.rs`](src/contexts/inventory.rs) |
+| `read_instruction_files` | B18 | [`src/contexts/inventory.rs`](src/contexts/inventory.rs) |
+| `search_mentions` | C17 | [`src/composition/completion.rs`](src/composition/completion.rs) |
+| `manage_mcp` | B21 | [`src/contexts/session/management.rs`](src/contexts/session/management.rs) |
+| `manage_plugins` | B20 | [`src/contexts/session/plugins.rs`](src/contexts/session/plugins.rs) |
+| `read_native_instructions` | B19 | [`src/contexts/session.rs`](src/contexts/session.rs) |
+| `list_import_sources` | A07 | [`src/workspace/revisions.rs`](src/workspace/revisions.rs) |
+| `list_importable_chats` | A07 | [`src/workspace/revisions.rs`](src/workspace/revisions.rs) |
+| `import_chat` | A07 | [`src/workspace/revisions.rs`](src/workspace/revisions.rs) |
+| `read_tool_output` | D07 | [`src/history/results.rs`](src/history/results.rs) |
+| `read_tool_output_image` | D17 | [`src/history/results.rs`](src/history/results.rs) |
+| `read_tool_output_table` | D20 | [`src/workspace/content/files/retained.rs`](src/workspace/content/files/retained.rs) |
+| `read_tool_output_document` | D20 | [`src/workspace/content/files/retained.rs`](src/workspace/content/files/retained.rs) |
+| `read_tool_output_file` | D17 | [`surfaces/src/request.rs`](surfaces/src/request.rs) |
+| `read_tool_output_model` | D19 | [`surfaces/src/request.rs`](surfaces/src/request.rs) |
+| `read_tool_output_model_file` | D19 | [`surfaces/src/request.rs`](surfaces/src/request.rs) |
+| `read_tool_output_model_views` | D19 | [`surfaces/src/request.rs`](surfaces/src/request.rs) |
+| `store_tool_output_model_views` | D19 | [`surfaces/src/request.rs`](surfaces/src/request.rs) |
+| `load_workspace` | A03 | [`service/src/storage.rs`](service/src/storage.rs) · The reader handles a legacy whole workspace or indexed parts. |
+| `open_workspace` | A03 | [`service/src/storage.rs`](service/src/storage.rs) |
+| `read_workspace_chats` | A03 | [`service/src/storage.rs`](service/src/storage.rs) |
+| `read_saved_chats` | A04 | [`src/portability/transfer.rs`](src/portability/transfer.rs) |
+| `unsynced_chats` | E04 | [`bridge/src/actor.rs`](bridge/src/actor.rs) · The initial workspace seed is compared to the baseline. Later revisions supply changed IDs. |
+| `stage_workspace_chats` | A03 | [`domain/src/encoding.rs`](domain/src/encoding.rs) |
+| `save_workspace` | A03 | [`domain/src/encoding.rs`](domain/src/encoding.rs) · The writer stages changed chat files and publishes a manifest. |
+| `save_workspace_patch` | A03 | [`domain/src/encoding.rs`](domain/src/encoding.rs) |
+| `store_chat_image` | C19 | [`src/workspace/media.rs`](src/workspace/media.rs) |
+| `read_chat_image` | C19 | [`src/portability/transfer.rs`](src/portability/transfer.rs) |
+| `upload_chat_images` | E10 | [`bridge/src/native.rs`](bridge/src/native.rs) |
+| `drafts::load_drafts` | C13 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `drafts::save_drafts` | C13 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `run_agent` | A08 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `live_runs` | A10 | [`src/workspace/window.rs`](src/workspace/window.rs) |
+| `follow_run` | A10 | [`src/workspace/native.rs`](src/workspace/native.rs) |
+| `generate_title` | A13 | [`src/workspace/naming.rs`](src/workspace/naming.rs) |
+| `cancel_title` | A13 | [`src/workspace/naming.rs`](src/workspace/naming.rs) |
+| `generate_folder_icon` | A13 | [`src/composition/header/icons.rs`](src/composition/header/icons.rs) |
+| `cancel_run` | A08 | [`src/workspace/conversations.rs`](src/workspace/conversations.rs) |
+| `release_conversation` | B11 | [`src/workspace/flows/host.rs`](src/workspace/flows/host.rs) |
+| `prune_leases` | F12 | [`host/src/client.rs`](host/src/client.rs) |
+| `prune_worktrees` | C20 | [`host/src/client.rs`](host/src/client.rs) |
+| `undo_files` | D08 | [`src/workspace/revisions.rs`](src/workspace/revisions.rs) |
+| `answer_question` | D09 | [`src/interview/model.rs`](src/interview/model.rs) |
+| `answer_workflow_call` | F08 | [`workflow-engine/src/service/tools.rs`](workflow-engine/src/service/tools.rs) |
+| `pending_workflow_calls` | F08 | [`workflow-engine/src/service/tools.rs`](workflow-engine/src/service/tools.rs) |
+| `workflow_files::workflow_file_read` | F07 | [`workflow-engine/src/store/local.rs`](workflow-engine/src/store/local.rs) |
+| `workflow_files::workflow_file_write` | F07 | [`workflow-engine/src/store/local.rs`](workflow-engine/src/store/local.rs) |
+| `workflow_files::workflow_file_remove` | F07 | [`workflow-engine/src/store/local.rs`](workflow-engine/src/store/local.rs) |
+| `workflow_files::workflow_file_names` | F07 | [`workflow-engine/src/store/local.rs`](workflow-engine/src/store/local.rs) |
+| `manage_elicitation` | D10 | [`src/interview/model.rs`](src/interview/model.rs) |
+| `steer_run` | C15 | [`src/composition/delivery.rs`](src/composition/delivery.rs) |
+| `sign_in` | B04 | [`src/workspace/logins.rs`](src/workspace/logins.rs) |
+| `sign_ins` | B04 | [`src/workspace/commands.rs`](src/workspace/commands.rs) |
+| `sign_in_code` | B04 | [`src/workspace/logins.rs`](src/workspace/logins.rs) |
+| `cancel_sign_in` | B04 | [`src/workspace/logins.rs`](src/workspace/logins.rs) |
+| `run_in_console` | D04 | [`src/workspace/content.rs`](src/workspace/content.rs) |
+| `screens::manage_screen` | D21 | [`src/workspace/content/actions.rs`](src/workspace/content/actions.rs) |
+| `export_workspace` | A05 | [`src/portability/transfer.rs`](src/portability/transfer.rs) · The archive writer streams selected chats and pictures. |
+| `appearance::set_window_look` | H02 | [`src/appearance/device.rs`](src/appearance/device.rs) · Device settings drive window chrome. |
+| `appearance::installed_fonts` | H03 | [`src/appearance/fonts.rs`](src/appearance/fonts.rs) · GPUI and browser adapters supply local family names. |
+| `tray::window_behavior` | H08 | [`src/workspace/settings.rs`](src/workspace/settings.rs) · The shell owns this preference. |
+| `tray::set_close_to_tray` | H08 | [`src/workspace/settings.rs`](src/workspace/settings.rs) · The shell persists changes to this preference. |
+| `shutdown::shutdown_watch` | H09 | [`alerts/src/watch.rs`](alerts/src/watch.rs) |
+| `shutdown::set_shutdown_watch` | H09 | [`alerts/src/watch.rs`](alerts/src/watch.rs) |
+| `shutdown::shut_down_computer` | H09 | [`alerts/src/watch.rs`](alerts/src/watch.rs) |
+| `watchdog::window_heartbeat` | H11 | [`src/workspace/window.rs`](src/workspace/window.rs) · The native watchdog follows window health. |
+| `watchdog::record_window_stall` | H11 | [`platform/src/shell.rs`](platform/src/shell.rs) · The shell records stalled calls locally. |
+| `watchdog::record_ipc_fallback` | H11 | [`host/src/client.rs`](host/src/client.rs) · Numbered channels replace WebView IPC. There is no HTTP fallback. |
+| `window_recovery::window_reload_ready` | H11 | [`src/workspace/window.rs`](src/workspace/window.rs) · Rebuild the controller with live feeds preserved. |

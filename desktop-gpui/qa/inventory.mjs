@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
+import { coverage } from './command-coverage.mjs';
 
 process.chdir(fileURLToPath(new URL('../../', import.meta.url)));
 const files = execFileSync(
@@ -63,7 +64,7 @@ lines.push(
     commands.length +
     ' commands. Each host action must be routed, replaced by a platform equivalent, or accounted for in the ledger.',
   '',
-  list(commands),
+  '[Trace all host commands](#host-command-coverage)',
   '',
   'The [RunEvent union](../src/lib/domain.ts#L499) has ' +
     events.length +
@@ -122,6 +123,7 @@ for (const [title, matches] of groups) {
   console.log(title, found.length);
   lines.push('');
 }
+lines.push(...coverage(commands, rows), '');
 const rendered = lines.join('\n');
 if (process.argv.includes('--check')) {
   assert.equal(read('desktop-gpui/REFERENCE.md'), rendered, 'Regenerate desktop-gpui/REFERENCE.md');

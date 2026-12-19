@@ -1,45 +1,9 @@
 //! A heartbeat identifies an account by connection id. Retire cached results
 //! if an incoming roster removes that connection or changes who owns it.
-use studio_domain::{Connection, Fleet, Properties};
-
-fn same_profile(before: &Connection, after: &Connection) -> bool {
-    before.id == after.id
-        && before.account_id == after.account_id
-        && before.environment_id == after.environment_id
-        && before.profile == after.profile
-        && before.terminal_login() == after.terminal_login()
-}
-
-fn same_login(old: &Fleet, new: &Fleet, before: &Connection) -> bool {
-    let Some(after) = new.connection(&before.id) else {
-        return false;
-    };
-    if !same_profile(before, after)
-        || old.account(&before.account_id).map(|a| a.provider)
-            != new.account(&after.account_id).map(|a| a.provider)
-        || !same_profile(old.login_owner(before), new.login_owner(after))
-    {
-        return false;
-    }
-    old.environment(&before.environment_id)
-        .zip(new.environment(&after.environment_id))
-        .is_some_and(|(a, b)| {
-            a.computer_id == b.computer_id
-                && a.platform == b.platform
-                && a.string("discoveredOn") == b.string("discoveredOn")
-                && a.string("distribution") == b.string("distribution")
-        })
-}
+use studio_domain::Fleet;
 
 pub(super) fn invalidated(old: &Fleet, new: &Fleet) -> Vec<String> {
-    if old == new {
-        return Vec::new();
-    }
-    old.connections
-        .iter()
-        .filter(|c| !same_login(old, new, c))
-        .map(|c| c.id.clone())
-        .collect()
+    old.retired_logins(new)
 }
 
 #[cfg(test)]
@@ -78,6 +42,9 @@ mod tests {
             .extra
             .insert("distribution".into(), json!("Second"));
         assert_eq!(invalidated(&original, &current), ["b"]);
+        let mut changed_host = original.clone();
+        changed_host.environments[0].platform = "linux".into();
+        assert_eq!(invalidated(&original, &changed_host), ["a", "b"]);
         let mut moved = original.clone();
         moved.environments[1]
             .extra

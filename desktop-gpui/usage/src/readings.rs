@@ -91,6 +91,15 @@ impl UsageReadings {
         self.readings.len() != n
     }
 
+    /// Drop all model readings when an existing connection id changes owner.
+    /// A later answer must be matched to its original request by the caller.
+    pub fn forget_connection(&mut self, id: &str) {
+        self.readings
+            .retain(|_, row| row.connection_id.as_deref() != Some(id));
+        self.latest.remove(id);
+        self.retired.retain(|(owner, _)| owner != id);
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

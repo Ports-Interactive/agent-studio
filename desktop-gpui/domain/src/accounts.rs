@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 mod computer;
+mod identity;
 mod labels;
 pub use computer::{ComputerChange, ComputerEdit};
 

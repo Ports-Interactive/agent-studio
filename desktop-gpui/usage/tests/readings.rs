@@ -245,3 +245,32 @@ fn disconnect_drops_only_stale_limit_slots_without_waiting_for_another_sample() 
     assert_eq!(shown.expected(Provider::Codex, "new"), Some(vec![]));
     assert_eq!(shown.expected(Provider::Claude, "new"), None);
 }
+
+#[test]
+fn retiring_one_login_drops_all_its_models_and_live_revisions_only() {
+    let target = new_id();
+    let peer = new_id();
+    let mut readings = UsageReadings::default();
+    for id in [&target, &peer] {
+        for model in ["regular", "spark"] {
+            assert!(readings.insert(&settings(Provider::Codex, model, id), baseline(id)));
+        }
+        assert!(readings.update(event(id, &new_id())).unwrap());
+    }
+    let stale = readings.revision(&target).unwrap().clone();
+    let peer_revision = readings.revision(&peer).unwrap().clone();
+    let scope = settings(Provider::Codex, "regular", &target);
+    readings.forget_connection(&target);
+    assert!(readings.revision(&target).is_none());
+    assert!(readings.get(&scope).is_none());
+    assert_eq!(readings.raw().len(), 2);
+    assert!(
+        readings
+            .raw()
+            .values()
+            .all(|s| s.connection_id.as_ref() == Some(&peer))
+    );
+    assert_eq!(readings.revision(&peer), Some(&peer_revision));
+    assert!(!readings.insert_if_current(&scope, baseline(&target), Some(&stale)));
+    assert!(readings.insert_if_current(&scope, baseline(&target), None));
+}

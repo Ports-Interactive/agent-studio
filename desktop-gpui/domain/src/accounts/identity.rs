@@ -2,6 +2,7 @@
 //! outstanding. Labels, colors, tools and shared instructions do not change
 //! which login owns the account. Changing any part of a WSL loan does.
 use crate::{Connection, Fleet, Properties};
+use std::collections::{HashMap, HashSet};
 
 fn same_profile(before: &Connection, after: &Connection) -> bool {
     before.id == after.id
@@ -41,6 +42,54 @@ impl Fleet {
         }
         same_environment(self, next, &before.environment_id)
             && (owner.id == before.id || same_environment(self, next, &owner.environment_id))
+    }
+
+    /// Local profiles whose processes or shared instructions can no longer
+    /// be trusted until the receiving computer saves the new fleet. A label
+    /// change preserves both readiness and account usage. A context edit
+    /// requires rechecking affected profiles while their usage remains valid.
+    pub fn changed_profiles(&self, after: &Self, retired: &[String], host: &str) -> Vec<String> {
+        if self == after {
+            return Vec::new();
+        }
+        let mut changed = retired.iter().map(String::as_str).collect::<HashSet<_>>();
+        let mut dependents = HashMap::<&str, Vec<&str>>::new();
+        for c in &after.connections {
+            if after.host_of(&c.environment_id) != host {
+                continue;
+            }
+            if self.connection(&c.id).is_none_or(|old| {
+                old.get("sharedContext") != c.get("sharedContext")
+                    || old.get("sharedContextConnectionId") != c.get("sharedContextConnectionId")
+            }) {
+                changed.insert(&c.id);
+            }
+            for owner in [
+                c.get("sharedContextConnectionId").as_str(),
+                after.lender(c).map(|p| p.id.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                dependents.entry(owner).or_default().push(&c.id);
+            }
+        }
+        // Every component of an authority grant can retire, including the
+        // context source's lender. Imported cyclic references terminate here.
+        let mut todo = changed.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = todo.pop() {
+            for &child in dependents.get(id).into_iter().flatten() {
+                if changed.insert(child) {
+                    todo.push(child);
+                }
+            }
+        }
+        after
+            .connections
+            .iter()
+            .filter(|c| changed.contains(c.id.as_str()) && after.host_of(&c.environment_id) == host)
+            .map(|c| c.id.clone())
+            .collect()
     }
 
     pub fn retired_logins(&self, next: &Self) -> Vec<String> {

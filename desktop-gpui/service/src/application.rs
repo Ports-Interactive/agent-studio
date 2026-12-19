@@ -289,9 +289,11 @@ impl Controller {
                 self.drafts = staged;
                 self.received(changes_id)?;
                 if shared.is_some() && before.fleet != self.store.meta.fleet {
-                    self.inventory
-                        .recheck_owners(&before.fleet, &self.store.meta.fleet);
-                    for id in before.fleet.retired_logins(&self.store.meta.fleet) {
+                    for id in self.inventory.recheck_owners(
+                        &before.fleet,
+                        &self.store.meta.fleet,
+                        &self.environment,
+                    ) {
                         self.maintenance.retire_login(&id);
                         self.flows.retire_login(&id)?;
                     }

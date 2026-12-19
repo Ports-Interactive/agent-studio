@@ -1,8 +1,8 @@
 //! The native host resolves CLI permissions from the last *saved* fleet.
 //! A viewer can change the selected context while another save is in flight.
 //! Rechecking on the relay event would still inspect the retired profile.
-use std::collections::{HashMap, HashSet};
-use studio_domain::{Fleet, Properties};
+use std::collections::HashMap;
+use studio_domain::Fleet;
 
 #[derive(Default)]
 pub(in crate::workspace) struct PendingProfiles {
@@ -24,47 +24,9 @@ impl PendingProfiles {
         host: &str,
         revision: u64,
     ) -> Vec<String> {
-        if before == after {
-            return Vec::new();
-        }
-        let mut changed = retired.iter().map(String::as_str).collect::<HashSet<_>>();
-        let mut dependents = HashMap::<&str, Vec<&str>>::new();
-        for c in &after.connections {
-            if after.host_of(&c.environment_id) != host {
-                continue;
-            }
-            if before.connection(&c.id).is_none_or(|old| {
-                old.get("sharedContext") != c.get("sharedContext")
-                    || old.get("sharedContextConnectionId") != c.get("sharedContextConnectionId")
-            }) {
-                changed.insert(&c.id);
-            }
-            for owner in [
-                c.get("sharedContextConnectionId").as_str(),
-                after.lender(c).map(|p| p.id.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                dependents.entry(owner).or_default().push(&c.id);
-            }
-        }
-        // Every component of an authority grant can retire, including the
-        // context source's lender. Imported cyclic references terminate here.
-        let mut todo = changed.iter().copied().collect::<Vec<_>>();
-        while let Some(id) = todo.pop() {
-            for &child in dependents.get(id).into_iter().flatten() {
-                if changed.insert(child) {
-                    todo.push(child);
-                }
-            }
-        }
-        let mut local = Vec::new();
-        for c in &after.connections {
-            if changed.contains(c.id.as_str()) && after.host_of(&c.environment_id) == host {
-                self.changed.insert(c.id.clone(), revision);
-                local.push(c.id.clone());
-            }
+        let local = before.changed_profiles(after, retired, host);
+        for id in &local {
+            self.changed.insert(id.clone(), revision);
         }
         local
     }

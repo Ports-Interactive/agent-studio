@@ -36,52 +36,37 @@ impl Default for Inventory {
 impl Inventory {
     /// A remote edit can move a connection to a new profile before the next
     /// CLI check. Never advertise the previous account's login or usage.
-    pub fn recheck_owners(&mut self, before: &Fleet, after: &Fleet) {
+    pub fn recheck_owners(&mut self, before: &Fleet, after: &Fleet, host: &str) -> Vec<String> {
         // A source edit can require a different on-disk profile even if
         // the account's limits are still valid. Recheck only after its save.
         self.stale |= self.busy;
+        let retired = before.retired_logins(after);
         self.awaiting_login
             .retain(|id| after.connection(id).is_some());
-        self.awaiting_login.extend(
-            after
-                .connections
-                .iter()
-                .filter(|c| !before.same_login(after, &c.id))
-                .map(|c| c.id.clone()),
-        );
-        self.statuses.retain(|id, _| {
-            before.same_login(after, id)
-                && before.connection(id).is_some_and(|old| {
-                    after.connection(id) == Some(old)
-                        && old
-                            .extra
-                            .get("sharedContextConnectionId")
-                            .and_then(Value::as_str)
-                            .filter(|source| {
-                                before.connection(source).is_some()
-                                    || after.connection(source).is_some()
-                            })
-                            .is_none_or(|source| before.same_login(after, source))
-                })
-        });
+        for id in before.changed_profiles(after, &retired, host) {
+            self.statuses.remove(&id);
+            if !before.same_login(after, &id) {
+                self.awaiting_login.insert(id);
+            }
+        }
         let now = millis();
         self.retired
             .retain(|_, at| now.saturating_sub(*at) <= 180_000);
-        self.updates.retain(|id, value| {
-            if before.same_login(after, id) {
-                return true;
-            }
+        for id in &retired {
+            self.statuses.remove(id);
             // A live record already queued by a retired child can arrive
             // after a new profile gets the same connection id.
-            if let (Some(epoch), Some(at)) = (
-                value["epoch"].as_str(),
-                value["snapshot"]["checkedAt"].as_u64(),
-            ) {
+            if let Some(value) = self.updates.remove(id)
+                && let (Some(epoch), Some(at)) = (
+                    value["epoch"].as_str(),
+                    value["snapshot"]["checkedAt"].as_u64(),
+                )
+            {
                 self.retired
                     .insert((id.clone(), epoch.into()), at.saturating_mul(1000));
             }
-            false
-        });
+        }
+        retired
     }
 
     fn accepts(&self, id: &str, value: &Value) -> bool {
@@ -301,7 +286,10 @@ mod tests {
         after.connections.retain(|c| c.id != "removed");
         after.connections[1].profile = "isolated".into();
         after.connections[2].account_id = "new".into();
-        current.recheck_owners(&before, &after);
+        assert_eq!(
+            current.recheck_owners(&before, &after, "computer"),
+            ["removed", "retargeted", "switched"]
+        );
         assert_eq!(current.statuses.len(), 1);
         assert_eq!(current.updates.len(), 1);
         assert!(current.statuses.contains_key("kept") && current.updates.contains_key("kept"));
@@ -337,7 +325,11 @@ mod tests {
         context.connections[0]
             .extra
             .insert("sharedContextConnectionId".into(), json!("second"));
-        inventory.recheck_owners(&original, &context);
+        assert!(
+            inventory
+                .recheck_owners(&original, &context, "computer")
+                .is_empty()
+        );
         assert!(inventory.stale);
         assert!(!inventory.statuses.contains_key("first"));
         assert!(inventory.statuses.contains_key("second"));
@@ -346,11 +338,31 @@ mod tests {
         inventory
             .statuses
             .insert("first".into(), json!({"auth":"ready"}));
-        let mut replacement = context.clone();
+        // An unchanged consumer also depends on its source's own context.
+        let mut source = context.clone();
+        source.connections[1]
+            .extra
+            .insert("sharedContext".into(), json!("none"));
+        assert!(
+            inventory
+                .recheck_owners(&context, &source, "computer")
+                .is_empty()
+        );
+        assert!(inventory.statuses.is_empty());
+        assert_eq!(inventory.updates.len(), 2);
+        for id in ["first", "second"] {
+            inventory
+                .statuses
+                .insert(id.into(), json!({"auth":"ready"}));
+        }
+        let mut replacement = source.clone();
         replacement.connections[1]
             .extra
             .insert("terminalLogin".into(), json!(true));
-        inventory.recheck_owners(&context, &replacement);
+        assert_eq!(
+            inventory.recheck_owners(&source, &replacement, "computer"),
+            ["second"]
+        );
         assert!(
             inventory.statuses.is_empty(),
             "The dependent profile needs rechecking too"
@@ -362,7 +374,10 @@ mod tests {
             !inventory.accepts("second", &fresh),
             "The new profile is not saved yet"
         );
-        inventory.recheck_owners(&replacement, &context);
+        assert_eq!(
+            inventory.recheck_owners(&replacement, &context, "computer"),
+            ["second"]
+        );
         assert!(
             inventory.stale,
             "A→B→A cannot authorize the original inspection"

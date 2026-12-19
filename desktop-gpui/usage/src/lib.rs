@@ -1,5 +1,6 @@
 //! Shared account readings and decisions for desktop, Viewer and workflow runs.
 //! Time and account identity are explicit inputs. No polling, credentials or storage IO.
+mod account;
 mod balance;
 mod cache;
 mod claude;
@@ -19,6 +20,7 @@ mod time;
 mod tools;
 mod windows;
 mod worker;
+pub use account::*;
 pub use balance::*;
 pub use cache::*;
 pub use claude::*;

@@ -302,3 +302,60 @@ fn a_live_account_change_drops_the_inflight_check_without_dropping_other_logins(
     assert!(m.answered("new", &ready(&id, now)));
     assert_eq!(m.step(&chat, &id, now), quota::ContinueStep::Send);
 }
+
+#[test]
+fn a_rewound_user_continuation_rejects_a_pending_reset_check_on_the_executor() {
+    let now = millis();
+    let (pc, env, account, conn) = (new_id(), new_id(), new_id(), new_id());
+    let mut store = studio_domain::Store::default();
+    store.meta_mut().fleet = decode(json!({
+        "computers":[{"id":pc,"name":"Fixture"}],
+        "environments":[{"id":env,"computerId":pc,"platform":"linux","name":"Local"}],
+        "accounts":[{"id":account,"name":"Fixture","provider":"codex","purpose":"work"}],
+        "connections":[{"id":conn,"environmentId":env,"accountId":account,"profile":"isolated"}],
+    }))
+    .unwrap();
+    let mut chat = limited(now);
+    chat.settings.connection_id = Some(conn.clone());
+    Arc::make_mut(&mut chat.messages[0]).settings = Some(chat.settings.clone());
+    chat.messages
+        .insert(0, Arc::new(Message::user("Original".into(), now - 100)));
+    let id = chat.id.clone();
+    let mut m = Maintenance::default();
+    m.track(&chat, now);
+    assert!(m.limits.contains(&id));
+    queue_probe(&mut m, &chat, "old", now);
+    store.insert(chat).unwrap();
+
+    let run = store
+        .start(
+            &id,
+            Some(Input::from("Replacement")),
+            RunOptions::default(),
+            now + 1,
+        )
+        .unwrap();
+    store
+        .finish(&run.run_id, Status::Complete, None, Some(200), now + 201)
+        .unwrap();
+    store.saved(store.revision());
+
+    // Receive the phone's newer history before the next maintenance tick.
+    // A request key that checked only the last reply id would match again.
+    let mut remote = store.get(&id).unwrap().clone();
+    let removed = remote.messages.split_off(2);
+    remote.extra.insert("historyRevision".into(), json!(1));
+    remote
+        .extra
+        .insert("rewind".into(), json!({"removed": removed}));
+    store
+        .receive(None, vec![Arc::new(remote)], &[], Default::default(), true)
+        .unwrap();
+    let rewound = store.get(&id).unwrap();
+    assert_eq!(rewound.messages.len(), 2);
+    assert_eq!(rewound.messages[1].get("autoContinue")["off"], true);
+    m.track(rewound, now + 500);
+    assert!(!m.answered("old", &ready(&conn, now + 501)));
+    assert!(!m.limits.contains(&id));
+    assert_eq!(m.step(rewound, &conn, now + 501), quota::ContinueStep::Wait);
+}

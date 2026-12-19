@@ -14,12 +14,70 @@ Desktop and paired Viewer share these GPUI controls. The sidebar mounts once the
 
 ## Behavior
 
-- `navigation_rows` caches a projection by navigation revision, draft revision and tab. The uniform list renders rows in view. Search uses the title, computer, account, provider, model, folder and Markdown blocks. A new search or workspace invalidates pending results. Visible queries refresh when a conversation or its metadata changes. Unchanged transcripts reuse matches through weak references. A browser search gives the event loop turns while walking a large list.
+- `navigation_rows` caches a projection by navigation revision, scratch membership and placement, and tab. An active query also checks changes to draft text. The visible row reads its current label and draft indicator without regrouping the list on every keystroke. `geometry.rs` shares cumulative, pixel-snapped offsets between the virtual list, focus, long press, menus, scrollbars and delivery wires. Search uses the title, computer, account, provider, model, folder and Markdown blocks. A new search or workspace invalidates pending results. Visible queries refresh when a conversation or its metadata changes. Unchanged transcripts reuse matches through weak references. A browser search gives the event loop turns while walking a large list.
 - Arrow, Home and End keys focus rows. Alt plus an arrow moves a peer, and Shift+F10 opens the menu for a focused row. The root key handler routes menu keys through `nav_menu_key` before the composer. The touch layout keeps archive actions on the row and supports ordering by context menu. Running replies retain their place.
 - A due usage reset on a due snooze yields one Limit reset card. Open leaves it in place. Continue resumes the held conversation. Dismiss disables the held continuation and clears the due snooze. An ordinary reminder still offers Snooze again.
 - The row reads message indices cached by navigation revision. An in-place stream update reads the current reply through that index. A pending question takes precedence over other activity marks. A plan count stays beside the clock. The heading distinguishes blocking questions from asynchronous requests the provider continues past.
 - A paint checks the visible window and list clipping before requesting the next mark frame. The question and monitor traces sleep during the still part of their cycles. Removing the animation preference or selecting reduced motion preserves a stationary status. A delivery wire joins the model mark or active bar, clamps at the list boundary and preserves each sender and recipient when several chats share a comparison row.
 - A manual compaction has its own small status rows. Automatic compactions remain in Work history. An interrupted compaction whose last marker is still running is explicitly unconfirmed.
+
+## New conversations from a group
+
+The computer plus opens Standalone on the computer's first environment. The project plus works both in Active and History. The app session can have a different recorder from the project owner. `groups.rs` groups sessions by start time, shows the recording machine and adds a separate machine label to folders where needed. `composition/header/places.rs` resolves the project independently of that label. An existing Windows chat in a WSL folder keeps its host. A new scratch normalizes its target to the distribution, including recognized Windows share paths. The folder and execution host must belong to the selected computer. An unavailable group stays visible with its action disabled.
+
+The grouped test uses two computers with a North folder each, a session recorded by the second, then a new scratch in the first. It checks the computer, environment, path and optional account in the saved draft through the disposable relay. It clears the draft and repeats on Standalone before checking that the session still has the same chats. The Windows and Linux identities in this test are simulated. The WSL mapping tests use synthetic fleet records.
+
+## Finding and opening rows
+
+Opening a filtered hit reveals its previously folded computer and
+folder. The same rule works for History and pinned sections. Opening a
+reminder leaves the reminder list in Active, even when its conversation
+lives in History. An explicit plus clears a filter and reveals the target
+project. An automatic fallback after moving the last chat to History
+keeps the filter. Navigation skips workflow-owned conversations.
+
+The panel remains reachable while the active section is empty. Its
+status distinguishes no results, no active conversations and no history.
+Arrow keys move between tabs, Down enters the panel, and Shift+Tab
+returns to the selected tab. A focused conversation is followed by its
+Archive or Discard action and then, on desktop, the additional actions.
+`follow.rs` uses one shared focus handle for the replacement row. After
+an archive it prefers the new open chat when appropriate, then the chat
+now at the same ordinal, the previous one or the selected tab. After
+handling a reminder it focuses the next Open action of the same kind.
+Dismissed context menus return to their initiating chat. Keyboard
+selection of the whole panel remains independent from direct row focus.
+
+`--sidebar-keys` creates three independent chats and three due reminders
+through the disposable relay. It checks Shift+F10 and Escape, Tab and
+Shift+Tab, archiving using Enter and pointer, reminder dismissal,
+rescheduling, an empty Active panel, History and restoration of the
+unsent draft. Windows checks use the hidden desktop's real UI Automation
+focus. Browser checks inspect the focused element in the GPUI semantic
+tree and `aria-current` on the open conversation. The Windows journey
+also cancels a snooze through the focused History chat's menu.
+
+### Search refresh and empty results
+
+In an accessibility journey, “No matches” could disappear between a
+successful wait and a count of the status. An unchanged search query
+keeps the current results while a new navigation revision is scanned.
+Only the first scan announces “Searching…”. A new query replaces the search
+generation and drops the old selection. Publishing a refresh checks
+metadata identity and, if navigation changed, each chat snapshot.
+A late response cannot bring back a deleted conversation or attach an
+old result to a new conversation with the same ID.
+
+## Reordering
+
+`drag.rs` lifts a row after 5 px of vertical travel. Folder and computer headers move with their descendants. `lift.rs` follows the original grab point, crosses a peer at its center and opens space for it over 180 ms. `layer.rs` uses the list's clip and paints only rows intersecting the displaced viewport. While a pointer is near an edge there is at most one queued continuation. Escape, a lost pointer or a changed layout cancels the gesture. A drop applies the order immediately, then lets the rows settle over 120 ms. The Svelte handler waits for a CSS transition before saving. Saving at release keeps a window close or tab change from losing the intended edit. Reduced motion skips both transitions. Long press on touch and Shift+F10 on the keyboard expose the same peer order.
+
+The first layout grouped every row into identical slots, which made the desktop computer headings too tall and omitted gaps between groups. The replacement keeps 28 px desktop computer headings, 30 px chats and 14 px group margins. Phone controls preserve 44 px hit regions. The desktop scroll thumb stays visible. The list and scrollbar share an explicitly inset parent. An earlier absolute child with an automatic origin put the thumb below the list, over the footer. The grouped driver now compares the thumb at both ends and clicks inside its track. Opening the workspace requests a local Screens summary. Remote computers remain lazy until the shelf opens or another feature requests their summaries.
+
+With reduced motion the adjacent pin can arrive in its new slot while the
+grabbed pin still reflects the previous pointer sample. The browser
+journey waits for both measured bounds before checking the grab offset
+with the same tolerance as on the animated path.
 
 ## Deletion and concurrent sync
 
@@ -37,6 +95,8 @@ cargo test --release --locked -p studio-domain
 cargo test --locked --manifest-path bridge/Cargo.toml --lib
 node qa/workspace-native.mjs --sidebar
 node qa/workspace-native.mjs --sidebar-groups
+node qa/workspace-native.mjs --first-send
+node qa/workspace-native.mjs --sidebar-keys
 node qa/workspace-native.mjs --navigation
 node qa/workspace-native.mjs --limits
 node qa/workspace-native.mjs --paired-limits
@@ -45,7 +105,9 @@ node qa/workspace-native.mjs --alerts
 
 The sidebar journey uses real control bounds. Its browser check compares decoded device pixels of the compacting mark. It requires a painted icon and a moving frame, then identical pixels with reduced motion. A timer changing width can move a stationary icon, so the test uses matching bounds. The keyboard driver clicks the search field directly because the workspace shortcut is Ctrl+K and the hidden desktop helper's `search` sends Ctrl+F. Stop intentionally waits half a second after replacing another action.
 
-The grouped journey seeds 112 conversations in an isolated loopback workspace. It includes the 1.x heavy workspace with all its replies and changes, Windows and Linux-shaped locations, pins, overlapping project names and a long group. It verifies keyboard and pointer ordering, holding a folder on Chromium, dragging past the visible rows, grouping two computers by an app session, and the exact two 17-turn message matches on desktop and both emulated phones. A second synthetic client renames the matches under the active filter. The first attempt pressed a second header using its pre-collapse position and opened a conversation. The driver now verifies the folded geometry before pressing the relocated header and targets the scrolling pane inside its bottom edge.
+The grouped journey checks measured hit regions, grab offsets, pin cancellation with Escape and pointer loss, real hidden-desktop drags, reduced motion and the movement of a whole expanded project. It seeds 112 conversations in an isolated loopback workspace. It includes the 1.x heavy workspace with all its replies and changes, Windows and Linux-shaped locations, pins, overlapping project names and a long group. It verifies keyboard and pointer ordering, holding a folder on Chromium, dragging past the visible rows, grouping two computers by an app session, and the exact two 17-turn message matches on desktop and both emulated phones. A second synthetic client renames the matches under the active filter. The first attempt pressed a second header using its pre-collapse position and opened a conversation. The driver now verifies the folded geometry before pressing the relocated header and targets the scrolling pane inside its bottom edge.
+
+A single paired rerun failed at `Pair desktop` after replacing the editor. The former driver assumed focus and clicked 30 pixels above the pair action. The new driver waits for the form, checks the hidden application's keyboard focus, leaves the default URL selected for replacement and locates the key editor through its own measured bounds. The original rejection was not enough to establish whether any one input was missed.
 
 The reset journey starts with two archived, held resets with due snoozes. It checks distinct 44-pixel touch regions and dismissal of both kinds of reminder, cancellation of a different chat after the phone dismissed one, history, a phone-confirmed deletion, desktop cancel and confirmation, and preservation of the other chat on disk and on both replicas. The original stale-upsert failure appeared in the disposable product-W9pGT7 run. Targeted regressions include deleting during a save, re-creating the same ID, acknowledging an older revision, replaying an earlier poll and permitting a later update.
 
@@ -53,7 +115,7 @@ The reset journey starts with two archived, held resets with due snoozes. It che
 
 The Viewer draws the conversation sidebar as a drawer through 650 CSS pixels. At 651–760 it is pinned beside an unframed conversation. At 761 and above the conversation uses the same 12px gutters as a 1.x card. The 4px resize grip sits inside that leading gutter. Toolbar actions in a card fold at the reference 40em, earlier for large text. With the sidebar pinned and the viewport short (touch input, landscape, at most 500px high), the composer and action menu keep their phone behavior. Tapping Write a message expands the editor. Tapping outside returns to the resting composer and retains the draft. This is an intentional improvement to the 1.x 844×390 layout, where a three-line editor left little besides the reply footer in view. A conventional desktop keeps its editor and Enter behavior.
 
-`swipe.rs` implements the single-finger edge, axis lock, release speed and distance rules in the 1.x drawer. `pointer.rs` observes the raw movement before GPUI axis locking and prediction. A second finger and browser cancellation roll back to the prior state. A claimed pan consumes pointerup to prevent the GPUI recognizer treating the next tap as a request to stop a fling. The rationale and removal check are in `vendor/gpui_platform_web/PATCHES.md`. `gesture.rs` keeps navigation and focus in GPUI. The panel follows the finger and glides the remaining distance on release unless reduced motion is on. Buttons move it immediately. A revealed sidebar traps keyboard traversal, Escape closes it and restores focus, and the 44px buttons remain available without gestures. `controls/pan.rs` lets modal surfaces, popovers and horizontal content keep their gestures. An edge swipe is available once the inner view returns to its leading edge.
+`swipe.rs` implements the single-finger edge, axis lock, release speed and distance rules in the 1.x drawer. `pointer.rs` observes the raw movement before GPUI axis locking and prediction. A second finger, pointer cancellation and capture loss roll back to the prior state. The raw observer must release its own claim before the platform cancels the gesture. A regression sends a lost capture and a new tap with the same pointer ID on both engines. The original failure kept the 390 px drawer closed on the next open request. A claimed pan consumes pointerup to prevent the GPUI recognizer treating the next tap as a request to stop a fling. The rationale and removal check are in `vendor/gpui_platform_web/PATCHES.md`. `gesture.rs` keeps navigation and focus in GPUI. The panel follows the finger and glides the remaining distance on release unless reduced motion is on. Buttons move it immediately. A revealed sidebar traps keyboard traversal, Escape closes it and restores focus, and the 44px buttons remain available without gestures. `controls/pan.rs` lets modal surfaces, popovers and horizontal content keep their gestures. An edge swipe is available once the inner view returns to its leading edge.
 
 ### Reproduction
 

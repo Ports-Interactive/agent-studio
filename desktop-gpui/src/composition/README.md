@@ -19,6 +19,25 @@ Chat IDs, scratch IDs, connection IDs and environment IDs are distinct. An in-fl
 
 Folder marks come from a generated static allowlist of the same 338 Lucide icons used in 1.x. The generator checks both the catalog and Svelte rendering map. It reuses the app's shared SVG assets for icons already present. See `desktop-gpui/assets/LUCIDE-LICENSE.txt`. A host response may name an icon. It cannot supply SVG markup. If generation fails the project keeps its normal folder mark.
 
+## First message and recent projects
+
+A native launch starts on the local computer when no usable recent project is known. A freshly paired Viewer initially knows only its computer. With no saved project it waits for a folder or Standalone and an agent, keeping typed text and images available. An explicit new conversation can use Standalone and the preferred account. A chosen account stays on its environment even when a more recent project belongs to another host.
+
+`header/start.rs` resolves these choices with the same fleet validation used by the folder picker. The device-local project read is tied to the verified workspace and can complete across a chat switch. It may update the editor only for the untouched initial scratch. Changing the draft, selection or dialog prevents a late read from changing the destination.
+
+The `--first-send` check uses a new desktop profile and one new browser context per engine. It verifies draft membership through the first and last keystrokes, a title matching search as it is typed, Enter and touch submission guards, restoration across reload, account selection and the exact first persisted reply and location. The regular conversation row has no draft glyph in `+page.svelte`. Its first and last keystrokes retain that same row. The pencil and discard action belong to a scratch. The `--images --composition` scenario adds and removes text from an image-only scratch, switches drafts and sends the original attachment. These checks use a synthetic CLI and workspace.
+
+The sidebar uses `header/places.rs` for computer and project actions. Its view ID, underlying computer and execution environment can be distinct. The project picker and newly created scratches resolve Windows shares into the associated distribution only when the share and folder are on the same computer. Existing chats retain their original execution binding. See the [sidebar checks](../workspace/sidebar/README.md) for the session and computer cases.
+
+When reopening an older scratch, retain an explicit connection ID
+even if the account is now offline or disconnected. An unpinned WSL
+share can use the discovered distribution only when its source environment
+belongs to this computer. The path conversion alone cannot
+validate a source. Validate membership at the navigation boundary and
+keep the standalone path conversion compatible with the 1.x oracle.
+The first-send, grouped navigation and disconnected account journeys
+use distinct synthetic profiles.
+
 ## Verification
 
 Use the GPUI build instructions from the repository root first. The journeys use isolated synthetic homes, CLI protocol fixtures and a loopback relay. Their screenshots are saved below `artifacts/gpui/product-*`. Do not run them against an installed profile or combine them with a pre-existing fixture.
@@ -26,6 +45,7 @@ Use the GPUI build instructions from the repository root first. The journeys use
 ```powershell
 node desktop-gpui/src/composition/icons.mjs
 node desktop-gpui/src/composition/header/icons.mjs
+node desktop-gpui/qa/workspace-native.mjs --first-send
 node desktop-gpui/qa/workspace-native.mjs --composition --native-only
 node desktop-gpui/qa/workspace-native.mjs --composition --web-only
 node desktop-gpui/qa/workspace-native.mjs --images --composition

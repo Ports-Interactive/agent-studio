@@ -55,6 +55,7 @@ const MIN_EDGE_CHARS: usize = 64;
 /// virtual-keyboard control, and [`ImeMirror::schedule_sync`].
 pub(crate) struct ImeMirror {
     element: web_sys::HtmlTextAreaElement,
+    private_value: Cell<bool>,
     /// The mirror text most recently synced to (or observed in) the hidden
     /// element. `input` events diff the element's new value against this to
     /// recover what edit the IME performed.
@@ -97,7 +98,13 @@ impl ImeMirror {
             .map_err(|e| anyhow::anyhow!("Failed to create textarea element: {e:?}"))?
             .dyn_into()
             .map_err(|e| anyhow::anyhow!("Created element is not a textarea: {e:?}"))?;
+        // This is a hardware/IME receiver. GPUI owns Tab traversal.
+        element.set_tab_index(-1);
+        element
+            .set_attribute("aria-label", "Agent Studio keyboard")
+            .ok();
         let style = element.style();
+        style.set_property("pointer-events", "none").ok();
         style.set_property("position", "fixed").ok();
         style.set_property("top", "0").ok();
         style.set_property("left", "0").ok();
@@ -124,6 +131,7 @@ impl ImeMirror {
 
         let this = Self {
             element,
+            private_value: Cell::new(false),
             text: RefCell::new(String::new()),
             selection: Cell::new((0, 0)),
             window_hint: Cell::new(0),
@@ -143,6 +151,18 @@ impl ImeMirror {
     /// can restart the IME's input connection.
     pub(crate) fn apply_configuration(&self, configuration: &TextInputConfiguration) {
         let element: &web_sys::Element = self.element.as_ref();
+        if self.private_value.replace(configuration.private_value) != configuration.private_value {
+            // Mark even uncommitted text as protected while a browser IME
+            // owns a composition. The committed baseline is always bullets.
+            let _ = self.element.style().set_property(
+                "-webkit-text-security",
+                if configuration.private_value {
+                    "disc"
+                } else {
+                    "none"
+                },
+            );
+        }
         self.element.set_spellcheck(configuration.suggestions);
         let on_off = |enabled: bool| if enabled { "on" } else { "off" };
         element
@@ -261,6 +281,22 @@ impl ImeMirror {
         self.element.selection_end().ok().flatten()
     }
 
+    /// A suspended page or retired editor must not leave its text in
+    /// the keyboard receiver. Do not call during a live composition.
+    pub(crate) fn retire(&self) {
+        if !self.text.borrow().is_empty() || self.element.text_length() != 0 {
+            self.element.set_value("");
+            self.text.borrow_mut().clear();
+        }
+        self.selection.set((0, 0));
+        self.window_hint.set(0);
+        self.selection_import_rejected.set(false);
+    }
+
+    pub(crate) fn private_value(&self) -> bool {
+        self.private_value.get()
+    }
+
     pub(crate) fn stored_text(&self) -> String {
         self.text.borrow().clone()
     }
@@ -269,13 +305,10 @@ impl ImeMirror {
         self.selection.get()
     }
 
-    /// Adopts the element's current value and selection as the mirror
-    /// baseline without writing to the element. Used when the browser
-    /// itself applied an edit (an imported IME edit, a composition commit):
-    /// the element is already what the IME expects, and echoing a write
-    /// back would restart the IME mid-gesture.
+    /// Adopt the browser's edit without restarting the IME. For a protected
+    /// editor only, immediately redact non-cancelable edits and composition
+    /// commits before they can become the hidden receiver's baseline.
     pub(crate) fn adopt_element_state(&self) {
-        *self.text.borrow_mut() = self.element.value();
         let selection_start = self.selection_start().unwrap_or(0);
         let selection_end = self
             .element
@@ -283,6 +316,21 @@ impl ImeMirror {
             .ok()
             .flatten()
             .unwrap_or(selection_start);
+        let next = if self.private_value.get() {
+            // GPUI Base returns one bullet per UTF-16 code unit, preserving
+            // the browser's caret and selection across supplementary glyphs.
+            let mask = "•".repeat(self.element.text_length() as usize);
+            if self.element.value() != mask {
+                self.element.set_value(&mask);
+                let _ = self
+                    .element
+                    .set_selection_range(selection_start, selection_end);
+            }
+            mask
+        } else {
+            self.element.value()
+        };
+        *self.text.borrow_mut() = next;
         self.selection.set((selection_start, selection_end));
     }
 
@@ -353,6 +401,10 @@ impl ImeMirror {
                 return;
             }
             let mirror = &window.ime_mirror;
+            if !window.state.borrow().visibility.is_visible() {
+                mirror.retire();
+                return;
+            }
             // A live element selection that differs from the stored baseline
             // while the value still matches is an IME-driven selection move
             // whose `selectionchange` import hasn't dispatched yet (the event
@@ -374,11 +426,7 @@ impl ImeMirror {
                 .with_input_handler(|handler| handler.selected_text_range(false))
                 .flatten();
             let Some(selection) = selection else {
-                if !mirror.text.borrow().is_empty() {
-                    mirror.element.set_value("");
-                    mirror.text.borrow_mut().clear();
-                }
-                mirror.selection.set((0, 0));
+                mirror.retire();
                 return;
             };
             // The mirrored window never crosses the handler's editable

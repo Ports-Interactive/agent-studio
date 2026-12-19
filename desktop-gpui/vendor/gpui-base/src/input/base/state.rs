@@ -540,6 +540,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
     pub(super) masked: bool,
+    private_value: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1109,6 +1110,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             readonly: false,
             text_align: TextAlign::Left,
             masked: false,
+            private_value: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1286,9 +1288,20 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Keep a displayed secret out of platform editing and accessibility
+    /// mirrors, preserving visual text, selection and an explicit copy action.
+    pub fn private_value(mut self) -> Self {
+        self.private_value = true;
+        self
+    }
+
     /// Project semantics onto the editor, never onto a second focus owner.
     pub fn set_accessibility(&mut self, accessibility: InputAccessibility) {
-        self.accessibility = Some(accessibility);
+        self.accessibility = Some(if self.private_value {
+            accessibility.with_value_exposed(false)
+        } else {
+            accessibility
+        });
     }
 
     fn handle_accessibility_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1680,6 +1693,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         self
     }
 
+    fn hide_platform_text(&self) -> bool {
+        self.masked
+            || self.private_value
+            || (cfg!(target_family = "wasm")
+                && self
+                    .accessibility
+                    .as_ref()
+                    .is_some_and(|a| !a.value_exposed))
+    }
+
     /// The text assistance a platform IME (a software keyboard) should give
     /// this input, from [`Self::input_action`], [`Self::autocorrect`] and
     /// [`Self::autocapitalize`] or the defaults they describe.
@@ -1700,6 +1723,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocapitalize: self.autocapitalize.unwrap_or(Autocapitalize::None),
             suggestions: autocorrect,
             input_action,
+            #[cfg(target_family = "wasm")]
+            private_value: self.hide_platform_text(),
         }
     }
 
@@ -5547,7 +5572,9 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         let range_utf16 = self.range_to_utf16(&range);
         let utf16_len = range_utf16.len();
         adjusted_range.replace(range_utf16);
-        if self.masked {
+        // A password may be temporarily revealed on the canvas. Keep its
+        // value out of the browser's accessibility tree and IME receiver.
+        if self.hide_platform_text() {
             // Keep the redacted text aligned with the platform's UTF-16 range.
             return Some(MASK_CHAR.to_string().repeat(utf16_len));
         }
@@ -6176,13 +6203,20 @@ impl<M: InputModeKind> InputBaseState<M> {
             .accessibility
             .as_ref()
             .is_some_and(|accessibility| {
-                expose_full_text
+                // The browser exposes the active IME receiver directly.
+                // Avoid a second editable document for every browser frame.
+                !cfg!(target_family = "wasm")
+                    && expose_full_text
                     && accessibility.value_exposed
                     && !self.masked
                     && (window.is_a11y_active() || cfg!(feature = "test-support"))
             })
             .then(|| self.text.to_string());
-        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window);
+        let text_runs = if cfg!(target_family = "wasm") {
+            None
+        } else {
+            self.accessibility_text_runs(exposed_text.as_deref(), window)
+        };
         if self._pending_update {
             self.mode.update_highlighter::<M>(
                 super::mode::HighlighterUpdate {
@@ -6589,6 +6623,8 @@ mod tests {
                 masked.read(cx).text_input_configuration(),
                 TextInputConfiguration {
                     input_action: TextInputAction::Done,
+                    #[cfg(target_family = "wasm")]
+                    private_value: true,
                     ..Default::default()
                 }
             );

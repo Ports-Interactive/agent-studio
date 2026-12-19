@@ -11,6 +11,23 @@ The upstream `MarkdownPlugin` can substitute one atomic widget for a link. This 
 
 * `src/text/style.rs`, `node.rs` and `inline.rs` add `with_link_label` (a minimum weight with underline on hover) and `with_intrinsic_table_width` (measured content with a minimum column width). Callers that omit these methods retain the upstream link and table defaults.
 
+## Visible browser text and private fields
+
+On WebAssembly the browser accessibility adapter receives the painted rows of
+`SelectableText` and `TextView`. The `text/visible_text.rs` helper samples
+GPUI's existing shaped glyphs and wrap boundaries. It intersects each row
+with the visible viewport, scroll masks and any line-limit clip before
+creating labels for the current frame. Native rich-text clients retain the
+existing AccessKit text runs and selection model.
+
+The browser's active IME receiver is the sole editable. The copy of the
+editor in the semantic tree has no value or text runs. On the web a
+password stays redacted in the IME even during a visual reveal. The
+`private_value()` builder in `input/base/state.rs` also protects a displayed
+read-only workspace key. Ordinary inputs keep their existing selection,
+composition, paste and copy behavior. Run the app's `qa/accessibility.mjs`
+and paired `--drawer`, `--administration` and `--reading` journeys.
+
 ## Transcript spacing
 
 `src/text/{style,document,node}.rs` add opt-in `TextViewStyle::with_block_spacing`. Heading margins and the space on each side of a code block accept logical pixels. The prior block's trailing gap counts toward the next leading gap. The outer edges remain flush and rules count the preceding block's configured space. A new style defaults to the original heading and paragraph calculations. Explicit spacing participates in equality so cached text remeasures.

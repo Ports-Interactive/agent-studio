@@ -158,8 +158,8 @@ impl WebWindowInner {
             self.register_context_menu(),
             self.register_dragover(),
             self.register_drop(),
-            self.register_key_down(),
-            self.register_key_up(),
+            self.register_key_down(self.ime_mirror.event_target()),
+            self.register_key_up(self.ime_mirror.event_target()),
             self.register_before_input(),
             self.register_input(),
             self.register_paste(),
@@ -720,9 +720,12 @@ impl WebWindowInner {
         })
     }
 
-    fn register_key_down(self: &Rc<Self>) -> EventListenerHandle {
+    pub(crate) fn register_key_down(
+        self: &Rc<Self>,
+        target: &web_sys::EventTarget,
+    ) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keydown", move |event: JsValue| {
+        EventListenerHandle::add(target, "keydown", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -799,9 +802,12 @@ impl WebWindowInner {
         })
     }
 
-    fn register_key_up(self: &Rc<Self>) -> EventListenerHandle {
+    pub(crate) fn register_key_up(
+        self: &Rc<Self>,
+        target: &web_sys::EventTarget,
+    ) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keyup", move |event: JsValue| {
+        EventListenerHandle::add(target, "keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -897,11 +903,9 @@ impl WebWindowInner {
                 handler.replace_text_in_range(Some(range), inserted_text);
                 true
             });
-            if applied != Some(true) {
-                return;
+            if applied == Some(true) || this.ime_mirror.private_value() {
+                this.ime_mirror.adopt_element_state();
             }
-
-            this.ime_mirror.adopt_element_state();
         })
     }
 
@@ -998,6 +1002,20 @@ impl WebWindowInner {
             // During composition the composition{update,end} handlers own
             // the text.
             if this.is_composing.get() || event.is_composing() {
+                return;
+            }
+
+            // Password input goes straight to GPUI. A textarea has no
+            // password mode. Letting the default edit happen would leave
+            // committed clear text in both the DOM and its IME baseline.
+            if this.ime_mirror.private_value()
+                && event.cancelable()
+                && event.input_type() == "insertText"
+                && let Some(text) = event.data()
+            {
+                event.prevent_default();
+                this.with_input_handler(|handler| handler.replace_text_in_range(None, &text));
+                this.schedule_ime_mirror_sync();
                 return;
             }
 

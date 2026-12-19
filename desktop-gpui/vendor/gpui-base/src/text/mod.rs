@@ -22,6 +22,8 @@ mod stream_fade;
 mod style;
 mod text_view;
 mod utils;
+#[cfg(target_family = "wasm")]
+pub(crate) mod visible_text;
 
 pub use editor_host::CaretAffinity;
 use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};

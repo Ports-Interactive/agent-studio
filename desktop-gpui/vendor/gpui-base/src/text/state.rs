@@ -131,6 +131,8 @@ pub struct TextViewState {
     /// Line spans reported by `Inline` during prepaint (collected only while
     /// [`Self::max_lines`] is set); cleared by `TextView` at each frame start.
     pub(super) line_spans: Arc<Mutex<Vec<LineSpan>>>,
+    #[cfg(target_family = "wasm")]
+    pub(super) visible_text: Mutex<super::visible_text::VisibleText>,
     /// Whether the last painted frame clipped content due to `max_lines`.
     pub(super) clamped: bool,
     pub(super) text_view_style: Arc<TextViewStyle>,
@@ -253,6 +255,8 @@ impl TextViewState {
             scrollable: false,
             max_lines: None,
             line_spans: Arc::default(),
+            #[cfg(target_family = "wasm")]
+            visible_text: Mutex::default(),
             clamped: false,
             // Measure all blocks (not just visible ones) so the scrollbar
             // thumb size stays stable. Without this, off-screen blocks count

@@ -2,6 +2,36 @@
 
 This directory contains the Rust sources, published Cargo manifest and Apache 2.0 license of gpui_platform_web 0.3.0. The upstream package records [revision 531fd5d](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9) and its registry checksum is `2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa`. Cargo uses this copy via the application manifest’s patch section. The desktop platform is unchanged.
 
+## Browser accessibility
+
+`src/accessibility.rs` translates GPUI's AccessKit frame to browser roles,
+names, descriptions, states, clipped geometry and visible text. The
+`src/window.rs` adapter registers on window creation, including the login
+screen, and releases its DOM tree on teardown. The application continues to
+paint and hit-test its own canvas. The semantic layer has no pointer targets.
+Existing DOM nodes retain their identity when a frame moves or changes state.
+Hidden, scrolled-out, covered and suspended content leaves the tree.
+
+Focus and activation go through GPUI's AccessKit action channel. Arrow keys,
+Tab and Escape share the existing platform handlers in `src/events.rs`.
+`src/ime_mirror.rs` stays the only DOM editor. The adapter supplies its
+current accessible name without copying field values into other nodes.
+For private fields the browser transfers cancellable insertions straight
+into GPUI. Non-cancelable commits and completed compositions are redacted
+before adopting the IME baseline. This prevents the browser from retaining
+the actual key after the edit. Marked text belongs to the browser while
+an IME is still composing. A suspended document and an editor that loses
+focus retire their committed baseline, including after assistive navigation
+with no pointer or keyboard input.
+
+Sibling sandboxed frame documents keep their own browser-managed semantic
+trees. The adapter does not enter or read them.
+
+The application tests `node qa/accessibility.mjs` in fresh, disposable
+Chromium and WebKit profiles without QA hooks. Chromium also checks the
+browser accessibility tree via CDP. These checks provide no direct evidence
+of VoiceOver on a physical iPhone or Narrator on a real desktop.
+
 ## Mixed color fonts
 
 The default Cosmic backend marks all glyphs as color emoji if a typeface

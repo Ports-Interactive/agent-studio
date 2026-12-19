@@ -1385,6 +1385,12 @@ impl Element for Inline {
         // `max_lines`, so this is a no-op otherwise.
         if let Some(text_view_state) = GlobalState::global(cx).text_view_state() {
             let state = text_view_state.read(cx);
+            #[cfg(target_family = "wasm")]
+            if window.is_a11y_active()
+                && let Ok(mut lines) = state.visible_text.lock()
+            {
+                lines.capture(&self.text, self.styled_text.layout(), window);
+            }
             if state.max_lines.is_some()
                 && let Ok(mut line_spans) = state.line_spans.lock()
             {

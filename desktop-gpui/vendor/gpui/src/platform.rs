@@ -2778,6 +2778,10 @@ pub struct TextInputConfiguration {
     pub suggestions: bool,
     /// The action advertised on a software keyboard's confirm ("enter") key.
     pub input_action: TextInputAction,
+    /// The browser must never adopt committed clear text as an IME baseline.
+    /// This remains true when the app reveals a password on the canvas.
+    #[cfg(target_family = "wasm")]
+    pub private_value: bool,
 }
 
 /// Automatic capitalization applied by software keyboards.

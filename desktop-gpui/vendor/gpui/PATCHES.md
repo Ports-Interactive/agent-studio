@@ -39,3 +39,20 @@ assets outside the package. Run Agent Studio's locked tests from `desktop-gpui`.
 To compare with a clean extracted registry package, run
 `git diff --no-index <path-to-gpui-0.3.0>/src vendor/gpui/src` from `desktop-gpui`.
 The only local source changes should be the patches recorded below.
+
+## Browser accessibility
+
+* `src/window.rs` enables the existing AccessKit callback setup and default
+  action handling on WebAssembly. The three unbounded activation, deactivation
+  and action channels now use `try_send`. A closed receiver still returns an
+  error. Browser builds cannot call the blocking API.
+* `src/platform.rs` adds a WebAssembly-only `private_value` flag to the
+  text input configuration. Ordinary editors default to false. The GPUI
+  Base password and private-field builders opt in, including on reveal.
+* `src/element.rs` clips browser accessibility geometry to the active content
+  mask and visual viewport. An offscreen control has no available hit target. Partially scrolled
+  targets activate at the center of their visible region. Desktop coordinates
+  are unchanged.
+
+The DOM adapter lives separately in `../gpui_platform_web`. A consumer without
+an accessibility adapter still receives no accessibility tree.

@@ -445,6 +445,12 @@ impl<E: Element> Drawable<E> {
                         if let Some(role) = self.element.a11y_role() {
                             let node_id = global_id.accesskit_node_id();
                             let mut node = accesskit::Node::new(role);
+                            // Web accessibility nodes and default action targets
+                            // must respect the same clip as the canvas hitboxes.
+                            #[cfg(target_family = "wasm")]
+                            let bounds = bounds
+                                .intersect(&window.content_mask().bounds)
+                                .intersect(&window.visual_viewport_bounds());
                             let scale = window.scale_factor();
                             node.set_bounds(accesskit::Rect {
                                 x0: (bounds.origin.x.0 * scale) as f64,

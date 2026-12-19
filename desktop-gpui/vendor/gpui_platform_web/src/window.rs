@@ -1,4 +1,5 @@
 // Modified by Agent Studio. See PATCHES.md for WebKit presentation.
+use crate::accessibility::BrowserTree;
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
@@ -97,6 +98,7 @@ pub(crate) struct WebWindowInner {
 }
 
 pub struct WebWindow {
+    accessibility: RefCell<Option<BrowserTree>>,
     inner: Rc<WebWindowInner>,
     display: Rc<dyn PlatformDisplay>,
     lifecycle: Rc<Cell<WebWindowLifecycle>>,
@@ -297,6 +299,7 @@ impl WebWindow {
             };
 
         Ok(Self {
+            accessibility: RefCell::new(None),
             inner,
             display,
             lifecycle,
@@ -511,7 +514,8 @@ impl WebWindowInner {
             // One idle callback after a burst. A zero mask changes no
             // pixels, but lets WebKit composite the last completed blit.
             // No second scene, GPU wait, or persistent frame loop.
-            if pending && !this.webkit_present_pending.get()
+            if pending
+                && !this.webkit_present_pending.get()
                 && let Some(gl) = &this.webkit_gl
             {
                 gl.clear(0);
@@ -770,6 +774,22 @@ impl raw_window_handle::HasDisplayHandle for WebWindow {
 }
 
 impl PlatformWindow for WebWindow {
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        match BrowserTree::attach(&self.inner, callbacks) {
+            Ok(tree) => self.accessibility.replace(Some(tree)),
+            Err(_) => {
+                log::error!("Cannot create the browser accessibility tree");
+                None
+            }
+        };
+    }
+
+    fn a11y_tree_update(&self, update: gpui::accesskit::TreeUpdate) {
+        if let Some(tree) = self.accessibility.borrow().as_ref() {
+            tree.update(update, &self.inner);
+        }
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.inner.state.borrow().bounds
     }
@@ -830,7 +850,13 @@ impl PlatformWindow for WebWindow {
     }
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
+        if !self.inner.is_composing.get()
+            && configuration.private_value != self.inner.ime_mirror.private_value()
+        {
+            self.inner.ime_mirror.retire();
+        }
         self.inner.ime_mirror.apply_configuration(&configuration);
+        ImeMirror::schedule_sync(&self.inner);
     }
 
     fn show_soft_keyboard(&self) {
@@ -856,6 +882,11 @@ impl PlatformWindow for WebWindow {
                 if let Some(inner) = inner.upgrade()
                     && !inner.ime_mirror.virtual_keyboard_enabled()
                     && inner.state.borrow().is_active
+                    // A Tab or a direct accessibility action can move to a
+                    // semantic control or a sibling frame while the software
+                    // keyboard retracts. They receive their own events.
+                    && inner.browser_window.document().and_then(|d| d.active_element())
+                        .is_none_or(|el| matches!(el.tag_name().as_str(), "BODY" | "CANVAS" | "HTML"))
                 {
                     inner.suppress_focus_status_events.set(true);
                     inner.ime_mirror.focus();
@@ -889,6 +920,14 @@ impl PlatformWindow for WebWindow {
     }
 
     fn text_input_state_changed(&self, change: TextInputStateChange) {
+        // A screen reader can move focus without a pointer or key event.
+        // Retire the old baseline immediately, before the next control
+        // inherits the receiver. Never interrupt an ongoing IME.
+        if matches!(change, TextInputStateChange::FocusLost) && !self.inner.is_composing.get() {
+            self.inner.ime_mirror.retire();
+        } else if matches!(change, TextInputStateChange::FocusGained) {
+            ImeMirror::schedule_sync(&self.inner);
+        }
         // React to editability transitions, not each frame: manually dismissing
         // the keyboard must remain effective until another editing gesture.
         // On desktop, the DOM input remains the keyboard event receiver even

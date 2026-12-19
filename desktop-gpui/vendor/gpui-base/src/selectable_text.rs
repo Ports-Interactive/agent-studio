@@ -23,6 +23,8 @@ pub struct SelectableText {
     handle: Option<TextSelectionHandle>,
     text: SharedString,
     styled_text: StyledText,
+    #[cfg(target_family = "wasm")]
+    visible_text: crate::text::visible_text::VisibleText,
     document_order: u64,
     text_style: Option<TextStyleRefinement>,
     selection_color: Option<Hsla>,
@@ -54,6 +56,8 @@ impl SelectableText {
             id,
             handle,
             styled_text: StyledText::new(text.clone()),
+            #[cfg(target_family = "wasm")]
+            visible_text: Default::default(),
             text,
             document_order: 0,
             text_style: None,
@@ -214,6 +218,20 @@ impl Element for SelectableText {
     type RequestLayoutState = TextSelectionHandle;
     type PrepaintState = Hitbox;
 
+    #[cfg(target_family = "wasm")]
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        Some(gpui::Role::Document)
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn a11y_synthetic_children(
+        &mut self,
+        _: &mut Self::PrepaintState,
+        builder: &mut gpui::A11ySubtreeBuilder,
+    ) {
+        self.visible_text.push(builder, None);
+    }
+
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
     }
@@ -268,6 +286,9 @@ impl Element for SelectableText {
     ) -> Self::PrepaintState {
         self.styled_text
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        #[cfg(target_family = "wasm")]
+        self.visible_text
+            .capture(&self.text, self.styled_text.layout(), window);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
             .with_document_order(self.document_order)

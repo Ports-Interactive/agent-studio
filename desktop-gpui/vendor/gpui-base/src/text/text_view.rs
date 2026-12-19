@@ -780,6 +780,8 @@ pub struct TextViewPrepaintState {
     /// The rendered text for the accessibility tree, captured only while an
     /// assistive client is connected.
     a11y_text_runs: Option<Rc<A11yTextRuns>>,
+    #[cfg(target_family = "wasm")]
+    visible_text: super::visible_text::VisibleText,
 }
 
 /// Absorbs sub-pixel layout jitter: a line ending within a pixel of the box
@@ -890,6 +892,8 @@ impl Element for TextView {
         if let Some(runs) = &prepaint.a11y_text_runs {
             runs.push(builder);
         }
+        #[cfg(target_family = "wasm")]
+        prepaint.visible_text.push(builder, prepaint.clip_bottom);
     }
 
     fn request_layout(
@@ -1149,8 +1153,7 @@ impl Element for TextView {
         } else {
             crate::TouchHandleLayout::default()
         };
-        let a11y_text_runs = window
-            .is_a11y_active()
+        let a11y_text_runs = (window.is_a11y_active() && !cfg!(target_family = "wasm"))
             .then(|| {
                 let scale = window.scale_factor();
                 state.update(cx, |state, _| state.accessibility_text_runs(scale))
@@ -1161,6 +1164,13 @@ impl Element for TextView {
             clip_bottom,
             touch_handles,
             a11y_text_runs,
+            #[cfg(target_family = "wasm")]
+            visible_text: state
+                .read(cx)
+                .visible_text
+                .lock()
+                .map(|mut lines| std::mem::take(&mut *lines))
+                .unwrap_or_default(),
         }
     }
 

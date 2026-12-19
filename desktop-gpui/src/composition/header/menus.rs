@@ -35,6 +35,30 @@ struct Face {
     width: f32,
     arrow: bool,
     text: bool,
+    unavailable: bool,
+}
+impl Face {
+    fn spacing(self) -> (f32, f32) {
+        if px(self.width) < zoom_px(95.) {
+            (3., 3.)
+        } else {
+            (5., 6.)
+        }
+    }
+
+    fn label_fits(self, field: Field, label: f32) -> bool {
+        let (padding, gap) = self.spacing();
+        let mark = if field == Field::Agent { 20. } else { 16. };
+        let arrow = if self.arrow { gap + 12. } else { 0. };
+        self.text && px(self.width) >= zoom_px(mark + padding * 2. + gap + arrow) + px(label)
+    }
+}
+fn placeholder(field: Field, unavailable: bool) -> &'static str {
+    match field {
+        Field::Agent if unavailable => "No agents",
+        Field::Agent => "Select agent",
+        _ => field.name(),
+    }
 }
 fn face(field: Field, c: Option<&Choice>, open: bool, fit: Face, marks: &Marks) -> AnyElement {
     let p = palette();
@@ -59,16 +83,28 @@ fn face(field: Field, c: Option<&Choice>, open: bool, fit: Face, marks: &Marks) 
         },
     };
     if !fit.text {
-        return glyph;
+        if !fit.arrow {
+            return glyph;
+        }
+        return row()
+            .gap(zoom_px(5.))
+            .child(glyph)
+            .child(icon(
+                if open { "chevron-up" } else { "chevron-down" },
+                12.,
+                p.dim,
+            ))
+            .into_any_element();
     }
     let name = c
         .map(|c| c.name.clone())
-        .unwrap_or_else(|| field.name().into());
+        .unwrap_or_else(|| placeholder(field, fit.unavailable).into());
+    let (padding, gap) = fit.spacing();
     row()
         .justify_center()
         .w(px(fit.width))
-        .px(zoom_px(5.))
-        .gap(zoom_px(6.))
+        .px(zoom_px(padding))
+        .gap(zoom_px(gap))
         .min_w_0()
         .child(glyph)
         .child(label(name, 13., p.sub).min_w_0().truncate())
@@ -82,6 +118,7 @@ fn face(field: Field, c: Option<&Choice>, open: bool, fit: Face, marks: &Marks) 
         .into_any_element()
 }
 struct List {
+    field: Field,
     current: RefCell<Vec<Choice>>,
     fit: Rc<Cell<Face>>,
     picker: Entity<Picker>,
@@ -188,6 +225,7 @@ impl List {
         })
         .detach();
         Self {
+            field,
             picker,
             current: Default::default(),
             fit,
@@ -297,7 +335,7 @@ impl Menus {
         self.agent.update(cx, |p, cx| {
             p.set_disabled(!enabled, cx);
             p.set_tooltip(Some(ws.agent_tooltip().into()), cx);
-            p.set_placeholder(if empty { "No agents" } else { "Select agent" }, cx);
+            p.set_placeholder(placeholder(Field::Agent, empty), cx);
         });
         offline
     }
@@ -313,7 +351,8 @@ impl Menus {
         let p = palette();
         let width = room / f32::from(zoom_px(1.));
         let gap = if width < 360. { 3. } else { 6. };
-        let badge = offline && width >= 280.;
+        let badge =
+            offline && width >= 50. * f32::from(ui_px(1.)) / zoom() + 3. * 31. + 4. * gap + 2.;
         let left = (width
             - 4. * gap
             - 2.
@@ -323,14 +362,18 @@ impl Menus {
                 0.
             })
         .max(1.);
-        let desired = self.all().map(|list| {
-            let label = list
-                .picker
-                .read(cx)
-                .selected()
-                .map_or("Select agent", |c| c.name.as_ref());
-            (toolbar::measure(label, 13., w) / zoom() + 60.).min(f32::from(ui_px(237.)) / zoom())
+        let labels = self.all().map(|list| {
+            let label = list.picker.read(cx).selected().map_or_else(
+                || placeholder(list.field, list.current.borrow().is_empty()),
+                |c| c.name.as_ref(),
+            );
+            toolbar::measure(label, 13., w)
         });
+        // A phone trigger has a larger hit area and more breathing room.
+        // Constrained rows still share the remaining space, longest names first.
+        let extra = if phone { 70. } else { 60. };
+        let desired =
+            labels.map(|label| (label / zoom() + extra).min(f32::from(ui_px(237.)) / zoom()));
         let widths = fit(left, desired);
         let mut row = row().min_w_0().max_w(px(room)).gap(zoom_px(gap));
         for (i, (list, width)) in self.all().into_iter().zip(widths).enumerate() {
@@ -340,8 +383,9 @@ impl Menus {
             );
             let next = Face {
                 width: f32::from(size.width),
-                arrow: width >= 79.,
-                text: width >= 54.,
+                arrow: width >= 79. || (42.0..66.0).contains(&width),
+                text: width >= 66.,
+                unavailable: list.current.borrow().is_empty(),
             };
             let changed = list.fit.replace(next) != next;
             list.picker.update(cx, |p, cx| {
@@ -366,11 +410,22 @@ impl Menus {
                 .flex_none()
                 .when_some(app.ws().inspect.as_ref(), |d, p| {
                     d.child(p.bounds(format!("location-{i}").into()))
+                        .when(next.label_fits(list.field, labels[i]), |d| {
+                            d.child(p.bounds(format!("location-{i}-full").into()))
+                        })
                 })
                 .child(list.picker.clone());
             row = row.child(trigger);
             if i == 0 && badge {
-                row = row.child(label("Offline", 11., p.orange).min_w_0().truncate());
+                row = row.child(
+                    label("Offline", 10., p.orange)
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .rounded_full()
+                        .px(zoom_px(6.))
+                        .bg(rgba(token_rgba("warning-soft")))
+                        .truncate(),
+                );
             }
         }
         row
@@ -390,7 +445,13 @@ fn fit(mut room: f32, desired: [f32; 3]) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::{Field, fit, placeholder};
+    #[test]
+    fn a_missing_agent_names_the_empty_or_unselected_state() {
+        assert_eq!(placeholder(Field::Agent, true), "No agents");
+        assert_eq!(placeholder(Field::Agent, false), "Select agent");
+        assert_eq!(placeholder(Field::Computer, true), "Computer");
+    }
     #[test]
     fn text_fits_beside_a_long_project() {
         assert_eq!(fit(330., [82., 650., 102.]), [82., 146., 102.]);

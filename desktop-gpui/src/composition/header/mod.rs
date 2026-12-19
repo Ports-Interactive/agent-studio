@@ -116,7 +116,7 @@ impl Studio {
         let phone = Self::composer_phone(w);
         let narrow = space <= f32::from(ui_px(650.));
         let pad = if narrow { 6. } else { 16. };
-        let (actions, width) = self.header_actions(space, phone, cx);
+        let (actions, width) = self.header_actions(space, phone, w, cx);
         let room = (space - width - f32::from(zoom_px(pad * 2. + 8.))).max(1.);
         let bar = row()
             .w_full()

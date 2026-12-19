@@ -201,7 +201,13 @@ impl Studio {
         });
         buttons
     }
-    pub(super) fn header_actions(&self, space: f32, phone: bool, cx: &Context<Self>) -> (Div, f32) {
+    pub(super) fn header_actions(
+        &self,
+        space: f32,
+        phone: bool,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> (Div, f32) {
         let ws = self.ws();
         let p = palette();
         let actions = &ws.writing.header.actions;
@@ -212,14 +218,23 @@ impl Studio {
         } else {
             px(0.)
         };
-        let bigger = ui_px(10.) > zoom_px(11.);
+        let bigger = ui_px(13.) >= zoom_px(15.);
         let gap = if space <= f32::from(zoom_px(1100.)) {
             px(0.)
         } else {
             zoom_px(2.)
         };
         let mut controls = row().relative().flex_none();
-        let fold = phone || space < f32::from(ui_px(if bigger { 715. } else { 520. }));
+        // Above 760px the 1.x chat card folds its actions by container
+        // width. In the narrow pinned layout leave the actions inline as
+        // long as the location buttons retain room for their icons.
+        let action_space = side * 9. + extra;
+        let locations = zoom_px(20. + 14. + 3. * 32.);
+        let inline = Self::unframed_chat(w) && !bigger && px(space) >= action_space + locations;
+        // The container inherits the 14px base (--text-md), with one
+        // physical border on each side of the framed chat.
+        let fold =
+            phone || (!inline && px(space) <= ui_px(14.) * if bigger { 55. } else { 40. } + px(2.));
         if !fold {
             let buttons = self.conversation_actions(cx);
             let n = buttons.len() as f32;
@@ -283,6 +298,7 @@ impl Studio {
                 .role(Role::Group)
                 .aria_label("Conversation actions")
                 .occlude()
+                .children(crate::controls::pan::popover())
                 .flex_wrap()
                 .gap(gap)
                 .p(zoom_px(6.))

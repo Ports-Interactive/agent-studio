@@ -245,7 +245,11 @@ impl Studio {
         .w_full()
         .gap(zoom_px(if layout == Density::Strip { 22. } else { 10. }))
         .px(zoom_px(if layout == Density::Strip { 8. } else { 3. }))
-        .py(zoom_px(if resting { 6. } else { 8. }))
+        .when(resting, |d| d.py(zoom_px(6.)))
+        .when(!resting, |d| {
+            // The composer stack already separates adjacent children by 6px.
+            d.mt(zoom_px(2.)).min_h(zoom_px(34.)).py(zoom_px(4.))
+        })
         .children(items.into_iter().map(|m| m.draw(layout)))
     }
 

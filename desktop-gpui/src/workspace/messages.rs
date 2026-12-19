@@ -338,7 +338,13 @@ impl Studio {
                 .join("\n")
         });
         let count = chat.messages.len();
-        let column = Column::measure(width, viewport, docked, compact);
+        // The Windows WebView always reserves a 10px scrollbar gutter,
+        // even on short conversations. GPUI paints its thumb as an overlay.
+        // Preserve the same text origin and wrap points without changing
+        // the full-width track or the mobile overlay.
+        let rail = if cfg!(windows) { zoom_px(10.) } else { px(0.) };
+        let available = (width - f32::from(rail)).max(1.);
+        let column = Column::measure(available, viewport, docked, compact);
         let items = list(state.clone(), move |ix, w, app| {
             entity.update(app, |s, cx| {
                 if s.ws().active != feed_id {
@@ -399,7 +405,7 @@ impl Studio {
             .when(!self.drawer && ws.panel.is_none(), |d| {
                 d.child(self.reading_input(cx))
             })
-            .child(items)
+            .child(div().size_full().pr(rail).child(items))
             .child(self.chat().bar.element(self.chat_size, running))
             .child(reader.settle(
                 chat.messages.last().unwrap().id.clone(),
@@ -430,7 +436,7 @@ impl Studio {
                     .focus_visible(crate::controls::focus_ring)
                     .cursor_pointer()
                     .absolute()
-                    .left((px((width - column) / 2.) - margin).max(px(0.)))
+                    .left((px((available - column) / 2.) - margin).max(px(0.)))
                     .bottom((zoom_px(8.) - margin).max(px(0.)))
                     .size(hit)
                     .rounded_full()

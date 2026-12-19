@@ -285,7 +285,8 @@ impl Studio {
         self.trim_templates();
         let phone = Self::composer_phone(w);
         let height = f32::from(w.fully_visible_bounds().size.height);
-        let line = f32::from(chat_px(15.)) * (line_spacing() - 0.15).max(1.);
+        let (_, line) = Self::composer_metrics(phone);
+        let line = f32::from(line);
         let min = if phone { 1 } else { 3 };
         let max = if Self::short_keyboard(w) {
             if self
@@ -297,7 +298,6 @@ impl Studio {
             {
                 self.ws_mut().writing.keyboard_scroll = Some((self.session, ScrollHandle::new()));
             }
-            let line = f32::from(chat_px(15.).max(zoom_px(16.))) * (line_spacing() - 0.15).max(1.);
             keyboard_rows(height / zoom(), line / zoom())
         } else {
             self.ws_mut().writing.keyboard_scroll = None;

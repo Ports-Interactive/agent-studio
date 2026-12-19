@@ -331,7 +331,8 @@ impl Studio {
             .gap_x(zoom_px(2.))
             .gap_y(zoom_px(4.))
             .flex_wrap()
-            .mt(zoom_px(if Self::short_keyboard(w) { 2. } else { 8. }));
+            // The composer column already contributes four pixels.
+            .mt(zoom_px(if Self::short_keyboard(w) { 0. } else { 4. }));
         let fresh_flow = ws.selected().is_none()
             && ws
                 .fresh
@@ -462,6 +463,16 @@ impl Studio {
                     .ml(zoom_px(if phone { 4. } else { 6. })),
             );
         line.child(group)
+    }
+
+    // Match the message typography and the phone's minimum input size.
+    // Measurement and drawing must agree across changes in zoom or font.
+    pub(super) fn composer_metrics(phone: bool) -> (Pixels, Pixels) {
+        let mut size = chat_px(14.);
+        if phone {
+            size = size.max(zoom_px(16.));
+        }
+        (size, size * (line_spacing() - 0.15).max(1.))
     }
 
     pub(in crate::workspace) fn editor(
@@ -687,12 +698,7 @@ impl Studio {
                 .w_full(),
             );
         }
-        let size = if phone {
-            chat_px(15.).max(zoom_px(16.))
-        } else {
-            chat_px(15.)
-        };
-        let line = size * (line_spacing() - 0.15).max(1.);
+        let (size, line) = Self::composer_metrics(phone);
         if resting {
             let prompt = ws.drafts.text(&key);
             let first = if prompt.is_empty() {
@@ -738,19 +744,25 @@ impl Studio {
                     .child(self.submit_button(ws.send_state(), phone, cx)),
             );
         } else {
+            // The multiline editor has its own internal padding, even
+            // with appearance disabled. Choose a zero-height inset and
+            // subtract its horizontal padding from the shared layout.
+            let control = ControlSize::XSmall;
+            let inset = control.input_px();
             let edit = Textarea::new(&self.compose)
                 .appearance(false)
                 .bordered(false)
                 .aria_label("Message")
-                .with_size(ControlSize::Size(size))
+                .with_size(control)
                 .p_0()
                 .font_family(chat_font())
                 .line_height(line)
                 .text_size(size);
             let input = div()
                 .w_full()
-                .pl(zoom_px(6.))
-                .pr(zoom_px(5.))
+                .pt(zoom_px(2.))
+                .pl((zoom_px(6.) - inset).max(px(0.)))
+                .pr((zoom_px(if phone { 8. } else { 6. }) - inset).max(px(0.)))
                 .relative()
                 .when_some(ws.inspect.as_ref(), |d, probe| {
                     d.child(probe.bounds("composer-text".into()))

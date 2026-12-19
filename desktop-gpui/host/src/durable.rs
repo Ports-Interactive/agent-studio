@@ -12,6 +12,58 @@ pub(crate) fn persist(file: NamedTempFile, path: impl AsRef<Path>) -> Result<Fil
     file.persist(path)
 }
 
+#[cfg(not(windows))]
+pub(crate) use persist as persist_drafts;
+
+/// A Windows reader can briefly deny replacing the old draft even when the
+/// file is writable. Wait off the UI thread, keeping the single writer lock
+/// and the same flushed tempfile. Never unlink the old file as a workaround.
+#[cfg(windows)]
+pub(crate) fn persist_drafts(
+    file: NamedTempFile,
+    path: impl AsRef<Path>,
+) -> Result<File, PersistError> {
+    let (file, path) = windows_paths(file, path.as_ref())?;
+    replace_drafts(file, &path, std::thread::sleep)
+}
+
+#[cfg(windows)]
+fn replace_drafts(
+    mut file: NamedTempFile,
+    path: &Path,
+    mut pause: impl FnMut(std::time::Duration),
+) -> Result<File, PersistError> {
+    use std::{os::windows::fs::MetadataExt, time::Duration};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION},
+        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+    // Retry the rename only. The normal save error and manual Retry remain
+    // available if access is still blocked after a short reader has closed.
+    let mut waits = [4, 8, 16, 32, 64].into_iter();
+    loop {
+        let error = match file.persist(path) {
+            Ok(done) => return Ok(done),
+            Err(e) => e,
+        };
+        let Some(ms) = waits.next() else {
+            return Err(error);
+        };
+        if !matches!(
+            error.error.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        ) || !path.symlink_metadata().is_ok_and(|meta| {
+            meta.is_file()
+                && !meta.permissions().readonly()
+                && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        }) {
+            return Err(error);
+        }
+        file = error.file;
+        pause(Duration::from_millis(ms));
+    }
+}
+
 pub(crate) fn persist_noclobber(
     file: NamedTempFile,
     path: impl AsRef<Path>,
@@ -133,5 +185,78 @@ pub(crate) fn check_staging(
         assert!(transfer(&source, &target, &id).is_err());
         assert_eq!(fs::read_to_string(&destination).unwrap(), "Other history\n");
         assert_eq!(fs::read_to_string(&file).unwrap(), valid);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod drafts {
+    use super::{persist_drafts, replace_drafts};
+    use std::{
+        fs::{self, File, OpenOptions},
+        io::Write,
+        os::windows::fs::OpenOptionsExt,
+        path::Path,
+    };
+    use tempfile::NamedTempFile;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    fn temp(root: &Path) -> NamedTempFile {
+        let mut f = NamedTempFile::new_in(root).unwrap();
+        f.write_all(b"fresh draft").unwrap();
+        f.as_file().sync_all().unwrap();
+        f
+    }
+
+    fn reader(path: &Path) -> File {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(path)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_short_reader_releases_before_the_same_atomic_rename_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drafts.json");
+        fs::write(&path, b"previous draft").unwrap();
+        let mut held = Some(reader(&path));
+        let f = temp(dir.path());
+        let staged = f.path().to_owned();
+        replace_drafts(f, &path, |_| {
+            assert_eq!(fs::read(&path).unwrap(), b"previous draft");
+            assert_eq!(fs::read(&staged).unwrap(), b"fresh draft");
+            drop(held.take().expect("expected one retry"));
+        })
+        .unwrap();
+        assert!(held.is_none());
+        assert!(!staged.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"fresh draft");
+    }
+
+    #[test]
+    fn persistent_contention_returns_a_retryable_error_without_deleting_either_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drafts.json");
+        fs::write(&path, b"previous draft").unwrap();
+        let held = reader(&path);
+        let error = persist_drafts(temp(dir.path()), &path).unwrap_err();
+        assert_eq!(fs::read(error.file.path()).unwrap(), b"fresh draft");
+        assert_eq!(fs::read(&path).unwrap(), b"previous draft");
+        drop(held);
+        persist_drafts(error.file, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"fresh draft");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_invalid_destination_never_gets_a_second_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drafts.json");
+        fs::create_dir(&path).unwrap();
+        let error =
+            replace_drafts(temp(dir.path()), &path, |_| panic!("no contention")).unwrap_err();
+        assert_eq!(fs::read(error.file.path()).unwrap(), b"fresh draft");
+        assert!(path.is_dir());
     }
 }

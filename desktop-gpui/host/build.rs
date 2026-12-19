@@ -521,6 +521,13 @@ fn mirror(from: &Path, to: &Path) {
                 _ => (),
             }
             persist_paths(&mut text);
+            if file.ends_with("src/drafts.rs") {
+                replace_once(
+                    &mut text,
+                    "crate::durable::persist(",
+                    "crate::durable::persist_drafts(",
+                );
+            }
             write(&output, text);
         } else if file.ends_with("src/wsl-launch.sh") {
             linux::scripts(&file, &output);

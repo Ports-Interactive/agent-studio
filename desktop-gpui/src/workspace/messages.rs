@@ -1092,7 +1092,7 @@ impl Studio {
                     d.child(label(elapsed, 11., if expanded { p.txt } else { p.muted }))
                 })
                 .when(!short, |d| d.child(label(total, 11., p.dim)));
-            for limit in limits {
+            for limit in limits.into_iter().filter(|l| l.percent > 0.) {
                 let text = format!("{} {}", limit.label, limit.value());
                 description.push_str(", ");
                 description.push_str(&text);
@@ -1208,17 +1208,22 @@ impl Studio {
             .border_1()
             .border_color(rgb(p.line));
         let mut entries = Vec::new();
-        let mut entry = |name: &str, value: String| {
-            entries.push(
-                row()
-                    .w_full()
-                    .min_w_0()
-                    .gap(zoom_px(9.))
-                    .child(label(name.to_owned(), 12., p.muted).min_w_0())
-                    .child(fill_space())
-                    .child(label(value, 12., p.sub).min_w_0()),
-            )
+        let row_entry = |index: usize, name: &str, value: String| {
+            row()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(zoom_px(9.))
+                .gap_y(zoom_px(3.))
+                .justify_between()
+                .id(("reply-metric", index))
+                .role(gpui_kit::Role::Label)
+                .aria_label(format!("{name} {value}"))
+                .child(label(name.to_owned(), 12., p.muted).min_w_0())
+                .child(label(value, 12., p.sub).min_w_0())
         };
+        let mut entry =
+            |name: &str, value: String| entries.push(row_entry(entries.len(), name, value));
         if !message.string("executionLabel").is_empty() {
             entry("Account", message.string("executionLabel").to_owned());
         }
@@ -1235,21 +1240,12 @@ impl Studio {
         if missing != 0 {
             entry("Times unavailable", missing.to_string());
         }
-        if let Some(r) = &self.ws().reports {
-            let own = message
-                .run_id
-                .as_deref()
-                .map_or(&[][..], |id| r.estimates.run(id));
-            for (group, uses) in [("Reply", own), ("Chat", r.estimates.chat(&chat.id))] {
-                for total in studio_usage::limit_totals(uses) {
-                    entry(&format!("{group} · {}", total.name(true)), total.value());
-                }
-            }
-        }
         let provider = message.settings.as_ref().unwrap_or(&chat.settings).provider;
         let usage = message.get("usage");
         let session = usage["scope"] == "session";
-        let cumulative = provider == Provider::Claude && usage["scope"] != "reply";
+        let cumulative = provider == Provider::Claude
+            && usage["scope"] != "reply"
+            && usage["costUsd"].is_number();
         let ready = self
             .ws()
             .reports
@@ -1325,6 +1321,24 @@ impl Studio {
                 studio_usage::reply_cost(cost),
             );
         }
+        // This is the figure for this reply only. The separate Chat spend
+        // card groups all replies, including other accounts and periods.
+        if let Some(reports) = &self.ws().reports
+            && let Some(run) = message.run_id.as_deref()
+        {
+            let mut limits = studio_usage::limit_totals(reports.estimates.run(run));
+            limits.retain(|limit| limit.percent > 0.);
+            let several = limits
+                .windows(2)
+                .any(|pair| pair[0].account != pair[1].account);
+            for limit in limits {
+                let metric = row_entry(entries.len(), &limit.name(several), limit.value());
+                entries.push(metric.when_some(limit.title(), |d, text| {
+                    d.aria_description(text.clone())
+                        .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
+                }));
+            }
+        }
         let changes = self.reply_account_changes(&chat.id, message, cx);
         let breakdown = ready.and_then(Result::ok).map(|receipt| {
             let id = chat.id.clone();
@@ -1342,16 +1356,22 @@ impl Studio {
             .min_w_0()
             .gap(zoom_px(6.))
             .children(breakdown)
-            .child(body.children(entries).children(changes).when(
-                session || cumulative && usage["costUsd"].is_number(),
-                |d| {
-                    d.child(label(
-                        "The chat total includes earlier replies.",
-                        11.,
-                        p.muted,
-                    ))
-                },
-            ))
+            .child(
+                body.children(entries)
+                    .when(session || cumulative, |d| {
+                        let note = "Chat total so far. This is not an additional charge.";
+                        d.child(
+                            label(note, 11., p.muted)
+                                .id("cumulative")
+                                .role(gpui_kit::Role::Label)
+                                .aria_label(note),
+                        )
+                    })
+                    .children(changes)
+                    .id(SharedString::from(format!("reply-usage-{}", message.id)))
+                    .role(gpui_kit::Role::Group)
+                    .aria_label("Reply usage and spend"),
+            )
     }
 }
 

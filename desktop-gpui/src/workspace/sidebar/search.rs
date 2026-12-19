@@ -9,6 +9,7 @@ pub(super) struct Search {
     select: bool,
     stamp: Option<u64>,
     body: HashMap<String, BodyHit>,
+    results: Results,
 }
 impl Search {
     fn stop(&mut self) {
@@ -54,6 +55,60 @@ impl Hit {
     }
     fn valid(&self, current: Option<&Conversation>) -> bool {
         current.is_some_and(|chat| std::ptr::eq(self.snapshot.as_ptr(), chat))
+    }
+}
+
+// Keep the last published rows while a newer revision is being scanned,
+// but never authorize navigation by an ID alone. An import can remove and
+// recreate it before that second scan runs. Bindings here are opaque IDs
+// only. No account data or conversation body is pinned by the search.
+#[derive(Default)]
+struct Results {
+    hits: Vec<Hit>,
+    scope: std::sync::Weak<domain::Meta>,
+    accounts: HashMap<String, String>,
+}
+impl Results {
+    fn new(meta: &Arc<domain::Meta>) -> Self {
+        Self {
+            hits: Vec::new(),
+            scope: Arc::downgrade(meta),
+            accounts: meta
+                .fleet
+                .connections
+                .iter()
+                .map(|c| (c.id.clone(), c.account_id.clone()))
+                .collect(),
+        }
+    }
+    fn owns(&self, meta: &domain::Meta, chat: &Conversation) -> bool {
+        std::ptr::eq(self.scope.as_ptr(), meta)
+            || chat.settings.connection_id.as_deref().is_none_or(|id| {
+                self.accounts.get(id)
+                    == meta
+                        .fleet
+                        .connection(id)
+                        .map(|connection| &connection.account_id)
+            })
+    }
+}
+
+impl Workspace {
+    pub(in crate::workspace) fn forget_search_result(&mut self, id: &str) {
+        self.nav.search.results.hits.retain(|hit| hit.id != id);
+    }
+
+    pub(super) fn matching_conversations(&self) -> HashSet<&str> {
+        let results = &self.nav.search.results;
+        results
+            .hits
+            .iter()
+            .filter_map(|hit| {
+                let chat = self.store.get(&hit.id)?;
+                (hit.valid(Some(chat)) && results.owns(&self.store.meta, chat))
+                    .then(|| self.repos.index.lead(&hit.id))
+            })
+            .collect()
     }
 }
 
@@ -176,7 +231,6 @@ impl Studio {
         ws.nav.search = Search::default();
         ws.nav_index.clear();
         ws.query = q;
-        ws.search_results.clear();
         self.refresh_search(w, cx);
         cx.notify();
     }
@@ -197,7 +251,6 @@ impl Studio {
             .filter_map(|id| ws.store.snapshot(id))
             .collect::<Vec<_>>();
         let meta = ws.store.meta.clone();
-        let scope = Arc::downgrade(&meta);
         cx.spawn_in(w, async move |weak, app| {
             let stop = token.clone();
             #[cfg(target_family = "wasm")]
@@ -205,7 +258,7 @@ impl Studio {
             let matches = app
                 .background_executor()
                 .spawn(async move {
-                    let mut matched = Vec::new();
+                    let mut results = Results::new(&meta);
                     let mut body = HashMap::new();
                     #[cfg(target_family = "wasm")]
                     let mut slice = Instant::now();
@@ -221,19 +274,19 @@ impl Studio {
                             return None;
                         }
                         if matches_heading(&c, &meta, &q) {
-                            matched.push(Hit::new(&c));
+                            results.hits.push(Hit::new(&c));
                         } else {
                             let hit = BodyHit::in_chat(&c, previous.get(&c.id), &q, &stop);
                             if hit.matched {
-                                matched.push(Hit::new(&c));
+                                results.hits.push(Hit::new(&c));
                             }
                             body.insert(c.id.clone(), hit);
                         }
                     }
-                    Some((matched, body))
+                    Some((results, body))
                 })
                 .await;
-            let Some((matches, body)) = matches else {
+            let Some((mut results, body)) = matches else {
                 return;
             };
             let _ = weak.update_in(app, |s, w, cx| {
@@ -252,21 +305,20 @@ impl Studio {
                 // a scan from a different metadata snapshot. A busy chat may
                 // stream through every scan, so preserve independently valid
                 // hits instead of waiting for the entire workspace to idle.
-                let same_scope = std::ptr::eq(scope.as_ptr(), ws.store.meta.as_ref());
+                let same_scope = std::ptr::eq(results.scope.as_ptr(), ws.store.meta.as_ref());
                 if same_scope {
                     ws.nav.search.stamp = Some(revision);
-                    ws.search_results = matches
-                        .into_iter()
-                        .filter(|hit| !changed || hit.valid(ws.store.get(&hit.id)))
-                        .map(|hit| hit.id)
-                        .collect();
+                    if changed {
+                        results.hits.retain(|hit| hit.valid(ws.store.get(&hit.id)));
+                    }
+                    ws.nav.search.results = results;
                     ws.nav_index.clear();
                 }
                 ws.nav.search.body = body;
                 let select = ws.nav.search.select;
                 ws.nav.search.stop();
                 if select && s.search.read(cx).focus_handle(cx).is_focused(w) {
-                    if !same_scope || (changed && s.ws().search_results.is_empty()) {
+                    if !same_scope || (changed && s.ws().nav.search.results.hits.is_empty()) {
                         s.refresh_search(w, cx);
                         s.ws_mut().nav.search.select = true;
                     } else {
@@ -318,6 +370,32 @@ mod tests {
         replacement.title = "New contents under the same id".into();
         assert_eq!(hit.id, replacement.id);
         assert!(!hit.valid(Some(&Arc::new(replacement))));
+    }
+
+    #[test]
+    fn published_hits_follow_the_same_login_across_metadata_changes() {
+        let mut chat = Conversation::new(Settings::default(), None, 1);
+        chat.settings.connection_id = Some("link".into());
+        let mut meta = Arc::new(domain::Meta::default());
+        Arc::make_mut(&mut meta)
+            .fleet
+            .connections
+            .push(domain::Connection {
+                id: "link".into(),
+                account_id: "alice".into(),
+                environment_id: "local".into(),
+                profile: String::new(),
+                extra: Default::default(),
+            });
+        let results = Results::new(&meta);
+        assert_eq!(Arc::strong_count(&meta), 1);
+        assert!(results.owns(&meta, &chat));
+        let mut replacement = meta.as_ref().clone();
+        assert!(results.owns(&replacement, &chat));
+        replacement.fleet.connections[0].account_id = "bob".into();
+        assert!(!results.owns(&replacement, &chat));
+        replacement.fleet.connections.clear();
+        assert!(!results.owns(&replacement, &chat));
     }
 
     #[test]

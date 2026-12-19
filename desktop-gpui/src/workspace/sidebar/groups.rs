@@ -256,11 +256,7 @@ impl Workspace {
         };
         let rows = &mut output.rows;
 
-        let matched = self
-            .search_results
-            .iter()
-            .map(|id| self.repos.index.lead(id))
-            .collect::<HashSet<_>>();
+        let matched = self.matching_conversations();
         if !history {
             self.reminders(
                 rows,

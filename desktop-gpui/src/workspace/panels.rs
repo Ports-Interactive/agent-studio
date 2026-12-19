@@ -220,7 +220,7 @@ impl Studio {
                 ws.clear_work(&id, cx);
                 ws.attachments.remove(&key);
                 ws.uploads.remove(&key);
-                ws.search_results.retain(|s| s != &id);
+                ws.forget_search_result(&id);
                 ws.track_limit(&id);
                 self.observe_alerts(w, cx);
                 self.reconcile_interviews(w, cx);

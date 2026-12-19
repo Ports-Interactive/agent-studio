@@ -239,7 +239,6 @@ pub(super) struct Workspace {
     writing: composition::Session,
     resting: bool,
     query: String,
-    search_results: Vec<String>,
     inspect: Option<probe::Probe>,
 }
 
@@ -334,7 +333,6 @@ impl Workspace {
             writing: Default::default(),
             resting: false,
             query: String::new(),
-            search_results: Vec::new(),
             inspect,
         }
     }

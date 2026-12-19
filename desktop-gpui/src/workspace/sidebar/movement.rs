@@ -97,11 +97,7 @@ impl Workspace {
         if self.query.is_empty() {
             return find(None);
         }
-        let matched = self
-            .search_results
-            .iter()
-            .map(|id| self.repos.index.lead(id))
-            .collect::<HashSet<_>>();
+        let matched = self.matching_conversations();
         find(Some(&matched)).or_else(|| find(None))
     }
 }

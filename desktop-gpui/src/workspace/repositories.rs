@@ -1163,7 +1163,7 @@ impl Studio {
             ws.drafts.set(&key, String::new(), None, millis());
             ws.attachments.remove(&key);
             ws.views.remove(id);
-            ws.search_results.retain(|found| found != id);
+            ws.forget_search_result(id);
             ws.track_limit(id);
         }
         if let Some(cmp) = &cmp {

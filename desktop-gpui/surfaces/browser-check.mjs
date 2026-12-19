@@ -105,7 +105,9 @@ const host = createServer((request, response) => {
   }[extname(file)];
   response.writeHead(200, {
     'Content-Type': mime,
-    'Cache-Control': 'no-store',
+    // Match web/serve.mjs. A no-store shell is intentionally ineligible
+    // for offline installation, even when its integrity matches.
+    'Cache-Control': file === 'sw.js' ? 'no-store' : 'no-cache',
     ...headers(file, policy),
   });
   response.end(readFileSync(join(output, file)));
@@ -563,12 +565,15 @@ async function test(engine, mobile) {
         await other.put('./surface-preview.html', new Response('Unrelated shell'));
       }
       await navigator.serviceWorker.register('./sw.js');
-      await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller)
-        await new Promise((resolve) =>
-          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }),
-        );
     });
+    // The browser's ready promise never rejects after a failed install.
+    // Confirm the worker for this scope activated and claimed this page.
+    await page.waitForFunction(async (scope) => {
+      const registration = await navigator.serviceWorker.getRegistration(scope);
+      const worker = registration?.active ?? registration?.waiting ?? registration?.installing;
+      if (!worker || worker.state === 'redundant') throw Error('Surface shell did not install');
+      return worker.state === 'activated' && navigator.serviceWorker.controller === worker;
+    }, origin + prefix);
     const cache = () =>
       page.evaluate(async () => {
         const scope = (await navigator.serviceWorker.ready).scope;

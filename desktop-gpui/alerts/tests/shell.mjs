@@ -44,6 +44,14 @@ export async function shell(context, wasm, release) {
       'private-cache.js',
       worker('private', { 'restricted.js': integrity('restricted.js', 'private') }),
     ],
+    [
+      'private-only.js',
+      worker('private-only', { 'single-private.js': integrity('single-private.js', 'private') }),
+    ],
+    [
+      'no-store.js',
+      worker('no-store', { 'uncacheable.js': integrity('uncacheable.js', 'private') }),
+    ],
     ['jump.js', worker('jump', { 'redirect.js': integrity('redirect.js', 'private') })],
   ]);
   const bad = [],
@@ -74,6 +82,13 @@ export async function shell(context, wasm, release) {
         })
         .end(builds.get(path));
     if (path === 'redirect.js') return res.writeHead(302, { Location: '/v1/private' }).end();
+    if (path === 'single-private.js' || path === 'uncacheable.js')
+      return res
+        .writeHead(200, {
+          'Content-Type': 'text/javascript',
+          'Cache-Control': path === 'single-private.js' ? 'private' : 'no-store',
+        })
+        .end('private');
     if (path === 'private.js')
       return res
         .writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'public' })
@@ -210,7 +225,13 @@ export async function shell(context, wasm, release) {
     );
     assert.deepEqual(replies, Array(6).fill('private'));
     assert.equal(relaySeen, true, 'The relay fixture did not receive the scoped cookie.');
-    for (const path of ['mismatch.js', 'jump.js', 'private-cache.js']) {
+    for (const path of [
+      'mismatch.js',
+      'jump.js',
+      'private-cache.js',
+      'private-only.js',
+      'no-store.js',
+    ]) {
       const state = await page.evaluate(async (file) => {
         const reg = await navigator.serviceWorker.ready;
         const changed = new Promise((resolve) => {

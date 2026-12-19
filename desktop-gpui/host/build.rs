@@ -438,6 +438,22 @@ fn main() {
         write(&build.join(name), fs::read(root.join(name)).unwrap());
     }
     mirror(&src, &target);
+    // Exercise the original storage implementation at its existing test-only
+    // failure points. The production step() and original crate stay untouched.
+    let files = target.join("chat_files.rs");
+    let source = fs::read_to_string(&files).unwrap();
+    let step = "tests::STEPS.with(|steps| match steps.get() {";
+    assert_eq!(
+        source.matches(step).count(),
+        1,
+        "Review storage crash tests"
+    );
+    let source = source.replace(
+        step,
+        &format!("crate::interruption::boundary();\n    {step}"),
+    );
+    syn::parse_file(&source).expect("storage crash test adapter");
+    write(&files, source);
     // Shutdown permanently rejects later MCP calls. A failed installer must
     // leave the running desktop usable, so share only the retirement body.
     let calls = target.join("screens/mcp.rs");

@@ -15,6 +15,8 @@ pub use url::Url;
 mod client;
 mod export;
 mod installed;
+#[cfg(test)]
+mod interruption;
 mod ipc;
 mod profile;
 mod receipts;

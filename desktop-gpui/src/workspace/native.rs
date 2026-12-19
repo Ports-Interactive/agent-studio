@@ -4,8 +4,8 @@ use async_channel::Sender;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::mpsc, thread};
 use studio_domain::{
-    Chat, Computer, Drafts, Environment, Fields, Meta, Patch, PatchWriter, Properties, Run, Store,
-    decode, millis, uuid,
+    Chat, Computer, Drafts, Environment, Fields, Fleet, Meta, Patch, PatchWriter, Properties, Run,
+    Store, decode, millis, uuid,
 };
 use studio_host::{Client, Reply};
 
@@ -74,10 +74,34 @@ fn missed_replies(runs: Value, followed: &[String]) -> Vec<Value> {
         })
         .collect()
 }
+// A local restart interrupts detached local turns, including v1/v2 workspaces
+// from before connection ids existed. Preserve replies owned by another host.
+// Only the historical message knows which connection issued this reply. A
+// folder's execution environment can differ from the folder's own environment.
+fn owned_here(
+    fleet: &Fleet,
+    environment: &str,
+    server: bool,
+    connection: Option<&str>,
+    location: Option<&str>,
+    fallback: Option<&str>,
+) -> bool {
+    let target = |id| fleet.connection(id).map(|c| c.environment_id.as_str());
+    let owner = connection
+        .and_then(target)
+        .or(location)
+        .or_else(|| fallback.and_then(target));
+    match owner.and_then(|id| fleet.environment(id)) {
+        Some(owner) => fleet.host_of(&owner.id) == environment,
+        None => !server,
+    }
+}
+
 fn recover(
     store: &mut Store,
     host: &Client,
     environment: &str,
+    server: bool,
 ) -> Result<(Vec<String>, Vec<Value>), String> {
     let runs = call(host, "live_runs", json!({}))?;
     let attached: HashSet<(&str, &str)> = runs
@@ -95,18 +119,21 @@ fn recover(
     let meta = store.meta.clone();
     for id in pending {
         let mut chat = store.get(&id).expect("pending").clone();
-        let settings = chat.settings.clone();
+        let fallback = chat.settings.connection_id.clone();
+        let location = chat.location.as_ref().map(|l| l.target().to_owned());
         let changed = chat.recover(|message| {
             let connection = message
                 .settings
                 .as_ref()
-                .unwrap_or(&settings)
-                .connection_id
-                .as_deref()
-                .and_then(|v| meta.fleet.connection(v));
-            let here =
-                connection.is_some_and(|c| meta.fleet.host_of(&c.environment_id) == environment);
-            here && !message
+                .and_then(|s| s.connection_id.as_deref());
+            owned_here(
+                &meta.fleet,
+                environment,
+                server,
+                connection,
+                location.as_deref(),
+                fallback.as_deref(),
+            ) && !message
                 .run_id
                 .as_deref()
                 .is_some_and(|run| attached.contains(&(id.as_str(), run)))
@@ -335,8 +362,11 @@ impl Native {
         let installation = call(&client, "get_installation", json!({}))?;
         let (mut store, warning) = read_workspace(&client)?;
         let environment_id = install(&mut store, &installation)?;
-        let (follow, missed) = recover(&mut store, &client, &environment_id)?;
-        store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
+        let server = installation["server"].as_bool().unwrap_or(false);
+        let (follow, missed) = recover(&mut store, &client, &environment_id, server)?;
+        if !server {
+            store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
+        }
         let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
         let (writes, queue) = mpsc::channel();
         let window = super::window::WindowLink::start(path, &client, &events)?;
@@ -373,7 +403,7 @@ impl Native {
             emit(&tx, Signal::Closed);
         })?;
         let native = Self {
-            server: installation["server"].as_bool().unwrap_or(false),
+            server,
             client,
             window,
             writes,
@@ -466,8 +496,36 @@ impl Native {
 
 #[cfg(test)]
 mod tests {
-    use super::missed_replies;
+    use super::{Fleet, missed_replies, owned_here};
     use serde_json::json;
+
+    #[test]
+    fn restart_recovers_orphans_without_ending_another_hosts_work() {
+        let fleet: Fleet = serde_json::from_value(json!({
+            "computers": [], "accounts": [],
+            "environments": [
+                {"id":"here","name":"Local","computerId":"this","platform":"windows"},
+                {"id":"wsl","name":"Linux","computerId":"this","platform":"wsl","discoveredOn":"here"},
+                {"id":"away","name":"Remote","computerId":"other","platform":"linux"}
+            ],
+            "connections": [
+                {"id":"local","environmentId":"wsl","accountId":"a","profile":"cli"},
+                {"id":"remote","environmentId":"away","accountId":"a","profile":"cli"}
+            ]
+        })).unwrap();
+        assert!(owned_here(&fleet, "here", false, None, None, None));
+        assert!(!owned_here(&fleet, "here", true, None, None, None));
+        for server in [false, true] {
+            let local = |connection, location, next| {
+                owned_here(&fleet, "here", server, connection, location, next)
+            };
+            assert!(local(Some("local"), Some("away"), Some("remote")));
+            assert!(!local(Some("remote"), Some("here"), Some("local")));
+            assert!(local(Some("deleted"), Some("wsl"), None));
+            assert!(!local(None, Some("away"), Some("local")));
+            assert!(!local(None, None, Some("remote")));
+        }
+    }
 
     #[test]
     fn replays_missed_peer_and_report_in_arrival_order_only() {

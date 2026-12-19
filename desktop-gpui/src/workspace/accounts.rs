@@ -3,6 +3,7 @@
 use super::*;
 use domain::accounts::{AccountEdit, Change};
 mod grouping;
+mod sharing;
 #[cfg(not(target_family = "wasm"))]
 mod terminal;
 
@@ -15,6 +16,10 @@ pub(super) struct Accounts {
     pub(super) link: Option<String>,
     pub(super) unassigned_open: bool,
     group: Option<grouping::Selection>,
+    #[cfg(windows)]
+    asking_links: Option<String>,
+    #[cfg(windows)]
+    link_error: Option<(String, String)>,
     #[cfg(not(target_family = "wasm"))]
     terminal: terminal::Selection,
     generation: u64,

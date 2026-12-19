@@ -387,7 +387,7 @@ impl Studio {
         if ready && !narrow {
             line = line.child(div().flex_1().min_w_0().child(self.usage_row(id)));
         }
-        if narrow {
+        let base = if narrow {
             col()
                 .gap(zoom_px(8.))
                 .w_full()
@@ -396,6 +396,11 @@ impl Studio {
                 .child(actions)
         } else {
             line.child(actions)
+        };
+        if let Some(warning) = self.sharing_notice(id, cx) {
+            col().w_full().gap(zoom_px(7.)).child(base).child(warning)
+        } else {
+            base
         }
     }
 

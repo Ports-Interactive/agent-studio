@@ -10,6 +10,7 @@ use std::sync::Weak;
 
 const PREFERENCE: &str = "worktree-folders";
 struct StartContext {
+    draft_stamp: Option<u64>,
     input: Submission,
     options: RunOptions,
     scope: Scope,
@@ -398,6 +399,7 @@ impl Studio {
         let start = Start::new(&scope, &input.text);
         let id = scope.draft.clone();
         let pending = StartContext {
+            draft_stamp: ws.drafts.get(&ws.key()).map(|draft| draft.updated_at),
             scope,
             input: input.clone(),
             options: options.clone(),
@@ -594,13 +596,16 @@ impl Studio {
     ) -> Result<(), String> {
         let ws = self.ws();
         let StartContext {
+            draft_stamp,
             input,
             scope,
             options,
         } = pending;
         ws.validate_start(&scope, &input)?;
         let key = format!("scratch:{}", scope.draft);
-        let unchanged = ws.drafts.text(&key) == input.text
+        // The submitted text can be trimmed or expanded by a slash command.
+        // Compare the source draft, including same-text mention changes.
+        let unchanged = ws.drafts.get(&key).map(|draft| draft.updated_at) == draft_stamp
             && ws
                 .attachments
                 .get(&key)

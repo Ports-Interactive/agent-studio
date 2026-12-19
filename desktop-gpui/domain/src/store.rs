@@ -766,13 +766,8 @@ impl Store {
         }
         if let Some(input) = input {
             if chat.title.is_empty() {
-                let title = input.text.split_whitespace().collect::<Vec<_>>().join(" ");
-                chat.title = if title.is_empty() {
-                    "A conversation about attached images".into()
-                } else {
-                    title.chars().take(80).collect()
-                };
-                chat.extra.insert("titleStatus".into(), json!("fallback"));
+                chat.title = crate::naming::subject(&input.text);
+                chat.extra.insert("titleStatus".into(), json!("pending"));
             }
             if chat.archived() {
                 chat.extra.insert("archived".into(), Value::Bool(false));

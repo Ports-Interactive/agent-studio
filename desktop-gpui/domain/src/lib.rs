@@ -10,6 +10,7 @@ mod events;
 pub use drafts::*;
 mod history;
 mod model;
+pub mod naming;
 mod navigation;
 mod order;
 pub use navigation::*;

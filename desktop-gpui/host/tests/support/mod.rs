@@ -7,6 +7,8 @@ use std::{
     path::Path,
 };
 
+mod metadata;
+
 pub fn stage(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
     assert!(
@@ -56,6 +58,7 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
     match cli {
         "agy" => gemini::run(&args),
         "claude" => claude::run(&args),
+        "codex" if args.iter().any(|arg| arg == "exec") => metadata::run(&args),
         "codex" if args.iter().any(|arg| arg == "app-server") => codex::run(),
         "codex" if args.iter().any(|arg| arg == "login") => println!("Logged in using ChatGPT"),
         "codex" if args.iter().any(|arg| arg == "features") => println!(),

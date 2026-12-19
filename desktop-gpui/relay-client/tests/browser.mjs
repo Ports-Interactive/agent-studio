@@ -352,7 +352,7 @@ async function journey(engine) {
       assert.equal(await login(page, transfer.key), 'ready');
       await call(page, 'poll');
       await call(page, 'save');
-      await handoffCase({ page, server: transfer, id: previous.id, call, login });
+      await handoffCase({ page, server: transfer, id: previous.id, call, login, open });
       await photoCase({ page, server: transfer, call, login, chat });
       await pagingRace({ page, server: transfer, call, login, chat, open });
       await fresh.close();

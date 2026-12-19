@@ -327,8 +327,6 @@ pub(crate) async fn write_checked(
     Ok(stamp)
 }
 
-/// A cursor keeps one transaction across the index, conversations and drafts without
-/// materializing the entire database as a JavaScript array on memory-constrained phones.
 /// Snapshot a specific immutable local version. Feed one chat per IndexedDB
 /// success callback so the browser can paint and process input between rows.
 /// This does not change the checkpoint timestamp or copy any draft records.
@@ -396,6 +394,36 @@ pub(crate) async fn backup(
     relay.ensure_current()
 }
 
+fn verified_stamp(relay: &Relay, scope: Scope) -> Result<Option<String>> {
+    relay.ensure_current()?;
+    if scope.generation != relay.epoch() || scope.binding != *relay.binding() {
+        return Err(Error::WorkspaceChanged);
+    }
+    Ok(scope.stamp)
+}
+
+/// A review must refer to the actual destination, even if another tab
+/// saved offline. Read just the binding and stamp on this explicit action.
+pub(crate) async fn stamp(relay: &Relay) -> Result<Option<String>> {
+    relay.ensure_current()?;
+    let db = open().await?;
+    let tx = storage(db.transaction_with_str_and_mode(OBJECTS, IdbTransactionMode::Readonly))?;
+    db.close();
+    let store = storage(tx.object_store(OBJECTS))?;
+    let done = completed(&tx);
+    let request = storage(store.get(&SESSION.into()))?;
+    storage(done.await)?;
+    let raw = storage(request.result())?
+        .as_string()
+        .ok_or(Error::WorkspaceChanged)?;
+    verified_stamp(
+        relay,
+        serde_json::from_str(&raw).map_err(|_| Error::Storage)?,
+    )
+}
+
+/// A cursor keeps one transaction across the index, conversations and drafts without
+/// materializing the entire database as a JavaScript array on memory-constrained phones.
 pub(crate) async fn read(
     relay: &Relay,
     mut take: impl FnMut(&str, &[u8]) -> Result<()> + 'static,
@@ -457,10 +485,6 @@ pub(crate) async fn read(
         return Err(error);
     }
     storage(committed)?;
-    relay.ensure_current()?;
     let scope = scope.borrow_mut().take().ok_or(Error::WorkspaceChanged)?;
-    if scope.generation != relay.epoch() || scope.binding != *relay.binding() {
-        return Err(Error::WorkspaceChanged);
-    }
-    Ok(scope.stamp)
+    verified_stamp(relay, scope)
 }

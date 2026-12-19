@@ -126,7 +126,7 @@ impl Replica {
         Ok(())
     }
 
-    fn reconcile(&mut self, other: Self) -> Result<()> {
+    pub(super) fn reconcile(&mut self, other: Self) -> Result<()> {
         self.inline.extend(other.inline);
         if !self.unsaved.index {
             if !metadata::equal(&self.meta, &other.meta) {

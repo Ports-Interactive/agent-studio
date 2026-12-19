@@ -210,6 +210,29 @@ impl Legacy {
 }
 
 impl Replica {
+    /// A competing GPUI writer can commit offline without advancing the
+    /// relay revision. Adopt only this already-committed state and refuse
+    /// the old review. Ordinary sync then publishes the newer tab edit.
+    async fn changed_destination(
+        &mut self,
+        relay: &Relay,
+        active: &impl Fn() -> bool,
+    ) -> Result<bool> {
+        let current = cache::stamp(relay).await?;
+        if !active() {
+            return Err(Error::Conflict);
+        }
+        if self.cache_stamp == current {
+            return Ok(false);
+        }
+        let next = Self::load(relay).await?;
+        if !active() {
+            return Err(Error::Conflict);
+        }
+        self.reconcile(next)?;
+        Ok(true)
+    }
+
     /// Run on the serial viewer actor. Exactly one guarded write persists the
     /// changed records, their unpublished marks and any new drafts. Only then
     /// can the actor update the displayed workspace or schedule an upload.
@@ -231,7 +254,7 @@ impl Replica {
             return Err(Error::Conflict);
         }
         self.guard(relay)?;
-        if !active() {
+        if !active() || self.changed_destination(relay, &active).await? {
             return Err(Error::Conflict);
         }
         let legacy = Legacy::new(&self.binding)?;
@@ -315,19 +338,27 @@ impl Replica {
                 ))
             })
             .collect::<Result<_>>()?;
-        let stamp = cache::write_checked(
+        let active = Rc::new(active);
+        let check = active.clone();
+        let written = cache::write_checked(
             relay,
             self.cache_stamp.clone(),
             checkpoint,
             entries,
             move || {
-                if !active() {
+                if !check() {
                     return Err(Error::Conflict);
                 }
                 legacy.current(&drafts)
             },
         )
-        .await?;
+        .await;
+        if matches!(written, Err(Error::Conflict)) && active() {
+            // A concurrent transaction may have landed between the read
+            // and the guarded write. Never commit the stale import on retry.
+            self.changed_destination(relay, active.as_ref()).await?;
+        }
+        let stamp = written?;
         self.guard(relay)?;
         self.cache_stamp = Some(stamp);
         self.rows = staged.rows;

@@ -197,7 +197,7 @@ export async function oldViewer(
   return { seed, signal, unchanged, change, quota, read, label, draft, base };
 }
 
-export async function handoffCase({ page, server, id, call, login }) {
+export async function handoffCase({ page, server, id, call, login, open }) {
   const actor = async (mode = 'review') => JSON.parse(await call(page, 'handoff', mode));
   const old = await oldViewer(page, server, id, 'Saved in 1.x', true);
   const key = 'chat:' + id;
@@ -235,6 +235,27 @@ export async function handoffCase({ page, server, id, call, login }) {
   await assert.rejects(actor('apply'), /Conflict/);
   await original();
   await old.seed();
+  // A second GPUI tab can durably write a draft without reaching the
+  // server yet. Refuse an obsolete review, follow the cache transaction
+  // and allow the user to review again without a sign-out or page reload.
+  const peer = await open(page.context(), server);
+  try {
+    assert.equal(await login(peer), 'ready');
+    const scratch = 'scratch:' + randomUUID();
+    const edit = 'Keep the newer tab';
+    assert.deepEqual(await actor(), expected);
+    await call(peer, 'edit', scratch, edit);
+    await call(peer, 'save');
+    await assert.rejects(actor('apply'), /Conflict/);
+    await old.unchanged();
+    await original();
+    await call(page, 'poll');
+    assert.equal(await call(page, 'draft', scratch), edit);
+    assert.deepEqual(await actor(), expected);
+    await original();
+  } finally {
+    await peer.close();
+  }
   for (const [mode, reason] of [
     ['cancel', /Conflict/],
     ['reject', /InvalidResponse/],

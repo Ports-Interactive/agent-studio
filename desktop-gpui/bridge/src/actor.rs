@@ -1022,7 +1022,14 @@ impl Session {
                         self.gate.poll();
                         Ok(None)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        if error == Error::Conflict {
+                            // A competing tab may have saved its own edit
+                            // offline. Let the ordinary poll deliver it.
+                            self.gate.poll();
+                        }
+                        Err(error)
+                    }
                 };
                 let _ = done.try_send(answer);
                 if !self.relay.is_connected() {

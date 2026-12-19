@@ -292,3 +292,156 @@ pub fn balance_candidates<'a>(
         })
         .collect()
 }
+
+/// A location decision and its last authentication result. A connection that
+/// needs sign-in, is offline or cannot be chosen is always unavailable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BalanceStatus {
+    Unavailable,
+    Unknown,
+    Known,
+    Ready,
+}
+impl BalanceStatus {
+    /// A failed usage read stops the wait, as does a usable cached reading.
+    /// An outstanding refresh always waits for its own completion.
+    pub fn waiting(self, readable: bool, loading: bool, snapshot: bool, failed: bool) -> bool {
+        match self {
+            Self::Unavailable => false,
+            Self::Unknown => true,
+            Self::Known | Self::Ready => readable && (loading || (!snapshot && !failed)),
+        }
+    }
+}
+
+/// Pass the selected provider's connections at the selected location in fleet
+/// order. Only restrict to authenticated connections when all checks have
+/// returned and at least one connection is known ready. Never fall back to an
+/// explicitly excluded connection, even when the ordinary pool is empty.
+pub fn balance_pool<'a>(
+    here: impl IntoIterator<Item = &'a Connection>,
+    excluded: &HashSet<String>,
+    inspect: impl Fn(&Connection) -> BalanceStatus,
+) -> Vec<&'a Connection> {
+    let mut pool = vec![];
+    let mut unknown = false;
+    let mut ready = false;
+    for c in here {
+        if excluded.contains(&c.id) {
+            continue;
+        }
+        let status = inspect(c);
+        match status {
+            BalanceStatus::Unavailable => continue,
+            BalanceStatus::Unknown => unknown = true,
+            BalanceStatus::Ready => ready = true,
+            BalanceStatus::Known => {}
+        }
+        pool.push((c, status));
+    }
+    pool.into_iter()
+        .filter_map(|(c, s)| (unknown || !ready || s == BalanceStatus::Ready).then_some(c))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BalanceState {
+    pub picking: bool,
+    /// Text or any attachment, including an image with no text.
+    pub filled: bool,
+    /// The composer holds a mention chosen under the current account.
+    pub mentions: bool,
+    /// Any candidate is still checking authentication or fetching usage.
+    pub waiting: bool,
+}
+
+/// Short-lived state for this workspace's scratch chats. Keep this separate
+/// from credentials, user preferences and the per-device reading cache.
+/// Only invoke refresh and choose with an active scratch that follows
+/// balancing, after loading and while the pool is nonempty.
+#[derive(Clone, Debug, Default)]
+pub struct BalanceDrafts {
+    settled: HashSet<String>,
+    chosen: Option<String>,
+    read: Option<(String, Vec<String>)>,
+}
+
+impl BalanceDrafts {
+    pub fn afresh(&mut self, id: &str) {
+        self.settled.remove(id);
+        if self.chosen.as_deref() == Some(id) {
+            self.chosen = None;
+        }
+    }
+    pub fn settled(&self, id: &str) -> bool {
+        self.settled.contains(id)
+    }
+    /// Call before choosing. Start a normal cached usage read for each
+    /// returned connection. Switching scratch or changing the ordered set of
+    /// readable connections is what starts another round of requests.
+    pub fn refresh<'a>(
+        &mut self,
+        id: &str,
+        readable: impl IntoIterator<Item = &'a Connection>,
+    ) -> Vec<&'a Connection> {
+        let pool = readable.into_iter().collect::<Vec<_>>();
+        if let Some((last, connections)) = &self.read
+            && last == id
+            && connections.iter().eq(pool.iter().map(|c| &c.id))
+        {
+            return Vec::new();
+        }
+        self.read = Some((id.to_string(), pool.iter().map(|c| c.id.clone()).collect()));
+        pool
+    }
+    /// The picker stays stable under the pointer. A carried-in draft can
+    /// receive an initial account unless it already contains a mention.
+    /// Once settled, any text or attachment protects the account.
+    pub fn can_choose(&self, id: &str, state: BalanceState) -> bool {
+        !state.picking
+            && !(if self.settled(id) {
+                state.filled
+            } else {
+                state.mentions
+            })
+    }
+    /// Return a replacement connection only when the selected one changes.
+    /// Callers supply current usage and activity for eligible connections,
+    /// then update draft settings and invalidate stale folder checks on Some.
+    pub fn choose(
+        &mut self,
+        id: &str,
+        state: BalanceState,
+        settings: &Settings,
+        candidates: &[BalanceCandidate],
+        now: u64,
+    ) -> Option<String> {
+        if candidates.is_empty() || !self.can_choose(id, state) {
+            return None;
+        }
+        let settled = self.settled(id);
+        let current = settings.connection_id.as_deref();
+        if state.waiting
+            && (settled
+                || self.chosen.as_deref() == Some(id)
+                || !candidates.iter().any(|c| c.snapshot.is_some()))
+            && candidates
+                .iter()
+                .any(|c| Some(c.connection_id.as_str()) == current)
+        {
+            return None;
+        }
+        let choice = balanced_account(
+            candidates,
+            settings,
+            now,
+            if settled { current } else { None },
+        );
+        if state.waiting {
+            self.chosen = Some(id.to_string());
+        } else {
+            self.settled.insert(id.to_string());
+        }
+        choice.filter(|c| Some(c.as_str()) != current)
+    }
+}

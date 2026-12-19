@@ -39,6 +39,9 @@ function read(chat) {
 }
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
+const balanceTrace = input.some((t) => t.kind === 'balanceScratch')
+  ? (await import('./balance-page.mjs')).default
+  : null;
 function oracle(test) {
   switch (test.kind) {
     case 'locale': {
@@ -310,6 +313,8 @@ function oracle(test) {
       return pace.quotaPace(test.window, test.snapshot, test.now, test.failed, test.renewing);
     case 'credits':
       return usage.creditReading(test.provider, test.snapshot);
+    case 'balanceScratch':
+      return balanceTrace(test, balance);
     case 'balance':
       return balance.balancedAccount(test.accounts, test.settings, test.now, test.current);
     case 'pool':

@@ -625,7 +625,10 @@ export async function exerciseViewer(desktop) {
         continue;
       }
       if (process.argv.includes('--paired-content')) {
-        await content({ page, state, screen, until, button, type });
+        if (process.argv.includes('--frame-fonts')) {
+          const { frameFonts } = await import('./frame-fonts.mjs');
+          await frameFonts({ page, state, screen, until, button, type });
+        } else await content({ page, state, screen, until, button, type });
         assert.deepEqual(errors, []);
         continue;
       }

@@ -35,6 +35,7 @@ struct Signature {
     account: String,
     environment: String,
     profile: String,
+    terminal: bool,
     provider: Option<Provider>,
     choice: String,
 }
@@ -50,6 +51,7 @@ fn signatures(fleet: &Fleet) -> BTreeMap<String, Signature> {
                     account: c.account_id.clone(),
                     environment: c.environment_id.clone(),
                     profile: c.profile.clone(),
+                    terminal: c.terminal_login(),
                     provider: fleet.account(&c.account_id).map(|a| a.provider),
                     choice: shared_choice(c).to_owned(),
                 },
@@ -65,6 +67,8 @@ fn available(
     provider: Provider,
 ) -> bool {
     candidate.id != target.id
+        && !candidate.terminal_login()
+        && !target.terminal_login()
         && candidate.environment_id == target.environment_id
         && source(candidate).is_none()
         && fleet
@@ -111,6 +115,9 @@ impl SharedContext {
             let c = fleet
                 .connection(id)
                 .ok_or("This connection is unavailable.")?;
+            if c.terminal_login() {
+                continue;
+            }
             let owner = fleet
                 .account(&c.account_id)
                 .ok_or("This account is unavailable.")?;
@@ -352,6 +359,35 @@ mod tests {
                 {"id":"five","accountId":"d","environmentId":"win","profile":"existing"}]
         })).unwrap()
     }
+    #[test]
+    fn a_local_terminal_permission_is_not_a_shared_source() {
+        let mut fleet = fixture();
+        let mut pending = SharedContext::new(&fleet, ["three"]).unwrap();
+        pending.set("three", "one").unwrap();
+        fleet.connections[0]
+            .extra
+            .insert("terminalLogin".into(), json!(true));
+        assert!(
+            pending
+                .apply(&mut fleet, false, |_| true, |_, _| true)
+                .is_err()
+        );
+        assert!(SharedContext::new(&fleet, ["one"]).is_err());
+        assert!(
+            SharedContext::new(&fleet, ["three"])
+                .unwrap()
+                .set("three", "one")
+                .is_err()
+        );
+        assert_eq!(
+            SharedContext::new(&fleet, ["one", "two"])
+                .unwrap()
+                .rows()
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn sources_require_same_agent_location_no_chains_or_foreign_accounts() {
         let mut fleet = fixture();

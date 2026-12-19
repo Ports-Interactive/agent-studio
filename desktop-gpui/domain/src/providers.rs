@@ -218,7 +218,17 @@ impl Additions {
             known.retain(|id| fleet.account(id).is_some() || fleet.connection(id).is_some());
         }
         for provider in detected {
-            if offers(&fleet, environment, provider) || managed && offers(&fleet, host, provider) {
+            // A desktop terminal grant is neither a Windows lender nor
+            // a reason to hide the distribution's own independent login.
+            let inherits = managed
+                && fleet.connections.iter().any(|c| {
+                    c.environment_id == host
+                        && !c.terminal_login()
+                        && fleet
+                            .account(&c.account_id)
+                            .is_some_and(|a| a.provider == provider)
+                });
+            if offers(&fleet, environment, provider) || inherits {
                 continue;
             }
             let account = terminal_account(
@@ -296,6 +306,7 @@ fn terminal_account(
     if let Some(identity) = identity
         && let Some(matched) = fleet.connections.iter().find(|c| {
             c.environment_id != env
+                && !c.terminal_login()
                 && fleet
                     .account(&c.account_id)
                     .is_some_and(|a| a.provider == p)
@@ -340,6 +351,7 @@ fn inherit(
     for i in 0..fleet.connections.len() {
         let c = &fleet.connections[i];
         if c.environment_id != host
+            || c.terminal_login()
             || !fleet
                 .account(&c.account_id)
                 .is_some_and(|a| a.provider == provider)

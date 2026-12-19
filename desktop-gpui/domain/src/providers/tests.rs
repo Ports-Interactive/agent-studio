@@ -147,6 +147,37 @@ fn terminal_reuses_confirmed_identity_then_an_unused_default_label() {
 }
 
 #[test]
+fn an_explicit_desktop_login_is_excluded_from_wsl_inheritance_and_lending() {
+    use crate::accounts::Change;
+    let mut meta = with_distribution();
+    let old = meta.fleet.clone();
+    let (rollback, host) =
+        Change::connect_terminal(&mut meta, "win", None, "External", Codex).unwrap();
+    assert!(Change::connect_terminal(&mut meta, "win", None, "Another", Codex).is_err());
+    assert!(Change::connect_terminal(&mut meta, "ubuntu", None, "External", Codex).is_err());
+    let f = meta.fleet.connection(&host).unwrap();
+    assert!(f.terminal_login());
+    assert_eq!(f.extra["sharedContext"], "none");
+    let owner = f.account_id.clone();
+    let mut mixed = meta.clone();
+    let (_, distribution) =
+        Change::connect(&mut mixed, "ubuntu", Some(&owner), "", Codex, false).unwrap();
+    assert!(
+        mixed
+            .fleet
+            .lender(mixed.fleet.connection(&distribution).unwrap())
+            .is_none()
+    );
+    let status = HashMap::from([(host, ready("private"))]);
+    let terminals = HashMap::from([(Codex, ready("private"))]);
+    let additions = Additions::plan(&meta, "win", "ubuntu", &[Codex], &terminals, &status).unwrap();
+    assert_eq!(additions.connections().len(), 1);
+    assert_ne!(additions.connections()[0].account_id, owner);
+    rollback.rollback(&mut meta);
+    assert_eq!(meta.fleet, old);
+}
+
+#[test]
 fn terminal_identity_is_shared_once_and_removed_accounts_stay_removed() {
     let mut meta = with_distribution();
     let first = account(&mut meta, "Team", Claude, false);

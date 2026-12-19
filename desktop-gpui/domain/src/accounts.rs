@@ -38,7 +38,27 @@ pub fn display_name<'a>(fleet: &'a Fleet, env: &'a Environment) -> &'a str {
         .map_or(&env.name, |c| &c.name)
 }
 
+impl Connection {
+    /// Identifies a connection type. Authorization remains on its desktop.
+    pub fn terminal_login(&self) -> bool {
+        self.extra.get("terminalLogin") == Some(&Value::Bool(true))
+    }
+}
+
 impl Fleet {
+    pub fn offers_terminal(&self, env: &str, provider: Provider) -> bool {
+        self.environment(env).is_some_and(|place| {
+            matches!(place.platform.as_str(), "windows" | "macos" | "linux")
+                && (provider != Provider::Gemini || place.platform == "windows")
+                && !place.extra.contains_key("discoveredOn")
+        }) && !self.connections.iter().any(|other| {
+            other.environment_id == env
+                && other.terminal_login()
+                && self
+                    .owner(&other.id)
+                    .is_some_and(|a| a.provider == provider)
+        })
+    }
     pub fn lender(&self, c: &Connection) -> Option<&Connection> {
         if c.profile != "isolated" || self.account(&c.account_id)?.provider != Provider::Codex {
             return None;
@@ -51,9 +71,11 @@ impl Fleet {
         {
             return None;
         }
-        self.connections
-            .iter()
-            .find(|other| other.account_id == c.account_id && other.environment_id == host)
+        self.connections.iter().find(|other| {
+            other.account_id == c.account_id
+                && other.environment_id == host
+                && !other.terminal_login()
+        })
     }
     pub fn login_owner<'a>(&'a self, c: &'a Connection) -> &'a Connection {
         self.lender(c).unwrap_or(c)
@@ -256,6 +278,25 @@ impl Change {
             removed: Some((index, removed)),
             ..Default::default()
         })
+    }
+    /// Save an unapproved connection first. Its desktop can approve the
+    /// login only after persistence has acknowledged this exact identity.
+    pub fn connect_terminal(
+        meta: &mut Meta,
+        env: &str,
+        owner: Option<&str>,
+        name: &str,
+        provider: Provider,
+    ) -> Result<(Self, String), String> {
+        if !meta.fleet.offers_terminal(env, provider) {
+            return Err("This terminal login is unavailable.".into());
+        }
+        let (mut draft, id) = Self::connect(meta, env, owner, name, provider, false)?;
+        let row = meta.fleet.connections.last_mut().expect("new connection");
+        row.extra.insert("terminalLogin".into(), Value::Bool(true));
+        row.extra.insert("sharedContext".into(), json!("none"));
+        draft.added = Some(row.clone());
+        Ok((draft, id))
     }
     pub fn connect(
         meta: &mut Meta,

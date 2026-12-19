@@ -185,7 +185,7 @@ impl Studio {
                 .w_full()
                 .gap(zoom_px(6.))
                 .flex_none()
-                .child(label(name, 13., p.sub))
+                .child(label(name, 12., p.sub).font_weight(FontWeight::MEDIUM))
                 .child(control)
                 .when_some(hint, |d, h| d.child(label(h, 12., p.muted)))
                 .when_some(error, |d, e| {
@@ -240,11 +240,7 @@ impl Studio {
                 )
             })
             .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(zoom_px(8.))
-                    .justify_end()
+                modal_actions()
                     .child(self.option_button(
                         "cancel",
                         "Cancel",

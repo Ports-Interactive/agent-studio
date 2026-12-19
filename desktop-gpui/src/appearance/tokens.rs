@@ -204,6 +204,22 @@ pub fn token(name: &str) -> u32 {
 pub fn token_rgba(name: &str) -> u32 {
     DEVICE.with_borrow(|s| s.look.tokens[name])
 }
+/// The two layers of --shadow-xl in theme.css. Use device zoom for geometry
+/// and keep the shadow independent of the selected text sizes.
+pub fn modal_shadows() -> Vec<BoxShadow> {
+    let shadow = |y, blur, opacity| BoxShadow {
+        color: rgba(opacity).into(),
+        offset: point(px(0.), zoom_px(y)),
+        blur_radius: zoom_px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    if palette().dark {
+        vec![shadow(28., 90., 0x94), shadow(4., 16., 0x4d)]
+    } else {
+        vec![shadow(24., 70., 0x2e), shadow(4., 16., 0x14)]
+    }
+}
 /// Color API used by the sandboxed visual and saved screen documents. The
 /// original document inside an artifact receives none of the app's CSS.
 pub fn frame_colors() -> String {

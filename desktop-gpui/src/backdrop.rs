@@ -1,4 +1,4 @@
-//! Freeze just the preview's own window behind a modal. No screen capture,
+//! Freeze just the application's own window behind a modal. No screen capture,
 //! file or clipboard. Work runs off the GPUI thread and includes child HWNDs.
 use super::*;
 #[cfg(not(target_family = "wasm"))]
@@ -26,6 +26,8 @@ struct Frames {
 pub(super) struct Backdrop {
     #[cfg(not(target_family = "wasm"))]
     version: u64,
+    #[cfg(not(target_family = "wasm"))]
+    request: Option<(Size<Pixels>, f32, Instant)>,
     pub pending: bool,
     pub primed: bool,
     pub chart: Option<(Region, Arc<RenderImage>)>,
@@ -43,13 +45,16 @@ impl Popup {
 
 impl Studio {
     #[cfg(not(target_family = "wasm"))]
-    pub(super) fn sync_backdrop(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_backdrop(&mut self, modal: bool, w: &mut Window, cx: &mut Context<Self>) {
         let bg = &mut self.backdrop;
-        if !self.menu.as_ref().is_some_and(|m| m.which.modal()) {
+        if !(modal
+            || self.workspace.is_none() && self.menu.as_ref().is_some_and(|m| m.which.modal()))
+        {
             if bg.pending || bg.started.is_some() {
                 bg.version += 1;
                 bg.pending = false;
                 bg.started = None;
+                bg.request = None;
                 bg.primed = false;
                 if let Some((_, image)) = bg.chart.take() {
                     let _ = w.drop_image(image);
@@ -59,6 +64,24 @@ impl Studio {
                 }
             }
             return;
+        }
+        if let Some((size, scale, requested)) = bg.request {
+            // Never take another snapshot of a dialog. A resize discards the
+            // old background. If Windows is busy, open without the blur.
+            if w.viewport_size() != size
+                || w.scale_factor() != scale
+                || bg.pending && requested.elapsed() >= Duration::from_millis(80)
+            {
+                bg.version += 1;
+                bg.pending = false;
+                bg.request = None;
+                bg.started.get_or_insert_with(Instant::now);
+                if let Some(old) = bg.frame.take() {
+                    let _ = w.drop_image(old);
+                }
+            } else if bg.pending {
+                w.request_animation_frame();
+            }
         }
         if bg.pending || bg.started.is_some() {
             return;
@@ -77,7 +100,13 @@ impl Studio {
         bg.version += 1;
         let version = bg.version;
         let scale = w.scale_factor();
-        let panel = self.pane.visible_rect().filter(|_| self.motion);
+        let panel = if modal {
+            bg.request = Some((w.viewport_size(), scale, Instant::now()));
+            w.request_animation_frame();
+            None
+        } else {
+            self.pane.visible_rect().filter(|_| self.motion)
+        };
         cx.spawn(async move |weak, app| {
             let pixels = app
                 .background_executor()
@@ -101,8 +130,9 @@ impl Studio {
     }
 
     #[cfg(target_family = "wasm")]
-    pub(super) fn sync_backdrop(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        if self.menu.as_ref().is_some_and(|m| m.which.modal()) {
+    pub(super) fn sync_backdrop(&mut self, modal: bool, _: &mut Window, _: &mut Context<Self>) {
+        if modal || self.workspace.is_none() && self.menu.as_ref().is_some_and(|m| m.which.modal())
+        {
             self.backdrop.started.get_or_insert_with(Instant::now);
         } else {
             self.backdrop.started = None;

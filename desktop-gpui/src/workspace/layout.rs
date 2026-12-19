@@ -397,6 +397,24 @@ impl Studio {
         self.balance_accounts(w, cx);
         self.sync_repository(cx);
         self.observe_administration(w, cx);
+        // Capture only on entry from a normal page. Authentication screens,
+        // pairing fields, anchored menus and the install gate never opt in.
+        let modal = self.ws().ready
+            && matches!(
+                self.ws().panel,
+                Some(
+                    Panel::Account(_)
+                        | Panel::Add(..)
+                        | Panel::Rename(_)
+                        | Panel::Remove(..)
+                        | Panel::Discard(..)
+                        | Panel::Configure
+                        | Panel::Administration
+                        | Panel::Usage
+                        | Panel::Question(_)
+                )
+            );
+        self.sync_backdrop(modal, w, cx);
         self.sync_revisions(w, cx);
         self.sync_context(w, cx);
         self.maintain_images(w, cx);
@@ -563,7 +581,25 @@ impl Studio {
                 .child(self.ws().revisions.view.clone())
                 .children(self.transcript_layer());
             if let Some(panel) = &self.ws().panel {
-                root = root.child(self.workspace_panel(panel, width, height, cx));
+                if self.backdrop.pending {
+                    root = root.child(div().absolute().inset_0().occlude());
+                } else {
+                    let alpha = if modal { self.modal_fade(w) } else { 1. };
+                    if let Some(frame) = &self.backdrop.frame {
+                        root = root.child(
+                            img(frame.clone())
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Fill)
+                                .opacity(alpha),
+                        );
+                    }
+                    root = root.child(
+                        self.workspace_panel(panel, width, height, cx)
+                            .opacity(alpha),
+                    );
+                }
             }
             if let Some(src) = self
                 .ws()

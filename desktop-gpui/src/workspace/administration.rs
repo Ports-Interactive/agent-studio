@@ -486,7 +486,7 @@ impl Studio {
                 col()
                     .w_full()
                     .gap(zoom_px(6.))
-                    .child(title("Workspace name", 13., p.sub))
+                    .child(label("Workspace name", 12., p.sub).font_weight(FontWeight::MEDIUM))
                     .child(
                         self.administration_input("workspace-name").child(
                             Input::new(name)
@@ -511,7 +511,7 @@ impl Studio {
                     col()
                         .w_full()
                         .gap(zoom_px(6.))
-                        .child(title("Role", 13., p.sub))
+                        .child(label("Role", 12., p.sub).font_weight(FontWeight::MEDIUM))
                         .child(
                             div()
                                 .w_full()
@@ -526,7 +526,7 @@ impl Studio {
                     d.child(label(
                         "To transfer administration, manage another workspace.",
                         13.,
-                        p.sub,
+                        p.muted,
                     ))
                 });
             let actions = col()
@@ -543,7 +543,7 @@ impl Studio {
                             "Transfer administration first."
                         },
                         13.,
-                        p.sub,
+                        p.muted,
                     ))
                 })
                 .child(
@@ -592,7 +592,7 @@ impl Studio {
             .rounded(radius(7.))
             .border_1()
             .border_color(rgb(p.strong))
-            .bg(rgb(p.sunken))
+            .bg(rgb(p.layer))
             .in_focus(move |d| d.border_color(rgb(p.accent)))
             .when_some(self.ws().inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds(id.into()))
@@ -612,7 +612,7 @@ impl Studio {
                 d.child(label(state.error.clone(), 13., p.alert))
             })
             .children(self.administration_warning(cx));
-        let mut actions = row().w_full().flex_wrap().justify_end().gap(zoom_px(8.));
+        let mut actions = modal_actions();
         if let Some(key) = ui.key.as_ref().filter(|_| dialog == Dialog::Key) {
             panel = panel
                 .child(label(
@@ -717,7 +717,7 @@ impl Studio {
                     .child(submit),
                 );
         }
-        (dialog.heading(), panel.child(actions), 460.)
+        (dialog.heading(), panel.child(actions), 560.)
     }
     /// Only structural state for disposable QA. No names or key material.
     pub(super) fn administration_probe(&self, _cx: &App) -> Value {

@@ -75,6 +75,16 @@ pub fn label(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
 pub fn title(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     label(t, sz, color).font_weight(FontWeight::SEMIBOLD)
 }
+pub fn modal_actions() -> Div {
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(zoom_px(8.))
+        .justify_end()
+        .border_t_1()
+        .border_color(rgba(token_rgba("border")))
+        .pt(zoom_px(16.))
+}
 pub fn rule() -> Div {
     div().h(px(1.)).flex_none().w_full().bg(rgb(palette().line))
 }

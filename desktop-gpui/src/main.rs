@@ -807,7 +807,7 @@ impl Render for Studio {
         let main = (width - sidebar - 18. - panel).max(0.);
         self.advance_scroll(w);
         self.advance_panes(w);
-        self.sync_backdrop(w, cx);
+        self.sync_backdrop(false, w, cx);
         let modal = self.menu.as_ref().is_some_and(|m| m.which.modal());
         let cover =
             !self.backdrop.pending && (modal || self.drawer || self.menu.is_some() && main < 350.);

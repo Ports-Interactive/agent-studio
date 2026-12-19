@@ -173,3 +173,60 @@ fn a_consumed_release_cannot_replay_an_earlier_click_before_repaint() {
         assert_eq!(root.clicks.get(), 0);
     });
 }
+
+#[test]
+fn external_drop_after_typing_delivers_all_paths_once_and_respects_exit() {
+    use gpui::{ExternalPaths, FileDropEvent, KeyDownEvent, Keystroke};
+    use std::{cell::RefCell, path::PathBuf};
+
+    #[derive(Clone, Default)]
+    struct Target(Rc<RefCell<Vec<PathBuf>>>);
+
+    impl Render for Target {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let received = self.0.clone();
+            div()
+                .size_full()
+                .on_drop(move |files: &ExternalPaths, _, _| {
+                    received.borrow_mut().extend(files.paths().iter().cloned());
+                })
+        }
+    }
+
+    let mut app = TestAppContext::single();
+    let keystroke = app.read(|cx| Keystroke::parse_with_os("a", cx.platform_info().os).unwrap());
+    let target = Target::default();
+    let (_, cx) = app.add_window_view(|_, _| target.clone());
+    cx.update(|w, a| {
+        w.activate_window();
+        w.draw(a).clear(a);
+    });
+    let position = point(px(30.), px(35.));
+    let enter = || FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(["one.png".into(), "two.png".into()].into_iter().collect()),
+    };
+    for cancel in [true, false] {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.update(|w, _| assert!(w.last_input_was_keyboard()));
+        cx.simulate_event(enter());
+        cx.simulate_event(FileDropEvent::Pending { position });
+        cx.update(|w, a| w.draw(a).clear(a));
+        if cancel {
+            cx.simulate_event(FileDropEvent::Exited);
+        }
+        cx.simulate_event(FileDropEvent::Submit { position });
+        cx.run_until_parked();
+        if cancel {
+            assert!(target.0.borrow().is_empty());
+        }
+    }
+    assert_eq!(
+        *target.0.borrow(),
+        [PathBuf::from("one.png"), PathBuf::from("two.png")]
+    );
+}

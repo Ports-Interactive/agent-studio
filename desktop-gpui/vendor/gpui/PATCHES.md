@@ -163,3 +163,13 @@ The only local source changes should be the patches recorded below.
 
 The DOM adapter lives separately in `../gpui_platform_web`. A consumer without
 an accessibility adapter still receives no accessibility tree.
+
+## External file drops after typing
+
+In `src/window.rs`, file entry, motion and release select pointer modality
+before their conversion to synthetic mouse events. Keyboard mode suppresses
+hover, including the hit test for drop listeners. A file manager may own
+the pointer throughout a drag, leaving no regular mouse motion to clear
+that mode. Exit still cancels the drag. Run `node qa/tooltip.mjs` to check
+the cancelled and successful sequences after a key press in
+`qa/pointer-cancel.rs`.

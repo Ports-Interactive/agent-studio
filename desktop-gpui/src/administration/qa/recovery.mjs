@@ -80,20 +80,48 @@ export async function recoverSettings(driver) {
   await choose('manage-' + connection.id);
   await until((s) => s.controls['account-name'], 'Edit one account');
   await type(local);
-  relay.fault = 'hold-sync';
-  try {
-    await press('save-panel');
-    await until(
-      (s) => !s.panel && !s.accounts.saving && !s.saving && s.sync.error && !s.sync.fleet,
-      'Change saved locally during outage',
-    );
-    if (!page) assert(accountIn(saved().meta.fleet).name.includes(name));
+  const concurrent = process.argv.includes('--overlap');
+  const instructions = 'Edited on another computer during ' + name;
+  const otherEdit = async () => {
     const { meta: other, revision } = await call('v1/state/meta');
     assert.equal(accountIn(other.fleet).name, oldName);
     accountIn(other.fleet).name = serverName;
-    await call('v1/state/patch', { revision, meta: other });
-  } finally {
-    relay.fault = 'normal';
+    other.codexInstructions = instructions;
+    return { revision, meta: other };
+  };
+  if (concurrent) {
+    const body = await otherEdit();
+    const held = relay.pauseMetadata(Boolean(page));
+    try {
+      await call('v1/state/patch', body);
+      await until(() => held.pending, 'Actor awaiting changed metadata', 40000);
+      await press('save-panel');
+      await until(
+        (s) =>
+          page
+            ? s.accounts.saving
+            : !s.panel &&
+              !s.accounts.saving &&
+              !s.saving &&
+              accountIn(saved().meta.fleet).name.includes(name),
+        'Save an edit based on the old metadata during an in-flight poll',
+      );
+    } finally {
+      held.release();
+    }
+  } else {
+    relay.fault = 'hold-sync';
+    try {
+      await press('save-panel');
+      await until(
+        (s) => !s.panel && !s.accounts.saving && !s.saving && s.sync.error && !s.sync.fleet,
+        'Change saved locally during outage',
+      );
+      if (!page) assert(accountIn(saved().meta.fleet).name.includes(name));
+      await call('v1/state/patch', await otherEdit());
+    } finally {
+      relay.fault = 'normal';
+    }
   }
   await until(
     (s) => s.sync.fleet && s.sync.error && s.controls['relay-recover'],
@@ -116,13 +144,17 @@ export async function recoverSettings(driver) {
   assert(backup.conversations.some((c) => c.id === row.id && c.title === row.title));
   const restored = accountIn(backup.fleet).name;
   assert(restored.includes(name) && restored !== serverName);
-  assert.equal(accountIn((await call('v1/state/meta')).meta.fleet).name, serverName);
+  if (concurrent) assert.equal(backup.codexInstructions, instructions);
+  const finalMeta = (await call('v1/state/meta')).meta;
+  assert.equal(accountIn(finalMeta.fleet).name, serverName);
+  assert.equal(finalMeta.codexInstructions, instructions);
   const deadline = Date.now() + 20000;
   while (accountIn(saved().meta.fleet).name !== serverName) {
     assert(Date.now() < deadline, 'Adopt the relay change on the desktop');
     await pause(100);
   }
   assert(saved().chats.some((c) => c.id === row.id && c.title === row.title));
+  await until(() => saved().meta.codexInstructions === instructions, 'Retain remote instructions');
   assert(!(await state()).controls['relay-recover']);
   await choose('exit-connections');
   await until((s) => s.page === 'Chats', 'Return to chat');

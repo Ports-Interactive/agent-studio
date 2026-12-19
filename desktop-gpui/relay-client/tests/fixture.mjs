@@ -43,12 +43,23 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let port = await listen(backend);
   let offline = initiallyOffline;
   let fault = '';
+  let pauseMeta;
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
     if (!req.url.startsWith('/v1/') && serve) return serve(req, res);
     const route = req.method + ' ' + req.url.split('?')[0];
     counts.set(route, (counts.get(route) ?? 0) + 1);
+    if (
+      pauseMeta &&
+      !pauseMeta.pending &&
+      route === 'GET /v1/state/meta' &&
+      Boolean(req.headers['user-agent']?.includes('Mozilla')) === pauseMeta.web
+    ) {
+      const held = pauseMeta;
+      held.pending = true;
+      await held.resume;
+    }
     if (offline) return res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
     if (req.url.startsWith('/v1/workspace-admin')) {
       if (fault === 'no-administration') return res.writeHead(404).end('{}');
@@ -145,12 +156,30 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     set fault(value) {
       fault = value;
     },
+    // Stop a single targeted poll without blocking the other client or the
+    // relay worker. A test can now queue a save against the previous revision.
+    pauseMetadata(web) {
+      if (pauseMeta) throw new Error('A metadata poll is already held');
+      const { promise, resolve } = Promise.withResolvers();
+      const held = {
+        web,
+        pending: false,
+        resume: promise,
+        release() {
+          if (pauseMeta === held) pauseMeta = undefined;
+          resolve();
+        },
+      };
+      pauseMeta = held;
+      return held;
+    },
     async restart() {
       await close(backend);
       backend = api();
       port = await listen(backend);
     },
     async close() {
+      pauseMeta?.release();
       await close(gateway);
       await close(backend);
       if (

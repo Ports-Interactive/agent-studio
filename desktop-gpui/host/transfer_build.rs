@@ -5,6 +5,8 @@ use std::path::Path;
 
 pub(super) fn mirror(file: &Path, text: &mut String) {
     if file.ends_with("src/runner.rs") {
+        *text = text.replace("\r\n", "\n");
+        refusal_probe(text);
         replace_once(
             text,
             "session.prepare_transfer(&app, &request).await?;",
@@ -26,7 +28,7 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
         );
     } else if file.ends_with("src/context.rs") {
         *text = text.replace("\r\n", "\n");
-        let signature="pub(crate) async fn wsl_paths(\n    distribution: &str,\n    profile: &crate::profiles::Profile,\n    provider: &str,\n) -> Result<ContextPaths, String> {";
+        let signature = "pub(crate) async fn wsl_paths(\n    distribution: &str,\n    profile: &crate::profiles::Profile,\n    provider: &str,\n) -> Result<ContextPaths, String> {";
         replace_once(
             text,
             signature,
@@ -59,8 +61,11 @@ pub(crate) async fn wsl_transfer_paths(
 pub(super) fn sessions(text: &mut String) {
     // Only 2.0 terminal bindings use this opaque account namespace. The
     // strict Record schema and every managed 1.x fingerprint remain intact.
-    replace_once(text, "    Ok(Identity {\n        scope: scope(provider, location)?,",
-        "    let terminal=profile.terminal.is_some(); let mut identity=Identity {\n        scope: scope(provider, location)?,");
+    replace_once(
+        text,
+        "    Ok(Identity {\n        scope: scope(provider, location)?,",
+        "    let terminal=profile.terminal.is_some(); let mut identity=Identity {\n        scope: scope(provider, location)?,",
+    );
     replace_once(
         text,
         "        location: location_scope(provider, location)?,\n    })",
@@ -73,12 +78,12 @@ pub(super) fn sessions(text: &mut String) {
     replace_once(
         text,
         "    pub transcript_missing: bool,",
-        "    pub transcript_missing:bool, pub saved_only:bool,",
+        "    pub transcript_missing:bool, pub saved_only:bool, pub(crate) recovery:Option<crate::terminal::transfer::recovery::Ledger>,",
     );
     replace_once(
         text,
         "            transcript_missing: false,",
-        "            transcript_missing:false, saved_only:false,",
+        "            transcript_missing:false, saved_only:false,recovery:None,",
     );
     replace_once(
         text,
@@ -95,13 +100,26 @@ pub(super) fn sessions(text: &mut String) {
         if crate::profiles::current().terminal.is_some() || crate::installed::active(){return false;}
         let Ok(config) = crate::context::resolved_profile_root(exe).await else {"#,
     );
-    replace_once(text,"    pub async fn prepare_transfer(\n        &mut self,\n        app: &tauri::AppHandle,\n        request: &RunRequest,",r#"    pub async fn prepare_transfer(
-        &mut self,app:&tauri::AppHandle,request:&RunRequest,cancel:&tokio_util::sync::CancellationToken,channel:Option<&crate::runner::EventSink>,"#);
+    replace_once(
+        text,
+        "    pub async fn prepare_transfer(\n        &mut self,\n        app: &tauri::AppHandle,\n        request: &RunRequest,",
+        r#"    pub async fn prepare_transfer(
+        &mut self,app:&tauri::AppHandle,request:&RunRequest,cancel:&tokio_util::sync::CancellationToken,channel:Option<&crate::runner::EventSink>,"#,
+    );
+    replace_once(
+        text,
+        "        if let Some(cut) = self.cut.take() {",
+        "        self.prepare_recovery(app,request,cancel,channel).await?;\n        if let Some(cut) = self.cut.take() {",
+    );
     // Resolve identity first. Do not probe the private shadow directory as
     // a stand-in for the terminal account's projects or sessions.
-    replace_once(text,"async fn source_profile(\n    app: &tauri::AppHandle,\n    request: &RunRequest,\n    scope: &str,\n) -> Result<Option<PathBuf>, String> {",r#"async fn source_selection(
+    replace_once(
+        text,
+        "async fn source_profile(\n    app: &tauri::AppHandle,\n    request: &RunRequest,\n    scope: &str,\n) -> Result<Option<PathBuf>, String> {",
+        r#"async fn source_selection(
     app:&tauri::AppHandle,request:&RunRequest,scope:&str,
-)->Result<Option<crate::profiles::Profile>,String>{"#);
+)->Result<Option<crate::profiles::Profile>,String>{"#,
+    );
     replace_once(
         text,
         r#"                return crate::profiles::scope(variant, async {
@@ -150,8 +168,11 @@ pub(super) fn sessions(text: &mut String) {
         let target = crate::context::native_profile_root(provider).await?;
         // Accounts linked"#,
     );
-    replace_once(text,"        let snapshot = snapshot_off_thread(source, target, provider, &previous.id, None).await?;",
-        "        snapshot_off_thread(source,target,provider,&previous.id,None).await? };");
+    replace_once(
+        text,
+        "        let snapshot = snapshot_off_thread(source, target, provider, &previous.id, None).await?;",
+        "        snapshot_off_thread(source,target,provider,&previous.id,None).await? };",
+    );
     replace_once(
         text,
         r#"            self.record.id = previous.id.clone();
@@ -204,8 +225,11 @@ fn same_file(file:File,record:&Transcript)->Result<bool,String>{
     let unreadable="Cannot inspect the existing native transcript";
     let size = file.metadata().map_err(|_| unreadable)?.len();"#,
     );
-    replace_once(text,"fn same_history(existing: &Path, record: &Transcript) -> Result<bool, String> {\n    use std::io::{BufReader, Read};",
-        "fn same_history(existing: &Path, record: &Transcript) -> Result<bool, String> {");
+    replace_once(
+        text,
+        "fn same_history(existing: &Path, record: &Transcript) -> Result<bool, String> {\n    use std::io::{BufReader, Read};",
+        "fn same_history(existing: &Path, record: &Transcript) -> Result<bool, String> {",
+    );
     replace_once(
         text,
         "BufReader::new(File::open(record.copy.path()).map_err(|_| unreadable)?)",
@@ -214,4 +238,41 @@ fn same_file(file:File,record:&Transcript)->Result<bool,String>{
     text.push_str(
         "\ninclude!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/terminal/transfer/copy.rs\"));\n",
     );
+}
+
+fn refusal_probe(text: &mut String) {
+    let persistent =
+        "let persistent = claude_visualizer && (request.native_session.is_some() || adopted);";
+    replace_once(
+        text,
+        persistent,
+        &format!(
+            "{persistent}\n    let mut refusal=crate::terminal::transfer::recovery::Probe::new(request,!reused && persistent);"
+        ),
+    );
+    replace_once(
+        text,
+        "Some(Line::Err(line)) => {",
+        "Some(Line::Err(line)) => { refusal.stderr(&line);",
+    );
+    replace_once(
+        text,
+        "if claude_visualizer {\n                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {",
+        r#"if claude_visualizer {
+                        let parsed=serde_json::from_str::<serde_json::Value>(&line);
+                        refusal.output(parsed.as_ref().ok());
+                        if let Ok(value) = parsed {"#,
+    );
+    for point in [
+        r#"let diagnostic = format!("{} {}", diagnostics, decoder.failure.unwrap_or_default()).to_lowercase();"#,
+        r#"break Err(provider_error(&format!("{diagnostics} {failure}")).into());"#,
+    ] {
+        replace_once(
+            text,
+            point,
+            &format!(
+                "if let Some(error)=refusal.failure(&cancel){{break Err(error);}}\n                    {point}"
+            ),
+        );
+    }
 }

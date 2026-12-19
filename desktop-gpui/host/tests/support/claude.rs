@@ -203,6 +203,7 @@ impl Session {
 
     fn user(&mut self, value: &Value) {
         if value["shouldQuery"] == false {
+            super::refused::context(value, &self.session);
             send(
                 json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}),
             );

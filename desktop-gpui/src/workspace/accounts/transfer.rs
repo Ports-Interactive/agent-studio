@@ -30,6 +30,9 @@ impl Workspace {
                 TransferSource::StudioImport | TransferSource::MissingImport => {
                     request.provider == "codex" && request.destination.terminal
                 }
+                TransferSource::MissingSession => {
+                    request.provider == "claude" && request.destination.terminal
+                }
                 TransferSource::Retired => true,
             }
     }
@@ -196,6 +199,7 @@ impl Studio {
             TransferSource::Account(owner) => ws.transfer_account(request, owner),
             TransferSource::StudioImport => Some("Imported chat · Studio".to_owned()),
             TransferSource::MissingImport => Some("Imported session unavailable".to_owned()),
+            TransferSource::MissingSession => Some("Earlier Claude session unavailable".to_owned()),
             TransferSource::Retired => Some("Previous terminal login unavailable".to_owned()),
         };
         let destination = ws.transfer_account(request, &request.destination);

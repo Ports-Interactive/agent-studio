@@ -5,6 +5,8 @@ use studio_host::{TransferDecision as Decision, TransferNotice, TransferSource, 
 
 #[path = "import_transfer.rs"]
 mod imported;
+#[path = "recover.rs"]
+mod recover;
 
 fn thread(dir: &Path) -> String {
     crate::profile::records(dir, "turn/start").pop().unwrap()["threadId"]
@@ -376,6 +378,7 @@ pub(super) fn exercise(
 
     imported::exercise(host, root, workspace, &window, terminal, managed);
     delegated_claude(host, root, workspace, claude, &window);
+    recover::exercise(host, root, workspace, claude, &window);
     for receiver in [remote, ordinary, window] {
         assert!(!receiver.try_iter().any(|(name, _)| name == TRANSFER_EVENT));
     }

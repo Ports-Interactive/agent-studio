@@ -2,6 +2,7 @@
 //! approve a single bound transcript copy. Ordinary host commands, relay
 //! subscribers, device profiles and saved workspace fields cannot grant one.
 mod paths;
+pub(crate) mod recovery;
 use super::{local, registry, Result, INVALID};
 use crate::{authority::Scope, profiles, AppHandle, Emitter, Manager};
 pub(crate) use paths::{Destination, Locations};
@@ -44,6 +45,7 @@ pub enum TransferSource {
     Account(TransferOwner),
     StudioImport,
     MissingImport,
+    MissingSession,
     Retired,
 }
 impl TransferSource {
@@ -102,6 +104,7 @@ struct Waiting {
 
 #[derive(Default)]
 pub(crate) struct Pending {
+    pub(crate) recovery: recovery::Ledger,
     listener: AtomicBool,
     waiting: Mutex<HashMap<String, Waiting>>,
 }
@@ -119,7 +122,11 @@ impl Pending {
         waiting.active.check()?;
         waiting.reply.send(choice).map_err(|_| ENDED.into())
     }
+    pub(crate) fn listening(&self) -> bool {
+        self.listener.load(Ordering::Acquire)
+    }
     pub(crate) fn retire(&self) {
+        self.recovery.retire();
         self.waiting
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -201,11 +208,12 @@ pub(crate) struct Transfer {
     pub(super) destination: profiles::Profile,
 }
 
-/// Both cases are constructed solely from records on this host. An initial
+/// Origins are constructed solely from records on this host. An initial
 /// import has no previous run and does not require an accountSwitch claim.
 pub(crate) enum Origin {
     Session(Option<profiles::Profile>),
     Import(Option<profiles::Profile>),
+    MissingSession,
 }
 
 pub(crate) async fn choose(
@@ -216,18 +224,22 @@ pub(crate) async fn choose(
     events: Option<&crate::runner::EventSink>,
 ) -> Result<Choice> {
     let pending = app.state::<Pending>();
-    if !pending.listener.load(Ordering::Acquire) {
+    if !pending.listening() {
         return Err(WINDOW.into());
     }
     let provider = request.agent.provider.as_str();
     let chat = request.conversation_id.as_deref().ok_or(INVALID)?;
     let destination = profiles::current();
+    let missing = matches!(origin, Origin::MissingSession);
     let (source, importing) = match origin {
         Origin::Session(profile) => (profile, false),
         Origin::Import(profile) if provider == "codex" && destination.terminal.is_some() => {
             (profile, true)
         }
-        Origin::Import(_) => return Err(INVALID.into()),
+        Origin::MissingSession if provider == "claude" && destination.terminal.is_some() => {
+            (None, false)
+        }
+        Origin::Import(_) | Origin::MissingSession => return Err(INVALID.into()),
     };
     let active = Approvals {
         from: if let Some(profile) = &source {
@@ -243,7 +255,7 @@ pub(crate) async fn choose(
         p.distribution != destination.distribution
             || p.id == destination.id
             || p.terminal.is_some() == destination.terminal.is_some()
-    }) || source.is_none() && !importing && !request.account_switch
+    }) || source.is_none() && !importing && !missing && !request.account_switch
         || !matches!(provider, "claude" | "codex")
         || Uuid::parse_str(chat).is_err()
     {
@@ -268,6 +280,7 @@ pub(crate) async fn choose(
                 profile,
             )?),
             None if importing => TransferSource::MissingImport,
+            None if missing => TransferSource::MissingSession,
             None => TransferSource::Retired,
         },
         destination: TransferOwner::from_profile(&fleet, environment, provider, &destination)?,

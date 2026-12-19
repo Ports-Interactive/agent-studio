@@ -136,3 +136,68 @@ impl Session {
         self.unconfirmed_message = (!previous.received).then_some(previous.history.len() - 1);
     }
 }
+
+impl Session {
+    pub(crate) fn recovery_binding(&self) -> Result<String, String> {
+        let r = &self.record;
+        fingerprint(&(
+            &r.id,
+            &r.scope,
+            &r.location,
+            &r.account,
+            r.history_revision,
+            &r.history,
+        ))
+    }
+
+    /// A retry may use its own prior refusal once. Reopening the app,
+    /// changing account or changing the input returns to ordinary resume.
+    async fn prepare_recovery(
+        &mut self,
+        app: &crate::AppHandle,
+        request: &RunRequest,
+        stop: &tokio_util::sync::CancellationToken,
+        events: Option<&crate::runner::EventSink>,
+    ) -> Result<(), String> {
+        use crate::{
+            Manager,
+            terminal::transfer::{Choice, Origin, Pending, choose},
+        };
+        let Some(chat) = request.conversation_id.as_deref() else {
+            return Ok(());
+        };
+        let pending = app.state::<Pending>();
+        if !pending.listening() {
+            return Ok(());
+        }
+        let receipt = pending.recovery.take(chat, &request.run_id);
+        if request.agent.provider != "claude"
+            || !self.resumed
+            || request.compact
+            || self.switched_account
+            || self.history_rewritten
+            || self.cut.is_some()
+            || self.transfer_path.is_some()
+            || self.native_fork.is_some()
+            || self.import.is_some()
+            || request.take_over.is_some()
+            || crate::profiles::current().terminal.is_none()
+            || crate::installed::active()
+        {
+            return Ok(());
+        }
+        if let Some(key) = receipt {
+            if key == self.recovery_binding()? {
+                match choose(app, Origin::MissingSession, request, stop, events).await? {
+                    Choice::Replay => {
+                        self.replay_instead();
+                        return Ok(());
+                    }
+                    Choice::Copy(_) => return Err("The previous session is unavailable.".into()),
+                }
+            }
+        }
+        self.recovery = Some(pending.recovery.clone());
+        Ok(())
+    }
+}

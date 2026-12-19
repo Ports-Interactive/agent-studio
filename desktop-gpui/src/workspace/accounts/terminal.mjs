@@ -147,6 +147,9 @@ export async function exercise(driver) {
     (s) => ready(s) && s.available === 4 && s.accounts.count === 4,
     'Remove the connection and permission',
   );
+  if (process.argv.includes('--missing')) {
+    await (await import('./recovery.mjs')).exercise(driver, choose);
+  }
   assert.deepEqual(permissions(profile), {});
   assert.deepEqual(saved().meta.fleet.connections, first.connections);
   assert.equal(readFileSync(placeholder(profile), 'utf8'), original);

@@ -8,6 +8,7 @@ use std::{
 };
 
 mod metadata;
+mod refused;
 
 pub fn stage(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
@@ -70,6 +71,9 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
         check_launch(cli, &args);
     } else if terminal_login() {
         check_scoped_terminal(cli, &args);
+        if cli == "claude" {
+            refused::intercept(&args);
+        }
     }
     if args.iter().any(|arg| arg == "--version") {
         println!("{cli} 1.2.3");

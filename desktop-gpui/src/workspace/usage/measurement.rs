@@ -15,7 +15,7 @@ pub(super) struct Measurements {
 struct Selected {
     chat: String,
     navigation: u64,
-    revision: u64,
+    context_revision: u64,
     light: bool,
     offered: Capacity,
     model: Capacity,
@@ -59,14 +59,15 @@ impl Measurements {
         let window = model["contextWindow"].as_u64();
         let origin = model["contextSource"].as_str();
         // Every edit, remote replacement, metadata change and start or
-        // finish advances navigation. Individual stream deltas advance only
-        // revision, and no delta can begin a turn on an idle conversation.
+        // finish advances navigation. During a streamed reply, observing
+        // just its usage and compaction avoids rescanning a long import
+        // on every text fragment or measurement from a concurrent reply.
         if chat.is_some()
             && let Some(item) = &self.selected
             && item.chat == id
             && item.navigation == store.navigation_revision()
             && item.light == store.is_light(id)
-            && (!item.reading.streaming || item.revision == store.revision())
+            && (!item.reading.streaming || item.context_revision == store.context_revision(id))
             && item.offered.matches(tokens, source)
             && item.model.matches(window, origin)
         {
@@ -81,7 +82,7 @@ impl Measurements {
         self.selected = chat.map(|_| Selected {
             chat: id.to_owned(),
             navigation: store.navigation_revision(),
-            revision: store.revision(),
+            context_revision: store.context_revision(id),
             light: store.is_light(id),
             offered: Capacity::capture(tokens, source),
             model: Capacity::capture(window, origin),
@@ -256,8 +257,63 @@ mod tests {
                 Some(20)
             );
         }
+        let observed = store.context_revision(&id);
+        let start = store.revision();
+        // Provider text carries the entire answer at that point. Repeating
+        // an unchanged string would be deduplicated by the reducer.
+        for n in 1..=64 {
+            let delta = Event::Text {
+                text: "x".repeat(n),
+            };
+            assert_eq!(store.apply(&run.run_id, delta), Update::Changed);
+            assert_eq!(
+                measurement(&store, &id, &mut cache, &model, None).reported,
+                Some(20)
+            );
+        }
+        let duplicate = Event::Text {
+            text: "x".repeat(64),
+        };
+        assert_eq!(store.apply(&run.run_id, duplicate), Update::Ignored);
+        assert_eq!(store.revision(), start + 64);
+        assert_eq!(store.context_revision(&id), observed);
+        let old = Event::from_wire(json!({"kind":"usage","revision":1,"contextInput":80})).unwrap();
+        assert_eq!(store.apply(&run.run_id, old), Update::Ignored);
+        assert_eq!(store.context_revision(&id), observed);
         assert_eq!(cache.computations, 3);
         assert_eq!(other.computations, 1);
+
+        let compact = Event::Compaction {
+            compaction: json!({"id":new_id(),"revision":1,"usageRevision":2,"status":"complete"}),
+        };
+        assert_eq!(store.apply(&run.run_id, compact), Update::Changed);
+        assert!(store.context_revision(&id) > observed);
+        assert!(
+            measurement(&store, &id, &mut cache, &model, None)
+                .reported
+                .is_none()
+        );
+        let latest =
+            Event::from_wire(json!({"kind":"usage","revision":3,"contextInput":15})).unwrap();
+        assert_eq!(store.apply(&run.run_id, latest), Update::Changed);
+        assert_eq!(
+            measurement(&store, &id, &mut cache, &model, None).reported,
+            Some(15)
+        );
+        assert_eq!(cache.computations, 5);
+        assert_eq!(store.navigation_revision(), nav);
+        let last = store.edit(&id).unwrap().messages.last_mut().unwrap();
+        Arc::make_mut(last)
+            .extra
+            .insert("promptTokensEstimate".into(), json!(12));
+        assert!(measurement(&store, &id, &mut cache, &model, None).calibrated);
+        store.edit(&id).unwrap().settings.model = "another".into();
+        assert!(
+            measurement(&store, &id, &mut cache, &model, None)
+                .reported
+                .is_none()
+        );
+        assert_eq!(cache.computations, 7);
         store
             .finish(&run.run_id, Status::Complete, None, Some(20), 22)
             .unwrap();

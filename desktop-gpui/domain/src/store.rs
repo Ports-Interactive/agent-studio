@@ -52,6 +52,7 @@ struct Active {
     chat_id: String,
     index: usize,
     activity: Activity,
+    context_revision: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -453,6 +454,21 @@ impl Store {
     pub fn navigation_revision(&self) -> u64 {
         self.navigation
     }
+    /// Pair with navigation_revision for reported context and its pace.
+    /// Text, clocks and tool events change the save revision, but only usage
+    /// and compaction update those measurements within a live reply. A
+    /// remote turn without its own event feed takes the conservative path.
+    pub fn context_revision(&self, id: &str) -> u64 {
+        if let Some(chat) = self.get(id)
+            && let Some(message) = chat.messages.last()
+            && let Some(run) = message.run_id.as_deref().and_then(|key| self.live.get(key))
+            && run.chat_id == id
+            && run.index + 1 == chat.messages.len()
+        {
+            return run.context_revision;
+        }
+        self.revision
+    }
     pub fn edit(&mut self, id: &str) -> Option<&mut Chat> {
         let entry = self.chats.get_mut(id)?;
         self.navigation += 1;
@@ -819,6 +835,7 @@ impl Store {
                 chat_id: id.into(),
                 index,
                 activity,
+                context_revision: self.revision,
             },
         );
         Ok(Run {
@@ -879,6 +896,7 @@ impl Store {
                 chat_id: id.into(),
                 index,
                 activity: Activity::from_message(message),
+                context_revision: self.revision,
             },
         );
         Ok(())
@@ -900,6 +918,7 @@ impl Store {
         {
             return Update::Ignored;
         }
+        let measurement = matches!(event, Event::Usage { .. } | Event::Compaction { .. });
         let result = live.activity.apply_current(event, || {
             Arc::make_mut(&mut Arc::make_mut(chat).messages[live.index])
         });
@@ -907,6 +926,9 @@ impl Store {
             self.revision += 1;
             self.local = self.revision;
             self.dirty.insert(live.chat_id.clone(), self.revision);
+            if measurement {
+                live.context_revision = self.revision;
+            }
         }
         result
     }

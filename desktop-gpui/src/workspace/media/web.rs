@@ -58,12 +58,13 @@ impl Studio {
         );
     }
     pub(in crate::workspace) fn pick_images(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let request = choose_images();
+        // Observe a rejected picker on this turn, before the executor runs.
+        let request = choose_images().map(wasm_bindgen_futures::JsFuture::from);
         let owner = self.ws().key();
         let session = self.session;
         cx.spawn(async move |weak, app| {
             let result = match request {
-                Ok(p) => wasm_bindgen_futures::JsFuture::from(p).await,
+                Ok(p) => p.await,
                 Err(e) => Err(e),
             };
             let _ = weak.update(app, |s, cx| {

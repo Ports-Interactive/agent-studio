@@ -25,11 +25,13 @@ node desktop-gpui/qa/availability.mjs
 node desktop-gpui/qa/update-worker.mjs
 node desktop-gpui/alerts/browser-check.mjs
 node desktop-gpui/qa/notification-permissions.mjs
+node desktop-gpui/qa/rejected-actions.mjs
 ```
 
 - `install.mjs` exercises desktop sign-in, offline status, missing, delayed and failed responses, retry, the fixed installer path, prompt rejection, dismissal and installation. It downloads only a small synthetic file. It never executes it.
 - `availability.mjs` uses a fresh 1.x relay and the 112-chat Svelte test workspace. It checks mobile fallback guidance, the signed-in installation action, an offline Claude chat, a login-required heartbeat and subsequent host expiry. It measures the warning and scrolls the toolbar with touch via the Chromium DevTools protocol and synthetic pointer events in WebKit. A second 320px tab keeps the installer open through server session expiry and a delayed rejection.
 - `update-worker.mjs` serves the actual GPUI bundle and a second static revision in memory at a nested path. Two controlled windows, one signed in, must retain the previous worker until both close. A third observer outside its scope checks activation. The test restarts the real relay and fails requests for static assets, then first the entire API and then just the revision endpoint. The new cache must start the sign-in page while offline, automatically recover the original draft when the checks pass and honor explicit sign-out across reload. Chromium also reports installation eligibility through its DevTools protocol.
+- `rejected-actions.mjs` taps Copy and Attach in the real paired UI. A synthetic clipboard rejects and accepts the next Unicode copy. The file input rejects, cancels and then accepts a bundled icon. Neither system control opens. A WebKit `Unhandled Promise Rejection` with correct on-screen failure feedback means the JavaScript promise was observed too late. Convert to `JsFuture` in the gesture handler and only then pass the future to the GPUI task. This also applies to installation and notification permission prompts.
 - [Notification verification](../alerts/README.md#verification) separates real local relay and service worker checks from simulated permissions and delivery.
 
 The Playwright phone tests emulate mobile Chromium and WebKit on Windows. Browser installation prompts, installed mode and network events are simulated. Physical Home Screen installation, iOS suspension and notification delivery need a real device. Keep the Svelte PWA available for comparison.

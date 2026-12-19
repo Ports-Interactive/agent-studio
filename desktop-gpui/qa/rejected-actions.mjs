@@ -120,6 +120,54 @@ async function run(engine) {
     assert(!relay.counts.get('POST /v1/jobs'));
     assert.deepEqual(errors, []);
     console.log(name, 'immediate clipboard rejection and Unicode retry passed');
+    const attach = async () => {
+      const frame = await until(
+        (s) => !s.warning && (s.controls['attach-image'] || s.controls.expand),
+        'Attachment controls',
+      );
+      if (frame.controls.expand) await tap('expand');
+      await tap('attach-image');
+    };
+    // A browser or embedded context can refuse the picker even on a tap.
+    // Intercept only file controls and never open a native chooser.
+    await page.evaluate(async () => {
+      const icon = await fetch('/icon-192.png');
+      if (!icon.ok) throw Error('Missing synthetic image');
+      const file = new File([await icon.blob()], 'fixture.png', { type: 'image/png' });
+      const click = HTMLInputElement.prototype.click;
+      window.fileClicks = 0;
+      HTMLInputElement.prototype.click = function () {
+        if (this.type !== 'file') return click.call(this);
+        window.fileClicks++;
+        if (window.fileClicks === 1)
+          throw new DOMException('Synthetic picker denial', 'NotAllowedError');
+        if (window.fileClicks === 2) return this.dispatchEvent(new Event('cancel'));
+        const files = new DataTransfer();
+        files.items.add(file);
+        this.files = files.files;
+        this.dispatchEvent(new Event('change'));
+      };
+    });
+    await attach();
+    const blocked = await until((s) => s.warning && s.controls['close-warning'], 'Picker failure');
+    assert(!blocked.attachments && !blocked.uploads);
+    await shot('picker-denied');
+    await tap('close-warning');
+    await until((s) => !s.warning, 'Dismiss message');
+    await attach();
+    await page.waitForFunction(() => window.fileClicks === 2);
+    await pause(180);
+    const canceled = await state();
+    assert(!canceled.attachments && !canceled.warning);
+    await attach();
+    await until((s) => s.attachments === 1 && !s.uploads && !s.warning, 'Retry image picker');
+    await shot('picker-retried');
+    assert.equal(await page.evaluate(() => window.fileClicks), 3);
+    await tap('remove-0');
+    await until((s) => !s.attachments && !s.warning, 'Remove selected image');
+    assert(!relay.counts.get('POST /v1/jobs'));
+    assert.deepEqual(errors, []);
+    console.log(name, 'image selection rejection, cancel and retry passed');
   } finally {
     await browser.close();
     await relay.close();

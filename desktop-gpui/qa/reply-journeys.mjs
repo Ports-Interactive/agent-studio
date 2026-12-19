@@ -9,7 +9,9 @@ import { monitors } from './monitors.mjs';
 import { ownTurns } from './own-turns.mjs';
 import { gallery } from './gallery.mjs';
 import { sequence } from './file-sequence.mjs';
+import { workbook } from './workbook.mjs';
 const drivers = new Map([
+  ['--workbook', workbook],
   ['--file-sequence', sequence],
   ['--gallery', gallery],
   ['--answers', answers],

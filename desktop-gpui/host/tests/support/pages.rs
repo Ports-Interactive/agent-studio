@@ -3,6 +3,9 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use std::fs;
+mod workbook;
+pub use workbook::batch;
+
 pub const PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atlas</title><style>html{color-scheme:dark light}body{font:16px system-ui;margin:2rem}button{font:inherit}</style></head><body><h1>Atlas</h1><p id="sample">Portugal</p><button onclick="document.querySelector('p').textContent='Brasil'">Next place</button></body></html>"#;
 pub const VISUAL: &str = r#"<p style="color:var(--primary)">Indigo</p><button onclick="document.querySelector('p').textContent='Lime'">Next color</button>"#;
 pub const DOC: &str = "# Places\n\nOne **city**\n\n* Recife\n* Lisboa\n";

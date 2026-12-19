@@ -2,6 +2,12 @@
 
 Add `studio-bridge = { path = "bridge" }` on both targets. There are no feature flags. The crate uses a single ordered replica owner and independent jobs and heartbeats. Desktop runs this on a Tokio runtime outside the window. The Viewer uses browser futures. A GPUI component keeps the cloneable sender, receives `BridgeEvent` from the returned async channel in one task and uses `send(Command)` without waiting for I/O. Public shapes are in [src/api.rs](src/api.rs).
 
+## Workspace administration
+
+The Settings page calls `bridge.administer(studio_relay::administration::Request::Read)` and awaits the result off the rendering path. Send writes through this method only after the administrator list matched the current binding. Each invocation captures a verified session. Signing out or switching the workspace retires outstanding requests, including an already queued response that the application has yet to read. Use `Answer::Hidden` or `Failure::access_lost()` to clear all controls and secrets. A temporary read failure disables writes until access is verified again.
+
+This method runs directly against the relay on both targets. Never send administration requests as jobs, inspect a provider account to determine privileges or persist a returned key. The isolated native and browser tests exercise owner and member roles, old relay responses and delayed requests during sign-out.
+
 ## Startup and saves
 
 - Desktop creates `Bridge::desktop(client.clone(), installation_id, profile)` after starting its own host and loading the device workspace. Send `Seed` with the complete initial patch before `Restore`. A desktop always has a local store. Pairing passes through the host's protected credential and installation checks. An explicit disconnect removes the pairing and keeps the binding.

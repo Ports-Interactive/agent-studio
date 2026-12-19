@@ -105,7 +105,9 @@ async function tab(ctx, origin) {
       return false;
     }, kind);
   const phase = (value) => wait('phase', (e) => e.value === value);
-  return { page, act, wait, phase };
+  const access = (write = false) =>
+    page.evaluate((write) => window.view.administration(write), write);
+  return { page, act, wait, phase, access };
 }
 
 async function check(engine) {
@@ -135,6 +137,12 @@ async function check(engine) {
     const session = await a.wait('ready');
     assert.equal(session.workspace, 'owner');
     const defaults = (await a.wait('preferences')).value;
+    assert.equal(await a.access(), 'visible');
+    server.fault = 'no-administration';
+    assert.equal(await a.access(), 'hidden');
+    server.fault = 'administration-unavailable';
+    assert.equal(await a.access(), 'unavailable');
+    server.fault = 'normal';
     assert.deepEqual(defaults, {
       lastProvider: 'codex',
       modelByProvider: {},
@@ -258,9 +266,26 @@ async function check(engine) {
     assert(!JSON.stringify(remote).includes('personal choice'));
     assert(!JSON.stringify(remote).includes('native device choice'));
     assert(!JSON.stringify(remote).includes('balanceAccounts'));
+    let releaseAdministration, receivedAdministration;
+    const blocked = new Promise((done) => {
+      releaseAdministration = done;
+    });
+    const adminStarted = new Promise((done) => {
+      receivedAdministration = done;
+    });
+    await c.page.route('**/v1/workspace-admin', async (route) => {
+      const response = await route.fetch();
+      receivedAdministration();
+      await blocked;
+      await route.fulfill({ response });
+    });
+    const delayed = c.access();
+    await adminStarted;
     await b.act({ op: 'logout' });
     await b.phase('Disconnected');
     await c.phase('Disconnected');
+    releaseAdministration();
+    assert.equal(await delayed, 'denied');
     const d = await tab(ctx, server.origin);
     await d.act({ op: 'restore' });
     await d.phase('Disconnected');
@@ -270,6 +295,8 @@ async function check(engine) {
     });
     await d.act({ op: 'pair', key: member.token });
     assert.equal((await d.wait('ready')).workspace, member.workspace.id);
+    assert.equal(await d.access(), 'hidden');
+    assert.equal(await d.access(true), 'denied');
     assert.deepEqual((await d.wait('preferences')).value, defaults);
     await d.act({ op: 'logout' });
     await d.phase('Disconnected');

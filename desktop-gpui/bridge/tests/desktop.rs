@@ -135,6 +135,26 @@ mod platform {
                 let command = match message["op"].as_str().unwrap_or_default() {
                     "stop" => break,
                     "logout" => C::Disconnect,
+                    op @ ("admin" | "admin-logout") => {
+                        use studio_relay::administration::{Answer, Failure, Request};
+                        let result = controller.administer(Request::Read);
+                        if op == "admin-logout" {
+                            controller.send(C::Disconnect).unwrap();
+                        }
+                        let verdict = match tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap()
+                            .block_on(result)
+                        {
+                            Ok(Answer::List(rows)) if !rows.is_empty() => "visible",
+                            Ok(Answer::Hidden) => "hidden",
+                            Err(Failure::AccessLost) => "retired",
+                            Err(Failure::Unavailable) => "unavailable",
+                            _ => panic!("unexpected administration response"),
+                        };
+                        print(json!({"kind":"admin","verdict":verdict}));
+                        continue;
+                    }
                     "pair" => C::Pair {
                         origin: message["origin"].as_str().unwrap().to_owned(),
                         key: message["key"].as_str().unwrap().to_owned(),

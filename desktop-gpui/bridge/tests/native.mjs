@@ -11,6 +11,16 @@ try {
   peer = await desktop(server, process.argv[2]);
   const user = testDevice(server);
   const { environment, connection, seed } = peer;
+  const access = async (expected, op = 'admin') => {
+    peer.send({ op });
+    assert.equal((await peer.wait('admin')).verdict, expected);
+  };
+  await access('visible');
+  server.fault = 'no-administration';
+  await access('hidden');
+  server.fault = 'administration-unavailable';
+  await access('unavailable');
+  server.fault = 'normal';
   const confirm = async () => {
     peer.send({ op: 'confirm' });
     return (await peer.wait('confirmed')).ok;
@@ -161,12 +171,14 @@ try {
   assert.equal(await confirm(), true);
   peer.send({ op: 'flush' });
   await peer.wait('phase', (e) => e.value === 'Connected');
-  peer.send({ op: 'logout' });
+  await access('retired', 'admin-logout');
   await peer.wait('phase', (e) => e.value === 'Disconnected');
+  await access('retired');
   assert.equal(await confirm(), false);
   server.counts.clear();
   peer.pair();
   await peer.wait('ready');
+  await access('visible');
   peer.send({ op: 'hydrate', chat: seed });
   await peer.wait('full');
   await until(() => server.counts.get('POST /v1/drafts/read'), 'first draft refresh');

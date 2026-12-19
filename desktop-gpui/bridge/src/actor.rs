@@ -20,6 +20,7 @@ use std::{
 use studio_domain::{Chat, Patch};
 #[cfg(not(target_family = "wasm"))]
 use studio_relay::Job;
+use studio_relay::administration as admin;
 use studio_relay::{Changes, Error, Relay, Replica, Result};
 
 pub(crate) struct Envelope {
@@ -32,6 +33,7 @@ type Confirmation = Sender<std::result::Result<(), String>>;
 pub(crate) enum Action {
     User(Box<Command>),
     Confirm(Confirmation),
+    Administer(admin::Request, Sender<admin::Result<admin::Answer>>),
     RetryRestore,
     Failed(Error),
     Poll,
@@ -740,6 +742,22 @@ impl Session {
             Action::User(command) => *command,
             Action::RetryRestore => return Ok(()),
             Action::Failed(err) => return Err(err),
+            Action::Administer(request, done) => {
+                let gate = self.gate.clone();
+                let relay = self.relay.clone();
+                spawn(async move {
+                    if !gate.active() || done.is_closed() {
+                        return;
+                    }
+                    let result = relay.administer(request).await;
+                    if !relay.is_connected() {
+                        gate.post(Action::Failed(Error::SignedOut));
+                    } else if gate.active() {
+                        let _ = done.try_send(result);
+                    }
+                });
+                return Ok(());
+            }
             Action::Confirm(done) => {
                 if done.is_closed() {
                     return Ok(());

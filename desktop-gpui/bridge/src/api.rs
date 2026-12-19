@@ -10,6 +10,7 @@ use std::{
     },
 };
 use studio_domain::{Chat, Patch, Run};
+use studio_relay::administration as admin;
 pub use studio_relay::{Binding, ConnectionStatus, Presence, Relay};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -287,6 +288,33 @@ impl Bridge {
     }
     pub fn send(&self, command: Command) -> Result<(), String> {
         self.0.send(command)
+    }
+    /// Submit on this verified session, even if the returned future will be
+    /// awaited later. A disconnect or session replacement invalidates a
+    /// queued request and a reply already in transit, including one-time keys.
+    pub fn administer(
+        &self,
+        request: admin::Request,
+    ) -> impl Future<Output = admin::Result<admin::Answer>> + 'static {
+        let active = self.0.sessions.lock().unwrap().active.clone();
+        let current = self.0.generation.clone();
+        let (done, reply) = async_channel::bounded(1);
+        if let Some((generation, _)) = &active {
+            let _ = self.0.send.try_send(crate::Envelope {
+                generation: *generation,
+                action: crate::Action::Administer(request, done),
+            });
+        } else {
+            drop(done);
+        }
+        async move {
+            let (generation, session) = active.ok_or(admin::Failure::AccessLost)?;
+            let answer = reply.recv().await.map_err(|_| admin::Failure::AccessLost)?;
+            if current.load(Ordering::Acquire) != generation || !session.is_connected() {
+                return Err(admin::Failure::AccessLost);
+            }
+            answer
+        }
     }
 
     /// Complete a relay exchange after all previously queued edits, including

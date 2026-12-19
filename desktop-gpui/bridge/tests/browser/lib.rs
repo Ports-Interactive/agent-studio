@@ -26,6 +26,26 @@ pub fn viewer() -> Viewer {
 
 #[wasm_bindgen]
 impl Viewer {
+    /// The harness never serializes administration records or issued keys.
+    pub async fn administration(&self, write: bool) -> String {
+        use studio_relay::administration::{Answer, Failure, Request};
+        let action = if write {
+            Request::Create {
+                name: "Unauthorized".into(),
+            }
+        } else {
+            Request::Read
+        };
+        match self.bridge.administer(action).await {
+            Ok(Answer::List(rows)) if !rows.is_empty() => "visible",
+            Ok(Answer::Hidden) => "hidden",
+            Err(Failure::AccessLost) => "denied",
+            Err(Failure::Unavailable) => "unavailable",
+            _ => "unexpected",
+        }
+        .into()
+    }
+
     pub fn act(&self, text: &str) -> Result<String, String> {
         let mut args: Value = serde_json::from_str(text).map_err(|_| "Expected JSON")?;
         let string = |key: &str| args[key].as_str().map(str::to_owned).ok_or("Missing field");

@@ -663,7 +663,11 @@ impl Interview {
                 )
                 .mt(zoom_px(5.)),
             );
-            let editor = input_frame(false).min_h(control_px(64.));
+            let editor = input_frame(false)
+                .min_h(control_px(64.))
+                .when_some(self.probe.as_ref(), |d, mark| {
+                    d.child(mark("answer-text".into()))
+                });
             fields = fields.child(if let Some(input) = self.answers.get(&page) {
                 editor.child(
                     Textarea::new(input)
@@ -686,7 +690,10 @@ impl Interview {
         card = card.children(self.error());
         let mut actions = row().gap(zoom_px(8.)).flex_wrap();
         if page > 0 {
-            let back = text_button("back", "Back", ButtonKind::Secondary);
+            let back = text_button("back", "Back", ButtonKind::Secondary)
+                .when_some(self.probe.as_ref(), |d, mark| {
+                    d.child(mark("interview-back".into()))
+                });
             actions = actions.child(if active {
                 back.on_click(cx.listener(move |s, _, w, cx| s.go(page - 1, w, cx)))
             } else {
@@ -707,7 +714,10 @@ impl Interview {
                 cx,
             ));
         } else {
-            let next = text_button("next", "Next", ButtonKind::Primary);
+            let next = text_button("next", "Next", ButtonKind::Primary)
+                .when_some(self.probe.as_ref(), |d, mark| {
+                    d.child(mark("interview-next".into()))
+                });
             actions = actions.child(if active {
                 next.on_click(cx.listener(move |s, _, w, cx| s.go(page + 1, w, cx)))
             } else {
@@ -785,6 +795,9 @@ impl Interview {
         (!e.is_empty()).then(|| {
             label(e.clone(), 13., token("danger"))
                 .id("error")
+                .when_some(self.probe.as_ref(), |d, mark| {
+                    d.child(mark("interview-error".into()))
+                })
                 .role(Role::Alert)
                 .aria_label(e.clone())
         })

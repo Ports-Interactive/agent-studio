@@ -257,6 +257,15 @@ impl Server {
         } else if latest.contains("[file-edits]") {
             self.update("item/completed", history::edit());
             self.finish();
+        } else if latest.contains("[async-questions]") {
+            let item = json!({"item":{"type":"agentMessage","id":"cities","text":"Which route?",
+            "phase":"final_answer","delivery":"async","questions":[
+                {"title":"Which region?","options":["Europe","Refuse"]},
+                {"title":"Which city?"}
+            ]}});
+            self.update("item/started", item.clone());
+            self.update("item/completed", item);
+            self.message("Checking the weather while you choose.", "commentary");
         } else if latest.contains("[question]") {
             self.ask("question","item/tool/requestUserInput",json!({"questions":[{
                 "id":"paint","header":"Color","question":"Choose one",
@@ -533,6 +542,29 @@ impl Server {
             }
             "turn/steer" => {
                 assert_eq!(params["expectedTurnId"], self.turn);
+                if let Some(body) = params["input"][0]["text"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("<send_user_message_question_reply>\n"))
+                    .and_then(|s| s.strip_suffix("\n</send_user_message_question_reply>"))
+                {
+                    assert_eq!(params["threadId"], self.thread);
+                    let answers: Value = serde_json::from_str(body).unwrap();
+                    let refused = answers[0]["answer"] == "Refuse";
+                    record(
+                        "CODEX_HOME",
+                        json!({"method":"question/steer","threadId":self.thread,
+                        "turnId":self.turn,"answers":answers,"refused":refused}),
+                    );
+                    if refused {
+                        send(
+                            json!({"id":rpc,"error":{"code":-32600,"message":"This question is still open"}}),
+                        );
+                    } else {
+                        answer(json!({"turnId":self.turn}));
+                        self.finish();
+                    }
+                    return;
+                }
                 if let Some(rest) = self.sleeping.as_ref() {
                     assert_eq!(params["threadId"], self.thread);
                     let images = params["input"]

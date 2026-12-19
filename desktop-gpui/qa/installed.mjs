@@ -24,12 +24,18 @@ import { preferences } from './preferences.mjs';
 const [provider, consent, ...options] = process.argv.slice(2);
 const haiku = provider === 'claude' && options.includes('--haiku');
 const structured = provider !== 'gemini' && options.includes('--structured');
+const compact = provider !== 'gemini' && !structured && options.includes('--compact');
 if (
   process.platform !== 'win32' ||
   !['codex', 'claude', 'gemini'].includes(provider) ||
   consent !== '--use-installed-login' ||
   new Set(options).size !== options.length ||
-  options.some((flag) => !(flag === '--haiku' && haiku) && !(flag === '--structured' && structured))
+  options.some(
+    (flag) =>
+      !(flag === '--haiku' && haiku) &&
+      !(flag === '--structured' && structured) &&
+      !(flag === '--compact' && compact),
+  )
 )
   throw Error(
     'Specify a provider and --use-installed-login only with authorization to use its quota.',
@@ -168,8 +174,8 @@ const schema = JSON.stringify({
   required: ['word', 'count'],
   additionalProperties: false,
 });
-async function configureOutput() {
-  const { tap } = preferences({
+function controls() {
+  return preferences({
     press,
     until: (test, title) => until(title, test),
     input: (action, x, y, dy) => {
@@ -204,6 +210,10 @@ async function configureOutput() {
       );
     },
   });
+}
+
+async function configureOutput() {
+  const { tap } = controls();
   await press('chat-settings');
   await until('output editor', (s) => s.panel && s.instructions.dialog?.provider === provider);
   await tap('output-schema', true);
@@ -229,6 +239,41 @@ function expectedOutput(text) {
 const nonce = 'WILLOW' + randomBytes(5).toString('hex').toUpperCase();
 // Only compare identities in our own profile. Never emit the session or transcript.
 let session;
+function binding(chat) {
+  assert(/^[a-f\d-]{36}$/i.test(chat.id));
+  const path = realpathSync(join(profile, 'native-sessions', chat.id + '.json'));
+  assert.equal(dirname(path), join(profile, 'native-sessions'));
+  const { id } = JSON.parse(readFileSync(path, 'utf8'));
+  assert(typeof id === 'string' && id.length > 0, 'Missing session identity');
+  return id;
+}
+async function compactChat() {
+  await press('usage-strip');
+  await until(
+    'manual compaction',
+    (s) => s.panel && s.compaction.manual && s.controls['compact-now'],
+  );
+  await controls().tap('compact-now', true);
+  await until(
+    'compact',
+    (s) => s.messages === 6 && !s.panel && !s.running && !s.saving && s.outcome !== 'running',
+  );
+  const chat = saved();
+  assert(chat.messages.length === 6 && chat.messages[4].blocks[0].text === '/compact');
+  const message = chat.messages[5];
+  assert(message.role === 'assistant' && message.settings.provider === provider);
+  if (haiku) assert(/haiku/i.test(message.settings.model));
+  const result = {
+    status: message.status,
+    manual: message.compact === true && !chat.messages[4].idleCompact,
+    events: message.compactions?.length ?? 0,
+    sameSession: binding(chat) === session,
+    limit: Boolean(message.usageLimit),
+  };
+  report.compaction = result;
+  console.log(provider, 'compaction', JSON.stringify(result));
+  assert(result.status === 'complete' && result.manual && result.events > 0 && result.sameSession);
+}
 async function send(number, prompt) {
   const [, y] = state.controls.submit;
   await click(548, y - 42);
@@ -280,11 +325,7 @@ async function send(number, prompt) {
       );
       assert(!frame.controls['run-code'] && !frame.viewer.visible);
     }
-    assert(/^[a-f\d-]{36}$/i.test(chat.id));
-    const path = realpathSync(join(profile, 'native-sessions', chat.id + '.json'));
-    assert.equal(dirname(path), join(profile, 'native-sessions'));
-    const { id } = JSON.parse(readFileSync(path, 'utf8'));
-    assert(typeof id === 'string' && id.length > 0, 'Missing session identity');
+    const id = binding(chat);
     result.sameSession = !session || id === session;
     session ??= id;
   }
@@ -338,6 +379,7 @@ try {
     );
     const chat = saved().id;
     await send(2, 'Repeat only the test word from my first message. Do not use tools.');
+    if (compact) await compactChat();
     await close();
     report.closed = false;
     await start();
@@ -345,9 +387,10 @@ try {
       if (!state.controls['open-' + chat]) await press('History');
       await press('open-' + chat);
     }
-    await until('restore', (s) => s.messages === 4 && !s.saving);
+    await until('restore', (s) => s.messages === (compact ? 6 : 4) && !s.saving);
+    if (compact) assert(saved().messages[5].compactions?.length === report.compaction.events);
     await send(
-      3,
+      compact ? 4 : 3,
       'Return the case-sensitive word I asked you to repeat earlier. Only the word, without tools or formatting.',
     );
     assert.equal(saved().id, chat);

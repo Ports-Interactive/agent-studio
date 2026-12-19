@@ -47,6 +47,9 @@ node desktop-gpui/qa/workspace-native.mjs --viewer-handoff
 node desktop-gpui/qa/workspace-native.mjs --viewer-handoff --cross-tab
 node desktop-gpui/qa/workspace-native.mjs --chat-collisions
 node desktop-gpui/qa/workspace-native.mjs --chat-collisions --renames
+node desktop-gpui/qa/workspace-native.mjs --chat-collisions --renames --queued-edit
+node desktop-gpui/qa/workspace-native.mjs --chat-collisions --renames --queued-edit --retry-save
+node desktop-gpui/qa/workspace-native.mjs --sync-recovery --overlap --omitted-fields
 node desktop-gpui/qa/workspace-native.mjs --viewer-drafts
 node desktop-gpui/qa/workspace-native.mjs --legacy-images
 ```
@@ -61,6 +64,9 @@ node desktop-gpui/qa/workspace-native.mjs --legacy-images
 - `--viewer-handoff --cross-tab` holds a review while a second GPUI tab saves a new draft offline, then repeats with a clear. The first tab must reject both stale approvals, sync each change exactly once and stop writing on subsequent polls. A fresh approval imports the title and instructions. The discarded draft must stay gone after a reload.
 - `--chat-collisions` changes chat instructions in the UI. Another authenticated fixture device commits a different edit while the first conditional write is in flight. The real relay returns HTTP 409. The test checks both edits, the distinct copy ID and all tool history and diffs on Windows and on the relay, then opens the copy in the product. Each phone also reopens midway through a download, receives an incomplete page, checks the warning and recovers without losing a row or fetching the full workspace.
 - `--chat-collisions --renames` changes an answered conversation’s name twice. The first deliberate name must survive a competing generated title. The second must remain recoverable in a distinct copy when another device also chooses a name. Both copies must retain the original reply, work history and diffs without running another job.
+- `--queued-edit` with the rename journey holds an inbound page before the first device saves. The actor knows the latest server revision while its editor still sees the old name. Both names, the shared reply and the copy must converge without another write on subsequent idle polls.
+- Add `--retry-save` to fail the browser’s IndexedDB transaction for the conflict copy. Retry must preserve the other device’s edit, save the local choice in exactly one copy and retain both through a restart.
+- `--omitted-fields` changes instructions from a client that omits a previously confirmed folder icon. The receiving devices must recover it, stop writing after the repair and then honor an explicit empty icon list. This check runs before the conflicting account edits in the settings recovery journey.
 - `--viewer-drafts` minimizes the isolated Windows window, checks the saved draft on disk and on the relay, then restores and clears it. The browser test holds the normal typing timer and dispatches visibility, page hide and blur events. Each must save in IndexedDB and reach Windows. A second offline tab edits the same draft while the first simulates a quota error. Retry must merge both edits once, survive reload, sync and preserve an explicit clear. Mobile page suspension and process termination on an actual phone need a separate check.
 
 - `--legacy-images` reviews a 1.x edit with two occurrences of the same inline PNG. It verifies a single upload after approval, both names and IDs on Windows and the server, and a native preview. At 320 CSS pixels the browser receives a different valid PNG in place of the original and an HTTP 404 on retry. The entire Retry control must stay inside the preview. Only the next valid response can populate the image. Reload at the original width must retain the image references and restored draft without uploading again.

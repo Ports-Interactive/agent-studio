@@ -61,6 +61,10 @@ export async function recoverSettings(driver) {
     (s) => s.page === 'Connections' && s.sync?.synced && !s.saving && !s.sync.error && !s.sync.left,
     'Paired and synced',
   );
+  if (process.argv.includes('--omitted-fields')) {
+    const { omittedSettings } = await import('./older-settings.mjs');
+    await omittedSettings({ relay, page, name, call, saved });
+  }
   const { meta, chats } = saved();
   assert(chats.length > 0);
   const account = meta.fleet.accounts.find((a) => a.provider === 'codex' && a.name !== 'Codex QA');

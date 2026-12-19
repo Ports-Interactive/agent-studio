@@ -4,12 +4,33 @@ import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
 import { eventually } from '../../../relay-client/tests/leases.mjs';
 
+async function rejectConflictSave(page, expected) {
+  await page.evaluate((expected) => {
+    if (location.hostname !== '127.0.0.1') throw Error('Expected a test relay');
+    const original = IDBObjectStore.prototype.put;
+    window.releaseRename = () => {
+      IDBObjectStore.prototype.put = original;
+      delete window.releaseRename;
+    };
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.transaction.db.name === 'studio-gpui.relay' && String(key).startsWith(':chat:')) {
+        const row = JSON.parse(new TextDecoder().decode(value));
+        if (row.local?.title === expected) {
+          throw new DOMException('Synthetic conflict save failure', 'QuotaExceededError');
+        }
+      }
+      return original.call(this, value, key);
+    };
+  }, expected);
+}
+
 export async function renames(
   driver,
   { original, work, copies, read, host, before, settled, runs },
 ) {
   const { relay, page, desktop, until, press, shot, name, raw } = driver;
   const { id } = original;
+  const queued = process.argv.includes('--queued-edit');
   assert(original.messages[1]?.runId);
   const point = async () => {
     const frame = await until((s) => !s.panel && !s.saving, 'Return to conversation list');
@@ -33,24 +54,66 @@ export async function renames(
     await pause(120);
     await raw(suffix);
     await pause(140);
-    const barrier = relay.pauseMetadata(!!page, 'patch');
-    try {
-      await press('save-panel');
-      await until(
-        (s) => barrier.pending && !s.saving && !s.panel,
-        'Keep the outgoing rename pending',
-      );
-      const current = await read(id);
+    const current = await read(id);
+    const retry = queued && page && !generated && process.argv.includes('--retry-save');
+    if (retry) await rejectConflictSave(page, current.title + suffix + ' (conflict copy)');
+    const compete = async () => {
       const { revision } = await host.call('v1/state/revision');
       const row = { ...current, title: next, titleStatus: 'generated' };
       if (generated) row.titleSource = { provider: 'codex', model: 'example' };
       else delete row.titleSource;
       await host.call('v1/state/patch', { revision, upsert: [row] });
+    };
+    const barrier = relay.pauseMetadata(!!page, queued ? 'chats' : 'patch');
+    try {
+      if (queued) {
+        // Hold the incoming poll before it can reach the editor. The user
+        // saves using the older title, so the actor processes the poll first.
+        await compete();
+        await until(() => barrier.pending, 'Hold the inbound rename on this device');
+        await press('save-panel');
+        await until(
+          (s) =>
+            !s.panel &&
+            (page ? s.saving : !s.saving && copies()[0].title === current.title + suffix),
+          'Queue the local save behind the earlier poll',
+        );
+      } else {
+        await press('save-panel');
+        await until(
+          (s) => barrier.pending && !s.saving && !s.panel,
+          'Keep the outgoing rename pending',
+        );
+        await compete();
+      }
       assert.equal((await read(id)).title, next);
     } finally {
       barrier.release();
     }
-    await until(() => barrier.status === 409, 'Observe a genuine conditional rename conflict');
+    if (queued) await until(() => barrier.status === 200, 'Deliver the inbound rename');
+    else await until(() => barrier.status === 409, 'Observe a genuine conditional rename conflict');
+    if (retry) {
+      try {
+        const failed = await until(
+          // This conversation stays dirty until Retry succeeds.
+          (s) => s.failedSave && !s.panel,
+          'Fail the conflict copy commit',
+        );
+        if (failed.drawer) await press('close-nav');
+        await until(
+          (s) => !s.drawer && s.controls['save-again'],
+          'Offer Retry for the interrupted save',
+        );
+        await shot('rename-retry');
+        assert.equal((await read(id)).title, next);
+        const manifest = await host.call('v1/state/manifest');
+        assert.equal(Object.keys(manifest.chats).length, before);
+      } finally {
+        await page.evaluate(() => window.releaseRename());
+      }
+      await press('save-again');
+      await until((s) => !s.failedSave && !s.saving && !s.sync.error, 'Retry the same editor save');
+    }
   };
   const stable = async (count, expected) => {
     // The local title can already be on disk while the 409 is still on its
@@ -110,5 +173,18 @@ export async function renames(
   await until((s) => s.controls['open-' + copy.id], 'Show the recoverable title copy');
   await shot('renamed-branches');
   await stable(before + 1, other);
-  console.log(name, 'passed deliberate rename against generated and competing manual titles');
+  const polls = relay.counts.get('GET /v1/state/revision');
+  const patches = relay.counts.get('POST /v1/state/patch');
+  await eventually(
+    () => relay.counts.get('GET /v1/state/revision') >= polls + 4,
+    'Poll after resolving both names',
+  );
+  assert.equal(relay.counts.get('POST /v1/state/patch'), patches, 'Settled edits stayed idle');
+  assert.equal((await read(copy.id)).title, copy.title);
+  assert.equal((await read(id)).title, other);
+  console.log(
+    name,
+    'passed deliberate rename against generated and competing manual titles',
+    queued ? 'during a poll' : 'after a 409',
+  );
 }

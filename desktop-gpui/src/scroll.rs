@@ -2,6 +2,13 @@
 //! Only line-based wheel input needs an easing curve.
 use super::*;
 
+mod bar;
+mod place;
+mod reader;
+mod seen;
+pub(crate) use bar::Bar;
+pub(crate) use reader::Reader;
+
 #[derive(Default)]
 pub(super) struct Glide {
     left: f32,
@@ -130,6 +137,9 @@ impl Studio {
         let (pos, max) = limits(&self.chat().scroll);
         let delta = self.glide.step(Instant::now());
         if delta != 0. && max > 0. {
+            if self.workspace.is_some() {
+                self.chat().reader.continues(delta > 0.);
+            }
             self.chat()
                 .scroll
                 .set_offset_from_scrollbar(point(px(0.), px(-(pos + delta))));
@@ -137,6 +147,111 @@ impl Studio {
         if self.glide.last.is_some() {
             w.request_animation_frame();
         }
+    }
+
+    pub(crate) fn scroll_feed_key(&mut self, name: &str, shift: bool) -> bool {
+        let chat = self.chat();
+        let (top, max) = limits(&chat.scroll);
+        let page = (f32::from(chat.scroll.viewport_bounds().size.height) * 0.9).max(1.);
+        let step = f32::from(zoom_px(40.));
+        let target = match name {
+            "up" if !shift => top - step,
+            "down" if !shift => top + step,
+            "pageup" if !shift => top - page,
+            "pagedown" if !shift => top + page,
+            "space" => {
+                if shift {
+                    top - page
+                } else {
+                    top + page
+                }
+            }
+            "home" if !shift => 0.,
+            "end" if !shift => {
+                chat.reader.latest();
+                self.glide.cancel();
+                return true;
+            }
+            _ => return false,
+        };
+        if max > 0. && (target > top || top > 0.) {
+            chat.reader.intent(target >= top, max);
+            chat.scroll
+                .set_offset_from_scrollbar(point(px(0.), px(-target.clamp(0., max))));
+        }
+        self.glide.cancel();
+        true
+    }
+
+    // Register before the transcript. Its child scroll regions get first
+    // refusal on the bubble path, e.g. when reading inside a long result.
+    pub(crate) fn reading_input(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        let list = self.chat().scroll.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let press = view.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture && bounds.contains(&event.position) {
+                        let _ = press.update(app, |s, _| {
+                            s.glide.cancel();
+                            s.chat().reader.interrupt();
+                        });
+                    }
+                });
+                let mut before = None;
+                window.on_mouse_event(move |event: &ScrollEvent, phase, w, app| {
+                    if !bounds.contains(&event.position) || event.modifiers.shift {
+                        return;
+                    }
+                    let dy = f32::from(event.delta.pixel_delta(px(21.)).y);
+                    if dy == 0. {
+                        return;
+                    }
+                    if phase == DispatchPhase::Capture {
+                        if event.modifiers.control {
+                            let _ = view.update(app, |s, cx| {
+                                s.act(
+                                    Act::Resize(if dy > 0. { 1 } else { -1 }),
+                                    event.position,
+                                    w,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            });
+                        } else {
+                            before = Some((list.logical_scroll_top(), limits(&list)));
+                        }
+                        return;
+                    }
+                    let Some((at, (position, max))) = before.take() else {
+                        return;
+                    };
+                    let _ = view.update(app, |s, cx| {
+                        s.chat().reader.interrupt();
+                        if max <= 0. {
+                            s.glide.cancel();
+                            return;
+                        }
+                        s.chat().reader.intent(dy < 0., max);
+                        if !s.motion || matches!(event.delta, ScrollDelta::Pixels(_)) {
+                            s.glide.cancel();
+                        } else {
+                            // Only the line-wheel path needs easing. The list
+                            // has applied this notch synchronously. Restore the
+                            // captured anchor, then animate the same distance.
+                            list.scroll_to(at);
+                            s.glide.push(-dy, position, max, Instant::now());
+                        }
+                        cx.notify();
+                        cx.stop_propagation();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     pub(super) fn scroll_input(&self, cx: &Context<Self>) -> impl IntoElement + use<> {

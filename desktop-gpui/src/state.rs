@@ -61,9 +61,8 @@ pub(super) struct Chat {
     pub title: String,
     pub turns: Vec<Exchange>,
     pub scroll: ListState,
-    pub preserve_position: std::rc::Rc<std::cell::Cell<Option<ListOffset>>>,
-    #[cfg(target_family = "wasm")]
-    pub bar: browser::WebScroll,
+    pub reader: scroll::Reader,
+    pub bar: scroll::Bar,
     pub draft: String,
     pub run: Option<Run>,
     pub queue: VecDeque<String>,
@@ -97,10 +96,9 @@ impl Chat {
         Self {
             title: label.into(),
             turns,
-            #[cfg(target_family = "wasm")]
-            bar: browser::WebScroll::new(scroll.clone()),
+            reader: scroll::Reader::new(scroll.clone()),
+            bar: scroll::Bar::preview(scroll.clone()),
             scroll,
-            preserve_position: Default::default(),
             draft: String::new(),
             run: None,
             queue: VecDeque::new(),
@@ -112,6 +110,18 @@ impl Chat {
             effort: 3,
             page: None,
             source: false,
+        }
+    }
+    pub fn transcript(count: usize) -> Self {
+        let scroll = ListState::new(count, ListAlignment::Top, px(380.));
+        scroll.set_follow_mode(FollowMode::Tail);
+        let reader = scroll::Reader::new(scroll.clone());
+        let bar = scroll::Bar::conversation(scroll.clone(), reader.clone());
+        Self {
+            scroll,
+            reader,
+            bar,
+            ..Self::new("", 0, Vec::new())
         }
     }
     pub fn begin(&mut self, prompt: String, inventory: &Catalog) {

@@ -341,6 +341,13 @@ impl View<'_, '_> {
                             SharedString::from(scope.id("collapse")),
                             "Collapse Work history",
                         )
+                        .relative()
+                        .children(
+                            self.history
+                                .reading(&scope)
+                                .map(|reader| reader.marks.part(scope.id("collapse"))),
+                        )
+                        .children(self.history.mark(&scope, "Collapse"))
                         .ml(-zoom_px(6.))
                         .font_weight(FontWeight::MEDIUM)
                         .flex_none()
@@ -350,6 +357,12 @@ impl View<'_, '_> {
                         .on_click(self.cx.listener(
                             move |state, _, w, cx| {
                                 cx.stop_propagation();
+                                if let Some(reader) = state.reading(&scope) {
+                                    reader.hold_from(Some((
+                                        &scope.id("collapse"),
+                                        Some(&scope.id("History")),
+                                    )));
+                                }
                                 state.toggle(&scope, Flag::History, cx);
                                 summary.focus(w, cx);
                             },

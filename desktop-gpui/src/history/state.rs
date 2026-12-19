@@ -101,6 +101,7 @@ type ResizeHandler = Rc<dyn Fn(&str)>;
 #[derive(Default)]
 pub struct History {
     anchor: Option<ResizeHandler>,
+    reading: Option<(String, crate::scroll::Reader)>,
     probe: Option<Rc<dyn Fn(String) -> gpui_kit::AnyElement>>,
     chats: HashMap<String, ChatState>,
     pub(super) cache: results::Cache,
@@ -254,11 +255,25 @@ impl History {
     pub fn toggle_usage(&mut self, chat_id: &str, message_id: &str, cx: &mut Context<Self>) {
         self.tab(&Scope::reply(chat_id, message_id), Section::Usage, cx)
     }
+    // The list may see this child change before the application controller
+    // receives Event::Resize. Capture the active chat's position synchronously.
+    pub(crate) fn watch_reading(&mut self, chat: String, reader: crate::scroll::Reader) {
+        self.reading = Some((chat, reader));
+    }
+    pub(super) fn reading(&self, scope: &Scope) -> Option<&crate::scroll::Reader> {
+        self.reading
+            .as_ref()
+            .filter(|(chat, _)| chat == &scope.chat && scope.agent.is_none())
+            .map(|(_, reader)| reader)
+    }
     pub fn before_resize(&mut self, on_resize: impl Fn(&str) + 'static) {
         self.anchor = Some(Rc::new(on_resize));
     }
     pub(super) fn resize(&self, scope: &Scope, cx: &mut Context<Self>) {
         if scope.agent.is_none() {
+            if let Some(reader) = self.reading(scope) {
+                reader.hold();
+            }
             if let Some(hold) = &self.anchor {
                 hold(&scope.chat);
             }

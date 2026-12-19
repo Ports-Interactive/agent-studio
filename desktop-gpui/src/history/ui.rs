@@ -183,11 +183,21 @@ impl View<'_, '_> {
         expanded: bool,
     ) -> Stateful<Div> {
         let scope = self.scope.clone();
-        button(SharedString::from(scope.id(&format!("{key:?}"))), label)
+        let id = SharedString::from(scope.id(&format!("{key:?}")));
+        button(id.clone(), label)
+            .relative()
+            .children(
+                self.history
+                    .reading(&scope)
+                    .map(|reader| reader.marks.part(id.clone())),
+            )
             .aria_expanded(expanded)
             .children(self.history.mark(&scope, &key))
             .on_click(self.cx.listener(move |state, _, _, cx| {
                 cx.stop_propagation();
+                if let Some(reader) = state.reading(&scope) {
+                    reader.hold_from(Some((&id, None)));
+                }
                 state.toggle(&scope, key.clone(), cx);
             }))
     }

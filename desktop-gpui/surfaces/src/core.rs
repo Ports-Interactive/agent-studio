@@ -721,7 +721,23 @@ impl<F: Factory> Controller<F> {
                 }
             }
             Command::External(session, url) => {
-                if self.current(&session) && request::web_url(&url) {
+                let Some(slot) = self
+                    .slots
+                    .get(&session.key)
+                    .filter(|s| self.current(&session) && s.bounds.is_some())
+                else {
+                    return true;
+                };
+                let Content::Published { url: address, .. } = slot.content.as_ref() else {
+                    return true;
+                };
+                #[cfg(windows)]
+                let allowed = slot.ready
+                    && crate::published(address)
+                    && crate::windows::published::external(&url);
+                #[cfg(not(windows))]
+                let allowed = address == &url && crate::published(address);
+                if allowed {
                     self.emit(Event::External {
                         key: session.key,
                         url,

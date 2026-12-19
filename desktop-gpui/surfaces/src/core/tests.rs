@@ -56,6 +56,53 @@ fn screen() -> Content {
 }
 
 #[test]
+fn external_navigation_stays_with_a_live_published_slot() {
+    let (mut cx, events) = new();
+    let address = "https://claude.ai/artifact/123456789ABCDEFGHJKLMN";
+    let key = Key::new("one", "page");
+    let screen = mount(&mut cx, &key, screen());
+    let outside = |s: &Session, url: &str| Command::External(s.clone(), url.into());
+    cx.handle(outside(&screen, address));
+    assert!(events.is_empty());
+    let publication = mount(
+        &mut cx,
+        &key,
+        Content::published("dda65492-b72b-442a-9354-bbf05f84d697", address),
+    );
+    assert!(
+        cx.slots[&key]
+            .view
+            .as_ref()
+            .unwrap()
+            .sent
+            .borrow()
+            .is_empty(),
+        "published page has no message channel"
+    );
+    #[cfg(windows)]
+    {
+        cx.handle(outside(&publication, address));
+        assert!(events.is_empty());
+        cx.handle(Command::Loaded(publication.clone()));
+        assert!(matches!(events.try_recv(), Ok(Event::Ready { .. })));
+    }
+    cx.handle(outside(&screen, address));
+    cx.handle(outside(&publication, "file:///invalid"));
+    assert!(events.is_empty());
+    cx.handle(outside(&publication, address));
+    assert!(matches!(events.try_recv(), Ok(Event::External{key:k,url}) if k==key && url==address));
+    cx.handle(Command::Place(key.clone(), None));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::Focus { focused: false, .. })
+    ));
+    cx.handle(outside(&publication, address));
+    cx.handle(Command::Close(key));
+    cx.handle(outside(&publication, address));
+    assert!(events.is_empty());
+}
+
+#[test]
 fn saved_values_keep_screen_ready_but_content_or_host_changes_reload() {
     let original = screen();
     let mut saved = screen();

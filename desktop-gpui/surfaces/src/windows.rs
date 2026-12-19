@@ -2,6 +2,7 @@
 //! own message queue. Never construct, communicate with or drop a WebView on
 //! the GPUI thread. Browser callbacks enqueue commands to avoid COM reentry.
 mod protocol;
+pub(crate) mod published;
 mod view;
 
 use crate::{
@@ -113,6 +114,12 @@ impl Profile {
         Ok(Self { root, isolated })
     }
     fn directory(&self, account: Option<&str>) -> Result<PathBuf, String> {
+        if self.isolated && account.is_some() {
+            return Err("Published pages are unavailable in an isolated profile.".into());
+        }
+        self.webview_directory(account)
+    }
+    fn webview_directory(&self, account: Option<&str>) -> Result<PathBuf, String> {
         fn child(root: &Path, name: &str) -> Result<PathBuf, String> {
             let path = root.join(name);
             if let Err(error) = fs::create_dir(&path)
@@ -139,10 +146,9 @@ impl Profile {
             return Err("WebView2 overrides prevent profile isolation.".into());
         }
         match account {
-            Some(_) if self.isolated => {
-                Err("Published pages are unavailable in an isolated profile.".into())
+            Some(id) if crate::types::uuid(id) => {
+                child(&child(&self.root, "claude-ai")?, &id.to_ascii_lowercase())
             }
-            Some(id) if crate::types::uuid(id) => child(&child(&self.root, "claude-ai")?, id),
             Some(_) => Err(INVALID.into()),
             None => child(&self.root, "web-content"),
         }

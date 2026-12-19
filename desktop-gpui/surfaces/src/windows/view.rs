@@ -1,15 +1,17 @@
-use super::{Profile, protocol};
+#[cfg(test)]
+mod isolated;
+
+use super::{Profile, protocol, published};
 use crate::{
     Bounds, Content,
     core::{Command, Factory, Feedback, Renderer, Session},
-    request::web_url,
 };
-use std::{num::NonZeroIsize, ptr};
+use std::{cell::Cell, num::NonZeroIsize, ptr, rc::Rc};
 use webview2_com::{
-    FocusChangedEventHandler,
+    FocusChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-        ICoreWebView2_22, ICoreWebView2Controller4,
+        ICoreWebView2_18, ICoreWebView2_22, ICoreWebView2Controller4,
     },
     ProcessFailedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
     take_pwstr,
@@ -27,8 +29,8 @@ use windows_sys::Win32::{
     },
 };
 use wry::{
-    MemoryUsageLevel, NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebView,
-    WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
+    MemoryUsageLevel, NewWindowResponse, PermissionResponse, WebContext, WebView, WebViewBuilder,
+    WebViewBuilderExtWindows, WebViewExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -103,7 +105,7 @@ impl Drop for Holder {
 pub(super) struct Mounted {
     web: WebView,
     holder: Holder,
-    visible: bool,
+    visible: Rc<Cell<bool>>,
 }
 
 impl Drop for Mounted {
@@ -111,7 +113,7 @@ impl Drop for Mounted {
         // Closing a controller can wait on WebView2. Remove the child from
         // hit testing before that wait, even when discarding a visible slot
         // directly on navigation, reload, or dismissal.
-        if self.visible {
+        if self.visible.replace(false) {
             // SAFETY: the holder was created on this thread and outlives us.
             unsafe {
                 ShowWindow(self.holder.0, SW_HIDE);
@@ -120,15 +122,8 @@ impl Drop for Mounted {
     }
 }
 
-fn trusted_sign_in(url: &str) -> bool {
-    web_url(url)
-        && url::Url::parse(url).is_ok_and(|link| {
-            link.scheme() == "https"
-                && link.host_str() == Some("accounts.google.com")
-                && link.port().is_none()
-        })
-}
-
+#[cfg(test)]
+use super::published::trusted_sign_in;
 /// Intercept all remote requests before dispatch, including requests from
 /// subframes and workers. Used only by an explicitly isolated QA profile.
 fn refuse_network(web: &WebView) -> windows::core::Result<()> {
@@ -183,6 +178,19 @@ fn configure(
     unsafe {
         let settings = browser.Settings()?;
         settings.SetAreHostObjectsAllowed(false)?;
+        // No embedded content gets an OS protocol handler. A published
+        // link is handed to GPUI separately after checking the gesture.
+        browser
+            .cast::<ICoreWebView2_18>()?
+            .add_LaunchingExternalUriScheme(
+                &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetCancel(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
         settings.SetIsWebMessageEnabled(source.is_some())?;
         for focused in [true, false] {
             let session = session.clone();
@@ -243,7 +251,16 @@ impl Factory for Browser {
             Content::Published { account, url } => (Some(account.as_str()), url.clone()),
             _ => (None, format!("{VIEWER}#{}", session.token)),
         };
-        let path = self.profile.directory(account)?;
+        let path = self.profile.directory(account);
+        #[cfg(test)]
+        let is_sample = account.is_some() && self.profile.isolated && isolated::matches(&source);
+        #[cfg(test)]
+        let path = if is_sample {
+            self.profile.webview_directory(account)
+        } else {
+            path
+        };
+        let path = path?;
         let holder = Holder::new(self.parent, content.label())?;
         let mut context = WebContext::new(Some(path));
         let builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -260,50 +277,28 @@ impl Factory for Browser {
         let builder = if account.is_none() {
             let (submit, current) = (self.submit.clone(), session.clone());
             let approved = source.clone();
-            let local = builder
+            builder
                 .with_https_scheme(true)
                 .with_navigation_handler(move |url| url == approved)
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
                 .with_asynchronous_custom_protocol(
                     "studio-surface".into(),
                     move |_, request, respond| protocol::serve(&submit, &current, request, respond),
-                );
-            if self.profile.isolated {
-                local.with_additional_browser_args(OFFLINE)
-            } else {
-                local
-            }
+                )
         } else {
             // A published page must retain the login for this account only.
-            // It has no custom protocols, init scripts or message channel.
-            let (submit, current) = (self.submit.clone(), session.clone());
-            let (popup, opened) = (self.submit.clone(), session.clone());
-            let (notify, page) = (self.submit.clone(), session.clone());
             builder
-                .with_navigation_handler(move |url| {
-                    if !web_url(&url) {
-                        return false;
-                    }
-                    if url.starts_with("https://") {
-                        return true;
-                    }
-                    let _ = submit.send(Command::External(current.clone(), url));
-                    false
-                })
-                .with_new_window_req_handler(move |url, _| {
-                    if trusted_sign_in(&url) {
-                        return NewWindowResponse::Allow;
-                    }
-                    if web_url(&url) {
-                        let _ = popup.send(Command::External(opened.clone(), url));
-                    }
-                    NewWindowResponse::Deny
-                })
-                .with_on_page_load_handler(move |state, _| {
-                    if matches!(state, PageLoadEvent::Finished) {
-                        let _ = notify.send(Command::Loaded(page.clone()));
-                    }
-                })
+        };
+        #[cfg(test)]
+        let builder = if is_sample {
+            isolated::serve(builder)
+        } else {
+            builder
+        };
+        let builder = if self.profile.isolated {
+            builder.with_additional_browser_args(OFFLINE)
+        } else {
+            builder
         };
         let web = builder.build_as_child(&holder).map_err(|_| CREATE)?;
         if self.profile.isolated {
@@ -316,13 +311,18 @@ impl Factory for Browser {
             account.is_none().then_some(&source),
         )
         .map_err(|_| CREATE)?;
+        let visible = Rc::new(Cell::new(false));
+        if account.is_some() {
+            published::attach(&web.webview(), &self.submit, session, visible.clone())
+                .map_err(|_| CREATE)?;
+        }
         // Wry rewrites custom URLs only for initial navigation. Navigate here
         // after registration, with the same WebView2 HTTPS mapping it uses.
         web.load_url(&source).map_err(|_| CREATE)?;
         Ok(Mounted {
             web,
             holder,
-            visible: false,
+            visible,
         })
     }
 }
@@ -330,14 +330,14 @@ impl Factory for Browser {
 impl Renderer for Mounted {
     fn place(&mut self, bounds: Option<Bounds>) -> Result<(), String> {
         let Some((full, clip)) = bounds.and_then(|b| Some((b.content, b.visible()?))) else {
-            if self.visible {
-                self.web.set_visible(false).map_err(|_| ENDED)?;
-                // SAFETY: this worker owns the holder.
+            if self.visible.replace(false) {
+                // SAFETY: hide the holder we own first. A failed controller
+                // must never leave its child intercepting mouse input.
                 unsafe {
                     ShowWindow(self.holder.0, SW_HIDE);
                 }
+                self.web.set_visible(false).map_err(|_| ENDED)?;
                 let _ = self.web.set_memory_usage_level(MemoryUsageLevel::Low);
-                self.visible = false;
             }
             return Ok(());
         };
@@ -367,7 +367,7 @@ impl Renderer for Mounted {
                 .into(),
             })
             .map_err(|_| ENDED)?;
-        if !self.visible {
+        if !self.visible.get() {
             let _ = self.web.set_memory_usage_level(MemoryUsageLevel::Normal);
             self.web.set_visible(true).map_err(|_| ENDED)?;
         }
@@ -386,7 +386,7 @@ impl Renderer for Mounted {
         {
             return Err(ENDED.into());
         }
-        self.visible = true;
+        self.visible.set(true);
         Ok(())
     }
     fn send(&self, message: String) -> Result<(), String> {

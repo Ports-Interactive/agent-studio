@@ -545,7 +545,7 @@ pub fn published(value: &str) -> bool {
     }
     value
         .strip_prefix("https://claude.ai/code/artifact/")
-        .is_some_and(uuid)
+        .is_some_and(|s| uuid(s) && !s.bytes().any(|c| c.is_ascii_uppercase()))
 }
 
 #[cfg(test)]
@@ -600,6 +600,7 @@ mod tests {
         ));
         for url in [
             "https://claude.ai/",
+            "https://claude.ai/code/artifact/E20E4677-8A48-4023-8673-A1D27E91C502",
             "https://claude.ai.example.com/artifact/123456789ABCDEFGHJKLMN",
             "https://claude.ai/artifact/123456789ABCDEFGHJKLMN?key=1",
             "file:///tmp/demo",

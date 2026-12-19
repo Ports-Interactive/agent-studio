@@ -210,8 +210,35 @@ impl Studio {
         // before capture_key_down. Only intercept the window's own shortcuts.
         let view = cx.weak_entity();
         let id = w.window_handle().window_id();
+        let apple = matches!(
+            cx.platform_info().os,
+            OperatingSystem::Mac | OperatingSystem::Ios
+        );
         cx.intercept_keystrokes(move |event, w, app| {
             let k = &event.keystroke;
+            // The browser reports Command on a physical iPhone, iPad or Mac
+            // keyboard as Meta. Only translate shortcuts the window owns.
+            // Text selection, Option composition and paste belong to the field.
+            let command;
+            let k = if apple
+                && k.modifiers.platform
+                && !k.modifiers.control
+                && matches!(
+                    k.key.as_str(),
+                    "n" | "c" | "0" | "=" | "+" | "-" | "," | "k" | "b" | "o" | "r"
+                ) {
+                command = Keystroke {
+                    modifiers: Modifiers {
+                        control: true,
+                        platform: false,
+                        ..k.modifiers
+                    },
+                    ..k.clone()
+                };
+                &command
+            } else {
+                k
+            };
             if id != w.window_handle().window_id()
                 || k.modifiers.alt
                 || k.modifiers.platform

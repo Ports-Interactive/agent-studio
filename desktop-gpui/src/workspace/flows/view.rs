@@ -163,6 +163,7 @@ impl Studio {
             .child(tabs)
             .child(
                 self.action("nav-add", name, cx, Self::add_current)
+                    .when(!active, |b| b.aria_keyshortcuts("Control+N Meta+N"))
                     .size(control_px(if touch_controls() { 44. } else { 28. }))
                     .justify_center()
                     .child(icon("plus", 15., p.muted))

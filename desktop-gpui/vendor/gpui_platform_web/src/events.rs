@@ -1116,9 +1116,7 @@ impl WebWindowInner {
     ///
     /// Text-only pastes reach the input handler synchronously. Pasted image
     /// files only expose their bytes through asynchronous blob reads, so
-    /// pastes containing images are delivered once those reads resolve — to
-    /// whichever input handler is focused at that point, matching how an
-    /// application-level paste action would behave.
+    /// deliver them only if the original input and selection still match.
     fn register_paste(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_input("paste", move |event: JsValue| {
@@ -1168,6 +1166,14 @@ impl WebWindowInner {
                 return;
             }
 
+            let Some(Some((target, selection))) = this.with_input_handler(|handler| {
+                Some((
+                    handler.focus_id()?,
+                    handler.selected_text_range(false)?.range,
+                ))
+            }) else {
+                return;
+            };
             let this = Rc::clone(&this);
             wasm_bindgen_futures::spawn_local(async move {
                 let mut entries = Vec::new();
@@ -1191,7 +1197,13 @@ impl WebWindowInner {
                     return;
                 }
                 this.with_input_handler(|handler| {
-                    handler.paste(ClipboardItem { entries });
+                    if handler.focus_id() == Some(target)
+                        && handler
+                            .selected_text_range(false)
+                            .is_some_and(|r| r.range == selection)
+                    {
+                        handler.paste(ClipboardItem { entries });
+                    }
                 });
                 this.schedule_ime_mirror_sync();
             });

@@ -308,7 +308,10 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("ctrl-x", Cut, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-v", Paste, Some(CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
+        // In a browser the paste event carries text and images as part
+        // of the gesture. Intercepting Ctrl+V loses the images, requires
+        // an additional permission and bypasses the composer's drop path.
+        #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-a", MoveHome, Some(CONTEXT)),
@@ -355,6 +358,38 @@ pub(crate) fn init(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-h", Replace, Some(CONTEXT)),
     ]);
+
+    // The same Wasm is served to iPads, Macs and PCs. Keep the ordinary
+    // Ctrl chords for external keyboards. Option still composes characters.
+    #[cfg(target_family = "wasm")]
+    if matches!(
+        cx.platform_info().os,
+        gpui::OperatingSystem::Mac | gpui::OperatingSystem::Ios
+    ) {
+        cx.bind_keys([
+            KeyBinding::new("cmd-a", SelectAll, Some(CONTEXT)),
+            KeyBinding::new("cmd-c", Copy, Some(CONTEXT)),
+            KeyBinding::new("cmd-x", Cut, Some(CONTEXT)),
+            KeyBinding::new("cmd-z", Undo, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-z", Redo, Some(CONTEXT)),
+            KeyBinding::new("cmd-left", MoveHome, Some(CONTEXT)),
+            KeyBinding::new("cmd-right", MoveEnd, Some(CONTEXT)),
+            KeyBinding::new("cmd-up", MoveToStart, Some(CONTEXT)),
+            KeyBinding::new("cmd-down", MoveToEnd, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-left", SelectToStartOfLine, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-right", SelectToEndOfLine, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-up", SelectToStart, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-down", SelectToEnd, Some(CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToBeginningOfLine, Some(CONTEXT)),
+            KeyBinding::new("cmd-delete", DeleteToEndOfLine, Some(CONTEXT)),
+            KeyBinding::new("alt-left", MoveToPreviousWord, Some(CONTEXT)),
+            KeyBinding::new("alt-right", MoveToNextWord, Some(CONTEXT)),
+            KeyBinding::new("alt-shift-left", SelectToPreviousWordStart, Some(CONTEXT)),
+            KeyBinding::new("alt-shift-right", SelectToNextWordEnd, Some(CONTEXT)),
+            KeyBinding::new("alt-backspace", DeleteToPreviousWordStart, Some(CONTEXT)),
+            KeyBinding::new("alt-delete", DeleteToNextWordEnd, Some(CONTEXT)),
+        ]);
+    }
 }
 
 /// A mouse position resolved for a columnar (block) selection.
@@ -5557,6 +5592,15 @@ impl<M: InputModeKind> InputBaseState<M> {
 }
 
 impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+    // The browser's native Paste action must share the same undo, masking
+    // and single-line handling as an application-initiated paste.
+    #[cfg(target_family = "wasm")]
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editable() && self.focus_handle.is_focused(window) {
+            self.insert_clipboard(item, window, cx);
+        }
+    }
+
     fn accepts_text_input(&self, window: &mut Window, _cx: &mut Context<Self>) -> bool {
         self.focus_handle.is_focused(window)
     }

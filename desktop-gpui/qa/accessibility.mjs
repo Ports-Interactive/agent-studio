@@ -5,6 +5,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { chromium, webkit } from 'playwright';
 import { largeWorkspace, installation } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
+import { delayedPaste, hardwareEditing } from './hardware.mjs';
 import { launch, phone } from './phone.mjs';
 import { seedWorkflow } from './workflow-journey.mjs';
 
@@ -200,6 +201,8 @@ async function test(engine) {
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.insertText('x');
     await searchText('axb');
+    await hardwareEditing(page, searchText);
+    console.log(name, 'hardware selection, cut, redo, undo and paste passed');
     // DOM focus changes synchronously. A screen reader can immediately
     // send the first arrow in the same task, before the next GPUI frame.
     await role('tab', 'Active').evaluate((element) => {
@@ -297,6 +300,7 @@ async function test(engine) {
     await activate(button('Templates'));
     await activate(button('New template'));
     await focusInput('Template name');
+    await delayedPaste(page, focusInput);
     await page.keyboard.insertText('Keyboard fixture');
     await focusInput('Template text');
     await page.keyboard.insertText('Plan {{topic');
@@ -326,6 +330,24 @@ async function test(engine) {
     await page.keyboard.press('Escape');
     await wait(open);
     console.log(name, 'an incomplete template disables Save until corrected');
+
+    const create = button('New conversation');
+    await wait(create);
+    assert.equal(await create.getAttribute('aria-keyshortcuts'), 'Control+N Meta+N');
+    await create.focus();
+    await focused('New conversation');
+    // Deliver Meta through the document so Windows cannot open a browser window.
+    assert(await page.evaluate(() => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'n', code: 'KeyN', metaKey: true, bubbles: true, cancelable: true,
+      });
+      return !document.activeElement.dispatchEvent(event);
+    }));
+    await page.waitForFunction(() =>
+      !document.querySelector('#gpui-accessibility')?.textContent.includes('saved history'),
+    );
+    await wait(open);
+    console.log(name, 'Command+N opened a new conversation');
 
     await activate(open, 'click');
     const workflows = async () => {

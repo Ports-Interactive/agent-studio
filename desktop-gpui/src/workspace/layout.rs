@@ -305,7 +305,9 @@ impl Studio {
             (true, "o") if self.ws().panel.is_none() && !k.modifiers.shift && !k.modifiers.alt => {
                 self.open_transcript(w, cx)
             }
-            (true, "n") => self.new_chat(None, w, cx),
+            (true, "n") if !self.ws().panel.as_ref().is_some_and(Panel::is_dialog) => {
+                self.new_chat(None, w, cx)
+            }
             (true, "b") => self.toggle_nav(w, cx),
             (true, ",") => self.visit(
                 if self.ws().page == Page::Settings {
@@ -453,6 +455,9 @@ impl Studio {
                         cx,
                         Self::add_current,
                     )
+                    .when(!ws.workflow_mode(), |b| {
+                        b.aria_keyshortcuts("Control+N Meta+N")
+                    })
                     .size(zoom_px(44.)),
                 )
                 .pr(zoom_px(2.));

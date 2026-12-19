@@ -62,6 +62,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let pauseMeta;
   let runs;
   let signIns;
+  let methods;
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
@@ -130,7 +131,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     }
     let delaySteer;
     if (
-      (runs || signIns || fault === 'lose-login' || pauseMeta?.route === 'steer-response') &&
+      (runs || signIns || methods || fault === 'lose-login' || pauseMeta?.route === 'steer-response') &&
       route === 'POST /v1/jobs'
     ) {
       // Instrument only explicitly opted-in synthetic job tests. Keep run
@@ -140,6 +141,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       for await (const chunk of req) chunks.push(chunk);
       posted = Buffer.concat(chunks);
       const { method, id } = JSON.parse(posted);
+      methods?.push(method);
       if (
         method === 'steer' &&
         pauseMeta?.route === 'steer-response' &&
@@ -319,6 +321,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     observeRuns() {
       runs = [];
       return runs;
+    },
+    observeMethods() {
+      methods = [];
+      return methods;
     },
     observeSignIns() {
       signIns = [];

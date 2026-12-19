@@ -1,25 +1,38 @@
-# Agent Studio 2.0 · GPUI preview
+# Agent Studio 2.0 · GPUI
 
-The Windows and [browser previews](#browser-and-pwa-preview) share a standalone Rust workspace. To pick up an assignment, see [the handoff](HANDOFF.md). The Svelte mobile PWA and Tauri 1.x app remain in the repository.
+The Windows app and [WebAssembly PWA](#browser-and-pwa-preview) share the Rust workspace in this directory. Both have a separate offline demonstration. Tauri and Svelte remain the reference implementation. Follow [feature coverage](FEATURE-PARITY.md), [verification and open issues](MIGRATION-STATUS.md), [architecture](ARCHITECTURE.md) and the [migration plan](MIGRATION-PLAN.md) for the current state. [HANDOFF.md](HANDOFF.md) describes the original preview.
 
 ## Run
 
-Use Windows x64 with Rustup (MSVC), Visual Studio C++ build tools, a Windows SDK and the WebView2 Runtime for the bundled chart. [rust-toolchain.toml](rust-toolchain.toml) selects Rust 1.100.1 with rustfmt and Clippy **inside this directory**. The first build downloads the toolchain and dependencies.
-
-From the repository root, open the preview with the built-in examples.
+Build on Windows x64 with Rustup (MSVC), Visual Studio C++ build tools, a Windows SDK, WebView2 Runtime and Node.js 24. [rust-toolchain.toml](rust-toolchain.toml) selects Rust 1.100.1 with rustfmt and Clippy **inside this directory**. Install the locked JavaScript dependencies once from the repository root for the bundled viewers, then build the desktop.
 
 ```powershell
+npm ci
 Set-Location desktop-gpui
-cargo run --release --locked
+cargo build --release --locked
 ```
 
-To start with a recorded example, run this from `desktop-gpui`.
+The executable is `studio-gpui.exe` in Cargo's release directory. `cargo run --release --locked` opens the 2.0 workspace. The default profile is under `AgentStudio2/profile` in the user's application data. To try the app in a fresh directory, run the following from `desktop-gpui`. Quit from the app when finished. The directory is retained for later inspection.
 
 ```powershell
+$previous = $env:STUDIO_GPUI_PROFILE
+$review = Join-Path (Resolve-Path ..).Path ("artifacts\gpui\review-" + [guid]::NewGuid().ToString("N"))
+try {
+    $env:STUDIO_GPUI_PROFILE = $review
+    cargo run --release --locked
+} finally {
+    $env:STUDIO_GPUI_PROFILE = $previous
+}
+```
+
+An explicit profile must be an absolute path to a new or empty directory, or to a profile previously created by this version. Never point it at 1.x data. Use Connections to configure providers and, if required, a relay. Local work runs through the native host. A normal chat can run real commands and consume provider quota. The [unattended computer](service/README.md) uses its own service entry point and profile.
+
+For the self-contained demonstration with simulated answers, use either command below. The second starts with a recorded example.
+
+```powershell
+cargo run --release --locked -- --demo
 cargo run --release --locked -- "Sample conversation.json"
 ```
-
-The executable is `studio-gpui.exe` in Cargo's release directory. It embeds the demo data, fonts, icons and chart. The preview can run alongside the installed app. There is no server to start.
 
 ## Live provider verification
 
@@ -36,9 +49,9 @@ Each run creates a separate profile and project under ignored artifacts, starts 
 
 ## Browser and PWA preview
 
-The same Rust chat, composer, pickers, Markdown and workflow also build for WebAssembly. The browser supplies the canvas, file picker, clipboard and a sandboxed frame for the bundled chart. Use a browser with WebGPU or WebGL 2. Windows resource meters and the native backdrop capture stay on Windows. This is a local experiment with sample data. It has no sign-in or relay connection. Reloading resets chats and drafts.
+Use WebGPU or WebGL 2. The browser supplies the canvas, text input, file picker, clipboard and isolated document surfaces. GPUI renders the interface. The default route starts with a sign-in screen. A verified workspace on a compatible **same-origin** `/v1/` relay is required to use the chat. Execution runs on an online computer paired to that workspace. The static server below serves only the client. Use the paired checks below to exercise the complete path locally.
 
-Run from the repository root with Node.js 24 and Rustup. The build installs the matching wasm-bindgen CLI under Cargo's target directory on first use. It writes a static site to `desktop-gpui/target/web/`.
+Run from the repository root after the dependency install above. The build installs the matching wasm-bindgen CLI under Cargo's target directory on first use. It writes a static site to `desktop-gpui/target/web/`.
 
 ```powershell
 Set-Location desktop-gpui
@@ -47,11 +60,14 @@ node web/build.mjs
 node web/serve.mjs
 ```
 
-Open [the local preview](http://127.0.0.1:4382/). Use the top-left button on small screens for **Long chat** and **Workflow**. The paperclip opens a local transcript. The service worker caches the app and bundled examples. Close all preview tabs after rebuilding so the updated worker can activate.
+Open [workspace sign-in](http://127.0.0.1:4382/) or [the offline demonstration](http://127.0.0.1:4382/?demo=1). The latter starts with examples and resets on reload. The service worker caches the versioned client and bundled resources. API replies are excluded. Close all tabs using the old build before checking a new worker.
 
-To test on an iPhone, serve that directory on its own trusted HTTPS origin reachable from the phone. Keep it separate from the 1.x PWA. The preview server accepts `GPUI_HOST` (the computer's LAN address), `GPUI_CERT` and `GPUI_KEY` (paths to trusted TLS certificate and key files outside the site), and optional `GPUI_PORT`. It binds only to loopback by default. On a static host, serve WebAssembly as `application/wasm` and set `Content-Encoding: gzip` when returning the precompressed files.
+### Physical iPhone comparison
 
-In Safari, open the site, use **Share → Add to Home Screen**, launch it, then reopen it offline. Test a swipe in Long chat, the software keyboard, text selection handles, copy and paste, rotation, and returning to a draft after locking the phone. A page that iOS discards will restart with sample data. Desktop WebKit emulation cannot verify these device behaviors.
+1. Serve the site on a dedicated trusted HTTPS origin reachable from the phone. Use separate review origins and isolated test workspaces for GPUI and Svelte. For authenticated testing route each origin's `/v1/` to its local test relay. Keep the existing PWA and production relay unchanged.
+2. The static server accepts `GPUI_HOST` (LAN address), `GPUI_CERT` and `GPUI_KEY` (paths to trusted TLS files outside the site), and optional `GPUI_PORT` and `GPUI_BASE`. It binds only to loopback by default. On other static hosts, preserve the [viewer response headers](web/serve.mjs), serve WebAssembly as `application/wasm` and declare `Content-Encoding: gzip` for precompressed responses.
+3. In Safari, check **Install app** before login, use **Share → Add to Home Screen**, launch from the icon and sign into the test workspace. Check both orientations, swipe navigation, scrolling a long reply, selecting text across blocks, copy and paste, the software keyboard, safe areas and the send controls.
+4. Switch apps and lock the phone with a draft and a partly read chat. Return and check the draft and reading position. Try offline relaunch, reconnect, revocation and a cold launch after iOS discards the page. Verify the sign-in boundary before accessing workspace data. Check notifications, badge clearing, launch time and memory behavior on the same phone with both PWAs. Record device, OS version and installed versus tab mode. Desktop WebKit does not settle these checks. The owner decides which PWA to use.
 
 ### Browser checks
 
@@ -69,9 +85,9 @@ Both browsers test live width changes, a reduced height with the editor focused 
 
 For a dedicated measurement run, reserve the computer in Agent Studio first, run `node qa/measure-web.mjs` from this directory, then release it. The script reports medians from three fresh contexts per browser on loopback. Launch time ends when the first GPUI frame clears the splash. The second load uses the offline cache. List timing starts on touch and ends at the next animation frame with the long chat laid out. Memory covers WebAssembly linear memory only, excluding browser and graphics allocations. Both scripts use `?qa=1` for frame state and memory size. They never read chat text through that interface.
 
-## Verify the Windows preview
+## Verify the Windows app
 
-From the repository root, run the native checks with Node.js 24. Only Node built-ins and the repository's Windows desktop helper are used. No npm install is needed.
+From the repository root, run the native checks with Node.js 24. Install the repository dependencies first as in [Run](#run).
 
 ```powershell
 node desktop-gpui/verify.mjs
@@ -81,7 +97,24 @@ node desktop-gpui/verify.mjs
 
 For a focused test while editing, run `cargo test --release --locked scroll::` in `desktop-gpui`. Replace `scroll` with the relevant module. Use a separate Cargo target directory per checkout if overriding the default. Leave running user windows alone.
 
-## Try it
+### Paired workspace checks
+
+After building both release targets and installing the browsers, run from `desktop-gpui` on Windows. Each invocation creates a private desktop, isolated profile and synthetic CLI processes. The paired tests run the repository relay on loopback and drive both the GPUI executable and WebAssembly client. These checks use no installed accounts.
+
+```powershell
+node qa/workspace-native.mjs --paired
+node qa/workspace-native.mjs --reading
+node qa/workspace-native.mjs --viewer-drafts
+node qa/workspace-native.mjs --remote-controls
+node qa/workspace-native.mjs --paired-content
+node qa/workspace-native.mjs --gemini-acp
+```
+
+See [questions, plans and approvals](INTERVIEW.md), [workflow checks](WORKFLOWS.md) and [the parity ledger](FEATURE-PARITY.md) for additional journeys.
+
+## Try the offline demonstration
+
+Use `--demo` on desktop or `?demo=1` in a browser. These examples and shortcuts describe the demo.
 
 - Open **Workflow** to watch Desktop review run. Three checks run in parallel before the review and summary. Use Pause, Resume, Stop and Replay, click a step to inspect its activity, or drag the canvas and zoom. Return to **Agent** to resume your chat. All steps are visual simulations.
 - Click **High** next to the send button, or type `/reasoning` and press Enter. Drag the thumb, click a name or use the arrow keys. Home picks Default. End picks the highest regular level. For the Codex example, click Persistent, press Right once more or rest on the last stop for half a second.
@@ -104,15 +137,15 @@ For a focused test while editing, run `cargo test --release --locked scroll::` i
 | Ctrl+plus / Ctrl+minus / Ctrl+0 | Increase, decrease or reset chat size    |
 | Arrow keys / Enter / Escape     | Move through a picker, choose or dismiss |
 
-## Scope
+## Scope of the demonstration
 
 The desktop shell, composer, scrolling conversation list, Markdown, selection, popups and source view are built in Rust with GPUI Kit 1.0. The chart opens in a separate child WebView2 window using Wry. Only the bundled chart runs HTML. Its input is the aggregate language totals.
 
 Local examples use a frozen list of 997 tracked source, test, script and documentation paths with their sizes. The query engine supports path search, largest files, language counts and a few prepared examples. Streaming and work history are simulated. The model and reasoning selectors demonstrate the controls. Workflow plays a local 26-second demonstration. Fast changes playback speed.
 
-The app never connects to a provider, runs tools, syncs data or modifies the main application. Its chats, drafts and settings last for one process. Opening an export reads the chosen file into memory for display. The reader projects user and assistant Markdown, model names, durations and block counts. It does not restore accounts, load attachments, run imported artifacts or write to the source file. The WebView uses a separate temporary profile.
+The demonstration never connects to a provider, runs tools, syncs data or modifies the main application. Its chats, drafts and settings last for one process. Opening an export reads the chosen file into memory for display. The reader projects user and assistant Markdown, model names, durations and block counts. It does not restore accounts, load attachments, run imported artifacts or write to the source file. The WebView uses a separate temporary profile.
 
-## Scrolling and resources
+## Scrolling and resources in the demonstration
 
 On Windows, the chat measures the turns at the current width before scrolling, caches their heights, and draws the visible area with a small margin. New text, text size changes and changes to the available width update the measurements. This trades some extra work when opening or resizing a long transcript for a stable scrollbar. The mouse wheel eases into place, and precise pixel input passes through directly.
 

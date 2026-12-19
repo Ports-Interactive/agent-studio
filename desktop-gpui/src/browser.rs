@@ -1,5 +1,5 @@
-//! The web host supplies an HTML surface only for the bundled chart and file
-//! picker. GPUI renders and handles the same chat, text editor and list as desktop.
+//! GPUI owns sign-in, the workspace, navigation and conversations. Browser APIs
+//! provide the canvas, platform input and isolated surfaces for web content.
 use super::*;
 use std::cell::OnceCell;
 use wasm_bindgen::prelude::*;

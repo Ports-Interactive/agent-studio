@@ -38,3 +38,19 @@ On December 18 the isolated development harness hosted the production views with
 From this directory, run `node qa/workspace-native.mjs --answers` and `node qa/workspace-native.mjs --requests` after both release targets have built. Use marked synthetic profiles and the private relay supplied by the driver. The installed providers are never involved.
 
 The first journey drives two pages of nonblocking questions while work continues, leaves and returns, retries an answer refused by the isolated app-server, checks the native thread receipt, skips a subsequent request, steers a running reply and stops it. The second distinguishes a browser handoff from a provider action. It intercepts the native launch, gives Chromium and WebKit a routed page with no external request, verifies opener and referrer isolation, and checks disabled Continue, explicit retry, approval, decline, cancellation and interruption. Saved transcripts contain public decisions, no page addresses or private prompts. A successful browser handoff cannot confirm the external service's result. Continue stays a user decision.
+
+The same harness has more focused journeys. Run each from `desktop-gpui` on Windows with both release builds ready.
+
+```powershell
+node qa/workspace-native.mjs --writing-questions
+node qa/workspace-native.mjs --plans
+node qa/workspace-native.mjs --gemini-acp
+node qa/workspace-native.mjs --goals
+```
+
+- Claude drafts appear as disabled fields until the provider supplies the real request. The test changes chats, uses the keyboard, answers a custom choice and multiple options, and checks withdrawal and the saved transcript.
+- Codex can implement a complete proposal in Build while preserving an existing draft. The desktop checks also cover incomplete proposals and Claude approval decisions.
+- Gemini retains its plan artifact. The user returns to Build through the mode picker. The test follows the same ACP session through a correction, an elicitation, cancellation and a quota error, then retries successfully.
+- Goal tests exercise persistent Codex state, pausing and resuming, including an acknowledgement lost while stopping.
+
+The tests compare the saved record and synthetic provider trace where available. They leave sign-in and live quota behavior to the separate opt-in checks.

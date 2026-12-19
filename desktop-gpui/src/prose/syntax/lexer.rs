@@ -297,8 +297,14 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
             let word = &text[..end];
             let after = text[end..].trim_start();
             let next = after.as_bytes().first().copied();
-            let property = (next == Some(b':')
-                && (css || matches!(mode, "yaml" | "json" | "graphql" | "makefile")))
+            // The script grammar marks an adjacent colon. A spaced
+            // ternary branch like `ok ? result : fallback` is not a key.
+            let suffix = &text[end..];
+            let attribute = script
+                && (suffix.starts_with(':') || mode == "typescript" && suffix.starts_with("?:"));
+            let property = attribute
+                || (next == Some(b':')
+                    && (css || matches!(mode, "yaml" | "json" | "graphql" | "makefile")))
                 || (next == Some(b'=') && matches!(mode, "ini" | "makefile" | "bash"));
             let mut kind = lang.word(word);
             if declaration {
@@ -313,6 +319,14 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
                 || mode == "ini" && matches!(word, "true" | "false" | "on" | "off")
             {
                 kind = Some(Keyword);
+            } else if script
+                && b.is_ascii_uppercase()
+                && !in_tag
+                && kind.is_none()
+                && prev != Some(b'.')
+                && word.bytes().skip(1).any(|c| c.is_ascii_lowercase())
+            {
+                kind = Some(Title);
             } else if script && in_tag {
                 kind = Some(if next == Some(b'=') { Number } else { Type });
             } else if kind.is_none() {

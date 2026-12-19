@@ -102,6 +102,40 @@ fn streams_incomplete_strings_and_preserves_the_next_source_token() {
     }
 }
 #[test]
+fn script_attributes_and_type_annotations_follow_the_code_palette() {
+    use Tint::{Keyword, Number, Title, Type};
+    assert_eq!(
+        words(
+            "export function update(value: number) { return value + 16; }",
+            "ts"
+        ),
+        [
+            ("export", Keyword),
+            ("function", Keyword),
+            ("update", Title),
+            ("value", Number),
+            ("number", Type),
+            ("return", Keyword),
+            ("16", Number)
+        ]
+    );
+    assert!(
+        words("function read(value?: MyType) { return value; }", "ts")
+            .windows(2)
+            .any(|w| w == [("value", Number), ("MyType", Title)])
+    );
+    assert!(
+        words("const x = ok ? result : fallback;", "ts")
+            .iter()
+            .all(|(text, _)| *text != "result")
+    );
+    let object = words("const record = { count: 3, done: true };", "js");
+    assert!(object.contains(&("count", Number)));
+    assert!(object.contains(&("done", Number)));
+    assert!(object.contains(&("true", Keyword)));
+}
+
+#[test]
 fn every_unicode_prefix_paints_only_complete_ordered_byte_spans() {
     let source = r###"// 東京 🌐
 # Café « hello »

@@ -29,6 +29,12 @@ const list = args.includes('--gpui')
     : ['tauri', 'gpui'];
 if (args.includes('--reverse')) list.reverse();
 const labs = list.map((kind) => createNative(kind, programs, sample));
+// Diagnostic captures for color-managed Windows displays only. Keep the
+// measurement series and both production binaries on the system default.
+if (args.includes('--srgb')) {
+  assert(!measure && list.length === 1 && list[0] === 'tauri');
+  labs[0].env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-color-profile=srgb';
+}
 console.log('Corpus', basename(sample.folder), sample.size, sample.target.messages.length);
 const records = [];
 const controller = await meter();

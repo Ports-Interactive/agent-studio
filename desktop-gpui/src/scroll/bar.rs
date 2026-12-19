@@ -190,6 +190,16 @@ impl Bar {
 
     pub(crate) fn element(&self, font: f32, running: bool) -> impl IntoElement + use<> {
         let bar = self.clone();
+        let scroll = base::Scrollbar::vertical(self);
+        // Keep the rail on the outer edge of the transcript, including
+        // the space reserved to the right of the virtual list.
+        let scroll = if cfg!(windows) && self.reader.is_some() {
+            scroll
+                .viewport_from_layout()
+                .mode(base::ScrollbarMode::Always)
+        } else {
+            scroll
+        };
         div()
             .absolute()
             .inset_0()
@@ -198,7 +208,7 @@ impl Bar {
                     .absolute()
                     .inset_0(),
             )
-            .child(base::Scrollbar::vertical(self))
+            .child(scroll)
     }
 
     #[cfg(target_family = "wasm")]

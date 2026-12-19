@@ -187,6 +187,31 @@ impl Server {
                 "item/started",
                 json!({"item":{"id":id(),"type":"contextCompaction"}}),
             );
+        } else if latest.contains("[route-patches]") {
+            let lines = (0..8192)
+                .map(|n| format!("export const route{n} = {n};\n"))
+                .collect::<String>();
+            let mut changes = vec![
+                json!({"path":"src/00-routes.ts","kind":{"type":"add"},"diff":lines}),
+                json!({"path":"demo/.codex/memories/rail/departure.md","kind":{"type":"update"},
+                    "diff":"@@ -13 +13 @@\n-08:30 via the coast\n+08:45 via the mountains\n"}),
+            ];
+            for n in 1..=6 {
+                changes.push(
+                    json!({"path":format!("src/{n:02}-departure.ts"),"kind":{"type":"update"},
+                    "diff":"@@ -40 +40 @@\n-const delay = 15;\n+const delay = 0;\n"}),
+                );
+            }
+            self.update(
+                "item/completed",
+                json!({"item":{"id":id(),"type":"fileChange",
+                "status":"completed","changes":changes}}),
+            );
+            self.message(
+                "The timetable and saved notes are up to date.",
+                "final_answer",
+            );
+            self.end("completed");
         } else if latest.contains("[history]") {
             let command = id();
             self.update(

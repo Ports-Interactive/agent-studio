@@ -540,6 +540,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--large-diff')) {
+        const { patches } = await import('./patches.mjs');
+        await patches({press:button, until, shot:screen, state, saved:desktop.saved, page, name});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if(process.argv.includes('--history')){
         const {history}=await import('./history.mjs');
         await history({press:button,until,shot:screen,state,saved:desktop.saved,page,name});

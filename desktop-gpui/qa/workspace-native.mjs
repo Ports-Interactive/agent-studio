@@ -623,6 +623,14 @@ async function paired() {
       const {reports}=await import('./reports.mjs');
       await reports({sample,until,press,state:()=>frame.state,click,input,shot});
     }
+    if (process.argv.includes('--large-diff')) {
+      const { patches } = await import('./patches.mjs');
+      await patches({
+        press, shot, saved, input, send, state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (process.argv.includes('--native-only')) return;
+    }
     if(process.argv.includes('--history')){
       const {seedHistory,history}=await import('./history.mjs');
       await seedHistory({press,until,send,saved});
@@ -1456,6 +1464,7 @@ try {
     process.argv.includes('--accounts') ||
     inventory || fileLinks || terminalLogin || fleet || about ||
     portability ||
+    process.argv.includes('--large-diff') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
@@ -1647,6 +1656,7 @@ try {
         '--about',
         '--app-updates',
         '--recovery',
+        '--large-diff',
         '--history',
         '--instructions',
         '--compaction',

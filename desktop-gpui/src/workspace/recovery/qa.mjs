@@ -81,7 +81,28 @@ async function windowControls(d) {
     assert.equal(latest.x, x);
     assert.equal(latest.y, y);
   };
+  const bounds = async () => {
+    const {x, y, width, height} = await current();
+    return { x, y, width, height };
+  };
+  const fullscreen = async (maximized) => {
+    assert.equal(state().fullscreen, false);
+    assert.equal(state().maximized, maximized);
+    const before = await bounds();
+    d.input('fullscreen');
+    await until(s => s.fullscreen && !s.maximized, 'Enter full screen on the private desktop');
+    await wait(async () => (await bounds()).height !== before.height, 'Use the complete display');
+    await shot(maximized ? 'maximized-fullscreen' : 'native-fullscreen');
+    d.input('fullscreen');
+    await until(s => !s.fullscreen && s.maximized === maximized, 'Restore the previous maximize state');
+    await wait(async () => {
+      const after = await bounds();
+      return Object.keys(before).every(k => before[k] === after[k]);
+    }, 'Restore the previous window position and size');
+    assert.deepEqual(await bounds(), before);
+  };
   await resize(690, 530);
+  const minimum = await bounds();
   await shot('native-minimum');
   const small = state();
   for (const key of ['Close','Maximize','Minimize','composer-text','submit','settings','connections']) {
@@ -97,11 +118,15 @@ async function windowControls(d) {
   await until(s=>s.page==='Settings','Open Settings at minimum size');
   await press('settings');
   await until(s=>s.page==='Chats','Close Settings at minimum size');
+  await press('composer-text');
+  await fullscreen(false);
   await press('Maximize');
-  await until(s=>s.width>720&&s.height>550, 'Maximize the child desktop window');
+  await until(s=>s.maximized&&s.width>720&&s.height>550, 'Maximize the child desktop window');
   await shot('native-maximized');
+  await fullscreen(true);
   await press('Maximize');
   await until(s=>Math.abs(s.width-690)<1 && Math.abs(s.height-530)<1,'Restore prior window bounds');
+  assert.deepEqual(await bounds(), minimum);
   await press('Minimize');
   await wait(async()=> (await current()).minimized,'Minimize the child desktop window');
   await d.restore();

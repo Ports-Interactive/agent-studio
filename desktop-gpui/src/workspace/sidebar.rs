@@ -385,7 +385,7 @@ impl Studio {
                 );
             } else {
                 if entries.rows.is_empty() {
-                    let (glyph, line) = if ws.nav.search.pending() {
+                    let (glyph, line) = if ws.nav.search.first_scan() {
                         ("search", "Searching…")
                     } else if !ws.query.is_empty() {
                         ("search-x", "No matches")

@@ -26,10 +26,34 @@ impl Search {
     pub(super) fn pending(&self) -> bool {
         self.generation.is_some()
     }
+    // A refresh keeps the previous results and status until the replacement
+    // is ready. Re-announcing a pending search on every relay tick makes a
+    // persistent empty result disappear underneath keyboard navigation.
+    pub(super) fn first_scan(&self) -> bool {
+        self.stamp.is_none() && self.pending()
+    }
 }
 impl Drop for Search {
     fn drop(&mut self) {
         self.stop()
+    }
+}
+
+// A user can delete, edit or even recreate a chat while a scan is in
+// flight. Weak identity is valid only for the exact authorized snapshot.
+struct Hit {
+    id: String,
+    snapshot: std::sync::Weak<Conversation>,
+}
+impl Hit {
+    fn new(chat: &Arc<Conversation>) -> Self {
+        Self {
+            id: chat.id.clone(),
+            snapshot: Arc::downgrade(chat),
+        }
+    }
+    fn valid(&self, current: Option<&Conversation>) -> bool {
+        current.is_some_and(|chat| std::ptr::eq(self.snapshot.as_ptr(), chat))
     }
 }
 
@@ -143,6 +167,10 @@ impl Studio {
             return;
         }
         let q = self.search.read(cx).value().trim().to_lowercase();
+        if !q.is_empty() && self.ws().query == q {
+            self.refresh_search(w, cx);
+            return;
+        }
         self.nav_cursor(0, false);
         let ws = self.ws_mut();
         ws.nav.search = Search::default();
@@ -169,6 +197,7 @@ impl Studio {
             .filter_map(|id| ws.store.snapshot(id))
             .collect::<Vec<_>>();
         let meta = ws.store.meta.clone();
+        let scope = Arc::downgrade(&meta);
         cx.spawn_in(w, async move |weak, app| {
             let stop = token.clone();
             #[cfg(target_family = "wasm")]
@@ -192,11 +221,11 @@ impl Studio {
                             return None;
                         }
                         if matches_heading(&c, &meta, &q) {
-                            matched.push(c.id.clone());
+                            matched.push(Hit::new(&c));
                         } else {
                             let hit = BodyHit::in_chat(&c, previous.get(&c.id), &q, &stop);
                             if hit.matched {
-                                matched.push(c.id.clone());
+                                matched.push(Hit::new(&c));
                             }
                             body.insert(c.id.clone(), hit);
                         }
@@ -218,14 +247,31 @@ impl Studio {
                 {
                     return;
                 }
-                ws.nav.search.stamp = Some(revision);
+                let changed = revision != ws.store.navigation_revision();
+                // Headings include computer and account names. Do not publish
+                // a scan from a different metadata snapshot. A busy chat may
+                // stream through every scan, so preserve independently valid
+                // hits instead of waiting for the entire workspace to idle.
+                let same_scope = std::ptr::eq(scope.as_ptr(), ws.store.meta.as_ref());
+                if same_scope {
+                    ws.nav.search.stamp = Some(revision);
+                    ws.search_results = matches
+                        .into_iter()
+                        .filter(|hit| !changed || hit.valid(ws.store.get(&hit.id)))
+                        .map(|hit| hit.id)
+                        .collect();
+                    ws.nav_index.clear();
+                }
                 ws.nav.search.body = body;
-                ws.search_results = matches;
-                ws.nav_index.clear();
                 let select = ws.nav.search.select;
                 ws.nav.search.stop();
                 if select && s.search.read(cx).focus_handle(cx).is_focused(w) {
-                    s.choose_search(w, cx);
+                    if !same_scope || (changed && s.ws().search_results.is_empty()) {
+                        s.refresh_search(w, cx);
+                        s.ws_mut().nav.search.select = true;
+                    } else {
+                        s.choose_search(w, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -261,6 +307,34 @@ mod tests {
         assert_eq!(Arc::strong_count(&message), 1);
         assert!(!BodyHit::in_chat(&chat, Some(&hit), "märz", &interrupted).matched);
     }
+    #[test]
+    fn late_hits_cannot_reintroduce_deleted_or_recreated_ids() {
+        let chat = Arc::new(Conversation::new(Settings::default(), None, 1));
+        let hit = Hit::new(&chat);
+        assert!(hit.valid(Some(chat.as_ref())));
+        assert!(!hit.valid(None));
+        let mut replacement = chat.as_ref().clone();
+        drop(chat);
+        replacement.title = "New contents under the same id".into();
+        assert_eq!(hit.id, replacement.id);
+        assert!(!hit.valid(Some(&Arc::new(replacement))));
+    }
+
+    #[test]
+    fn only_a_new_query_announces_searching() {
+        let mut search = Search::default();
+        let _ = search.start();
+        assert!(search.first_scan());
+        search.stop();
+        search.stamp = Some(7);
+        let _ = search.start();
+        assert!(search.pending());
+        assert!(!search.first_scan());
+        search.stop();
+        assert!(!search.pending());
+        assert!(!search.first_scan());
+    }
+
     #[test]
     fn newer_search_and_workspace_drop_retire_previous_snapshots() {
         let mut search = Search::default();

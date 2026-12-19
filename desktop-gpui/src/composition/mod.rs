@@ -3,6 +3,7 @@ mod commands;
 mod completion;
 mod delivery;
 mod goals;
+mod header;
 mod hooks;
 mod levels;
 mod library;
@@ -31,6 +32,7 @@ pub(super) struct Session {
     suggestions: completion::Suggestions,
     delivery: delivery::Delivery,
     goals: goals::Goals,
+    header: header::Header,
     slider: levels::Slider,
     templates: Option<library::Dialog>,
     error: Option<String>,
@@ -51,6 +53,7 @@ impl Session {
     }
     pub(super) fn reset(&mut self, cx: &mut App) {
         self.dismiss(cx);
+        self.header.leave(cx);
         self.suggestions = Default::default();
         self.error = None;
         self.caret = None;
@@ -99,6 +102,16 @@ impl Workspace {
             text,
         )
     }
+    pub(in crate::workspace) fn has_composer_mentions(&self, _cx: &App) -> bool {
+        self.drafts.get(&self.key()).is_some_and(|d| {
+            ["mentions", "staleMentions"].iter().any(|k| {
+                d.extra
+                    .get(*k)
+                    .and_then(Value::as_array)
+                    .is_some_and(|tokens| !tokens.is_empty())
+            })
+        })
+    }
     pub(super) fn record_text(&mut self, text: String) {
         self.record(text, None);
     }
@@ -141,7 +154,7 @@ impl Studio {
             "loading":ws.writing.suggestions.catalog.pending,
             "choices":ws.writing.suggestions.catalog.extra.len(),
             "issue":ws.writing.error.is_some(),
-            "mention":refs.selected.len(),"stale":refs.stale.len(),
+            "agentOpen":ws.agent_picker_open(cx),"project":ws.location().is_some_and(|l|!l.path.is_empty()),"choosing":ws.writing.header.pending.is_some(),"folder":self.folder_probe(),"mentionsSet":ws.has_composer_mentions(cx),"mention":refs.selected.len(),"stale":refs.stale.len(),
             "matches":ws.writing.suggestions.match_count(),
             "scratch":ws.selected().is_none(),"scratches":ws.unsent_scratches().count(),
             "templates":ws.store.meta.list("inputTemplates").len(),
@@ -156,6 +169,7 @@ impl Studio {
         if !self.ws().ready || self.ws().sync.closing || self.ws().active.is_empty() {
             return;
         }
+        self.setup_header(w, cx);
         if self.ws().writing.picker.is_none() {
             let picker = cx.new(|cx| {
                 Picker::new("Commands and skills", w, cx)
@@ -256,6 +270,9 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.header_key(key, w, cx) {
+            return true;
+        }
         let ws = self.ws();
         if ws.writing.menus.as_ref().is_some_and(|m| m.open(cx)) {
             return true;

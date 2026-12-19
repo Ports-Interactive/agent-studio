@@ -127,7 +127,8 @@ impl Workspace {
             .and_then(|a| a.pending.as_deref());
         let stop = busy
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
-        let send = !self.repos.locked(&self.active)
+        let send = self.writing.header.pending.is_none()
+            && !self.repos.locked(&self.active)
             && !uploads
             && !waiting
             && !stopping

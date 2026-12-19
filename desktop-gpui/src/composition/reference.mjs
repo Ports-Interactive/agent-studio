@@ -18,6 +18,10 @@ const commands = await load('commands');
 const goals = await load('codex-goals');
 const templates = await load('input-templates');
 const context = await load('context');
+const folders = await load('folders');
+const locationModel = await load('locations');
+const fleetModel = await load('fleet');
+const icons = await load('folder-icons');
 
 function oracle({
   kind,
@@ -36,6 +40,40 @@ function oracle({
   draft,
 }) {
   switch (kind) {
+    case 'path':
+      return [
+        folders.isAbsolutePath(text),
+        folders.expandHome(text, draft),
+        folders.pathSegments(text),
+        folders.compactPath(text),
+        icons.folderIconContext(text),
+        locationModel.folderName(text),
+        locationModel.wslShare(text),
+      ];
+    case 'folder':
+      return [
+        folders.describeFolders(item),
+        folders.filterFolders(item, { query: text, showHidden: persistent }).map((e) => e.path),
+      ];
+    case 'computer':
+      return fleetModel
+        .computerViews(item)
+        .map((c) => [
+          c.id,
+          c.computerId,
+          c.name,
+          c.hostName,
+          c.environments.map((e) => e.id),
+          locationModel.computerFolderEnvironments(item, c.id).map((e) => e.id),
+        ]);
+    case 'inside':
+      return [
+        locationModel.insideDistribution(item, location),
+        locationModel.locationExecutionEnvironment(item, location)?.id,
+        locationModel.locationKey(location),
+      ];
+    case 'recent':
+      return locationModel.knownLocations(item, text);
     case 'mention': {
       const hit = mentions.mentionQuery(text, at);
       const bytes = (index) => Buffer.byteLength(text.slice(0, index));

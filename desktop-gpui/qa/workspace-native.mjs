@@ -1453,6 +1453,14 @@ try {
       (s) => s.queue === 1 && s.running === 1 && s.messages === 8,
       'Return to held reply',
     );
+    // Revisiting a held turn gives Stop its own 500 ms double-click guard.
+    // Wait for this chat's button and confirm the queue still belongs to it.
+    await until((s) => s.composition.stop && !s.draft, 'Show Stop on the held turn');
+    await pause(550);
+    await until(
+      (s) => s.composition.stop && s.queue === 1 && s.running === 1 && s.messages === 8,
+      'Hold the same turn through the Stop guard',
+    );
     await press('submit');
     await until(
       (s) => !s.running && s.outcome === 'cancelled' && !s.saving,

@@ -193,7 +193,7 @@ impl Studio {
                             if let Some(models) = items[provider.id()].as_array_mut() {
                                 let list = domain::catalog::normalize(std::mem::take(models));
                                 let selected = s.ws().connection() == account;
-                                s.ws_mut().models.insert(account, list);
+                                s.ws_mut().store.models.insert(account, list);
                                 if selected {
                                     s.leave_unlisted_model(w, cx);
                                 }

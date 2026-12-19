@@ -215,7 +215,7 @@ impl Menus {
                 .menus
                 .as_ref()
                 .is_some_and(|m| &m.model == source && m.valid(ws))
-                && !ws.models.contains_key(ws.connection())
+                && !ws.store.models.contains_key(ws.connection())
                 && ws.authenticated(ws.connection())
             {
                 s.account_info(ws.connection().to_owned(), w, cx);

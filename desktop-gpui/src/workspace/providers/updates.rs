@@ -236,7 +236,7 @@ impl Studio {
                 .refreshed
                 .wrapping_add(connections.len() as u64);
             for id in &connections {
-                ws.models.remove(id);
+                ws.store.models.remove(id);
                 ws.requests
                     .remove(&format!("list_models-{}-null", json!(id)));
             }

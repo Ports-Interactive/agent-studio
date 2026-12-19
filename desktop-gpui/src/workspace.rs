@@ -174,7 +174,6 @@ pub(super) struct Workspace {
     loading: HashSet<String>,
     hydrated: storage::Hydrated,
     statuses: HashMap<String, Value>,
-    models: HashMap<String, Vec<Value>>,
     reports: Option<accounting::Accounting>,
     usage: usage::Usage,
     balance: balancing::Balance,
@@ -259,7 +258,6 @@ impl Workspace {
             loading: HashSet::new(),
             hydrated: Default::default(),
             statuses: HashMap::new(),
-            models: HashMap::new(),
             reports: None,
             usage: usage::Usage::default(),
             balance: Default::default(),
@@ -347,10 +345,7 @@ impl Workspace {
         self.store.meta.fleet.owner(id).map(|a| a.provider)
     }
     fn model_list(&self) -> &[Value] {
-        self.models.get(self.connection()).map_or_else(
-            || domain::catalog::fallback(self.settings().provider),
-            Vec::as_slice,
-        )
+        self.store.model_list(self.settings())
     }
     fn model(&self) -> Option<&Value> {
         let name = &self.settings().model;

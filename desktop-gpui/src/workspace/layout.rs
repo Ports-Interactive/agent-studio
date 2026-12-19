@@ -737,7 +737,7 @@ impl Studio {
             "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
             "usage":ws.usage_probe(),
             "alerts":{"pending":ws.alerts.pending,"unseen":ws.alerts.tracker.unread().keys().collect::<Vec<_>>()},
-            "models":if ws.ready{ws.models.get(ws.connection()).map_or(0,Vec::len)}else{0},"session":self.session,
+            "models":if ws.ready{ws.store.models.get(ws.connection()).map_or(0,Vec::len)}else{0},"session":self.session,
             "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,"navigation":self.nav_report(w),
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)

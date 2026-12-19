@@ -494,7 +494,7 @@ impl Studio {
                             let ws = s.ws_mut();
                             ws.balance.changed();
                             ws.statuses.remove(id);
-                            ws.models.remove(id);
+                            ws.store.models.remove(id);
                         }
                         for id in committed.converted {
                             s.sign_in(&id, w, cx);

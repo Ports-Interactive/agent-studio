@@ -55,6 +55,7 @@ export async function persistent(driver) {
   assert(!(await state()).controls.steer);
   const first = (await disk((m) => m.resting?.upNext, 'Save first rest')).messages[1];
   assert.equal(first.settings.persistent, true);
+  assert.equal(first.modelName, 'Fixture');
   assert.equal(first.resting.upNext, 'I will check the next report.');
   assert(first.resting.until > Date.now());
   await shot('persistent-sleep');
@@ -147,6 +148,7 @@ export async function persistent(driver) {
   );
   const regular = await disk((m, c) => c.messages[3]?.status === 'complete', 'Save regular reply');
   assert.equal(regular.messages[3].settings.persistent, false);
+  assert.equal(regular.messages[3].modelName, first.modelName);
   const events = readFileSync(join(profile, 'profiles', 'codex', account, 'fixture.jsonl'), 'utf8')
     .trim()
     .split('\n')

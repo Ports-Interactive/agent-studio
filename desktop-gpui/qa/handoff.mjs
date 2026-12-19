@@ -67,6 +67,8 @@ export async function handoff(driver) {
   assert.equal(old.backgroundWait, undefined);
   assert.equal(next.blocks[0].text, second);
   assert.equal(reply.tookOver, old.id);
+  assert.ok(old.modelName);
+  assert.equal(reply.modelName, old.modelName);
   assert.notEqual(reply.runId, old.runId);
   assert(old.blocks.some((b) => b.text === 'Waiting for the background report.'));
   assert(reply.blocks.some((b) => b.text === 'Received the pending report.'));

@@ -314,7 +314,7 @@ impl Studio {
             ws.usage.updates.insert(id.clone(), data.clone());
         }
         if changed {
-            ws.models.remove(&id);
+            ws.store.models.remove(&id);
             if local {
                 ws.statuses.insert(
                     id.clone(),

@@ -302,7 +302,7 @@ impl Studio {
         let state = ws.send_state();
         let levels = ws.reasoning_stops(cx);
         let reserve_fast =
-            !ws.models.contains_key(ws.connection()) && ws.authenticated(ws.connection());
+            !ws.store.models.contains_key(ws.connection()) && ws.authenticated(ws.connection());
         let tool_width = if phone {
             let controls = 3
                 + usize::from(ws.offers_fast() || reserve_fast)

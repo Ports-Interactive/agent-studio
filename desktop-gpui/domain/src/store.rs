@@ -22,6 +22,9 @@ impl std::ops::Deref for PreparedChat {
 #[derive(Default, Debug)]
 pub struct Store {
     pub meta: Arc<Meta>,
+    /// Discovered choices live only for this session, scoped to a connection.
+    /// Persist the selection's display name in each reply before dispatch.
+    pub models: HashMap<String, Vec<Value>>,
     // A poll can finish while a local save is in flight. Tag subsequent edits
     // with the exact shared state the editor had already applied.
     observed: Option<Arc<Meta>>,
@@ -686,6 +689,14 @@ impl Store {
         )
     }
 
+    pub fn model_list(&self, settings: &Settings) -> &[Value] {
+        settings
+            .connection_id
+            .as_ref()
+            .and_then(|id| self.models.get(id))
+            .map_or_else(|| catalog::fallback(settings.provider), Vec::as_slice)
+    }
+
     fn prepare_reply(
         &self,
         chat: &Chat,
@@ -707,7 +718,11 @@ impl Store {
             settings.extra.remove("persistent");
         }
         let instructions = self.meta.provider_instructions(settings.provider);
+        let model_name = replies::selected_model_name(&settings.model, self.model_list(&settings));
         let mut response = Message::reply(settings, at);
+        response
+            .extra
+            .insert("modelName".into(), Value::String(model_name));
         let run_id = response.run_id.clone().expect("new reply");
         if options.compact {
             response.extra.insert("compact".into(), json!(true));
@@ -719,9 +734,16 @@ impl Store {
             self.meta.fleet.account(&conn.account_id),
             self.meta.fleet.environment(&conn.environment_id),
         ) {
+            let computer = self
+                .meta
+                .fleet
+                .computers
+                .iter()
+                .find(|c| c.id == env.computer_id)
+                .map_or("Computer", |c| c.name.as_str());
             response.extra.insert(
                 "executionLabel".into(),
-                json!(format!("{} · {}", env.name, account.name)),
+                json!(format!("{} · {} / {}", account.name, computer, env.name)),
             );
         }
         Ok(PreparedReply {

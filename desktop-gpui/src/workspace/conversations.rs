@@ -158,7 +158,7 @@ impl Studio {
         self.hydrate(id, cx);
         self.leave_unlisted_model(w, cx);
         let account = self.ws().connection().to_owned();
-        if !self.ws().models.contains_key(&account) && self.ws().authenticated(&account) {
+        if !self.ws().store.models.contains_key(&account) && self.ws().authenticated(&account) {
             self.account_info(account, w, cx);
         }
         self.flush(w, cx);

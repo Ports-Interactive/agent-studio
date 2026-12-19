@@ -58,6 +58,75 @@ fn fixture() -> (Store, String, String) {
     (store, chat_ids.remove(0), chat_ids.remove(0))
 }
 #[test]
+fn remember_the_model_heading_at_dispatch_for_each_connection_and_queued_reply() {
+    let (mut store, codex, claude) = fixture();
+    store.meta_mut().fleet.computers[0].name = "Bench".into();
+    let id = store
+        .get(&codex)
+        .unwrap()
+        .settings
+        .connection_id
+        .clone()
+        .unwrap();
+    let peer = store
+        .get(&claude)
+        .unwrap()
+        .settings
+        .connection_id
+        .clone()
+        .unwrap();
+    let revision = store.revision();
+    store
+        .models
+        .insert(id, vec![json!({"id":"","name":"CLI default · GPT-5.4"})]);
+    store.models.insert(
+        peer.clone(),
+        vec![
+            json!({"id":"","name":"CLI default · Sonnet 5"}),
+            json!({"id":"other","name":"Unselected account choice"}),
+        ],
+    );
+    assert_eq!(store.revision(), revision);
+    let a = send(&mut store, &codex);
+    let b = send(&mut store, &claude);
+    assert_eq!(
+        a.chat.messages[1].string("executionLabel"),
+        "Codex · Bench / Local"
+    );
+    assert_eq!(a.chat.messages[1].string("modelName"), "GPT-5.4");
+    assert_eq!(b.chat.messages[1].string("modelName"), "Sonnet 5");
+    let item = store
+        .enqueue(&claude, "Follow-up".into(), &new_id(), 3)
+        .unwrap();
+    store.models.get_mut(&peer).unwrap()[0]["name"] = json!("CLI default · Opus 5");
+    store
+        .finish(&b.run_id, Status::Complete, None, None, 4)
+        .unwrap();
+    store.meta_mut().fleet.accounts[1].name = "Renamed".into();
+    let next = store.start_queued(&item, 5).unwrap();
+    assert_eq!(
+        next.chat.messages[1].string("executionLabel"),
+        "Claude · Bench / Local"
+    );
+    assert_eq!(
+        next.chat.messages[3].string("executionLabel"),
+        "Renamed · Bench / Local"
+    );
+    assert_eq!(next.chat.messages[1].string("modelName"), "Sonnet 5");
+    assert_eq!(next.chat.messages[3].string("modelName"), "Opus 5");
+    let disk = store.export().unwrap();
+    assert!(!disk.to_string().contains("Unselected account choice"));
+    let saved = disk["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == claude)
+        .unwrap();
+    assert_eq!(saved["messages"][1]["modelName"], "Sonnet 5");
+    assert_eq!(saved["messages"][3]["modelName"], "Opus 5");
+}
+
+#[test]
 fn idle_compaction_is_identified_on_both_messages_and_does_not_reorder_the_chat() {
     let (mut store, _, id) = fixture();
     let original = send(&mut store, &id);

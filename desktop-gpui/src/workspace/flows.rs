@@ -74,7 +74,7 @@ impl Workspace {
         );
         catalog.timezone.clone_from(&f.zone);
         catalog.webhook_base = self.link.binding.as_ref().map(|b| b.origin.clone());
-        for (connection, models) in &self.models {
+        for (connection, models) in &self.store.models {
             let Some(provider) = self.provider(connection) else {
                 continue;
             };

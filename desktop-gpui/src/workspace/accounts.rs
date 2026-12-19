@@ -88,7 +88,7 @@ impl Workspace {
     fn forget_connection(&mut self, id: &str) {
         self.balance.changed();
         self.statuses.remove(id);
-        self.models.remove(id);
+        self.store.models.remove(id);
         self.signing.remove(id);
     }
     pub(super) fn account_busy(&self, id: &str) -> bool {

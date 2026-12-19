@@ -187,7 +187,7 @@ impl Workspace {
         }
         s.connection_id
             .as_ref()
-            .and_then(|id| self.models.get(id))
+            .and_then(|id| self.store.models.get(id))
             .and_then(|list| list.iter().find(|item| item["id"] == s.model))
             .and_then(|model| model["name"].as_str())
             .filter(|s| !s.is_empty())

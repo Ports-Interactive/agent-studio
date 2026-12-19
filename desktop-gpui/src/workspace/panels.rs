@@ -35,6 +35,8 @@ impl Studio {
             Panel::Rename(id) => ws.store.get(id).map(|c| c.title.clone()),
             Panel::Add(..) => Some(String::new()),
             Panel::Account(id) => ws.store.meta.fleet.owner(id).map(|a| a.name.clone()),
+            Panel::Detached(id) => ws.store.meta.fleet.account(id).map(|a| a.name.clone()),
+            Panel::Computer => ws.computer_details().ok().map(|edit| edit.computer.name),
             Panel::Relay => Some(ws.relay_origin()),
             _ => None,
         };
@@ -52,6 +54,7 @@ impl Studio {
             });
         }
         match panel {
+            Panel::Computer => self.setup_computer(w, cx),
             Panel::Configure => self.open_chat_instructions(w, cx),
             Panel::Folder => self.open_browser(w, cx),
             Panel::Usage => self.refresh_readings(false, w, cx),
@@ -79,6 +82,8 @@ impl Studio {
             Some(Panel::Administration) => return,
             Some(Panel::Configure) => return self.apply_chat_instructions(w, cx),
             Some(Panel::Account(id)) => return self.edit_account(&id, &value, w, cx),
+            Some(Panel::Detached(_)) => return self.edit_account("", &value, w, cx),
+            Some(Panel::Computer) => return self.save_computer(&value, w, cx),
             Some(Panel::Add(provider, env)) => {
                 return self.connect_account(env, provider, &value, w, cx);
             }
@@ -364,6 +369,8 @@ impl Studio {
         }
         let (heading, content, wide) = match panel {
             Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
+            Panel::Detached(_) => ("Manage account", self.account_details("", cx), 448.),
+            Panel::Computer => ("Manage computer", self.manage_computer(cx), 432.),
             Panel::Add(provider, env) => (
                 "Add account",
                 self.add_account_panel(*provider, env, cx),

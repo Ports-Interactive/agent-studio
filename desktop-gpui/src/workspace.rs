@@ -130,6 +130,8 @@ enum Panel {
     Administration,
     Folder,
     Account(String),
+    Detached(String),
+    Computer,
     SignIn(String),
     Templates,
     Usage,

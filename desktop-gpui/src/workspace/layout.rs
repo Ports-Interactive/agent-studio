@@ -506,6 +506,8 @@ impl Studio {
                 self.ws().panel,
                 Some(
                     Panel::Account(_)
+                        | Panel::Detached(_)
+                        | Panel::Computer
                         | Panel::Add(..)
                         | Panel::Rename(_)
                         | Panel::Remove(..)

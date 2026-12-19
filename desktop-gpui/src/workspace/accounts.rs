@@ -2,6 +2,7 @@
 //! owned by a failed request, never a workspace snapshot.
 use super::*;
 use domain::accounts::{AccountEdit, Change};
+mod grouping;
 
 #[derive(Default)]
 pub(super) struct Accounts {
@@ -10,6 +11,9 @@ pub(super) struct Accounts {
     pub(super) rename_everywhere: bool,
     pub(super) removing: Option<String>,
     pub(super) link: Option<String>,
+    pub(super) unassigned_open: bool,
+    group: Option<grouping::Selection>,
+    generation: u64,
     pub(super) saving: bool,
     pub(super) error: Option<String>,
 }
@@ -36,17 +40,62 @@ impl Workspace {
         self.accounts.error = None;
         self.accounts.removing = None;
         self.accounts.link = None;
+        self.accounts.generation = self.accounts.generation.wrapping_add(1);
         self.accounts.edit = None;
-        if let Panel::Account(id) = panel {
-            match AccountEdit::new(&self.store.meta, id) {
-                Ok(edit) => {
-                    self.accounts.rename_everywhere = true;
-                    self.accounts.color = edit.color;
-                    self.accounts.edit = Some(edit);
+        self.accounts.group = None;
+        let opening = match panel {
+            Panel::Account(id) => AccountEdit::new(&self.store.meta, id),
+            Panel::Detached(id) => AccountEdit::unassigned(&self.store.meta, id),
+            _ => return,
+        };
+        match opening {
+            Ok(edit) => {
+                self.accounts.rename_everywhere =
+                    edit.rename_together(|id| self.status(self.login_target(id)));
+                self.accounts.color = edit.color;
+                self.accounts.edit = Some(edit);
+            }
+            Err(error) => self.accounts.error = Some(error),
+        }
+    }
+    pub(super) fn can_disconnect(&self, id: &str) -> bool {
+        let fleet = &self.store.meta.fleet;
+        let Some(c) = fleet.connection(id) else {
+            return false;
+        };
+        self.local(id)
+            || self.link.connected()
+                && self
+                    .link
+                    .computers
+                    .get(fleet.host_of(&c.environment_id))
+                    .is_some_and(|host| host.features.iter().any(|s| s == "signIn"))
+    }
+
+    pub(super) fn connect_targets(&self, edit: &AccountEdit) -> Vec<(String, String)> {
+        let f = &self.store.meta.fleet;
+        let mut shown: HashSet<_> = f
+            .account_connections(&edit.account.id)
+            .filter_map(|c| f.environment(&c.environment_id))
+            .map(domain::accounts::display_id)
+            .collect();
+        let mut targets = Vec::new();
+        // When grouped, the local installation is the first choice.
+        for local in [true, false] {
+            for env in &f.environments {
+                if self.local_inventory(env) != local
+                    || !self.editable_place(&env.id, edit.account.provider)
+                    || !shown.insert(domain::accounts::display_id(env))
+                {
+                    continue;
                 }
-                Err(e) => self.accounts.error = Some(e),
+                targets.push((
+                    env.id.clone(),
+                    domain::accounts::display_name(f, env).to_owned(),
+                ));
             }
         }
+        targets
     }
     pub(super) fn editable_place(&self, env: &str, p: Provider) -> bool {
         let fleet = &self.store.meta.fleet;
@@ -187,6 +236,42 @@ impl Studio {
             }
         }
     }
+    pub(super) fn remove_account_label(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws_mut();
+        let Some(Panel::Detached(id)) = &ws.panel else {
+            return;
+        };
+        let Some(edit) = ws
+            .accounts
+            .edit
+            .as_ref()
+            .filter(|e| e.account.id == *id && !ws.accounts.saving)
+        else {
+            return;
+        };
+        match edit.remove_label(ws.store.meta_mut()) {
+            Ok(change) => {
+                self.persist_account(change, w, cx, |s, _, cx| s.ws().workflow_catalog(cx))
+            }
+            Err(error) => self.account_error(error, cx),
+        }
+    }
+    pub(super) fn reconnect_label(&mut self, env: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        let Some(edit) = ws.accounts.edit.as_ref().filter(|_| !ws.accounts.saving) else {
+            return;
+        };
+        if let Err(error) = edit.check(&ws.store.meta) {
+            return self.account_error(error, cx);
+        }
+        if !ws.connect_targets(edit).iter().any(|(id, _)| id == env) {
+            return self.account_error("Refresh Connections.".into(), cx);
+        }
+        let account = edit.account.clone();
+        self.show_panel(Panel::Add(account.provider, env.to_owned()), w, cx);
+        self.ws_mut().accounts.link = Some(account.id);
+        self.overlay_focus.focus(w, cx);
+    }
     pub(super) fn disconnect_account(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws();
         if ws.accounts.saving || ws.accounts.removing.as_deref() != Some(id) {
@@ -195,13 +280,40 @@ impl Studio {
         let Some(c) = ws.store.meta.fleet.connection(id).cloned() else {
             return;
         };
-        if !ws
+        let Some(edit) = ws
             .accounts
             .edit
             .as_ref()
-            .is_some_and(|a| a.account.id == c.account_id && a.here.iter().any(|v| v == id))
-        {
+            .filter(|a| a.account.id == c.account_id && a.here.iter().any(|v| v == id))
+        else {
             return self.account_error("This connection changed.".into(), cx);
+        };
+        if let Err(error) = edit.check(&ws.store.meta) {
+            return self.account_error(error, cx);
+        }
+        if !ws.can_disconnect(id) {
+            return self.account_error("Manage this connection on its computer.".into(), cx);
+        }
+        let fleet = &ws.store.meta.fleet;
+        if fleet.connections.iter().any(|v| {
+            v.extra
+                .get("sharedContextConnectionId")
+                .is_some_and(|source| source == id)
+        }) {
+            return self.account_error(
+                "Choose a new source for accounts sharing this context first.".into(),
+                cx,
+            );
+        }
+        if fleet
+            .connections
+            .iter()
+            .any(|v| fleet.login_owner(v).id == id && v.id != id && ws.account_busy(&v.id))
+        {
+            return self.account_error(
+                "Finish the running replies using this login first.".into(),
+                cx,
+            );
         }
         if ws.account_busy(id) {
             return self.account_error("Finish the account’s running replies first.".into(), cx);
@@ -250,6 +362,7 @@ impl Studio {
     ) {
         let ws = self.ws_mut();
         let panel = ws.panel.clone();
+        let generation = ws.accounts.generation;
         ws.accounts.saving = true;
         ws.accounts.error = None;
         self.after_save(
@@ -258,7 +371,8 @@ impl Studio {
             Box::new(move |s, r, w, cx| {
                 let ws = s.ws_mut();
                 ws.accounts.saving = false;
-                let editing = panel.is_some() && ws.panel == panel;
+                let editing =
+                    panel.is_some() && ws.panel == panel && ws.accounts.generation == generation;
                 if let Err(e) = r {
                     change.rollback(ws.store.meta_mut());
                     if editing {

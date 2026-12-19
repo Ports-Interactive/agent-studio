@@ -14,7 +14,14 @@ impl Studio {
         let p = palette();
         let mut details = col().w_full().gap(zoom_px(12.));
         let Some(edit) = &ws.accounts.edit else {
-            return details.child(label("Account unavailable.", 13., p.muted));
+            return details.child(label(
+                ws.accounts
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Account unavailable.".into()),
+                13.,
+                p.muted,
+            ));
         };
         details = details
             .child(label("Account name", 12., p.sub))
@@ -71,7 +78,7 @@ impl Studio {
             );
         }
         details = details.child(label("Color", 12., p.sub)).child(colors);
-        if edit.account.provider != Provider::Gemini {
+        if !edit.here.is_empty() && edit.account.provider != Provider::Gemini {
             let target = id.to_owned();
             details = details.child(self.line_button(
                 "shared-context".into(),
@@ -107,7 +114,13 @@ impl Studio {
                 .border_t_1()
                 .border_color(rgb(p.line))
                 .child(label(title, 12., p.muted));
-            if ws.accounts.removing.as_ref() == Some(cid) {
+            if !ws.can_disconnect(cid) {
+                part = part.child(label(
+                    "Manage this connection on its computer.",
+                    12.,
+                    p.muted,
+                ));
+            } else if ws.accounts.removing.as_ref() == Some(cid) {
                 part = part
                     .child(label(
                         "Remove this connection? Chats and login files are kept.",
@@ -151,6 +164,32 @@ impl Studio {
                 );
             }
             details = details.child(part);
+        }
+        if ws.accounts.removing.is_none() {
+            for (env, name) in ws.connect_targets(edit) {
+                details = details.child(self.line_button(
+                    format!("connect-{env}"),
+                    format!("Connect on {name}"),
+                    "link",
+                    false,
+                    cx,
+                    move |s, w, cx| s.reconnect_label(&env, w, cx),
+                ));
+            }
+            if edit.here.is_empty() {
+                details = details.child(
+                    row().child(
+                        self.action(
+                            "remove-label",
+                            "Remove account label",
+                            cx,
+                            Self::remove_account_label,
+                        )
+                        .min_h(control_px(32.))
+                        .child(label("Remove account label", 13., p.alert)),
+                    ),
+                );
+            }
         }
         details = details.when_some(ws.accounts.error.clone(), |d, e| {
             d.child(label(e, 12., p.alert))
@@ -336,6 +375,85 @@ impl Studio {
             line.child(actions)
         }
     }
+
+    fn detached_accounts(&self, cx: &Context<Self>) -> Option<Div> {
+        let ws = self.ws();
+        let f = &ws.store.meta.fleet;
+        let rows = f
+            .accounts
+            .iter()
+            .filter(|a| f.account_connections(&a.id).next().is_none())
+            .collect::<Vec<_>>();
+        if rows.is_empty() {
+            return None;
+        }
+        let p = palette();
+        let shown = ws.accounts.unassigned_open;
+        let mut section = col().gap(zoom_px(8.)).w_full().child(
+            self.action(
+                "show-detached",
+                "Accounts without a computer",
+                cx,
+                |s, _, _| {
+                    let ws = s.ws_mut();
+                    ws.accounts.unassigned_open = !ws.accounts.unassigned_open;
+                },
+            )
+            .gap(zoom_px(6.))
+            .min_h(control_px(36.))
+            .w_full()
+            .child(icon(
+                if shown {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.,
+                p.muted,
+            ))
+            .child(title("Accounts without a computer", 13., p.sub).min_w_0())
+            .child(label(rows.len().to_string(), 12., p.muted)),
+        );
+        if shown {
+            for account in rows {
+                let color = ws
+                    .store
+                    .meta
+                    .list("accountColors")
+                    .iter()
+                    .find(|r| r["accountId"] == account.id)
+                    .and_then(|r| r["color"].as_str());
+                let id = account.id.clone();
+                section = section.child(
+                    row()
+                        .w_full()
+                        .gap(zoom_px(10.))
+                        .p(zoom_px(12.))
+                        .rounded(radius(10.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.sheet))
+                        .child(provider_mark(account.provider.id(), color, 26.))
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(title(account.name.clone(), 13., p.txt).truncate())
+                                .child(label(account.provider.name(), 11.5, p.muted)),
+                        )
+                        .child(self.symbol(
+                            format!("label-{id}"),
+                            "Manage account",
+                            "settings",
+                            cx,
+                            move |s, w, cx| s.show_panel(Panel::Detached(id.clone()), w, cx),
+                        )),
+                );
+            }
+        }
+        Some(section)
+    }
+
     pub(in crate::workspace) fn accounts(
         &self,
         width: f32,
@@ -371,10 +489,21 @@ impl Studio {
         body = body.child(self.relay_summary(cx));
         for env in &ws.store.meta.fleet.environments {
             let here = env.id == ws.environment && !cfg!(target_family = "wasm");
-            let mut group = col()
-                .gap(zoom_px(13.))
-                .w_full()
-                .child(ws.inventory_place(env));
+            let mut group = col().gap(zoom_px(13.)).w_full().child(
+                row()
+                    .w_full()
+                    .gap(zoom_px(8.))
+                    .child(ws.inventory_place(env).min_w_0().flex_1())
+                    .when(here, |d| {
+                        d.child(self.symbol(
+                            "manage-computer",
+                            "Manage computer",
+                            "settings",
+                            cx,
+                            |s, w, cx| s.show_panel(Panel::Computer, w, cx),
+                        ))
+                    }),
+            );
             for provider in Provider::ALL {
                 let ids = ws
                     .store
@@ -509,6 +638,9 @@ impl Studio {
                 group = group.child(card);
             }
             body = body.child(group);
+        }
+        if let Some(detached) = self.detached_accounts(cx) {
+            body = body.child(detached);
         }
         // Measure the viewport. Children of the scroller move with its contents.
         col()

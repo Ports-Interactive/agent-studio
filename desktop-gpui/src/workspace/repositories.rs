@@ -263,6 +263,32 @@ impl Workspace {
 }
 
 impl Studio {
+    pub(super) fn regroup_worktree_preferences(
+        &mut self,
+        change: &domain::accounts::ComputerChange,
+        cx: &mut Context<Self>,
+    ) {
+        let repositories = &mut self.ws_mut().repos;
+        if change.worktrees(&mut repositories.prefs) {
+            repositories.edits = true;
+            self.persist_worktree_preferences(cx);
+        }
+    }
+    fn persist_worktree_preferences(&mut self, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        let write = device_prefs::Store::device().write(PREFERENCE, ws.repos.prefs.clone());
+        let instance = ws.repos.view.entity_id();
+        cx.spawn(async move |weak, app| {
+            if let Err(error) = write.await {
+                let _ = weak.update(app, |s, cx| {
+                    if s.ws().repos.view.entity_id() == instance {
+                        s.warn(error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
     pub(super) fn sync_repository(&mut self, cx: &mut Context<Self>) {
         if !self.ws().ready {
             return;
@@ -488,19 +514,7 @@ impl Studio {
                 if *remember && let Some(loc) = &ws.fresh.location {
                     ws.repos.edits = true;
                     choice.remember(loc, &mut ws.repos.prefs);
-                    let write =
-                        device_prefs::Store::device().write(PREFERENCE, ws.repos.prefs.clone());
-                    let instance = ws.repos.view.entity_id();
-                    cx.spawn(async move |weak, app| {
-                        if let Err(error) = write.await {
-                            let _ = weak.update(app, |s, cx| {
-                                if s.ws().repos.view.entity_id() == instance {
-                                    s.warn(error, cx)
-                                }
-                            });
-                        }
-                    })
-                    .detach();
+                    self.persist_worktree_preferences(cx);
                 }
                 self.capture_draft(cx);
                 self.schedule_save(w, cx);

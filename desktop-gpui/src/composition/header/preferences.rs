@@ -135,6 +135,19 @@ impl Studio {
         })
         .detach();
     }
+    pub(in crate::workspace) fn regroup_project_preferences(
+        &mut self,
+        change: &domain::accounts::ComputerChange,
+        cx: &mut Context<Self>,
+    ) {
+        let mut edited = false;
+        for loc in &mut self.ws_mut().writing.header.prefs.recent {
+            edited |= change.location(loc);
+        }
+        if edited {
+            self.write_projects(cx);
+        }
+    }
     pub(super) fn remember_project(&mut self, project: &Location, cx: &mut Context<Self>) {
         location::remember(&mut self.ws_mut().writing.header.prefs.recent, project);
         self.write_projects(cx);

@@ -234,6 +234,15 @@ impl ImeMirror {
         self.element.value()
     }
 
+    /// An empty mirror cannot emit an input event for deletion. Restrict
+    /// fallback handling to the gap before a newly focused editor's first
+    /// sync, never an active IME edit that has just cleared the element.
+    pub(crate) fn awaiting_initial_text(&self) -> bool {
+        self.sync_scheduled.get()
+            && self.text.borrow().is_empty()
+            && self.element.text_length() == 0
+    }
+
     pub(crate) fn selection_start(&self) -> Option<u32> {
         self.element.selection_start().ok().flatten()
     }

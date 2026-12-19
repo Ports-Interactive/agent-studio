@@ -12,6 +12,14 @@ The hidden textarea mirrors a window around a GPUI selection. The old input list
 
 Run `cargo test --release --locked --test web_ime` in `desktop-gpui` for the original case, Unicode edits and selection round trips. Then run `node web/build.mjs` and `node qa/appearance-web.mjs` for real Chromium and WebKit edits on isolated loopback origins. Remove the patch when these regressions pass with the upstream implementation. Reapply the tests to the upstream edit decoder when removing this directory.
 
+## Keep the keyboard mirror current on re-entry and paste
+
+A mobile browser can deliver `beforeinput` for Backspace while its hidden textarea is still empty after focus. In a Chromium tap trace, GPUI had selected 12 bytes and the browser received the selection 9 ms after Backspace. With nothing in the field the browser applies no edit, so the application receives no `input` event. The application must keep the deferred sync to avoid restarting multi-step IME edits.
+
+`src/ime_mirror.rs` detects a scheduled sync with both the baseline and element empty. In this interval, for nonempty GPUI selections only, `src/events.rs` sends a backward or forward deletion through the existing editing shortcut path. Composition retains ownership of its marked text. Separately, consumed paste operations now schedule a mirror sync after editing GPUI because the normal browser edit is cancelled.
+
+Run `node qa/workspace-native.mjs --drawer` after both builds. The 761px scenario enters two lines in landscape, returns to portrait and selects and deletes them in the focused editor. `src/composition/ime.mjs` checks the hidden textarea, exact Unicode copy into an in-memory sink, synthetic paste, draft exchange with a temporary desktop and composition via CDP on Chromium and synthetic DOM events on WebKit. Recheck those journeys and real keyboards before dropping the patch.
+
 ## Respect consumed pan releases
 
 An edge gesture that owns a horizontal pan suppresses the matching touch

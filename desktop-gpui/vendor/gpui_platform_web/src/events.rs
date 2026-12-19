@@ -1010,6 +1010,28 @@ impl WebWindowInner {
                     this.dispatch_synthetic_keystroke("enter", Modifiers::default());
                     this.schedule_ime_mirror_sync();
                 }
+                // If a user focuses an existing draft, selects it and clears
+                // it before the deferred IME sync, the browser can only
+                // report beforeinput. Deleting from the still-empty mirror
+                // does nothing and never emits input. Keep the mirror writes
+                // deferred and route that one intent through the editor.
+                intent @ ("deleteContentBackward" | "deleteContentForward")
+                    if this.touch_input
+                        && this.ime_mirror.awaiting_initial_text()
+                        && this
+                            .with_input_handler(|handler| handler.selected_text_range(false))
+                            .flatten()
+                            .is_some_and(|selection| !selection.range.is_empty()) =>
+                {
+                    event.prevent_default();
+                    let key = if intent == "deleteContentBackward" {
+                        "backspace"
+                    } else {
+                        "delete"
+                    };
+                    this.dispatch_synthetic_keystroke(key, Modifiers::default());
+                    this.schedule_ime_mirror_sync();
+                }
                 // Everything else (insertText, deleteContent*, autocorrect's
                 // insertReplacementText, ...) is left to the browser's
                 // default action on the mirror element; `register_input`
@@ -1072,6 +1094,9 @@ impl WebWindowInner {
                     this.with_input_handler(|handler| {
                         handler.paste(ClipboardItem::new_string(text));
                     });
+                    // The paste handler edits GPUI directly. No native input
+                    // event follows a consumed paste to update the mirror.
+                    this.schedule_ime_mirror_sync();
                 }
                 return;
             }
@@ -1101,6 +1126,7 @@ impl WebWindowInner {
                 this.with_input_handler(|handler| {
                     handler.paste(ClipboardItem { entries });
                 });
+                this.schedule_ime_mirror_sync();
             });
         })
     }

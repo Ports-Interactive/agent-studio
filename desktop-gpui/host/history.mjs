@@ -4,10 +4,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, runClean } from "./tests/qa.mjs";
 
-export async function createHistory(area, binaries) {
+export async function createHistory(area, binaries, {device = false} = {}) {
   if (!area?.trim()) throw new Error("Specify a new disposable directory.");
   const root = resolve(area);
-  await runClean((binaries ?? await build()).get("journeys"), ["--history", root]);
+  await runClean((binaries ?? await build()).get("journeys"), [device ? "--history-device" : "--history", root]);
   return JSON.parse(await readFile(resolve(root, "history.json"), "utf8"));
 }
 

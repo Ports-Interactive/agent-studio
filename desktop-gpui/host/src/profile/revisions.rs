@@ -46,7 +46,10 @@ impl Scope<'_> {
         let Some(relative) = self.relative(path) else {
             return false;
         };
-        (relative.starts_with("home/.claude") || relative.starts_with("profiles/claude"))
+        (relative.starts_with("home/.claude")
+            || relative.starts_with("profiles/claude")
+            || relative.starts_with("fixture-history/.claude")
+            || relative.starts_with("imports/device"))
             && directories(self.0, &self.0.join(relative)).is_ok()
     }
 }

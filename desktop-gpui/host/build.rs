@@ -405,7 +405,10 @@ fn mirror(from: &Path, to: &Path) {
                 }
                 Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),
                 Some("imports.rs") => import_history(&mut text),
+                Some("codex.rs") if from.ends_with("imports") => replace_once(
+                    &mut text, "fn thread(value: &Value,", "pub(crate) fn thread(value: &Value,"),
                 Some("claude.rs") if from.ends_with("imports") => {
+                    history_build::claude(&mut text);
                     guard(&mut text, "sessions", " if !crate::profile::revisions::history(&root.join(\"projects\")) { return Vec::new(); }");
                     guard(&mut text, "desktop_roots", " if crate::profile::cli_directory().is_some() { return Vec::new(); }");
                     replace_once(&mut text, "let Ok(files) = std::fs::read_dir(folder.path()) else {",
@@ -414,6 +417,7 @@ fn mirror(from: &Path, to: &Path) {
                         "if !crate::profile::revisions::file(&file.path()) { continue; } let Ok(metadata) = file.metadata() else {");
                 },
                 Some("sessions.rs") if file.ends_with("providers/sessions.rs") => {
+                    history_build::sessions(&mut text);
                     text.push_str("\n#[cfg(all(test, windows))] #[test] fn windows_staging() {
                         crate::durable::check_staging(|source,target,id|transcript_snapshot(source,target,\"codex\",id,None).map(drop));
                     }\n");
@@ -497,6 +501,8 @@ fn mirror(from: &Path, to: &Path) {
     }
 }
 
+mod history_build;
+
 fn import_history(text: &mut String) {
     *text = text.replace("\r\n", "\n");
     guard(text, "transcript_in", " if !crate::profile::revisions::history(&root.join(\"projects\")) || !crate::profile::revisions::file(path) { return None; }");
@@ -504,6 +510,7 @@ fn import_history(text: &mut String) {
         "if !crate::profile::revisions::available(cwd) { return None; } let environment = self.environment(source)?.clone();");
     replace_once(text, "let file = std::fs::File::open(path).ok()?;",
         "if !crate::profile::revisions::image(&path) { return None; } let file = std::fs::File::open(path).ok()?;");
+    history_build::imports(text);
     // A later source must never evict opaque keys that a person just selected
     // in a large listing. Refresh only this source, keeping its siblings intact.
     replace_once(

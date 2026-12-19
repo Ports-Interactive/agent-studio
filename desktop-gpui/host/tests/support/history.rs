@@ -7,7 +7,28 @@ fn source() -> Option<(PathBuf, String)> {
     let home = super::super::home();
     let profile = home.parent()?;
     let codex = PathBuf::from(env::var_os("CODEX_HOME")?);
-    if !codex.starts_with(profile.join("profiles/codex")) || !profile.join(".studio-qa").is_file() {
+    if !profile.join(".studio-qa").is_file() {
+        return None;
+    }
+    if codex.parent() == Some(profile.join("tmp").as_path())
+        && codex.file_name()?.to_str()?.starts_with("read-history-")
+    {
+        assert!(codex.join("sessions").is_dir());
+        assert!(!codex.join("auth.json").exists());
+        assert!(!codex.join("config.toml").exists());
+        assert!(!codex.join("session_index.jsonl").exists());
+        let mut records = std::fs::read_dir(codex.join("sessions")).ok()?;
+        let path = records.next()?.unwrap().path();
+        assert!(
+            records.next().is_none(),
+            "Only the selected thread may reach app-server"
+        );
+        let first = std::fs::read_to_string(path).ok()?;
+        let meta: Value = serde_json::from_str(first.lines().next()?).ok()?;
+        let thread = meta["payload"]["id"].as_str()?.to_string();
+        return Some((profile.join("projects/Revise"), thread));
+    }
+    if !codex.starts_with(profile.join("profiles/codex")) {
         return None;
     }
     let thread = std::fs::read_to_string(codex.join(".history-fixture")).ok()?;

@@ -61,6 +61,10 @@ fn main() {
             println!("{}", repository::seed(Path::new(&profile)));
             return;
         }
+        Some("--history-device") => {
+            revisions::device(Path::new(&args.next().expect("new QA directory")));
+            return;
+        }
         Some("--history") => {
             revisions::prepare(Path::new(&args.next().expect("new QA directory")));
             return;

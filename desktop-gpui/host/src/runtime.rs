@@ -178,6 +178,7 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an isolated CLI test".into());
     }
     match command.as_str() {
+        crate::history::COMMAND => crate::history::dispatch(app, args).await.map(Payload::Json),
         crate::export::DIRECTORY => crate::export::directory(app).await.map(Payload::Json),
         "native_resource" => resource(&app, &args).await.map(Payload::Json),
         "native_window" => {

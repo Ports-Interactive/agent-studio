@@ -1,5 +1,8 @@
 //! Real service, local CLI protocol fixtures and a new disposable project.
 //! Commands never take an existing profile or application data directory.
+#[path = "device.rs"]
+mod device;
+
 use crate::{call, complete, error, id, request, support};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
@@ -295,6 +298,11 @@ fn browse_fixture(host: &Client, root: &Path) {
     .contains("isolated"));
 }
 
+pub(super) fn device(area: &Path) {
+    prepare(area);
+    device::stage(area);
+}
+
 pub(super) fn journey() {
     let area = tempfile::tempdir().unwrap();
     prepare(area.path());
@@ -315,4 +323,5 @@ pub(super) fn journey() {
     );
     host.shutdown();
     println!("Passed isolated import, fork and Undo checkpoint journeys.");
+    device::journey(area.path());
 }

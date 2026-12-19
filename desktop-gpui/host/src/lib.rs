@@ -16,6 +16,7 @@ mod client;
 mod diagnostics;
 mod durable;
 mod export;
+mod history;
 mod installed;
 #[cfg(test)]
 mod interruption;
@@ -28,7 +29,7 @@ mod runtime;
 mod services;
 mod wire;
 
-pub use client::{Client, Port, Reply};
+pub use client::{Client, DeviceHistory, Port, Reply};
 pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
 pub use server::{Service, CHECK as SERVICE_CHECK, CHECKED as SERVICE_CHECKED};

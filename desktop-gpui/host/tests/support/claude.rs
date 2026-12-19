@@ -22,9 +22,19 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 fn auth(action: &str) {
     match action {
-        "status" => send(
-            json!({"loggedIn":true,"email":"claude@example.invalid","orgId":"df7d6408-5ea6-4299-92c1-5870eb8a2dc8"}),
-        ),
+        "status" => {
+            let home = super::home();
+            let profile = home.parent().unwrap();
+            let org = env::var_os(CONFIG)
+                .map(std::path::PathBuf::from)
+                .filter(|config| {
+                    profile.join(".studio-qa").is_file()
+                        && config.starts_with(profile.join("profiles/claude"))
+                })
+                .and_then(|config| std::fs::read_to_string(config.join(".fixture-org")).ok())
+                .unwrap_or_else(|| "df7d6408-5ea6-4299-92c1-5870eb8a2dc8".to_string());
+            send(json!({"loggedIn":true,"email":"claude@example.invalid","orgId":org}));
+        }
         "login" => {
             // Even local mode only writes the fake URL, and never opens a browser.
             let remote = env::var("BROWSER").ok().as_deref() == Some("true");

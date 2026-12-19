@@ -116,7 +116,69 @@ pub struct Client(Arc<Session>);
 #[derive(Clone)]
 pub struct Port(Arc<Connection>);
 
+/// A local-only import dialog. Its unguessable listing keys and approved
+/// roots never enter the relay or an agent command. Use on a worker thread.
+pub struct DeviceHistory {
+    port: Port,
+    id: String,
+}
+
+impl DeviceHistory {
+    fn enqueue(&self, method: &str, args: Value) -> Receiver<Reply> {
+        Client::enqueue(
+            &self.port.0.requests,
+            &self.port.0.incoming,
+            crate::history::COMMAND,
+            Arguments::Value(serde_json::json!({"dialog":self.id,"method":method,"args":args})),
+        )
+    }
+
+    fn call(&self, method: &str, args: Value) -> Result<Value, String> {
+        match self.enqueue(method, args).recv() {
+            Ok(Reply::Done(result)) => result,
+            _ => Err(CLOSED.into()),
+        }
+    }
+
+    /// Read the listing for one provider on this computer.
+    pub fn list(&self, source: &str) -> Result<Value, String> {
+        self.call("list", serde_json::json!({"source":source}))
+    }
+
+    /// Import the selected record. File paths are deliberately not arguments.
+    pub fn import(&self, job: Value) -> Result<Value, String> {
+        self.call("import", job)
+    }
+}
+
+impl Drop for DeviceHistory {
+    fn drop(&mut self) {
+        // The outgoing channel is unbounded. Dropping a dialog never waits
+        // for filesystem or provider work on the GPUI thread.
+        drop(self.enqueue("close", Value::Null));
+    }
+}
+
 impl Client {
+    pub fn device_history_available(&self) -> bool {
+        self.0.mode != profile::Mode::Installed && !crate::server::active()
+    }
+
+    /// Resolve the desktop user's history roots only after an explicit
+    /// Import chats action. A QA host always uses its synthetic tree.
+    pub fn device_history(&self) -> Result<(DeviceHistory, Value), String> {
+        if !self.device_history_available() {
+            return Err("Device history is unavailable here.".into());
+        }
+        let scope = DeviceHistory {
+            port: self.port(),
+            id: uuid::Uuid::new_v4().to_string(),
+        };
+        let roots = crate::history::roots(self.0.mode, &self.0.root)?;
+        let sources = scope.call("open", roots)?;
+        Ok((scope, sources))
+    }
+
     /// Open a dedicated profile. An eligible installed desktop also starts the
     /// ordinary update schedule. Verification builds never check providers here.
     pub fn start(root: &Path) -> Result<Self, String> {
@@ -393,7 +455,7 @@ impl Port {
     }
 
     fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
-        if updates::private(command) {
+        if updates::private(command) || command == crate::history::COMMAND {
             let (send, receive) = mpsc::channel();
             let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));
             return receive;

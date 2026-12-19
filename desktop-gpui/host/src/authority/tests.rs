@@ -113,6 +113,36 @@ fn distribution_and_lender_are_part_of_launch_ownership() {
 }
 
 #[test]
+fn moved_redirected_or_ambiguous_lenders_invalidate_the_borrowers_usage_scope() {
+    let mut original = fleet();
+    original["connections"][0]["terminalLogin"] = json!(false);
+    let mut renamed = original.clone();
+    renamed["environments"][0]["name"] = json!("Work PC");
+    for field in ["computerId", "platform", "discoveredOn", "duplicate"] {
+        let directory = Directory::default();
+        let grant = directory.permit(&original, &renamed, "linux").unwrap();
+        let previous = grant.login().epoch("").to_owned();
+        let mut changed = renamed.clone();
+        if field == "duplicate" {
+            let mut duplicate = original["connections"][0].clone();
+            duplicate["id"] = json!("duplicate");
+            changed["connections"]
+                .as_array_mut()
+                .unwrap()
+                .push(duplicate);
+        } else {
+            changed["environments"][0][field] = json!("elsewhere");
+        }
+        assert!(directory.permit(&original, &changed, "linux").is_err());
+        assert!(directory.permit(&changed, &changed, "linux").is_err());
+        directory.publish(&original, &changed);
+        assert!(!grant.current() && !grant.login().current());
+        let restored = directory.permit(&original, &original, "linux").unwrap();
+        assert_ne!(restored.login().epoch(""), previous);
+    }
+}
+
+#[test]
 fn concurrent_late_parking_cannot_reactivate_a_retired_generation() {
     let initial = fleet();
     let directory = Directory::default();

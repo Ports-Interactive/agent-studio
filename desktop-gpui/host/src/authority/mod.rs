@@ -134,12 +134,36 @@ fn identity<'a>(fleet: &'a Value, id: &str) -> Option<Identity<'a>> {
     let terminal = connection["terminalLogin"] == true;
     let profile = connection["profile"].as_str()?;
     let lender = if provider == "codex" && profile == "isolated" && !terminal && host.is_string() {
-        fleet["connections"]
+        let mut hosts = fleet["connections"]
             .as_array()?
             .iter()
-            .find(|c| c["accountId"] == account && c["environmentId"] == *host)
-            .filter(|c| c["terminalLogin"] != true)
-            .and_then(|c| Some((c["id"].as_str()?, &c["profile"])))
+            .filter(|c| c["accountId"] == account && c["environmentId"] == *host);
+        let candidate = hosts.next();
+        if hosts.next().is_some() {
+            // The upstream resolver takes the first matching row. A partial
+            // merge with duplicate hosts cannot safely choose a login.
+            return None;
+        }
+        if let Some(c) = candidate.filter(|c| c["terminalLogin"] != true) {
+            // Same connection and installation ids can arrive with different
+            // computer metadata. A lender must be this distribution's own
+            // Windows host, never another relay computer or a nested guest.
+            let local = unique(fleet, "environments", host.as_str()?)?;
+            if place["platform"] != "wsl"
+                || local["platform"] != "windows"
+                || local["computerId"].as_str()? != place["computerId"].as_str()?
+                || local["discoveredOn"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+            {
+                return None;
+            }
+            let lender_id = c["id"].as_str()?;
+            unique(fleet, "connections", lender_id)?;
+            Some((lender_id, &c["profile"]))
+        } else {
+            None
+        }
     } else {
         None
     };

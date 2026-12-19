@@ -80,17 +80,25 @@ impl Fleet {
         }
         let env = self.environment(&c.environment_id)?;
         let host = env.extra.get("discoveredOn")?.as_str()?;
+        let windows = self.environment(host)?;
         if host.is_empty()
             || env.platform != "wsl"
-            || self.environment(host)?.computer_id != env.computer_id
+            || windows.platform != "windows"
+            || windows
+                .extra
+                .get("discoveredOn")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty())
+            || windows.computer_id != env.computer_id
         {
             return None;
         }
-        self.connections.iter().find(|other| {
-            other.account_id == c.account_id
-                && other.environment_id == host
-                && !other.terminal_login()
-        })
+        let mut hosts = self
+            .connections
+            .iter()
+            .filter(|other| other.account_id == c.account_id && other.environment_id == host);
+        let lender = hosts.next()?;
+        (hosts.next().is_none() && !lender.terminal_login()).then_some(lender)
     }
     pub fn login_owner<'a>(&'a self, c: &'a Connection) -> &'a Connection {
         self.lender(c).unwrap_or(c)
@@ -689,6 +697,30 @@ mod tests {
         assert!(meta.fleet.connection("c").is_none());
         assert!(meta.fleet.connection(&replacement).is_some());
     }
+    #[test]
+    fn a_distro_cannot_choose_a_foreign_redirected_or_ambiguous_lender() {
+        let original = fixture().fleet;
+        let borrower = original.connection("b").unwrap();
+        assert_eq!(original.login_owner(borrower).id, "a");
+        let mut changed = original.clone();
+        changed.environments[0].computer_id = "there".into();
+        assert!(changed.lender(borrower).is_none());
+        let mut changed = original.clone();
+        changed.environments[0].platform = "linux".into();
+        assert!(changed.lender(borrower).is_none());
+        let mut changed = original.clone();
+        changed.environments[0]
+            .extra
+            .insert("discoveredOn".into(), json!("alt"));
+        assert!(changed.lender(borrower).is_none());
+        let mut changed = original.clone();
+        let mut duplicate = changed.connections[0].clone();
+        duplicate.id = "another".into();
+        changed.connections.push(duplicate);
+        assert!(changed.lender(borrower).is_none());
+        assert_eq!(original.retired_logins(&changed), ["b"]);
+    }
+
     #[test]
     fn name_splits_keep_codex_lending_and_revert_without_losing_other_edits() {
         let mut meta = fixture();

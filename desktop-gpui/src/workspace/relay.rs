@@ -390,6 +390,9 @@ impl Studio {
                         ws.clear_work(id, cx);
                     }
                 }
+                if first || meta.is_some() {
+                    ws.assign_colors();
+                }
                 ws.update_comparisons();
                 ws.drafts = next_drafts;
                 #[cfg(not(target_family = "wasm"))]

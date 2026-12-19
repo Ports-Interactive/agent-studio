@@ -12,6 +12,7 @@ use studio_domain::{
     decode, millis, new_id,
 };
 mod accounting;
+mod accounts;
 mod commands;
 #[cfg(not(target_family = "wasm"))]
 mod composer;
@@ -104,7 +105,7 @@ enum Panel {
     Effort,
     Chat(String),
     Order(String),
-    Add(Provider),
+    Add(Provider, String),
     Rename(String),
     Remove(String, Vec<(String, String)>),
     Discard(String, u64),
@@ -169,6 +170,7 @@ pub(super) struct Workspace {
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
     logins: logins::Logins,
+    accounts: accounts::Accounts,
     connection_focus: String,
     page: Page,
     panel: Option<Panel>,
@@ -244,6 +246,7 @@ impl Workspace {
             clis: HashMap::new(),
             signing: HashMap::new(),
             logins: Default::default(),
+            accounts: Default::default(),
             connection_focus: String::new(),
             page: Page::Chats,
             panel: None,
@@ -454,6 +457,7 @@ impl Studio {
                     let ws = self.ws_mut();
                     ws.native = Some(native);
                     ws.store = store;
+                    ws.assign_colors();
                     ws.drafts = drafts;
                     ws.environment = environment_id;
                     ws.warning = warning;

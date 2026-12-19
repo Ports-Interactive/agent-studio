@@ -153,19 +153,13 @@ impl Workspace {
     fn shared_candidate(&self, id: &str) -> Result<SharedContext, String> {
         let fleet = &self.store.meta.fleet;
         let selected = fleet.connection(id).ok_or("Account unavailable.")?;
-        let env = fleet
-            .environment(&selected.environment_id)
-            .ok_or("Computer unavailable.")?;
         SharedContext::new(
             fleet,
             fleet
                 .connections
                 .iter()
                 .filter(|other| {
-                    other.account_id == selected.account_id
-                        && fleet
-                            .environment(&other.environment_id)
-                            .is_some_and(|e| e.computer_id == env.computer_id)
+                    other.account_id == selected.account_id && fleet.same_place(other, selected)
                 })
                 .map(|c| &c.id),
         )

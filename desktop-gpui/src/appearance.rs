@@ -14,7 +14,7 @@ pub use colors::mix_oklab;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use device::prepare_device;
 pub(crate) use editor::Appearance;
-pub use marks::{MarkShape, has_model_print, model_mark, provider_mark};
+pub use marks::{MarkShape, account_color, has_model_print, model_mark, provider_mark};
 pub(crate) use settings::MeterStyle;
 pub use tokens::*;
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));

@@ -30,7 +30,7 @@ impl Studio {
         let ws = self.ws();
         let initial = match &panel {
             Panel::Rename(id) => ws.store.get(id).map(|c| c.title.clone()),
-            Panel::Add(_) => Some(String::new()),
+            Panel::Add(..) => Some(String::new()),
             Panel::Account(id) => ws.store.meta.fleet.owner(id).map(|a| a.name.clone()),
             Panel::Configure => Some(ws.settings().instructions.clone()),
             Panel::Relay => Some(ws.relay_origin()),
@@ -39,6 +39,7 @@ impl Studio {
         };
         self.stop_scroll();
         self.overlay_focus.focus(w, cx);
+        self.ws_mut().setup_account(&panel);
         self.ws_mut().panel = Some(panel.clone());
         if matches!(panel, Panel::SignIn(_) | Panel::Relay) {
             self.discard_secret(w, cx);
@@ -85,25 +86,9 @@ impl Studio {
                 settings.instructions = value;
                 self.update_settings(settings, false, w, cx);
             }
-            Some(Panel::Account(id)) if !value.trim().is_empty() => {
-                let Some(connection) = self.ws().store.meta.fleet.connection(&id) else {
-                    return;
-                };
-                let id = connection.account_id.clone();
-                if let Some(account) = self
-                    .ws_mut()
-                    .store
-                    .meta_mut()
-                    .fleet
-                    .accounts
-                    .iter_mut()
-                    .find(|a| a.id == id)
-                {
-                    account.name = value.trim().into();
-                }
-            }
-            Some(Panel::Add(provider)) if !value.trim().is_empty() => {
-                return self.add_account(value, provider, false, w, cx);
+            Some(Panel::Account(id)) => return self.edit_account(&id, &value, w, cx),
+            Some(Panel::Add(provider, env)) => {
+                return self.connect_account(env, provider, &value, w, cx);
             }
             Some(Panel::SignIn(id)) => return self.sign_in_code(id, w, cx),
             Some(Panel::Folder) => return self.open_folder_value(value, w, cx),
@@ -357,25 +342,11 @@ impl Studio {
         let (heading, content, wide) = match panel {
             Panel::Accounts => ("Agent", self.account_options(false, cx), 400.),
             Panel::Computers => ("Computer", self.account_options(true, cx), 400.),
-            Panel::Account(id) => (
-                "Manage account",
-                self.account_details(id, cx).child(save()),
-                448.,
-            ),
-            Panel::Add(provider) => (
+            Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
+            Panel::Add(provider, env) => (
                 "Add account",
-                col()
-                    .gap(zoom_px(12.))
-                    .child(title(provider.name(), 14., p.txt))
-                    .child(self.input_box(&ws.field, "Account name"))
-                    .child(row().justify_end().child(self.pill(
-                        "add-account",
-                        "Add account",
-                        true,
-                        cx,
-                        Self::accept_panel,
-                    ))),
-                380.,
+                self.add_account_panel(*provider, env, cx),
+                396.,
             ),
             Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
             Panel::Configure => ("Chat settings", editor("Instructions"), 540.),

@@ -124,56 +124,249 @@ impl Studio {
             |s, w, cx| s.visit(Page::Connections, w, cx),
         ))
     }
-    pub(super) fn account_details(&self, id: &str, _cx: &Context<Self>) -> Div {
-        let p = palette();
+    fn account_name_field(&self) -> Div {
         let ws = self.ws();
-        let mut details = col()
-            .w_full()
-            .gap(zoom_px(10.))
+        self.input_box(&ws.field, "Account name")
+            .relative()
+            .when_some(ws.inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds("account-name".into()))
+            })
+    }
+
+    pub(super) fn account_details(&self, id: &str, cx: &Context<Self>) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let mut details = col().w_full().gap(zoom_px(12.));
+        let Some(edit) = &ws.accounts.edit else {
+            return details.child(label("Account unavailable.", 13., p.muted));
+        };
+        details = details
             .child(label("Account name", 12., p.sub))
-            .child(self.input_box(&ws.field, "Account name"));
-        if let Some(c) = ws.store.meta.fleet.connection(id) {
+            .child(self.account_name_field());
+        if !edit.elsewhere.is_empty() {
+            let everywhere = ws.accounts.rename_everywhere;
+            details = details.child(
+                self.action(
+                    "rename-everywhere",
+                    "Also rename on other computers",
+                    cx,
+                    move |s, _, _| {
+                        s.ws_mut().accounts.rename_everywhere = !everywhere;
+                    },
+                )
+                .w_full()
+                .gap(zoom_px(7.))
+                .min_h(control_px(30.))
+                .child(icon(
+                    if everywhere { "check" } else { "square" },
+                    16.,
+                    if everywhere { p.accent_text } else { p.muted },
+                ))
+                .child(
+                    label(
+                        format!("Also rename on {}", edit.elsewhere.join(", ")),
+                        13.,
+                        p.txt,
+                    )
+                    .flex_1(),
+                ),
+            );
+        }
+        let mut colors = row().w_full().gap(zoom_px(4.)).flex_wrap();
+        for color in domain::accounts::COLORS {
+            let value = crate::appearance::account_color(color);
+            let selected = ws.accounts.color == color;
+            let name = format!("{}{}", color[..1].to_uppercase(), &color[1..]);
+            colors = colors.child(
+                self.action_base(
+                    format!("color-{color}"),
+                    name.clone(),
+                    cx,
+                    move |s, _, _| s.ws_mut().accounts.color = color,
+                )
+                .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+                .rounded_full()
+                .justify_center()
+                .size(control_px(29.))
+                .border_2()
+                .border_color(rgb(if selected { value } else { p.sheet }))
+                .hover(move |d| d.border_color(rgb(value)))
+                .child(div().size(control_px(21.)).rounded_full().bg(rgb(value))),
+            );
+        }
+        details = details.child(label("Color", 12., p.sub)).child(colors);
+        if edit.account.provider != Provider::Gemini {
+            let target = id.to_owned();
+            details = details.child(self.line_button(
+                "shared-context".into(),
+                "Shared context",
+                "layers",
+                false,
+                cx,
+                move |s, w, cx| s.open_sharing(&target, w, cx),
+            ));
+        }
+        for cid in &edit.here {
+            let Some(c) = ws.store.meta.fleet.connection(cid) else {
+                continue;
+            };
             let profile = if c.profile == "existing" {
                 "CLI login"
             } else {
                 "Separate profile"
             };
-            details = details.child(label(profile, 12., p.muted));
-            if ws.provider(id).is_some_and(|p| p != Provider::Gemini) {
-                let target = id.to_owned();
-                details = details.child(self.line_button(
-                    "shared-context".into(),
-                    "Shared context",
-                    "layers",
-                    false,
-                    _cx,
-                    move |s, w, cx| s.open_sharing(&target, w, cx),
-                ));
-            }
-            let others = ws
+            let target = cid.clone();
+            let title = ws
                 .store
                 .meta
                 .fleet
-                .connections
-                .iter()
-                .filter(|x| x.account_id == c.account_id && x.id != id)
-                .filter_map(|x| {
-                    ws.store
-                        .meta
-                        .fleet
-                        .environment(&x.environment_id)
-                        .map(|e| e.name.clone())
-                })
-                .collect::<Vec<_>>();
-            if !others.is_empty() {
-                details = details.child(label(
-                    format!("Also rename on {}", others.join(", ")),
-                    12.,
-                    p.muted,
-                ));
+                .environment(&c.environment_id)
+                .map_or(profile.to_owned(), |env| {
+                    format!("{} · {profile}", env.name)
+                });
+            let mut part = col()
+                .w_full()
+                .gap(zoom_px(8.))
+                .pt(zoom_px(10.))
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .child(label(title, 12., p.muted));
+            if ws.accounts.removing.as_ref() == Some(cid) {
+                part = part
+                    .child(label(
+                        "Remove this connection? Chats and login files are kept.",
+                        13.,
+                        p.txt,
+                    ))
+                    .child(
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(zoom_px(6.))
+                            .child(self.pill(
+                                "remove-connection",
+                                "Remove connection",
+                                false,
+                                cx,
+                                move |s, w, cx| s.disconnect_account(&target, w, cx),
+                            ))
+                            .child(self.pill(
+                                "keep-connection",
+                                "Keep connection",
+                                false,
+                                cx,
+                                |s, _, _| s.ws_mut().accounts.removing = None,
+                            )),
+                    );
+            } else {
+                part = part.child(
+                    row().child(
+                        self.action(
+                            format!("disconnect-{cid}"),
+                            "Disconnect account",
+                            cx,
+                            move |s, _, _| {
+                                s.ws_mut().accounts.removing = Some(target.clone());
+                            },
+                        )
+                        .min_h(control_px(30.))
+                        .child(label("Disconnect account", 13., p.alert)),
+                    ),
+                );
             }
+            details = details.child(part);
+        }
+        details = details.when_some(ws.accounts.error.clone(), |d, e| {
+            d.child(label(e, 12., p.alert))
+        });
+        if ws.accounts.removing.is_none() {
+            details = details.child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(zoom_px(8.))
+                    .child(self.pill("keep-account", "Cancel", false, cx, Self::dismiss_panel))
+                    .child(self.pill(
+                        "save-panel",
+                        if ws.accounts.saving {
+                            "Saving…"
+                        } else {
+                            "Save"
+                        },
+                        true,
+                        cx,
+                        Self::accept_panel,
+                    )),
+            );
         }
         details
+    }
+
+    pub(super) fn add_account_panel(
+        &self,
+        provider: Provider,
+        env: &str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ws = self.ws();
+        let p = palette();
+        let fleet = &ws.store.meta.fleet;
+        let mut body = col()
+            .w_full()
+            .gap(zoom_px(10.))
+            .child(title(provider.name(), 14., p.txt));
+        let mut options = col().w_full().gap(zoom_px(3.));
+        let mut any = false;
+        for account in &fleet.accounts {
+            if account.provider != provider
+                || fleet
+                    .account_connections(&account.id)
+                    .any(|c| c.environment_id == env)
+            {
+                continue;
+            }
+            any = true;
+            let key = account.id.clone();
+            options = options.child(self.line_button(
+                format!("link-{key}"),
+                account.name.clone(),
+                "link",
+                ws.accounts.link.as_ref() == Some(&key),
+                cx,
+                move |s, _, _| s.ws_mut().accounts.link = Some(key.clone()),
+            ));
+        }
+        if any {
+            body = body.child(options.child(self.line_button(
+                "link-new".into(),
+                "New account",
+                "plus",
+                ws.accounts.link.is_none(),
+                cx,
+                |s, w, cx| {
+                    s.ws_mut().accounts.link = None;
+                    s.ws().field.update(cx, |field, cx| field.focus(w, cx));
+                },
+            )));
+        }
+        body.when(ws.accounts.link.is_none(), |d| {
+            d.child(label("Account name", 12., p.sub))
+                .child(self.account_name_field())
+        })
+        .when_some(ws.accounts.error.clone(), |d, e| {
+            d.child(label(e, 12., p.alert))
+        })
+        .child(row().justify_end().child(self.pill(
+            "add-account",
+            if ws.accounts.saving {
+                "Saving…"
+            } else {
+                "Add account"
+            },
+            true,
+            cx,
+            Self::accept_panel,
+        )))
     }
     fn connection_row(&self, id: &str, narrow: bool, cx: &Context<Self>) -> Div {
         let p = palette();
@@ -232,7 +425,12 @@ impl Studio {
                 cx,
                 move |s, w, cx| s.show_panel(Panel::Account(manage.clone()), w, cx),
             ));
-        let mut line = row().w_full().gap(zoom_px(12.)).child(info);
+        let (_, color) = ws.account_ids(id);
+        let mut line = row()
+            .w_full()
+            .gap(zoom_px(10.))
+            .child(provider_mark(account.provider.id(), color, 26.))
+            .child(info);
         if ready && !narrow {
             line = line.child(div().flex_1().min_w_0().child(self.usage_row(id)));
         }
@@ -286,7 +484,11 @@ impl Studio {
                 row()
                     .gap(zoom_px(8.))
                     .child(icon("laptop", 16., p.sub))
-                    .child(title(env.name.clone(), 16., p.txt)),
+                    .child(title(
+                        domain::accounts::display_name(&ws.store.meta.fleet, env).to_owned(),
+                        16.,
+                        p.txt,
+                    )),
             );
             for provider in Provider::ALL {
                 let ids = ws
@@ -312,6 +514,7 @@ impl Studio {
                         "Unknown"
                     };
                 let name = provider.name();
+                let environment = env.id.clone();
                 let mut card = col()
                     .w_full()
                     .flex_none()
@@ -328,20 +531,25 @@ impl Studio {
                             .child(title(name, 14., p.txt))
                             .child(label(installed, 11.5, p.muted))
                             .child(fill_space())
-                            .when(
-                                here && path.is_some()
-                                    && (provider != Provider::Gemini
-                                        || cfg!(target_os = "windows")),
-                                |d| {
-                                    d.child(self.pill(
-                                        format!("add-{name}"),
-                                        "Add account",
-                                        false,
-                                        cx,
-                                        move |s, w, cx| s.show_panel(Panel::Add(provider), w, cx),
-                                    ))
-                                },
-                            ),
+                            .when(ws.editable_place(&environment, provider), |d| {
+                                d.child(self.pill(
+                                    if here {
+                                        format!("add-{name}")
+                                    } else {
+                                        format!("add-{name}-{environment}")
+                                    },
+                                    "Add account",
+                                    false,
+                                    cx,
+                                    move |s, w, cx| {
+                                        s.show_panel(
+                                            Panel::Add(provider, environment.clone()),
+                                            w,
+                                            cx,
+                                        )
+                                    },
+                                ))
+                            }),
                     );
                 if let Some(path) = path {
                     card = card.child(label(path.to_owned(), 12., p.muted).w_full().truncate());
@@ -362,6 +570,10 @@ impl Studio {
         col().size_full().child(
             col()
                 .id("accounts-scroll")
+                .relative()
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    d.child(probe.bounds("connections-scroll".into()))
+                })
                 .size_full()
                 .overflow_y_scroll()
                 .items_center()

@@ -423,6 +423,17 @@ async function paired() {
       await seedHistory({press,until,send,saved});
       await history({press,until,shot,state:()=>frame.state,saved});
     }
+    const accounts = process.argv.includes('--accounts') && await import('./accounts.mjs');
+    const session = accounts && {
+      press, shot, saved, input, send, profile, state: () => frame.state,
+      until: async (...args) => { await until(...args); return frame.state; },
+      type: (text) => desktop.type(handle, text, 18),
+    };
+    if (accounts && !process.argv.includes('--web-only')) {
+      await accounts.switchAccount(session);
+      await accounts.exerciseAccounts(session);
+      if (process.argv.includes('--native-only')) return accounts.unlinkAccount(session);
+    }
     if (process.argv.includes('--contexts')) {
       await send('[context]');
       await until(s=>s.outcome==='complete' && !s.saving && !s.running,'Record native prompt');
@@ -460,6 +471,7 @@ async function paired() {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
     } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample });
+    if (accounts && !process.argv.includes('--web-only')) await accounts.unlinkAccount(session);
   } finally {
     await relay.close();
   }
@@ -930,6 +942,7 @@ try {
   } else if (
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
+    process.argv.includes('--accounts') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
@@ -1094,6 +1107,7 @@ try {
         '--start',
         '--composition',
         '--contexts',
+        '--accounts',
         '--history',
         '--screens',
         '--reports',
@@ -1141,10 +1155,18 @@ try {
       process.kill(pid);
     } catch {}
   desktop.close();
-  try {
-    unlinkSync(exe);
-  } catch (error) {
-    if (!['EPERM', 'EBUSY'].includes(error.code)) throw error;
-    console.warn('Fixture executable still in use in', out);
+  const cleanupBy = Date.now() + 5000;
+  while (true) {
+    try {
+      unlinkSync(exe);
+      break;
+    } catch (error) {
+      if (!['EPERM', 'EBUSY'].includes(error.code)) throw error;
+      if (Date.now() >= cleanupBy) {
+        console.warn('Fixture executable still in use in', out);
+        break;
+      }
+      await pause(100);
+    }
   }
 }

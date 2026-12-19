@@ -96,20 +96,8 @@ impl Studio {
                                 w,
                                 cx,
                                 move |s, result, w, cx| {
-                                    if let Ok(state) = result
-                                        && state["installed"] == true
-                                        && state["auth"] == "ready"
-                                        && !s.ws().store.meta.fleet.connections.iter().any(|c| {
-                                            c.environment_id == host
-                                                && s.ws().provider(&c.id) == Some(provider)
-                                        })
-                                    {
-                                        let name = state["account"]
-                                            .as_str()
-                                            .filter(|n| !n.is_empty())
-                                            .unwrap_or("CLI login")
-                                            .to_owned();
-                                        s.add_account(name, provider, true, w, cx);
+                                    if let Ok(state) = result {
+                                        s.attach_login(&host, provider, &state, w, cx);
                                     }
                                 },
                             );
@@ -204,67 +192,6 @@ impl Studio {
         {
             self.poll_usage(self.ws().usage_settings(&id), false, None, w, cx);
         }
-    }
-    pub(super) fn add_account(
-        &mut self,
-        name: String,
-        provider: Provider,
-        existing: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if name.trim().is_empty() {
-            self.warn("Enter an account name.", cx);
-            return;
-        }
-        let account_id = new_id();
-        let id = new_id();
-        let env = self.ws().environment.clone();
-        let switch = !existing
-            || self.ws().connection().is_empty() && self.ws().settings().provider == provider;
-        let fleet = &mut self.ws_mut().store.meta_mut().fleet;
-        if !fleet.environments.iter().any(|v| v.id == env) {
-            self.warn("Computer unavailable.", cx);
-            return;
-        }
-        let mut extra = domain::Fields::new();
-        if !existing && provider != Provider::Gemini {
-            extra.insert("sharedContext".into(), json!("none"));
-        }
-        fleet.accounts.push(domain::Account {
-            id: account_id.clone(),
-            provider,
-            name: name.trim().to_owned(),
-            purpose: "personal".into(),
-            extra: domain::Fields::new(),
-        });
-        fleet.connections.push(domain::Connection {
-            id: id.clone(),
-            account_id,
-            environment_id: env,
-            profile: if existing { "existing" } else { "isolated" }.into(),
-            extra,
-        });
-        if switch {
-            self.choose_account(&id, w, cx);
-        }
-        if !existing {
-            self.dismiss_panel(w, cx);
-        }
-        self.after_save(
-            w,
-            cx,
-            Box::new(move |s, saved, w, cx| {
-                if saved.is_err() {
-                    return;
-                }
-                if existing {
-                    s.check_account(id, w, cx);
-                } else {
-                    s.sign_in(&id, w, cx);
-                }
-            }),
-        );
     }
     pub(super) fn host_event(
         &mut self,

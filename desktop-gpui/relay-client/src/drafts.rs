@@ -245,6 +245,10 @@ pub(crate) struct Drafts {
     sent: BTreeMap<String, Vec<Version>>,
     changed: BTreeSet<String>,
     taken: BTreeSet<String>,
+    // A tab can continue typing after its IndexedDB save failed. The UI has
+    // not seen a concurrent edit reconciled by that failed save yet.
+    #[cfg(any(test, target_family = "wasm"))]
+    unseen: BTreeMap<String, String>,
     store: Option<DraftStore>,
     pub(crate) unsaved: BTreeSet<String>,
 }
@@ -270,10 +274,18 @@ impl Drafts {
             return Err(Error::InvalidId);
         }
         let old = self.entries.get(key);
+        #[cfg(any(test, target_family = "wasm"))]
+        let combined = self
+            .unseen
+            .get(key)
+            .and_then(|base| old.map(|old| merge_drafts(Some(base), text(old), body)));
         let known = old
             .map(at)
             .unwrap_or(0)
             .max(self.agreed.get(key).map(|v| v.at).unwrap_or(0));
+        #[cfg(any(test, target_family = "wasm"))]
+        let mut new = entry(key, combined.as_deref().unwrap_or(body), known, details);
+        #[cfg(not(any(test, target_family = "wasm")))]
         let mut new = entry(key, body, known, details);
         if old == Some(&new) && stamp.is_none_or(|t| t <= known) {
             return Ok(());
@@ -284,6 +296,10 @@ impl Drafts {
             _ => next_stamp(known)?,
         };
         new["updatedAt"] = next.into();
+        #[cfg(any(test, target_family = "wasm"))]
+        if let Some(base) = self.unseen.get_mut(key) {
+            body.clone_into(base);
+        }
         self.entries.insert(key.into(), new);
         self.changed.insert(key.into());
         self.unsaved.insert(key.into());
@@ -526,7 +542,7 @@ impl Drafts {
         }
         Ok(())
     }
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(test, target_family = "wasm"))]
     pub(crate) fn other_tab(&mut self, mut other: Self) -> Result<()> {
         for (key, theirs) in other.entries {
             let mine = self.entries.get(&key);
@@ -544,6 +560,11 @@ impl Drafts {
                 let body = merge_drafts(before, text(&theirs), text(mine));
                 let at = next_stamp(at(mine).max(at(&theirs)))?;
                 let next = entry(&key, &body, at, mine);
+                if body != text(mine) {
+                    self.unseen
+                        .entry(key.clone())
+                        .or_insert_with(|| text(mine).to_owned());
+                }
                 self.entries.insert(key.clone(), next);
                 self.unsaved.insert(key.clone());
                 self.taken.insert(key.clone());
@@ -571,6 +592,8 @@ impl Drafts {
     }
 
     pub(crate) fn drain(&mut self) -> Vec<Value> {
+        #[cfg(any(test, target_family = "wasm"))]
+        self.unseen.clear();
         std::mem::take(&mut self.taken)
             .iter()
             .filter_map(|k| self.save(k))
@@ -609,6 +632,21 @@ fn legacy_scratch(raw: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_reconciled_save_preserves_the_other_tab_until_the_ui_receives_it() {
+        let key = format!("chat:{}", Uuid::new_v4());
+        let mut local = Drafts::default();
+        let mut other = Drafts::default();
+        local.put(&key, "Editing", &Value::Null).unwrap();
+        other.put(&key, "Other tab", &Value::Null).unwrap();
+        local.other_tab(other).unwrap();
+        // Storage failed, so no changes were drained to the editor yet.
+        local.put(&key, "Typing", &Value::Null).unwrap();
+        local.put(&key, "Still editing", &Value::Null).unwrap();
+        assert_eq!(local.drain()[0]["text"], "Other tab\n\nStill editing");
+        local.put(&key, "Replacement", &Value::Null).unwrap();
+        assert_eq!(local.save(&key).unwrap()["text"], "Replacement");
+    }
     #[test]
     fn composing_on_two_devices_retains_both_edits_and_keeps_the_order() {
         for (before, theirs, mine, expected) in [

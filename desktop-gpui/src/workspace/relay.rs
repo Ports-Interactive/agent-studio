@@ -154,6 +154,7 @@ impl Workspace {
     pub(super) fn saved_patch(&mut self, rev: u64) -> Result<(), String> {
         if let Some(patch) = self.link.outgoing.take() {
             self.link.publish(patch)?;
+            self.hydrated.publishing(rev);
         }
         if let Some((r, id)) = self.link.ack
             && r <= rev
@@ -319,6 +320,9 @@ impl Studio {
                 }
                 ws.link.phase = Some(phase);
                 ws.link.detail = detail;
+                if phase == Phase::Connected {
+                    ws.settle_work(cx);
+                }
             }
             Event::SyncStatus(status) => {
                 self.relay_sync_status(status, cx);
@@ -532,6 +536,8 @@ impl Studio {
                 let ws = self.ws_mut();
                 ws.store.mark_published(rev);
                 ws.link.pending.published(rev, &ws.store);
+                ws.hydrated.published(rev);
+                ws.settle_work(cx);
                 return Ok(());
             }
             Event::Presence(items) => {

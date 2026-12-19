@@ -80,6 +80,57 @@ pub(super) struct Viewers {
     resize_origin: f32,
 }
 
+impl Viewers {
+    pub(super) fn holds_chat(&self, id: &str) -> bool {
+        self.panes.contains_key(id)
+            || self.pending.contains_key(id)
+            || self.modal.as_ref().is_some_and(|p| p.doc.key.chat == id)
+    }
+
+    /// A dismissed visual keeps only scroll/size information. A removed
+    /// conversation loses all documents, including deferred route targets.
+    pub(super) fn release_chat(&mut self, id: &str, removed: bool) {
+        if removed {
+            self.panes.remove(id);
+            self.dismissed.remove(id);
+            self.pending.remove(id);
+            if self.modal.as_ref().is_some_and(|p| p.doc.key.chat == id) {
+                self.modal = None;
+            }
+        }
+        let mut grid = self.grid.borrow_mut();
+        grid.visible.retain(|key| key.chat != id);
+        if grid.focus.as_ref().is_some_and(|key| key.chat == id) {
+            grid.focus = None;
+        }
+        grid.slots.retain(|key, slot| {
+            if key.chat != id {
+                return true;
+            }
+            if removed {
+                return false;
+            }
+            if !slot
+                .doc
+                .as_ref()
+                .is_some_and(|d| matches!(d.data, Content::Screen { .. }))
+            {
+                if let Some(engine) = &self.engine {
+                    engine.close(key);
+                }
+                slot.doc = None;
+                slot.error = None;
+                slot.loaded = false;
+                slot.bounds = None;
+            }
+            true
+        });
+        if removed && let Some(engine) = &self.engine {
+            engine.remove_chat(id);
+        }
+    }
+}
+
 impl Studio {
     fn viewer_action(
         &mut self,

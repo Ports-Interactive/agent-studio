@@ -118,6 +118,7 @@ impl Studio {
             callback(self, result.clone().map(|_| Value::Null), w, cx);
         }
         self.flush(w, cx);
+        self.ws_mut().settle_work(cx);
     }
     pub(super) fn flush(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
@@ -133,6 +134,7 @@ impl Studio {
             && let Some(patch) = ws.store.patch()
         {
             let rev = patch.revision;
+            ws.hydrated.writing(&patch);
             ws.sync.saving = Some(rev);
             if ws.flows.is_some() || ws.reports.is_some() {
                 ws.sync.committed = Some(patch.clone());

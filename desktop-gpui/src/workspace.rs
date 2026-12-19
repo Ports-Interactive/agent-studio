@@ -47,6 +47,7 @@ mod revisions;
 mod settings;
 mod sidebar;
 mod sources;
+mod storage;
 mod usage;
 #[cfg(not(target_family = "wasm"))]
 mod window;
@@ -168,6 +169,7 @@ pub(super) struct Workspace {
     requests: HashMap<String, String>,
     running: HashMap<String, Task>,
     loading: HashSet<String>,
+    hydrated: storage::Hydrated,
     statuses: HashMap<String, Value>,
     models: HashMap<String, Vec<Value>>,
     reports: Option<accounting::Accounting>,
@@ -251,6 +253,7 @@ impl Workspace {
             requests: HashMap::new(),
             running: HashMap::new(),
             loading: HashSet::new(),
+            hydrated: Default::default(),
             statuses: HashMap::new(),
             models: HashMap::new(),
             reports: None,
@@ -566,10 +569,13 @@ impl Studio {
                     }
                 }
                 self.flush(w, cx);
+                self.ws_mut().settle_work(cx);
             }
             Signal::Full(id, result) => {
-                self.ws_mut().loading.remove(&id);
-                let hydrated = result.and_then(|chat| self.ws_mut().store.hydrate(*chat));
+                if !self.ws_mut().loading.remove(&id) {
+                    return;
+                }
+                let hydrated = result.and_then(|chat| self.ws_mut().restore_recorded(&id, *chat));
                 self.flow_loaded(&id, &hydrated, w, cx);
                 self.time_ready(&id, hydrated.is_ok(), w, cx);
                 self.work_loaded(&id, hydrated.is_ok(), w, cx);
@@ -584,6 +590,7 @@ impl Studio {
                         if self.ws().active == id {
                             self.refresh_rows(false);
                         }
+                        self.ws_mut().settle_work(cx);
                     }
                 }
             }

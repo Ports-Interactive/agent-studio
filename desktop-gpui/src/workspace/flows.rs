@@ -23,6 +23,11 @@ pub(super) struct Flows {
     calls: HashSet<String>,
     pub(super) starting: HashSet<String>,
 }
+impl Flows {
+    pub(super) fn holds_chat(&self, id: &str) -> bool {
+        self.held.contains_key(id) || self.releases.contains_key(id) || self.starting.contains(id)
+    }
+}
 impl Workspace {
     pub(super) fn workflow_action(&self, action: Action) -> Result<(), String> {
         self.flows

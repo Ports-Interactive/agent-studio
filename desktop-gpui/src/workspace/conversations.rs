@@ -121,6 +121,7 @@ impl Studio {
         ws.fresh = fresh.unwrap_or_default();
         ws.fresh.settings.get_or_insert(settings);
         ws.active = id.clone();
+        ws.hydrated.selected(&id);
         ws.media.preview = None;
         ws.select_default();
         ws.activate_balance();
@@ -176,6 +177,7 @@ impl Studio {
             self.account_info(account, w, cx);
         }
         self.flush(w, cx);
+        self.ws_mut().settle_work(cx);
         cx.notify();
     }
     pub(super) fn set_composer(&mut self, value: String, w: &mut Window, cx: &mut Context<Self>) {

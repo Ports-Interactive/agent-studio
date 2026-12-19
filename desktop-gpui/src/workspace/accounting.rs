@@ -26,6 +26,12 @@ pub(super) struct Accounting {
     waiting: Option<(String, Option<String>)>,
 }
 impl Accounting {
+    pub(super) fn holds_chat(&self, id: &str) -> bool {
+        self.time.as_deref() == Some(id)
+            || self.waiting.as_ref().is_some_and(|(key, _)| key == id)
+            || self.queued.contains(id)
+            || self.awaiting.values().any(|(key, _)| key == id)
+    }
     fn settle(&mut self, id: u64, result: Result<studio_usage::Receipt, String>) {
         if let Some((chat, reply)) = self.awaiting.remove(&id)
             && let Some(record) = self.receipts.get_mut(&chat).and_then(|m| m.get_mut(&reply))
@@ -164,6 +170,7 @@ impl Workspace {
                 {
                     s.warn(e, cx)
                 }
+                s.ws_mut().settle_work(cx);
             });
         })
         .detach();
@@ -245,6 +252,7 @@ impl Studio {
                         ResultEvent::Error { id, message } if id < 1 << 63 => s.warn(message, cx),
                         event => r.view.update(cx, |v, cx| v.accept(event, cx)),
                     }
+                    s.ws_mut().settle_work(cx);
                     if resized {
                         s.hold_reading_position();
                     }

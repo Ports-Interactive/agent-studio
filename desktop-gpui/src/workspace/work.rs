@@ -10,6 +10,7 @@ pub(super) struct Work {
     pub(super) monitored: HashSet<String>,
     pub(super) background: HashMap<String, Value>,
     pending: HashMap<String, Vec<Parked>>,
+    readings: HashMap<String, HashSet<String>>,
     interests: HashSet<String>,
 }
 enum Parked {
@@ -28,6 +29,10 @@ impl Parked {
 impl Workspace {
     pub(super) fn clear_work(&mut self, id: &str, cx: &mut Context<Studio>) {
         self.work.history.update(cx, |v, cx| v.forget(id, cx));
+        self.hydrated.forget(id);
+        self.loading.remove(id);
+        self.content.release_chat(id, true);
+        self.work.readings.remove(id);
         self.clear_receipts(id);
         self.work.monitored.remove(id);
         self.work.background.remove(id);
@@ -75,6 +80,13 @@ struct Record {
     tool: String,
 }
 impl Work {
+    pub(super) fn holds_chat(&self, id: &str, cx: &App) -> bool {
+        self.pending.contains_key(id)
+            || self.readings.contains_key(id)
+            || self.monitored.contains(id)
+            || self.background.contains_key(id)
+            || self.history.read(cx).is_open(id)
+    }
     pub(super) fn new(
         w: &mut Window,
         cx: &mut Context<Studio>,
@@ -101,6 +113,7 @@ impl Work {
             monitored: HashSet::new(),
             background: HashMap::new(),
             pending: HashMap::new(),
+            readings: HashMap::new(),
             interests: HashSet::new(),
         }
     }
@@ -137,13 +150,29 @@ impl Studio {
                     args["connectionId"] = json!(source.connection);
                 }
                 let reply = reply.clone();
-                self.request(method, args, w, cx, move |s, r, _, _| {
+                let ticket = new_id();
+                self.ws_mut()
+                    .work
+                    .readings
+                    .entry(source.chat.clone())
+                    .or_default()
+                    .insert(ticket.clone());
+                self.request_with_id(ticket.clone(), method, args, w, cx, move |s, r, _, cx| {
                     let result = if s.ws().read_owner(&source) == Some(owner) {
                         r
                     } else {
                         Err("Tool output changed.".into())
                     };
                     let _ = reply.try_send(result);
+                    let ws = s.ws_mut();
+                    if source.instance == ws.instance
+                        && let Some(reads) = ws.work.readings.get_mut(&source.chat)
+                        && reads.remove(&ticket)
+                        && reads.is_empty()
+                    {
+                        ws.work.readings.remove(&source.chat);
+                        ws.settle_work(cx);
+                    }
                 });
             }
             Event::Resize { chat_id } => {
@@ -233,7 +262,8 @@ impl Studio {
             } else {
                 ws.work.monitored.remove(&id)
             };
-            if monitoring || !runs.is_empty() || data["own"].is_object() {
+            let active = monitoring || !runs.is_empty() || data["own"].is_object();
+            if active {
                 ws.work.background.insert(id, data);
             } else {
                 ws.work.background.remove(&id);
@@ -242,6 +272,9 @@ impl Studio {
                 #[cfg(not(target_family = "wasm"))]
                 ws.advertise();
                 self.observe_alerts(w, cx);
+            }
+            if !active {
+                self.ws_mut().settle_work(cx);
             }
             cx.notify();
         } else {

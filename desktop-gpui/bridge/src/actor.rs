@@ -242,6 +242,21 @@ impl Local {
         }
         Ok(removed)
     }
+    fn publish<'a>(
+        &mut self,
+        patch: &'a Patch,
+        events: &Sender<BridgeEvent>,
+    ) -> Result<&'a [String]> {
+        let result = self.track(patch, false);
+        // Actor commands are serialized. Even a failed or disconnected
+        // publication is ordered after any earlier in-flight poll. A desktop
+        // receipt retires only that local barrier, not the upload itself.
+        #[cfg(not(target_family = "wasm"))]
+        let _ = events.try_send(BridgeEvent::Published(patch.revision));
+        #[cfg(target_family = "wasm")]
+        let _ = events;
+        result
+    }
     fn imported(&mut self, meta: &Option<Arc<Value>>, upsert: &[Arc<Chat>], remove: &[String]) {
         #[cfg(not(target_family = "wasm"))]
         if let Some(seed) = &mut self.seed {
@@ -310,7 +325,7 @@ impl Actor {
                     }
                     #[cfg(not(target_family = "wasm"))]
                     Command::Publish(ref patch) if !active => {
-                        let _ = self.local.track(patch, false);
+                        let _ = self.local.publish(patch, &self.out);
                         continue;
                     }
                     Command::Disconnect => {
@@ -336,7 +351,7 @@ impl Actor {
                 if let Action::User(command) = action {
                     match *command {
                         Command::Publish(patch) => {
-                            if let Err(error) = self.local.track(&patch, false) {
+                            if let Err(error) = self.local.publish(&patch, &gate.out) {
                                 gate.emit(BridgeEvent::Error(error.to_string()));
                             }
                             #[cfg(target_family = "wasm")]
@@ -826,7 +841,7 @@ impl Session {
         match command {
             Command::Publish(patch) => {
                 self.dirty = Some(patch.revision);
-                let removed = local.track(&patch, false)?;
+                let removed = local.publish(&patch, &self.gate.out)?;
                 self.replica.set_meta(patch.index.shared())?;
                 let mut urgent = !removed.is_empty() || self.replica.pending_meta();
                 for id in removed {
@@ -1105,6 +1120,44 @@ mod order_tests {
                 .is_empty()
         );
         assert!(local.seed.unwrap().chats.contains_key(&chat.id));
+    }
+
+    #[test]
+    fn desktop_publication_receipts_follow_the_prior_poll_even_offline() {
+        use super::BridgeEvent;
+        let mut local = Local::default();
+        let mut store = Store::default();
+        let chat = Chat::new(Settings::default(), None, 1);
+        store.load(chat.clone(), Vec::new()).unwrap();
+        local.track(&store.seed(), true).unwrap();
+        store.remove(&chat.id).unwrap();
+        let deletion = store.outgoing().unwrap();
+        let (events, inbox) = async_channel::unbounded();
+        events
+            .try_send(BridgeEvent::Changes {
+                changes_id: 1,
+                meta: None,
+                upsert: vec![Arc::new(chat.clone())],
+                remove: Vec::new(),
+                drafts: Vec::new(),
+                kept: Default::default(),
+            })
+            .unwrap();
+        local.publish(&deletion, &events).unwrap();
+        store.insert(chat).unwrap();
+        let recreated = store.outgoing().unwrap();
+        local.publish(&recreated, &events).unwrap();
+        assert!(matches!(
+            inbox.try_recv().unwrap(),
+            BridgeEvent::Changes { changes_id: 1, .. }
+        ));
+        assert!(
+            matches!(inbox.try_recv().unwrap(),BridgeEvent::Published(r) if r==deletion.revision)
+        );
+        assert!(
+            matches!(inbox.try_recv().unwrap(),BridgeEvent::Published(r) if r==recreated.revision)
+        );
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]

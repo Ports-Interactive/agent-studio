@@ -95,6 +95,10 @@ pub enum BridgeEvent {
         drafts: Vec<Value>,
         kept: HashMap<String, Vec<String>>,
     },
+    /// Native only. The actor consumed this publication after emitting all
+    /// earlier Changes. This receipt doesn't confirm upload to the server.
+    #[cfg(not(target_family = "wasm"))]
+    Published(u64),
     /// Viewer only, after local IndexedDB commit.
     Saved(u64),
     DraftsSaved(u64),

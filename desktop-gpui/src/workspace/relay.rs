@@ -5,6 +5,8 @@ use super::*;
 use studio_bridge::{Binding, Bridge, BridgeEvent as Event, Command, Phase, Presence};
 use studio_domain::Patch;
 mod pairing;
+#[cfg(not(target_family = "wasm"))]
+mod publication;
 #[cfg(target_family = "wasm")]
 mod signed_out;
 #[cfg(target_family = "wasm")]
@@ -21,6 +23,8 @@ pub(super) struct Link {
     pub(super) computers: HashMap<String, Presence>,
     #[cfg(not(target_family = "wasm"))]
     outgoing: Option<Patch>,
+    #[cfg(not(target_family = "wasm"))]
+    pending: publication::Pending,
     #[cfg(not(target_family = "wasm"))]
     ack: Option<(u64, u64)>,
     #[cfg(not(target_family = "wasm"))]
@@ -148,7 +152,7 @@ impl Workspace {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn saved_patch(&mut self, rev: u64) -> Result<(), String> {
         if let Some(patch) = self.link.outgoing.take() {
-            self.link.send(Command::Publish(patch))?;
+            self.link.publish(patch)?;
         }
         if let Some((r, id)) = self.link.ack
             && r <= rev
@@ -354,6 +358,8 @@ impl Studio {
                 if !ws.link.connected() {
                     return Ok(());
                 }
+                #[cfg(not(target_family = "wasm"))]
+                let (upsert, remove) = ws.link.pending.current(upsert, remove);
                 let first = !ws.ready;
                 let selected = ws.active.clone();
                 let changed = upsert.iter().any(|c| c.id == selected);
@@ -408,8 +414,8 @@ impl Studio {
                 ws.update_comparisons();
                 ws.drafts = next_drafts;
                 #[cfg(not(target_family = "wasm"))]
-                if changes_id > 0 {
-                    ws.link.ack = Some((ws.store.revision(), changes_id));
+                if let Some(ack) = ws.link.received(&ws.store, changes_id) {
+                    ws.link.send(ack)?;
                 }
                 #[cfg(target_family = "wasm")]
                 let _ = changes_id;
@@ -508,6 +514,12 @@ impl Studio {
             }
             Event::Saved(rev) => self.signal(Signal::Saved(rev, Ok(())), w, cx),
             Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Event::Published(rev) => {
+                let ws = self.ws_mut();
+                ws.link.pending.published(rev, &ws.store);
+                return Ok(());
+            }
             Event::Presence(items) => {
                 for peer in &items {
                     if peer.online && peer.environment_id != self.ws().environment {

@@ -23,7 +23,30 @@ pub(crate) struct Workflows {
     online: HashMap<String, String>,
 }
 
+fn retire_queries(pending: &mut HashMap<String, Query>, id: &str) -> Vec<String> {
+    let mut interrupted = Vec::new();
+    pending.retain(|_, request| {
+        if request.usage.as_deref() != Some(id) {
+            return true;
+        }
+        if let Some(task) = request.task.take() {
+            interrupted.push(task)
+        }
+        false
+    });
+    interrupted
+}
+
 impl Workflows {
+    pub fn retire_login(&mut self, id: &str) -> ResultOf<()> {
+        self.online.remove(id);
+        self.service
+            .send(WorkflowAction::ForgetUsage(id.to_owned()))?;
+        for task in retire_queries(&mut self.queries, id) {
+            self.respond(task, Err("The account changed. Refresh its usage.".into()))?;
+        }
+        Ok(())
+    }
     pub fn new(service: WorkflowService) -> Self {
         Self {
             service,
@@ -323,5 +346,56 @@ impl Controller {
             _ => return Err("Unsupported workflow request.".into()),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashMap, Query, retire_queries};
+
+    #[test]
+    fn replaced_account_reports_a_failed_waiter_and_retires_only_its_tickets() {
+        let mut pending = HashMap::from([
+            (
+                "one".into(),
+                Query {
+                    task: Some("waiting".into()),
+                    usage: Some("old".into()),
+                },
+            ),
+            (
+                "anonymous".into(),
+                Query {
+                    task: None,
+                    usage: Some("old".into()),
+                },
+            ),
+            (
+                "two".into(),
+                Query {
+                    task: Some("reader".into()),
+                    usage: Some("other".into()),
+                },
+            ),
+            (
+                "three".into(),
+                Query {
+                    task: Some("screen".into()),
+                    usage: None,
+                },
+            ),
+        ]);
+        assert_eq!(retire_queries(&mut pending, "old"), ["waiting"]);
+        assert!(retire_queries(&mut pending, "old").is_empty());
+        assert!(pending.remove("one").is_none());
+        assert!(pending.remove("anonymous").is_none());
+        assert_eq!(
+            pending.remove("two").unwrap().task.as_deref(),
+            Some("reader")
+        );
+        assert_eq!(
+            pending.remove("three").unwrap().task.as_deref(),
+            Some("screen")
+        );
     }
 }

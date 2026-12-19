@@ -61,13 +61,21 @@ impl Maintenance {
         self.attempted.clear();
     }
 
+    pub fn retire_login(&mut self, id: &str) {
+        self.readings.forget_connection(id);
+        self.checked.remove(id);
+        self.attempted.remove(id);
+        self.pending
+            .retain(|_, poll| poll.scope.connection_id.as_deref() != Some(id));
+    }
+
     pub fn reset(&mut self) {
         self.synced = false;
         self.accounts_changed();
         self.clear_workflows();
     }
 
-    pub fn live(&mut self, value: &Value, fleet: &Fleet) {
+    pub fn live(&mut self, value: &Value, fleet: &Fleet) -> bool {
         if self
             .readings
             .update_from(value.clone(), millis(), |id, provider| {
@@ -77,7 +85,9 @@ impl Maintenance {
             && let Some(id) = value["connectionId"].as_str()
         {
             self.checked.remove(id);
+            return true;
         }
+        false
     }
 
     pub fn clear_workflows(&mut self) {

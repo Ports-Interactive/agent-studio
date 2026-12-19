@@ -13,6 +13,9 @@ pub(crate) struct Inventory {
     again: bool,
     pub statuses: HashMap<String, Value>,
     updates: HashMap<String, Value>,
+    retired: HashMap<(String, String), u64>,
+    stale: bool,
+    awaiting_login: HashSet<String>,
 }
 
 impl Default for Inventory {
@@ -23,6 +26,9 @@ impl Default for Inventory {
             again: false,
             statuses: HashMap::new(),
             updates: HashMap::new(),
+            retired: HashMap::new(),
+            stale: false,
+            awaiting_login: HashSet::new(),
         }
     }
 }
@@ -31,16 +37,58 @@ impl Inventory {
     /// A remote edit can move a connection to a new profile before the next
     /// CLI check. Never advertise the previous account's login or usage.
     pub fn recheck_owners(&mut self, before: &Fleet, after: &Fleet) {
-        let same = |id: &str| {
-            before.connection(id).is_some_and(|old| {
-                after.connection(id) == Some(old)
-                    && before.owner(id).map(|a| a.provider) == after.owner(id).map(|a| a.provider)
-                    && before.environment(&old.environment_id)
-                        == after.environment(&old.environment_id)
-            })
-        };
-        self.statuses.retain(|id, _| same(id));
-        self.updates.retain(|id, _| same(id));
+        // A source edit can require a different on-disk profile even if
+        // the account's limits are still valid. Recheck only after its save.
+        self.stale |= self.busy;
+        self.awaiting_login
+            .retain(|id| after.connection(id).is_some());
+        self.awaiting_login.extend(
+            after
+                .connections
+                .iter()
+                .filter(|c| !before.same_login(after, &c.id))
+                .map(|c| c.id.clone()),
+        );
+        self.statuses.retain(|id, _| {
+            before.same_login(after, id)
+                && before.connection(id).is_some_and(|old| {
+                    after.connection(id) == Some(old)
+                        && old
+                            .extra
+                            .get("sharedContextConnectionId")
+                            .and_then(Value::as_str)
+                            .filter(|source| {
+                                before.connection(source).is_some()
+                                    || after.connection(source).is_some()
+                            })
+                            .is_none_or(|source| before.same_login(after, source))
+                })
+        });
+        let now = millis();
+        self.retired
+            .retain(|_, at| now.saturating_sub(*at) <= 180_000);
+        self.updates.retain(|id, value| {
+            if before.same_login(after, id) {
+                return true;
+            }
+            // A live record already queued by a retired child can arrive
+            // after a new profile gets the same connection id.
+            if let (Some(epoch), Some(at)) = (
+                value["epoch"].as_str(),
+                value["snapshot"]["checkedAt"].as_u64(),
+            ) {
+                self.retired
+                    .insert((id.clone(), epoch.into()), at.saturating_mul(1000));
+            }
+            false
+        });
+    }
+
+    fn accepts(&self, id: &str, value: &Value) -> bool {
+        !self.awaiting_login.contains(id)
+            && value["epoch"]
+                .as_str()
+                .is_some_and(|epoch| !self.retired.contains_key(&(id.into(), epoch.into())))
     }
 }
 
@@ -142,10 +190,12 @@ impl Controller {
     pub fn detected(&mut self, result: Detection) -> ResultOf<()> {
         self.inventory.busy = false;
         self.inventory.next = Some(Instant::now() + CHECK_ACCOUNTS);
-        if self.store.meta.fleet != result.fleet {
+        if std::mem::take(&mut self.inventory.stale) || self.store.meta.fleet != result.fleet {
+            self.inventory.again = false;
             self.refresh_accounts();
             return Ok(());
         }
+        self.inventory.awaiting_login.clear();
         self.inventory.statuses = result.statuses;
         if let Some(add) = Additions::plan(
             &self.store.meta,
@@ -186,7 +236,11 @@ impl Controller {
         {
             return Ok(());
         }
-        self.maintenance.live(&value, &self.store.meta.fleet);
+        if !self.inventory.accepts(&id, &value)
+            || !self.maintenance.live(&value, &self.store.meta.fleet)
+        {
+            return Ok(());
+        }
         self.flows.service.send(WorkflowAction::Usage {
             connection_id: id.clone(),
             snapshot: value["snapshot"].clone(),
@@ -224,7 +278,13 @@ mod tests {
 
     #[test]
     fn reassignment_retires_saved_login_and_usage_before_the_next_probe() {
-        let mut before = Fleet::default();
+        let mut before: Fleet = serde_json::from_value(json!({
+            "computers":[{"id":"pc","name":"Primary"}],
+            "environments":[{"id":"computer","computerId":"pc","platform":"linux","name":"Here"}],
+            "accounts":[{"id":"account","name":"Fixture","provider":"codex","purpose":"work"}],
+            "connections":[]
+        }))
+        .unwrap();
         let mut current = Inventory::default();
         for id in ["kept", "removed", "retargeted", "switched"] {
             before.connections.push(Connection {
@@ -245,5 +305,71 @@ mod tests {
         assert_eq!(current.statuses.len(), 1);
         assert_eq!(current.updates.len(), 1);
         assert!(current.statuses.contains_key("kept") && current.updates.contains_key("kept"));
+    }
+
+    #[test]
+    fn context_edits_recheck_the_profile_but_only_replacing_a_login_retires_its_meter() {
+        let original:Fleet=serde_json::from_value(json!({
+            "computers":[{"id":"pc","name":"Primary"}],
+            "environments":[{"id":"computer","computerId":"pc","platform":"linux","name":"Here"}],
+            "accounts":[
+                {"id":"account","name":"Fixture","provider":"codex","purpose":"work"},
+                {"id":"source","name":"Context","provider":"codex","purpose":"work"}
+            ],
+            "connections":[
+                {"id":"first","accountId":"account","profile":"isolated","environmentId":"computer"},
+                {"id":"second","accountId":"source","profile":"isolated","environmentId":"computer"}
+            ]
+        })).unwrap();
+        let mut inventory = Inventory {
+            busy: true,
+            ..Default::default()
+        };
+        let previous = json!({"epoch":"initial","snapshot":{"checkedAt":millis()/1000}});
+        for id in ["first", "second"] {
+            inventory
+                .statuses
+                .insert(id.into(), json!({"auth":"ready"}));
+            inventory.updates.insert(id.into(), previous.clone());
+        }
+        let mut context = original.clone();
+        context.accounts[0].name = "Renamed".into();
+        context.connections[0]
+            .extra
+            .insert("sharedContextConnectionId".into(), json!("second"));
+        inventory.recheck_owners(&original, &context);
+        assert!(inventory.stale);
+        assert!(!inventory.statuses.contains_key("first"));
+        assert!(inventory.statuses.contains_key("second"));
+        assert_eq!(inventory.updates.len(), 2);
+        assert!(inventory.accepts("first", &previous));
+        inventory
+            .statuses
+            .insert("first".into(), json!({"auth":"ready"}));
+        let mut replacement = context.clone();
+        replacement.connections[1]
+            .extra
+            .insert("terminalLogin".into(), json!(true));
+        inventory.recheck_owners(&context, &replacement);
+        assert!(
+            inventory.statuses.is_empty(),
+            "The dependent profile needs rechecking too"
+        );
+        assert!(inventory.updates.contains_key("first"));
+        assert!(!inventory.updates.contains_key("second"));
+        let fresh = json!({"epoch":"new","snapshot":{"checkedAt":millis()/1000}});
+        assert!(
+            !inventory.accepts("second", &fresh),
+            "The new profile is not saved yet"
+        );
+        inventory.recheck_owners(&replacement, &context);
+        assert!(
+            inventory.stale,
+            "A→B→A cannot authorize the original inspection"
+        );
+        inventory.awaiting_login.clear();
+        assert!(!inventory.accepts("second", &previous));
+        assert!(inventory.accepts("second", &fresh));
+        assert!(inventory.accepts("first", &previous));
     }
 }

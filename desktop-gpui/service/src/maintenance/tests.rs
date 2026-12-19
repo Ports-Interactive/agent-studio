@@ -154,3 +154,51 @@ fn idle_cache_requires_the_local_setting_and_follows_the_parked_process() {
     m.remove(&chat.id);
     assert!(m.own.is_empty());
 }
+
+#[test]
+fn changed_account_cannot_continue_via_an_old_probe_but_its_peer_can() {
+    let now = millis();
+    let mut m = Maintenance::default();
+    let chat = limited(now);
+    let mut peer = chat.clone();
+    peer.settings.connection_id = Some("peer".into());
+    for owner in [&chat, &peer] {
+        let id = owner.settings.connection_id.clone().unwrap();
+        m.pending.insert(
+            id.clone(),
+            Poll {
+                scope: scope(&owner.settings),
+                revision: None,
+                requested_at: now,
+            },
+        );
+        m.attempted.insert(id.clone(), now);
+        m.checked.insert(id.clone(), now);
+        m.readings.insert(
+            &scope(&owner.settings),
+            quota::UsageSnapshot {
+                provider: Provider::Codex,
+                connection_id: Some(id),
+                checked_at: now / 1000,
+                ..Default::default()
+            },
+        );
+    }
+    let response = |id: &str| {
+        Ok(json!(quota::UsageSnapshot {
+            provider: Provider::Codex,
+            connection_id: Some(id.into()),
+            checked_at: now / 1000,
+            detail: "New reading".into(),
+            ..Default::default()
+        }))
+    };
+    m.retire_login("account");
+    assert!(!m.answered("account", &response("account")));
+    assert!(m.answered("peer", &response("peer")));
+    assert!(!m.checked.contains_key("account") && !m.attempted.contains_key("account"));
+    assert!(m.checked.contains_key("peer") && m.attempted.contains_key("peer"));
+    assert!(m.readings.get(&scope(&chat.settings)).is_none());
+    assert_eq!(m.step(&chat, "account", now), quota::ContinueStep::Read);
+    assert_eq!(m.step(&peer, "peer", now), quota::ContinueStep::Send);
+}

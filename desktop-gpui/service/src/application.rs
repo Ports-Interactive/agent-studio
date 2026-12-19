@@ -291,7 +291,11 @@ impl Controller {
                 if shared.is_some() && before.fleet != self.store.meta.fleet {
                     self.inventory
                         .recheck_owners(&before.fleet, &self.store.meta.fleet);
-                    self.maintenance.accounts_changed();
+                    for id in before.fleet.retired_logins(&self.store.meta.fleet) {
+                        self.maintenance.retire_login(&id);
+                        self.flows.retire_login(&id)?;
+                    }
+                    self.advertise()?;
                     self.refresh_accounts();
                 }
             }

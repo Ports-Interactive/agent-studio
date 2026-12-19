@@ -656,7 +656,8 @@ impl Picker {
                 ));
             }
         }
-        if self.icon_only || self.tooltip.is_some() {
+        // A stationary pointer over the trigger must not cover the open menu.
+        if !open && (self.icon_only || self.tooltip.is_some()) {
             let tip = if let Some(tooltip) = &self.tooltip {
                 tooltip.clone()
             } else if self.label == name {

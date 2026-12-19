@@ -7,6 +7,7 @@ pub mod compaction;
 pub mod content;
 mod drafts;
 mod encoding;
+pub mod gallery;
 pub mod instructions;
 pub mod providers;
 pub mod replies;

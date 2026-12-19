@@ -614,6 +614,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--sidebar-keys')) {
+        const { viewerKeys } = await import('../src/workspace/sidebar/keys.mjs');
+        await viewerKeys({ relay, name, page, until, state, press: button, shot: screen, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--sidebar-groups')) {
         const { viewerGroups } = await import('../src/workspace/sidebar/groups.mjs');
         await viewerGroups({ desktop, page, button, until, screen, name });

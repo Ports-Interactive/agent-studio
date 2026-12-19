@@ -734,6 +734,20 @@ async function paired() {
       await prepareVersions({ relay, press, send, attachments, until });
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--sidebar-keys')) {
+      assert(!fixture && !historyData && dir === join(out, 'workspace'),
+        'Requires a new isolated sidebar fixture');
+      if (!process.argv.includes('--web-only')) {
+        const { nativeKeys } = await import('../src/workspace/sidebar/keys.mjs');
+        await nativeKeys({ env, profile, out, pid, handle, relay, press, type, input, shot,
+          state: () => frame.state,
+          focused: async () => (await desktop.focused(handle)).some(w => w.window === handle),
+          until: async (...args) => { await until(...args); return frame.state; } });
+      }
+      if (!process.argv.includes('--native-only'))
+        await exerciseViewer({ relay, out, until, press, send, saved, shot });
+      return;
+    }
     if (process.argv.includes('--interruptions')) {
       assert(!fixture && dir === join(out, 'workspace'), 'Requires a new disposable profile');
       const { interruptions } = await import('./unclaimed.mjs');
@@ -1445,6 +1459,7 @@ try {
     process.argv.includes('--paired-limits') ||
     process.argv.includes('--sidebar') ||
     process.argv.includes('--sidebar-groups') ||
+    process.argv.includes('--sidebar-keys') ||
     process.argv.includes('--appearance-product') ||
     process.argv.includes('--drawer') ||
     process.argv.includes('--reading') ||
@@ -1654,6 +1669,7 @@ try {
         '--paired-limits',
         '--sidebar',
         '--sidebar-groups',
+        '--sidebar-keys',
         '--appearance-product',
         '--drawer',
         '--reading',

@@ -246,8 +246,7 @@ impl Studio {
                         event => r.view.update(cx, |v, cx| v.accept(event, cx)),
                     }
                     if resized {
-                        s.stop_scroll();
-                        s.chat().scroll.pause_following_tail();
+                        s.hold_reading_position();
                     }
                     cx.notify();
                     true

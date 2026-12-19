@@ -159,6 +159,7 @@ impl Studio {
             list.splice(count..before, 0);
         }
         if send {
+            self.chat().preserve_position.set(false);
             list.set_follow_mode(FollowMode::Tail);
             list.scroll_to_end();
         }

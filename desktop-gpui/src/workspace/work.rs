@@ -148,8 +148,7 @@ impl Studio {
             }
             Event::Resize { chat_id } => {
                 if self.ws().active == *chat_id {
-                    self.stop_scroll();
-                    self.chat().scroll.pause_following_tail();
+                    self.hold_reading_position();
                 }
             }
             Event::Changed { chat_id, .. } => {

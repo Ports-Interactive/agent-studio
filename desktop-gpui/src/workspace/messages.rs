@@ -65,6 +65,18 @@ fn workflow_update(text: &str) -> String {
 pub(super) use crate::prose::markdown;
 
 impl Studio {
+    // A short list can re-engage tail following between two layout passes,
+    // before the replacement content has actually been measured. Hold the
+    // list in normal mode until its new visible rows have been painted.
+    pub(super) fn hold_reading_position(&mut self) {
+        self.stop_scroll();
+        let view = self.chat();
+        view.preserve_position.set(true);
+        view.scroll.set_follow_mode(FollowMode::Normal);
+        #[cfg(target_family = "wasm")]
+        view.bar.invalidate();
+    }
+
     pub(super) fn feed(&self, width: f32, compact: bool, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
@@ -135,7 +147,29 @@ impl Studio {
             .element(self.chat_size, ws.active_run().is_some());
         #[cfg(not(target_family = "wasm"))]
         let bar = base::Scrollbar::vertical(state);
+        let hold = self.chat().preserve_position.clone();
         root.child(items)
+            .when(hold.get(), |d| {
+                let list = state.clone();
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            if hold.replace(false) {
+                                let at = list.logical_scroll_top();
+                                let bottom = list.is_scrolled_to_end() == Some(true);
+                                list.set_follow_mode(FollowMode::Tail);
+                                if !bottom {
+                                    list.scroll_to(at);
+                                }
+                                window.request_animation_frame();
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .child(self.scroll_input(cx))
             .child(bar)
             .when(!state.is_following_tail(), |d| {

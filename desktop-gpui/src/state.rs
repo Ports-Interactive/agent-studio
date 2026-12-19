@@ -61,6 +61,7 @@ pub(super) struct Chat {
     pub title: String,
     pub turns: Vec<Exchange>,
     pub scroll: ListState,
+    pub preserve_position: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(target_family = "wasm")]
     pub bar: browser::WebScroll,
     pub draft: String,
@@ -99,6 +100,7 @@ impl Chat {
             #[cfg(target_family = "wasm")]
             bar: browser::WebScroll::new(scroll.clone()),
             scroll,
+            preserve_position: Default::default(),
             draft: String::new(),
             run: None,
             queue: VecDeque::new(),

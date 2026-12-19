@@ -700,6 +700,7 @@ impl Studio {
         let ws = self.ws();
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
+        let feed = probe.as_ref().map(|_| self.chat().scroll.clone());
         let report=probe.as_ref().map(|_|json!({
             "screens":ws.shelf_view().map(|v|v.read(cx).report()),
             "reports":ws.reports.as_ref().map(|r|r.view.read(cx).report()),
@@ -743,7 +744,11 @@ impl Studio {
             move |_, _, window, _| {
                 let mut report = report;
                 finish(report.as_mut());
-                if let (Some(probe), Some(report)) = (probe, report) {
+                if let (Some(probe), Some(mut report), Some(feed)) = (probe, report, feed) {
+                    let (position, max) = scroll::limits(&feed);
+                    let at = feed.logical_scroll_top();
+                    report["feed"] = json!({"position":position, "max":max, "tail":feed.is_following_tail(),
+                        "first":at.item_ix, "offset":f32::from(at.offset_in_item)});
                     probe.paint(report, window);
                 }
                 #[cfg(target_family = "wasm")]

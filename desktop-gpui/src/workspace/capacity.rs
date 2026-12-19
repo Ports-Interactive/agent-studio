@@ -327,7 +327,7 @@ impl Studio {
                 let lane = if keys.is_empty() {
                     None
                 } else {
-                    self.pc_mail_rows(&keys, cx)
+                    self.pc_mail_rows(&keys, w, cx)
                 };
                 owner.update(cx, |v, cx| {
                     v.labels(names, cx);

@@ -132,6 +132,12 @@ impl Studio {
         shelf.binding = binding;
         shelf.view = Some(view);
         self.ws().screen_hosts(cx);
+        // As in the desktop sidebar, initialize the count from this
+        // installation alone. Other hosts are read when the shelf opens.
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(view) = self.ws().shelf_view() {
+            view.update(cx, |v, cx| v.request_choices(&self.ws().environment, cx));
+        }
         let read = device_prefs::Store::device().read(FOLDS);
         cx.spawn(async move |weak, app| {
             let result = read.await;

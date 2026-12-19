@@ -162,15 +162,17 @@ impl Studio {
     ) {
         let keyboard = at.is_none() && self.ws().nav.keyboard;
         let pos = at.unwrap_or_else(|| {
-            let scroll = self.ws().nav.scroll[self.history as usize]
-                .0
-                .borrow()
-                .base_handle
-                .clone();
+            let scroll = &self.ws().nav.scroll[self.history as usize];
             let bounds = scroll.bounds();
+            let list = self.ws().navigation_rows(self.history, cx);
+            let layout = list.layout(w);
+            let y = layout
+                .slots
+                .get(index)
+                .map_or(px(0.), |slot| slot.top + slot.height * 0.75);
             point(
                 bounds.left() + zoom_px(42.),
-                bounds.top() + scroll.offset().y + rows::row_height() * (index as f32 + 0.75),
+                bounds.top() + scroll.offset().y + y,
             )
         });
         self.nav_cursor(index, keyboard);

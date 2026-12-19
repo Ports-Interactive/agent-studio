@@ -12,28 +12,26 @@ impl MailLane {
     /// List coordinates include padding, virtual rows and fractional scrolling.
     /// Only participating rows need to be supplied, even for a very large list.
     pub fn new<'a>(
-        scroll: &UniformListScrollHandle,
-        height: Pixels,
-        rows: impl Iterator<Item = (usize, &'a str, bool, bool)>,
+        scroll: &ScrollHandle,
+        rows: impl Iterator<Item = (Pixels, Pixels, &'a str, bool, bool)>,
     ) -> Self {
-        let scroll = scroll.0.borrow().base_handle.clone();
         let bounds = scroll.bounds();
         let pos = |value: Pixels| f64::from(f32::from(value));
         let mut ends = HashMap::new();
         if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
-            for (index, id, pinned, active) in rows {
+            for (row_top, height, id, pinned, active) in rows {
                 let left = bounds.left() + if pinned { px(0.) } else { zoom_px(16.) };
                 let x = if active {
                     left
                 } else {
                     left + control_px(7.) - zoom_px(1.)
                 };
-                let top = bounds.top() + scroll.offset().y + height * index as f32;
+                let top = bounds.top() + scroll.offset().y + row_top;
                 let end = End::row(
                     pos(x),
                     pos(left),
                     pos(top),
-                    pos(height - zoom_px(1.)),
+                    pos(height),
                     pos(bounds.top()),
                     pos(bounds.bottom()),
                 );

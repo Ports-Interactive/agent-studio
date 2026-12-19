@@ -284,6 +284,22 @@ export async function nativeImageDraft({ until, state, press, type, input, shot 
     'Image-only draft row',
   );
   const image = ids()[0];
+  await press('composer-text');
+  await type('A');
+  await until(
+    (s) => s.draft === 1 && s.attachments && s.composition.scratches === 1 && ids()[0] === image,
+    'Adding text keeps the image draft in place',
+  );
+  input('backspace');
+  await until(
+    (s) =>
+      !s.draft &&
+      s.attachments &&
+      s.composition.scratches === 1 &&
+      ids().length === 1 &&
+      ids()[0] === image,
+    'Removing the last character restores the image-only title',
+  );
   input('new');
   await until(
     (s) => !s.attachments && !s.draft && s.composition.scratch && s.controls[image],

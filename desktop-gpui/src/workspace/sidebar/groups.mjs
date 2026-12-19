@@ -18,6 +18,21 @@ const ordered = (s, ...keys) =>
     (k, i) => s.controls[k]?.[1] > 0 && (!i || s.controls[k][1] > s.controls[keys[i - 1]][1]),
   );
 
+function assertRhythm(s, first, second, computer, touch) {
+  const near = (got, expected, what) =>
+    assert(Math.abs(got - expected) <= 1, `${what} was ${got}px, expected ${expected}px`);
+  const [, section, , sectionHeight] = s.controls[pins];
+  const [, y0, , height] = s.controls[first];
+  const [, y1] = s.controls[second];
+  const [, y2, , computerHeight] = s.controls[computer];
+  near(sectionHeight, touch ? 44 : 28, 'Pinned heading');
+  near(y0 - section, sectionHeight, 'First pinned row');
+  near(height, touch ? 44 : 30, 'Pinned row hit height');
+  near(y1 - y0, height + 1, 'Pinned row spacing');
+  near(y2 - y1, height + 14, 'Computer margin');
+  near(computerHeight, sectionHeight, 'Computer hit height');
+}
+
 async function publish(peer, edits) {
   const { revision } = await peer.call('v1/state/revision');
   const result = await peer.call('v1/state/patch', { revision, ...edits });
@@ -262,6 +277,7 @@ export async function nativeGroups({ service, press, until, shot, input, type, s
   );
   const liveRows = Object.keys(initial.controls).filter((key) => /^open-[a-f0-9-]{36}$/.test(key));
   assert(liveRows.length < f.queue.length, 'Inactive rows should stay virtual');
+  assertRhythm(initial, f.pinA, f.pinB, f.a, false);
   await shot('groups-initial');
   const cursor = async (key, index) => {
     input(key);
@@ -373,10 +389,11 @@ export async function viewerGroups({ desktop, page, button: press, until, screen
   const f = desktop.groups;
   await until((s) => s.chats === f.total, 'Read every conversation page', 90000);
   await press('open-nav');
-  await until(
+  const synced = await until(
     (s) => ordered(s, f.pinB, f.pinA, f.b, f.stand, f.another),
     'Receive desktop pin and computer order',
   );
+  assertRhythm(synced, f.pinB, f.pinA, f.b, true);
   await screen('groups-synced');
   await edgeDrag(f, page, press, until, screen);
   await press(f.b);

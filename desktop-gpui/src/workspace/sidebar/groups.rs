@@ -74,6 +74,7 @@ impl Entry {
 pub(super) struct Navigation {
     pub(super) rows: Vec<Entry>,
     pub(super) count: [usize; 2],
+    pub(super) geometry: RefCell<Option<Rc<geometry::Layout>>>,
     stamp: (u64, u64, bool),
     pub(super) expires: u64,
 }
@@ -232,11 +233,14 @@ impl Workspace {
     }
 
     pub(super) fn navigation_rows(&self, history: bool, cx: &App) -> Rc<Navigation> {
-        let stamp = (
-            self.store.navigation_revision(),
-            self.drafts.revision(),
-            history,
-        );
+        let drafts = if history {
+            0
+        } else if self.query.is_empty() {
+            self.drafts.navigation_revision()
+        } else {
+            self.drafts.revision()
+        };
+        let stamp = (self.store.navigation_revision(), drafts, history);
         let now = millis();
         if let Some(v) = self.nav_index.0.borrow().as_ref()
             && v.stamp == stamp
@@ -257,6 +261,7 @@ impl Workspace {
         let mut output = Navigation {
             rows: vec![],
             count: [0, 0],
+            geometry: Default::default(),
             stamp,
             expires: self.calendar.next_day(now).unwrap_or(u64::MAX),
         };
@@ -392,8 +397,12 @@ impl Workspace {
                     })
                 })
                 .collect::<Vec<_>>();
-            drafts
-                .sort_by_key(|d| std::cmp::Reverse(d.scratch.as_ref().map_or(0, |s| s.created_at)));
+            // A HashMap can rebucket on an unrelated draft insertion.
+            // Preserve a stable order even for simultaneous creation times.
+            drafts.sort_by(|a, b| {
+                let time = |d: &domain::Draft| d.scratch.as_ref().map_or(0, |s| s.created_at);
+                time(b).cmp(&time(a)).then_with(|| a.id().cmp(b.id()))
+            });
             for d in drafts {
                 let Some(s) = d.scratch.as_ref() else {
                     continue;

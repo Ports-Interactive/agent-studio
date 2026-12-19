@@ -5,7 +5,7 @@ pub(in crate::workspace) struct Navigator {
     pub(super) drawer: gesture::Drawer,
     pub(in crate::workspace) mode: FocusHandle,
     pub(super) tab: FocusHandle,
-    pub(super) scroll: [UniformListScrollHandle; 2],
+    pub(super) scroll: [base::VirtualListScrollHandle; 2],
     pub(super) index: usize,
     pub(super) keyboard: bool,
     pub(super) clock: std::cell::Cell<Option<u64>>,
@@ -22,7 +22,7 @@ impl Navigator {
             drawer: gesture::Drawer::new(cx),
             mode: cx.focus_handle(),
             tab: cx.focus_handle(),
-            scroll: std::array::from_fn(|_| UniformListScrollHandle::new()),
+            scroll: std::array::from_fn(|_| base::VirtualListScrollHandle::new()),
             index: 0,
             keyboard: false,
             clock: Default::default(),
@@ -37,7 +37,7 @@ impl Navigator {
 impl Studio {
     pub(in crate::workspace) fn nav_report(&self, w: &Window) -> Value {
         let nav = &self.ws().nav;
-        json!({"drawer":nav.drawer.report(w),"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"history":self.history,"searching":nav.search.pending(),"motion":self.look.sidebar_motion()})
+        json!({"drawer":nav.drawer.report(w),"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"draftLayout":self.ws().drafts.navigation_revision(),"history":self.history,"searching":nav.search.pending(),"motion":self.look.sidebar_motion()})
     }
     pub(super) fn toggle_section(&mut self, key: &str, cx: &mut Context<Self>) {
         let ws = self.ws_mut();

@@ -8,6 +8,7 @@ mod movement;
 mod search;
 
 mod drag;
+mod geometry;
 mod gesture;
 mod groups;
 mod input;
@@ -22,6 +23,7 @@ impl Studio {
     pub(super) fn pc_mail_rows(
         &self,
         keys: &HashSet<&str>,
+        w: &Window,
         cx: &App,
     ) -> Option<crate::capacity::MailLane> {
         let ws = self.ws();
@@ -39,6 +41,7 @@ impl Studio {
                 .push(id);
         }
         let active = (ws.page == Page::Chats).then(|| ws.repos.index.lead(&ws.active));
+        let geometry = entries.layout(w);
         let rows = entries
             .rows
             .iter()
@@ -48,18 +51,19 @@ impl Studio {
                     return None;
                 };
                 Some((
-                    i,
+                    geometry.slots[i],
                     participants.get(id.as_str())?,
                     pinned.is_some(),
                     active == Some(id.as_str()),
                 ))
             })
-            .flat_map(|(i, members, pinned, current)| {
-                members.iter().map(move |&id| (i, id, pinned, current))
+            .flat_map(|(slot, members, pinned, current)| {
+                members
+                    .iter()
+                    .map(move |&id| (slot.top, slot.height, id, pinned, current))
             });
         Some(crate::capacity::MailLane::new(
-            &ws.nav.scroll[self.history as usize],
-            rows::row_height(),
+            ws.nav.scroll[self.history as usize].base_handle(),
             rows,
         ))
     }
@@ -289,6 +293,20 @@ impl Studio {
                     self.action("Screens", "Screens", cx, Self::open_shelf)
                         .role(Role::Tab)
                         .aria_selected(current)
+                        .when_some(count, |b, n| {
+                            b.aria_description(if n == 1 {
+                                "1 screen".to_owned()
+                            } else {
+                                format!("{n} screens")
+                            })
+                            .when_some(
+                                ws.inspect.as_ref(),
+                                |b, probe| {
+                                    b.relative()
+                                        .child(probe.bounds(format!("screen-count-{n}").into()))
+                                },
+                            )
+                        })
                         .when(current, |b| b.track_focus(&ws.nav.tab))
                         .tab_stop(current)
                         .h_full()
@@ -378,36 +396,68 @@ impl Studio {
                     if self.history && entries.expires != u64::MAX {
                         sidebox = sidebox.child(motion::when_painted(Some(entries.expires), cx));
                     }
-                    let entity = cx.entity();
-                    sidebox = sidebox.child(
-                        uniform_list(
-                            "conversation-rows",
-                            entries.rows.len(),
-                            move |indices, _, app| {
-                                entity.update(app, |s, cx| {
-                                    indices
-                                        .filter_map(|index| {
-                                            entries
-                                                .rows
-                                                .get(index)
-                                                .map(|entry| s.row_entry(entry, index, tight, cx))
-                                        })
-                                        .collect::<Vec<_>>()
+                    let layout = entries.layout(w);
+                    let scroll = &ws.nav.scroll[self.history as usize];
+                    let list = base::v_virtual_list(
+                        cx.entity(),
+                        "conversation-rows",
+                        layout.sizes.clone(),
+                        move |s, indices, _, cx| {
+                            indices
+                                .map(|index| {
+                                    let slot = layout.slots[index];
+                                    let row = s.row_entry(
+                                        &entries.rows[index],
+                                        index,
+                                        tight,
+                                        slot.height,
+                                        cx,
+                                    );
+                                    if slot.inset > px(0.) {
+                                        div()
+                                            .w_full()
+                                            .h(layout.sizes[index].height)
+                                            .pt(slot.inset)
+                                            .child(row)
+                                    } else {
+                                        row
+                                    }
                                 })
-                            },
-                        )
-                        .opacity(alpha)
-                        .track_scroll(&ws.nav.scroll[self.history as usize])
-                        .track_focus(&ws.nav.focus)
-                        .tab_index(0)
-                        .on_key_down(
-                            cx.listener(|s, e: &KeyDownEvent, w, cx| s.navigation_key(e, w, cx)),
-                        )
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .mt(zoom_px(if short { 5. } else { 11. })),
-                    );
+                                .collect()
+                        },
+                    )
+                    .track_scroll(scroll);
+                    let bar = base::Scrollbar::vertical(scroll);
+                    let phone = touch_controls();
+                    let bar = if phone {
+                        bar
+                    } else {
+                        bar.mode(base::ScrollbarMode::Always).viewport_from_layout()
+                    };
+                    sidebox =
+                        sidebox.child(
+                            div()
+                                .id("conversation-list")
+                                .role(Role::Group)
+                                .aria_label(if self.history {
+                                    "Conversation history"
+                                } else {
+                                    "Active conversations"
+                                })
+                                .opacity(alpha)
+                                .relative()
+                                .track_focus(&ws.nav.focus)
+                                .tab_index(0)
+                                .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                                    s.navigation_key(e, w, cx)
+                                }))
+                                .flex_1()
+                                .min_h_0()
+                                .mt(zoom_px(if short { 5. } else { 12. }))
+                                .when(!phone, |d| d.mr(zoom_px(-4.)).pr(zoom_px(11.)))
+                                .child(list)
+                                .child(bar),
+                        );
                 }
             }
         }

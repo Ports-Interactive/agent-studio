@@ -142,6 +142,7 @@ pub struct Drafts {
     cleared: HashMap<String, (u64, Option<u64>)>,
     stamp: u64,
     revision: u64,
+    navigation: u64,
     edited: HashMap<String, u64>,
 }
 impl Drafts {
@@ -190,6 +191,27 @@ impl Drafts {
     }
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+    /// The unfiltered sidebar reads scratch text on paint. Its layout and
+    /// ordering depend only on membership, creation time and destination.
+    /// Search uses the full revision since typing can also change a match.
+    pub fn navigation_revision(&self) -> u64 {
+        self.navigation
+    }
+
+    fn track_position(&mut self, key: &str, next: Option<&Scratch>) {
+        fn place(s: &Scratch) -> (&str, Option<&Location>, u64, bool) {
+            (
+                &s.computer_id,
+                s.location.as_ref(),
+                s.created_at,
+                s.extra.contains_key("workflow"),
+            )
+        }
+        let old = self.get(key).and_then(|d| d.scratch.as_ref());
+        if old.map(place) != next.map(place) {
+            self.navigation += 1;
+        }
     }
     fn known_at(&self, key: &str) -> u64 {
         self.get(key)
@@ -250,6 +272,14 @@ impl Drafts {
             .and_then(|d| d.shared)
             .or_else(|| self.cleared.get(key).and_then(|v| v.1));
         let extra = details.unwrap_or_else(|| old.map(|d| d.extra.clone()).unwrap_or_default());
+        self.track_position(
+            key,
+            if text.is_empty() {
+                None
+            } else {
+                scratch.as_ref()
+            },
+        );
         self.stamp = self.stamp.saturating_add(1).max(now);
         self.revision += 1;
         self.edited.insert(key.to_owned(), self.revision);
@@ -290,6 +320,7 @@ impl Drafts {
             if self.cleared.get(&key) == Some(&(at, shared)) {
                 return Ok(false);
             }
+            self.track_position(&key, None);
             self.items.remove(&key);
             self.cleared.insert(key, (at, shared));
         } else {
@@ -299,6 +330,7 @@ impl Drafts {
             if self.get(&key) == Some(&item) {
                 return Ok(false);
             }
+            self.track_position(&key, item.scratch.as_ref());
             self.cleared.remove(&key);
             self.items.insert(key, Arc::new(item));
         }
@@ -357,6 +389,89 @@ impl Drafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_keeps_sidebar_structure_and_preserves_live_scratch_labels() {
+        let mut drafts = Drafts::default();
+        let key = format!("scratch:{}", new_id());
+        let chat = format!("chat:{}", new_id());
+        for text in ["A", "A longer draft", ""] {
+            assert!(drafts.set(&chat, text.into(), None, 10));
+            assert_eq!(drafts.navigation_revision(), 0);
+            assert_eq!(drafts.text(&chat), text);
+        }
+        let mut scratch = Scratch {
+            computer_id: "a".into(),
+            created_at: 100,
+            ..Default::default()
+        };
+        assert!(drafts.set(&key, "Before".into(), Some(scratch.clone()), 10));
+        let layout = drafts.navigation_revision();
+        assert!(layout > 0);
+        let search = drafts.revision();
+        assert!(drafts.set(&key, "\nNew title\nMore".into(), Some(scratch.clone()), 20));
+        assert_eq!(drafts.navigation_revision(), layout);
+        assert!(drafts.revision() > search);
+        assert_eq!(drafts.latest().unwrap().title(), "New title");
+        let mut change = |s: &Scratch, structural: bool| {
+            let before = drafts.navigation_revision();
+            assert!(drafts.set(&key, "Text".into(), Some(s.clone()), 25));
+            assert_eq!(drafts.navigation_revision() > before, structural);
+        };
+        scratch.extra.insert("branch".into(), json!("feature"));
+        change(&scratch, false);
+        scratch.computer_id = "b".into();
+        change(&scratch, true);
+        scratch.location = Some(Location {
+            computer_id: "b".into(),
+            environment_id: "wsl".into(),
+            ..Default::default()
+        });
+        change(&scratch, true);
+        scratch.location.as_mut().unwrap().path = "/work".into();
+        change(&scratch, true);
+        scratch.created_at += 1;
+        change(&scratch, true);
+        scratch.extra.insert("workflow".into(), json!({}));
+        change(&scratch, true);
+        scratch.extra.remove("workflow");
+        change(&scratch, true);
+        let before = drafts.navigation_revision();
+        assert!(drafts.set(&key, String::new(), Some(scratch), 50));
+        assert!(drafts.navigation_revision() > before);
+        assert!(drafts.latest().is_none());
+    }
+    #[test]
+    fn synced_drafts_invalidate_layout_only_when_membership_or_place_changes() {
+        let mut drafts = Drafts::default();
+        let key = format!("scratch:{}", new_id());
+        let incoming = |at: u64, host: &str, text: &str| {
+            json!({
+                "key":key,"updatedAt":at,"text":text,
+                "scratch":{"computerId":host,"createdAt":10}
+            })
+        };
+        assert!(drafts.received(incoming(20, "A", "alpha")).unwrap());
+        let initial = drafts.navigation_revision();
+        assert!(initial > 0);
+        assert!(drafts.received(incoming(30, "A", "beta")).unwrap());
+        assert_eq!(drafts.navigation_revision(), initial);
+        assert_eq!(drafts.latest().unwrap().title(), "beta");
+        assert!(drafts.received(incoming(40, "B", "beta")).unwrap());
+        let moved = drafts.navigation_revision();
+        assert!(moved > initial);
+        assert!(!drafts.received(incoming(25, "A", "stale")).unwrap());
+        assert_eq!(drafts.navigation_revision(), moved);
+        assert!(
+            drafts
+                .received(json!({"key":key,"updatedAt":55,"cleared":true}))
+                .unwrap()
+        );
+        assert!(drafts.navigation_revision() > moved);
+        assert!(drafts.latest().is_none());
+        let removed = drafts.navigation_revision();
+        assert!(drafts.received(incoming(60, "B", "again")).unwrap());
+        assert!(drafts.navigation_revision() > removed);
+    }
     #[test]
     fn selecting_another_reference_with_the_same_text_is_a_local_draft_edit() {
         let mut drafts = Drafts::default();

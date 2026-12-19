@@ -7,6 +7,7 @@ pub(super) struct Drag {
     scope: String,
     start: Point<Pixels>,
     y: Pixels,
+    height: Pixels,
     history: bool,
     from: usize,
     to: usize,
@@ -50,6 +51,7 @@ impl Studio {
             scope: scope.into(),
             start: pos,
             y: pos.y,
+            height: px(0.),
             history,
             from: index,
             to: index,
@@ -94,11 +96,9 @@ impl Studio {
         }
         d.active = true;
         d.y = pos.y;
-        let scroll = self.ws().nav.scroll[self.history as usize]
-            .0
-            .borrow()
-            .base_handle
-            .clone();
+        let scroll = &self.ws().nav.scroll[self.history as usize];
+        let layout = list.layout(w);
+        d.height = layout.slots[d.from].height;
         let bounds = scroll.bounds();
         let edge = zoom_px(40.).min(bounds.size.height / 3.);
         let t = Instant::now();
@@ -128,14 +128,14 @@ impl Studio {
                 });
             }
         }
-        let landing = (pos.y - bounds.top() - scroll.offset().y) / rows::row_height();
+        let landing = pos.y - bounds.top() - scroll.offset().y;
         let indices = peers(&list, d.space, &d.scope).collect::<Vec<_>>();
         if indices.is_empty() {
             cx.notify();
             return;
         }
-        let next = indices.partition_point(|&idx| idx as f32 + 0.5 < landing);
-        let slot = if landing > d.from as f32 + 0.5 {
+        let next = indices.partition_point(|&idx| layout.slots[idx].middle() < landing);
+        let slot = if landing > layout.slots[d.from].middle() {
             next.saturating_sub(1)
         } else {
             next
@@ -225,19 +225,18 @@ impl Studio {
                         if ws.panel.is_some() || ws.workflow_mode() {
                             return;
                         }
-                        let scroll = ws.nav.scroll[s.history as usize]
-                            .0
-                            .borrow()
-                            .base_handle
-                            .clone();
+                        let scroll = &ws.nav.scroll[s.history as usize];
                         let bounds = scroll.bounds();
                         if !bounds.contains(&e.start_position) {
                             return;
                         }
-                        let index = ((e.start_position.y - bounds.top() - scroll.offset().y)
-                            / rows::row_height())
-                        .floor() as usize;
                         let list = ws.navigation_rows(s.history, cx);
+                        let Some(index) = list
+                            .layout(w)
+                            .row_at(e.start_position.y - bounds.top() - scroll.offset().y)
+                        else {
+                            return;
+                        };
                         let Some(row) = list.rows.get(index) else {
                             return;
                         };
@@ -265,11 +264,7 @@ impl Studio {
         let ws = self.ws();
         let d = ws.nav.drag.as_ref().filter(|d| d.active)?;
         let p = palette();
-        let scroll = ws.nav.scroll[d.history as usize]
-            .0
-            .borrow()
-            .base_handle
-            .clone();
+        let scroll = &ws.nav.scroll[d.history as usize];
         let bounds = scroll.bounds();
         let label_text = ws
             .store
@@ -280,9 +275,9 @@ impl Studio {
             row()
                 .absolute()
                 .left(bounds.left())
-                .top(d.y - rows::row_height() / 2.)
+                .top(d.y - d.height / 2.)
                 .w(bounds.size.width)
-                .h(rows::row_height())
+                .h(d.height)
                 .rounded(radius(7.))
                 .border_1()
                 .border_color(rgb(p.strong))

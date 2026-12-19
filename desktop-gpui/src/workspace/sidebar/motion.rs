@@ -2,7 +2,7 @@
 //! fixed measured bounds. A stationary mark requests no animation frames.
 use super::*;
 
-// A uniform list also builds its first item for measurement. Request
+// A virtual list also builds its first item for measurement. Request
 // frames and arm the shared clock only from real, unclipped paints.
 pub(super) fn when_painted(due: Option<u64>, cx: &Context<Studio>) -> impl IntoElement + use<> {
     let entity = cx.weak_entity();

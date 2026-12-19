@@ -1,9 +1,6 @@
 use super::*;
 use studio_usage as quota;
 
-pub(super) fn row_height() -> Pixels {
-    control_px(if touch_controls() { 45. } else { 31. })
-}
 pub(in crate::workspace) fn limit_mark(left: u8, size: f32) -> Div {
     let p = palette();
     let bg = div()
@@ -70,7 +67,14 @@ impl Studio {
         ws.nav.alarm.replace(Some(task));
     }
 
-    fn reminder_row(&self, id: &str, reset: bool, index: usize, cx: &Context<Self>) -> Div {
+    fn reminder_row(
+        &self,
+        id: &str,
+        reset: bool,
+        index: usize,
+        height: Pixels,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = palette();
         let ws = self.ws();
         let Some(c) = ws.store.get(id) else {
@@ -111,7 +115,7 @@ impl Studio {
                             div()
                                 .absolute()
                                 .left_0()
-                                .top((rows::row_height() - zoom_px(18.)) / 2.)
+                                .top((height - zoom_px(18.)) / 2.)
                                 .w(zoom_px(3.))
                                 .h(zoom_px(16.))
                                 .bg(rgb(p.accent_strong))
@@ -312,11 +316,12 @@ impl Studio {
         entry: &Entry,
         index: usize,
         tight: bool,
+        height: Pixels,
         cx: &Context<Self>,
     ) -> Div {
         let p = palette();
         let ws = self.ws();
-        let mut base = div().w_full().h(row_height()).relative();
+        let mut base = div().w_full().h(height).relative();
         let nav = &ws.nav;
         if nav.keyboard && index == nav.index {
             base = base
@@ -356,11 +361,9 @@ impl Studio {
                         .child(label(*name, 11., p.dim).font_weight(FontWeight::MEDIUM)),
                 );
             }
-            Entry::Workflow(id) => return base.pb(zoom_px(1.)).child(self.run_row(id, cx)),
+            Entry::Workflow(id) => return base.child(self.run_row(id, cx)),
             Entry::Reminder { id, reset } => {
-                return base
-                    .pb(zoom_px(2.))
-                    .child(self.reminder_row(id, *reset, index, cx));
+                return base.child(self.reminder_row(id, *reset, index, height, cx));
             }
             Entry::Group {
                 kind,
@@ -526,7 +529,7 @@ impl Studio {
                         }),
                     );
                 }
-                return base.pb(zoom_px(1.)).child(bar);
+                return base.child(bar);
             }
             Entry::Conversation { id, pinned, .. } => (id, pinned.as_deref()),
             Entry::Scratch(id) => (id, None),
@@ -744,7 +747,6 @@ impl Studio {
         base.when(pinned.is_none(), |d| {
             d.pl(zoom_px(if tight { 8. } else { 16. }))
         })
-        .pb(zoom_px(1.))
         .child(line)
     }
 }

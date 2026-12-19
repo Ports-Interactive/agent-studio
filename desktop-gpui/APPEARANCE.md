@@ -80,6 +80,26 @@ The 2026-12-18 Windows run on this component branch passed the reference, print 
 
 The locked release Wasm Clippy and build passed. The browser appearance suite passed Chromium and WebKit at desktop and phone sizes. It checked contrast-preserving copy and import, invalid input replacement, picker confirmation, focus, sparse state, first-choice Inter downloads, cross-tab mode changes, offline relaunch, touch mode switching, emulated system light and reduced motion, and restored startup colors. Screenshot pixel checks caught a previous-frame presentation issue on Windows WebKit. The browser platform [patch notes](vendor/gpui_platform_web/PATCHES.md) cover both regressions. The standard browser checks cover the chart, file import and 997-turn list.
 
+## Product checks
+
+The same editor opens from Settings → Appearance on a device registered to an isolated workspace. These checks use disposable profiles and fixture accounts. Build the native product, synthetic CLI and PWA first. The typography comparison also needs the Svelte production bundle in `build/` on the same branch.
+
+```powershell
+node desktop-gpui/qa/workspace-native.mjs --appearance-product
+node desktop-gpui/qa/workspace-native.mjs --reading
+node desktop-gpui/qa/typography.mjs
+```
+
+| Check | Observations from 19 December 2026 |
+| --- | --- |
+| Product editor | The hidden Windows desktop at 150% scaling (`product-eHLIUQ`) and Chromium and Windows WebKit phone emulation (`product-FJIyxY`) exercised switching, editing and importing themes, all 20 color controls, contrast, invalid input recovery, deletion, typography, scaling, layout, animation preferences and resetting. Clicking a contrast slider now puts Home, End and arrow commands on the slider. |
+| Persistence | The checks relaunch the app, compare the saved device choices, inspect synthetic shared metadata for leakage and reset to sparse defaults. Browser clipboard and denied device-font permission are simulated. Windows loads its device catalog, types the import sample directly and checks zoom and resource-meter controls. |
+| Font identity | A successful file load could still leave DirectWrite on the fallback. The bundled Source Serif 4 variable face registers under `Source Serif 4 14pt` on Windows. The product test now resolves each selected GPUI font and checks the family, including after relaunch. Windows passed with Inter, Source Serif 4 and JetBrains Mono in `product-THksrP`. |
+| Reading position | Both phone engines (`product-ySYqKi`) and the hidden desktop (`product-WH0QyY`) changed type size while another chat was paused in a 997-turn transcript. The reader remeasured the paused view on return. See the [reading checks](src/scroll/README.md). |
+| Chat geometry | `type-oG9cbN` contains paired screenshots and JSON from both browser engines at 390 × 844, 1180 × 820 and 844 × 390. Each site opened its own synthetic 112-chat snapshot containing the same 34-message Opus conversation. All six pairs passed the geometry assertions. |
+
+At 390 px the outside edge of the prompt moved from about 58 px to 44.5 px. The reference was 44.64 px. Both bodies measured 322 px wide. The vertical distance from heading to closing paragraph through the code block was 226 px in GPUI versus approximately 225.97 px in Svelte. The harness compares wrapping, padding, heading rhythm, model and history alignment and footer ordering. It keeps the larger GPUI touch controls, requires a visible line of prose in short landscape and allows the overall vertical position to differ. This checks measured layout and visual samples. It cannot establish identical font rasterization or behavior on a physical phone.
+
 ## Verification boundaries
 
 A passing palette comparison checks resolved color values. Text shaping, line breaks, shadows, animation, accessibility technology and actual interaction need rendered checks too. The editor uses the native renderer on Windows and browser GPU rendering for the PWA. Native OS font enumeration and browser font permission are separate paths. Browsers without local font access can use the bundled families. Device font permission, native window decorations on other Windows releases, OS theme transitions, screen readers, physical keyboards, software keyboards and real iPhone behavior still require device verification. New views and embedded visuals or screens need to consume the corresponding role and semantic tokens as they migrate. Artifact documents keep their own style.

@@ -15,7 +15,7 @@ impl EventEmitter<Picked> for Picker {}
 impl EventEmitter<Opened> for Picker {}
 impl EventEmitter<FooterPressed> for Picker {}
 
-type Trigger = Rc<dyn Fn(Option<&Choice>, bool) -> AnyElement>;
+type Trigger = Rc<dyn Fn(Option<&Choice>, bool, bool) -> AnyElement>;
 type Leading = Rc<dyn Fn(&Choice) -> AnyElement>;
 type Aside = Rc<dyn Fn(&Choice, bool) -> AnyElement>;
 
@@ -23,6 +23,7 @@ pub struct Picker {
     label: SharedString,
     placeholder: SharedString,
     heading: SharedString,
+    caption: Option<SharedString>,
     empty: SharedString,
     options: Options,
     search: Entity<InputState>,
@@ -36,6 +37,8 @@ pub struct Picker {
     field: bool,
     searchable: bool,
     icon_only: bool,
+    compact_size: Option<Size<Pixels>>,
+    inspect: Option<Leading>,
     align_end: bool,
     fallback: bool,
     disabled: bool,
@@ -82,6 +85,7 @@ impl Picker {
         Self {
             placeholder: label.clone(),
             heading: "Search".into(),
+            caption: None,
             label,
             empty: "No matches".into(),
             options: Default::default(),
@@ -96,6 +100,8 @@ impl Picker {
             field: false,
             searchable: false,
             icon_only: false,
+            compact_size: None,
+            inspect: None,
             align_end: false,
             disabled: false,
             accent: false,
@@ -171,6 +177,11 @@ impl Picker {
         self.heading = value.into();
         self
     }
+    /// Optional heading above a non-searchable list, e.g. Choose model.
+    pub fn caption(mut self, value: impl Into<SharedString>) -> Self {
+        self.caption = Some(value.into());
+        self
+    }
     pub fn placeholder(mut self, value: impl Into<SharedString>) -> Self {
         self.placeholder = value.into();
         self
@@ -189,7 +200,21 @@ impl Picker {
         mut self,
         f: impl Fn(Option<&Choice>, bool) -> AnyElement + 'static,
     ) -> Self {
+        self.trigger = Some(Rc::new(move |choice, open, _| f(choice, open)));
+        self
+    }
+    /// Adapt the face without losing focus, filtering or keyboard selection.
+    /// The final argument tells the renderer when only an icon fits.
+    pub fn render_adaptive_trigger(
+        mut self,
+        f: impl Fn(Option<&Choice>, bool, bool) -> AnyElement + 'static,
+    ) -> Self {
         self.trigger = Some(Rc::new(f));
+        self
+    }
+    /// Optional geometry-only child, for pointer tests of virtualized rows.
+    pub fn inspect_options(mut self, f: impl Fn(&Choice) -> AnyElement + 'static) -> Self {
+        self.inspect = Some(Rc::new(f));
         self
     }
     pub fn render_leading(mut self, f: impl Fn(&Choice) -> AnyElement + 'static) -> Self {
@@ -225,6 +250,15 @@ impl Picker {
         if self.footer != name || self.footer_checked != Some(checked) {
             self.footer = name;
             self.footer_checked = Some(checked);
+            cx.notify();
+        }
+    }
+    /// Pass the icon's hit-target size in compact layouts. None restores the
+    /// normal label and natural width on a larger display.
+    pub fn set_compact_size(&mut self, size: Option<Size<Pixels>>, cx: &mut Context<Self>) {
+        if self.compact_size != size || self.icon_only != size.is_some() {
+            self.compact_size = size;
+            self.icon_only = size.is_some();
             cx.notify();
         }
     }
@@ -539,8 +573,11 @@ impl Picker {
                     d.px(zoom_px(9.))
                 }
             });
+        if let Some(size) = self.compact_size {
+            trigger = trigger.w(size.width).h(size.height);
+        }
         if let Some(render) = self.trigger.as_ref() {
-            trigger = trigger.child(render(self.selected(), open));
+            trigger = trigger.child(render(self.selected(), open, self.icon_only));
         } else {
             let prefix = self.selected().and_then(|choice| self.prefix(choice));
             let show_text = !self.icon_only || prefix.is_none();
@@ -666,6 +703,9 @@ impl Picker {
             .w_full()
             .px(zoom_px(9.))
             .rounded(radius(6.))
+            .when_some(self.inspect.as_ref(), |d, probe| {
+                d.relative().child(probe(c))
+            })
             .child(line);
         if let Some((_, aside)) = &self.aside
             && stacked
@@ -724,7 +764,7 @@ impl Picker {
             + px(2.)
             + if self.searchable {
                 button_height() + gap
-            } else if self.suggesting {
+            } else if self.suggesting || self.caption.is_some() {
                 ui_px(22.) + gap
             } else {
                 px(0.)
@@ -737,6 +777,11 @@ impl Picker {
         let row_height = (ui_px(if self.options.has_details() { 46. } else { 32. })
             + if stacked { ui_px(21.) } else { px(0.) })
         .max(button_height());
+        let row_height = if self.caption.is_some() {
+            row_height.max(control_px(if touch_controls() { 48. } else { 38. }))
+        } else {
+            row_height
+        };
         let count = self.options.len();
         let desired = (row_height * count.max(1) as f32).min(ui_px(340.).max(row_height));
         let above = (bounds.top() - gap - start.y).max(px(0.));
@@ -784,14 +829,22 @@ impl Picker {
                     s.dismiss(cx);
                 }
             }));
-        if self.suggesting {
+        if self.suggesting || !self.searchable && self.caption.is_some() {
+            let caption = self.caption.as_ref().unwrap_or(&self.label);
             popup = popup.child(
                 row()
                     .h(ui_px(22.))
                     .px(zoom_px(9.))
                     .w_full()
                     .flex_none()
-                    .child(label(self.label.clone(), 12., p.muted).truncate()),
+                    .child(
+                        label(
+                            caption.clone(),
+                            if self.suggesting { 12. } else { 11. },
+                            p.muted,
+                        )
+                        .truncate(),
+                    ),
             );
         } else if self.searchable {
             popup = popup.child(

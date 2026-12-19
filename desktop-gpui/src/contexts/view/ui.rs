@@ -128,7 +128,8 @@ impl Contexts {
         let d = command(id.to_owned(), name, ButtonKind::Quiet)
             .min_h(control_px(if touch_controls() { 32. } else { 24. }))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(palette().sub))
+            .text_size(ui_px(12.))
+            .text_color(rgb(palette().accent_text))
             .child(name);
         self.bind(d, id, enabled, cx, f)
     }

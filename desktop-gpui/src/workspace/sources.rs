@@ -101,7 +101,13 @@ impl Workspace {
         let settings = self.settings();
         let connection = fleet.connection(self.connection());
         let env = connection.and_then(|c| fleet.environment(&c.environment_id));
-        let computer_name = env.map_or("", |e| e.name.as_str());
+        let computer_name = env.map_or("", |e| {
+            fleet
+                .computers
+                .iter()
+                .find(|c| c.id == e.computer_id)
+                .map_or(e.name.as_str(), |c| c.name.as_str())
+        });
         let account_name = fleet
             .owner(self.connection())
             .map_or("", |a| a.name.as_str());

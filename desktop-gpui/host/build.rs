@@ -258,6 +258,19 @@ fn mirror(from: &Path, to: &Path) {
                     replace_once(&mut text, "let Ok(metadata) = file.metadata() else {",
                         "if !crate::profile::revisions::file(&file.path()) { continue; } let Ok(metadata) = file.metadata() else {");
                 },
+                Some("sessions.rs") if file.ends_with("providers/sessions.rs") => {
+                    // A transitive GPUI dependency enables preserve_order.
+                    // 1.x serializes Value object keys alphabetically, including
+                    // the nested ChatLocation. Typed message fingerprints must
+                    // keep declaration order, so restrict this to JSON objects.
+                    let identity = "fingerprint(&serde_json::json!({";
+                    assert_eq!(text.matches(identity).count(), 3, "Review session identity fields");
+                    text = text.replace(identity, "identity_object(serde_json::json!({");
+                    replace_once(&mut text, "fn fingerprint(value: &impl Serialize)", "fn identity_object(mut value:serde_json::Value) -> Result<String,String> {
+                        value.sort_all_objects();
+                        fingerprint(&value)
+                    }\nfn fingerprint(value: &impl Serialize)");
+                }
                 Some("undo.rs") => {
                     replace_once(&mut text, "let root = folder", "crate::profile::revisions::folder(&folder)?; let root = folder");
                     replace_once(&mut text, "let bytes = read(&path)?.ok_or(", "if !crate::profile::revisions::file(&path) { return Err(\"No complete Undo checkpoint is available on this computer for that response.\".into()); } let bytes = read(&path)?.ok_or(");

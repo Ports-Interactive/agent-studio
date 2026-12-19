@@ -530,6 +530,27 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn provider_location_matches_the_1x_checkpoint_in_standalone_and_ui_builds() {
+        let profile = crate::profiles::Profile {
+            namespace: "fixture".into(),
+            ..Default::default()
+        };
+        let location = serde_json::from_str(
+            r#"{"computerId":"test","environmentId":"desktop","path":"/project"}"#,
+        )
+        .unwrap();
+        let actual = crate::profiles::scope(profile, async {
+            crate::providers::sessions::location_scope("codex", Some(&location)).unwrap()
+        })
+        .await;
+        let original = br#"{"distribution":null,"folderDistribution":null,"location":{"computerId":"test","environmentId":"desktop","executionEnvironmentId":null,"path":"/project"},"namespace":"fixture","provider":"codex"}"#;
+        assert_eq!(
+            actual,
+            uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, original).to_string()
+        );
+    }
+
     #[test]
     fn choosing_home_only_consults_the_shell_for_a_normal_desktop() {
         let area = tempfile::tempdir().unwrap();

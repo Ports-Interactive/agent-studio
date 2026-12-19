@@ -318,6 +318,14 @@ impl Replica {
     }
     /// An explicit change publishes at the next poll, even during a large reply.
     pub fn put_chat(&mut self, chat: Value) -> Result<()> {
+        self.write_chat(chat, false)
+    }
+    /// Publish an editor snapshot. A subscriber of a remote job may have
+    /// ignored an incoming update while its live message index was in use.
+    pub fn publish_chat(&mut self, chat: Value) -> Result<()> {
+        self.write_chat(chat, true)
+    }
+    fn write_chat(&mut self, chat: Value, editor: bool) -> Result<()> {
         let mut chat = wire::chat(chat)?;
         let id = wire::id(&chat)?.to_owned();
         if self.light
@@ -325,7 +333,17 @@ impl Replica {
         {
             light::light(&mut chat, Some(base), self.pages);
         }
-        let next = merge::settle(Arc::new(chat));
+        let next = if editor
+            && let Some(existing) = self.chat(&id)
+            && let Some(merged) = merge::preserve_successors(existing, &chat, &self.dead)
+        {
+            // Even an unchanged replica needs to send the full row back to
+            // the editor after the local save receipt frees its live index.
+            self.notices.changed.insert(id.clone());
+            merged
+        } else {
+            merge::settle(Arc::new(chat))
+        };
         self.delayed.remove(&id);
         self.edit(&id, Some(next))
     }
@@ -335,7 +353,7 @@ impl Replica {
         let id = wire::id(&chat)?.to_owned();
         let pending = self.changed.contains(&id);
         let previous = self.delayed.get(&id).copied();
-        self.put_chat(chat)?;
+        self.publish_chat(chat)?;
         if self.changed.contains(&id) && (!pending || previous.is_some()) {
             let now = Instant::now();
             let paced = self.pace.get(&id).copied().unwrap_or(now);

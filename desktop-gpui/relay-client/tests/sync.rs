@@ -495,6 +495,55 @@ async fn recover_only_conflicting_fleet_settings_without_replacing_other_edits()
 }
 
 #[tokio::test]
+async fn old_job_completion_does_not_amputate_a_host_successor() {
+    let server = Fixture::start();
+    let (host, mut a) = device(&server).await;
+    let (viewer, mut b) = device(&server).await;
+    let mut short = chat("Background work");
+    short["settings"]["provider"] = "claude".into();
+    let key = short["id"].as_str().unwrap().to_owned();
+    let older = id();
+    let reply = json!({"id":older,"role":"assistant","runId":id(),"status":"complete",
+        "createdAt":short["createdAt"],"settings":short["settings"],
+        "blocks":[{"type":"markdown","text":"Waiting."}]});
+    short["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(reply.clone());
+    let mut long = short.clone();
+    let prompt = long["messages"][0].clone();
+    long["messages"]
+        .as_array_mut()
+        .unwrap()
+        .extend([prompt, reply]);
+    long["messages"][2]["id"] = id().into();
+    long["messages"][3]["id"] = id().into();
+    long["messages"][3]["runId"] = id().into();
+    long["messages"][3]["tookOver"] = older.into();
+    long["messages"][3]["blocks"][0]["text"] = "Received.".into();
+    a.put_chat(long.clone()).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    let mut running = short.clone();
+    running["messages"][1]["status"] = "running".into();
+    b.put_stream(running, false).unwrap();
+    assert_eq!(b.drain_changes().upsert[0].as_ref(), &long);
+    b.publish_chat(short.clone()).unwrap();
+    assert_eq!(b.drain_changes().upsert[0].as_ref(), &long);
+    assert!(!b.pending_chat(&key));
+    settle(&mut b, &viewer).await;
+    settle(&mut a, &host).await;
+    assert_eq!(a.chat(&key).unwrap(), &long);
+    // An intentional rewind with a newer history revision still shortens it.
+    short["historyRevision"] = 1.into();
+    b.publish_chat(short.clone()).unwrap();
+    assert!(b.pending_chat(&key));
+    settle(&mut b, &viewer).await;
+    settle(&mut a, &host).await;
+    assert_eq!(a.chat(&key).unwrap(), &short);
+}
+
+#[tokio::test]
 async fn legacy_route_round_trip_is_conditional_and_leaves_idle_polls_small() {
     let mut server = Fixture::start();
     let (a, mut first) = device(&server).await;

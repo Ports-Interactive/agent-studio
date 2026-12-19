@@ -1056,8 +1056,13 @@ impl Session {
                         self.replica.put_stream(payload, false)?;
                     } else {
                         urgent = true;
-                        self.replica.put_chat(payload)?;
+                        self.replica.publish_chat(payload)?;
                     }
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let corrections = self.replica.drain_changes();
+                    self.deliver(corrections, local, sequence)?;
                 }
                 #[cfg(target_family = "wasm")]
                 self.preferences.stage(&patch.index.preferences)?;

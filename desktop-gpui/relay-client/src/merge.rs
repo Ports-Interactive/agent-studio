@@ -258,6 +258,35 @@ fn same_run(
     Some(Arc::new(chat))
 }
 
+/// A job subscriber can finish the old reply after its replica has already
+/// received the host's next turn. Only merge the common run, never replace
+/// the successor with a stale prefix. Explicit rewinds change historyRevision.
+pub(crate) fn preserve_successors(
+    current: &Value,
+    edit: &Value,
+    dead: &BTreeSet<String>,
+) -> Option<Chat> {
+    let previous = messages(edit);
+    let full = messages(current);
+    if previous.len() >= full.len() || history(current) != history(edit) {
+        return None;
+    }
+    let last = previous.last()?;
+    let shared = &full[previous.len() - 1];
+    if last["role"] != "assistant"
+        || !same_run_id(last, shared)
+        || last["id"] != shared["id"]
+        || !full[previous.len()..]
+            .iter()
+            .any(|item| item["role"] == "assistant")
+    {
+        return None;
+    }
+    // The longer copy owns the later turn's settings, updates and archive
+    // state. A final event missing from that copy can still finish the old run.
+    same_run(current, edit, Some(edit), dead, false).map(settle)
+}
+
 fn background(base: &Value, value: &Value, ignore_archive: bool) -> bool {
     let auto_title = base["titleStatus"] == "pending"
         && ((value["titleStatus"] == "generated" && value.get("titleSource").is_some())

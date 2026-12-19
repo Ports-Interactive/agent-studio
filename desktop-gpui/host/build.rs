@@ -237,6 +237,8 @@ mod linux;
 mod sharing;
 #[path = "terminal_build.rs"]
 mod terminal;
+#[path = "transfer_build.rs"]
+mod transfer;
 
 fn installed_commands(text: &mut String) {
     guard(text,"search_dirs"," if let Some(dir) = crate::profile::cli_directory() { return vec![dir.to_owned()]; } else if crate::installed::active() { return crate::installed::search_dirs(); }");
@@ -373,6 +375,7 @@ fn mirror(from: &Path, to: &Path) {
             terminal::mirror(&file, &mut text);
             isolation::mirror(&file, &mut text);
             linux::mirror(&file, &mut text);
+            transfer::mirror(&file, &mut text);
             authority::mirror(&file, &mut text);
             if file.ends_with("src/linking.rs") {
                 sharing::mirror(&mut text);
@@ -436,6 +439,7 @@ fn mirror(from: &Path, to: &Path) {
                 },
                 Some("sessions.rs") if file.ends_with("providers/sessions.rs") => {
                     history_build::sessions(&mut text);
+                    transfer::sessions(&mut text);
                     text.push_str("\n#[cfg(all(test, windows))] #[test] fn windows_staging() {
                         crate::durable::check_staging(|source,target,id|transcript_snapshot(source,target,\"codex\",id,None).map(drop));
                     }\n");

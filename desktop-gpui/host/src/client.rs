@@ -38,6 +38,7 @@ struct Incoming {
     next: u64,
     calls: HashMap<u64, Outstanding>,
     subscribers: Vec<Sender<(String, Value)>>,
+    desktop: Option<Sender<(String, Value)>>,
 }
 
 struct Outstanding {
@@ -53,6 +54,7 @@ impl Incoming {
             let _ = caller.reply.send(Reply::Done(Err(CLOSED.into())));
         }
         self.subscribers.clear();
+        self.desktop = None;
     }
 
     fn deliver(&mut self, frame: Frame<Value>) {
@@ -65,6 +67,11 @@ impl Incoming {
             Frame::Done { id, result } => {
                 if let Some(target) = self.calls.remove(&id) {
                     let _ = target.reply.send(Reply::Done(result));
+                }
+            }
+            Frame::Broadcast { name, value } if name == crate::TRANSFER_EVENT => {
+                if let Some(window) = &self.desktop {
+                    let _ = window.send((name, value));
                 }
             }
             Frame::Broadcast { name, value } => {
@@ -166,6 +173,27 @@ impl Client {
         self.0.mode != profile::Mode::Installed && !crate::server::active()
     }
 
+    /// Call only for the window that owns this computer. The normal
+    /// subscriptions and Port never receive transcript approval tickets.
+    pub fn desktop_events(&self) -> Result<Receiver<(String, Value)>, String> {
+        let events = self.port().subscribe(true);
+        if self.terminal_login_supported() {
+            self.terminal_request(crate::terminal::Action::Listen)?;
+        }
+        Ok(events)
+    }
+
+    /// Respond on a worker. The token expires with its specific reply and
+    /// original connection grants, even after an identical reapproval.
+    pub fn decide_transfer(
+        &self,
+        ticket: String,
+        choice: crate::TransferDecision,
+    ) -> Result<(), String> {
+        self.terminal_request(crate::terminal::Action::Transfer { ticket, choice })
+            .map(drop)
+    }
+
     /// Look up the approval for a selected account on a worker thread.
     pub fn terminal_permissions(
         &self,
@@ -220,7 +248,9 @@ impl Client {
         if !self.terminal_login_supported() {
             return Err("Terminal login is unavailable here.".into());
         }
-        let port = self.port();
+        Self::terminal_action(&self.port(), action)
+    }
+    fn terminal_action(port: &Port, action: crate::terminal::Action) -> Result<Value, String> {
         let value =
             serde_json::to_value(action).map_err(|_| "Invalid terminal permission change.")?;
         match Self::enqueue(
@@ -519,6 +549,19 @@ impl Client {
         &self,
         expected_installation: &str,
     ) -> Result<Receiver<(String, Value)>, String> {
+        self.reopen(expected_installation, false)
+    }
+
+    /// Reattach the trusted desktop event subscriber after a worker exit.
+    pub fn reconnect_desktop(&self, expected: &str) -> Result<Receiver<(String, Value)>, String> {
+        self.reopen(expected, true)
+    }
+
+    fn reopen(
+        &self,
+        expected_installation: &str,
+        desktop: bool,
+    ) -> Result<Receiver<(String, Value)>, String> {
         let lease = self.0.lease.lock().unwrap();
         if lease.is_none() {
             return Err(CLOSED.into());
@@ -533,10 +576,16 @@ impl Client {
             self.0.mode,
             self.0.cli.as_deref(),
         )?);
-        let events = next.events();
+        let events = next.subscribe(desktop);
         if let Err(error) = next.restore(expected_installation) {
             next.stop();
             return Err(error);
+        }
+        if desktop && self.terminal_login_supported() {
+            if let Err(error) = Self::terminal_action(&next, crate::terminal::Action::Listen) {
+                next.stop();
+                return Err(error);
+            }
         }
         *self.0.active.write().unwrap() = next.0;
         Ok(events)
@@ -574,9 +623,16 @@ impl Port {
 
     /// Subscribe to broadcasts from this specific generation of the host.
     pub fn events(&self) -> Receiver<(String, Value)> {
+        self.subscribe(false)
+    }
+
+    fn subscribe(&self, desktop: bool) -> Receiver<(String, Value)> {
         let (send, receive) = mpsc::channel();
         let mut incoming = self.0.incoming.lock().unwrap();
         if !incoming.closed {
+            if desktop {
+                incoming.desktop = Some(send.clone());
+            }
             incoming.subscribers.push(send);
         }
         receive

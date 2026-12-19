@@ -3,6 +3,8 @@
 use super::*;
 use studio_host::TerminalPermissions;
 const HOME: &str = "terminal-test-home";
+#[path = "transfer.rs"]
+mod transfer;
 
 pub(super) fn journey() {
     let area = tempfile::tempdir().unwrap();
@@ -136,6 +138,7 @@ pub(super) fn journey() {
     }
     parked(&host, &root, &workspace, &codex, &owner, &managed);
     retire_tickets(&host, &root, &workspace, &codex, &owner, &claude);
+    transfer::exercise(&host, &root, &workspace, &codex, &owner, &managed, &claude);
     // The CLI fixture records launches only in this profile's selected fake home.
     let launches = crate::profile::records(&home, "armed");
     for cli in ["codex", "claude", "agy"] {

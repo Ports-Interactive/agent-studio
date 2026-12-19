@@ -163,10 +163,16 @@ impl Entry {
 
     // Parse the handle just validated, never a subsequent path lookup.
     fn capture(path: &Path) -> Result<(Self, File)> {
-        if !local(path)
-            || !path.parent().is_some_and(directory)
-            || !crate::profile::plain(path, false)
-        {
+        if !local(path) || !path.parent().is_some_and(directory) {
+            return Err(INVALID.into());
+        }
+        Self::inspect_plain(path)
+    }
+
+    /// For a path whose ancestors the caller has checked. The cross-profile
+    /// transfer is the only caller admitting the selected distribution share.
+    pub(crate) fn inspect_plain(path: &Path) -> Result<(Self, File)> {
+        if !crate::profile::plain(path, false) {
             return Err(INVALID.into());
         }
         let mut options = File::options();

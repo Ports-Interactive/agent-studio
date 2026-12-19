@@ -38,6 +38,9 @@ pub use client::{Client, DeviceHistory, Port, Reply};
 pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
 pub use server::{Service, CHECK as SERVICE_CHECK, CHECKED as SERVICE_CHECKED};
+pub use terminal::transfer::{
+    TransferDecision, TransferNotice, TransferOwner, EVENT as TRANSFER_EVENT,
+};
 pub use terminal::TerminalPermissions;
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a
 // user's HTML into the privileged parent or register native commands on the frame.

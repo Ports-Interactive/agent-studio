@@ -232,6 +232,7 @@ impl AppHandle {
         services.add(imports::Catalog::default());
         services.add(Arc::new(screens::Screens::default()));
         services.add(sign_in::SignIns::default());
+        services.add(terminal::transfer::Pending::default());
         services.add(shutdown::Shutdown::default());
 
         let app = Self(Arc::new(Services {

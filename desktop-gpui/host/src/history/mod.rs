@@ -23,8 +23,8 @@ use std::{
 use uuid::Uuid;
 
 pub(super) use paths::roots;
-pub(crate) use paths::{directory, open, read_index};
-use paths::{Entry, Roots};
+use paths::Roots;
+pub(crate) use paths::{directory, open, read_index, Entry};
 pub(crate) use snapshot::reopen;
 
 pub(crate) const COMMAND: &str = "native_device_history";

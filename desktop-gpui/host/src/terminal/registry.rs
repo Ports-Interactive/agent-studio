@@ -17,7 +17,7 @@ pub(super) struct Approval {
     pub permissions: TerminalPermissions,
 }
 
-fn unique<'a>(items: &'a Value, id: &str) -> Result<&'a Value> {
+pub(super) fn unique<'a>(items: &'a Value, id: &str) -> Result<&'a Value> {
     if !Uuid::parse_str(id).is_ok_and(|uid| uid.to_string() == id) {
         return Err(INVALID.into());
     }

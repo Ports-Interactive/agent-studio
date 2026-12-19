@@ -3,13 +3,15 @@
 //! never authority. The approval is private, scoped to this host, account,
 //! connection and agent, and not accepted over ordinary IPC or the relay.
 //!
-//! Native instructions, context readers, retention, staging and lending must
-//! not acquire the actual terminal folder. Only the chosen CLI child receives
-//! it. All service, QA and installed-verification boundaries remain distinct.
+//! Native instructions, context readers, retention and lending never acquire
+//! the terminal folder. Copying a chat across that boundary requires a
+//! separate, one-shot local choice. Service, QA and installed-verification
+//! profiles remain distinct.
 mod policy;
 mod registry;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;
 
 use crate::{history, profile, profiles, AppHandle};
 pub(crate) use policy::{account_change, mcp_action, plugin_action};
@@ -40,6 +42,11 @@ pub struct TerminalPermissions {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Action {
+    Listen,
+    Transfer {
+        ticket: String,
+        choice: transfer::TransferDecision,
+    },
     Get {
         connection: String,
     },
@@ -90,9 +97,22 @@ fn home(root: &Path) -> Result<PathBuf> {
 pub(super) fn dispatch(app: &AppHandle, value: Value) -> Result<Value> {
     let action: Action = serde_json::from_value(value).map_err(|_| INVALID)?;
     let registry = local()?;
+    use crate::Manager;
+    match action {
+        Action::Listen => {
+            app.state::<transfer::Pending>().listen();
+            return Ok(Value::Null);
+        }
+        Action::Transfer { ref ticket, choice } => {
+            app.state::<transfer::Pending>().respond(ticket, choice)?;
+            return Ok(Value::Null);
+        }
+        _ => {}
+    }
     let fleet = crate::saved::fleet(&registry.root, INVALID, INVALID)?;
     let installation = profiles::installation(app)?;
     match action {
+        Action::Listen | Action::Transfer { .. } => unreachable!(),
         Action::Get { connection } => {
             let account = Approval::current(&fleet, &installation.id, &connection)?;
             let approved = registry

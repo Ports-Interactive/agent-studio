@@ -39,3 +39,4 @@ web-sys = { version = "0.3", features = ["Window"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 uuid = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }

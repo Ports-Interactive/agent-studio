@@ -79,7 +79,7 @@ impl Workspace {
     fn balance_enabled(&self) -> bool {
         self.store.meta.preferences[ENABLED] == true
     }
-    fn balance_follows(&self) -> bool {
+    pub(super) fn balance_follows(&self) -> bool {
         !self.active.is_empty()
             && self.selected().is_none()
             && self.balance.following.contains_key(&self.active)

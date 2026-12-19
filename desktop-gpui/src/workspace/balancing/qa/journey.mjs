@@ -246,6 +246,23 @@ export async function runBalance({ fixture, press, until, state, shot, saved, ty
     'Manual choice is pinned',
   );
   await newChat(second, true);
+  // /new follows the pool again. Its automatic choice cannot overwrite
+  // the explicit login the user chose in the picker.
+  if (!page) await press('composer-text');
+  await type('/new ');
+  await until((s) => s.draft === 5 && s.composition.send, 'Ready to start a balanced /new');
+  await press('submit');
+  await until(
+    (s) =>
+      s.composition.scratch &&
+      !s.draft &&
+      !s.saving &&
+      s.balance.following &&
+      s.balance.selected === second &&
+      s.balance.settled,
+    'Balance /new without remembering the automatic account',
+  );
+  assert.equal(saved().meta.preferences.connectionByProvider.codex, first);
   if (!page) await press('composer-text');
   await type('Hold this draft');
   await settings();
@@ -268,6 +285,20 @@ export async function runBalance({ fixture, press, until, state, shot, saved, ty
   await toggle('balance-' + second, true);
   await toggle(master, false);
   await chats();
+  await press(page ? 'mobile-new' : 'nav-add');
+  const remembered = await until(
+    (s) => !s.draft && !s.balance.enabled && !s.saving && s.models > 0,
+    'New conversation with balancing disabled',
+  );
+  assert.equal(remembered.balance.selected, second, 'Remember the explicitly named account');
+  assert.equal(saved().meta.preferences.connectionByProvider.codex, page ? first : second);
+  await press('location-2');
+  await press('agent-' + first);
+  await until(
+    (s) => !s.balance.picking && !s.saving && s.balance.selected === first,
+    'Restore the original fixture default',
+  );
+  assert.equal(saved().meta.preferences.connectionByProvider.codex, first);
   assert.equal(saved().chats.length, 0);
   console.log('balance-journey passed');
 }

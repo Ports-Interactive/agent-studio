@@ -352,7 +352,7 @@ impl Studio {
             .when(ready, |d| {
                 d.child(
                     self.pill(format!("chat-{id}"), "Chat", false, cx, move |s, w, cx| {
-                        s.new_chat(Some(&chat), w, cx)
+                        s.chat_from_connections(&chat, w, cx)
                     }),
                 )
             })

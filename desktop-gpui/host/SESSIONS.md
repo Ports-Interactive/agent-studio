@@ -18,6 +18,10 @@ A sign-in ticket or MCP authorization awaiting the browser keeps the same grant 
 
 A Viewer can save a new account before its computer has reported it. A heartbeat in that interval may contain no status for the new ID. After saving, the sign-in action rechecks the exact connection and its owner. It discards only a missing entry from a still-online computer that supports sign-in and has that provider installed. It never replaces an explicit report or requests a terminal login.
 
+## New conversations
+
+Choosing **Chat** in Connections remembers the selected provider and account on that device. Opening an existing chat leaves those defaults alone. The `/new` command keeps its current execution target, starts with the device's model and reasoning settings and leaves the old chat's private instructions and output schema behind. An account selected by automatic balancing never replaces a named preference. A screen that starts a chat cannot set a device default.
+
 Disconnecting a profile retires its default for blank chats, local usage readings and remembered limit bars. Existing drafts retain their original profile and remain unsendable until the user selects an available account. Reconnecting a matching name on this or another computer does not authorize a draft to move. A failed save leaves the original account in place for Retry.
 
 ## Checks
@@ -25,6 +29,8 @@ Disconnecting a profile retires its default for blank chats, local usage reading
 Run `node host/verify.mjs` from `desktop-gpui`. The isolation suite exercises concurrent account replacement, stale launch snapshots, process reattachment, late returns, profile dependencies, terminal permission changes and two commands saved in succession. Its staged Codex CLI logs process IDs and input closure only inside the disposable fixture. It verifies a reconnect retains the native thread, the unaffected account keeps its process and an active turn can still be steered after the change. This is synthetic verification. It does not establish live provider or physical device behavior.
 
 After a debug desktop build and `node web/build.mjs`, run `node qa/workspace-native.mjs --debug --fleet`. It uses a private Windows desktop, an offline second computer in the fixture and paired Chromium and WebKit. The Viewer tests delay only the disposable IndexedDB write acknowledgement while two heartbeat responses arrive. The account must persist on the original host and its synthetic sign-in must complete there.
+
+Run `node qa/workspace-native.mjs --debug --accounts` to exercise explicit starts across agents, account changes during a reply, synthetic sign-in and disconnection. Run the same driver with `--balance` to check automatic selection and excluded accounts, and `--usage` to inspect account meters in the picker and reopen a saved Viewer draft.
 
 Run `node qa/workspace-native.mjs --debug --native-only --terminal-login --disconnected-drafts` to inject a failed disconnect, retry the save, then remove the account and check its drafts and meters across restart. Add `--narrow` for the compact window.
 

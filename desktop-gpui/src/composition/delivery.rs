@@ -383,26 +383,17 @@ impl Studio {
                 self.writing_error("Waiting for attachments.", cx);
                 return;
             }
-            let folder = ws.location().cloned();
             let mut refs = ws.refs(rest);
             // Binding includes the chat ID. A new scratch must never present
             // the old selection as confirmed.
             refs.stale.extend(refs.selected.drain(..).map(|r| r.token));
-            let fresh = Scratch {
-                settings: Some(ws.settings().clone()),
-                computer_id: folder
-                    .as_ref()
-                    .map(|l| l.computer_id.clone())
-                    .unwrap_or_else(|| ws.fresh.computer_id.clone()),
-                location: folder,
-                created_at: millis(),
-                ..Default::default()
-            };
+            let fresh = ws.slash_start();
             let images = self.ws_mut().attachments.remove(&key);
             self.set_composer(String::new(), w, cx);
             self.capture_draft(cx);
             self.leave_flows(cx);
             self.activate_selection(new_id(), Some(fresh), w, cx);
+            self.ws_mut().remember_started_agent();
             self.history = false;
             let next = self.ws().key();
             if let Some(images) = images {

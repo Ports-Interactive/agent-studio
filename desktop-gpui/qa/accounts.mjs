@@ -131,6 +131,70 @@ export async function switchAccount(driver) {
   await shot('switched-account');
 }
 
+// A saved Codex conversation remains independent of the account picked for
+// the next conversation. The Viewer cannot change the desktop's defaults.
+async function rememberStarts(driver, choose, claude, second) {
+  const { page, press, until, type, saved, name = 'native' } = driver;
+  const source = saved().chats.find((c) => c.settings.connectionId === second.id);
+  assert(source || process.argv.includes('--web-only'));
+  const original = saved().meta.preferences;
+  const picked = (s, provider, id) =>
+    s.page === 'Chats' &&
+    !s.drawer &&
+    !s.panel &&
+    !s.saving &&
+    s.provider === provider &&
+    s.balance.selected === id &&
+    !s.balance.following &&
+    !s.running &&
+    s.auth === 'ready' &&
+    s.models > 0;
+  const scratch = (s, provider, id) =>
+    picked(s, provider, id) && s.composition.scratch && !s.messages && !s.draft;
+  const reopen = async () => {
+    if (page) await press('open-nav');
+    await press('open-' + source.id);
+    await until(
+      (s) => picked(s, 'codex', second.id) && s.messages === source.messages.length,
+      'Open an existing conversation on the other provider',
+    );
+  };
+  const next = async (provider, id) => {
+    if (source) await reopen();
+    await press(page ? 'mobile-new' : 'nav-add');
+    const selected = await until(
+      (s) => s.page === 'Chats' && !s.drawer && s.composition.scratch && !s.saving && s.models > 0,
+      'Start a new conversation after ' + provider,
+    );
+    assert.equal(selected.provider, provider, 'New conversation forgot its chosen provider');
+    assert.equal(selected.balance.selected, id, 'New conversation forgot its chosen account');
+    const prefs = saved().meta.preferences;
+    assert.equal(prefs.lastProvider, page ? original.lastProvider : provider);
+    assert.deepEqual(
+      prefs.connectionByProvider[provider],
+      page ? original.connectionByProvider[provider] : id,
+    );
+  };
+  await choose('chat-' + claude.id);
+  await until(
+    (s) => scratch(s, 'claude', claude.id),
+    'Chat from Connections pins the named Claude account',
+  );
+  await next('claude', claude.id);
+  if (source) {
+    await reopen();
+    if ((await driver.state()).controls.expand) await press('expand');
+    await press('composer-text');
+    await type('/new ');
+    await until((s) => s.draft === 5 && s.composition.send, 'Issue /new in saved Codex chat');
+    await press('submit');
+    await until((s) => scratch(s, 'codex', second.id), 'Start with the agent from /new');
+    await next('codex', second.id);
+    assert.deepEqual(saved().chats.find((c) => c.id === source.id).settings, source.settings);
+  }
+  console.log(name, 'explicit Chat and /new keep agent defaults on this device');
+}
+
 export async function exerciseAccounts(driver) {
   const { page, press, until, shot, type, saved, name = 'native' } = driver;
   const { second, first, claude } = connections(saved);
@@ -186,6 +250,9 @@ export async function exerciseAccounts(driver) {
     await press('cancel-login');
     await until((s) => !s.panel && !s.login.pending, 'Cancel sign-in');
   }
+  await rememberStarts(driver, choose, claude, second);
+  if (page) await press('open-nav');
+  await press('connections');
   await choose('exit-connections');
   await until((s) => s.page === 'Chats', 'Close Connections');
   console.log(name, 'account, color and synthetic provider sign-in passed');

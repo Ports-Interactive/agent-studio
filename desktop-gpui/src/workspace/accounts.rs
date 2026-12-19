@@ -3,6 +3,7 @@
 use super::*;
 use domain::accounts::{AccountEdit, Change};
 mod created;
+mod defaults;
 mod grouping;
 mod sharing;
 #[cfg(not(target_family = "wasm"))]

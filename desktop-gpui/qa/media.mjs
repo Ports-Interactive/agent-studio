@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 import { animated, recordVideo, sample } from './sample-media.mjs';
+import { checkRenderedModel } from './model-pixels.mjs';
 import { scroller } from './scroll.mjs';
 import { preferences } from './preferences.mjs';
 import { reachFile } from './visible-file.mjs';
@@ -181,7 +182,14 @@ export async function media(driver) {
       await until(s => s.viewer.playing === names[3], 'Take over playback');
       // A player outside the painted window may keep sounding. Its frame
       // and source must be the same when the card returns.
+      // A user gesture starts play() before the remote bytes arrive. Verify
+      // actual playback before comparing the URL across a hide / show.
+      await expect(audio(3)).toHaveJSProperty('duration', 31, { timeout: 25000 });
+      await expect.poll(() => audio(3).evaluate(a => a.currentTime), { timeout: 25000 })
+        .toBeGreaterThan(0.05);
       const track = await audio(3).evaluate(a => [a.src, a.currentTime]);
+      assert.match(track[0], /^blob:/);
+      await expect(audio(3)).toHaveJSProperty('currentSrc', track[0]);
       await expand(2);
       await pause(350);
       assert.equal((await state()).viewer.playing, names[3]);
@@ -312,7 +320,7 @@ export async function media(driver) {
     await expect(card(0).getByRole('combobox', { name: 'Animation' })).toHaveText('Return');
     await expect(card(0).getByRole('combobox', { name: 'Lighting' })).toHaveText('Flat');
   }
-  await shot('animated');
+  await checkRenderedModel(driver, 'animated');
   await close(0);
   await newChat();
   await until((s) => !s.viewer.visible && !s.viewer.modal, 'Release media frames on chat switch');

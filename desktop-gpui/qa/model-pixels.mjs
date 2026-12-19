@@ -6,8 +6,9 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
 
-function measured(png) {
+export function modelPixels(png) {
   const { width, height, data } = PNG.sync.read(png);
+  let sum = 0;
   let red = 0,
     blue = 0,
     bright = 0;
@@ -20,10 +21,13 @@ function measured(png) {
         b = data[i + 2];
       if (r > 85 && r - b > 40 && r - g > 20) red++;
       if (b > 85 && b - r > 40 && b - g > 20) blue++;
-      if (Math.min(r, g, b) > 75) bright++;
+      if (Math.min(r, g, b) > 75) {
+        bright++;
+        sum += x;
+      }
     }
   }
-  return { width, height, red, blue, bright };
+  return { width, height, red, blue, bright, center: bright ? sum / bright : 0 };
 }
 
 // An initialized canvas can still be completely blank. Check the presented
@@ -34,7 +38,7 @@ export async function checkRenderedModel(driver, stage, textured = false) {
   for (;;) {
     await shot(stage);
     const file = (page ? name + '-' : '') + stage + '.png';
-    const pixels = measured(readFileSync(join(out, file)));
+    const pixels = modelPixels(readFileSync(join(out, file)));
     const { red, blue, bright, width, height } = pixels;
     const minimum = Math.round(width * height * 0.003);
     const drawn = textured ? red > minimum && blue > minimum : bright > minimum * 2;

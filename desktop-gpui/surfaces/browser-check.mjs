@@ -2,6 +2,7 @@
 // only test service is a loopback-only origin with a fresh, synthetic host.
 import { chromium, devices, expect, webkit } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { modelPixels } from '../qa/model-pixels.mjs';
 import { sample, animated, recordVideo } from '../qa/sample-media.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -536,6 +537,34 @@ async function test(engine, mobile) {
       await page.screenshot({ path: join(output, name + '-model.png') });
       await clear();
       console.log('Silent WebM and full animated glTF with clip, playback and lighting passed');
+    }
+    // Animated geometry may keep drawing into an invisible GL layer after
+    // a resize. Exercise that transition even when motion starts disabled.
+    if (engine === chromium || process.platform === 'win32') {
+      const group3d = group([file(4, 'Slide.gltf', 'model/gltf+json')]);
+      await show('resized', 'files', group3d, [20, 50, 290, 205]);
+      const stage = current().locator('.model-canvas canvas');
+      await expect(stage).toBeVisible({timeout: 25000});
+      const pixel = async () => modelPixels(await page.screenshot({scale:'css'}));
+      const enough = (p) => p.bright > p.width * p.height * 0.012;
+      await expect(current().getByRole('button', {name: 'Play animations'})).toBeVisible();
+      await page.evaluate(a => driver.position('resized', ...a), dimensions);
+      await expect.poll(async () => enough(await pixel()), {timeout: 12000}).toBe(true);
+      await current().getByRole('button', {name:'Play animations'}).click();
+      const before = await pixel();
+      await expect.poll(async () => {
+        const p = await pixel();
+        return enough(p) && Math.abs(p.center - before.center) > 3;
+      },{timeout: 12000,intervals:[60,120,180]}).toBe(true);
+      await current().getByRole('button', {name:'Pause animations'}).click();
+      await page.waitForTimeout(200);
+      const held = await pixel();
+      await page.waitForTimeout(240);
+      const after = await pixel();
+      assert(enough(held) && enough(after) && Math.abs(held.center - after.center) < 0.1);
+      await page.screenshot({path:join(output,name+'-held-frame.png')});
+      await clear();
+      console.log(name,'resized model, motion and held pose painted');
     }
     await page.evaluate(() => {
       window.modelError = true;

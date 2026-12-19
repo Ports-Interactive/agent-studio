@@ -124,7 +124,11 @@ async function bundle(entry, name, sources) {
     plugins: [
       {
         name: 'studio-inline-font',
-        async resolveId(id) {
+        async resolveId(id, importer) {
+          // Limit the canvas presenter to the product viewer. Keep loaders
+          // and the shared 1.x source on the original three.js module.
+          if (id === 'three' && importer?.endsWith('model-scene.ts'))
+            return join(here, 'viewer', 'model-renderer.ts');
           if (id === './link-marks') return join(here, 'viewer', 'links.ts');
           if (!id.endsWith('.woff2?inline')) return null;
           return fileURLToPath(import.meta.resolve(id.slice(0, -7))) + '?inline';

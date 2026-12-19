@@ -532,17 +532,26 @@ impl Studio {
             );
         } else if let Some(error) = self.ws().media.failed.get(&hash) {
             let picture = item.clone();
+            let retry = self.pill("retry-image", "Try again", false, cx, move |s, _, cx| {
+                s.ws_mut().media.failed.remove(&hash);
+                s.load_thumbnails(std::slice::from_ref(&picture), cx);
+            });
+            // Allow the retry action to take its own line as soon as a
+            // narrow window or a larger interface font needs the space.
             card = card.child(
-                center()
-                    .flex_1()
-                    .gap(zoom_px(9.))
-                    .child(label(error.clone(), 13., p.orange))
-                    .child(
-                        self.pill("retry-image", "Try again", false, cx, move |s, _, cx| {
-                            s.ws_mut().media.failed.remove(&hash);
-                            s.load_thumbnails(std::slice::from_ref(&picture), cx);
-                        }),
-                    ),
+                center().flex_1().min_w_0().child(
+                    center()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(zoom_px(9.))
+                        .child(
+                            label(error.clone(), 13., p.orange)
+                                .min_w_0()
+                                .max_w_full()
+                                .text_center(),
+                        )
+                        .child(retry.flex_none()),
+                ),
             );
         } else {
             card = card.child(center().flex_1().child(spinning(self.motion, p.accent)));

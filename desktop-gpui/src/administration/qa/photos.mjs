@@ -96,7 +96,19 @@ export async function legacyImages({ relay, name, page, desktop, press, shot, un
       'Reveal the two stored images',
     );
   };
+  const size = page.viewportSize();
+  const narrow = 320;
+  const checkRetry = async () => {
+    const [x, , width] = (await state()).controls['retry-image'];
+    const available = await page.evaluate(() => window.innerWidth);
+    assert.equal(available, narrow, 'Use a narrow phone layout');
+    assert(
+      x >= 26 && x + width <= available - 26,
+      'Keep the entire retry button inside the preview padding',
+    );
+  };
   try {
+    await page.setViewportSize({ width: narrow, height: size.height });
     const before = reads();
     relay.fault = 'corrupt-picture';
     await reopen();
@@ -106,6 +118,7 @@ export async function legacyImages({ relay, name, page, desktop, press, shot, un
       'Reject a valid PNG with the wrong checksum',
     );
     await shot('photo-checksum');
+    await checkRetry();
     const refused = reads();
     relay.fault = 'missing-image';
     await press('retry-image');
@@ -115,6 +128,7 @@ export async function legacyImages({ relay, name, page, desktop, press, shot, un
     );
     await shot('photo-missing');
     assert((await state()).controls['retry-image'], 'A missing photo must stay retryable');
+    await checkRetry();
     const failed = reads();
     relay.fault = '';
     await press('retry-image');
@@ -127,6 +141,7 @@ export async function legacyImages({ relay, name, page, desktop, press, shot, un
     await until((s) => !s.preview, 'Close the verified preview');
   } finally {
     relay.fault = '';
+    await page.setViewportSize(size);
   }
   await reopen();
   await until(

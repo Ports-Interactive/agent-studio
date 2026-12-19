@@ -19,7 +19,7 @@ pub(super) fn open(
     cx: &mut Context<Studio>,
 ) -> Result<(), String> {
     match name {
-        "model" => s.show_panel(Panel::Models, w, cx),
+        "model" => s.show_model(w, cx)?,
         "reasoning" => s.show_panel(Panel::Effort, w, cx),
         "context" => s.open_context(w, cx),
         "instructions" => s.show_panel(Panel::Configure, w, cx),

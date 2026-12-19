@@ -7,6 +7,7 @@ mod hooks;
 mod levels;
 mod library;
 mod mentions;
+mod options;
 #[cfg(test)]
 mod reference;
 mod scratch;
@@ -23,6 +24,7 @@ use crate::controls::{Choice, Picked, Picker};
 #[derive(Default)]
 pub(super) struct Session {
     picker: Option<Entity<Picker>>,
+    menus: Option<options::Menus>,
     image_drafts: HashMap<String, domain::Draft>,
     observer: Option<Subscription>,
     geometry: Option<(bool, usize, usize)>,
@@ -134,6 +136,7 @@ impl Studio {
         json!({
             "caret":[caret.start,caret.end],
             "picker":ws.writing.picker.as_ref().is_some_and(|p|p.read(cx).is_open()),
+            "modelIndex":ws.model_list().iter().position(|m|m["id"]==ws.settings().model),
             "loading":ws.writing.suggestions.catalog.pending,
             "choices":ws.writing.suggestions.catalog.extra.len(),
             "issue":ws.writing.error.is_some(),
@@ -183,6 +186,7 @@ impl Studio {
             state.picker = Some(picker);
             state.observer = Some(observer);
         }
+        self.setup_choices(w, cx);
         self.setup_levels(w, cx);
         self.trim_templates();
         let phone = Self::composer_phone(w);
@@ -236,6 +240,9 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> bool {
         let ws = self.ws();
+        if ws.writing.menus.as_ref().is_some_and(|m| m.open(cx)) {
+            return true;
+        }
         if ws.panel == Some(Panel::Effort) {
             return self.reasoning_key(key, w, cx);
         }

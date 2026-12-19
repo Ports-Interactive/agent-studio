@@ -161,77 +161,6 @@ impl Studio {
             cx.notify();
         }))
     }
-    fn plan_button(&self, small: bool, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let settings = self.ws().settings();
-        let p = palette();
-        let plan = settings.flag("planMode");
-        let caption = if plan { "Plan" } else { "Build" };
-        let button = self
-            .composer_button("plan-mode", caption, cx, |s, w, cx| {
-                if s.ws().active_run().is_none() {
-                    let mut next = s.ws().settings().clone();
-                    next.toggle("planMode");
-                    s.update_settings(next, false, w, cx);
-                }
-            })
-            .child(icon(
-                if plan { "list-checks" } else { "hammer" },
-                16.,
-                if plan { p.accent } else { p.muted },
-            ));
-        let face = if small {
-            tool_size(
-                button.tooltip(move |w, cx| Tooltip::new(caption).build(w, cx)),
-                phone,
-            )
-        } else {
-            button
-                .gap(zoom_px(6.))
-                .px(zoom_px(8.))
-                .h(action_size(false))
-                .flex_none()
-                .child(label(caption, 13., if plan { p.accent } else { p.txt }))
-                .child(icon("chevron-down", 12., p.dim))
-        };
-        dim(face, self.ws().active_run().is_none())
-    }
-    fn composer_model(&self, small: bool, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let ws = self.ws();
-        let settings = ws.settings();
-        let name = ws.model_label();
-        let tip = format!("Model · {name}");
-        let p = palette();
-        let button = self
-            .composer_button("model", "Model", cx, |s, w, cx| {
-                s.show_panel(Panel::Models, w, cx)
-            })
-            .aria_value(name.clone())
-            .aria_expanded(ws.panel == Some(Panel::Models))
-            .h(action_size(phone))
-            .max_w(ui_px(220.))
-            .overflow_hidden()
-            .child(model_mark(
-                &name,
-                settings.provider.id(),
-                ws.account_color(),
-                if small {
-                    MarkShape::Badge
-                } else {
-                    MarkShape::Chip
-                },
-            ));
-        if small {
-            button
-                .min_w(zoom_px(32.))
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        } else {
-            button
-                .gap(zoom_px(6.))
-                .px(zoom_px(7.))
-                .child(label(name, 13., p.txt).min_w_0().truncate())
-                .child(icon("chevron-down", 12., p.dim))
-        }
-    }
     fn level_button(
         &self,
         small: bool,
@@ -311,7 +240,7 @@ impl Studio {
     fn compose_tools(&self, width: f32, phone: bool, w: &Window, cx: &mut Context<Self>) -> Div {
         let ws = self.ws();
         let p = palette();
-        let small = phone || width < f32::from(ui_px(540.));
+        let small = phone || width < f32::from(ui_px(320.));
         let state = ws.send_state();
         let fast = ws.settings().flag("fastMode");
         let mut line = row()
@@ -335,7 +264,11 @@ impl Studio {
                 line = line.child(driver);
             }
         } else {
-            line = line.child(self.plan_button(small, phone, cx));
+            line = line.child(self.choice_button(
+                false,
+                small.then(|| size(action_size(phone), action_size(phone))),
+                cx,
+            ));
         }
         if ws.offers_fast() {
             let tip = fast_tip(ws);
@@ -430,7 +363,11 @@ impl Studio {
             .gap(zoom_px(if phone { 2. } else { 5. }))
             .min_w_0()
             .max_w_full()
-            .child(self.composer_model(small, phone, cx))
+            .child(self.choice_button(
+                true,
+                small.then(|| size(zoom_px(34.), action_size(phone))),
+                cx,
+            ))
             .when(levels.len() > 1, |d| {
                 d.child(self.level_button(small, phone, &levels, cx))
             })
@@ -685,6 +622,7 @@ impl Studio {
                 d.on_mouse_down_out(cx.listener(|s, _: &MouseDownEvent, w, cx| {
                     let ws = s.ws();
                     if ws.panel.is_some()
+                        || ws.writing.menus.as_ref().is_some_and(|m| m.open(cx))
                         || ws.media.preview.is_some()
                         || ws.time_overlay()
                         || ws

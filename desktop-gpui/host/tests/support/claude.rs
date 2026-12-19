@@ -1,5 +1,6 @@
 //! A standalone stream-json and sign-in fixture. Every action stays on stdin/stdout.
 mod background;
+mod delivery;
 mod question;
 
 use super::{record, send};
@@ -253,6 +254,11 @@ impl Session {
             );
             self.finish("Received the pending report.");
             return;
+        }
+        for tag in ["one", "two"] {
+            if text.contains(&format!("paired delivery {tag}")) {
+                return self.deliver(tag);
+            }
         }
         if text.contains("[watch-review]") {
             self.clone().watch_review();

@@ -27,6 +27,18 @@ The `--rest` check observes WebGL or WebGPU calls and animation scheduling on a 
 
 Confirm the journeys pass. Keep the printed `native-pair-…` directory name for the staged executable. The native input check captures only a window whose process ID, HWND and private desktop match this test. The browser runs use a separate instance, login, cache and loopback relay per client. Rerun preparation when either build changes.
 
+To exercise simultaneous replies, pass the staged pair and the same reference. The second run opens a 1,994-message conversation. Each program gets two fresh disposable profiles across the two runs.
+
+```powershell
+$pair = Read-Host 'Directory name from native --exercise'
+node qa/baselines/delivery.mjs $reference "--prepared=$pair"
+node qa/baselines/delivery.mjs $reference "--prepared=$pair" --long
+```
+
+The regular composer submits two messages. A synthetic Claude CLI keeps both streams active, releases 72 prose and Rust samples per chat in 360 deltas, then waits for the driver. The test checks visible intermediate and final markers, triggers explicit saves by toggling the pin, checks v4 files for ordering and separation and reopens both completed replies in a new process. This tests the real adapters and UI with repeatable input. It does not exercise account authentication or provider latency.
+
+Only during a performance reservation, add `--measure` to record `delivery.json`. First and last marker timings start before the driver releases a held delta and end after the first matching window capture. They include the CLI's 4 ms signal polling interval and capture time. The background return also requires the correct chat header and starts at the sidebar click. The streaming interval covers both bursts, ending before the last marker. It includes the two synthetic child processes and excludes the external driver.
+
 ## Measure
 
 Set the name from the Windows journey in that same console.

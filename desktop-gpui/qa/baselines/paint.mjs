@@ -60,3 +60,23 @@ export function visible(path, scale) {
     icons,
   };
 }
+
+// Only bright uninterrupted ink in the transcript, excluding controls,
+// progress indicators and the colored account rail. A solid row in the
+// synthetic answer gives both backends the same visible milestone.
+export function deliveryWidth(path, scale) {
+  const { width, height, data } = PNG.sync.read(fs.readFileSync(path));
+  const start = Math.round(width / 2 - 294 * scale);
+  let longest = 0;
+  for (let y = Math.round(105 * scale); y < Math.min(height, Math.round(541 * scale)); y++) {
+    let ink = 0;
+    for (let x = start; x < start + 680 * scale; x++) {
+      const n = (y * width + x) * 4;
+      if (data[n] > 130 && data[n + 1] > 130 && data[n + 2] > 130) {
+        ink++;
+        longest = Math.max(longest, ink);
+      } else ink = 0;
+    }
+  }
+  return longest / scale;
+}

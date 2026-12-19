@@ -1,5 +1,6 @@
 // Drive the actual GPUI window on an isolated Windows desktop. The helper gets a synthetic
 // home, test CLI directory and private profile. No access to the user's active window.
+import { guardFixture } from './fixture-guard.mjs';
 import { checkTinyImage, reachFile } from './visible-file.mjs';
 import { replyJourney } from './reply-journeys.mjs';
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
@@ -175,6 +176,7 @@ if (!fixture && process.argv.some(a => ['--content','--paired-content'].includes
 }
 process.chdir(out);
 copyFileSync(executable, exe, constants.COPYFILE_EXCL);
+const guard = guardFixture(exe);
 const desktop = hiddenDesktop({
   ...env,
   PSModuleAnalysisCachePath: join(out, 'ModuleAnalysisCache'),
@@ -264,7 +266,7 @@ async function click(x, y) {
   );
 }
 async function start() {
-  pid = await desktop.start(exe, out);
+  pid = guard.watch(await desktop.start(exe, out));
   if (recovery) await recovery.startup({
     press, shot, activate: () => desktop.activate(handle),
     until: async (...args) => { await until(...args); return frame.state; },
@@ -310,6 +312,7 @@ async function waitClosed() {
       try {
         process.kill(pid, 0);
       } catch {
+        guard.exited(pid);
         pid = handle = null;
         return;
       }
@@ -322,13 +325,14 @@ async function secondInstance() {
   assert(frame.state.window?.attached, 'Missing native shell handle');
   const before = frame.state.window.restored;
   const original = pid;
-  const duplicate = await desktop.start(exe, out);
+  const duplicate = guard.watch(await desktop.start(exe, out));
   assert.notEqual(original, duplicate);
   const untilExit = Date.now() + 15000;
   while (Date.now() < untilExit) {
     try {
       process.kill(duplicate, 0);
     } catch {
+      guard.exited(duplicate);
       await until(
         (s) => s.pid === original && s.window.restored > before,
         'Activate original window',
@@ -338,9 +342,6 @@ async function secondInstance() {
       return;
     }
     await pause(50);
-  }
-  if ((await desktop.windows(duplicate)).some((w) => w.title.startsWith('[GPUI workspace]'))) {
-    process.kill(duplicate);
   }
   throw Error('Second instance stayed open');
 }
@@ -1651,11 +1652,8 @@ try {
     ),
   );
   if (pid && handle && !(await closed())) await shutdown().catch(() => {});
-  if (pid)
-    try {
-      process.kill(pid);
-    } catch {}
   desktop.close();
+  guard.close();
   const cleanupBy = Date.now() + 5000;
   while (true) {
     try {

@@ -2045,6 +2045,8 @@ impl Window {
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
+        #[cfg(target_family = "wasm")]
+        let mut browser_actions = None;
 
         if !accessibility_force_disabled {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
@@ -2061,6 +2063,10 @@ impl Window {
             let (deactivation_sender, deactivation_receiver) = async_channel::unbounded::<()>();
             let (action_sender, action_receiver) =
                 async_channel::unbounded::<accesskit::ActionRequest>();
+            #[cfg(target_family = "wasm")]
+            {
+                browser_actions = Some(action_receiver.clone());
+            }
 
             // Agent Studio: these channels are unbounded. try_send is also
             // available on the Web, where blocking sends are unsupported.
@@ -2603,7 +2609,21 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        // A browser can send focusin and the first navigation
+                        // key in one task, before the foreground executor runs.
+                        // Honor the earlier requests first. This consumes from
+                        // the same queue as the async handler, never twice.
+                        #[cfg(target_family = "wasm")]
+                        if matches!(&event, PlatformInput::KeyDown(_))
+                            && let Some(actions) = browser_actions.as_ref()
+                        {
+                            while let Ok(request) = actions.try_recv() {
+                                window.handle_a11y_action(request, cx);
+                            }
+                        }
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })

@@ -188,6 +188,18 @@ async function test(engine) {
     await wait(menu);
     await wait(role('tabpanel', 'Active conversations'));
     await focusInput(searchName);
+    const searchText = async (value) =>
+      page.waitForFunction(
+        ([name, value]) =>
+          document.activeElement?.getAttribute('aria-label') === name &&
+          document.activeElement.value === value,
+        [searchName, value],
+      );
+    await page.keyboard.insertText('ab');
+    await searchText('ab');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.insertText('x');
+    await searchText('axb');
     // DOM focus changes synchronously. A screen reader can immediately
     // send the first arrow in the same task, before the next GPUI frame.
     await role('tab', 'Active').evaluate((element) => {
@@ -203,6 +215,8 @@ async function test(engine) {
     await page.keyboard.press('Home');
     await focused('Active');
     await focusInput(searchName);
+    await searchText('axb');
+    await page.keyboard.press('Control+a');
     await page.keyboard.insertText('unmatched-question-79281');
     await wait(role('status', 'No matches'));
     const active = role('tab', 'Active');

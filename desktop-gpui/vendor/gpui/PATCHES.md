@@ -124,6 +124,12 @@ The only local source changes should be the patches recorded below.
   action handling on WebAssembly. The three unbounded activation, deactivation
   and action channels now use `try_send`. A closed receiver still returns an
   error. Browser builds cannot call the blocking API.
+  A browser can also focus a semantic item and send an arrow key in
+  the same task. On WebAssembly, keydown consumes any earlier AccessKit
+  requests from the same per-window queue before dispatching the key.
+  Native platforms retain their original asynchronous dispatch. The
+  regression in `qa/accessibility.mjs` checks editing the previous
+  search field, synchronous focus and navigation, and returning to it.
 * `src/platform.rs` adds a WebAssembly-only `private_value` flag to the
   text input configuration. Ordinary editors default to false. The GPUI
   Base password and private-field builders opt in, including on reveal.

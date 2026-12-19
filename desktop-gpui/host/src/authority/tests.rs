@@ -208,3 +208,82 @@ async fn stale_callback_and_late_repark_cannot_claim_the_replacement() {
     pool.take_serving("b", other).unwrap().finish().await;
     assert_eq!(pool.len(), 0);
 }
+
+#[test]
+fn live_snapshots_and_poll_keys_follow_the_login_not_context_or_labels() {
+    use crate::live_usage::LiveUsage;
+    use crate::profiles::Profile;
+    let directory = Directory::default();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let mut selected = fleet();
+    selected["connections"][0]["id"] = json!(id);
+    let app = LiveUsage::default();
+    let resolve = |fleet: &Value| Profile {
+        id: id.into(),
+        provider: "codex".into(),
+        permit: directory.permit(fleet, fleet, id).unwrap(),
+        ..Default::default()
+    };
+    let key = |p: &Profile| p.permit.login().cache_key(&p.id, "local", "codex", "model");
+    let original = resolve(&selected);
+    let before = key(&original).unwrap();
+    assert!(before.starts_with(&format!("{id}:")));
+    let report = json!({"method":"account/rateLimits/updated","params":{"rateLimits":{
+        "limitId":"codex","primary":{"usedPercent":91,"windowDurationMins":10080,"resetsAt":9000},
+        "credits":{"balance":"5.25","hasCredits":true,"unlimited":false}
+    }}});
+    let now = crate::usage::now();
+    let first = app.observe(&original, "codex", &report, now).unwrap();
+    assert_eq!(first.snapshot.windows.len(), 1);
+    assert!(first.snapshot.credits.is_some());
+    assert!(serde_json::to_value(&first).unwrap().get("login").is_none());
+    assert_eq!(app.snapshots().len(), 1);
+
+    let mut edit = selected.clone();
+    edit["accounts"][0]["name"] = json!("Another label");
+    edit["connections"][0]["sharedContext"] = json!("computer");
+    directory.publish(&selected, &edit);
+    assert!(!original.permit.current());
+    let refreshed = resolve(&edit);
+    assert_eq!(key(&refreshed).unwrap(), before);
+    assert_eq!(app.revision(id), 1);
+    assert_eq!(app.snapshots()[0].epoch, first.epoch);
+
+    let mut new = edit.clone();
+    new["connections"][0]["terminalLogin"] = json!(false);
+    directory.publish(&edit, &new);
+    assert!(key(&original).is_err() && key(&refreshed).is_err());
+    assert_eq!(app.revision(id), 0);
+    assert!(app.snapshots().is_empty());
+    assert!(app.observe(&original, "codex", &report, now).is_none());
+    let current = resolve(&new);
+    assert_ne!(key(&current).unwrap(), before);
+    let frame = json!({"method":"account/rateLimits/updated","params":{
+        "rateLimits":{"limitId":"spark","primary":{"usedPercent":2,"windowDurationMins":300}}}});
+    let updated = app.observe(&current, "codex", &frame, now).unwrap();
+    assert_ne!(updated.epoch, first.epoch);
+    assert_eq!(updated.revision, 1);
+    assert_eq!(updated.snapshot.windows.len(), 1);
+    assert_eq!(updated.snapshot.windows[0].used_percent, Some(2.));
+    assert!(updated.snapshot.credits.is_none());
+    assert!(app.observe(&refreshed, "codex", &report, now).is_none());
+    assert_eq!(app.snapshots()[0].epoch, updated.epoch);
+
+    directory.retain(|key| key != id);
+    assert!(app.snapshots().is_empty() && key(&current).is_err());
+    assert_ne!(key(&resolve(&new)).unwrap(), before);
+}
+
+#[test]
+fn a_borrower_loses_its_readings_when_the_owner_reuses_a_different_profile() {
+    let directory = Directory::default();
+    let mut initial = fleet();
+    initial["connections"][0]["terminalLogin"] = json!(false);
+    let borrower = directory.permit(&initial, &initial, "linux").unwrap();
+    let other = directory.permit(&initial, &initial, "managed").unwrap();
+    let mut next = initial.clone();
+    next["connections"][0]["profile"] = json!("existing");
+    directory.publish(&initial, &next);
+    assert!(!borrower.current() && !borrower.login().current());
+    assert!(other.current() && other.login().current());
+}

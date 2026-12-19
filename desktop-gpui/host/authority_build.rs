@@ -73,6 +73,10 @@ pub(crate) fn authorize(root:&Path,snapshot:&Value,id:&str)->Result<crate::autho
         pending_sign_ins(text);
     } else if file.ends_with("src/mcp.rs") {
         pending_mcp(text);
+    } else if file.ends_with("src/live_usage.rs") {
+        live_usage(text);
+    } else if file.ends_with("src/usage.rs") {
+        usage(text);
     } else if file.ends_with("src/pool.rs") {
         pool(text);
     }
@@ -229,4 +233,99 @@ fn pending_mcp(text: &mut String) {
     );
     replace_once(text,"            if bound.as_deref() != Some(process.session_id.as_str())",
         "            if !process.account_active() || bound.as_deref() != Some(process.session_id.as_str())");
+}
+
+// Bind usage snapshots, parked-process notifications and cached polls to the
+// process-local lifetime of their account. The serialized protocol is unchanged.
+fn live_usage(text: &mut String) {
+    checked(
+        text,
+        r#"pub struct Update {"#,
+        r#"pub struct Update {
+    #[serde(skip)]
+    login: crate::authority::UsageLogin,"#,
+    );
+    checked(
+        text,
+        r#".and_then(|m| m.get(connection).map(|u| u.revision))"#,
+        r#".and_then(|m| m.get(connection).filter(|u| u.login.current()).map(|u| u.revision))"#,
+    );
+    checked(
+        text,
+        r#".filter(|u| crate::usage::now().saturating_sub(u.snapshot.checked_at) < 180)"#,
+        r#".filter(|u| u.login.current() && crate::usage::now().saturating_sub(u.snapshot.checked_at) < 180)"#,
+    );
+    checked(
+        text,
+        r#"    fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
+        r#"    pub(crate) fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {
+        let login = profile.permit.login();
+        if !login.current() {return None;}"#,
+    );
+    checked(
+        text,
+        r#"        self.update(&profile.id, provider, value, at)"#,
+        r#"        self.for_login(login, &profile.id, provider, value, at)"#,
+    );
+    checked(
+        text,
+        r#"    fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
+        r#"    #[cfg(test)]
+    fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {
+        self.for_login(&Default::default(), connection, provider, value, at)
+    }
+    fn for_login(&self, login:&crate::authority::UsageLogin, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
+    );
+    checked(
+        text,
+        r#"        let mut updates = self.updates.lock().ok()?;"#,
+        r#"        let mut updates = self.updates.lock().ok()?;
+        if !login.current() {return None;}
+        if updates.get(connection).is_some_and(|old| !old.login.current()) {
+            updates.remove(connection);
+        }"#,
+    );
+    checked(
+        text,
+        r#"            epoch: self.epoch.clone(),"#,
+        r#"            login:login.clone(),
+            epoch: login.epoch(&self.epoch).to_owned(),"#,
+    );
+    checked(
+        text,
+        r#"            let _ = app.emit("studio-account-update", update);"#,
+        r#"            if update.login.current() {
+                let _ = app.emit("studio-account-update", update);
+            }"#,
+    );
+}
+
+fn usage(text: &mut String) {
+    checked(
+        text,
+        r#"    let connection = crate::profiles::current().id;"#,
+        r#"    let profile = crate::profiles::current();
+    let connection = profile.id;
+    let login = profile.permit.login();"#,
+    );
+    checked(
+        text,
+        r#"    let key = format!(
+        "{}:{location}:{provider}:{model}",
+        crate::profiles::current().id
+    );"#,
+        r#"    let key = login.cache_key(&connection, &location, provider, model)?;"#,
+    );
+    checked(
+        text,
+        r#"            return Ok(cached);"#,
+        r#"            login.check()?;
+            return Ok(cached);"#,
+    );
+    checked(
+        text,
+        r#"    let mut cache = state.cache.lock().map_err(|_| "Usage cache failed")?;"#,
+        r#"    let mut cache = state.cache.lock().map_err(|_| "Usage cache failed")?;
+    login.check()?;"#,
+    );
 }

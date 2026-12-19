@@ -164,8 +164,15 @@ impl Registry {
         }
         if next != *original {
             persist(&self.root, &next)?;
-            if original.contains_key(&id) {
-                crate::authority::revoke(&self.root, &id);
+            if let Some(previous) = original.get(&id) {
+                if next
+                    .get(&id)
+                    .is_some_and(|updated| previous.matches(updated))
+                {
+                    crate::authority::permissions_changed(&self.root, &id);
+                } else {
+                    crate::authority::revoke(&self.root, &id);
+                }
             }
             *original = next;
         }

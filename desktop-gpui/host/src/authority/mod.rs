@@ -18,9 +18,16 @@ use tokio::{
 const CHANGED: &str = "The connection changed. Refresh Connections and try again.";
 static DIRECTORY: OnceLock<Directory> = OnceLock::new();
 
+mod usage;
+pub(crate) use usage::UsageLogin;
+
 #[derive(Clone, Default)]
-pub(crate) struct Permit(Option<Arc<AtomicBool>>);
+pub(crate) struct Permit(Option<Arc<AtomicBool>>, UsageLogin);
 impl Permit {
+    pub(crate) fn login(&self) -> &UsageLogin {
+        &self.1
+    }
+
     fn current(&self) -> bool {
         self.0
             .as_ref()
@@ -65,10 +72,21 @@ pub(crate) fn check() -> Result<(), String> {
 #[derive(Default)]
 struct Directory {
     root: PathBuf,
-    // Weak references ensure that the permission table itself keeps no
-    // process, profile, conversation or session contents in memory.
-    active: Mutex<HashMap<String, Weak<AtomicBool>>>,
+    // Keep only the login's nonce and a weak process reference between calls.
+    active: Mutex<HashMap<String, Entry>>,
     changed: Notify,
+}
+
+struct Entry {
+    process: Weak<AtomicBool>,
+    login: UsageLogin,
+}
+
+#[derive(PartialEq)]
+enum Keep {
+    All,
+    Usage,
+    Nothing,
 }
 
 fn unique<'a>(fleet: &'a Value, collection: &str, id: &str) -> Option<&'a Value> {
@@ -96,7 +114,15 @@ struct Identity<'a> {
     terminal: bool,
     context: &'a Value,
     source: &'a Value,
-    lender: Option<&'a str>,
+    lender: Option<(&'a str, &'a Value)>,
+}
+impl Identity<'_> {
+    // Context edits restart parked children but keep their account limits.
+    fn login(mut self) -> Self {
+        self.source = &Value::Null;
+        self.context = &Value::Null;
+        self
+    }
 }
 fn identity<'a>(fleet: &'a Value, id: &str) -> Option<Identity<'a>> {
     let connection = unique(fleet, "connections", id)?;
@@ -113,7 +139,7 @@ fn identity<'a>(fleet: &'a Value, id: &str) -> Option<Identity<'a>> {
             .iter()
             .find(|c| c["accountId"] == account && c["environmentId"] == *host)
             .filter(|c| c["terminalLogin"] != true)
-            .and_then(|c| c["id"].as_str())
+            .and_then(|c| Some((c["id"].as_str()?, &c["profile"])))
     } else {
         None
     };
@@ -140,39 +166,63 @@ impl Directory {
             return Err(CHANGED.into());
         }
         let mut active = self.active.lock().map_err(|_| CHANGED)?;
-        let token = if let Some(found) = active.get(id).and_then(Weak::upgrade) {
-            found
-        } else {
+        let entry = active.entry(id.to_owned()).or_insert_with(|| Entry {
+            process: Weak::new(),
+            login: UsageLogin::new(),
+        });
+        let token = entry.process.upgrade().unwrap_or_else(|| {
             let fresh = Arc::new(AtomicBool::new(true));
-            active.insert(id.to_owned(), Arc::downgrade(&fresh));
+            entry.process = Arc::downgrade(&fresh);
             fresh
-        };
-        Ok(Permit(Some(token)))
+        });
+        Ok(Permit(Some(token), entry.login.clone()))
     }
 
     fn retain(&self, keep: impl Fn(&str) -> bool) {
+        self.refresh(|id| if keep(id) { Keep::All } else { Keep::Nothing });
+    }
+
+    fn refresh(&self, decide: impl Fn(&str) -> Keep) {
         let mut invalidated = false;
         self.active
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|id, token| {
-                let Some(token) = token.upgrade() else {
-                    return false;
-                };
-                if keep(id) {
+            .retain(|id, entry| {
+                let keep = decide(id);
+                if keep == Keep::All {
                     return true;
                 }
-                token.store(false, Ordering::Release);
-                invalidated = true;
+                if let Some(token) = entry.process.upgrade() {
+                    token.store(false, Ordering::Release);
+                    invalidated = true;
+                }
+                entry.process = Weak::new();
+                if keep == Keep::Usage {
+                    return true;
+                }
+                entry.login.retire();
                 false
             });
         if invalidated {
             self.changed.notify_one()
         }
     }
+
     fn publish(&self, before: &Value, after: &Value) {
-        self.retain(|id| {
-            identity(before, id).is_some_and(|old| identity(after, id).as_ref() == Some(&old))
+        self.refresh(|id| {
+            let Some(old) = identity(before, id) else {
+                return Keep::Nothing;
+            };
+            let Some(new) = identity(after, id) else {
+                return Keep::Nothing;
+            };
+            if old == new {
+                Keep::All
+            } else if old.login() == new.login() {
+                Keep::Usage
+            } else {
+                Keep::Nothing
+            }
         });
     }
 }
@@ -207,6 +257,14 @@ pub(crate) fn publish(root: &Path, before: &Value, after: &Value) {
 pub(crate) fn revoke(root: &Path, id: &str) {
     if let Some(dir) = DIRECTORY.get().filter(|d| d.root == root) {
         dir.retain(|key| key != id);
+    }
+}
+
+/// A change to the allowed terminal operations invalidates old processes
+/// but keeps the meter attached to this same, still-approved login.
+pub(crate) fn permissions_changed(root: &Path, id: &str) {
+    if let Some(dir) = DIRECTORY.get().filter(|d| d.root == root) {
+        dir.refresh(|key| if key == id { Keep::Usage } else { Keep::All });
     }
 }
 

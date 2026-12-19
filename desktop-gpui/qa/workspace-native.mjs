@@ -60,6 +60,11 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+const fileLinks = process.argv.includes('--context-links') && await import('../src/workspace/accounts/sharing.mjs');
+if (fileLinks) {
+  assert(!fixture && !historyData && !process.argv.includes('--web-only'), 'Requires a new managed login fixture');
+  fileLinks.stage(profile);
+}
 const terminalLogin = process.argv.includes('--terminal-login') && await import('../src/workspace/accounts/terminal.mjs');
 if (terminalLogin) {
   assert(!fixture && !historyData && !process.argv.includes('--web-only'), 'Requires a new local terminal fixture');
@@ -278,7 +283,7 @@ async function start() {
     window,
     state: { width, height, scale },
   } = frame;
-  const compact = terminalLogin && process.argv.includes('--narrow');
+  const compact = (fileLinks || terminalLogin) && process.argv.includes('--narrow');
   const [targetWidth, targetHeight] = compact ? [690, 530] : [1200, 760];
   assert(
     await desktop.place(
@@ -610,6 +615,13 @@ async function paired() {
       await nativeInventory({ press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
+    }
+    if (fileLinks) {
+      await fileLinks.exercise({
+        press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      return;
     }
     if (terminalLogin) {
       await terminalLogin.exercise({
@@ -1382,7 +1394,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
-    inventory || terminalLogin || fleet || about ||
+    inventory || fileLinks || terminalLogin || fleet || about ||
     portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1567,6 +1579,7 @@ try {
         '--accounts',
         '--fleet',
         '--terminal-login',
+        '--context-links',
         '--inventory',
         '--cli-updates',
         '--about',

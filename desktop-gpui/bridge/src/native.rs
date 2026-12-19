@@ -569,7 +569,8 @@ impl Platform {
     pub fn listen(&self, gate: Gate, relay: Relay, advertise: Arc<Mutex<Value>>) {
         spawn(async move {
             while gate.active() && relay.is_connected() {
-                let details = advertise.lock().unwrap().clone();
+                let mut details = advertise.lock().unwrap().clone();
+                gate.leases.advertise(&mut details);
                 match relay.heartbeat(&details).await {
                     Ok(computers) => {
                         gate.emit(crate::BridgeEvent::Presence(computers));

@@ -41,11 +41,13 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   mkdirSync(scratch, { recursive: true });
   const directory = mkdtempSync(join(scratch, 'isolated-'));
   let active = directory;
+  let clockOffset = 0;
   let other;
   const key = randomBytes(32).toString('hex');
   const api = () =>
     createRelay({
       directory: active,
+      now: () => Date.now() + clockOffset,
       token: key,
       pushSender: async () => {
         throw new Error('This test must never notify a real device.');
@@ -58,6 +60,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let fault = '';
   let pauseMeta;
   let runs;
+  let signIns;
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
@@ -120,7 +123,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       return res.writeHead(503).end('{}');
     let posted;
     let loseReply = false;
-    if ((runs || fault === 'lose-login') && route === 'POST /v1/jobs') {
+    if (fault === 'lose-claim' && route === 'GET /v1/jobs') {
+      fault = '';
+      loseReply = true;
+    }
+    if ((runs || signIns || fault === 'lose-login') && route === 'POST /v1/jobs') {
       // Instrument only explicitly opted-in synthetic job tests. Keep run
       // identifiers so background discovery cannot consume a failure intended
       // for Run, without retaining any request or response content.
@@ -128,6 +135,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       for await (const chunk of req) chunks.push(chunk);
       posted = Buffer.concat(chunks);
       const { method, id } = JSON.parse(posted);
+      if (method === 'signIn') signIns?.push(id);
       if (method === 'signIn' && fault === 'lose-login') {
         fault = '';
         loseReply = true;
@@ -291,6 +299,16 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       runs = [];
       return runs;
     },
+    observeSignIns() {
+      signIns = [];
+      return signIns;
+    },
+    // Advance only this disposable relay's injectable clock. GPUI,
+    // Playwright and the synthetic host continue to use normal timers.
+    advance(milliseconds) {
+      if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw Error('Invalid advance');
+      clockOffset += milliseconds;
+    },
     // Stop a single targeted poll without blocking the other client or the
     // relay worker. A test can now queue a save against the previous revision.
     pauseMetadata(web, endpoint = 'meta', skip = 0) {
@@ -301,7 +319,9 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     },
     pauseLogin(web, method, id) {
       if (method === 'submit') return pause(web, 'POST /v1/jobs');
+      if (method === 'claim') return pause(web, 'GET /v1/jobs');
       if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Expected a test job id');
+      if (method === 'update') return pause(web, 'PUT /v1/jobs/' + id);
       if (method === 'read') return pause(web, 'GET /v1/jobs/' + id);
       if (method === 'cancel') return pause(web, 'POST /v1/jobs/' + id + '/cancel');
       throw Error('Unexpected login request');

@@ -3,6 +3,8 @@ mod api;
 pub use api::*;
 
 #[cfg(not(target_family = "wasm"))]
+mod leases;
+#[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
 use native::Platform;

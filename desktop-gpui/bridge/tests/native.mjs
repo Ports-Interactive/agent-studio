@@ -261,7 +261,7 @@ try {
   await phaseAfter(checkpoint, 'Connected');
   assert.equal(peer.readyCount(), admitted + 1);
   await access('visible');
-  await remoteActions({ user, peer, submit, terminal, write, confirm, starter });
+  await remoteActions({ server, user, peer, submit, terminal, write, confirm, starter });
   checkpoint = peer.cursor();
   peer.send({ op: 'logout' });
   await phaseAfter(checkpoint, 'Disconnected');

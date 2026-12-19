@@ -1,6 +1,8 @@
 //! One mutable replica per verified generation. A delayed network result cannot
 //! re-open a signed-out shell. Heartbeats and job streams run independently.
 #[cfg(not(target_family = "wasm"))]
+use crate::leases::{Claim, Leases};
+#[cfg(not(target_family = "wasm"))]
 use crate::native::{sleep, spawn};
 #[cfg(target_family = "wasm")]
 use crate::viewer::{sleep, spawn};
@@ -18,8 +20,6 @@ use std::{
     },
 };
 use studio_domain::{Chat, Patch};
-#[cfg(not(target_family = "wasm"))]
-use studio_relay::Job;
 use studio_relay::administration as admin;
 use studio_relay::{Changes, Error, Relay, Replica, Result};
 
@@ -51,13 +51,15 @@ pub(crate) enum Action {
     #[cfg(not(target_family = "wasm"))]
     CheckJobs,
     #[cfg(not(target_family = "wasm"))]
-    Incoming(Result<Vec<Job>>),
+    Incoming(Result<Vec<Claim>>),
 }
 
 #[derive(Clone)]
 pub(crate) struct Gate {
     #[cfg(not(target_family = "wasm"))]
     pub views: crate::dispatch::ModelRequests,
+    #[cfg(not(target_family = "wasm"))]
+    pub leases: Leases,
     generation: usize,
     current: Arc<AtomicUsize>,
     ended: Arc<AtomicBool>,
@@ -380,6 +382,8 @@ impl Actor {
         Gate {
             #[cfg(not(target_family = "wasm"))]
             views: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            leases: Default::default(),
             generation,
             current: self.current.clone(),
             send: self.send.clone(),
@@ -692,7 +696,7 @@ struct Session {
     #[cfg(target_family = "wasm")]
     preferences: crate::viewer::Preferences,
     #[cfg(not(target_family = "wasm"))]
-    incoming: Vec<Job>,
+    incoming: Vec<Claim>,
     #[cfg(not(target_family = "wasm"))]
     checking: bool,
     #[cfg(not(target_family = "wasm"))]
@@ -1097,7 +1101,8 @@ impl Session {
                     let relay = self.relay.clone();
                     let gate = self.gate.clone();
                     spawn(async move {
-                        gate.post(Action::Incoming(relay.claim().await));
+                        let jobs = relay.claim().await.map(|jobs| gate.leases.acquire(jobs));
+                        gate.post(Action::Incoming(jobs));
                     });
                 }
                 return Ok(());

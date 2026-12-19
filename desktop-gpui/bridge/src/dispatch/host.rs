@@ -134,6 +134,17 @@ impl Reporter {
         self.alert.notify_one();
     }
     async fn publish(&self, gate: Gate, relay: Relay, signal: Arc<Signal>) {
+        self.publish_until_closed(&gate, &relay, &signal).await;
+        // A retired session or expired job can no longer deliver the
+        // sign-in page or a code. Release just the helper login it started.
+        // The desktop continues to own and save ordinary replies.
+        let job = self.state.lock().unwrap();
+        if job.method == "signIn" && !job.status.terminal() {
+            signal.cancelled.store(true, Ordering::Release);
+            signal.changed.notify_one();
+        }
+    }
+    async fn publish_until_closed(&self, gate: &Gate, relay: &Relay, signal: &Signal) {
         while gate.active() && relay.is_connected() {
             tokio::select! {
                 _=self.alert.notified()=>(),
@@ -149,6 +160,7 @@ impl Reporter {
                     signal.changed.notify_one();
                 }
                 Ok(_) => {}
+                Err(Error::Http(404)) => return,
                 Err(e) if e.transient() => {
                     gate.post(Action::Failed(e));
                     continue;
@@ -189,7 +201,7 @@ pub(super) fn run(
     gate: &Gate,
     ticket: Ticket,
     mut op: Operation,
-    incoming: Option<(Relay, Job)>,
+    incoming: Option<(Relay, Job, crate::leases::Lease)>,
 ) {
     let platform = platform.clone();
     let gate = gate.clone();
@@ -204,7 +216,7 @@ pub(super) fn run(
             conversation: op.args["conversationId"].as_str().map(str::to_owned),
             sign_in: Mutex::new(None),
         };
-        if let Some((relay, mut job)) = incoming {
+        if let Some((relay, mut job, lease)) = incoming {
             // Poll cancellation before starting. A save or a long sync may have intervened
             // between the destructive claim and this computer becoming ready.
             loop {
@@ -220,6 +232,7 @@ pub(super) fn run(
                         return;
                     }
                     Ok(_) => break,
+                    Err(Error::Http(404)) => return,
                     Err(e) if e.transient() => {
                         work.gate.post(Action::Failed(e));
                         sleep(700).await;
@@ -239,6 +252,7 @@ pub(super) fn run(
             let signal = work.ticket.signal.clone();
             let remote = relay.clone();
             spawn(async move {
+                let _lease = lease;
                 reporter.publish(gate, remote, signal).await;
             });
             if run {

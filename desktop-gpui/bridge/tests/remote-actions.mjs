@@ -3,8 +3,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { until } from './desktop.mjs';
+import { leaseProbe } from '../../relay-client/tests/leases.mjs';
 
-export async function remoteActions({ user, peer, submit, terminal, write, confirm, starter }) {
+export async function remoteActions({
+  server,
+  user,
+  peer,
+  submit,
+  terminal,
+  write,
+  confirm,
+  starter,
+}) {
   const { environment, connection } = peer;
   const { revision, meta } = await user.call('v1/state/meta');
   const fleet = meta.fleet;
@@ -203,6 +213,51 @@ export async function remoteActions({ user, peer, submit, terminal, write, confi
   await ask('release', { connectionId: connection, conversationId, closed: true });
   await write([], [conversationId]);
   assert.equal(await confirm(), true);
+  const count = async () => {
+    peer.send({ op: 'pending-logins' });
+    return (await peer.wait('login-count')).count;
+  };
+  const lease = leaseProbe(server, user, environment);
+  // Hold the job's next PUT while only the independent heartbeat is
+  // allowed through. The cancellation must reach this same helper once.
+  const held = await begin(first);
+  assert.equal(await count(), 1);
+  await lease.renew(held.job, async () => {
+    assert.equal(await count(), 1);
+    await user.call('v1/jobs/' + held.job + '/cancel', {});
+  });
+  const cancelled = await terminal(held.job);
+  assert(cancelled.cancel && cancelled.result.phase === 'cancelled');
+  await lease.released(held.job);
+  assert.equal(await count(), 0);
+
+  // A destructively claimed job whose response vanished was never
+  // delivered locally. It must expire without a second invocation.
+  const vanished = await lease.lostClaim(() =>
+    start('signIn', { provider: 'claude', connectionId: first }),
+  );
+  const expired = await terminal(vanished);
+  assert(expired.status === 'error' && expired.error.includes('expired'));
+  assert.equal(await count(), 0);
+  await lease.released(vanished);
+  assert.equal(server.counts.has('PUT /v1/jobs/' + vanished), false);
+
+  // A real, already waiting helper must stop if the server loses the
+  // job. No code can reach that abandoned login after reconnection.
+  const old = await begin(second);
+  const paused = await lease.pauseUpdate(old.job);
+  try {
+    assert.equal(await count(), 1);
+    server.advance(46000);
+    const gone = await terminal(old.job);
+    assert(gone.status === 'error' && gone.error.includes('expired'));
+  } finally {
+    paused.release();
+  }
+  await lease.released(old.job);
+  await until(async () => (await count()) === 0, 'expired sign-in released');
+  assert.match(await denied('signInCode', codeFor(old.id, second)), /sign-in has ended/);
+  console.log('Passed stalled transfer, heartbeat leases, lost claim and expired remote sign-in.');
   console.log(
     'Passed remote sign-in cancellation, pending connection guards, model and context discovery, folder routing and recorded file reads.',
   );

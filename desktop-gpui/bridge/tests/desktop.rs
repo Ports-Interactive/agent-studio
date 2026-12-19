@@ -148,6 +148,13 @@ mod platform {
                 let command = match message["op"].as_str().unwrap_or_default() {
                     "stop" => break,
                     "logout" => C::Disconnect,
+                    "pending-logins" => {
+                        let views = call(&query, "sign_ins", json!({}));
+                        print(
+                            json!({"kind":"login-count","count":views.as_array().unwrap().len()}),
+                        );
+                        continue;
+                    }
                     "cancel-restore" => {
                         controller.send(C::Disconnect).unwrap();
                         assert!(controller.sessions().try_recv().unwrap().is_none());

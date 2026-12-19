@@ -468,8 +468,9 @@ pub(crate) fn accept(
     gate: &Gate,
     relay: &Relay,
     replica: &Replica,
-    mut job: Job,
+    claim: crate::leases::Claim,
 ) {
+    let crate::leases::Claim { mut job, lease } = claim;
     let authorized = job
         .authorize(relay, &replica.meta()["fleet"])
         .and_then(|_| {
@@ -491,7 +492,13 @@ pub(crate) fn accept(
                 method: job.method.clone(),
                 args: job.args.take(),
             };
-            host::run(platform, gate, ticket, op, Some((relay.clone(), job)));
+            host::run(
+                platform,
+                gate,
+                ticket,
+                op,
+                Some((relay.clone(), job, lease)),
+            );
         }
         Err(error) => {
             job.status = JobStatus::Error;
@@ -499,8 +506,19 @@ pub(crate) fn accept(
             let relay = relay.clone();
             let gate = gate.clone();
             spawn(async move {
-                if let Err(err) = relay.update(&job).await {
-                    gate.post(Action::Failed(err));
+                let _lease = lease;
+                while gate.active() && relay.is_connected() {
+                    match relay.update(&job).await {
+                        Ok(_) | Err(Error::Http(404)) => break,
+                        Err(err) if err.transient() => {
+                            gate.post(Action::Failed(err));
+                            sleep(700).await;
+                        }
+                        Err(err) => {
+                            gate.post(Action::Failed(err));
+                            break;
+                        }
+                    }
                 }
             });
         }

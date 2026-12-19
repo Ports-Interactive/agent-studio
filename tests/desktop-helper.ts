@@ -1784,7 +1784,11 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (!live) throw 'This response is no longer running.';
             const id = args.onEvent.id;
             let index = 0;
-            const emit = (message: unknown) => callbacks.get(id)?.({ message, index: index++ });
+            const emit = (message: unknown) =>
+              callbacks.get(id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             for (const message of live.events ?? []) emit(message);
             (w.followEmits ??= {})[args.runId] = emit;
             const end =
@@ -1800,7 +1804,11 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-run-count', String(turnCount));
             const id = args.onEvent.id;
             let index = 0;
-            const emit = (message: unknown) => callbacks.get(id)?.({ message, index: index++ });
+            const emit = (message: unknown) =>
+              callbacks.get(id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             emit({ kind: 'activity', text: 'Connected' });
             if (mode === 'capabilities') {
               const takeOver = args.request.takeOver;

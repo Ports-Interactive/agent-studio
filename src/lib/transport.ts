@@ -9,6 +9,7 @@ import {
   type WindowStall,
 } from './window-answers';
 import type { WindowHealth } from './window-health';
+import { createReplyFeeds, type Delivery, type FeedChannel } from './reply-feed';
 import { mentionRequestSchema, mentionResultSchema, type MentionResult } from './mentions';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1095,6 +1096,18 @@ const workerRuns = new Map<string, RelayJob>();
 // The runs this computer's CLIs are answering for this window, those of replies a queued message
 // took over included, until each ends.
 const ownRuns = new Set<string>();
+// The replies this window follows through the app's channels, each followed again from the newest
+// event it holds when the reply is ahead and nothing arrives (src/lib/reply-feed.ts).
+const replyFeeds = createReplyFeeds({
+  channel: (): FeedChannel => new Channel<Delivery>(),
+  release: (channel) =>
+    (
+      globalThis as { __TAURI_INTERNALS__?: { unregisterCallback?: (id: number) => void } }
+    ).__TAURI_INTERNALS__?.unregisterCallback?.(channel.id),
+  follow: (runId, after, channel) => invoke('follow_run', { runId, after, onEvent: channel }),
+  heads: async () => new Map((await liveRuns()).map((run) => [run.runId, run.seq ?? 0])),
+  report: (trouble) => void invoke('record_reply_feed', { trouble }).catch(() => {}),
+});
 // Replies another device asked for that ran on while this window reloaded, until the relay answers
 // and their requests go on publishing them (`resumeJob`).
 const jobsToResume = new Set<string>();
@@ -3300,13 +3313,13 @@ async function localCall(
   if (!desktop())
     throw new Error('Choose a connected computer to run its agents from this device.');
   if (method === 'run') {
-    const channel = new Channel<RunEvent>();
-    channel.onmessage = onEvent ?? (() => {});
     const { runId } = args.request as RunRequest;
+    const channel = replyFeeds.open(runId, onEvent ?? (() => {}));
     ownRuns.add(runId);
     try {
       return await invoke('run_agent', { ...args, ...(job ? { job } : {}), onEvent: channel });
     } finally {
+      replyFeeds.close(runId, channel);
       ownRuns.delete(runId);
     }
   }
@@ -4777,6 +4790,9 @@ export type LiveRun = {
   peer?: PeerTurn;
   // Or what reported of the chat's background work, which began such a turn.
   report?: ReportTurn;
+  // The number of its newest event, which a window holding less while nothing arrives follows it
+  // again from (src/lib/reply-feed.ts).
+  seq?: number;
 };
 const liveRunSchema = z.object({
   runId: z.string().min(1),
@@ -4785,6 +4801,7 @@ const liveRunSchema = z.object({
   ended: z.boolean(),
   peer: peerTurnSchema.optional().catch(undefined),
   report: reportTurnSchema.optional().catch(undefined),
+  seq: z.number().int().nonnegative().optional().catch(undefined),
 });
 /** The replies this computer runs, and those that ended while no window followed them. */
 export async function liveRuns(): Promise<LiveRun[]> {
@@ -4801,15 +4818,15 @@ export async function followRun(
   onEvent: (event: RunEvent) => void,
 ): Promise<'complete' | 'cancelled'> {
   if (!desktop()) throw new Error('Only the computer running a reply follows it this way.');
-  const channel = new Channel<RunEvent>();
-  channel.onmessage = (event) => {
+  const channel = replyFeeds.open(runId, (event) => {
     if (event.kind === 'skillschanged') invalidateSources();
     else onEvent(event);
-  };
+  });
   ownRuns.add(runId);
   try {
     return await invoke('follow_run', { runId, onEvent: channel });
   } finally {
+    replyFeeds.close(runId, channel);
     ownRuns.delete(runId);
   }
 }

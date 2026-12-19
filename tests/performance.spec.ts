@@ -166,7 +166,10 @@ async function desktop(page: Page) {
               const channel = args.onEvent.id;
               let index = 0;
               const emit = (message: unknown) =>
-                callbacks.get(channel)?.({ message, index: index++ });
+                callbacks.get(channel)?.({
+                  message: { events: [message], seq: index + 1 },
+                  index: index++,
+                });
               emit({ kind: 'activity', text: 'Working' });
               // `textOnly` streams answer text alone, as a reply's final answer does.
               w.streamReply = async (events: number, everyMs: number, textOnly = false) => {

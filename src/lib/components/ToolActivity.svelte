@@ -44,6 +44,7 @@
   import { compactionLabel, compactionTokens, type Compaction } from '$lib/compaction';
   import type { Message } from '$lib/domain';
   import { relativeFilePath, type FileChanges } from '$lib/file-changes';
+  import { growing } from '$lib/growing-text';
   import { renderMarkdown, type ArtifactCards } from '$lib/markdown';
   import { toolVisual } from '$lib/tool-presentation';
   import { openLink } from '$lib/transport';
@@ -630,6 +631,7 @@
         {@const visible = group.tools.filter(topLevel)}
         {#if visible.length}{@render groupRow(group.key, visible, group.tools)}{/if}
       {:else if group.kind === 'reasoning'}
+        {@const html = renderMarkdown(group.block.text)}
         <div class="reasoning-entry" role="group" aria-label="Reasoning">
           <span class="reasoning-mark" title="Reasoning reported by the provider"
             ><Brain size={16} aria-hidden="true" /></span
@@ -637,9 +639,7 @@
           <div class="reasoning-body">
             <!-- Sanitized markdown; nested links provide keyboard interaction. -->
             <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-            <div class="prose reasoning-text" onclick={progressLink}>
-              {@html renderMarkdown(group.block.text)}
-            </div>
+            <div class="prose reasoning-text" onclick={progressLink} {@attach growing(html)}></div>
             {#if group.block.truncated}<p class="tool-note">
                 Reasoning display limit reached. This section is incomplete.
               </p>{/if}
@@ -659,11 +659,10 @@
       {:else}
         {@const entry = group.entry}
         {#if entry.progress}
+          {@const html = renderMarkdown(entry.text, artifactCards)}
           <!-- Sanitized markdown; nested links provide keyboard interaction. -->
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div class="prose progress-message" onclick={progressLink}>
-            {@html renderMarkdown(entry.text, artifactCards)}
-          </div>
+          <div class="prose progress-message" onclick={progressLink} {@attach growing(html)}></div>
         {:else}<p class="timeline-note">{entry.text}</p>{/if}
       {/if}
     {/each}
@@ -722,6 +721,8 @@
   }
   .activity-timeline {
     display: grid;
+    /* Wide code and tables scroll in their own boxes instead of widening the reply's work. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     min-width: 0;
   }
@@ -1051,6 +1052,7 @@
     font-size: var(--text-xs);
     color: var(--text-faint);
     margin: 2px 0;
+    overflow-wrap: anywhere;
   }
   .progress-message {
     color: var(--text-secondary);
@@ -1385,6 +1387,7 @@
   }
   .group-note {
     margin: 4px 8px;
+    overflow-wrap: anywhere;
   }
   :global(.disclosure) {
     transition: transform var(--duration) var(--ease-out);

@@ -1,8 +1,11 @@
 // Opt-in real Codex replies in an isolated native app: a reload of the window stops nothing
 // (src-tauri/core/src/reply_feed.rs). A reply running a shell command keeps running through the reload
 // and ends in the reloaded window, and a reply waiting on a question is answered there; the chats
-// stay in Active. Keys sent through CDP never reach WebView2's accelerator handling (page_guard.rs
-// sees none, yet the browser reloads for them), so this driver reloads with `Page.reload`.
+// stay in Active. A message of a reply's channel that never reaches the window, as a post the
+// window thread refused did on 2026-12-19, holds back nothing after it: the page follows the reply
+// again from what it holds (src/lib/reply-feed.ts). Keys sent through CDP never reach WebView2's
+// accelerator handling (page_guard.rs sees none, yet the browser reloads for them), so this driver
+// reloads with `Page.reload`.
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch> npx tauri build --debug --no-bundle --config scripts/native-reload.tauri.json
@@ -12,6 +15,7 @@
 // works in a disposable folder.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -116,7 +120,7 @@ try {
   // The catalog's first model, as a new chat starts with.
   const model = (catalog.codex ?? []).find((m) => m.id)?.id ?? '';
   report.model = model;
-  for (const key of ['command', 'question']) {
+  for (const key of ['command', 'stall', 'question']) {
     const now = new Date().toISOString();
     chats[key] = { id: crypto.randomUUID(), title: `Reload QA ${key} ${Date.now()}` };
     workspace.conversations.push({
@@ -284,6 +288,86 @@ try {
   assert(commandDone.blocks.some((b) => b.tool?.command && b.tool.status === 'complete'));
   assert(!(await stopShown()), 'the followed reply ended in the reloaded window');
   await capture('command-done');
+
+  // A message the window never receives, as a post the window thread refused, holds back none
+  // after it: Tauri's channel waits for it for good, so the page finds the reply ahead of what it
+  // holds, follows it again through a new channel and shows it to its end (src/lib/reply-feed.ts).
+  const stall = chats.stall;
+  const diagnostics = join(process.env.LOCALAPPDATA, identifier, 'diagnostics');
+  const followedAgain = () => {
+    try {
+      return readdirSync(diagnostics).filter((name) => name.endsWith('-replyFollowedAgain.json'));
+    } catch {
+      return [];
+    }
+  };
+  const reportsBefore = followedAgain().length;
+  await send(
+    stall,
+    'This is a disposable test folder. Run exactly one shell command in the foreground and allow it up to 120 seconds: `Start-Sleep -Seconds 45`. When it has finished, reply exactly: FEED STALL DONE',
+  );
+  const stallStarted = Date.now();
+  while (
+    !(await page.evaluate(() =>
+      [...document.querySelectorAll('.message:not(.user)')]
+        .at(-1)
+        ?.textContent.includes('Start-Sleep'),
+    ))
+  ) {
+    assert(Date.now() - stallStarted < 180_000, 'the stalled command did not start');
+    await sleep(250);
+  }
+  stall.runId = (await reply(stall)).runId;
+  // Each channel callback drops the next message that brings events, once, as a refused post
+  // leaves its index unfilled. The channel the page opens to follow again is not wrapped.
+  await page.evaluate(() => {
+    const callbacks = window.__TAURI_INTERNALS__.callbacks;
+    for (const [id, callback] of callbacks)
+      callbacks.set(id, (data) => {
+        if (
+          !window.droppedDelivery &&
+          Number.isInteger(data?.index) &&
+          Array.isArray(data?.message?.events) &&
+          data.message.events.length
+        ) {
+          window.droppedDelivery = { id, index: data.index, at: Date.now() };
+          return;
+        }
+        return callback(data);
+      });
+  });
+  await page.waitFor(() => !!window.droppedDelivery);
+  const dropped = await page.evaluate(() => window.droppedDelivery);
+  // Followed again while the command still runs, well before the reply could end it.
+  const stallDeadline = Date.now() + 40_000;
+  while (followedAgain().length === reportsBefore) {
+    assert(Date.now() < stallDeadline, 'the page did not follow the stalled reply again');
+    await sleep(500);
+  }
+  const refollowedAfterMs = Date.now() - dropped.at;
+  assert.equal((await reply(stall)).status, 'running', 'followed again before the reply ended');
+  await capture('stall-followed-again');
+  const stallDone = await until(stall, (m) => m.status !== 'running', 'the stalled reply');
+  report.stall = {
+    droppedIndex: dropped.index,
+    refollowedAfterMs,
+    status: stallDone.status,
+    error: stallDone.error ?? null,
+    answer: answer(stallDone),
+    calls: stallDone.blocks.filter((b) => b.tool).map((b) => [b.tool.command, b.tool.status]),
+  };
+  assert.equal(stallDone.status, 'complete', stallDone.error);
+  assert.match(answer(stallDone), /FEED STALL DONE/);
+  assert(stallDone.blocks.some((b) => b.tool?.command && b.tool.status === 'complete'));
+  // The window shows what the saved reply holds: its answer, and no running call left.
+  await openChat(stall);
+  await page.waitFor(() =>
+    [...document.querySelectorAll('.message:not(.user)')]
+      .at(-1)
+      ?.textContent.includes('FEED STALL DONE'),
+  );
+  assert(!(await stopShown()), 'the stalled reply ended in the window');
+  await capture('stall-done');
 
   // A reply waiting on a question when the window reloads is answered in the reloaded window.
   const question = chats.question;

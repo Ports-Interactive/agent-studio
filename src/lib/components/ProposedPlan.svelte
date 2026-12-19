@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { growing } from '$lib/growing-text';
   import { renderMarkdown } from '$lib/markdown';
   import { openLink } from '$lib/transport';
   let {
@@ -13,6 +14,7 @@
     running?: boolean;
   } = $props();
   let error = $state('');
+  const html = $derived(renderMarkdown(text));
   function linkClick(event: MouseEvent) {
     const link = (event.target as Element).closest('a');
     if (link) {
@@ -29,7 +31,7 @@
     </p>{/if}
   <!-- Sanitized Markdown only; anchors supply keyboard interaction. -->
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="prose" onclick={linkClick}>{@html renderMarkdown(text)}</div>
+  <div class="prose" onclick={linkClick} {@attach growing(html)}></div>
   {#if truncated}<p class="muted small">
       This plan exceeds the display limit. Only part is shown.
     </p>{/if}

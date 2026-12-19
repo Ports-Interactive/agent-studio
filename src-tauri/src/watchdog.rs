@@ -262,6 +262,56 @@ pub async fn record_ipc_fallback(
     .await
 }
 
+/// The page's record of a reply whose events stopped reaching it while the reply went on, which
+/// it then followed again, or of an event it could not apply (src/lib/reply-feed.ts): the moments
+/// a reply would otherwise have looked stuck in the window (2026-12-19).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FeedTrouble {
+    kind: String,
+    noticed_at: u64,
+    detail: String,
+}
+
+#[tauri::command]
+pub async fn record_reply_feed(
+    app: AppHandle,
+    watchdog: State<'_, Watchdog>,
+    trouble: FeedTrouble,
+) -> Result<(), String> {
+    crate::panics::caught(async move {
+        let kind = match trouble.kind.as_str() {
+            "followedAgain" => "replyFollowedAgain",
+            "eventFailed" => "replyEventFailed",
+            _ => return Err("Invalid reply feed record".to_string()),
+        };
+        let folder = folder(&app)?;
+        let visible = watchdog.visible.load(Ordering::SeqCst);
+        crate::panics::spawn_blocking(move || {
+            let report = Report {
+                kind,
+                detected_at: rfc3339(trouble.noticed_at),
+                after_ms: 0,
+                version: version(),
+                process_id: std::process::id(),
+                visible,
+                dump: None,
+                dump_error: None,
+                recovered_after_ms: None,
+                calls: Vec::new(),
+                error: Some(trouble.detail.chars().take(500).collect()),
+                process: None,
+                memory: None,
+                repair: None,
+            };
+            report.write(&folder, &stamp(trouble.noticed_at))
+        })
+        .await
+        .map_err(|_| "Cannot keep the reply feed record".to_string())?
+    })
+    .await
+}
+
 /// A WebView2 process that failed, as WebView2 tells this app (`ProcessFailed`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -646,7 +696,8 @@ fn repair_drawing(app: &AppHandle, report: Option<Open>) {
 fn repair_drawing(_app: &AppHandle, _report: Option<Open>) {}
 
 /// Writes the window's last minutes to `diagnostics/`, keeping the newest `KEEP_RECORDS`: as the
-/// app quits, and whenever the window is built again on purpose.
+/// app quits, and whenever the window is built again, on purpose or for a page that went silent
+/// or a window that stopped drawing.
 pub fn keep_minutes(app: &AppHandle, reason: Reason) {
     let Some(watchdog) = app.try_state::<Watchdog>() else {
         return;
@@ -701,8 +752,9 @@ fn in_front(_app: &AppHandle) -> bool {
     false
 }
 
-/// Builds a silent page's window again, off this thread, keeping how it went in the page's
-/// report (window_recovery.rs). A server's page has its own remedy (`SERVER_SILENCE`).
+/// Builds a silent page's window again, off this thread, after keeping its last minutes, and
+/// keeps how it went in the page's report (window_recovery.rs). A server's page has its own
+/// remedy (`SERVER_SILENCE`).
 #[cfg(windows)]
 fn repair_silence(app: &AppHandle, report: Option<Open>) {
     if crate::server::active() {
@@ -715,6 +767,7 @@ fn repair_silence(app: &AppHandle, report: Option<Open>) {
     let _ = std::thread::Builder::new()
         .name("silent-page-repair".into())
         .spawn(move || {
+            keep_minutes(&app, Reason::Silent);
             crate::window_recovery::repair_silence(&app, &mut |error| {
                 if let Some(report) = &report {
                     report.update(|report| report.error = Some(error.chars().take(500).collect()));
@@ -806,7 +859,8 @@ impl Silence {
 #[serde(rename_all = "camelCase")]
 struct Report {
     /// `windowThread`, `windowQueue`, `windowSilent`, `windowNotDrawing`, `windowCalls`,
-    /// `ipcFallback`, `webviewProcess` or `memoryWait`.
+    /// `ipcFallback`, `webviewProcess`, `memoryWait`, `replyFollowedAgain` or
+    /// `replyEventFailed`.
     kind: &'static str,
     detected_at: String,
     after_ms: u64,

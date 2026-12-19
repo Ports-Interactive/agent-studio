@@ -108,6 +108,10 @@ pub enum Reason {
     Shortcut,
     /// The window stopped drawing while in front and in use.
     NotDrawing,
+    /// The page stopped calling for a minute while shown (`windowSilent`), which the app rebuilt
+    /// the window for. Its records went with it until 2026-12-19, after two silences that each
+    /// left a Codex reply looking stuck.
+    Silent,
 }
 
 /// A record of the window's last minutes, as `diagnostics/` keeps it.

@@ -405,6 +405,8 @@
   }
   .panel-content {
     display: grid;
+    /* Wide code and tables scroll in their own boxes instead of widening the conversation. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     min-width: 0;
     padding: 16px 20px 24px;

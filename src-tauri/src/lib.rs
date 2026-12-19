@@ -1331,7 +1331,7 @@ async fn run_agent(
     app: Core,
     call: calls::Call,
     request: providers::RunRequest,
-    on_event: Channel<protocol::RunEvent>,
+    on_event: Channel<reply_feed::Delivery>,
     connection_id: Option<String>,
     job: Option<bool>,
 ) -> Result<String, String> {
@@ -1356,14 +1356,14 @@ async fn run_agent(
     .await
 }
 /// How a reply's events reach the window following it through `channel`.
-fn follower(channel: Channel<protocol::RunEvent>) -> reply_feed::Window {
-    std::sync::Arc::new(move |event| channel.send(event).map_err(|e| e.to_string()))
+fn follower(channel: Channel<reply_feed::Delivery>) -> reply_feed::Window {
+    std::sync::Arc::new(move |delivery| channel.send(delivery).map_err(|e| e.to_string()))
 }
 async fn reply(
     app: App,
     runs: &runner::Runs,
     request: providers::RunRequest,
-    on_event: Channel<protocol::RunEvent>,
+    on_event: Channel<reply_feed::Delivery>,
     connection_id: Option<String>,
     // Another device asked for this reply through the relay (reply_feed.rs).
     job: bool,
@@ -1448,14 +1448,16 @@ async fn reply(
 async fn live_runs(app: Core) -> Result<Vec<reply_feed::LiveRun>, String> {
     crate::panics::caught(async move { Ok(app.state::<runner::Runs>().2.live()) }).await
 }
-/// Follows a reply this app runs from a window that reloaded since it began: what the reply
-/// reported comes again, then the rest as it comes, and the answer is the reply's end.
+/// Follows a reply this app runs from a window that reloaded since it began, or whose events
+/// stopped arriving: what the reply reported after the number `after` the window holds, or all of
+/// it, comes again, then the rest as it comes, and the answer is the reply's end.
 #[tauri::command]
 async fn follow_run(
     app: Core,
     call: calls::Call,
     run_id: String,
-    on_event: Channel<protocol::RunEvent>,
+    after: Option<u64>,
+    on_event: Channel<reply_feed::Delivery>,
 ) -> Result<String, String> {
     crate::panics::caught(async move {
         let runs = app.state::<runner::Runs>();
@@ -1467,7 +1469,7 @@ async fn follow_run(
                     .get(&run_id)
                     .ok_or("This response is no longer running.")?;
                 let window = follower(on_event);
-                let end = feed.follow(window.clone()).await;
+                let end = feed.follow(window.clone(), after).await;
                 feeds.release(&feed, &window);
                 end
             })
@@ -2551,6 +2553,7 @@ pub fn run() {
             watchdog::window_heartbeat,
             watchdog::record_window_stall,
             watchdog::record_ipc_fallback,
+            watchdog::record_reply_feed,
             window_recovery::window_reload_ready
         ])
         .build(context)
@@ -2623,7 +2626,7 @@ mod command_future_tests {
                     Core,
                     calls::Call,
                     providers::RunRequest,
-                    Channel<protocol::RunEvent>,
+                    Channel<reply_feed::Delivery>,
                     Option<String>,
                     Option<bool>,
                 ) -> _,

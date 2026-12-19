@@ -207,6 +207,8 @@ Rendered Markdown carries one class per site and a single stylesheet rule suppli
 
 Fenced code blocks in replies and progress text use syntax colors for their declared language, including common aliases such as `js`, `ts`, `py`, `sh`, and `ps1`. Common languages such as JavaScript/TypeScript, Python, Rust, C/C++, C#, Go, Java, SQL, JSON, YAML, HTML/XML, CSS, and PowerShell are bundled locally, so highlighting works offline. Colors update while a reply streams and reappear in saved history. Inline code, unlabelled fences, unknown languages, and blocks longer than 65,536 UTF-16 code units keep plain code formatting. Highlighted output is sanitized before display; HTML snippets remain inert code until explicitly opened as artifacts.
 
+A line longer than the reply is wide scrolls sideways in its block, as a wide table does, and never widens the reply. A block still being written stays where you scrolled it as words arrive, and so does text you selected in it.
+
 ### Copy and Run in console
 
 Every fenced block has **Copy** at its top right corner, and a block written for a console has **Run** beside it. Both stay quiet until the block is hovered or holds keyboard focus; touch screens and phones always show them, in a row above the code. Copy puts the block's exact text on the clipboard and reads **Copied** for a moment. Replies, progress comments, reasoning, proposed plans and a sub-agent's messages all get the controls, and so does saved history. A block a streaming reply is still writing has none until its closing fence arrives, since half a command should not run.

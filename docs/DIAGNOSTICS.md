@@ -312,8 +312,10 @@ What the app does now:
   and a file of a few tens of KB.
 - **The record is written** as `diagnostics/<UTC time>-windowMinutes.json`, with its `reason`,
   when the app quits (`quit`), restarts to update (`update`), and whenever the window is built
-  again on purpose (`reload`, `shortcut`) or because it stopped drawing (`notDrawing`). The newest
-  10 are kept, apart from the 30 reports.
+  again on purpose (`reload`, `shortcut`), because it stopped drawing (`notDrawing`) or because
+  its page went silent (`silent`, since 2026-12-19: the two silences that left a Codex reply
+  looking stuck that night took their records with them). The newest 10 are kept, apart from the
+  30 reports.
 - **A window that stops drawing while in use is built again.** When the page keeps checking in
   but a window in front has drawn nothing for a minute while someone used the keyboard or pointer
   since, the watch writes `windowNotDrawing` (no dump: the app answers) and builds the window
@@ -381,17 +383,19 @@ report (below).
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
 
-| Kind               | Meaning                                                                           |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `windowThread`     | A task posted to the window thread waited 10 seconds.                             |
-| `windowSilent`     | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
-| `windowNotDrawing` | A window in front and in use drew nothing for 60 seconds; it is rebuilt.          |
-| `windowQueue`      | Tasks could not be posted to the window thread three times in a row.              |
-| `windowCalls`      | The page's list of calls it waited on, from its own check.                        |
-| `ipcFallback`      | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
-| `webviewProcess`   | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
-| `memoryWait`       | Allocations waited for memory: how many, the longest wait, the largest request.   |
-| `panic`            | A panic: its message and place, its thread, and whether it ended the app.         |
+| Kind                 | Meaning                                                                           |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `windowThread`       | A task posted to the window thread waited 10 seconds.                             |
+| `windowSilent`       | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
+| `windowNotDrawing`   | A window in front and in use drew nothing for 60 seconds; it is rebuilt.          |
+| `windowQueue`        | Tasks could not be posted to the window thread three times in a row.              |
+| `windowCalls`        | The page's list of calls it waited on, from its own check.                        |
+| `ipcFallback`        | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
+| `webviewProcess`     | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
+| `memoryWait`         | Allocations waited for memory: how many, the longest wait, the largest request.   |
+| `panic`              | A panic: its message and place, its thread, and whether it ended the app.         |
+| `replyFollowedAgain` | The page followed a reply again whose events stopped arriving: what it held.      |
+| `replyEventFailed`   | The page could not apply a reply's event: its kind and the error.                 |
 
 Reports hold the time, how long the app had waited, the app version and process id, whether the
 page last said it was shown, the dump's file name or why none was saved, and

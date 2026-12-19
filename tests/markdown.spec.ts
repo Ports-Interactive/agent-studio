@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -60,6 +60,121 @@ test('code colors update during streaming and survive saved history', async ({ p
   await expect(code.locator('.hljs-string')).toHaveText('"Hello, world!"');
   await expect(code).toContainText('console.log(greeting);');
 });
+
+// What stands past the right edge of an element, other than inside a box that scrolls: boxes, and
+// text that runs out of its own.
+const beyond = (element: Locator) =>
+  element.evaluate((root) => {
+    const edge = root.getBoundingClientRect().right + 1;
+    const found: string[] = [];
+    if (root.scrollWidth > root.clientWidth) found.push(`${root.scrollWidth - root.clientWidth}px`);
+    const look = (parent: Element) => {
+      for (const child of parent.children) {
+        const box = child.getBoundingClientRect();
+        if (box.width > 1 && box.right > edge)
+          found.push(`${child.tagName} ${child.getAttribute('class') ?? ''}`.trim());
+        if (getComputedStyle(child).overflowX === 'visible') look(child);
+      }
+    };
+    look(root);
+    return found;
+  });
+
+// A reply's work and a sub-agent's conversation are grids, and a grid's column is as wide as the
+// longest line of code in it unless the column says otherwise.
+for (const mobile of [false, true])
+  test(`code and tables wider than a reply scroll in their own boxes ${mobile ? 'mobile' : 'desktop'} @webkit`, async ({
+    page,
+  }) => {
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    const shot = (name: string) =>
+      page.screenshot({
+        path: `artifacts/wide-content/${name}-${mobile ? 'mobile' : 'desktop'}.png`,
+      });
+    await mockDesktop(page, 'capabilities');
+    await page.goto('/');
+    await page.getByLabel('Message', { exact: true }).fill('Write me the prompt');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.waitForFunction(() => !!(window as any).emitCapability);
+    const emit = (event: unknown) => page.evaluate((e) => (window as any).emitCapability(e), event);
+    const path = `C:/Projects/${'averylongfoldername/'.repeat(12)}notes.md`;
+    const line =
+      'This is primarily an artistic challenge. I want to see how good you are at drawing, painting, composing, designing and refining pixel art using your own artistic judgment.';
+    const row = (cell: (column: number) => string) =>
+      `| ${Array.from({ length: 14 }, (_, column) => cell(column)).join(' | ')} |`;
+    // Ends in a block still being written, as a prompt an agent is writing does.
+    const wide = [
+      'I’d approach this as an **artistic challenge with a strict production technique**, giving the agent creative freedom while making it impossible to substitute image processing for actual pixel artistry.',
+      '',
+      row((column) => `Column ${column}`),
+      row(() => '---'),
+      row((column) => `Value ${column}`),
+      '',
+      '- In a list:',
+      '',
+      '  ```text',
+      `  ${line}`,
+      '  ```',
+      '',
+      '```markdown',
+      line,
+      '',
+      '## The assignment',
+    ].join('\n');
+    const reply = page.locator('.message:not(.user) .message-content');
+    const panel = page.locator('.subagent-panel .panel-content');
+    const agents = (revision: number, status: string, fields: Record<string, unknown>) =>
+      emit({
+        kind: 'tool',
+        tool: {
+          id: 'agents',
+          name: 'Sub-agents',
+          category: 'agent',
+          revision,
+          status,
+          detail: `Reads ${path}`,
+          sources: [],
+          agents: [
+            { id: 'reader', name: 'Read the notes', status, task: `Read ${path}`, ...fields },
+          ],
+        },
+      });
+
+    // As the reply is written, where the code scrolls within its block.
+    await emit({ kind: 'activity', text: `Reviewing ${path}` });
+    await emit({ kind: 'reasoning', id: 'thought', revision: 1, text: wide, truncated: false });
+    await emit({ kind: 'progress', id: 'prompt', revision: 1, text: wide });
+    await expect(reply.locator('pre')).toHaveCount(4);
+    expect(await beyond(reply)).toEqual([]);
+    for (const box of await reply.locator('pre, table').all())
+      expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await page.locator('.chat-scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await shot('live');
+
+    // In a sub-agent's conversation, its messages and then its result.
+    await agents(1, 'running', {
+      messages: [{ id: 'm', text: wide, complete: true, after: 0 }],
+    });
+    await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+    await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').click();
+    await expect(panel.locator('.progress-message pre')).toHaveCount(2);
+    expect(await beyond(panel)).toEqual([]);
+    await agents(2, 'complete', { result: wide });
+    await expect(panel.locator('.result pre')).toHaveCount(2);
+    expect(await beyond(panel)).toEqual([]);
+    await shot('sub-agent');
+    await page.getByRole('button', { name: 'Close sub-agent' }).click();
+
+    // And in the Work history of the finished reply.
+    await emit({ kind: 'text', text: 'There it is.' });
+    await page.evaluate(() => (window as any).finishCapabilities('complete'));
+    await page.getByLabel('Work history', { exact: true }).click();
+    await page.locator('.activity-group > summary').click();
+    await expect(reply.locator('.group-note')).toHaveText(`Reads ${path}`);
+    await expect(reply.locator('pre')).toHaveCount(4);
+    expect(await beyond(reply)).toEqual([]);
+    await shot('history');
+  });
 
 test('production PWA keeps highlighted HTML inert and preserves plain code fallbacks', async ({
   page,

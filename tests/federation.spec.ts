@@ -468,7 +468,10 @@ async function host(
             localStorage.setItem('fixture-run-connection', args.connectionId ?? '');
             let index = 0;
             const emit = (message: unknown) =>
-              callbacks.get(args.onEvent.id)?.({ message, index: index++ });
+              callbacks.get(args.onEvent.id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             emit({ kind: 'activity', text: `Running on ${identity.name}` });
             emit({
               kind: 'progress',

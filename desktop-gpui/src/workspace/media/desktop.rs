@@ -1,11 +1,28 @@
 use super::*;
 use std::path::PathBuf;
 
+#[cfg(test)]
+mod tests;
+
 enum Local {
     File(PathBuf),
     Bytes(Image),
 }
 impl Local {
+    fn pasted(item: ClipboardItem) -> Vec<Self> {
+        let mut inputs = Vec::new();
+        for entry in item.into_entries() {
+            match entry {
+                ClipboardEntry::Image(image) => inputs.push(Self::Bytes(image)),
+                ClipboardEntry::ExternalPaths(paths) => {
+                    inputs.extend(paths.0.into_iter().map(Self::File))
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        inputs
+    }
+
     fn read(self) -> Result<(String, Arc<Image>, Value), String> {
         let (name, bytes) = match self {
             Local::File(path) => {
@@ -18,6 +35,21 @@ impl Local {
                     name,
                     std::fs::read(path).map_err(|_| "Could not open image.")?,
                 )
+            }
+            // Screenshots on Windows may come through GPUI as bitmaps.
+            // Only transcode clipboard data, keeping file imports byte exact.
+            Local::Bytes(image) if image.format == ImageFormat::Bmp => {
+                let mut reader = image::ImageReader::with_format(
+                    std::io::Cursor::new(image.bytes),
+                    image::ImageFormat::Bmp,
+                );
+                reader.no_limits();
+                let pixels = reader.decode().map_err(|_| "Could not decode the image.")?;
+                let mut output = std::io::Cursor::new(Vec::new());
+                pixels
+                    .write_to(&mut output, image::ImageFormat::Png)
+                    .map_err(|_| "Could not prepare the pasted image.")?;
+                return Studio::prepare_file("Pasted image.png".into(), output.into_inner());
             }
             Local::Bytes(image) => {
                 let ext = match image.format {
@@ -83,16 +115,7 @@ impl Studio {
         let Some(item) = cx.read_from_clipboard() else {
             return false;
         };
-        let mut inputs = Vec::new();
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => inputs.push(Local::Bytes(image.clone())),
-                ClipboardEntry::ExternalPaths(paths) => {
-                    inputs.extend(paths.paths().iter().cloned().map(Local::File))
-                }
-                _ => {}
-            }
-        }
+        let inputs = Local::pasted(item);
         if inputs.is_empty() {
             return false;
         }

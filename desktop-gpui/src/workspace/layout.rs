@@ -255,7 +255,8 @@ impl Studio {
             return;
         }
         #[cfg(not(target_family = "wasm"))]
-        if k.modifiers.control
+        if (k.modifiers.control || (cfg!(target_os = "macos") && k.modifiers.platform))
+            && !k.modifiers.alt
             && k.key == "v"
             && !self.ws().time_overlay()
             && self.paste_images(w, cx)

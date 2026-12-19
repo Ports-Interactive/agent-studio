@@ -106,6 +106,9 @@ impl Studio {
         self.inspect_providers(w, cx);
     }
     pub(super) fn check_account(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ws().profile_saved(&id) {
+            return;
+        }
         let Some(provider) = self.ws().provider(&id) else {
             return;
         };
@@ -118,7 +121,8 @@ impl Studio {
             w,
             cx,
             move |s, result, w, cx| {
-                if s.ws().provider(&id) == Some(provider)
+                if s.ws().profile_saved(&id)
+                    && s.ws().provider(&id) == Some(provider)
                     && s.ws().store.meta.fleet.connection(&id) == expected.as_ref()
                 {
                     s.detected_account(&id, provider, result, w, cx);

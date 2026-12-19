@@ -950,6 +950,7 @@ impl Studio {
             report["appearance"] = self.look.report(cx);
             report["login"] = ws.sign_in_report();
             report["inventory"] = ws.cli_report();
+            report["readiness"] = ws.readiness_report();
             report["about"] = ws.updates.about_report();
             #[cfg(not(target_family = "wasm"))]
             {

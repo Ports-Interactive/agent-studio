@@ -6,10 +6,14 @@ use studio_bridge::{Binding, Bridge, BridgeEvent as Event, Command, Phase, Prese
 use studio_domain::Patch;
 mod pairing;
 #[cfg(not(target_family = "wasm"))]
+mod profiles;
+#[cfg(not(target_family = "wasm"))]
 mod publication;
 #[cfg(not(target_family = "wasm"))]
 mod replies;
 mod roster;
+#[cfg(not(target_family = "wasm"))]
+pub(super) use profiles::PendingProfiles;
 #[cfg(target_family = "wasm")]
 mod signed_out;
 #[cfg(target_family = "wasm")]
@@ -567,21 +571,29 @@ impl Studio {
                     ws.hydrated.deferred = None;
                 }
                 let mut close_login = false;
-                #[cfg(not(target_family = "wasm"))]
-                let mut recheck = Vec::new();
                 if let Some(old) = previous {
                     let retired = roster::invalidated(&old.fleet, &ws.store.meta.fleet);
                     for id in &retired {
                         close_login |= matches!(&ws.panel, Some(Panel::SignIn(open)) if open == id);
                         ws.forget_connection(id);
-                        #[cfg(not(target_family = "wasm"))]
-                        if ws.local(id) {
-                            recheck.push(id.clone());
-                        }
                     }
                     #[cfg(not(target_family = "wasm"))]
-                    if !retired.is_empty() {
-                        ws.advertise();
+                    {
+                        let profiles = ws.sync.profiles.stage(
+                            &old.fleet,
+                            &ws.store.meta.fleet,
+                            &retired,
+                            &ws.environment,
+                            ws.store.revision(),
+                        );
+                        for id in &profiles {
+                            ws.statuses.remove(id);
+                            ws.store.models.remove(id);
+                        }
+                        if !retired.is_empty() || !profiles.is_empty() {
+                            ws.balance.changed();
+                            ws.advertise();
+                        }
                     }
                 }
                 ws.link.stopping.retain(|run, id| {
@@ -636,10 +648,6 @@ impl Studio {
                 self.reconcile_steering(w, cx);
                 if close_login {
                     self.dismiss_panel(w, cx);
-                }
-                #[cfg(not(target_family = "wasm"))]
-                for id in recheck {
-                    self.check_account(id, w, cx);
                 }
                 for old in removed {
                     if self.ws().store.get(&old.id).is_none() {

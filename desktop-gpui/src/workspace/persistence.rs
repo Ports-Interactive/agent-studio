@@ -150,10 +150,23 @@ impl Studio {
             .collect();
         ws.sync.wait = pending;
         #[cfg(not(target_family = "wasm"))]
-        let result = if ws.recovery.disconnected() {
-            Err(recovery::CLOSED.to_owned())
-        } else {
-            result
+        let result = {
+            let disconnected = ws.recovery.disconnected();
+            if result.is_ok() {
+                // Release exactly the saved profiles even if Close was requested.
+                // Reopening the worker will perform a fresh scan of its own.
+                let inspect = !disconnected && !ws.sync.closing;
+                for id in ws.sync.profiles.saved(rev) {
+                    if inspect && self.ws().local(&id) {
+                        self.check_account(id, w, cx);
+                    }
+                }
+            }
+            if disconnected {
+                Err(recovery::CLOSED.to_owned())
+            } else {
+                result
+            }
         };
         for (_, callback) in waiting {
             callback(self, result.clone().map(|_| Value::Null), w, cx);

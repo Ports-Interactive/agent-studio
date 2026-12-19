@@ -20,6 +20,38 @@ impl Studio {
     }
 }
 
+impl Workspace {
+    /// A readiness snapshot in fleet order, without names, addresses, paths,
+    /// account IDs, version strings or the CLI's untrusted diagnostic text.
+    pub(super) fn readiness_report(&self) -> Value {
+        let fleet = &self.store.meta.fleet;
+        let items = fleet
+            .connections
+            .iter()
+            .map(|c| {
+                let status = self.status(&c.id);
+                let auth = match status["auth"].as_str() {
+                    Some("ready") => "ready",
+                    Some("login") => "login",
+                    Some(_) => "unverified",
+                    None => "pending",
+                };
+                json!({
+                    "provider": fleet.account(&c.account_id).map(|a| a.provider.id()),
+                    "auth": auth,
+                    "installed": status["installed"].as_bool(),
+                    "failed": status["checkFailed"] == true,
+                    "permission": status["sharingPermission"] == true,
+                    "source": if c.extra.get("sharedContextConnectionId").is_some_and(Value::is_string) { "account" }
+                        else if c.extra.get("sharedContext").is_some_and(|v| v == "none") { "none" }
+                        else { "computer" }
+                })
+            })
+            .collect();
+        Value::Array(items)
+    }
+}
+
 impl Probe {
     #[cfg(not(target_family = "wasm"))]
     pub fn start() -> Option<Self> {

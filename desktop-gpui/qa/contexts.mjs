@@ -213,6 +213,13 @@ export async function productContexts({
     );
   }
   await until((s) => s.draft && !s.saving, 'Skill inserted into saved chat draft');
+  const after = await until(
+    (s) => !s.inventory.checking && s.available === 4 &&
+      s.readiness?.length === 4 && s.readiness.every((c) => c.auth === 'ready'),
+    'All four logins stay ready after the context source changes',
+  );
+  assert.equal(after.readiness.filter((c) => c.provider === 'codex').length, 2);
+  assert.equal(after.readiness.filter((c) => c.source === 'account').length, id() === account ? 1 : 0);
   assert.equal(saved().chats[0].messages.length, 2, 'Selecting a skill never sends it');
   console.log(
     'Verified two isolated CLI inventories, mutations, authorization, evaluation, sharing and preserved draft',

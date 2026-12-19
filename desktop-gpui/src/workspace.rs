@@ -154,6 +154,8 @@ struct Task {
 #[derive(Default)]
 struct SyncState {
     saving: Option<u64>,
+    #[cfg(not(target_family = "wasm"))]
+    profiles: relay::PendingProfiles,
     committed: Option<domain::Patch>,
     drafted: u64,
     drafting: Option<u64>,
@@ -362,12 +364,24 @@ impl Workspace {
     fn connection(&self) -> &str {
         self.settings().connection_id.as_deref().unwrap_or_default()
     }
+    #[cfg(not(target_family = "wasm"))]
+    fn profile_saved(&self, id: &str) -> bool {
+        !self.sync.profiles.waiting(id)
+    }
+    #[cfg(target_family = "wasm")]
+    fn profile_saved(&self, _: &str) -> bool {
+        // A viewer receives status from the operating computer.
+        true
+    }
     fn status(&self, connection: &str) -> &Value {
         self.statuses.get(connection).unwrap_or(&Value::Null)
     }
     fn authenticated(&self, id: &str) -> bool {
         let state = self.status(id);
-        state["installed"] == true && state["auth"] == "ready" && state["checkFailed"] != true
+        self.profile_saved(id)
+            && state["installed"] == true
+            && state["auth"] == "ready"
+            && state["checkFailed"] != true
     }
     fn local(&self, id: &str) -> bool {
         !cfg!(target_family = "wasm")

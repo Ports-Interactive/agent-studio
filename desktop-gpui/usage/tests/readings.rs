@@ -274,3 +274,49 @@ fn retiring_one_login_drops_all_its_models_and_live_revisions_only() {
     assert!(!readings.insert_if_current(&scope, baseline(&target), Some(&stale)));
     assert!(readings.insert_if_current(&scope, baseline(&target), None));
 }
+
+// Provider timestamps have one-second precision. A full account poll can
+// return in the same second as the new login and a later reset in that
+// second must supersede every model's older authorization.
+#[test]
+fn synchronized_limits_follow_the_last_complete_poll_without_moving_context() {
+    let id = new_id();
+    let model = settings(Provider::Codex, "regular", &id);
+    let account = settings(Provider::Codex, "", &id);
+    let mut readings = UsageReadings::default();
+    for settings in [&model, &account] {
+        assert!(readings.insert(settings, baseline(&id)));
+    }
+
+    let epoch = new_id();
+    let mut login = event(&id, &epoch);
+    login["accountChanged"] = 1.into();
+    assert!(readings.update(login.clone()).unwrap());
+    for settings in [&model, &account] {
+        assert!(!can_reset_usage(readings.get(settings).as_ref()));
+    }
+    let mut full = baseline(&id);
+    full.checked_at = 2000;
+    full.context = Some(json!({"tokens":1000,"model":"regular","source":"fixture"}));
+    assert!(readings.insert(&model, full.clone()));
+    assert!(can_reset_usage(readings.get(&account).as_ref()));
+    assert!(readings.get(&account).unwrap().context.is_none());
+
+    let mut reset = full.clone();
+    reset.windows[0].used_percent = Some(20.);
+    reset.context = None;
+    assert!(readings.insert(&account, reset));
+    assert!(!can_reset_usage(readings.get(&model).as_ref()));
+    assert_eq!(readings.get(&model).unwrap().context, full.context);
+
+    assert!(readings.insert(&model, full));
+    assert!(can_reset_usage(readings.get(&account).as_ref()));
+    login["revision"] = 2.into();
+    login["accountChanged"] = 2.into();
+    assert!(readings.update(login).unwrap());
+    for settings in [&model, &account] {
+        let current = readings.get(settings).unwrap();
+        assert!(!can_reset_usage(Some(&current)));
+        assert!(current.context.is_none());
+    }
+}

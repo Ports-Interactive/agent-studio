@@ -140,7 +140,11 @@ impl UsageReadings {
         if snapshot.live.is_none() {
             snapshot.live = self.get(settings).and_then(|v| v.live);
         }
-        self.readings.insert(usage_key(settings), snapshot);
+        // Poll and provider timestamps use whole seconds. Preserve the
+        // order of accepted answers so a same-second refresh after a reset
+        // supersedes the previous value across model-specific queries.
+        let (at, _) = self.readings.insert_full(usage_key(settings), snapshot);
+        self.readings.move_index(at, self.readings.len() - 1);
         true
     }
 
@@ -154,13 +158,16 @@ impl UsageReadings {
             .readings
             .get(&usage_key(settings))
             .filter(|s| matches(s));
-        let mut latest = exact;
-        let mut complete = exact.filter(|s| !s.partial);
+        // A partial login notification and the first complete poll can
+        // also share a timestamp. Only context belongs to the exact model.
+        let rank = |s: &UsageSnapshot| (s.checked_at, !s.kept, !s.partial);
+        let mut latest = None;
+        let mut complete = None;
         for item in self.readings.values().filter(|s| matches(s)) {
-            if latest.is_none_or(|last| item.checked_at > last.checked_at) {
+            if latest.is_none_or(|last| rank(item) >= rank(last)) {
                 latest = Some(item);
             }
-            if !item.partial && complete.is_none_or(|last| item.checked_at > last.checked_at) {
+            if !item.partial && complete.is_none_or(|last| rank(item) >= rank(last)) {
                 complete = Some(item);
             }
         }

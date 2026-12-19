@@ -105,6 +105,7 @@ async function windowControls(d) {
   const minimum = await bounds();
   await shot('native-minimum');
   const small = state();
+  assert.equal(small.searchHint, 'Search', 'Use the compact search hint at minimum size');
   for (const key of ['Close','Maximize','Minimize','composer-text','submit','settings','connections']) {
     const [x,y,w,h] = small.controls[key] ?? [];
     assert(x>=-1 && y>=-1 && w>0 && h>0 && x+w<=small.width+1 && y+h<=small.height+1,
@@ -122,6 +123,7 @@ async function windowControls(d) {
   await fullscreen(false);
   await press('Maximize');
   await until(s=>s.maximized&&s.width>720&&s.height>550, 'Maximize the child desktop window');
+  await until(s => s.searchHint === 'Search conversations', 'Restore full search hint');
   await shot('native-maximized');
   await fullscreen(true);
   await press('Maximize');

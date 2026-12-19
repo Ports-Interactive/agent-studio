@@ -18,25 +18,7 @@ pub fn text_px(n: f32) -> f32 {
     f32::from(ui_px(n))
 }
 
-pub fn text_width(value: &str, size: f32, w: &mut Window) -> f32 {
-    if value.is_empty() {
-        return 0.;
-    }
-    let run = TextRun {
-        len: value.len(),
-        font: font(interface_font()),
-        color: rgb(palette().txt).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    f32::from(
-        w.text_system()
-            .shape_line(value.to_owned().into(), ui_px(size), &[run], None)
-            .width(),
-    )
-    .ceil()
-}
+pub(crate) use crate::controls::text_width;
 
 pub fn card(phone: bool) -> Div {
     col()

@@ -18,6 +18,28 @@ pub enum ButtonKind {
     Danger,
 }
 
+/// Shape short interface labels in the selected face and scale. Reuse GPUI's
+/// text system so layout decisions match the text drawn on each platform.
+pub(crate) fn text_width(text: &str, size: f32, w: &Window) -> f32 {
+    if text.is_empty() {
+        return 0.;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font(interface_font()),
+        color: rgb(palette().txt).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        w.text_system()
+            .shape_line(text.to_owned().into(), ui_px(size), &[run], None)
+            .width(),
+    )
+    .ceil()
+}
+
 pub fn button_height() -> Pixels {
     control_px(if touch_controls() { 44. } else { 32. })
 }

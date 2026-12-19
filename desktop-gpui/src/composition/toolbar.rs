@@ -5,22 +5,8 @@ use super::*;
 use crate::controls::{self, ButtonKind};
 use domain::replies::reasoning_name;
 
-pub(super) fn measure(text: &str, size: f32, w: &Window) -> f32 {
-    let run = TextRun {
-        len: text.len(),
-        font: font(interface_font()),
-        color: rgb(palette().txt).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    f32::from(
-        w.text_system()
-            .shape_line(text.to_owned().into(), ui_px(size), &[run], None)
-            .width(),
-    )
-    .ceil()
-}
+pub(super) use crate::controls::text_width as measure;
+
 fn queued_preview(item: &domain::Queued) -> String {
     // Display shorthand only. Bound preview work on long prompts without
     // touching the actual text or attachments in the shared queue.

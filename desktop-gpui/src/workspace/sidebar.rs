@@ -114,8 +114,27 @@ impl Studio {
         } else {
             let library = ws.shelf_tab();
             let search = library
-                .map(|v| v.read(cx).search_input())
-                .unwrap_or(&self.search);
+                .map(|v| v.read(cx).search_input().clone())
+                .unwrap_or_else(|| self.search.clone());
+            let search_label = if library.is_some() {
+                "Search screens"
+            } else {
+                "Search conversations"
+            };
+            // Leave room for both borders, the padding, icon and gap. The
+            // full name stays available to assistive technology at any width.
+            let empty = search.read(cx).text().len() == 0;
+            if empty {
+                let room = f32::from(available - zoom_px(40.)) - 2.;
+                let hint = if crate::controls::text_width(search_label, 13., w) > room {
+                    "Search"
+                } else {
+                    search_label
+                };
+                if search.read(cx).presentation().placeholder().as_ref() != hint {
+                    search.update(cx, |v, cx| v.set_placeholder(hint, w, cx));
+                }
+            }
             sidebox = sidebox.child(
                 row()
                     .flex_none()
@@ -134,27 +153,20 @@ impl Studio {
                     .child(icon("search", 14., p.dim))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(search)
+                            Input::new(&search)
                                 .appearance(false)
                                 .with_size(ControlSize::Size(ui_px(13.)))
-                                .aria_label(if library.is_some() {
-                                    "Search screens"
-                                } else {
-                                    "Search conversations"
-                                }),
+                                .aria_label(search_label),
                         ),
                     )
-                    .when(
-                        library.is_none() && !search.read(cx).value().is_empty(),
-                        |d| {
-                            d.child(
-                                self.action("clear-search", "Clear search", cx, Self::clear_search)
-                                    .size(control_px(if touch_controls() { 32. } else { 20. }))
-                                    .justify_center()
-                                    .child(icon("x", 13., p.sub)),
-                            )
-                        },
-                    ),
+                    .when(library.is_none() && !empty, |d| {
+                        d.child(
+                            self.action("clear-search", "Clear search", cx, Self::clear_search)
+                                .size(control_px(if touch_controls() { 32. } else { 20. }))
+                                .justify_center()
+                                .child(icon("x", 13., p.sub)),
+                        )
+                    }),
             );
             let mut tabs = row()
                 .id("nav-tabs")

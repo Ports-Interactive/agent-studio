@@ -146,7 +146,7 @@ struct Studio {
 }
 impl Studio {
     fn compact(w: &Window) -> bool {
-        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) <= 650.
+        cfg!(target_family = "wasm") && f32::from(w.fully_visible_bounds().size.width) <= 650.
     }
     fn chat(&self) -> &Chat {
         &self.chats[self.selected]

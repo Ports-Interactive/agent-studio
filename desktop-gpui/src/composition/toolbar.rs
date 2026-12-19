@@ -289,8 +289,9 @@ impl Studio {
         let levels = ws.reasoning_stops(cx);
         let reserve_fast =
             !ws.store.models.contains_key(ws.connection()) && ws.authenticated(ws.connection());
-        let compact =
-            zoom_px((0.084 * f32::from(w.viewport_size().width) / zoom()).clamp(32., 36.));
+        let compact = zoom_px(
+            (0.084 * f32::from(w.fully_visible_bounds().size.width) / zoom()).clamp(32., 36.),
+        );
         let model_width = small.then(|| self.compact_model_width(w, cx).max(compact));
         let tool_width = if phone {
             let controls = 3
@@ -324,7 +325,7 @@ impl Studio {
             .gap_x(zoom_px(2.))
             .gap_y(zoom_px(4.))
             .flex_wrap()
-            .mt(zoom_px(8.));
+            .mt(zoom_px(if Self::short_keyboard(w) { 2. } else { 8. }));
         let fresh_flow = ws.selected().is_none()
             && ws
                 .fresh
@@ -463,9 +464,10 @@ impl Studio {
         narrow: bool,
         w: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let ws = self.ws();
         let phone = Self::composer_phone(w);
+        let keyboard = Self::short_keyboard(w);
         let p = palette();
         let width = chat_width(
             (space
@@ -625,9 +627,21 @@ impl Studio {
                 }])
             })
             .when(!resting, |d| {
-                d.pt(zoom_px(if phone { 10. } else { 12. }))
-                    .pb(zoom_px(if phone { 5. } else { 10. }))
-                    .px(zoom_px(if phone { 6. } else { 10. }))
+                d.pt(zoom_px(if keyboard {
+                    5.
+                } else if phone {
+                    10.
+                } else {
+                    12.
+                }))
+                .pb(zoom_px(if keyboard {
+                    3.
+                } else if phone {
+                    5.
+                } else {
+                    10.
+                }))
+                .px(zoom_px(if phone { 6. } else { 10. }))
             });
         if let Some(images) = ws.attachments.get(&key).filter(|i| !i.is_empty()) {
             frame = frame.child(
@@ -769,12 +783,32 @@ impl Studio {
             });
         area = area
             .child(content)
-            .child(self.usage_strip(width, resting, cx));
-        center()
+            .child(self.usage_strip(width, resting || keyboard, cx));
+        let editor = center()
             .w_full()
             .flex_none()
             .pb(zoom_px(if phone { 5. } else { 14. }))
-            .child(area)
+            .child(area);
+        if let Some((_, scroll)) = &ws.writing.keyboard_scroll {
+            // A queue, attachments or a warning can exceed the entire
+            // visible area over a landscape keyboard. Keep the actions
+            // anchored while the content changes. A deliberate scroll
+            // can still reach every chip without retracting the keyboard.
+            if (scroll.max_offset().y + scroll.offset().y).abs() < px(1.) {
+                scroll.scroll_to_bottom();
+            }
+            return div()
+                .id("keyboard-composer")
+                .w_full()
+                .min_h_0()
+                .max_h_full()
+                .flex_none()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(editor)
+                .into_any_element();
+        }
+        editor.into_any_element()
     }
 }
 

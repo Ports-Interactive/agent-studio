@@ -130,7 +130,7 @@ impl Studio {
     /// Between the phone drawer and the 761px card layout the sidebar
     /// is pinned and an ordinary conversation fills the rest of the window.
     pub(in crate::workspace) fn unframed_chat(w: &Window) -> bool {
-        let width = f32::from(w.viewport_size().width) / zoom();
+        let width = f32::from(w.fully_visible_bounds().size.width) / zoom();
         width > 650. && width < 761.
     }
     pub(super) fn toggle_nav(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -382,6 +382,21 @@ impl Studio {
                             .truncate(),
                     ),
             );
+        if ws.page == Page::Chats && Self::short_keyboard(w) {
+            bar = bar.child(
+                self.symbol(
+                    "dismiss-keyboard",
+                    "Dismiss keyboard",
+                    "chevron-down",
+                    cx,
+                    |s, w, cx| {
+                        s.overlay_focus.focus(w, cx);
+                        w.dismiss_virtual_keyboard();
+                    },
+                )
+                .size(zoom_px(44.)),
+            );
+        }
         if compact {
             return bar
                 .child(
@@ -887,7 +902,7 @@ impl Studio {
             "usage":ws.usage_probe(),
             "alerts":{"pending":ws.alerts.pending,"unseen":ws.alerts.tracker.unread().keys().collect::<Vec<_>>()},
             "models":if ws.ready{ws.store.models.get(ws.connection()).map_or(0,Vec::len)}else{0},"session":self.session,
-            "sidebarWidth":self.preferred_sidebar(f32::from(w.viewport_size().width)),
+            "sidebarWidth":self.preferred_sidebar(f32::from(w.fully_visible_bounds().size.width)),
             "sidebarFocus":ws.sidebar_focus.is_focused(w),"drag":self.drag,"navigation":self.nav_report(w),
             "scale":w.scale_factor(),"width":f32::from(w.viewport_size().width),"height":f32::from(w.viewport_size().height)
             ,"provider":ws.ready.then(||ws.settings().provider.id()),

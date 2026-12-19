@@ -53,10 +53,14 @@ impl Drawer {
     fn motion(&self) -> Option<Swipe> {
         self.swipe.filter(|s| s.moving)
     }
-    fn sample(&self) -> Option<Position> {
+    fn sample(&self, _w: &Window) -> Option<Position> {
         #[cfg(target_family = "wasm")]
         {
-            self.pointer.as_ref()?.sample()
+            // Pointer coordinates are relative to the entire canvas. The
+            // interactive edge starts after any safe-area or zoom offset.
+            let mut point = self.pointer.as_ref()?.sample()?;
+            point.x -= f32::from(_w.fully_visible_bounds().left());
+            Some(point)
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -181,7 +185,7 @@ impl Studio {
             drawer.swipe = None;
             return;
         }
-        let Some(point) = self.ws().nav.drawer.sample() else {
+        let Some(point) = self.ws().nav.drawer.sample(w) else {
             return;
         };
         if let Some(swipe) = Swipe::begin(self.drawer, width(w), point)
@@ -215,7 +219,7 @@ impl Studio {
         let Some(mut swipe) = drawer.swipe else {
             return false;
         };
-        let at = drawer.sample();
+        let at = drawer.sample(w);
         // We cancel GPUI's fling on a navigation release. System pointer
         // cancellations and additional fingers still roll back the gesture.
         let cancelled = e.touch_phase == TouchPhase::Cancelled && !drawer.released();
@@ -321,7 +325,7 @@ impl Studio {
                             if p == DispatchPhase::Bubble
                                 && !w.default_prevented()
                                 && e.source == ScrollSource::Touch
-                                && f32::from(e.position.x) < pinned
+                                && f32::from(e.position.x - w.fully_visible_bounds().left()) < pinned
                                 && matches!(e.touch_phase, TouchPhase::Started | TouchPhase::Moved)
                                 && e.delta.pixel_delta(px(1.)).x != px(0.)
                             {

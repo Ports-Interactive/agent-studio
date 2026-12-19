@@ -27,9 +27,23 @@ fn phone_controls(width: f32, height: f32, touch: bool) -> bool {
     width <= 650. || (touch && width > height && height <= 500.)
 }
 
+// A docked phone keyboard can leave less room than all three bars.
+// The input itself still scrolls through every line of the draft.
+fn keyboard_rows(height: f32, line: f32) -> usize {
+    ((height - 148.) / line).floor().clamp(1., 4.) as usize
+}
+
 #[cfg(test)]
 mod geometry_tests {
-    use super::phone_controls;
+    use super::{keyboard_rows, phone_controls};
+
+    #[test]
+    fn short_keyboard_keeps_the_controls_above_the_dock() {
+        assert_eq!(keyboard_rows(178., 25.), 1);
+        assert_eq!(keyboard_rows(220., 25.), 2);
+        assert_eq!(keyboard_rows(220., 42.), 1);
+        assert_eq!(keyboard_rows(300., 25.), 4);
+    }
     #[test]
     fn a_landscape_phone_retains_the_phone_editor() {
         assert!(phone_controls(390., 844., true));
@@ -52,6 +66,7 @@ pub(super) struct Session {
     image_drafts: HashMap<String, domain::Draft>,
     observer: Option<Subscription>,
     geometry: Option<(bool, usize, usize)>,
+    keyboard_scroll: Option<(usize, ScrollHandle)>,
     suggestions: completion::Suggestions,
     delivery: delivery::Delivery,
     goals: goals::Goals,
@@ -190,14 +205,29 @@ impl Studio {
         })
     }
     pub(crate) fn composer_phone(w: &Window) -> bool {
-        let viewport = w.viewport_size();
+        // The safe width fixes the navigation and row layout. Use the
+        // keyboard-free height for classifying a landscape phone, so raising
+        // a keyboard on a tablet cannot change the Enter key mid-draft.
         cfg!(target_family = "wasm")
             && phone_controls(
-                viewport.width.into(),
-                viewport.height.into(),
+                w.fully_visible_bounds().size.width.into(),
+                w.viewport_size().height.into(),
                 touch_controls(),
             )
     }
+    pub(in crate::workspace) fn short_keyboard(w: &Window) -> bool {
+        if !Self::composer_phone(w) || !touch_controls() {
+            return false;
+        }
+        let layout = w.viewport_size();
+        let visible = w.visual_viewport_bounds().size;
+        // Pinch zoom changes both dimensions. A docked keyboard only
+        // shortens the visual viewport, including on a held layout.
+        (layout.width - visible.width).abs() < px(1.)
+            && layout.height - visible.height > px(64.)
+            && w.fully_visible_bounds().size.height < zoom_px(320.)
+    }
+
     pub(super) fn setup_composer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ws().ready || self.ws().sync.closing || self.ws().active.is_empty() {
             return;
@@ -257,13 +287,28 @@ impl Studio {
         let height = f32::from(w.fully_visible_bounds().size.height);
         let line = f32::from(chat_px(15.)) * (line_spacing() - 0.15).max(1.);
         let min = if phone { 1 } else { 3 };
-        let max = if phone {
-            4
+        let max = if Self::short_keyboard(w) {
+            if self
+                .ws()
+                .writing
+                .keyboard_scroll
+                .as_ref()
+                .is_none_or(|(session, _)| *session != self.session)
+            {
+                self.ws_mut().writing.keyboard_scroll = Some((self.session, ScrollHandle::new()));
+            }
+            let line = f32::from(chat_px(15.).max(zoom_px(16.))) * (line_spacing() - 0.15).max(1.);
+            keyboard_rows(height / zoom(), line / zoom())
         } else {
-            (((height * 0.5 - f32::from(zoom_px(32.) + control_px(32.))) / line)
-                .floor()
-                .max(1.) as usize)
-                .max(min)
+            self.ws_mut().writing.keyboard_scroll = None;
+            if phone {
+                4
+            } else {
+                (((height * 0.5 - f32::from(zoom_px(32.) + control_px(32.))) / line)
+                    .floor()
+                    .max(1.) as usize)
+                    .max(min)
+            }
         };
         let size = (phone, min, max);
         if self.ws().writing.geometry != Some(size) {

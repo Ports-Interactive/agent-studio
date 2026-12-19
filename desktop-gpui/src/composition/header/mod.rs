@@ -109,6 +109,9 @@ impl Studio {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if Self::short_keyboard(w) {
+            return div();
+        }
         let Some(menus) = &self.ws().writing.header.menus else {
             return div();
         };

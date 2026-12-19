@@ -678,6 +678,14 @@ export async function drawer({
     await button('open-nav');
     await button('close-nav');
     await rest(false, (s) => at(s).focus === 'toggle');
+    await button('open-nav');
+    await button('open-' + chat);
+    await until(
+      (s) => !s.drawer && s.messages === 34 && s.controls.submit,
+      'Return to the saved chat',
+    );
+    const { mobileViewport } = await import('./viewport.mjs');
+    await mobileViewport({ name, page, until, button, shot, drag, release, rest, expectDraft });
   }
   console.log(
     name,

@@ -142,6 +142,44 @@ async function receipt({ device, id, seen }, approved) {
   seen.add(runId);
 }
 
+// The question area and the history timeline scroll independently. Use
+// real wheel or touch gestures on the question area's inner padding so
+// the text editor cannot consume the drag. Coordinates come from GPUI.
+export async function revealRequest(key, { until, input, page }) {
+  const read = async () => {
+    let current;
+    await until((s) => {
+      current = s;
+      return !!s.controls[key] && !!s.controls['flow-waiting'];
+    }, 'Locate pending control ' + key);
+    return current;
+  };
+  const scroll = scroller(
+    {
+      page,
+      input,
+      state: async () => {
+        const [x, y, , h] = (await read()).controls['flow-waiting'];
+        return { controls: { padding: [x + 18, y + 4, 8, h - 8] } };
+      },
+    },
+    'padding',
+  );
+  for (let i = 0; i < 8; i++) {
+    const state = await read();
+    const [, top, , height] = state.controls['flow-waiting'];
+    const [, y, , h] = state.controls[key];
+    const point = y + (key.startsWith('flow-interview-field-') ? h - 15 : h / 2);
+    if (point > top + 2 && point < top + height - 2) return state;
+    await scroll(point - (top + height / 2));
+  }
+  throw Error('The pending control could not be scrolled into view: ' + key);
+}
+
+export const requestButton = (key) =>
+  typeof key === 'string' &&
+  /^flow-(?:answer-|worker-\d|interview-|submit-answers|approve|reject)/.test(key);
+
 export async function workflowRun({ until, press, shot }, approved) {
   const wait = (test, reason) =>
     until(
@@ -201,7 +239,37 @@ export async function workflowRun({ until, press, shot }, approved) {
       w.activations === 4,
     'Complete the selected branch',
   );
+  await wait((w, c) => w.entries === 5 && c['flow-entry-3'], 'Completed step history and receipt');
   await shot('workflow-history');
+  await press('flow-entry-3');
+  await wait((w, c) => c['flow-expanded-3'], 'Read the chosen end step');
+  await shot('workflow-expanded');
+  await press('flow-entry-3');
+  await wait((w, c) => !c['flow-expanded-3'], 'Collapse the end step');
+  await press('flow-close-history');
+  await wait((w, c) => w.panel === 'closed' && c['flow-card-1'], 'Return to the canvas');
+  await press('flow-zoom-2');
+  await pause(350);
+  await press('flow-card-1');
+  await wait(
+    (w, c) =>
+      w.panel === 'history' &&
+      w.entries === 1 &&
+      c['flow-entry-1'] &&
+      !c['flow-entry-3'] &&
+      c['flow-clear-filter'],
+    'Filter history to the selected step',
+  );
+  await shot('workflow-filtered-history');
+  await press('flow-clear-filter');
+  await wait((w, c) => w.entries === 5 && !c['flow-clear-filter'], 'Show the whole history');
+  await press('flow-history');
+  await wait((w, c) => w.panel === 'closed' && !c['flow-entry-3'], 'Hide History');
+  await press('flow-history');
+  await wait(
+    (w, c) => w.panel === 'history' && w.entries === 5 && c['flow-entry-3'],
+    'Restore History',
+  );
 }
 
 export async function workflowViewer(engine, relay, out, exercise) {
@@ -236,7 +304,9 @@ export async function workflowViewer(engine, relay, out, exercise) {
       throw Error(engine.name() + ' ' + reason);
     };
     const press = async (key) => {
-      const frame = await until((s) => s.controls?.[key], 'Locate ' + key);
+      const frame = requestButton(key)
+        ? await revealRequest(key, { until, page })
+        : await until((s) => s.controls?.[key], 'Locate ' + key);
       const [x, y, w, h] = frame.controls[key];
       assert(w > 0 && h > 0);
       const { width, height } = page.viewportSize();
@@ -295,7 +365,12 @@ export async function workflowViewer(engine, relay, out, exercise) {
       }
       throw Error('Could not scroll to ' + key);
     };
-    await exercise({ until, press, shot, page, visible, login, name: engine.name() });
+    try {
+      await exercise({ until, press, shot, page, visible, login, name: engine.name() });
+    } catch (error) {
+      if (!page.isClosed()) await shot('workflow-failure').catch(() => {});
+      throw error;
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
@@ -310,12 +385,37 @@ export async function exerciseWorkflows({ relay, out, until, press, shot }) {
   await press('nav-agent');
   for (const engine of [chromium, webkit]) {
     if (process.env.STUDIO_TEST_WEB && process.env.STUDIO_TEST_WEB !== engine.name()) continue;
-    await workflowViewer(engine, relay, out, async ({ until, press, shot }) => {
+    await workflowViewer(engine, relay, out, async ({ until, press, shot, page }) => {
       const approve = engine === webkit;
       await press('open-nav');
       await press('nav-workflow');
       await workflowRun({ until, press, shot }, approve);
       await receipt(check, approve);
+      // The saved run list and the graph share a keyboard scope. Verify
+      // the picker handles Enter before the canvas or chat does.
+      await press('flow-back');
+      await until(
+        (s) => s.workflows.editing && s.controls['flow-runs'],
+        'Return to the definition',
+      );
+      await press('flow-runs');
+      await shot('workflow-run-list');
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Enter');
+      await until(
+        (s) =>
+          !s.workflows.editing &&
+          s.workflows.status === 'completed' &&
+          s.workflows.answers === 2 &&
+          s.controls['flow-back'],
+        'Open a saved run by keyboard',
+      );
+      assert.equal(
+        (await check.device.call('v1/workflows/list', { since: 0 })).docs.filter(
+          (d) => d.kind === 'run',
+        ).length,
+        check.seen.size,
+      );
       console.log(engine.name(), 'verified saved workflow', approve ? 'approval' : 'rejection');
     });
   }

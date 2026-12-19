@@ -135,6 +135,62 @@ async function edit({ until, page, press, shot, name }, { id, device }) {
   assert(!cleaned.body.graph.edges.some((e) => e.target === copy.id));
   await fit();
   await shot('restored');
+
+  // A single side width is remembered per device, for workflow settings,
+  // step settings and run history, without rewriting the definition.
+  await press('flow-settings');
+  await until(
+    (s) => s.controls['flow-close-settings'] && !s.controls['flow-resize-side'],
+    'The narrow panel overlays the canvas and has no resize handle',
+  );
+  const phone = page.viewportSize();
+  await page.setViewportSize({ width: 1460, height: 870 });
+  const divider = 'flow-resize-side';
+  const canvas = 'flow-canvas';
+  await until((s) => {
+    const gutter = s.controls[divider];
+    const graph = s.controls[canvas];
+    return gutter && graph && graph[2] > 440 && Math.abs(graph[0] + graph[2] - gutter[0]) < 2;
+  }, 'The graph and inspector share a resize handle');
+  await pause(300);
+  const before = (await current()).controls[canvas][2];
+  const changed = (offset, reason) =>
+    until(
+      (s) => s.controls[divider] && Math.abs(s.controls[canvas]?.[2] - before - offset) < 2,
+      reason,
+    );
+  await page.mouse.click(...center((await current()).controls[divider]));
+  await page.keyboard.press('Shift+ArrowRight');
+  await changed(50, 'Right hands 50 pixels to the canvas');
+  await page.keyboard.press('ArrowLeft');
+  await changed(40, 'Left hands ten back to the inspector');
+  await press('flow-close-settings');
+  await until((s) => !s.controls[divider], 'Close the panel');
+  await press('flow-settings');
+  const again = await changed(40, 'Remember the adjusted width');
+  await drag(center(again.controls[divider]), -60, 0);
+  const movedGrip = await changed(-20, 'Drag to enlarge the inspector');
+  await page.mouse.move(...center(movedGrip.controls[divider]));
+  await page.mouse.down();
+  await page.mouse.move(
+    center(movedGrip.controls[divider])[0] + 75,
+    center(movedGrip.controls[divider])[1],
+    { steps: 10 },
+  );
+  await changed(55, 'Preview a narrower panel');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await changed(-20, 'Cancel the drag without closing the inspector');
+  await page.keyboard.press('Enter');
+  await changed(0, 'Reset the inspector to its automatic width');
+  await shot('wide-settings');
+  await page.setViewportSize(phone);
+  await until(
+    (s) => s.controls['flow-close-settings'] && !s.controls[divider],
+    'Switch back to a phone overlay',
+  );
+  await press('flow-close-settings');
+  assert.equal((await read()).revision, cleaned.revision);
   console.log(
     name,
     'Graph camera, duplicate, keyboard arrangement, touch connection, drag and delete persisted with the original branches intact',

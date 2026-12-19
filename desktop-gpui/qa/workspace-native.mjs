@@ -467,6 +467,10 @@ async function press(key) {
     Object.keys(controls).find((i) => (typeof key === 'string' ? i === key : key.test(i)));
   await until((s) => find(s.controls), 'Locate ' + key, 6500);
   const item = find(frame.state.controls);
+  if (item.startsWith('flow-')) {
+    const { requestButton, revealRequest } = await import('./workflow-journey.mjs');
+    if (requestButton(item)) await revealRequest(item, { until, input });
+  }
   if (/^(retry-reply|work-|work-history|subagent-|image-)/.test(item)) {
     const [x, y, width, height] = frame.state.controls[item];
     // Allow the list to finish laying out under the pointer before mouse-down.
@@ -835,7 +839,13 @@ async function paired() {
       await dynamic({ relay, out, until, press, send, saved, shot });
     } else if (process.argv.includes('--workflow-worker')) {
       const { worker } = await import('./workflow-chat.mjs');
-      await worker({ relay, out, until, press, saved, shot });
+      await worker({
+        relay, out, until, press, saved, shot, input,
+        enter: async (x, y, text) => {
+          await click(x, y);
+          assert(await desktop.type(handle, text, 18));
+        },
+      });
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });

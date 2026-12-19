@@ -11,13 +11,17 @@ function codex(meta) {
   return meta.fleet.connections.find((c) => c.accountId === account.id);
 }
 
-export async function worker({ relay, out, until, press, saved, shot }) {
+export async function worker({ relay, out, until, press, saved, shot, enter, input }) {
   assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const device = testDevice(relay);
   const conn = codex(saved().meta);
   if (process.argv.includes('--drafts')) {
     const { drafts } = await import('./workflow-drafts.mjs');
     return drafts({ relay, out, until, saved, device, conn });
+  }
+  if (process.argv.includes('--agent-questions')) {
+    const { agentQuestions } = await import('./workflow-agent-questions.mjs');
+    return agentQuestions({ relay, out, until, press, saved, shot, enter, input, device, conn });
   }
   if (process.argv.includes('--operators')) {
     const { operators } = await import('./workflow-operators.mjs');
@@ -232,6 +236,35 @@ async function runMission({ until, press, send, saved, shot, device, connection,
       chats.map((c) => [c.id, c.messages.length]),
     );
     await shot('workflow-offline-reopened');
+    await press('close-workflow-chat');
+    await until(
+      (s) => !s.workflows.chat && s.controls['flow-worker-link-1-0'],
+      'The completed graph links to its worker',
+    );
+    await press('flow-worker-link-1-0');
+    await until(
+      (s) =>
+        s.workflows.chat &&
+        s.controls['workflow-owned'] &&
+        s.controls['workflow-home'] &&
+        !s.controls.submit &&
+        s.controls.model &&
+        s.controls.effort &&
+        s.messages === agent.messages.length,
+      'Open a worker reached directly from its completed task',
+    );
+    await shot('workflow-offline-worker');
+    await press('workflow-home');
+    await until(
+      (s) =>
+        s.workflows.chat &&
+        !s.controls['workflow-owned'] &&
+        !s.controls['workflow-home'] &&
+        s.controls['composer-text'] &&
+        s.messages === parent.messages.length,
+      'Return to the orchestrator',
+    );
+    await shot('workflow-offline-orchestrator');
   }
   console.log(
     'Dynamic plan, question, resumed driver, worker, completion and chat ownership passed',

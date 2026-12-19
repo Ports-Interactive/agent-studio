@@ -103,6 +103,10 @@ export async function nativeInventory(driver) {
   await press('refresh-accounts');
   await until(s=>ready(s) && !s.panel && s.accounts.count===6 && s.inventory.completed>before.inventory.completed
     && provider(s,wsl.id,'codex').borrowed===1,'Keep the disconnected profile out of WSL');
+  if (process.argv.includes('--distribution-login')) {
+    const { distributionLogin } = await import('./linux-login.mjs');
+    await distributionLogin(driver, next.host, wsl, codex[0]);
+  }
   await see(driver,'exit-connections');
   await press('exit-connections');
   await until(s=>s.page==='Chats' && ready(s),'Return to chat after installation');

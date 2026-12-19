@@ -24,6 +24,10 @@ name = "pointer-cancel"
 path = "../../qa/pointer-cancel.rs"
 
 [[test]]
+name = "tab-focus"
+path = "../../qa/tab-focus.rs"
+
+[[test]]
 name = "scrollbar-cancel"
 path = "../../qa/scrollbar-cancel.rs"
 
@@ -35,7 +39,7 @@ gpui-base = { path = "../../vendor/gpui-base" }
 gpui = { path = "../../vendor/gpui" }
 `);
 
-execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip", "--test", "pointer-cancel", "--test", "scrollbar-cancel"], {
+execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip", "--test", "pointer-cancel", "--test", "scrollbar-cancel", "--test", "tab-focus"], {
   stdio: "inherit",
   windowsHide: true,
 });

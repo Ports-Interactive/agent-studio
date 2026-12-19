@@ -819,9 +819,9 @@ pub trait InteractiveElement: Sized {
     /// When false, the element remains in tab-index order but cannot be reached via keyboard navigation.
     /// Useful for container elements: focus the container, then call `window.focus_next(cx)` to focus
     /// the first tab stop inside it while having the container element itself be unreachable via the keyboard.
-    /// Should only be used with `tab_index`.
+    /// Overrides the tracked handle's default for this element only.
     fn tab_stop(mut self, tab_stop: bool) -> Self {
-        self.interactivity().tab_stop = tab_stop;
+        self.interactivity().tab_stop = Some(tab_stop);
         self
     }
 
@@ -832,7 +832,7 @@ pub trait InteractiveElement: Sized {
     fn tab_index(mut self, index: isize) -> Self {
         self.interactivity().focusable = true;
         self.interactivity().tab_index = Some(index);
-        self.interactivity().tab_stop = true;
+        self.interactivity().tab_stop = Some(true);
         self
     }
 
@@ -2309,7 +2309,7 @@ pub struct Interactivity {
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
-    pub(crate) tab_stop: bool,
+    pub(crate) tab_stop: Option<bool>,
 
     pub(crate) a11y_action_listeners:
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
@@ -2381,13 +2381,23 @@ impl Interactivity {
                         .focus_handle
                         .get_or_insert_with(|| cx.focus_handle())
                         .clone()
-                        .tab_stop(self.tab_stop);
+                        .tab_stop(self.tab_stop.unwrap_or(false));
 
                     if let Some(index) = self.tab_index {
                         handle = handle.tab_index(index);
                     }
 
                     self.tracked_focus_handle = Some(handle);
+                } else if let Some(stop) = self.tab_stop
+                    && let Some(handle) = self.tracked_focus_handle.as_mut()
+                {
+                    // track_focus clones the caller's handle. Override only the
+                    // frame's copy for TabStopMap, leaving the focus registry
+                    // and defaults for future frames or other uses untouched.
+                    handle.tab_stop = stop;
+                    if let Some(index) = self.tab_index {
+                        handle.tab_index = index;
+                    }
                 }
 
                 if let Some(scroll_handle) = self.tracked_scroll_handle.as_ref() {

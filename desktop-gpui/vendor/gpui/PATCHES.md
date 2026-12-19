@@ -5,6 +5,21 @@ The original license is in `LICENSE-APACHE`. The registry archive SHA-256 is
 `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c`.
 Its VCS record names [zed-industries/gpui at 531fd5df](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui).
 
+## Keyboard traversal of tracked controls
+
+In `src/elements/div.rs`, an explicit `tab_index` or `tab_stop` now also
+applies to a div with `track_focus`. Upstream applied those settings only
+to generated focus handles. A tracked control therefore vanished from
+keyboard navigation unless its caller had configured the handle itself.
+Override only the element's local clone during layout. A handle keeps its
+own defaults when no override is supplied, including programmatic focus
+targets such as dialog boundaries. Numeric indices retain GPUI ordering,
+including negative indices. Exclude a control with `tab_stop(false)`.
+
+`qa/tab-focus.rs` exercises both directions, per-frame changes and
+negative ordering under the GPUI test platform. `qa/native-access.mjs`
+checks Windows UI Automation focus on real sidebar tabs and empty panels.
+
 ## Stationary pointer over an overlay
 
 Tooltips use the current frame's hitboxes, including clipping, modals and

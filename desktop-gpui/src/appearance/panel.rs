@@ -213,6 +213,61 @@ fn key_step(key: &str, index: usize, count: usize) -> Option<usize> {
         _ => None,
     }
 }
+fn radio(
+    studio: &Studio,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    change: Change,
+    active: bool,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
+    let group = change.radio_group().expect("appearance radio group");
+    let choice = button(studio, id, label, change, cx)
+        .role(Role::RadioButton)
+        .tab_stop(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+    if !active {
+        return choice;
+    }
+    let choice = choice.track_focus(&studio.look.radio_focus[group]);
+    if studio.look.reveal_radio.get() != Some(group) {
+        return choice;
+    }
+
+    // An arrow or Home/End can reach a theme outside the visible part of the
+    // grid. Reveal it once, leaving subsequent wheel and touch input alone.
+    studio.look.reveal_radio.set(None);
+    let scroll = studio.look.scroll.clone();
+    choice.child(
+        canvas(
+            move |b, w, _| {
+                let visible = scroll.bounds();
+                let margin = zoom_px(5.);
+                let dy = if b.top() < visible.top() + margin {
+                    visible.top() + margin - b.top()
+                } else if b.bottom() > visible.bottom() - margin {
+                    visible.bottom() - margin - b.bottom()
+                } else {
+                    return;
+                };
+                let old = scroll.offset();
+                scroll.set_offset(point(
+                    old.x,
+                    (old.y + dy).clamp(-scroll.max_offset().y, px(0.)),
+                ));
+                w.request_animation_frame();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
 fn theme_grid(studio: &Studio, mode: Mode, width: f32, cx: &Context<Studio>) -> Stateful<Div> {
     let p = palette();
     let gap = f32::from(zoom_px(4.));
@@ -239,20 +294,14 @@ fn theme_grid(studio: &Studio, mode: Mode, width: f32, cx: &Context<Studio>) -> 
         .aria_label(group);
     for (i, theme) in options.into_iter().enumerate() {
         let active = *current == theme.id;
-        let choice = button(
+        let choice = radio(
             studio,
             (group, i),
             theme.name.clone(),
             Change::Theme(mode, theme.id.clone()),
+            active,
             cx,
         )
-        .role(Role::RadioButton)
-        .aria_toggled(if active {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .tab_stop(active)
         .w(px(across))
         .flex_none()
         .flex_col()
@@ -336,35 +385,34 @@ fn segments(
         let color = if item.active { p.txt } else { p.muted };
         let actions = actions.clone();
         group = group.child(
-            button(studio, (id, index), item.label, item.action, cx)
-                .role(Role::RadioButton)
-                .tab_stop(index == active)
-                .aria_toggled(if item.active {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
-                .h(height() - zoom_px(6.))
-                .px(zoom_px(5.))
-                .flex_grow(1.)
-                .gap(zoom_px(5.))
-                .rounded(radius(7.))
-                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-                    let Some(next) = key_step(e.keystroke.key.as_str(), active, actions.len())
-                    else {
-                        return;
-                    };
-                    s.change_appearance(actions[next].clone(), w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }))
-                .when(item.active, |d| d.bg(rgb(p.fill)).shadow_sm())
-                .when_some(item.icon, |d, g| d.child(icon(g, 14., color)))
-                .child(
-                    label(item.label, 12., color)
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate(),
-                ),
+            radio(
+                studio,
+                (id, index),
+                item.label,
+                item.action,
+                index == active,
+                cx,
+            )
+            .h(height() - zoom_px(6.))
+            .px(zoom_px(5.))
+            .flex_grow(1.)
+            .gap(zoom_px(5.))
+            .rounded(radius(7.))
+            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                let Some(next) = key_step(e.keystroke.key.as_str(), active, actions.len()) else {
+                    return;
+                };
+                s.change_appearance(actions[next].clone(), w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }))
+            .when(item.active, |d| d.bg(rgb(p.fill)).shadow_sm())
+            .when_some(item.icon, |d, g| d.child(icon(g, 14., color)))
+            .child(
+                label(item.label, 12., color)
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
+            ),
         );
     }
     group
@@ -683,8 +731,13 @@ impl Studio {
                 .min_w_0()
                 .flex_1()
                 .justify_start()
-                .px(zoom_px(10.))
-                .child(label(theme.name.clone(), 12., p.sub).truncate()),
+                .aria_description(theme.name.clone())
+                .px(zoom_px(if width < f32::from(ui_px(280.)) {
+                    5.
+                } else {
+                    10.
+                }))
+                .child(label(theme.name.clone(), 12., p.sub).line_clamp(2)),
             );
         } else {
             header = header.child(
@@ -1071,6 +1124,9 @@ impl Studio {
         }
         let scroll = col()
             .id("appearance-scroll")
+            .when(self.workspace.is_some(), |d| {
+                d.track_focus(&view.focus).tab_stop(false)
+            })
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&view.scroll)

@@ -49,6 +49,23 @@ pub(super) enum Change {
     Meters(MeterStyle),
 }
 
+impl Change {
+    // Each radio group owns one durable keyboard stop. Move that stop with
+    // its current option instead of leaving the previously selected item
+    // focused when the user presses an arrow key.
+    pub(super) fn radio_group(&self) -> Option<usize> {
+        Some(match self {
+            Self::Preference(_) => 0,
+            Self::Theme(Mode::Dark, _) => 1,
+            Self::Theme(Mode::Light, _) => 2,
+            Self::Width(_) => 3,
+            Self::Corners(_) => 4,
+            Self::Meters(_) => 5,
+            _ => return None,
+        })
+    }
+}
+
 pub(crate) struct Appearance {
     /// Parked transcripts compare their last layout on demand. Walking every
     /// open conversation at each typography step would pause the settings UI.
@@ -73,6 +90,8 @@ pub(crate) struct Appearance {
     displayed_fonts: Option<[String; 3]>,
     pub(super) focus: FocusHandle,
     pub(super) popup_focus: FocusHandle,
+    pub(super) radio_focus: [FocusHandle; 6],
+    pub(super) reveal_radio: std::cell::Cell<Option<usize>>,
     pub(super) track_focus: [FocusHandle; 3],
     pub(super) previous: Option<FocusHandle>,
 }
@@ -180,6 +199,8 @@ impl Appearance {
             displayed_fonts: None,
             focus: cx.focus_handle(),
             popup_focus: cx.focus_handle(),
+            radio_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
+            reveal_radio: Default::default(),
             track_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             previous: None,
         }
@@ -472,6 +493,12 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let mode = self.look.current();
+        if let Some(index) = change.radio_group() {
+            self.look.radio_focus[index].focus(w, cx);
+            if w.last_input_was_keyboard() {
+                self.look.reveal_radio.set(Some(index));
+            }
+        }
         let previous = (self.motion
             && matches!(&change, Change::Preference(_) | Change::Theme(..)))
         .then(tokens::current_theme);
@@ -583,11 +610,11 @@ impl Studio {
                 },
                 cx,
             );
-        } else if !self.workspace_settings_open()
-            && !self
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.which == Popup::Settings)
+        } else if !self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.which == Popup::Settings)
+            && (!self.workspace_settings_open() || self.drawer)
         {
             return false;
         } else if self
@@ -599,6 +626,11 @@ impl Studio {
             // An open picker owns navigation. Let its scoped interceptor
             // receive the key before application-wide menu shortcuts.
             return !(k.modifiers.control && key == ",");
+        } else if self.workspace.is_some()
+            && self.look.editor.is_none()
+            && !self.look.focus.contains_focused(w, cx)
+        {
+            return false;
         } else if key == "escape" {
             if self.look.editor.is_none() {
                 return false;
@@ -614,6 +646,11 @@ impl Studio {
                 return true;
             }
         } else if key == "tab" {
+            // A page participates in the application's normal Tab order.
+            // Contain focus only in the standalone modal or a nested editor.
+            if self.workspace.is_some() && self.look.editor.is_none() {
+                return false;
+            }
             let root = if self.look.editor.is_some() {
                 &self.look.popup_focus
             } else {

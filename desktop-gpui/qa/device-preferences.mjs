@@ -339,6 +339,10 @@ async function viewers(engine, host, chat, shared) {
     await first.settings();
     await first.color(phoneColor, 'restored');
     assert.deepEqual(await device(first.driver), graphiteDoc);
+    if (process.argv.includes('--palette-reference')) {
+      const { paletteReference } = await import('./palette-reference.mjs');
+      await paletteReference(browser, host.out, first.driver, phoneColor);
+    }
     await staleEditor(tab);
     await first.revert();
     await focusReturned(tab);

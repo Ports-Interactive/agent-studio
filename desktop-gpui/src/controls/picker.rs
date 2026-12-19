@@ -1038,6 +1038,12 @@ impl Render for Picker {
                 )
                 .when(open && measured, |d| d.child(self.popover(w, cx)));
         }
+        // The Device fonts footer disappears once its permission request
+        // succeeds. Keep the open picker keyboard-operable without focusing
+        // its search input and summoning the touch keyboard.
+        if self.is_open() && self.footer.is_none() && self.footer_focus.is_focused(w) {
+            self.focus.focus(w, cx);
+        }
         div()
             .min_w_0()
             .relative()

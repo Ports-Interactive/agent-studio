@@ -487,6 +487,8 @@ export async function appearanceProduct(driver) {
   await visit('Settings');
   await until((s) => s.controls['look-scroll'] && s.controls['look-Theme-0'], 'Appearance mounted');
   await screen('graphite');
+  const { appearanceKeys } = await import('./appearance-keys.mjs');
+  await appearanceKeys(driver);
   await set('Theme-1', (a) => a.mode === 'light' && a.preset === 'paper');
   await screen('paper');
   await set(
@@ -721,6 +723,20 @@ export async function appearanceProduct(driver) {
     await key('tab', 'Tab');
     await key('enter', 'Enter');
     await look((a) => a.listed && a.installed === 1, 'List one synthetic device family');
+    // Permission removes the currently focused footer. Its picker must
+    // retain focus and consume Escape before Settings returns to Chats.
+    await page.waitForFunction(
+      () => {
+        const trigger = document.activeElement;
+        return (
+          trigger?.getAttribute('role') === 'combobox' &&
+          trigger.getAttribute('aria-label') === 'Interface font' &&
+          trigger.getAttribute('aria-expanded') === 'true'
+        );
+      },
+      null,
+      { timeout: 5500 },
+    );
     granted = true;
     assert.deepEqual(
       await page.evaluate(() => [window.fontRequests, window.fontReads]),
@@ -728,7 +744,11 @@ export async function appearanceProduct(driver) {
       'Enumerating choices does not load font bytes',
     );
     await key('escape', 'Escape');
-    await look((a) => !a.fonts[0].open, 'Close the device-font menu');
+    const closedFont = await until(
+      (s) => !s.appearance.fonts[0].open,
+      'Close the device-font menu',
+    );
+    assert.equal(closedFont.page, 'Settings', 'Escape closes only the device-font menu');
     await resolveFont(0, deviceFamily, deviceFamily);
     assert.deepEqual(
       await page.evaluate(() => [window.fontRequests, window.fontReads]),

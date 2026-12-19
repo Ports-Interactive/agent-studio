@@ -412,6 +412,17 @@ impl Server {
             "thread/goal/set" if self.catalog => {
                 assert_eq!(params["origin"], "user");
                 assert_eq!(params["threadId"], self.thread);
+                record(
+                    "CODEX_HOME",
+                    json!({"method":method,"threadId":self.thread,"status":params["status"],"objective":params["objective"]}),
+                );
+                let objective = params["objective"].as_str().unwrap_or_default();
+                if objective.starts_with("[goal-denied]") {
+                    send(
+                        json!({"id":rpc,"error":{"code":-32600,"message":"Goals unavailable on this account"}}),
+                    );
+                    return;
+                }
                 if params["objective"].is_string() {
                     self.goal = json!({
                         "threadId":self.thread,"objective":params["objective"],"status":"active",
@@ -424,6 +435,21 @@ impl Server {
                 if self.goal["status"] == "active" {
                     self.turn = id();
                     self.update("turn/started", json!({"turn":{"id":self.turn}}));
+                    if objective.starts_with("[goal-stop]") || objective.starts_with("[goal-late]")
+                    {
+                        self.message("Checking the connection.", "commentary");
+                        return;
+                    }
+                    if objective.starts_with("[goal-blocked]") {
+                        self.message("The connection needs attention.", "final_answer");
+                        self.goal["updatedAt"] = json!(2);
+                        self.goal["status"] = json!("blocked");
+                        self.goal["tokenBudget"] = json!(12500);
+                        self.goal["tokensUsed"] = json!(2234);
+                        self.update("thread/goal/updated", json!({"goal":self.goal}));
+                        self.end("completed");
+                        return;
+                    }
                     self.message("Itinerary ready.", "final_answer");
                     self.goal["updatedAt"] = json!(2);
                     self.goal["status"] = json!("complete");
@@ -433,12 +459,28 @@ impl Server {
                 }
             }
             "thread/goal/clear" if self.catalog => {
+                assert_eq!(params["origin"], "user");
+                assert_eq!(params["threadId"], self.thread);
+                record(
+                    "CODEX_HOME",
+                    json!({"method":method,"threadId":self.thread}),
+                );
                 self.goal = Value::Null;
                 answer(json!({"cleared":true}));
                 self.update("thread/goal/cleared", json!({}));
             }
             "review/start" if self.catalog => {
                 assert_eq!(params["delivery"], "inline");
+                record(
+                    "CODEX_HOME",
+                    json!({"method":method,"threadId":self.thread,"target":params["target"],"delivery":params["delivery"]}),
+                );
+                if params["target"]["instructions"] == "[review-denied]" {
+                    send(
+                        json!({"id":rpc,"error":{"code":-32600,"message":"Cannot open this review"}}),
+                    );
+                    return;
+                }
                 assert_eq!(params["threadId"], self.thread);
                 self.turn = id();
                 answer(json!({"turn":{"id":self.turn},"reviewThreadId":self.thread}));
@@ -542,6 +584,16 @@ impl Server {
             "turn/interrupt" => {
                 assert_eq!(params["turnId"], self.turn);
                 answer(json!({}));
+                if self.goal["status"] == "active"
+                    && self.goal["objective"]
+                        .as_str()
+                        .is_some_and(|objective| objective.starts_with("[goal-stop]"))
+                {
+                    self.goal["status"] = "paused".into();
+                    self.goal["tokensUsed"] = json!(320);
+                    self.goal["updatedAt"] = json!(2);
+                    self.update("thread/goal/updated", json!({"goal":self.goal}));
+                }
                 self.end("interrupted");
             }
             "" => {

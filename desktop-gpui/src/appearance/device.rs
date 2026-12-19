@@ -449,11 +449,25 @@ mod windows {
 #[cfg(windows)]
 pub(super) use windows::Chrome;
 
+// External device state takes precedence over a drag or form belonging to
+// the previous palette. A normal close would persist the abandoned drag.
+// Return keyboard focus just as for Escape, and discard any validation alert.
+fn dismiss_previous_palette(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) {
+    s.look.drag = None;
+    if s.look.editor.is_some() {
+        s.close_editor(w, cx);
+    }
+}
+
 pub(super) fn watch(w: &mut Window, cx: &mut Context<Studio>) {
     #[cfg(not(target_family = "wasm"))]
     {
-        let check = |s: &mut Studio, _w: &mut Window, cx: &mut Context<Studio>| {
-            if s.look.os != os(cx) {
+        let check = |s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>| {
+            let current = os(cx);
+            if s.look.os != current {
+                if s.look.current() != s.look.mode.resolve(current.0) {
+                    dismiss_previous_palette(s, w, cx);
+                }
                 s.refresh_appearance(cx);
             }
         };
@@ -462,16 +476,17 @@ pub(super) fn watch(w: &mut Window, cx: &mut Context<Studio>) {
     }
     #[cfg(target_family = "wasm")]
     {
-        let _ = w;
         let view = cx.weak_entity();
-        let mut app = cx.to_async();
+        let mut window = w.to_async(cx);
         let changed = Closure::new(move |reload: bool| {
-            let _ = view.update(&mut app, |s, cx| {
+            let _ = view.update_in(&mut window, |s, w, cx| {
+                if reload || s.look.current() != s.look.mode.resolve(system_light()) {
+                    dismiss_previous_palette(s, w, cx);
+                }
                 if reload {
                     let saved = load();
                     s.look.mode = saved.mode;
                     s.look.settings = saved.settings;
-                    s.look.editor = None;
                 }
                 s.refresh_appearance(cx);
             });

@@ -86,7 +86,7 @@ async function faceCache(page) {
 }
 
 const faces = ['Inter Variable', 'Source Serif 4 Variable', 'JetBrains Mono Variable'];
-const device = ({ page, profile }) => {
+export const device = ({ page, profile }) => {
   if (page)
     return page.evaluate(() => ({
       settings: JSON.parse(localStorage.getItem('agent-studio.appearance') || 'null'),

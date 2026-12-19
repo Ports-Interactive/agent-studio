@@ -807,6 +807,18 @@ async function paired() {
       });
       if (process.argv.includes('--native-only')) return;
     }
+    if (process.argv.includes('--device-preferences')) {
+      assert(!fixture && !historyData && dir === join(out, 'workspace'),
+        'Requires a new isolated device fixture');
+      const { devicePreferences } = await import('./device-preferences.mjs');
+      await devicePreferences({
+        name: 'windows', profile, out, relay, press, shot, input, saved, send, start, shutdown,
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+        raw: async (text) => assert(await desktop.type(handle, text, 12)),
+      });
+      return;
+    }
     if (process.argv.includes('--sidebar-keys')) {
       assert(!fixture && !historyData && dir === join(out, 'workspace'),
         'Requires a new isolated sidebar fixture');
@@ -1542,6 +1554,7 @@ try {
     process.argv.includes('--sidebar-groups') ||
     process.argv.includes('--sidebar-keys') ||
     process.argv.includes('--appearance-product') ||
+    process.argv.includes('--device-preferences') ||
     process.argv.includes('--drawer') ||
     process.argv.includes('--reading') ||
     process.argv.includes('--navigation') ||
@@ -1757,6 +1770,7 @@ try {
         '--sidebar-groups',
         '--sidebar-keys',
         '--appearance-product',
+        '--device-preferences',
         '--drawer',
         '--reading',
         '--navigation',

@@ -261,6 +261,8 @@ pub(super) struct PluginResult {
 }
 #[derive(Deserialize)]
 pub(super) struct PluginView {
+    #[serde(default, rename = "builtIn")]
+    pub built_in: bool,
     pub id: String,
     pub name: String,
     pub version: String,

@@ -175,16 +175,18 @@ impl Contexts {
                     )
                 },
             ))
-            .child(self.link(
-                &format!("remove-{i}"),
-                "Uninstall",
-                mutable,
-                cx,
-                move |s, _, cx| {
-                    s.edit.confirming = remove.clone();
-                    cx.notify()
-                },
-            ));
+            .when(!plugin.built_in, |row| {
+                row.child(self.link(
+                    &format!("remove-{i}"),
+                    "Uninstall",
+                    mutable,
+                    cx,
+                    move |s, _, cx| {
+                        s.edit.confirming = remove.clone();
+                        cx.notify()
+                    },
+                ))
+            });
         if self.state.selection.settings.provider == Provider::Claude {
             let eval = plugin.id.clone();
             actions = actions.child(self.link(
@@ -211,6 +213,7 @@ impl Contexts {
             .child(
                 strip()
                     .child(title(plugin.name.clone(), 12., p.txt).min_w_0())
+                    .when(plugin.built_in, |d| d.child(muted("Built in")))
                     .child(muted(plugin.version.clone()))
                     .child(muted(status)),
             )
@@ -227,7 +230,7 @@ impl Contexts {
                 ),
             );
         }
-        if self.edit.confirming == plugin.id {
+        if !plugin.built_in && self.edit.confirming == plugin.id {
             let id = plugin.id.clone();
             item = item
                 .child(label(

@@ -159,6 +159,18 @@ The fixture host confines project requests and custom destinations to directorie
 
 The native journeys exercise real Git in fresh profiles, including other-branch reuse, rejected removal of dirty work, id-based cleanup, folder selection and reset, isolated snapshots, conflicting and successful apply, plus stash, commit and discard. The runner does not fetch or push.
 
+## Optional Windows integration checks
+
+From the repository root, choose the checks to run. All four use fresh temporary profiles under `artifacts/gpui` and run only the named upstream host tests.
+
+```powershell
+node desktop-gpui/host/tests/desktop-opt-in.mjs --consoles --icons --plugins --login-pages
+```
+
+`--consoles` executes synthetic snippets in real Windows consoles. `--icons` contacts the public sites in the icon test. `--plugins` exercises local packages with the installed Claude and Codex executables. `--login-pages` asks the installed CLIs to start sign-in, intercepts the URLs, then cancels. It does not complete a login. The driver discards raw test output and reports a failing Rust source location when available. No account files are copied. The credential store test is outside this runner.
+
+Claude can list built-in tools alongside installed packages even in a new profile. The host keeps installed packages and built-ins separate for mutation checks and serializes them as one list. Entries with `builtIn: true` support Details, Disable and Enable. Uninstall is available only for installed packages. Multiple copies of an ID still require selecting a scope in the CLI.
+
 ## Verification record
 
 Windows, 2026-12-18, native host 1655e03 with the temporary-directory adjustment. Formatting and Clippy passed, 1,023 unit tests passed, 82 upstream opt-in tests were ignored and the OS Credential Manager test was filtered as described above. Process journeys passed for profile identity and exclusion, reload, missing providers, unknown commands, whole and staged v3 saves, stale reads, light conversations, drafts, images, sandbox resources, export, sync baseline, workflow files, account mismatch and Codex text streaming with a CLI fixture.

@@ -4,9 +4,23 @@ pub fn plugin(lab: &Lab, args: &[String]) {
     let action = &args[1];
     lab.note(&format!("plugin/{action}"));
     if action == "list" {
-        send(
-            json!([{"id":PLUGIN,"version":"2.4.1","enabled":!lab.has("disabled"),"scope":"user"}]),
-        );
+        send(json!([
+            {"id":"notes@builtin","displayName":"Quick notes","version":"1.0.0","scope":"user",
+                "defaultEnabled":true,"enabled":!lab.has("builtin-off")},
+            {"id":PLUGIN,"version":"2.4.1","enabled":!lab.has("disabled"),"scope":"user"}
+        ]));
+        return;
+    }
+    if args[2] == "notes@builtin" {
+        match action.as_str() {
+            "details" => println!("Skills (1)"),
+            "disable" | "enable" => {
+                assert!(args.windows(2).any(|pair| pair == ["--scope", "user"]));
+                lab.set("builtin-off", action == "disable");
+                send(json!({}));
+            }
+            _ => std::process::exit(2),
+        }
         return;
     }
     assert_eq!(args[2], PLUGIN);

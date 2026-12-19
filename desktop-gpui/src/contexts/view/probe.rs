@@ -31,6 +31,7 @@ impl Contexts {
             "badge":self.badge().map(Badge::description),
             "cuts":self.warnings().iter().filter_map(|w|w.cut.map(|cut|cut.text())).collect::<Vec<_>>(),
             "prompt":s.native.prompt.as_ref().map(|p|p.blocks.len()),"expanded":s.native.expanded.len(),
+            "builtIns":s.plugins.result.as_ref().map(|r|r.plugins.iter().filter(|p|p.built_in).map(|p|p.enabled).collect::<Vec<_>>()),
             "plugins":s.plugins.result.as_ref().map(|r|r.plugins.len()),"details":s.plugins.details.is_some(),
             "skills":self.peek().map(|r|r.entries.iter().filter(|e|e.kind==Kind::Skills && e.status==Status::Reported).count()),
             "evaluating":s.plugins.evaluation.is_some(),"confirm":!self.edit.confirming.is_empty(),

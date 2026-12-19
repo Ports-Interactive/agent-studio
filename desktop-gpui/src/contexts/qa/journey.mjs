@@ -121,7 +121,19 @@ export async function exerciseContexts({
   await wait((r) => !r.visible, 'Close context');
   await open('lab-claude');
   await tab(3, 'Plugins');
-  await settled((r) => r.plugins === 1, 'Claude plugins');
+  const stock = await settled(
+    (r) => r.plugins === 2 && r.builtIns?.length === 1 && r.builtIns[0] === true,
+    'One installed Claude plugin and one enabled built-in',
+  );
+  assert(stock.controls['context-remove-0'], 'Installed plugin can be removed');
+  assert(!stock.controls['context-remove-1'], 'Built-in plugin stays in the CLI');
+  await click('plugin-details-1');
+  await settled((r) => r.details, 'Built-in plugin details');
+  await mutate('plugin-toggle-1');
+  await settled((r) => r.builtIns?.[0] === false, 'Disable the built-in plugin');
+  await shot('builtin-disabled');
+  await mutate('plugin-toggle-1');
+  await settled((r) => r.builtIns?.[0] === true, 'Re-enable the built-in plugin');
   await click('offer-eval-0');
   await fill('budget', '1');
   await click('trust');

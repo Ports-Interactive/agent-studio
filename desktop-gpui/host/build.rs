@@ -233,6 +233,8 @@ mod authority;
 mod isolation;
 #[path = "linux_build.rs"]
 mod linux;
+#[path = "plugins_build.rs"]
+mod plugins;
 #[path = "sharing_build.rs"]
 mod sharing;
 #[path = "terminal_build.rs"]
@@ -377,6 +379,9 @@ fn mirror(from: &Path, to: &Path) {
             linux::mirror(&file, &mut text);
             transfer::mirror(&file, &mut text);
             authority::mirror(&file, &mut text);
+            if file.ends_with("src/plugins.rs") {
+                plugins::mirror(&mut text);
+            }
             if file.ends_with("src/linking.rs") {
                 sharing::mirror(&mut text);
             }

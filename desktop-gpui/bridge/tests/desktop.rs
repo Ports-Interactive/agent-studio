@@ -111,10 +111,10 @@ mod platform {
         store.mark_all();
         let full = store.patch().unwrap();
         save(&client, &mut store, None);
-        let (bridge, events) = Bridge::isolated(client.clone(), environment.clone(), root);
+        let (bridge, events) = Bridge::isolated(client.clone(), environment.clone(), root.clone());
         let sessions = bridge.sessions();
         assert!(sessions.try_recv().unwrap().is_none());
-        let mut observed = None;
+        let mut observed: Option<studio_bridge::Relay> = None;
         bridge.send(C::Seed(full)).unwrap();
         bridge.send(C::Presence(json!({"connections":[{"connectionId":connection,"installed":true,"auth":"ready","detail":"Fixture","version":"1.2.3"}],"running":[]}))).unwrap();
         bridge
@@ -128,13 +128,96 @@ mod platform {
         );
         let controller = bridge.clone();
         let query = client.clone();
+        let initial = store.meta.clone();
+        let seed_id = seed.clone();
         std::thread::spawn(move || {
+            // An assertion in the fixture must also release the event reader.
+            struct End(Bridge);
+            impl Drop for End {
+                fn drop(&mut self) {
+                    let _ = self.0.send(C::Shutdown);
+                }
+            }
+            let _end = End(controller.clone());
             for line in io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
                 let message: Value = serde_json::from_str(&line).unwrap();
                 let command = match message["op"].as_str().unwrap_or_default() {
                     "stop" => break,
                     "logout" => C::Disconnect,
+                    "restore" => C::Restore,
+                    op @ ("alter" | "resolve") => {
+                        // At this point the temporary test installation holds one
+                        // synthetic conversation. No actual profile is opened.
+                        let mut local = initial.as_ref().clone();
+                        local.fleet.accounts[0].name = "Local edit".into();
+                        let mut patch = Store::from_meta(local).unwrap().seed();
+                        patch.revision = 900;
+                        patch.order.push(seed_id.clone());
+                        if op == "resolve" {
+                            let mut backup = patch.index.clone();
+                            let pixel = "iVBORw0KGgoA";
+                            if message["expected"] == "saved" {
+                                let stored = call(&query, "store_chat_image", json!(pixel));
+                                let loaded = json!({"id":id(),"hash":stored["hash"],"bytes":9,"mediaType":"image/png","name":"fixture.png"});
+                                let mut missing = loaded.clone();
+                                missing["hash"] = "f".repeat(64).into();
+                                missing["id"] = id().into();
+                                std::sync::Arc::make_mut(&mut backup).queued_messages = Some(vec![
+                                    decode(json!({"id":id(),"from":id(),"at":studio_domain::iso(millis()),
+                                        "conversationId":seed_id,"text":"Backup fixture","images":[loaded,missing]})).unwrap(),
+                                ]);
+                            }
+                            let action = controller.resolve_settings(backup, patch.order.clone());
+                            let result = tokio::runtime::Builder::new_current_thread()
+                                .build()
+                                .unwrap()
+                                .block_on(action);
+                            match message["expected"].as_str() {
+                                Some("conflict") => {
+                                    assert!(matches!(result, Err(studio_relay::Error::Conflict)));
+                                    print(json!({"kind":"not-resolved"}));
+                                    continue;
+                                }
+                                Some("saved") => {}
+                                _ => panic!("unknown result"),
+                            }
+                            let recovery = result.unwrap();
+                            assert_eq!(recovery.fleet.accounts[0].name, "Remote edit");
+                            assert_eq!(recovery.missing_images, 1);
+                            let path = std::path::Path::new(&recovery.path);
+                            assert_eq!(
+                                path.parent().unwrap().canonicalize().unwrap(),
+                                root.join("exports").canonicalize().unwrap()
+                            );
+                            let snapshot: Value =
+                                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                            assert_eq!(snapshot["fleet"]["accounts"][0]["name"], "Local edit");
+                            assert_eq!(snapshot["queuedMessages"][0]["images"][0]["data"], pixel);
+                            assert_eq!(
+                                snapshot["queuedMessages"][0]["images"][1]["hash"],
+                                "f".repeat(64)
+                            );
+                            assert_eq!(
+                                snapshot["preferences"]["modelByProvider"]["codex"],
+                                "native device choice"
+                            );
+                            assert_eq!(
+                                snapshot["conversations"][0]["messages"][0]["blocks"][0]["type"],
+                                "activity"
+                            );
+                            assert_eq!(snapshot["conversations"].as_array().unwrap().len(), 1);
+                            assert!(
+                                snapshot.get("drafts").is_none() && snapshot.get("token").is_none()
+                            );
+                            Store::open(snapshot).unwrap();
+                            std::sync::Arc::make_mut(&mut patch.index).fleet = recovery.fleet;
+                            patch.revision += 1;
+                            print(json!({"kind":"resolved"}));
+                        }
+                        call(&query, "save_workspace_patch", patch.args());
+                        C::Publish(patch)
+                    }
                     op @ ("admin" | "admin-logout") => {
                         use studio_relay::administration::{Answer, Failure, Request};
                         let result = controller.administer(Request::Read);
@@ -199,12 +282,18 @@ mod platform {
                     return;
                 }
             }
-            let _ = controller.send(C::Shutdown);
         });
         while let Ok(event) = events.recv_blocking() {
             match event {
+                E::SyncStatus(status) => print(
+                    json!({"kind":"sync","fleet":status.fleet_conflict,"error":status.problem.is_some(),"synced":status.synced_at.is_some(),"left":status.remaining}),
+                ),
                 E::Ready { environment_id, .. } => {
                     assert_eq!(environment_id, environment);
+                    if let Some(old) = observed.take() {
+                        assert!(!old.is_connected());
+                        assert!(sessions.try_recv().unwrap().is_none());
+                    }
                     let session = sessions.try_recv().unwrap().unwrap();
                     assert_eq!(session.environment(), environment);
                     assert!(session.is_connected());
@@ -216,7 +305,9 @@ mod platform {
                 E::Connection { phase, detail } => {
                     if phase == studio_bridge::Phase::SigningOut {
                         assert!(sessions.try_recv().unwrap().is_none());
-                        assert!(!observed.take().unwrap().is_connected());
+                        if let Some(old) = observed.take() {
+                            assert!(!old.is_connected())
+                        }
                     }
                     print(json!({"kind":"phase","value":format!("{phase:?}"),"detail":detail}))
                 }

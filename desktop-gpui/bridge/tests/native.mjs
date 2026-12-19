@@ -184,6 +184,38 @@ try {
   await until(() => server.counts.get('POST /v1/drafts/read'), 'first draft refresh');
   assert.equal(server.counts.get('POST /v1/state/chats'), undefined);
   assert.equal(server.counts.get('GET /v1/state'), undefined);
+  peer.send({ op: 'resolve', expected: 'conflict' });
+  await peer.wait('not-resolved');
+  assert.equal(await confirm(), true);
+  server.fault = 'hold-sync';
+  peer.send({ op: 'alter' });
+  assert.equal(await confirm(), false);
+  await peer.wait('sync', (s) => s.error && !s.fleet);
+  const current = await user.call('v1/state/meta');
+  current.meta.fleet.accounts[0].name = 'Remote edit';
+  await user.call('v1/state/patch', { revision: current.revision, meta: current.meta });
+  server.fault = 'normal';
+  peer.send({ op: 'flush' });
+  await peer.wait('sync', (s) => s.fleet && s.error);
+  peer.send({ op: 'resolve', expected: 'saved' });
+  await peer.wait('resolved');
+  assert.equal(await confirm(), true);
+  assert.equal((await user.call('v1/state/meta')).meta.fleet.accounts[0].name, 'Remote edit');
+  peer.send({ op: 'restore' });
+  await peer.wait('ready');
+  assert.equal(await confirm(), true);
+  server.offline = true;
+  peer.send({ op: 'restore' });
+  await peer.wait('phase', (s) => s.value === 'Restoring');
+  await peer.wait('phase', (s) => s.value === 'Reconnecting');
+  server.offline = false;
+  await peer.wait('ready');
+  await peer.wait('phase', (s) => s.value === 'Connected');
+  peer.send({ op: 'logout' });
+  await peer.wait('phase', (s) => s.value === 'Disconnected');
+  peer.send({ op: 'restore' });
+  await peer.wait('phase', (s) => s.value === 'Disconnected');
+  await access('retired');
   console.log(
     'Passed native bridge with 1.x relay, GPUI host, isolated Codex fixture, disk sync, draft receipts, job checks, restart and outage.',
   );

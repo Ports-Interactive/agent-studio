@@ -13,6 +13,22 @@ use studio_domain::{Chat, Patch, Run};
 use studio_relay::administration as admin;
 pub use studio_relay::{Binding, ConnectionStatus, Presence, Relay};
 
+/// UI notifications are coalesced across idle revision polls. Titles and
+/// backup destinations belong in the user's window, never in diagnostics.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub synced_at: Option<u64>,
+    pub remaining: usize,
+    pub problem: Option<studio_relay::Error>,
+    pub fleet_conflict: bool,
+    pub held: studio_relay::ImageHold,
+}
+pub struct Recovery {
+    pub path: String,
+    pub missing_images: usize,
+    pub fleet: studio_domain::Fleet,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Disconnected,
@@ -75,6 +91,7 @@ pub enum Command {
 }
 
 pub enum BridgeEvent {
+    SyncStatus(SyncStatus),
     Connection {
         phase: Phase,
         detail: String,
@@ -241,6 +258,7 @@ impl Bridge {
             environment_id,
             profile,
             isolated: false,
+            fixture: Default::default(),
         })
     }
     /// QA only, for a host started with start_with_cli_dir. Pairing is in memory, restricted
@@ -256,6 +274,7 @@ impl Bridge {
             environment_id,
             profile,
             isolated: true,
+            fixture: Default::default(),
         })
     }
     #[cfg(target_family = "wasm")]
@@ -292,6 +311,36 @@ impl Bridge {
     }
     pub fn send(&self, command: Command) -> Result<(), String> {
         self.0.send(command)
+    }
+
+    /// The user explicitly chose to keep a local backup and use the relay's
+    /// fleet. Call only after the store has acknowledged pending writes. Apply
+    /// just the returned fleet through the normal local save/publish path.
+    pub fn resolve_settings(
+        &self,
+        meta: Arc<studio_domain::Meta>,
+        order: Vec<String>,
+    ) -> impl Future<Output = studio_relay::Result<Recovery>> + 'static {
+        use studio_relay::Error;
+        let active = self.0.sessions.lock().unwrap().active.clone();
+        let current = self.0.generation.clone();
+        let (done, reply) = async_channel::bounded(1);
+        if let Some((generation, _)) = &active {
+            let _ = self.0.send.try_send(crate::Envelope {
+                generation: *generation,
+                action: crate::Action::Resolve { meta, order, done },
+            });
+        } else {
+            drop(done)
+        }
+        async move {
+            let (generation, session) = active.ok_or(Error::SignedOut)?;
+            let result = reply.recv().await.map_err(|_| Error::SignedOut)?;
+            if current.load(Ordering::Acquire) != generation || !session.is_connected() {
+                return Err(Error::SignedOut);
+            }
+            result
+        }
     }
     /// Submit on this verified session, even if the returned future will be
     /// awaited later. A disconnect or session replacement invalidates a

@@ -44,6 +44,14 @@ Use the v1 `routed` payloads and camelCase job names from `src/lib/transport.ts`
 
 Use `Run` with the domain run and its original UUID. The bridge publishes the chat and image references before remote submission. A lost response triggers status reads by id without resubmission. On the execution host `Follow` names the imported chat and run to follow. Feed every `RunEvent` to the shared typed reducer. Resolve `Finished` with complete, cancelled or error, save and publish the changed host chat. The host retains history beyond the relay's live event window. `Cancel(id)` targets the matching operation.
 
+## Workspace sync and recovery
+
+Listen for `BridgeEvent::SyncStatus` alongside `Connection`. Its `synced_at` is the last completed sync in Unix milliseconds. The event repeats when the revision, remaining conversations, held images, error or fleet collision changes. Idle checks do not invalidate the UI. Keep status in the current binding. Reset it on sign-out or a new Ready.
+
+Expose the recovery action only for `fleet_conflict`. Flush local changes, retain the current metadata and ordered IDs and call `Bridge::resolve_settings(meta, order)`. The call returns a future owned by the active connection. Never hold a GPUI borrow across the await. Native recovery writes a version 3 backup in the isolated profile’s exports directory, including local preferences, queued work, restored light rows and available images. Browser recovery saves the local viewer state in one IndexedDB transaction. On success, recheck the session and current fleet before applying only `Recovery::fleet` through the store’s ordinary local save. Keep the old fleet if saving fails. Show `Recovery::path` and the count of unavailable images. A disconnected session, changed local copy, failed backup or invalid remote response cannot apply a fleet.
+
+Native tests exercise the backup and verify the saved preferences and full conversation, repeated restore, outage retry and explicit logout. The WASM test injects an abort partway through a multi-chat backup, checks the transaction rolled back and retries before sign-out. The fixture stores the temporary pairing input only in memory and permits loopback addresses exclusively.
+
 ## Isolated checks
 
 Run from this directory with the repository JavaScript dependencies and the pinned GPUI wasm-bindgen installed. The browser harness also accepts `WASM_BINDGEN` naming the matching executable.

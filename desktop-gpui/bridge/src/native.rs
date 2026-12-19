@@ -12,9 +12,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 use studio_host::{Client, Reply};
+use studio_portability::archive;
 use studio_relay::{
     Baseline, BaselineRead, DesktopLink, Error, Relay, Replica, Result, ServiceReply,
 };
+use zeroize::Zeroizing;
+type BackupRow = (Arc<studio_domain::Chat>, Option<Arc<Vec<String>>>);
+
+type FixtureKey = Arc<Mutex<Option<(String, Zeroizing<String>)>>>;
 
 #[derive(Clone)]
 pub(crate) struct Platform {
@@ -22,6 +27,9 @@ pub(crate) struct Platform {
     pub environment_id: String,
     pub profile: PathBuf,
     pub isolated: bool,
+    // Synthetic loopback fixture only. Never a credential store and never
+    // populated in protected desktop mode.
+    pub fixture: FixtureKey,
 }
 
 pub(crate) fn spawn(future: impl Future<Output = ()> + Send + 'static) {
@@ -166,10 +174,103 @@ async fn upload(client: &Client, hashes: &[String]) -> Result<()> {
 }
 
 impl Platform {
+    /// Unlike portable downloads, an explicit conflict snapshot retains
+    /// queued messages, private preferences and all local-only chat fields.
+    /// Serialize on the blocking pool and commit a complete v3 file atomically.
+    pub async fn backup(
+        &self,
+        meta: Arc<studio_domain::Meta>,
+        rows: Vec<BackupRow>,
+        gate: Gate,
+    ) -> Result<(String, usize)> {
+        let client = self.client.clone();
+        tokio::task::spawn_blocking(move || {
+            let request = |method: &str, args: Value| -> Result<Value> {
+                let messages = client.request(method, args);
+                while let Ok(reply) = messages.recv() {
+                    if let Reply::Done(result) = reply {
+                        return result.map_err(|_| Error::Storage);
+                    }
+                }
+                Err(Error::Storage)
+            };
+            if !gate.active() {
+                return Err(Error::SignedOut);
+            }
+            let mut file = client
+                .begin_workspace_export()
+                .map_err(|_| Error::Storage)?;
+            let mut output = io::BufWriter::new(&mut file);
+            let include_images = |row: &mut Value| -> Result<usize> {
+                for group in archive::pictures(row) {
+                    if !gate.active() {
+                        return Err(Error::SignedOut);
+                    }
+                    if let Ok(value) = request("read_chat_image", json!({"hash":group.hash()}))
+                        && let Some(data) = value.as_str()
+                        && let Ok(bytes) = STANDARD.decode(data)
+                    {
+                        group.inline(&bytes);
+                    }
+                }
+                Ok(archive::pictures(row).map(|g| g.occurrences()).sum())
+            };
+            let mut missing = 0;
+            let mut header = if meta.queued_messages.as_ref().is_some_and(|v| !v.is_empty()) {
+                let mut value = serde_json::to_value(&meta).map_err(|_| Error::Storage)?;
+                let mut queue = json!({});
+                queue["messages"] = value["queuedMessages"].take();
+                missing += include_images(&mut queue)?;
+                value["queuedMessages"] = queue["messages"].take();
+                serde_json::to_vec(&value)
+            } else {
+                serde_json::to_vec(&meta)
+            }
+            .map_err(|_| Error::Storage)?;
+            if header.pop() != Some(b'}') {
+                return Err(Error::Storage);
+            }
+            header.extend_from_slice(b",\"conversations\":[");
+            output.write_all(&header).map_err(|_| Error::Storage)?;
+            drop(header);
+            for (i, (chat, kept)) in rows.into_iter().enumerate() {
+                if !gate.active() {
+                    return Err(Error::SignedOut);
+                }
+                let mut row = serde_json::to_value(&chat).map_err(|_| Error::Storage)?;
+                if let Some(kept) = kept.filter(|ids| !ids.is_empty()) {
+                    let source = request("read_saved_chats", json!({"ids":[chat.id]}))?;
+                    archive::check_source(&row, &source[0], &kept).map_err(|_| Error::Storage)?;
+                    studio_relay::restore_work(&mut row, &source[0]);
+                }
+                missing += include_images(&mut row)?;
+                if i != 0 {
+                    output.write_all(b",").map_err(|_| Error::Storage)?
+                }
+                serde_json::to_writer(&mut output, &row).map_err(|_| Error::Storage)?;
+            }
+            output
+                .write_all(b"]}")
+                .and_then(|()| output.flush())
+                .map_err(|_| Error::Storage)?;
+            drop(output);
+            if !gate.active() {
+                return Err(Error::SignedOut);
+            }
+            let path = file.finish().map_err(|_| Error::Storage)?;
+            Ok((path.to_string_lossy().into_owned(), missing))
+        })
+        .await
+        .map_err(|_| Error::Storage)?
+    }
     pub async fn connect(&self, pair: Option<(String, String)>) -> Result<Option<Relay>> {
         if self.isolated {
-            let Some((origin, key)) = pair else {
-                return Ok(None);
+            let (origin, key) = match pair {
+                Some((origin, key)) => (origin, Zeroizing::new(key)),
+                None => match self.fixture.lock().unwrap().clone() {
+                    Some(pair) => pair,
+                    None => return Ok(None),
+                },
             };
             let url = url::Url::parse(&origin).map_err(|_| Error::InvalidOrigin)?;
             if !matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
@@ -215,6 +316,7 @@ impl Platform {
                 .map_err(|_| Error::Storage)?
                 .map_err(|_| Error::Storage)?;
             }
+            *self.fixture.lock().unwrap() = Some((origin, key));
             return Ok(Some(relay));
         }
         let origin = match pair {
@@ -236,11 +338,20 @@ impl Platform {
                 saved.as_str().ok_or(Error::InvalidOrigin)?.to_owned()
             }
         };
+        // relay_resume can return a cached connection. Re-check the durable
+        // installation identity before any local state reaches that origin.
+        let path = self.profile.join("relay-workspace.json");
+        let previous: Binding = tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(path).map_err(|_| Error::Storage)?;
+            serde_json::from_slice(&bytes).map_err(|_| Error::Storage)
+        })
+        .await
+        .map_err(|_| Error::Storage)??;
         Relay::from_service(
             &origin,
             &self.environment_id,
             Link(self.client.clone()),
-            None,
+            Some(&previous),
         )
         .await
         .map(Some)

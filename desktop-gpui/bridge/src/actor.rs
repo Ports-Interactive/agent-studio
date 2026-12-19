@@ -5,7 +5,7 @@ use crate::native::{sleep, spawn};
 #[cfg(target_family = "wasm")]
 use crate::viewer::{sleep, spawn};
 use crate::{
-    BridgeEvent, Command, Phase, Platform,
+    BridgeEvent, Command, Phase, Platform, Recovery, SyncStatus,
     dispatch::{self, Running},
 };
 use async_channel::{Receiver, Sender};
@@ -34,6 +34,11 @@ pub(crate) enum Action {
     User(Box<Command>),
     Confirm(Confirmation),
     Administer(admin::Request, Sender<admin::Result<admin::Answer>>),
+    Resolve {
+        meta: Arc<studio_domain::Meta>,
+        order: Vec<String>,
+        done: Sender<Result<Recovery>>,
+    },
     RetryRestore,
     Failed(Error),
     Poll,
@@ -527,12 +532,20 @@ impl Actor {
             drafts: None,
             draft_timer: false,
             failure: None,
+            sync: SyncStatus::default(),
+            synced_revision: None,
+            #[cfg(target_family = "wasm")]
+            reviewed: None,
         };
         Ok(Some(session))
     }
     async fn sign_out(&mut self, generation: usize) {
         let gate = self.gate(generation);
         gate.phase(Phase::SigningOut, "");
+        #[cfg(not(target_family = "wasm"))]
+        if self.platform.isolated {
+            self.platform.fixture.lock().unwrap().take();
+        }
         #[cfg(target_family = "wasm")]
         {
             self.local = Local::default();
@@ -582,6 +595,10 @@ struct Session {
     drafts: Option<u64>,
     draft_timer: bool,
     failure: Option<Error>,
+    sync: SyncStatus,
+    synced_revision: Option<u64>,
+    #[cfg(target_family = "wasm")]
+    reviewed: Option<(Value, Value)>,
     #[cfg(target_family = "wasm")]
     _listener: studio_relay::SessionListener,
     #[cfg(target_family = "wasm")]
@@ -610,16 +627,114 @@ fn chat(value: Arc<Value>) -> Result<Arc<Chat>> {
 }
 
 impl Session {
+    fn sync_status(&mut self, finished: bool) {
+        let remaining = self.replica.remaining();
+        let revision = self.replica.revision();
+        let complete =
+            finished && self.failure.is_none() && !self.replica.pending() && revision.is_some();
+        let mut synced_at = self.sync.synced_at;
+        if complete
+            && (revision != self.synced_revision
+                || self.sync.problem.is_some()
+                || synced_at.is_none())
+        {
+            self.synced_revision = revision;
+            synced_at = Some(studio_domain::millis());
+        }
+        let hold = self.replica.image_hold();
+        let fleet_conflict = self.replica.fleet_conflict();
+        if self.sync.remaining == remaining
+            && self.sync.problem == self.failure
+            && self.sync.held == *hold
+            && self.sync.synced_at == synced_at
+            && self.sync.fleet_conflict == fleet_conflict
+        {
+            return;
+        }
+        self.sync = SyncStatus {
+            synced_at,
+            remaining,
+            problem: self.failure,
+            fleet_conflict,
+            held: hold.clone(),
+        };
+        self.gate.emit(BridgeEvent::SyncStatus(self.sync.clone()));
+    }
+    async fn resolve(
+        &mut self,
+        _local: &Local,
+        meta: Arc<studio_domain::Meta>,
+        order: Vec<String>,
+    ) -> Result<Recovery> {
+        if !self.gate.active() || !self.relay.is_connected() {
+            return Err(Error::SignedOut);
+        }
+        if self.waiting != 0
+            || self.dirty.is_some()
+            || !self.replica.fleet_conflict()
+            || order.len() != self.replica.chats().count()
+            || order.iter().any(|id| self.replica.chat(id).is_none())
+            || order.iter().collect::<HashSet<_>>().len() != order.len()
+            || !self.replica.matches_fleet(meta.shared())?
+        {
+            return Err(Error::Conflict);
+        }
+        meta.validate().map_err(|_| Error::InvalidRequest)?;
+        #[cfg(not(target_family = "wasm"))]
+        let (path, missing_images) = {
+            let seed = _local.seed.as_ref().ok_or(Error::Storage)?;
+            let rows = order
+                .into_iter()
+                .map(|id| {
+                    Ok((
+                        seed.chats.get(&id).cloned().ok_or(Error::Storage)?,
+                        seed.restore.get(&id).cloned(),
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.platform.backup(meta, rows, self.gate.clone()).await?
+        };
+        #[cfg(target_family = "wasm")]
+        let (path, missing_images) = {
+            let value = serde_json::to_value(&meta).map_err(|_| Error::Storage)?;
+            self.replica
+                .backup_viewer(&self.relay, value, order)
+                .await?;
+            ("this browser’s local backup".to_owned(), 0)
+        };
+        if !self.gate.active() {
+            return Err(Error::SignedOut);
+        }
+        let fleet = self.replica.recovery_fleet(&self.relay).await?;
+        let mut reviewed = studio_domain::Meta::default();
+        reviewed
+            .apply_shared(&serde_json::json!({"fleet":fleet}))
+            .map_err(|_| Error::InvalidResponse)?;
+        #[cfg(target_family = "wasm")]
+        {
+            self.reviewed = Some((
+                self.replica.meta()["fleet"].clone(),
+                serde_json::json!(reviewed.fleet),
+            ));
+        }
+        Ok(Recovery {
+            path,
+            missing_images,
+            fleet: reviewed.fleet,
+        })
+    }
     fn problem(&mut self, err: Error) {
         for done in self.confirmations.drain(..) {
             let _ = done.try_send(Err(err.to_string()));
         }
-        if self.failure.replace(err) == Some(err) {
+        let repeated = self.failure.replace(err) == Some(err);
+        self.sync_status(false);
+        if repeated {
             return;
         }
         if err.transient() {
             self.gate.phase(Phase::Reconnecting, err.to_string());
-        } else {
+        } else if !self.replica.fleet_conflict() {
             self.gate.emit(BridgeEvent::Error(err.to_string()));
         }
     }
@@ -670,6 +785,16 @@ impl Session {
     }
     #[cfg(target_family = "wasm")]
     fn save_failed(&mut self, error: Error) {
+        if self.dirty.is_some()
+            && let Some((before, after)) = self.reviewed.take()
+            && self.replica.meta()["fleet"] == after
+        {
+            // A rejected local transaction cannot silently accept the relay's
+            // fleet on a later timer. Keep unrelated pending chat edits intact.
+            let mut meta = self.replica.meta().clone();
+            meta["fleet"] = before;
+            let _ = self.replica.set_meta(meta);
+        }
         if let Some(revision) = self.dirty.take() {
             self.preferences.rollback();
             self.gate.emit(BridgeEvent::SaveFailed {
@@ -697,6 +822,13 @@ impl Session {
                 return Err(error);
             }
             if let Some(rev) = self.dirty.take() {
+                if self
+                    .reviewed
+                    .as_ref()
+                    .is_some_and(|(before, _)| self.replica.meta()["fleet"] != *before)
+                {
+                    self.reviewed = None;
+                }
                 self.gate.emit(BridgeEvent::Saved(rev));
             }
             if let Some(rev) = self.drafts.take() {
@@ -733,13 +865,17 @@ impl Session {
         if let Some(error) = error {
             return Err(error);
         }
-        if !missing.is_empty() {
-            self.platform.missing_images(&self.relay, &missing).await?;
-            more = true;
+        if !missing.is_empty() && !self.replica.image_hold().old_relay {
+            match self.platform.missing_images(&self.relay, &missing).await {
+                Ok(()) => more = true,
+                Err(Error::MissingImages) => {}
+                Err(error) => return Err(error),
+            }
         }
         if self.failure.take().is_some() {
             self.gate.phase(Phase::Connected, "");
         }
+        self.sync_status(!more);
         #[cfg(not(target_family = "wasm"))]
         if !more {
             self.ready_to_claim = true;
@@ -761,6 +897,15 @@ impl Session {
             Action::User(command) => *command,
             Action::RetryRestore => return Ok(()),
             Action::Failed(err) => return Err(err),
+            Action::Resolve { meta, order, done } => {
+                if done.is_closed() {
+                    return Ok(());
+                }
+                let result = self.resolve(local, meta, order).await;
+                let lost = result.as_ref().err().copied().filter(|e| e.session_ended());
+                let _ = done.try_send(result);
+                return lost.map_or(Ok(()), Err);
+            }
             Action::Administer(request, done) => {
                 let gate = self.gate.clone();
                 let relay = self.relay.clone();
@@ -789,6 +934,9 @@ impl Session {
                         return Err(err);
                     }
                     Ok(true) => self.gate.post(Action::Confirm(done)),
+                    Ok(false) if self.replica.image_hold().waiting() => {
+                        let _ = done.try_send(Err(Error::MissingImages.to_string()));
+                    }
                     Ok(false) if self.replica.pending() => {
                         self.gate.after(75, Action::Confirm(done));
                     }
@@ -840,7 +988,12 @@ impl Session {
         };
         match command {
             Command::Publish(patch) => {
-                self.dirty = Some(patch.revision);
+                // A native Publish arrives only after local storage confirmed
+                // its write. Only viewers owe a local IndexedDB receipt.
+                #[cfg(target_family = "wasm")]
+                {
+                    self.dirty = Some(patch.revision);
+                }
                 let removed = local.publish(&patch, &self.gate.out)?;
                 self.replica.set_meta(patch.index.shared())?;
                 let mut urgent = !removed.is_empty() || self.replica.pending_meta();
@@ -868,6 +1021,7 @@ impl Session {
                 self.preferences.stage(&patch.index.preferences)?;
                 #[cfg(target_family = "wasm")]
                 self.persist(local, sequence).await?;
+                self.sync_status(false);
                 if urgent {
                     self.gate.poll();
                 }

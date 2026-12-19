@@ -26,6 +26,23 @@ pub fn viewer() -> Viewer {
 
 #[wasm_bindgen]
 impl Viewer {
+    pub async fn resolve(&self, text: &str) -> Result<String, String> {
+        let args: Value = serde_json::from_str(text).map_err(|_| "Bad fixture")?;
+        let mut meta = Meta::default();
+        meta.apply_shared(&args["meta"])?;
+        meta.preferences = args["preferences"].clone();
+        let order = studio_domain::decode(args["ids"].clone())?;
+        match self.bridge.resolve_settings(meta.into(), order).await {
+            Ok(value) => {
+                assert_eq!(value.path, "this browser’s local backup");
+                assert_eq!(value.missing_images, 0);
+                Ok(json!(value.fleet).to_string())
+            }
+            Err(studio_relay::Error::Storage) => Ok("storage".into()),
+            Err(studio_relay::Error::Conflict) => Ok("conflict".into()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
     /// The harness never serializes administration records or issued keys.
     pub async fn administration(&self, write: bool) -> String {
         use studio_relay::administration::{Answer, Failure, Request};
@@ -145,6 +162,9 @@ impl Viewer {
             );
         }
         let event = match event {
+            E::SyncStatus(status) => {
+                json!({"kind":"sync","fleet":status.fleet_conflict,"error":status.problem.is_some(),"synced":status.synced_at.is_some(),"left":status.remaining})
+            }
             E::Connection { phase, detail } => {
                 json!({"kind":"phase","value":format!("{phase:?}"),"detail":detail})
             }

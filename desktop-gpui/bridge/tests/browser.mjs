@@ -391,6 +391,11 @@ async function check(engine) {
     await f.act({ op: 'flush' });
     assert.equal((await f.wait('draftsSaved')).revision, 32);
     await f.page.close();
+    // Reconcile with the other writer while storage is still failing. The
+    // editor should keep both versions when it types again before recovery.
+    await e.act({ op: 'draft', key: conflict, text: 'Typing', revision: 32 });
+    await e.act({ op: 'flush' });
+    assert.equal((await e.wait('draftSaveFailed')).revision, 32);
     await e.act({ op: 'draft', key: conflict, text: 'Still editing', revision: 33 });
     await e.page.evaluate(() => window.resumeWrites());
     await e.act({ op: 'flush' });
@@ -400,6 +405,108 @@ async function check(engine) {
     server.offline = false;
     await e.act({ op: 'flush' });
     await host.wait('changes', combined);
+    // Deliberately diverge one fleet name on the same ancestor. No settings
+    // are replaced until a complete per-binding browser backup has committed.
+    const ids = publish.rows.map((v) => v.id);
+    const local = structuredClone(meta);
+    local.fleet.accounts[0].name = 'Edited in viewer';
+    const review = () =>
+      e.page.evaluate((args) => window.view.resolve(JSON.stringify(args)), {
+        meta: local,
+        preferences,
+        ids,
+      });
+    assert.equal(await review(), 'conflict');
+    server.fault = 'hold-sync';
+    await e.act({ ...publish, meta: local, revision: 34 });
+    await e.wait('saved', (s) => s.revision === 34);
+    const snapshot = await writer.call('v1/state/meta');
+    snapshot.meta.fleet.accounts[0].name = 'Edited elsewhere';
+    await writer.call('v1/state/patch', { revision: snapshot.revision, meta: snapshot.meta });
+    server.fault = 'normal';
+    await e.act({ op: 'flush' });
+    await e.wait('sync', (s) => s.fleet && s.error);
+    const backup = async () =>
+      e.page.evaluate(async (ids) => {
+        const db = await new Promise((resolve, reject) => {
+          const op = indexedDB.open('studio-gpui.relay', 1);
+          op.onsuccess = () => resolve(op.result);
+          op.onerror = () => reject(op.error);
+        });
+        try {
+          const tx = db.transaction('workspace', 'readonly');
+          const store = tx.objectStore('workspace');
+          const entries = [':backup:index', ...ids.map((id) => ':backup:chat:' + id)].map((key) =>
+            store.get(key),
+          );
+          await new Promise((resolve, reject) => {
+            tx.oncomplete = resolve;
+            tx.onabort = reject;
+          });
+          return entries.map((v) =>
+            v.result ? JSON.parse(new TextDecoder().decode(v.result)) : null,
+          );
+        } finally {
+          db.close();
+        }
+      }, ids);
+    await e.page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      let count = 0;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (String(key).startsWith(':backup:chat:') && ++count === 2) {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException('Synthetic backup failure', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    });
+    assert.equal(await review(), 'storage');
+    assert(
+      (await backup()).every((v) => v === null),
+      'Transaction rollback discarded every partial backup row',
+    );
+    const recoveredFleet = JSON.parse(await review());
+    assert.deepEqual(recoveredFleet, snapshot.meta.fleet);
+    const [index, ...savedRows] = await backup();
+    assert.deepEqual(index.fleet, local.fleet);
+    assert.deepEqual(index.preferences, preferences);
+    assert.equal(index.version, 3);
+    assert(!('drafts' in index));
+    assert.deepEqual(index.conversations, ids);
+    assert.deepEqual(
+      savedRows.map((c) => c.id),
+      ids,
+    );
+    assert.equal(savedRows[0].title, edit.title);
+    await e.page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key === ':index') {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException('Synthetic acceptance failure', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    });
+    const accept = { ...publish, meta: { ...local, fleet: recoveredFleet } };
+    await e.act({ ...accept, revision: 35 });
+    await e.wait('saveFailed', (s) => s.revision === 35);
+    await e.wait('error');
+    await e.act({ op: 'flush' });
+    await e.wait('sync', (s) => s.fleet && s.error);
+    assert.deepEqual((await backup())[0].fleet, local.fleet);
+    assert.deepEqual(JSON.parse(await review()), recoveredFleet);
+    await e.act({ ...accept, revision: 36 });
+    await e.wait('saved', (s) => s.revision === 36);
+    await e.act({ op: 'flush' });
+    const restored = await tab(ctx, server.origin);
+    await restored.act({ op: 'restore' });
+    await restored.wait('ready');
+    const rebuilt = await restored.wait('changes', (s) => s.upsert.length === ids.length);
+    assert.equal(rebuilt.meta.fleet.accounts[0].name, 'Edited elsewhere');
+    assert.equal(rebuilt.upsert.length, ids.length);
+    await restored.page.close();
     const deletes = server.counts.get('DELETE /v1/browser-session') || 0;
     await e.page.evaluate(() => {
       window.view.act(JSON.stringify({ op: 'flush' }));
@@ -410,6 +517,10 @@ async function check(engine) {
     assert.equal(server.counts.get('DELETE /v1/browser-session'), deletes + 1);
     assert.equal(await preference(e, false), undefined);
     assert.equal(server.counts.get('GET /v1/state'), undefined);
+    assert(
+      (await backup()).every((v) => v === null),
+      'Sign-out discarded browser backup',
+    );
     console.log(
       engine.name() +
         ': real WASM to 1.x relay and synthetic native Codex, reconnect, hydration, image, saved draft, no stale session',

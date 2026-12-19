@@ -26,6 +26,21 @@ export async function titles({ name, press, until, state, saved, shot, send, typ
       await pause(100);
     }
   };
+  if (name !== 'desktop') {
+    if ((await state()).controls.expand) {
+      await press('expand');
+      await until((s) => !s.controls.expand, 'Expand phone controls');
+    }
+    await press('model');
+    // Index zero follows the CLI and stores an empty model, even when the
+    // label shows "Fixture". Pick its explicit catalog row instead.
+    await until((s) => s.controls['model-item-1'], 'Open remote model list');
+    await press('model-item-1');
+    await until(
+      (s) => !s.controls['model-item-1'] && s.composition.modelIndex === 1,
+      'Use the first discovered model',
+    );
+  }
   await turn(good, true);
   const chat = await waitTitle(good, 'generated');
   assert.equal(chat.title, 'Orchard notes');

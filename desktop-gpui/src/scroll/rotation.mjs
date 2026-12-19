@@ -1,0 +1,95 @@
+// This workaround is deliberately confined to an explicitly requested
+// Windows Playwright diagnostic. The default test always checks unmodified
+// presentation. A mirror run alone cannot verify browser compositing.
+import assert from 'node:assert/strict';
+
+async function mirror(page) {
+  await page.evaluate(() => {
+    if (!navigator.platform.startsWith('Win') || navigator.vendor !== 'Apple Computer, Inc.') {
+      throw Error('This diagnostic is exclusive to Windows Playwright WebKit');
+    }
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) throw Error('WebGL2 required for the resize diagnostic');
+    const present = document.createElement('canvas');
+    present.style.cssText =
+      'position:absolute;top:0;left:0;pointer-events:none;width:100%;height:100%;';
+    present.setAttribute('aria-hidden', 'true');
+    canvas.insertAdjacentElement('afterend', present);
+    const blit = gl.blitFramebuffer.bind(gl);
+    const context = present.getContext('2d');
+    gl.blitFramebuffer = (...args) => {
+      blit(...args);
+      if (present.width !== canvas.width) present.width = canvas.width;
+      if (present.height !== canvas.height) present.height = canvas.height;
+      context.drawImage(canvas, 0, 0);
+    };
+  });
+  console.log(
+    'Windows WebKit diagnostic mirror enabled. Rotation screenshots use a GPUI canvas copy.',
+  );
+}
+
+export async function rotation({
+  page,
+  name,
+  shot,
+  until,
+  tail,
+  presentation,
+  state,
+  select,
+  f,
+  key,
+  wheel,
+  steady,
+}) {
+  const copied = name === 'webkit' && process.env.STUDIO_TEST_WEBKIT_MIRROR === '1';
+  if (copied) await mirror(page);
+  const portrait = page.viewportSize();
+  for (const size of [{ width: portrait.height, height: portrait.width }, portrait]) {
+    await page.setViewportSize(size);
+    await until(
+      (s) => s.width === size.width && s.height === size.height && tail(s),
+      'Follow through rotation',
+    );
+    await page.waitForTimeout(220);
+    assert(tail(await state()));
+    const suffix = size.width === portrait.width ? 'portrait' : 'landscape';
+    await presentation(page, shot, (copied ? 'diagnostic-copy-' : '') + 'reading-' + suffix);
+  }
+  // A paused reader can temporarily fit the whole chat after opening
+  // a side panel or restoring a compact window. Returning must recover
+  // the original line instead of engaging follow-tail during the clamp.
+  await select(f.daily);
+  await key('End');
+  await until((s) => tail(s) && s.feed.max > 82, 'Scrollable daily transcript');
+  await wheel(false, 1);
+  await page.waitForTimeout(540);
+  const before = await until(
+    (s) => s.feed.position > 1 && !s.reader.following,
+    'Pause above the end',
+  );
+  const tall = {
+    width: 710,
+    height: Math.max(1440, Math.ceil(before.feed.max) + portrait.height + 150),
+  };
+  await page.setViewportSize(tall);
+  await until(
+    (s) => s.width === tall.width && s.height === tall.height && s.feed.max < 2,
+    'Temporary fit',
+  );
+  await page.waitForTimeout(180);
+  assert(!(await state()).reader.following, 'Layout clamping must not re-enable tail');
+  await page.setViewportSize(portrait);
+  await until(
+    (s) => s.width === portrait.width && s.height === portrait.height && s.feed.max > 82,
+    'Resume portrait',
+  );
+  await steady(before, 'Paused reading position survives a temporary fit');
+  assert(
+    Math.abs((await state()).feed.position - before.feed.position) < 2,
+    'Preserve exact reading offset',
+  );
+  assert.deepEqual(await page.evaluate(() => window.readingEvents), []);
+}

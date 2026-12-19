@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 
+import { installedEnvironment } from './installed-environment.mjs';
 import { preferences } from './preferences.mjs';
 
 const [provider, consent, ...options] = process.argv.slice(2);
@@ -45,43 +46,12 @@ const target = JSON.parse(
 ).target_directory;
 const exe = join(output, 'studio-gpui.exe');
 copyFileSync(join(target, 'release', 'studio-gpui.exe'), exe);
-const temp = join(output, 'temp');
-mkdirSync(temp);
-const env = Object.fromEntries(
-  [
-    'SystemDrive',
-    'SystemRoot',
-    'windir',
-    'ComSpec',
-    'PATHEXT',
-    'OS',
-    'PROCESSOR_ARCHITECTURE',
-    'ProgramData',
-    'ProgramFiles',
-    'ProgramFiles(x86)',
-    'ProgramW6432',
-    'USERDOMAIN',
-    'USERNAME',
-    'NUMBER_OF_PROCESSORS',
-    'PSModulePath',
-    'PATH',
-    'USERPROFILE',
-  ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
-);
-assert(env.USERPROFILE && env.PATH);
 const test = {
-  ...env,
-  HOME: join(output, 'home'),
-  TMP: temp,
-  TEMP: temp,
-  LOCALAPPDATA: join(output, 'local'),
-  APPDATA: join(output, 'roaming'),
-  PSModuleAnalysisCachePath: join(temp, 'ModuleAnalysisCache'),
+  ...installedEnvironment(output),
   STUDIO_GPUI_PROFILE: profile,
   STUDIO_GPUI_VERIFY_INSTALLED: provider,
   STUDIO_GPUI_PROBE: '1',
 };
-for (const key of ['HOME', 'LOCALAPPDATA', 'APPDATA']) mkdirSync(test[key]);
 process.chdir(output);
 const desktop = hiddenDesktop(test);
 const geometry = join(profile, 'tmp', 'geometry.json');

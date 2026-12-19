@@ -49,6 +49,20 @@ node qa/installed.mjs claude --use-installed-login --haiku --structured
 
 Each run creates a separate profile and project under ignored artifacts, starts the app on a private Windows desktop and checks the saved v4 chat. The default check sends three messages and compares native session identity across a restart. With `--structured`, the check configures the schema in chat settings, sends one request, checks the exact JSON fields, saved schema and usage, and verifies that the result offers Copy and omits Run. This mode is available for Codex and Claude. The QA build disables relay, setup, external actions and tool use in this mode. It uses installed CLI authentication. A real CLI can create its own session history. No keys, login data or installed workspace files are inputs to the script. This is excluded from ordinary verification. Build again without the feature for the standard executable.
 
+The release phone check starts its own loopback relay and a test device. It signs into the production WASM page, sends two fixed prompts, reloads the page and restarts the host between them. Each turn must be visible in the chat and persisted at the relay. The private helper checks that the CLI resumed the same native session. The only messages it accepts are `first` and `second`. It creates both prompts itself, accepts no relay content or paths and returns only matched answer text and coarse outcomes. The device supplies synthetic usage and catalog responses. This exercises installed CLI replies in phone emulation. Use the paired desktop journeys for real job routing with disposable provider fixtures, and the device checklist for physical Safari.
+
+Run the following from `desktop-gpui` on Windows. The first four commands do not start a provider. Only run the remaining commands for the authorized accounts. The optional `--webkit` selects Windows WebKit. Omit it to use Chromium.
+
+```powershell
+node web/build.mjs
+node --test qa/installed-phone.test.mjs
+cargo test --locked --manifest-path host/Cargo.toml --example phone-login
+cargo build --locked --manifest-path host/Cargo.toml --release --example phone-login --target-dir target
+node qa/installed-phone.mjs codex --use-installed-login
+node qa/installed-phone.mjs claude --use-installed-login --haiku --webkit
+node qa/installed-phone.mjs gemini --use-installed-login --webkit
+```
+
 ## Browser and PWA preview
 
 Use WebGPU or WebGL 2. The browser supplies the canvas, text input, file picker, clipboard and isolated document surfaces. GPUI renders the interface. The default route starts with a sign-in screen. A verified workspace on a compatible **same-origin** `/v1/` relay is required to use the chat. Execution runs on an online computer paired to that workspace. The static server below serves only the client. Use the paired checks below to exercise the complete path locally.

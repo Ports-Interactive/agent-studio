@@ -228,6 +228,19 @@ fn parse(item: &Value, cleared: bool) -> Option<Value> {
     Some(entry(key, body, stamp, item))
 }
 
+/// Only a pending edit can be journaled. Project the same safe draft fields
+/// as a normal save, plus timestamps used exclusively for local recovery.
+#[cfg(any(test, target_family = "wasm"))]
+pub(crate) fn pending(raw: &Value) -> Option<Value> {
+    let mut row = parse(raw, raw["text"] == "")?;
+    for field in ["before", "submitted", "shared"] {
+        if let Some(stamp) = raw[field].as_u64().filter(|n| *n < at(&row)) {
+            row[field] = stamp.into();
+        }
+    }
+    Some(row)
+}
+
 #[derive(Deserialize)]
 struct Answer {
     #[serde(flatten)]
@@ -577,6 +590,43 @@ impl Drafts {
         }
         Ok(())
     }
+    /// Replay the edit against the last durable cache, before any UI can
+    /// display the old text. An older departure cannot undo a newer clear.
+    #[cfg(any(test, target_family = "wasm"))]
+    pub(crate) fn resume_pending(&mut self, raw: Value) -> Result<()> {
+        let Some(row) = parse(&raw, raw["cleared"] == true) else {
+            return Ok(());
+        };
+        let key = row["key"].as_str().ok_or(Error::Storage)?;
+        let mut body = text(&row).to_owned();
+        if let Some(previous) = self.entries.get(key) {
+            let prior = at(previous);
+            if prior > at(&row) || *previous == row {
+                return Ok(());
+            }
+            if ["before", "submitted", "shared"]
+                .iter()
+                .any(|field| raw[*field] == prior)
+            {
+                // A local save may have reached the relay as the old page
+                // exited. Its exact echo is not an independent remote edit.
+                if self.changed.contains(key) {
+                    self.sent.entry(key.into()).or_default().push(Version {
+                        at: prior,
+                        text: Some(text(previous).to_owned()),
+                    });
+                }
+            } else {
+                // A writer committed something this tab never saw. Keep both
+                // edits and never clear the other tab's independent work.
+                body = merge_drafts(None, text(previous), &body);
+                if body == text(previous) {
+                    return Ok(());
+                }
+            }
+        }
+        self.edit(key, &body, &row, Some(at(&row)))
+    }
     #[cfg(any(test, target_family = "wasm"))]
     pub(crate) fn other_tab(&mut self, mut other: Self) -> Result<()> {
         for (key, theirs) in other.entries {
@@ -693,6 +743,77 @@ fn legacy_scratch(raw: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn departure_recovers_a_clear_without_leaking_extra_fields_or_losing_a_receipt() {
+        let key = format!("scratch:{}", Uuid::new_v4());
+        let time = now();
+        let mut drafts = Drafts::default();
+        let old = entry(&key, "Old", time, &Value::Null);
+        drafts.restore_entry(&old, false);
+        let row = pending(
+            &json!({"key":key,"text":"","updatedAt":time+1, "submitted":time,
+            "images":["not persisted"], "unknown":"private", "before":time+2}),
+        )
+        .unwrap();
+        assert_eq!(
+            row,
+            json!({"key":key,"cleared":true,"updatedAt":time+1,"submitted":time})
+        );
+        drafts.resume_pending(row.clone()).unwrap();
+        assert!(!drafts.has(&key));
+        assert!(drafts.changed.contains(&key));
+        assert_eq!(
+            drafts.save(&key).unwrap(),
+            entry(&key, "", time + 1, &Value::Null)
+        );
+        drafts.take_entry(old).unwrap();
+        assert!(!drafts.has(&key));
+        assert_eq!(drafts.save(&key).unwrap()["shared"], time);
+        drafts.committed();
+        drafts.resume_pending(row).unwrap();
+        assert!(drafts.unsaved.is_empty());
+        drafts
+            .take_entry(entry(&key, "", time + 1, &Value::Null))
+            .unwrap();
+        assert!(!drafts.changed.contains(&key));
+    }
+    #[test]
+    fn departure_replaces_a_known_base_and_protects_independent_edits_and_clears() {
+        let key = format!("chat:{}", Uuid::new_v4());
+        let time = now();
+        let leaving = |body: &str, before| {
+            pending(&json!({"key":key,"text":body,"updatedAt":time+5,
+            "before":before,"shared":time}))
+            .unwrap()
+        };
+        let mut drafts = Drafts::default();
+        drafts
+            .take_entry(entry(&key, "Other", time + 2, &Value::Null))
+            .unwrap();
+        drafts.committed();
+        drafts.resume_pending(leaving("", time)).unwrap();
+        assert_eq!(drafts.entries[&key]["text"], "Other");
+        assert!(drafts.unsaved.is_empty());
+        drafts.resume_pending(leaving("Mine", time)).unwrap();
+        assert_eq!(drafts.entries[&key]["text"], "Other\n\nMine");
+        assert_eq!(drafts.save(&key).unwrap()["shared"], time + 2);
+        let mut known = Drafts::default();
+        known
+            .take_entry(entry(&key, "Earlier", time + 3, &Value::Null))
+            .unwrap();
+        known
+            .resume_pending(leaving("Replacement", time + 3))
+            .unwrap();
+        assert_eq!(known.entries[&key]["text"], "Replacement");
+        known.edit(&key, "", &Value::Null, Some(time + 6)).unwrap();
+        known.committed();
+        known
+            .resume_pending(leaving("Stale tab", time + 3))
+            .unwrap();
+        assert!(!known.has(&key));
+        assert!(known.unsaved.is_empty());
+        assert!(pending(&json!({"key":"foreign","text":"any","updatedAt":1})).is_none());
+    }
     #[test]
     fn a_republished_echo_cannot_retire_a_different_pending_edit() {
         let key = format!("chat:{}", Uuid::new_v4());

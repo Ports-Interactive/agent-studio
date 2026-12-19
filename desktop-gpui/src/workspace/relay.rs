@@ -42,6 +42,10 @@ pub(super) struct Link {
     pending_drafts: Option<Drafts>,
     #[cfg(not(target_family = "wasm"))]
     urgent_drafts: Option<u64>,
+    #[cfg(target_family = "wasm")]
+    draft_guard: Option<studio_relay::DraftGuard>,
+    #[cfg(target_family = "wasm")]
+    draft_submitted: HashMap<String, u64>,
     sent_drafts: u64,
 }
 impl Link {
@@ -63,6 +67,8 @@ impl Link {
         let revision = drafts.revision();
         for draft in changes {
             let details = draft.details();
+            #[cfg(target_family = "wasm")]
+            let key = draft.key.clone();
             self.send(Command::Draft {
                 key: draft.key,
                 text: draft.text,
@@ -70,6 +76,8 @@ impl Link {
                 updated_at: draft.updated_at,
                 revision,
             })?;
+            #[cfg(target_family = "wasm")]
+            self.draft_submitted.insert(key, draft.updated_at);
         }
         self.sent_drafts = revision;
         Ok(changed)
@@ -536,7 +544,15 @@ impl Studio {
                 let before = ws.drafts.text(&key).to_owned();
                 let mut next_drafts = ws.drafts.clone();
                 for draft in drafts {
+                    #[cfg(target_family = "wasm")]
+                    let key = draft["key"].as_str().map(str::to_owned);
                     next_drafts.received(draft)?;
+                    #[cfg(target_family = "wasm")]
+                    if let Some(key) = key
+                        && next_drafts.edit_base(&key).is_none()
+                    {
+                        ws.link.draft_submitted.remove(&key);
+                    }
                 }
                 let removed = remove
                     .iter()
@@ -674,6 +690,8 @@ impl Studio {
                     self.start_screens(w, cx);
                     self.resume_selection(w, cx);
                     self.start_alerts(w, cx);
+                    #[cfg(target_family = "wasm")]
+                    self.guard_draft_reload(cx);
                     self.restore_limits(w, cx);
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
@@ -766,7 +784,15 @@ impl Studio {
                 self.ws_mut().store.mark_published(rev);
                 self.signal(Signal::Saved(rev, Ok(())), w, cx);
             }
-            Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
+            Event::DraftsSaved(rev) => {
+                #[cfg(target_family = "wasm")]
+                if rev == self.ws().drafts.revision()
+                    && let Some(guard) = &self.ws().link.draft_guard
+                {
+                    guard.saved();
+                }
+                self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx)
+            }
             #[cfg(not(target_family = "wasm"))]
             Event::Published(rev) => {
                 let ws = self.ws_mut();

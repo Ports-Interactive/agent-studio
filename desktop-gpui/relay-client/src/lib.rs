@@ -3,6 +3,8 @@
 pub mod administration;
 #[cfg(target_family = "wasm")]
 mod cache;
+#[cfg(target_family = "wasm")]
+pub use cache::DraftGuard;
 mod drafts;
 mod history;
 mod icons;

@@ -136,6 +136,14 @@ fn retain_references(fields: &mut Fields) {
     }
 }
 
+#[derive(Clone, Debug)]
+struct Edit {
+    revision: u64,
+    // The version the editor actually saw before local changes. A later
+    // reload must not treat a concurrent edit by another tab as that base.
+    before: u64,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct Drafts {
     items: HashMap<String, Arc<Draft>>,
@@ -143,7 +151,7 @@ pub struct Drafts {
     stamp: u64,
     revision: u64,
     navigation: u64,
-    edited: HashMap<String, u64>,
+    edited: HashMap<String, Edit>,
 }
 impl Drafts {
     pub fn open(mut data: Value, now: u64) -> Result<Self, String> {
@@ -282,7 +290,14 @@ impl Drafts {
         );
         self.stamp = self.stamp.saturating_add(1).max(now);
         self.revision += 1;
-        self.edited.insert(key.to_owned(), self.revision);
+        let before = self.known_at(key);
+        self.edited
+            .entry(key.to_owned())
+            .or_insert(Edit {
+                before,
+                revision: self.revision,
+            })
+            .revision = self.revision;
         if text.is_empty() {
             self.items.remove(key);
             self.cleared.insert(key.into(), (self.stamp, shared));
@@ -360,13 +375,18 @@ impl Drafts {
         }
         data
     }
+    /// Last version observed before this sequence of local edits.
+    pub fn edit_base(&self, key: &str) -> Option<u64> {
+        self.edited.get(key).map(|edit| edit.before)
+    }
+
     /// Only user edits go to the bridge. Imported drafts and acknowledged clears
     /// already belong to the replica. Sending another edit would advance its clock.
     pub fn edits_after(&self, after: u64) -> Vec<Draft> {
         let mut changes = self
             .edited
             .iter()
-            .filter(|(_, revision)| **revision > after)
+            .filter(|(_, edit)| edit.revision > after)
             .filter_map(|(key, _)| {
                 if let Some(item) = self.get(key) {
                     return Some(item.clone());
@@ -389,6 +409,23 @@ impl Drafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn departure_retains_the_first_base_until_an_authoritative_receipt() {
+        let mut drafts = Drafts::default();
+        let key = format!("scratch:{}", new_id());
+        let receipt = |at| json!({"key":key, "text":"Saved", "shared":at, "updatedAt":at});
+        drafts.received(receipt(10)).unwrap();
+        assert!(drafts.set(&key, "Typing".into(), None, 11));
+        assert!(drafts.set(&key, String::new(), None, 12));
+        assert_eq!(drafts.edit_base(&key), Some(10));
+        assert_eq!(drafts.edits_after(1)[0].updated_at, 12);
+        assert!(!drafts.received(receipt(11)).unwrap());
+        assert_eq!(drafts.edit_base(&key), Some(10));
+        drafts.received(receipt(13)).unwrap();
+        assert_eq!(drafts.edit_base(&key), None);
+        assert!(drafts.set(&key, "Again".into(), None, 14));
+        assert_eq!(drafts.edit_base(&key), Some(13));
+    }
     #[test]
     fn editing_keeps_sidebar_structure_and_preserves_live_scratch_labels() {
         let mut drafts = Drafts::default();

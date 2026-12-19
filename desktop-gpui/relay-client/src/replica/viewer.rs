@@ -65,7 +65,31 @@ impl Replica {
     }
     /// Restore the device copy only after the relay has verified the browser session.
     pub async fn load(relay: &Relay) -> Result<Self> {
-        let next = Rc::new(RefCell::new((Self::new(relay), None)));
+        loop {
+            let (mut replica, pending) = Self::read_cache(relay).await?;
+            if pending.is_empty() {
+                return Ok(replica);
+            }
+            match pending
+                .recover(relay, replica.cache_stamp.clone(), &mut replica.drafts)
+                .await
+            {
+                Ok(stamp) => {
+                    replica.cache_stamp = Some(stamp);
+                    return Ok(replica);
+                }
+                Err(Error::Conflict) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn read_cache(relay: &Relay) -> Result<(Self, cache::Departures)> {
+        let next = Rc::new(RefCell::new((
+            Self::new(relay),
+            None,
+            cache::Departures::default(),
+        )));
         let receive = next.clone();
         let stamp = cache::read(relay, move |key, bytes| {
             let mut data = receive.borrow_mut();
@@ -79,11 +103,13 @@ impl Replica {
                     return Err(Error::Storage);
                 }
                 data.0.drafts.restore_entry(&item, item["cleared"] == true);
+            } else {
+                data.2.read(key, bytes)?;
             }
             Ok(())
         })
         .await?;
-        let (mut replica, index) = Rc::try_unwrap(next)
+        let (mut replica, index, pending) = Rc::try_unwrap(next)
             .map_err(|_| Error::Storage)?
             .into_inner();
         replica.cache_stamp = stamp;
@@ -94,7 +120,7 @@ impl Replica {
         }
         replica.guard(relay)?;
         replica.remember_cache(true);
-        Ok(replica)
+        Ok((replica, pending))
     }
 
     /// Persist local changes without waiting for a network request. Useful on blur and

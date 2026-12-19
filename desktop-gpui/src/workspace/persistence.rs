@@ -49,6 +49,10 @@ impl Studio {
                 // restores the exact text before the read finishes.
                 self.ws_mut().pending_submit = None;
                 self.capture_draft(cx);
+                #[cfg(target_family = "wasm")]
+                if let Err(error) = self.ws().stage_draft_change() {
+                    self.warn(error, cx);
+                }
                 self.schedule_save(w, cx);
             }
             InputEvent::PressEnter { shift: false, .. }

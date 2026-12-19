@@ -15,6 +15,10 @@ use web_sys::{
     IdbCursorWithValue, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransaction, IdbTransactionMode,
 };
 
+mod departure;
+pub(crate) use departure::Departures;
+pub use departure::DraftGuard;
+
 const DATABASE: &str = "studio-gpui.relay";
 const OBJECTS: &str = "workspace";
 const SESSION: &str = ":session";
@@ -288,6 +292,16 @@ pub(crate) async fn write_checked(
     drafts: Vec<(String, Value)>,
     check: impl Fn() -> Result<()> + 'static,
 ) -> Result<String> {
+    transact(relay, expected, checkpoint, drafts, move |_| check()).await
+}
+
+async fn transact(
+    relay: &Relay,
+    expected: Option<String>,
+    checkpoint: Option<Checkpoint>,
+    drafts: Vec<(String, Value)>,
+    check: impl Fn(&IdbObjectStore) -> Result<()> + 'static,
+) -> Result<String> {
     let stamp = Uuid::new_v4().to_string();
     let next = stamp.clone();
     let generation = relay.epoch().to_string();
@@ -300,7 +314,7 @@ pub(crate) async fn write_checked(
         if scope.stamp != expected {
             return Err(Error::Conflict);
         }
-        check()?;
+        check(store)?;
         if let Some(data) = &checkpoint {
             for row in data.rows() {
                 let (id, bytes) = row?;

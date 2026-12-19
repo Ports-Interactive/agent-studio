@@ -134,6 +134,22 @@ The browser check builds a WASM adapter around the same Rust library. It uses th
 
 Native checks cover multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.
 
+### Unsent text during navigation
+
+The editor batches saves during typing. Clearing a 25-byte Unicode scratch and reloading immediately used to restore those 25 bytes on both engines. Waiting for the relay tombstone before reload hid the bug. Even an explicit IndexedDB commit started in the departure handler lost writes in WebKit. Keep the `DraftGuard` returned by `Relay::protect_drafts` on the verified view. The callback reads only edits newer than the last local save receipt, including clears. The active service worker writes their projected bytes to IndexedDB under `event.waitUntil`. The transaction checks the current origin, workspace, relay instance and generation. No user content goes to Web Storage or the shell cache. A direct transaction stages clears early and covers input before a service worker controls the page.
+
+On the next verified load the replica consumes these records and commits the resulting drafts in one transaction. A later clear wins over a stale entry. Concurrent text survives a clear from a tab that never saw it. This handles page navigation. An abrupt process kill that prevents both the scheduled save and the departure event can still lose recent edits.
+
+Run from `desktop-gpui` after building the viewer.
+
+```powershell
+node qa/scratch-reload.mjs
+node qa/scratch-reload.mjs --no-worker
+node qa/workspace-native.mjs --viewer-drafts
+```
+
+The first two commands exercise Chromium and mobile WebKit with a fresh browser context, including real reloads after editing and clearing a Unicode scratch, an open second tab and foreign records. The third checks the native desktop and both browsers, including save failures, continuing input and merge on retry. A physical iPhone check remains necessary for app suspension and forced eviction.
+
 `tests/paging.mjs` holds a page request while a second tab saves an unrelated draft. It checks that a three-page workspace needs exactly three page reads, that a real removal survives the same timing, and that a stale writer keeps newly cached edits. Each tab keeps pointers to locally pending rows while it edits, so its own previous offline save is a common ancestor. The test also covers two actual title edits producing a conflict copy, cancellation of an unpublished chat with a pending draft, saved removals and independent metadata changes.
 
 GPUI preserves deliberate renames when a chat has a shared run ID. In 1.x, a model title and a chosen title both carry `titleStatus: "generated"`. Only the former has `titleSource`. When the ancestor is known, one deliberate rename stays with the merged reply. Two different deliberate names retain the relay name on the active chat and the local name in a settled conflict copy. The native sync test checks an advancing live reply and the browser test checks two tabs editing a completed reply.

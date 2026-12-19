@@ -79,6 +79,75 @@ self.addEventListener('activate', (event) => {
     })(),
   );
 });
+// A closing page cannot count on an IndexedDB callback or even an
+// explicit commit finishing. Keep this last, local-only write alive in
+// the worker. A workspace key or cookie is never part of this message.
+const departing = new Set();
+
+function writeDeparture(expected, data) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('studio-gpui.relay', 1);
+    // A worker must never create, upgrade or reactivate a session.
+    open.onupgradeneeded = () => open.transaction.abort();
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      try {
+        const tx = database.transaction('workspace', 'readwrite');
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+        const store = tx.objectStore('workspace');
+        const request = store.get(':session');
+        request.onsuccess = () => {
+          const current = request.result && JSON.parse(request.result);
+          const binding = current?.binding;
+          if (
+            !binding ||
+            binding.url !== expected.binding.url ||
+            binding.workspaceId !== expected.binding.workspaceId ||
+            binding.instanceId !== expected.binding.instanceId ||
+            current.generation !== expected.generation
+          )
+            return;
+          store.add(data, ':leaving:' + crypto.randomUUID());
+        };
+      } catch (error) {
+        reject(error);
+      } finally {
+        database.close();
+      }
+    };
+  });
+}
+
+self.addEventListener('message', (event) => {
+  const { source, origin, data } = event;
+  if (
+    !Array.isArray(data) ||
+    data[0] !== 'studio-gpui.drafts' ||
+    typeof data[1] !== 'string' ||
+    !(data[2] instanceof Uint8Array) ||
+    origin !== self.location.origin ||
+    source?.type !== 'window' ||
+    source.frameType !== 'top-level' ||
+    !source.url.startsWith(self.registration.scope) ||
+    !['', 'index.html'].includes(
+      new URL(source.url).pathname.slice(new URL(self.registration.scope).pathname.length),
+    )
+  )
+    return;
+  let expected;
+  try {
+    expected = JSON.parse(data[1]);
+    if (!expected?.generation || !expected.binding) return;
+  } catch {
+    return;
+  }
+  const write = writeDeparture(expected, data[2]).finally(() => departing.delete(write));
+  departing.add(write);
+  event.waitUntil(write);
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -103,7 +172,12 @@ self.addEventListener('fetch', (event) => {
       [...url.searchParams.keys()].some((k) => k !== 'qa' && k !== 'demo'))
   )
     return;
+  // Navigation can begin before pagehide. The next document's entry
+  // module runs only after the worker has finished any pending write.
+  const shell = caches.open(version).then(async (cache) => (await cache.match(path)) ?? fetch(request));
   event.respondWith(
-    caches.open(version).then(async (cache) => (await cache.match(path)) ?? fetch(request)),
+    path === 'app.js' && departing.size
+      ? Promise.allSettled(departing).then(() => shell)
+      : shell,
   );
 });

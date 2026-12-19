@@ -319,6 +319,41 @@ fn a_real_slot_waits_for_bounds_and_authenticated_ready_before_displaying() {
 }
 
 #[test]
+fn opaque_screen_replies_keep_original_types_and_only_the_requested_key() {
+    let (mut cx, events) = new();
+    let key = Key::new("one", "screen");
+    let target = mount(&mut cx, &key, screen());
+    for (name, value) in [
+        ("score", json!([1, 2, 3])),
+        ("port", json!("42")),
+        ("absent", Value::Null),
+    ] {
+        let call = json!({"type":"call","id":12,"call":{"method":"load","key":name}});
+        send(&mut cx, &target, call);
+        let Event::Request(request) = events.try_recv().unwrap() else {
+            panic!("Expected load request")
+        };
+        let nested = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+        let values = format!(r#"{{"other":{nested},"score":[1,2,3],"port":"42"}}"#);
+        cx.handle(Command::Complete(request.id, Ok(json!({"values":values}))));
+        assert_eq!(
+            last(&cx, &key),
+            json!({"type":"reply","id":12,"result":{"Ok":value}})
+        );
+    }
+    let nested = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+    let encoded = serde_json::to_string(&Message::SavedValue {
+        id: 12,
+        result: Ok(serde_json::from_str(&nested).unwrap()),
+    })
+    .unwrap();
+    assert_eq!(
+        encoded,
+        format!(r#"{{"type":"reply","id":12,"result":{{"Ok":{nested}}}}}"#)
+    );
+}
+
+#[test]
 fn reloading_revokes_pending_messages_and_stale_completions() {
     let (mut cx, events) = new();
     let key = Key::new("one", "screen");

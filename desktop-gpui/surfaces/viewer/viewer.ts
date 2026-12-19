@@ -139,7 +139,13 @@ function receiveChild(event: MessageEvent) {
       if (current === generation && owner === child)
         owner.contentWindow?.postMessage(screenReply(current, id, result), '*');
     };
-    respond(body).then(
+    // Keep nested screen data out of the recursive host request envelope.
+    // screenCall above already validated the frame, operation and value.
+    const request =
+      body.method === 'save'
+        ? { method: 'saveEncoded', key: body.key, value: JSON.stringify(body.value) }
+        : body;
+    respond(request).then(
       (value) => finish({ value }),
       (cause) => finish({ error: cause.message }),
     );

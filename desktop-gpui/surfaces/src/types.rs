@@ -243,6 +243,7 @@ pub enum Content {
         environment: String,
         #[serde(flatten)]
         detail: Screen,
+        #[serde(serialize_with = "crate::screen_values::write")]
         values: Value,
         shell: String,
     },
@@ -483,7 +484,7 @@ impl Content {
                     .environment_id
                     .as_ref()
                     .is_none_or(|id| id == environment)
-                && values.is_object()
+                && crate::screen_values::valid(values)
                 && matches!(shell.as_str(), "powershell" | "bash") =>
             {
                 Ok(())

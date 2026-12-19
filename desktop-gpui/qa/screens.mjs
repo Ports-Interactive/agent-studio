@@ -53,6 +53,57 @@ export async function screens({ name, page, press, until, shot, state, send, hid
   if (mobile) {
     await document.getByRole('button', { name: 'Read count' }).tap();
     await expect(document.locator('output')).toHaveText('3', { timeout: 25000 });
+    await expect
+      .poll(() => document.locator('output').evaluate(() => window.studio.values.total), {
+        timeout: 25000,
+      })
+      .toBe(3);
+    // Run inside the genuine sandbox. Only return short leaves across
+    // Playwright, whose protocol cannot represent the whole tree.
+    const checks = await document.locator('output').evaluate(
+      async () => {
+        const { studio } = window;
+        const read = (value) => {
+          for (let i = 0; i < 512; i++) {
+            if (!Array.isArray(value) || value.length !== 1) return null;
+            value = value[0];
+          }
+          return value?.city;
+        };
+        const initial = read(studio.values.itinerary);
+        // These values fit a standalone JSON decoder, but its job and
+        // host envelopes add enough depth to overflow a nested decoder.
+        const boundary = [];
+        for (const depth of [124, 126, 127, 129]) {
+          let point = depth;
+          for (let i = 0; i < depth; i++) point = [point];
+          await studio.save('boundary', point);
+          let back = await studio.load('boundary');
+          for (let i = 0; i < depth; i++) back = back[0];
+          boundary.push(back);
+        }
+        await studio.save('boundary', null);
+        let itinerary = { city: 'Salvador' };
+        for (let i = 0; i < 512; i++) itinerary = [itinerary];
+        await studio.save('itinerary', itinerary);
+        const current = read(await studio.load('itinerary'));
+        await studio.save('countCopy', 3);
+        const count = await studio.load('countCopy');
+        await studio.save('countCopy', null);
+        const removed = await studio.load('countCopy');
+        const retained = read(await studio.load('itinerary'));
+        return { initial, current, retained, count, removed, boundary };
+      },
+      undefined,
+      { timeout: 90000 },
+    );
+    assert.deepEqual(checks.boundary, [124, 126, 127, 129]);
+    assert.equal(checks.current, 'Salvador');
+    assert.equal(checks.retained, 'Salvador');
+    assert.equal(checks.count, 3);
+    assert.equal(checks.removed, null);
+    if (name === 'webkit' && !process.env.STUDIO_TEST_WEB)
+      assert.equal(checks.initial, 'Salvador', 'Another phone must reopen all saved levels');
     // studio.json's completed call disappears once read. Request a
     // retained job independently so the screen can reconnect to its log.
     await document.getByRole('button', { name: 'Keep job' }).tap();

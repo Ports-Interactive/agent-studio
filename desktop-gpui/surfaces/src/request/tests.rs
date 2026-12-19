@@ -175,6 +175,74 @@ fn untrusted_sources_and_from_another_place_never_get_a_host_bridge() {
 }
 
 #[test]
+fn nested_screen_fields_survive_saving_another_key_or_recreating_the_frame() {
+    use crate::screen_values;
+    use serde_json::value::RawValue;
+    let mut page = screen();
+    for depth in 121..=130 {
+        let text = format!("{}42{}", "[".repeat(depth), "]".repeat(depth));
+        let (save, _) = request(
+            &page,
+            json!({"method":"saveEncoded","key":"near","value":text}),
+        );
+        let args = save.into_args();
+        assert_eq!(args["request"]["encoded"], true);
+        assert_eq!(args["request"]["value"], text);
+    }
+    let text = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+    let encoded = json!({"method":"saveEncoded","key":"itinerary","value":text});
+    let (save, saved) = request(&page, encoded.clone());
+    assert_eq!(
+        save.into_args()["request"],
+        json!({
+            "op":"save", "id":ID,"key":"itinerary","encoded":true,"value":text
+        })
+    );
+    saved.finish(&mut page, json!({})).unwrap();
+    let (_, ordinary) = request(
+        &page,
+        json!({"method":"saveEncoded","key":"temperature","value":"25"}),
+    );
+    ordinary.finish(&mut page, json!({})).unwrap();
+    let mut bad = encoded.clone();
+    bad["value"] = json!(text.replace("42]", "42,]"));
+    assert!(plan(&page, bad, true, None).is_err());
+    assert!(plan(&files(0), encoded, true, None).is_err());
+    assert!(page.validate().is_ok());
+
+    #[derive(serde::Deserialize)]
+    struct Projection<'a> {
+        #[serde(borrow)]
+        values: &'a RawValue,
+    }
+    let atom = serde_json::to_string(&page).unwrap();
+    let restored: Projection = serde_json::from_str(&atom).unwrap();
+    assert_eq!(
+        screen_values::load(restored.values.get(), "itinerary")
+            .unwrap()
+            .get(),
+        text
+    );
+    assert_eq!(
+        screen_values::load(restored.values.get(), "temperature")
+            .unwrap()
+            .get(),
+        "25"
+    );
+    let (_, clear) = request(
+        &page,
+        json!({"method":"save","key":"itinerary","value":null}),
+    );
+    clear.finish(&mut page, json!({})).unwrap();
+    let flat = serde_json::to_string(&page).unwrap();
+    let flat: Value = serde_json::from_str(&flat).unwrap();
+    assert_eq!(flat["values"], json!({"temperature":25}));
+    assert!(!screen_values::valid(&json!("[]")));
+    assert!(!screen_values::valid(&json!("{}[]")));
+    assert!(screen_values::load("[]", "k").is_err());
+}
+
+#[test]
 fn a_saved_page_has_its_own_job_mcp_and_state_protocol() {
     let mut page = screen();
     for (call, expected) in [

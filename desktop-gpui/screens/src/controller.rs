@@ -469,7 +469,11 @@ impl Library {
                 Ok(())
             }),
             Operation::Values { id, detail } => result.and_then(|mut data| {
-                if !data["values"].is_object() {
+                let encoded = data["values"].as_str().is_some_and(|text| {
+                    serde_json::from_str::<&serde_json::value::RawValue>(text)
+                        .is_ok_and(|values| values.get().starts_with('{'))
+                });
+                if !encoded && !data["values"].is_object() {
                     return Err(INVALID.into());
                 }
                 self.effects.push(Effect::Open {

@@ -105,6 +105,12 @@ enum Message<'a> {
         id: u64,
         result: Result<Value, String>,
     },
+    // Emit the same reply envelope directly from the selected raw value.
+    #[serde(rename = "reply")]
+    SavedValue {
+        id: u64,
+        result: Result<&'a serde_json::value::RawValue, String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -363,8 +369,16 @@ impl<F: Factory> Controller<F> {
         let slot = self.slots.get_mut(&key).unwrap();
         let reply = match response {
             Target::Frame { id, shape } => {
-                let result = result.and_then(|value| shape.finish(&mut slot.content, value));
-                slot.send(Message::Reply { id, result })
+                if let ResultShape::ScreenValue(name) = &shape
+                    && let Ok(response) = &result
+                    && let Some(text) = response["values"].as_str()
+                {
+                    let result = crate::screen_values::load(text, name);
+                    slot.send(Message::SavedValue { id, result })
+                } else {
+                    let result = result.and_then(|value| shape.finish(&mut slot.content, value));
+                    slot.send(Message::Reply { id, result })
+                }
             }
             #[cfg(windows)]
             Target::Media(stream) => {

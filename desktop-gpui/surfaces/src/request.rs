@@ -114,7 +114,7 @@ pub(crate) enum ResultShape {
     ScreenJobs,
     ScreenText,
     ScreenValue(String),
-    ScreenSaved(String, Value),
+    ScreenSaved(String, Value, bool),
     Empty,
 }
 
@@ -128,15 +128,9 @@ impl ResultShape {
                 .get_mut(&key)
                 .map(Value::take)
                 .unwrap_or_default()),
-            Self::ScreenSaved(key, value) => {
-                if let Content::Screen { values, .. } = content
-                    && let Some(map) = values.as_object_mut()
-                {
-                    if value.is_null() {
-                        map.remove(&key);
-                    } else {
-                        map.insert(key, value);
-                    }
+            Self::ScreenSaved(key, value, encoded) => {
+                if let Content::Screen { values, .. } = content {
+                    crate::screen_values::update(values, key, value, encoded)?;
                 }
                 Ok(Value::Null)
             }
@@ -202,6 +196,10 @@ enum Call {
         key: String,
         value: Value,
     },
+    SaveEncoded {
+        key: String,
+        value: String,
+    },
     Chat {
         text: String,
         send: bool,
@@ -251,6 +249,27 @@ pub(crate) fn plan(
     use Call::*;
     use ResultShape::*;
     let call = serde_json::from_value::<Call>(call).map_err(|_| INVALID)?;
+    // The trusted frame validates the operation and encodes a JSON field.
+    // Keep normal saves on the original path, preserving the request shape.
+    let call = if let SaveEncoded { key, value } = call {
+        // A tree that fits the Value decoder alone may not fit when
+        // nested in a job and a host request. A broad document can take
+        // the same lossless path. This choice never limits saved data.
+        if value
+            .bytes()
+            .filter(|b| matches!(b, b'[' | b'{'))
+            .nth(39)
+            .is_none()
+            && let Ok(value) = serde_json::from_str(&value)
+        {
+            Save { key, value }
+        } else {
+            serde_json::from_str::<&serde_json::value::RawValue>(&value).map_err(|_| INVALID)?;
+            SaveEncoded { key, value }
+        }
+    } else {
+        call
+    };
     match content {
         Content::Screen {
             environment,
@@ -300,7 +319,11 @@ pub(crate) fn plan(
                 Load { key } => (json!({"op":"load"}), ScreenValue(key)),
                 Save { key, value } => (
                     json!({"op":"save","key":key,"value":value}),
-                    ScreenSaved(key, value),
+                    ScreenSaved(key, value, false),
+                ),
+                SaveEncoded { key, value } => (
+                    json!({"op":"save","key":key,"value":value,"encoded":true}),
+                    ScreenSaved(key, value.into(), true),
                 ),
                 Chat { text, send } if visible && !text.trim().is_empty() => {
                     return Ok((Plan::Window(Action::Chat { text, send }), Empty));

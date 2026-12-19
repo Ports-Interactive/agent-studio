@@ -5,6 +5,7 @@
 mod browser;
 mod core;
 mod request;
+mod screen_values;
 mod types;
 #[cfg(windows)]
 mod windows;

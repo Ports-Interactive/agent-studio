@@ -34,6 +34,15 @@ name and state. It marks disabled controls unavailable in AccessKit and omits
 their actions. Pointer and key listeners are unchanged, including the
 caller's own guard. Run `cargo test --test web_accessibility` from the app.
 
+## Text button press
+
+`active_text_scale` is a Div opt-in for compact text controls. It reuses the
+existing click state and keeps the phase in the element's persistent state.
+The window applies the resulting transform to monochrome and subpixel text
+sprites at paint time. Layout, shapes, hitboxes and semantic bounds stay
+fixed. The default matrix is identity. Reduced motion returns immediately.
+Only the initial 120 ms of each press or release asks for another frame.
+
 ## Scope
 
 The import preserves `src/`, `build.rs`, `resources/`, `README.md`, `tests/`, `test_fonts/`

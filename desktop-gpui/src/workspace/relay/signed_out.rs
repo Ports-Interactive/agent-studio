@@ -306,6 +306,7 @@ impl Studio {
                 .flex_none()
         };
         let sign_in = sign_in
+            .active_text_scale(0.97)
             .w_full()
             .mt(zoom_px(8.))
             .h(control_px(42.))
@@ -355,6 +356,7 @@ impl Studio {
             page = page.child(
                 row().justify_end().mt(zoom_px(16.)).child(
                     self.action("install", "Install app", cx, Self::show_install)
+                        .active_text_scale(0.97)
                         .gap(zoom_px(5.))
                         .min_h(control_px(if narrow { 36. } else { 22. }))
                         .px(zoom_px(2.))
@@ -519,6 +521,7 @@ impl Studio {
             };
             let blocked = install.prompting;
             controls::command(id, text, kind)
+                .active_text_scale(0.97)
                 .relative()
                 .w_full()
                 .min_h(control_px(40.))

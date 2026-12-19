@@ -145,6 +145,7 @@ pub fn text_button(
 ) -> Stateful<Div> {
     let name = name.into();
     command(id, name.clone(), kind)
+        .active_text_scale(0.97)
         .min_h(button_height())
         .px(zoom_px(12.))
         .gap(zoom_px(6.))

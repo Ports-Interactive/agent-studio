@@ -71,6 +71,7 @@ impl Studio {
     ) -> Stateful<Div> {
         let p = palette();
         self.action_base(id, name, cx, run)
+            .active_text_scale(0.97)
             .h(control_px(32.))
             .px(control_px(12.))
             .justify_center()

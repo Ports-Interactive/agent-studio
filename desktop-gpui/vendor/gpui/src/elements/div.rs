@@ -1627,6 +1627,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Paint this control's text at the given scale while held. Shape,
+    /// layout, focus, hit and accessibility bounds stay unchanged.
+    fn active_text_scale(mut self, factor: f32) -> Self {
+        self.interactivity().active_text_scale = factor.clamp(0., 1.);
+        self
+    }
+
     /// Set the given styles to be applied when this element's group is active.
     fn group_active(
         mut self,
@@ -2269,6 +2276,7 @@ pub struct Interactivity {
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
     pub(crate) group_hover_style: Option<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
+    pub(crate) active_text_scale: f32,
     pub(crate) group_active_style: Option<GroupStyle>,
     pub(crate) drag_over_styles: Vec<(
         TypeId,
@@ -2748,7 +2756,28 @@ impl Interactivity {
                                             }
                                         }
 
-                                        f(&style, window, cx);
+                                        if self.active_text_scale > 0.
+                                            && let Some(state) = element_state.as_mut()
+                                            && let Some(factor) = state.text_scale(
+                                                self.active_text_scale,
+                                                self.aria.disabled,
+                                                window,
+                                                cx,
+                                            )
+                                        {
+                                            let previous = window.text_transform;
+                                            let pose =
+                                                crate::Transformation::scale(size(factor, factor));
+                                            window.text_transform =
+                                                previous.compose(pose.into_matrix(
+                                                    bounds.center(),
+                                                    window.scale_factor(),
+                                                ));
+                                            f(&style, window, cx);
+                                            window.text_transform = previous;
+                                        } else {
+                                            f(&style, window, cx);
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3157,6 +3186,9 @@ impl Interactivity {
                 });
 
                 if is_focused {
+                    let animate_text =
+                        (self.active_text_scale > 0. && !self.aria.disabled && !cx.reduce_motion())
+                            .then(|| window.current_view());
                     // Record the focus generation at which an enter/space key
                     // down event happened on this element. The next key up
                     // event will be mapped to a click event if both of the
@@ -3174,8 +3206,11 @@ impl Interactivity {
                                 let is_activation_key = (stroke.key.eq("enter")
                                     || stroke.key.eq("space"))
                                     && !stroke.modifiers.modified();
-                                *pending_keyboard_down.borrow_mut() =
-                                    is_activation_key.then_some(window.focus_generation);
+                                let next = is_activation_key.then_some(window.focus_generation);
+                                let previous = pending_keyboard_down.replace(next);
+                                if let Some(view) = animate_text.filter(|_| previous != next) {
+                                    _cx.notify(view);
+                                }
                             }
                         }
                     });
@@ -3195,6 +3230,11 @@ impl Interactivity {
                                     None
                                 };
 
+                                if let Some(view) = animate_text
+                                    && pending_keyboard_down.borrow().is_some()
+                                {
+                                    cx.notify(view);
+                                }
                                 if let Some(button) = keyboard_button
                                     && !stroke.modifiers.modified()
                                 {
@@ -3760,6 +3800,7 @@ impl Interactivity {
 pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
+    text_press: Option<(u32, bool)>,
     pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
     pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
@@ -3778,6 +3819,52 @@ pub struct InteractiveElementState {
     /// or visible tooltip is still hovered after the element has moved.
     tooltip_source: Option<Rc<Cell<HitboxId>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+}
+
+impl InteractiveElementState {
+    fn text_scale(
+        &mut self,
+        target: f32,
+        disabled: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<f32> {
+        if disabled || cx.reduce_motion() {
+            self.text_press = None;
+            return None;
+        }
+        let held = self
+            .clicked_state
+            .as_ref()
+            .is_some_and(|s| s.borrow().element)
+            || self
+                .pending_keyboard_down
+                .as_ref()
+                .is_some_and(|s| *s.borrow() == Some(window.focus_generation));
+        if !held && self.text_press.is_none() {
+            return None;
+        }
+        const MS: u32 = 120;
+        let now = (cx.background_executor().now() - cx.synced_animation_epoch).as_millis() as u32;
+        let (start, current) = self.text_press.get_or_insert((now, held));
+        if *current != held {
+            // Reverse continuously even when released partway through.
+            let remaining = MS.saturating_sub(now.wrapping_sub(*start));
+            *start = now.wrapping_sub(remaining);
+            *current = held;
+        }
+        let elapsed = now.wrapping_sub(*start);
+        if elapsed >= MS {
+            if !held {
+                self.text_press = None;
+            }
+            return held.then_some(target);
+        }
+        window.request_animation_frame();
+        let t = elapsed as f32 / MS as f32;
+        let t = if held { t } else { 1. - t };
+        Some(1. + (target - 1.) * t * t * (3. - 2. * t))
+    }
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.

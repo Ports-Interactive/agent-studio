@@ -67,6 +67,12 @@ mod tests {
         let mut current = original.clone();
         current.accounts[0].name = "Renamed".into();
         current.environments[1].name = "Work distribution".into();
+        current.connections[0]
+            .extra
+            .insert("sharedContext".into(), json!("none"));
+        current.connections[1]
+            .extra
+            .insert("sharedContextConnectionId".into(), json!("a"));
         assert!(invalidated(&original, &current).is_empty());
         current.environments[1]
             .extra

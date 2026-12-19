@@ -8,6 +8,7 @@ use studio_usage::{
 };
 mod cache;
 pub(super) mod continuation;
+mod ownership;
 mod view;
 
 #[derive(Default)]
@@ -15,6 +16,7 @@ pub(super) struct Usage {
     pub(super) readings: UsageReadings,
     plans: continuation::Plans,
     pub(super) shown: ShownLimits,
+    ownership: ownership::Ownership,
     pending: HashMap<String, Poll>,
     errors: HashMap<String, (String, String)>,
     cache: Option<device_prefs::Store>,
@@ -25,6 +27,7 @@ pub(super) struct Usage {
     updates: HashMap<String, Value>,
 }
 struct Poll {
+    connection: String,
     host: String,
     owner: String,
     revision: Option<AccountRevision>,
@@ -75,7 +78,7 @@ impl Workspace {
             .map(|(_, e)| e.as_str())
     }
     pub(super) fn checking(&self, settings: &Settings) -> bool {
-        self.usage.pending.contains_key(&usage_key(settings))
+        self.usage.checking(&usage_key(settings))
     }
     fn renewing(&self, settings: &Settings) -> bool {
         self.usage_error(settings).is_none()
@@ -148,13 +151,14 @@ impl Studio {
             return;
         };
         let key = usage_key(&settings);
-        if ws.usage.pending.contains_key(&key) {
-            let pending = self.ws_mut().usage.pending.get_mut(&key).unwrap();
+        if ws.usage.checking(&key) {
+            let pending = self.ws_mut().usage.current(&key).unwrap();
             pending.again |= force && !pending.force;
             pending.callbacks.extend(done);
             return;
         }
         let poll = Poll {
+            connection: id.clone(),
             host: host.to_owned(),
             owner: owner.to_owned(),
             revision: ws.usage.readings.revision(&id).cloned(),
@@ -163,8 +167,10 @@ impl Studio {
             again: false,
         };
         let scope = ws.usage.stamp.clone();
-        self.ws_mut().usage.pending.insert(key.clone(), poll);
-        self.request(
+        let ticket = new_id();
+        self.ws_mut().usage.begin(key.clone(), ticket.clone(), poll);
+        self.request_with_id(
+            ticket.clone(),
             "read_usage",
             json!({
                 "connectionId":id,"provider":settings.provider,"model":settings.model,"force":force
@@ -175,12 +181,13 @@ impl Studio {
                 if s.ws().usage.stamp != scope {
                     return;
                 }
-                let Some(poll) = s.ws_mut().usage.pending.remove(&key) else {
+                let Some((poll, current)) = s.ws_mut().usage.finish(&key, &ticket) else {
                     return;
                 };
                 s.ws_mut().balance.changed();
                 let ws = s.ws();
-                let known = ws.provider(&id) == Some(settings.provider)
+                let known = current
+                    && ws.provider(&id) == Some(settings.provider)
                     && ws.usage_identity(&id) == Some((&poll.host, &poll.owner));
                 let latest = ws.usage.readings.revision(&id);
                 let stale = latest != poll.revision.as_ref();
@@ -285,6 +292,9 @@ impl Studio {
             return;
         };
         let ws = self.ws_mut();
+        if !ws.usage.current_update(&id, &data) {
+            return;
+        }
         let previous = ws.usage.readings.revision(&id).cloned();
         let fleet = &ws.store.meta.fleet;
         if ws

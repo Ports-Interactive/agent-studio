@@ -102,7 +102,7 @@ impl Studio {
             let expected = shown.await;
             let Ok(stored) = stored else { return };
             let Ok(expected) = expected else { return };
-            let (cached, previous) = app
+            let (mut cached, mut previous) = app
                 .background_executor()
                 .spawn(async move {
                     let cached = stored
@@ -120,6 +120,9 @@ impl Studio {
                 }
                 let ws = s.ws_mut();
                 let known = ws.known();
+                let owners = ws.usage.cache_owners(known.clone());
+                let stale = cached.retain_connections(&owners);
+                let stale_slots = previous.retain_connections(&owners);
                 ws.usage.readings.restore_missing(cached);
                 let dropped = ws.usage.readings.retain_connections(&known);
                 #[cfg(not(target_family = "wasm"))]
@@ -128,7 +131,7 @@ impl Studio {
                     ws.usage.shown = previous;
                 }
                 let dropped_slots = ws.usage.shown.retain_connections(&known);
-                ws.usage.dirty |= dropped || dropped_slots;
+                ws.usage.dirty |= stale || stale_slots || dropped || dropped_slots;
                 ws.usage.cache = Some(store);
                 ws.balance.changed();
                 ws.report_changes(&[], cx);
@@ -142,15 +145,8 @@ impl Studio {
     }
     pub(in crate::workspace) fn prune_usage(&mut self, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
-        let accounts = ws.known();
-        ws.usage
-            .errors
-            .retain(|_, (id, _)| accounts.contains_key(id));
-        #[cfg(not(target_family = "wasm"))]
-        ws.usage.updates.retain(|id, _| accounts.contains_key(id));
+        let (readings, slots) = ws.usage.prune(ws.known(), millis());
         ws.balance.changed();
-        let readings = ws.usage.readings.retain_connections(&accounts);
-        let slots = ws.usage.shown.retain_connections(&accounts);
         if readings {
             ws.report_changes(&[], cx);
         }

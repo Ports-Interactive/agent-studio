@@ -156,6 +156,7 @@ impl Workspace {
     pub(super) fn forget_connection(&mut self, id: &str) {
         self.balance.changed();
         self.statuses.remove(id);
+        self.usage.retire_login(id);
         self.store.models.remove(id);
         self.forget_login(id);
     }

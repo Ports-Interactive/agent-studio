@@ -373,8 +373,20 @@ impl Studio {
                     "Copy source",
                     "copy",
                     cx,
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))
+                    move |s, _, cx| {
+                        let session = s.ws().instance.clone();
+                        crate::clipboard::write(&source, cx, move |s, copied, cx| {
+                            if s.ws().instance == session {
+                                s.flash(
+                                    if copied {
+                                        "Copied"
+                                    } else {
+                                        "Could not copy source."
+                                    },
+                                    cx,
+                                );
+                            }
+                        });
                     },
                 ))
                 .child(self.symbol(

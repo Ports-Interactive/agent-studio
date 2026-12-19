@@ -8,16 +8,6 @@ mod calls;
 mod rows;
 mod timeline;
 
-#[cfg(target_family = "wasm")]
-use wasm_bindgen::prelude::*;
-
-#[cfg(target_family = "wasm")]
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=studioHost,js_name=copy_theme,catch)]
-    async fn write_report(text: &str) -> Result<JsValue, JsValue>;
-}
-
 #[derive(Default)]
 pub(super) struct TimePane {
     pub chat: Option<Arc<Chat>>,
@@ -225,17 +215,7 @@ impl Reports {
         let text = time_report_markdown(r, &chat.title, scope, Some(20));
         let id = ticket();
         self.time.copy_ticket = id;
-        #[cfg(not(target_family = "wasm"))]
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.report_copied(id, true, cx);
-        }
-        #[cfg(target_family = "wasm")]
-        cx.spawn(async move |weak, cx| {
-            let ok = write_report(&text).await.is_ok();
-            let _ = weak.update(cx, |s, cx| s.report_copied(id, ok, cx));
-        })
-        .detach();
+        crate::clipboard::write(&text, cx, move |s, ok, cx| s.report_copied(id, ok, cx));
     }
     fn time_header(&self, phone: bool, cx: &Context<Self>) -> Div {
         let p = palette();

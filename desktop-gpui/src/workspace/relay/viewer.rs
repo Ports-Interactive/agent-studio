@@ -21,6 +21,7 @@ impl Studio {
         self.chats = vec![Chat::new("", 0, Vec::new())];
         self.watch(0, cx);
         self.menu = None;
+        self.toast = None;
         self.history = false;
         self.drawer = false;
         self.collapsed = false;

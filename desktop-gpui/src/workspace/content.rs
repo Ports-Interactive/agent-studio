@@ -178,7 +178,20 @@ impl Studio {
             return;
         };
         match action {
-            Action::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Action::Copy { text } => {
+                let owner = Rc::downgrade(&engine);
+                crate::clipboard::write(&text, cx, move |_, copied, _| {
+                    if let Some(engine) = owner.upgrade() {
+                        let result = if copied {
+                            Ok(Value::Null)
+                        } else {
+                            Err("Could not copy.".into())
+                        };
+                        engine.complete(id, result);
+                    }
+                });
+                return;
+            }
             Action::Open { url } => cx.open_url(&url),
             Action::Run { shell, text } => {
                 let Some(chat) = ws.selected().filter(|_| ws.local(&doc.connection)) else {

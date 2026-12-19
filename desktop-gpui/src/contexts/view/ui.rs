@@ -1,14 +1,5 @@
 use super::*;
 
-#[cfg(target_family = "wasm")]
-use wasm_bindgen::prelude::*;
-#[cfg(target_family = "wasm")]
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=studioHost,js_name=copy_theme,catch)]
-    async fn copy_context(value: &str) -> Result<JsValue, JsValue>;
-}
-
 pub(super) fn card() -> Div {
     col()
         .flex_none()
@@ -201,17 +192,9 @@ impl Contexts {
         };
         self.clear_copy();
         let ticket = self.copy_id;
-        #[cfg(not(target_family = "wasm"))]
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.copy_finished(ticket, target, true, cx)
-        }
-        #[cfg(target_family = "wasm")]
-        cx.spawn(async move |weak, cx| {
-            let ok = copy_context(&text).await.is_ok();
-            let _ = weak.update(cx, |s, cx| s.copy_finished(ticket, target, ok, cx));
-        })
-        .detach();
+        crate::clipboard::write(&text, cx, move |s, ok, cx| {
+            s.copy_finished(ticket, target, ok, cx)
+        });
     }
     fn copy_finished(&mut self, ticket: u64, target: CopyTarget, ok: bool, cx: &mut Context<Self>) {
         if ticket != self.copy_id {

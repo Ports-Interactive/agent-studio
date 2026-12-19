@@ -19,16 +19,6 @@ use web_time::Instant;
 
 const FADE: f32 = 0.12;
 
-#[cfg(windows)]
-fn clipboard_sequence() -> u32 {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetClipboardSequenceNumber() -> u32;
-    }
-    // SAFETY: this Win32 query has no arguments or ownership requirements.
-    unsafe { GetClipboardSequenceNumber() }
-}
-
 #[derive(Clone, Default, PartialEq, Eq)]
 enum Feedback {
     #[default]
@@ -172,50 +162,13 @@ impl Block {
         let Some(ticket) = self.copy.begin() else {
             return;
         };
-        #[cfg(not(target_family = "wasm"))]
-        {
-            if self.text.contains('\0') {
-                self.settle(false, ticket, Feedback::Failed, 2500, cx);
-                return;
+        crate::clipboard::write(&self.text, cx, move |state, ok, cx| {
+            if ok {
+                state.settle(false, ticket, Feedback::Done("Copied".into()), 1500, cx)
+            } else {
+                state.settle(false, ticket, Feedback::Failed, 2500, cx)
             }
-            // GPUI's Windows clipboard API has no return value. Notice a
-            // busy clipboard without reading anything from it.
-            #[cfg(windows)]
-            let before = clipboard_sequence();
-            cx.write_to_clipboard(ClipboardItem::new_string(self.text.to_string()));
-            #[cfg(windows)]
-            if clipboard_sequence() == before {
-                self.settle(false, ticket, Feedback::Failed, 2500, cx);
-                return;
-            }
-            self.settle(false, ticket, Feedback::Done("Copied".into()), 1500, cx);
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            use wasm_bindgen::prelude::*;
-            #[wasm_bindgen]
-            extern "C" {
-                #[wasm_bindgen(catch,js_namespace=studioHost,js_name=copy_theme)]
-                fn write_text(text: &str) -> Result<js_sys::Promise, JsValue>;
-            }
-            // Start synchronously while the gesture still authorizes clipboard access.
-            // Observe immediate rejection before handing off to the executor.
-            let operation = write_text(&self.text).map(wasm_bindgen_futures::JsFuture::from);
-            cx.spawn(async move |weak, cx| {
-                let copied = match operation {
-                    Ok(promise) => promise.await.is_ok(),
-                    Err(_) => false,
-                };
-                let _ = weak.update(cx, |state, cx| {
-                    if copied {
-                        state.settle(false, ticket, Feedback::Done("Copied".into()), 1500, cx)
-                    } else {
-                        state.settle(false, ticket, Feedback::Failed, 2500, cx)
-                    }
-                });
-            })
-            .detach();
-        }
+        });
     }
     fn run(&mut self, console: &Console, shell: Shell, cx: &mut Context<Self>) {
         let Some(target) = console.target(shell) else {

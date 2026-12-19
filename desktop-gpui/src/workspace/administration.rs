@@ -266,44 +266,13 @@ impl Studio {
         let state = &self.ws().administration.state;
         let Some(key) = state.key() else { return };
         let serial = state.dialog_serial();
-        #[cfg(not(target_family = "wasm"))]
-        {
-            #[cfg(windows)]
-            let before = clipboard_sequence();
-            cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
-            #[cfg(windows)]
-            let copied = clipboard_sequence() != before;
-            #[cfg(not(windows))]
-            let copied = true;
-            self.ws_mut().administration.state.copied(serial, copied);
-            cx.notify();
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            use wasm_bindgen::prelude::*;
-            #[wasm_bindgen]
-            extern "C" {
-                #[wasm_bindgen(catch,js_namespace=studioHost,js_name=copy_theme)]
-                fn write_text(text: &str) -> Result<js_sys::Promise, JsValue>;
+        let session = self.ws().instance.clone();
+        crate::clipboard::write(key, cx, move |s, copied, cx| {
+            if s.ws().instance == session {
+                s.ws_mut().administration.state.copied(serial, copied);
+                cx.notify();
             }
-            let session = self.ws().instance.clone();
-            // Install a rejection handler before yielding the gesture. WebKit
-            // can report a denied clipboard write before GPUI polls its task.
-            let result = write_text(key).map(wasm_bindgen_futures::JsFuture::from);
-            cx.spawn(async move |weak, app| {
-                let copied = match result {
-                    Ok(pending) => pending.await.is_ok(),
-                    Err(_) => false,
-                };
-                let _ = weak.update(app, |s, cx| {
-                    if s.ws().instance == session {
-                        s.ws_mut().administration.state.copied(serial, copied);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
+        });
     }
 
     fn administration_button(
@@ -741,15 +710,4 @@ impl Studio {
             "roleEnabled":state.can_transfer(),
         })
     }
-}
-
-#[cfg(windows)]
-fn clipboard_sequence() -> u32 {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetClipboardSequenceNumber() -> u32;
-    }
-    // SAFETY: the Win32 sequence counter is a no-argument query. It never
-    // reads the clipboard's contents.
-    unsafe { GetClipboardSequenceNumber() }
 }

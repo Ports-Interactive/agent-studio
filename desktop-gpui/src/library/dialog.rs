@@ -313,7 +313,9 @@ impl Library {
                     .children(self.marks.at("copy"))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(jobs) = s.model.jobs() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(jobs.output.text()));
+                            crate::clipboard::write(&jobs.output.text(), cx, |_, copied, cx| {
+                                cx.emit(LibraryEvent::Copied(copied));
+                            });
                         }
                     })),
             )

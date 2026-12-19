@@ -922,9 +922,42 @@ impl Studio {
         if let Some(preview) = &self.ws().media.preview {
             root = root.child(self.image_dialog(preview, width, height, cx));
         }
-        root = root
-            .children(self.capacity_overlay(cx))
-            .child(self.probe(w, cx));
+        root = root.children(self.capacity_overlay(cx));
+        if self.ws().ready
+            && let Some(note) = &self.toast
+        {
+            // Acknowledgements stay out of the chat layout and leave actions
+            // available beneath them. This also reaches assistive technology.
+            root = root.child(
+                row()
+                    .absolute()
+                    .top(zoom_px(6.))
+                    .left(zoom_px(8.))
+                    .right(zoom_px(8.))
+                    .justify_center()
+                    .child(
+                        center()
+                            .min_w_0()
+                            .max_w(ui_px(350.))
+                            .px(zoom_px(13.))
+                            .min_h(control_px(33.))
+                            .rounded(radius(10.))
+                            .border_1()
+                            .border_color(rgb(p.strong))
+                            .bg(rgb(p.fill))
+                            .shadow_lg()
+                            .child(
+                                label(note.clone(), 12., p.txt)
+                                    .id("workspace-feedback")
+                                    .role(Role::Status)
+                                    .aria_label(note.clone())
+                                    .min_w_0()
+                                    .truncate(),
+                            ),
+                    ),
+            );
+        }
+        root = root.child(self.probe(w, cx));
         #[cfg(target_family = "wasm")]
         {
             div().size_full().bg(rgb(p.nav)).child(

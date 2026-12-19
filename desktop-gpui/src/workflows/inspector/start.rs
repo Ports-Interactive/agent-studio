@@ -1,39 +1,10 @@
 use super::*;
 use studio_workflow::{OVERLAPS, TRIGGERS};
 
-#[cfg(target_family = "wasm")]
-use wasm_bindgen::prelude::*;
-#[cfg(target_family = "wasm")]
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=studioHost,js_name=copy_theme,catch)]
-    fn clipboard_write(text: &str) -> Result<js_sys::Promise, JsValue>;
-}
 fn copy_url(value: &str, cx: &mut Context<Workflows>) {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        cx.write_to_clipboard(ClipboardItem::new_string(value.to_owned()));
-        cx.emit(Event::Flash("Copied".into()));
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        // Ask while the click is active, and observe immediate browser
-        // rejections before yielding control to GPUI.
-        let result = clipboard_write(value).map(wasm_bindgen_futures::JsFuture::from);
-        cx.spawn(async move |weak, cx| {
-            let copied = match result {
-                Ok(pending) => pending.await.is_ok(),
-                Err(_) => false,
-            };
-            let note = if copied {
-                "Copied"
-            } else {
-                "Could not copy URL."
-            };
-            let _ = weak.update(cx, |_, cx| cx.emit(Event::Flash(note.into())));
-        })
-        .detach();
-    }
+    crate::clipboard::write(value, cx, |_, copied, cx| {
+        cx.emit(Event::Copied(copied));
+    });
 }
 impl Step<'_> {
     fn days(&self, form: &Form<'_, '_>, key: &str) -> Div {

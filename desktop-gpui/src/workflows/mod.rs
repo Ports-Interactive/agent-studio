@@ -95,6 +95,7 @@ pub enum Event {
         response: interview::Response,
     },
     Flash(String),
+    Copied(bool),
     Closed,
 }
 enum Pending {

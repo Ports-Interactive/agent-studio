@@ -449,6 +449,7 @@ impl Studio {
                 }
             }
             Event::Flash(message) => self.warn(message, cx),
+            Event::Copied(ok) => self.flash(if ok { "Copied" } else { "Could not copy URL." }, cx),
             Event::Closed => {
                 // Pairing swaps the workflow store even when the user is in
                 // Connections. Never navigate away from an unrelated screen.

@@ -62,6 +62,7 @@ pub enum LibraryEvent {
     OpenChat(String),
     Close,
     Flash(String),
+    Copied(bool),
     /// The shell must hide embedded browser content behind deferred overlays.
     Overlay(bool),
     /// Device-only group keys. Other sidebar folds belong to the workspace.

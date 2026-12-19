@@ -264,8 +264,6 @@ extern "C" {
     fn system_reduce() -> bool;
     #[wasm_bindgen(js_namespace=studioHost)]
     pub(super) fn touch_controls() -> bool;
-    #[wasm_bindgen(js_namespace=studioHost,catch)]
-    pub(super) async fn copy_theme(text: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_namespace=studioHost)]
     fn page_theme(base: &str, bg: &str, ink: &str);
 }

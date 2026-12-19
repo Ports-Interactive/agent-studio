@@ -494,21 +494,9 @@ impl Studio {
             }
             Change::Copy => {
                 let text = self.look.theme().export();
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    self.flash("Copied", cx);
-                }
-                #[cfg(target_family = "wasm")]
-                cx.spawn(async move |weak, cx| {
-                    let note = if device::copy_theme(&text).await.is_ok() {
-                        "Copied"
-                    } else {
-                        "Could not copy"
-                    };
-                    let _ = weak.update(cx, |s, cx| s.flash(note, cx));
-                })
-                .detach();
+                crate::clipboard::write(&text, cx, |s, copied, cx| {
+                    s.flash(if copied { "Copied" } else { "Could not copy" }, cx);
+                });
                 return;
             }
             Change::Duplicate => {

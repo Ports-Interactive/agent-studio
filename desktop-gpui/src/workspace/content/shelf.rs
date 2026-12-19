@@ -261,6 +261,14 @@ impl Studio {
             }
             LibraryEvent::Close => self.leave_shelf(cx),
             LibraryEvent::Flash(note) => self.warn(note.clone(), cx),
+            LibraryEvent::Copied(ok) => self.flash(
+                if *ok {
+                    "Copied"
+                } else {
+                    "Could not copy output."
+                },
+                cx,
+            ),
             LibraryEvent::Overlay(show) => self.ws_mut().content.shelf.overlay = *show,
             LibraryEvent::Folded(keys) => {
                 self.ws_mut().content.shelf.edits = true;

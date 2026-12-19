@@ -20,6 +20,7 @@ mod backdrop;
 mod browser;
 pub mod capacity;
 mod chat;
+mod clipboard;
 pub mod contexts;
 pub mod controls;
 pub mod device_prefs;
@@ -414,6 +415,7 @@ impl Studio {
         self.toast = Some(text.into());
         self.toast_at += 1;
         let at = self.toast_at;
+        cx.notify();
         cx.spawn(async move |weak, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1800))

@@ -61,13 +61,41 @@ export async function content({ page, state, screen, until, button, type }) {
   await button('document-download');
   const result = await download;
   assert.equal(result.suggestedFilename(), 'Atlas.html');
-  assert.match(readFileSync(await result.path(), 'utf8'), /<title>Atlas<\/title>/);
+  const original = readFileSync(await result.path(), 'utf8');
+  assert.match(original, /<title>Atlas<\/title>/);
   await button('document-source');
   await until(
     (s) => s.viewer.source && !s.viewer.visible,
     'Show source without mounted preview on top',
   );
   await screen('page-code');
+  // Deny the initial request immediately, then accept the retry. Both
+  // writes must use the complete document, independent of preview state.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        attempts: [],
+        async writeText(text) {
+          this.attempts.push(text);
+          if (this.attempts.length === 1) throw new DOMException('Denied', 'NotAllowedError');
+        },
+      },
+    });
+  });
+  try {
+    const feedback = (name) => page.getByRole('status', { name, exact: true });
+    await button('document-copy');
+    await expect(feedback('Could not copy source.')).toBeVisible();
+    await screen('page-copy-denied');
+    await button('document-copy');
+    await expect(feedback('Copied')).toBeVisible();
+    assert.deepEqual(await page.evaluate(() => navigator.clipboard.attempts), [original, original]);
+    await screen('page-copy-retried');
+    await expect(feedback('Copied')).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => { delete navigator.clipboard; });
+  }
   await button('document-source');
   await loaded();
   await expect(inner().locator('#sample')).toHaveText('Brasil');

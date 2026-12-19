@@ -522,7 +522,19 @@ async function paired() {
       navigation=await nativeNavigation({send,press,until,input,shot,saved,state:()=>frame.state});
     }
     await pairDesktop(relay);
-    if (process.argv.includes('--workflow-dynamic')) {
+    if (process.argv.includes('--sidebar')) {
+      const { nativeSidebar } = await import('../src/workspace/sidebar/journey.mjs');
+      await nativeSidebar({
+        press, send, saved, shot, input, state: () => frame.state,
+        type: (value) => desktop.type(handle, value, 18),
+        until: async (...args) => { await until(...args); return frame.state; },
+        viewers: async (sidebar) => {
+          if (!process.argv.includes('--native-only')) {
+            await exerciseViewer({ relay, out, until, press, send, saved, shot, sidebar });
+          }
+        },
+      });
+    } else if (process.argv.includes('--workflow-dynamic')) {
       const { dynamic } = await import('./workflow-chat.mjs');
       await dynamic({ relay, out, until, press, send, saved, shot });
     } else if (process.argv.includes('--workflow-worker')) {
@@ -1035,6 +1047,7 @@ try {
     process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
     process.argv.includes('--paired-limits') ||
+    process.argv.includes('--sidebar') ||
     process.argv.includes('--navigation') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
@@ -1203,6 +1216,7 @@ try {
         '--prose',
         '--alerts',
         '--paired-limits',
+        '--sidebar',
         '--navigation',
         '--usage',
         '--paired',

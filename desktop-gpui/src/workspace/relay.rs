@@ -233,6 +233,10 @@ impl Workspace {
         Ok(sent)
     }
     #[cfg(target_family = "wasm")]
+    pub(super) fn viewing(&self, id: &str) {
+        let _ = self.link.send(Command::Viewing(id.to_owned()));
+    }
+    #[cfg(target_family = "wasm")]
     pub(super) fn hydrate_remote(&self, id: String) -> Result<(), String> {
         self.link.send(Command::Hydrate(id))
     }
@@ -425,6 +429,8 @@ impl Studio {
                 remove,
                 drafts,
                 kept,
+                #[cfg(target_family = "wasm")]
+                display,
             } => {
                 let ws = self.ws_mut();
                 if !ws.link.connected() {
@@ -480,6 +486,20 @@ impl Studio {
                     !cfg!(target_family = "wasm"),
                 )?;
                 receipt.applied(&ws.store);
+                // The sync receipt identifies the exact projected row accepted
+                // by Store. Apply the matching work before the next paint, and
+                // only if a concurrent local edit, live run or navigation did
+                // not take ownership. Otherwise the normal full read applies.
+                #[cfg(target_family = "wasm")]
+                if let Some(body) = display
+                    && body.id == selected
+                    && ws.store.is_light(&selected)
+                    && !ws.loading.contains(&selected)
+                    && let Some(current) = ws.store.get(&selected)
+                    && charts.iter().any(|row| std::ptr::eq(current, row.as_ref()))
+                {
+                    let _ = ws.restore_recorded(&selected, Arc::unwrap_or_clone(body));
+                }
                 let mut close_login = false;
                 #[cfg(not(target_family = "wasm"))]
                 let mut recheck = Vec::new();

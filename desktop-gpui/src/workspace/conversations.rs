@@ -126,6 +126,8 @@ impl Studio {
         ws.pending_submit = None;
         ws.active = id.clone();
         ws.hydrated.selected(&id);
+        #[cfg(target_family = "wasm")]
+        ws.viewing(&id);
         ws.media.preview = None;
         ws.select_default();
         ws.activate_balance();

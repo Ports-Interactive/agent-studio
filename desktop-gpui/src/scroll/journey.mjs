@@ -501,7 +501,16 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
   const ready = await select(f.send, (s) => s.messages >= 40);
   const old = await away();
   const trace = page && process.argv.includes('--trace-reading');
-  if (trace) await page.evaluate((first) => {
+  const requests = [];
+  const observe = request => {
+    if (new URL(request.url()).pathname !== '/v1/state/chats') return;
+    const raw = request.postData();
+    if (!raw) return;
+    const { ids, full, light } = JSON.parse(raw);
+    if (ids?.includes(f.send.id)) requests.push([light === true, full?.includes(f.send.id) === true]);
+  };
+  if (page) page.on('request', observe);
+  if (page) await page.evaluate((first) => {
     const sample = () => {
       const s=window.studioFrame;
       if (!s?.feed || !s?.reader) return;
@@ -527,12 +536,16 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
   try {
     await steady(old, 'Sending above the end preserves position');
   } finally {
-    if (trace) {
+    if (page) {
+      page.off('request', observe);
       const positions = await page.evaluate(() => {
         cancelAnimationFrame(window.placeRequest);
         return window.positionChanges;
       });
-      console.log(name, 'Reader transitions', JSON.stringify(positions));
+      if (trace) console.log(name, 'Reader transitions', JSON.stringify(positions), 'requests', requests);
+      assert(positions.length, 'Observe at least one frame while sending');
+      assert(positions.every(([,light]) => !light), 'No temporary work placeholder on the open reply');
+      assert(requests.every(([page,full]) => page && full), 'An open chat must not need a second read');
     }
   }
   await jump();

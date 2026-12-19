@@ -70,6 +70,10 @@ pub enum Command {
     /// for that request on the actor that persists conversations.
     #[cfg(not(target_family = "wasm"))]
     NotificationView(Value),
+    /// In-memory selection hint to include the open chat's work on its
+    /// next remote change. A selection alone never triggers a network read.
+    #[cfg(target_family = "wasm")]
+    Viewing(String),
     Hydrate(String),
     AttachImage {
         id: String,
@@ -117,6 +121,8 @@ pub enum BridgeEvent {
         remove: Vec<String>,
         drafts: Vec<Value>,
         kept: HashMap<String, Vec<String>>,
+        #[cfg(target_family = "wasm")]
+        display: Option<Arc<Chat>>,
     },
     /// Native only. The actor consumed this publication after emitting all
     /// earlier Changes. This receipt doesn't confirm upload to the server.

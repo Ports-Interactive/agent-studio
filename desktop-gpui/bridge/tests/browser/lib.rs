@@ -185,8 +185,9 @@ impl Viewer {
                 remove,
                 drafts,
                 kept,
+                display,
             } => {
-                json!({"kind":"changes","changesId":changes_id,"meta":meta,"upsert":upsert,"remove":remove,"drafts":drafts,"kept":kept})
+                json!({"kind":"changes","changesId":changes_id,"meta":meta,"upsert":upsert,"remove":remove,"drafts":drafts,"kept":kept,"display":display})
             }
             E::Presence(items) => json!({"kind":"presence","items":items}),
             E::Saved(revision) => json!({"kind":"saved","revision":revision}),

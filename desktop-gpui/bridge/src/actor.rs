@@ -840,6 +840,8 @@ impl Session {
             remove,
             previous,
             drafts,
+            #[cfg(target_family = "wasm")]
+            display,
             ..
         } = delta;
         let changed = meta.is_some() || !upsert.is_empty() || !remove.is_empty();
@@ -884,6 +886,10 @@ impl Session {
             remove,
             drafts,
             kept,
+            // Never let a malformed optional body prevent delivery of the
+            // rest of the page. The ordinary hydration path reports failures.
+            #[cfg(target_family = "wasm")]
+            display: display.and_then(|v| chat(v).ok()),
         });
         Ok(())
     }
@@ -1235,6 +1241,8 @@ impl Session {
                 self.persist(local, sequence).await?;
                 self.gate.poll();
             }
+            #[cfg(target_family = "wasm")]
+            Command::Viewing(id) => self.replica.viewing(id),
             Command::Hydrate(id) => {
                 let result = self
                     .replica

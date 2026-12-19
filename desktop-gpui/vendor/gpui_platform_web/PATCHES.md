@@ -52,3 +52,9 @@ Where those APIs are unavailable, Windows WebKit retains the direct GL presentat
 `node qa/web.mjs` and `node qa/workspace-native.mjs --reading --web-only` must pass live changes in both dimensions, without diagnostic mirroring. Retest against upstream when the standalone WebGL control passes.
 
 `qa/appearance-web.mjs` samples actual PNG pixels from fresh contexts, including the phone viewport on Windows WebKit. Remove this workaround when changing the theme with one tap consistently presents the final image there without further input.
+
+## Resting touch and immediate selection deletion
+
+In `src/events.rs`, predicted pointer positions retain the physical X coordinate. A clamped horizontal comparison consumes less motion than the prediction. At a stationary release GPUI would then subtract that lead a second time, moving away from the edge and capturing the next sidebar swipe. Keep upstream Y prediction and fling. The `--drawer` journey checks both limits with 27px predicted lead and a stationary release.
+
+A selected GPUI draft can also be deleted while the pending textarea mirror still has its previous caret. The browser emits only `beforeinput` for backward deletion at the start or forward deletion at the end, even with a nonempty value. Check the boundary, pending update and actual GPUI selection before dispatching one editor deletion. Keep ordinary edits, marked text and the deferred sync path unchanged. Retest rapid Unicode selection, deletion and paste with `src/composition/ime.mjs`.

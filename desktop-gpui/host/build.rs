@@ -227,6 +227,8 @@ fn replace_once(text: &mut String, from: &str, to: &str) {
     *text = text.replace(from, to);
 }
 
+#[path = "isolation_build.rs"]
+mod isolation;
 #[path = "sharing_build.rs"]
 mod sharing;
 #[path = "terminal_build.rs"]
@@ -365,6 +367,7 @@ fn mirror(from: &Path, to: &Path) {
                 text = without_commands(&text, &syn::parse_file(&text).unwrap());
             }
             terminal::mirror(&file, &mut text);
+            isolation::mirror(&file, &mut text);
             if file.ends_with("src/linking.rs") {
                 sharing::mirror(&mut text);
             }

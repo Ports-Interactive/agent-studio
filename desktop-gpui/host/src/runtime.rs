@@ -183,6 +183,12 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
     match command.as_str() {
         #[cfg(windows)]
         crate::sharing::COMMAND => crate::sharing::dispatch(app, args).await.map(Payload::Json),
+        "check_context_change" => {
+            crate::panics::spawn_blocking(move || crate::isolation::preview(app, args))
+                .await
+                .map_err(|_| "Cannot check shared context.")?
+                .map(Payload::Json)
+        }
         crate::terminal::COMMAND => crate::terminal::dispatch(&app, args).map(Payload::Json),
         crate::history::COMMAND => crate::history::dispatch(app, args).await.map(Payload::Json),
         crate::export::DIRECTORY => crate::export::directory(app).await.map(Payload::Json),

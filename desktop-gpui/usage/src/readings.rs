@@ -47,6 +47,16 @@ pub struct AccountRevision {
     pub checked_at: u64,
 }
 
+impl AccountRevision {
+    /// The first record of a different login supersedes scheduled reads,
+    /// including when a host restarted its event counter at a new epoch.
+    pub fn login_changed(&self, previous: Option<&Self>) -> bool {
+        self.account_changed > 0
+            && previous
+                .is_none_or(|r| r.epoch != self.epoch || r.account_changed != self.account_changed)
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct UsageReadings {
     pub(crate) readings: IndexMap<String, UsageSnapshot>,
@@ -239,19 +249,14 @@ impl UsageReadings {
                 self.retired.insert((id.clone(), old.epoch.clone()));
             }
         }
-        let changed = update.account_changed > 0
-            && previous.is_none_or(|old| {
-                old.epoch != update.epoch || old.account_changed != update.account_changed
-            });
-        self.latest.insert(
-            id.clone(),
-            AccountRevision {
-                epoch: update.epoch.clone(),
-                revision: update.revision,
-                account_changed: update.account_changed,
-                checked_at: update.snapshot.checked_at,
-            },
-        );
+        let latest = AccountRevision {
+            epoch: update.epoch.clone(),
+            revision: update.revision,
+            account_changed: update.account_changed,
+            checked_at: update.snapshot.checked_at,
+        };
+        let changed = latest.login_changed(previous);
+        self.latest.insert(id.clone(), latest);
         let mut matched = false;
         for prior in self.readings.values_mut() {
             if prior.connection_id.as_ref() != Some(id)

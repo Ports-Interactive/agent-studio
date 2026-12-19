@@ -9,6 +9,9 @@ use serde_json::json;
 use std::sync::Arc;
 use studio_domain::{Block, Chat, Fleet, Message, Properties, Role, Status, iso};
 
+mod target;
+pub use target::{ResetTarget, scheduled_step};
+
 pub const CONTINUE_TEXT: &str = "Continue where you left off.";
 pub const SYNTHETIC_MODEL: &str = "<synthetic>";
 const READING_WAIT: u64 = 10 * 60_000;

@@ -197,3 +197,72 @@ fn viewer_missing_connection_and_workflow_never_drive_continuation() {
     chat.settings.connection_id = Some("gone".into());
     assert!(!drives_continue(&chat, &fleet, Some("pc"), false));
 }
+
+#[test]
+fn a_sparse_or_kept_notification_is_not_a_capacity_check_on_the_replacement_login() {
+    let chat = limited(
+        Some(AutoContinue {
+            at: Some(iso(RESET)),
+            ..started_plan(NOON)
+        }),
+        NOTICE,
+        0,
+    );
+    for (partial, kept) in [(true, false), (false, true)] {
+        let snapshot = UsageSnapshot {
+            provider: Provider::Claude,
+            checked_at: RESET / 1000,
+            partial,
+            kept,
+            ..Default::default()
+        };
+        assert_eq!(
+            scheduled_step(&chat, Some(&snapshot), RESET, false),
+            ContinueStep::Read
+        );
+        // A real same-account attempt which could not report a reading
+        // preserves the original due-time fallback.
+        assert_eq!(
+            scheduled_step(&chat, Some(&snapshot), RESET, true),
+            ContinueStep::Send
+        );
+        let mut exhausted:UsageSnapshot=serde_json::from_value(json!({
+            "provider":"claude","checkedAt":RESET/1000,"context":null,"detail":"","windows":[window(300,100.0,(RESET+600_000)/1000)]
+        })).unwrap();
+        exhausted.partial = partial;
+        exhausted.kept = kept;
+        exhausted.windows[0].bucket = "claude".into();
+        assert!(matches!(
+            scheduled_step(&chat, Some(&exhausted), RESET, false),
+            ContinueStep::Plan(_)
+        ));
+    }
+}
+
+#[test]
+fn each_reset_target_belongs_to_one_login_one_model_and_one_decision() {
+    let mut chat = limited(Some(started_plan(NOON)), NOTICE, 0);
+    assert!(ResetTarget::capture(&chat).is_none());
+    chat.settings.connection_id = Some("home".into());
+    chat.location = Some(Location {
+        environment_id: "win".into(),
+        execution_environment_id: Some("guest".into()),
+        ..Default::default()
+    });
+    let request = ResetTarget::capture(&chat).unwrap();
+    assert!(request.matches(&chat));
+    assert_eq!(request.connection(), "home");
+    for edit in 0..6 {
+        let mut next = chat.clone();
+        let reply = next.messages.last().unwrap().id.clone();
+        match edit {
+            0 => next.settings.connection_id = Some("other".into()),
+            1 => next.settings.provider = Provider::Codex,
+            2 => next.settings.model = "other".into(),
+            3 => next.location.as_mut().unwrap().execution_environment_id = None,
+            4 => assert!(apply_plan(&mut next, &reply, started_plan(NOON + 1))),
+            _ => assert!(cancel_continue(&mut next, &reply, NOON + 1)),
+        }
+        assert!(!request.matches(&next), "edit {edit}");
+    }
+}

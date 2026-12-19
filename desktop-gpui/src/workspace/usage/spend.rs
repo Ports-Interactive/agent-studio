@@ -57,10 +57,22 @@ impl Workspace {
                     .flex_wrap()
                     .justify_between()
                     .child(title("This chat", 13., p.txt))
-                    .when_some(state, |d, state| d.child(label(state, 11.5, p.muted))),
+                    .when_some(state, |d, state| {
+                        d.child(
+                            label(state, 11.5, p.muted)
+                                .id("spend-status")
+                                .role(Role::Label)
+                                .aria_label(state),
+                        )
+                    }),
             );
         if let Some(Err(reason)) = reading {
-            card = card.child(label(reason.to_owned(), 12., p.orange));
+            card = card.child(
+                label(reason.to_owned(), 12., p.orange)
+                    .id("spend-error")
+                    .role(Role::Label)
+                    .aria_label(reason.to_owned()),
+            );
         }
         let fallback = if self.reports.is_some() && reading.is_none() {
             "…"
@@ -68,31 +80,38 @@ impl Workspace {
             "Not reported"
         };
         let present = |v: Option<String>| v.unwrap_or_else(|| fallback.to_owned());
-        let metric = |label_text: String, amount: String| {
+        let metric = |id: SharedString, label_text: String, amount: String| {
             row()
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
                 .justify_between()
                 .gap(zoom_px(5.))
+                .id(id)
+                .role(Role::Label)
+                .aria_label(format!("{label_text} {amount}"))
                 .child(label(label_text, 12., p.muted))
                 .child(title(amount, 12., p.sub))
         };
         card = card
             .child(metric(
+                "spend-input".into(),
                 "Input tokens".into(),
                 present(value.and_then(|t| t.input).map(quota::token_count)),
             ))
             .child(metric(
+                "spend-output".into(),
                 "Output tokens".into(),
                 present(value.and_then(|t| t.output).map(quota::token_count)),
             ))
             .child(metric(
+                "spend-cost".into(),
                 "Estimated cost (USD)".into(),
                 present(value.and_then(|t| t.cost).map(quota::reply_cost)),
             ));
         if provider == Provider::Codex {
             card = card.child(metric(
+                "spend-credits".into(),
                 "Estimated credits".into(),
                 present(value.and_then(|t| t.credits).map(quota::reply_amount)),
             ));
@@ -103,12 +122,15 @@ impl Workspace {
             .any(|pair| pair[0].account != pair[1].account);
         for (index, item) in totals.iter().enumerate() {
             card = card.child(
-                metric(item.name(several), item.value())
-                    .id(SharedString::from(format!("spend-limit-{index}")))
-                    .when_some(item.title(), |d, text| {
-                        d.aria_description(text.clone())
-                            .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
-                    }),
+                metric(
+                    SharedString::from(format!("spend-limit-{index}")),
+                    item.name(several),
+                    item.value(),
+                )
+                .when_some(item.title(), |d, text| {
+                    d.aria_description(text.clone())
+                        .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
+                }),
             );
         }
         Some(

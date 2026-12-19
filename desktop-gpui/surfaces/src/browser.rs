@@ -249,6 +249,12 @@ impl Renderer for View {
                     .map_err(|_| FAILED)?;
             }
         }
+        // A retained frame may move from a modal to a flat-edged dock.
+        // Round the clipping holder, never the page's document element.
+        let radius = bounds.map_or(0, Bounds::bottom_radius);
+        holder
+            .set_property("border-radius", &format!("0 0 {radius}px {radius}px"))
+            .map_err(|_| FAILED)?;
         holder
             .set_property("display", "block")
             .map_err(|_| FAILED.into())

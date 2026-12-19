@@ -193,7 +193,16 @@ fn isolated_accounts_retry_and_do_not_expose_host_channels() {
             settings.IsWebMessageEnabled(&mut messages).unwrap();
         }
         assert!(!objects.as_bool() && !messages.as_bool());
-        mounted.place(Some(Bounds::new(0, 0, 600, 450))).unwrap();
+        let dock = Bounds::new(0, 0, 600, 450);
+        for pane in [
+            dock,
+            dock.rounded_bottom(11),
+            Bounds::new(6, 6, 580, 400).rounded_bottom(15),
+            dock,
+        ] {
+            mounted.place(Some(pane)).unwrap();
+            outline::verify(&mounted.holder, pane.bottom_radius() > 0);
+        }
         pump(|| title(&mounted).starts_with("unrequested"));
         assert_eq!(title(&mounted), format!("unrequested false {visit}"));
         while let Ok(event) = rx.try_recv() {

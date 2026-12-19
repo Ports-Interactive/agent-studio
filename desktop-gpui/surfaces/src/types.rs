@@ -53,6 +53,7 @@ impl Rect {
 pub struct Bounds {
     pub(crate) content: Rect,
     pub(crate) clip: Option<Rect>,
+    bottom_radius: i32,
 }
 impl Bounds {
     pub fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
@@ -64,7 +65,27 @@ impl Bounds {
                 height,
             },
             clip: None,
+            bottom_radius: 0,
         }
+    }
+    /// Match the inside edge of a rounded document modal. The size and
+    /// scrolling coordinate space of the page are unchanged.
+    pub fn rounded_bottom(mut self, radius: i32) -> Self {
+        self.bottom_radius = radius.max(0);
+        self
+    }
+    /// A viewport mask may remove one or both corners. Don't move those
+    /// corners up the document or crop a control halfway through the page.
+    pub fn bottom_radius(self) -> i32 {
+        let Some(clip) = self.visible() else { return 0 };
+        if clip.x != self.content.x
+            || clip.width != self.content.width
+            || clip.y.saturating_add(clip.height)
+                != self.content.y.saturating_add(self.content.height)
+        {
+            return 0;
+        }
+        self.bottom_radius.min(clip.width / 2).min(clip.height / 2)
     }
     pub fn clipped_to(mut self, clip: Bounds) -> Self {
         self.clip = Some(clip.visible().unwrap_or(Rect {
@@ -594,6 +615,42 @@ mod tests {
             None
         );
         assert_eq!(Bounds::new(0, 0, -1, 50).visible_rect(), None);
+    }
+
+    #[test]
+    fn rounding_applies_only_to_the_visible_lower_edge_and_clears_on_docking() {
+        let flat = Bounds::new(6, 120, 390, 240);
+        let modal = flat.rounded_bottom(11);
+        assert_eq!(modal.visible_rect(), flat.visible_rect());
+        assert_ne!(modal, flat);
+        assert_eq!(modal.bottom_radius(), 11);
+        assert_eq!(modal.rounded_bottom(0), flat);
+        assert_eq!(modal.rounded_bottom(-2), flat);
+        assert_eq!(modal.rounded_bottom(i32::MAX).bottom_radius(), 120);
+        assert_eq!(
+            modal
+                .clipped_to(Bounds::new(0, 134, 400, 300))
+                .bottom_radius(),
+            11
+        );
+        assert_eq!(
+            modal
+                .clipped_to(Bounds::new(0, 134, 400, 120))
+                .bottom_radius(),
+            0
+        );
+        assert_eq!(
+            modal
+                .clipped_to(Bounds::new(9, 0, 400, 500))
+                .bottom_radius(),
+            0
+        );
+        assert_eq!(
+            modal
+                .clipped_to(Bounds::new(0, 360, 400, 500))
+                .bottom_radius(),
+            0
+        );
     }
 
     #[test]

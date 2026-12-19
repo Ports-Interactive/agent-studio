@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod isolated;
+mod outline;
 
 use super::{Profile, protocol, published};
 use crate::{
@@ -105,6 +106,7 @@ impl Drop for Holder {
 pub(super) struct Mounted {
     web: WebView,
     holder: Holder,
+    outline: outline::Outline,
     visible: Rc<Cell<bool>>,
 }
 
@@ -322,6 +324,7 @@ impl Factory for Browser {
         Ok(Mounted {
             web,
             holder,
+            outline: outline::Outline::default(),
             visible,
         })
     }
@@ -353,6 +356,13 @@ impl Renderer for Mounted {
                 .max(1)
         };
         let (x, y) = (px(clip.x), px(clip.y));
+        let (wide, high) = (width(clip.x, clip.width), width(clip.y, clip.height));
+        self.outline.apply(
+            &self.holder,
+            wide,
+            high,
+            px(bounds.map_or(0, Bounds::bottom_radius)),
+        )?;
         self.web
             .set_bounds(wry::Rect {
                 position: PhysicalPosition::new(
@@ -378,8 +388,8 @@ impl Renderer for Mounted {
                 ptr::null_mut(),
                 x,
                 y,
-                width(clip.x, clip.width),
-                width(clip.y, clip.height),
+                wide,
+                high,
                 SWP_SHOWWINDOW | SWP_NOACTIVATE,
             )
         } == 0

@@ -563,18 +563,21 @@ impl Studio {
         }
         for plan in m.list("proposedPlans") {
             if let Some(body) = plan["text"].as_str() {
+                let id = format!("proposal-{}-{}", m.id, plan["id"]);
                 let text = messages::markdown(
-                    format!("proposal-{}-{}", m.id, plan["id"]),
+                    id.clone(),
                     body.to_string(),
                     Self::compact(w),
                     self.chat_size,
                     self.motion && m.running(),
                 );
-                out.push(interview::proposed_plan(
+                out.push(div().w_full().min_w_0().child(interview::proposed_plan(
+                    SharedString::from(id),
                     text,
-                    plan["complete"] == true && plan["truncated"] != true,
+                    plan["complete"] == true,
                     m.running(),
-                ));
+                    plan["truncated"] == true,
+                )));
             }
         }
         if !m.list("proposedPlans").is_empty()

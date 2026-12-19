@@ -745,7 +745,7 @@ impl Interview {
             } else {
                 label(plan.text.clone(), 14., p.prose).into_any_element()
             };
-            body = body.child(proposed_plan(rendered, true, false));
+            body = body.child(proposed_plan("approval-plan", rendered, true, false, false));
         }
         if !self.state.active() {
             let text = match (plan.decision, plan.enter) {
@@ -1007,32 +1007,47 @@ impl Interview {
     }
 }
 
-/// The same frame is used for Codex plan streams and Claude approvals.
-/// The caller supplies rendered chat Markdown and the reply's real state.
-pub fn proposed_plan(body: impl IntoElement, complete: bool, running: bool) -> Div {
+/// Shared by Claude approvals, Gemini artifacts and Codex plan streams.
+/// Older records can be complete on the agent and incomplete on disk.
+pub fn proposed_plan(
+    id: impl Into<ElementId>,
+    body: impl IntoElement,
+    complete: bool,
+    running: bool,
+    truncated: bool,
+) -> Stateful<Div> {
     let p = palette();
     col()
+        .id(id)
+        .role(Role::Group)
+        .aria_label("Proposed plan")
         .w_full()
         .min_w_0()
         .relative()
-        .overflow_hidden()
         .bg(rgb(p.sheet))
         .border_1()
         .border_color(rgb(p.line))
         .rounded(radius(10.))
-        .px(zoom_px(16.))
+        .pl(zoom_px(18.))
+        .pr(zoom_px(16.))
         .py(zoom_px(14.))
         .gap(zoom_px(8.))
         .child(
+            // GPUI's overflow mask is rectangular, so a flat strip
+            // would overpaint the rounded corners on both targets.
             div()
                 .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(zoom_px(3.))
-                .bg(rgb(p.accent_strong)),
+                .inset_0()
+                .rounded(radius(10.))
+                .border_l(zoom_px(3.))
+                .border_color(rgb(p.accent_strong)),
         )
-        .child(title("Proposed plan", 12., p.accent_text))
+        .child(
+            title("Proposed plan", 11., p.accent_text)
+                .id("title")
+                .role(Role::Heading)
+                .aria_label("Proposed plan"),
+        )
         .when(!complete, |d| {
             d.child(label(
                 if running {
@@ -1045,6 +1060,9 @@ pub fn proposed_plan(body: impl IntoElement, complete: bool, running: bool) -> D
             ))
         })
         .child(body)
+        .when(truncated, |d| {
+            d.child(label("Only part of this plan is available.", 13., p.muted))
+        })
 }
 fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }

@@ -486,12 +486,22 @@ async function send(text) {
 async function pairDesktop(relay) {
   await press('connections');
   await press('relay-configure');
-  await until((s) => s.panel && s.controls.pair, 'Workspace sign-in');
+  // The application selects the current URL on open. Clicking it again
+  // would move the caret and append the fixture address to the default.
+  await until(
+    (s) => s.panel && s.dialogFocus === 'inside' && s.controls['relay-url'] &&
+      s.controls['relay-key'] && s.controls.pair,
+    'Workspace sign-in fields have keyboard focus',
+  );
   await shot('desktop-pair');
-  const [x, y, width] = frame.state.controls.pair;
-  await desktop.type(handle, relay.origin, 15);
-  await click(x + width / 2, y - 30);
-  await desktop.type(handle, relay.key, 9);
+  const fill = async (text) => {
+    assert((await desktop.focused(handle)).some((w) => w.window === handle),
+      'The hidden GPUI window must own keyboard input');
+    assert(await desktop.type(handle, text, 18));
+  };
+  await fill(relay.origin);
+  await press('relay-key');
+  await fill(relay.key);
   await press('pair');
   await until((s) => !s.panel && s.page === 'Connections', 'Pair desktop', 10000);
   await press('exit-connections');

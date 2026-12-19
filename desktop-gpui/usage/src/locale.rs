@@ -21,6 +21,8 @@ pub enum DateStyle {
     ShortMonth,
     MonthYear,
     YearMonthDay,
+    /// The full local date, including the weekday, for day-divider details.
+    FullDate,
     NumericDate,
 }
 
@@ -162,6 +164,7 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
             ShortMonth => format!("{short}."),
             MonthYear => format!("{month} de {}", at.year()),
             YearMonthDay => format!("{day} de {short}. de {}", at.year()),
+            FullDate => format!("{weekday}, {day} de {month} de {}", at.year()),
             NumericDate => at.strftime("%d/%m/%Y").to_string(),
         }
     } else {
@@ -178,6 +181,7 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
             ShortMonth => "%b",
             MonthYear => "%B %Y",
             YearMonthDay => "%b %-d, %Y",
+            FullDate => "%A, %B %-d, %Y",
             NumericDate => "%-m/%-d/%Y",
         })
         .to_string()
@@ -244,6 +248,7 @@ mod platform {
                 ShortMonth => "MMM",
                 MonthYear => "yMMMM",
                 YearMonthDay => "yMMMd",
+                FullDate => "yMMMMEEEEd",
                 NumericDate => "yMd",
             }
             .encode_utf16()
@@ -347,6 +352,7 @@ mod platform {
                 ShortMonth => &[("month", "short")],
                 MonthYear => &[("month", "long"), ("year", "numeric")],
                 YearMonthDay => &[("month", "short"), ("day", "numeric"), ("year", "numeric")],
+                FullDate => &[("dateStyle", "full")],
                 NumericDate => &[
                     ("month", "numeric"),
                     ("day", "numeric"),

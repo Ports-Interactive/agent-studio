@@ -102,6 +102,9 @@ impl Studio {
         if page == Page::Settings {
             self.refresh_alert_settings(true, w, cx);
             self.sync_instruction_fields(w, cx);
+            self.open_about(cx);
+            #[cfg(not(target_family = "wasm"))]
+            self.read_app_updates(w, cx);
             #[cfg(not(target_family = "wasm"))]
             self.read_cli_updates(w, cx);
         }
@@ -405,6 +408,17 @@ impl Studio {
             })
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        #[cfg(not(target_family = "wasm"))]
+        if self.ws().will_install() {
+            let p = palette();
+            return center()
+                .size_full()
+                .bg(rgb(p.nav))
+                .gap(zoom_px(10.))
+                .child(spinning(self.motion, p.muted).size(control_px(15.)))
+                .child(label(self.ws().update_progress(), 13., p.sub))
+                .child(self.probe(w, cx));
+        }
         #[cfg(not(target_family = "wasm"))]
         if self.ws().ready {
             self.capacity_appearance(w, cx);
@@ -749,6 +763,11 @@ impl Studio {
         let report = report.map(|mut report| {
             report["login"] = ws.sign_in_report();
             report["inventory"] = ws.cli_report();
+            report["about"] = ws.updates.about_report();
+            #[cfg(not(target_family = "wasm"))]
+            {
+                report["appUpdate"] = ws.app_updates_report(cx);
+            }
             report["accounts"]=json!({"saving":ws.accounts.saving,"color":ws.accounts.color,"linking":ws.accounts.link.is_some(),"error":ws.accounts.error.is_some(),"count":ws.store.meta.fleet.connections.len(),"colors":ws.store.meta.list("accountColors").len()});
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));
             report["contexts"] = ws

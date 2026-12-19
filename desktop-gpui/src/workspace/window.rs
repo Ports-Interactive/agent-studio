@@ -121,6 +121,7 @@ impl Studio {
         }
     }
     pub(super) fn attach_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.read_app_updates(w, cx);
         if let Some(host) = &mut self.ws_mut().native
             && let Err(error) = host.window.connect(w)
         {
@@ -141,8 +142,9 @@ impl Studio {
                     .timer(Duration::from_secs(5))
                     .await;
                 if !matches!(
-                    weak.update_in(app, |s, w, _| {
+                    weak.update_in(app, |s, w, cx| {
                         s.window_heartbeat(w);
+                        s.refresh_ready(w, cx);
                         !s.ws().sync.closed
                     }),
                     Ok(true)
@@ -183,6 +185,7 @@ impl Studio {
                 host.window.shows += 1;
                 w.activate_window();
                 self.capacity_visibility(w, cx);
+                self.read_app_updates(w, cx);
                 self.read_alerts(true, w, cx);
                 self.window_heartbeat(w);
             }

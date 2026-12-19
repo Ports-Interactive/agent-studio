@@ -186,8 +186,15 @@ impl Studio {
             && ws.sync.fault.is_none()
             && ws.sync.draft_fault.is_none()
             && ws.workflow_view().is_none_or(|v| !v.read(cx).busy())
-            && let Some(host) = &ws.native
         {
+            if self.await_install(w, cx) {
+                cx.notify();
+                return;
+            }
+            let ws = self.ws_mut();
+            let Some(host) = &ws.native else {
+                return;
+            };
             let _ = ws.workflow_action(studio_workflow::WorkflowAction::Shutdown);
             if let Err(e) = host.close() {
                 ws.sync.closing = false;
@@ -225,8 +232,8 @@ impl Studio {
             self.flush(w, cx);
             return false;
         }
-        let state = &mut self.ws_mut().sync;
-        state.closing = true;
+        self.update_on_quit(cx);
+        self.ws_mut().sync.closing = true;
         self.retry_save(w, cx);
         false
     }

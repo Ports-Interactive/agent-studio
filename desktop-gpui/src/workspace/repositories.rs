@@ -50,6 +50,15 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn changing(&self, cx: &App) -> bool {
+        !self.pending.is_empty()
+            || !self.releases.is_empty()
+            || !self.deleting.is_empty()
+            || !self.dialog_locks.is_empty()
+            || self.view.read(cx).dialog_visible()
+    }
+
     pub(super) fn new(
         w: &mut Window,
         cx: &mut Context<Studio>,

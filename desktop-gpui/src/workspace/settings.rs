@@ -190,7 +190,6 @@ impl Studio {
         outer: f32,
         _cx: &mut Context<Self>,
     ) -> Div {
-        let p = palette();
         let body = col()
             .items_center()
             .gap(zoom_px(18.))
@@ -216,21 +215,11 @@ impl Studio {
                         )
                     }),
                 )
+                .children(self.app_update_card(width, _cx))
                 .children(self.cli_update_card(width, _cx))
                 .child(self.background_card(width, _cx))
         };
-        body.child(
-            self.setting("info", "About", width).child(
-                row()
-                    .gap(zoom_px(8.))
-                    .child(mark(17., p.accent))
-                    .child(label(
-                        format!("Agent Studio {}", env!("CARGO_PKG_VERSION")),
-                        13.,
-                        p.txt,
-                    )),
-            ),
-        )
+        body.child(self.about_card(width, _cx))
     }
     #[cfg(not(target_family = "wasm"))]
     fn background_card(&self, width: f32, cx: &Context<Self>) -> Div {

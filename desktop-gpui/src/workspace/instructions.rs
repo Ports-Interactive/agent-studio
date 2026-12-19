@@ -57,6 +57,11 @@ impl Shared {
     }
 }
 impl Editors {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn unsaved(&self) -> bool {
+        self.shared.iter().any(|row| row.dirty || row.busy)
+    }
+
     fn shared_mut(&mut self, scope: Scope) -> Option<&mut Shared> {
         self.shared.iter_mut().find(|e| e.scope == scope)
     }

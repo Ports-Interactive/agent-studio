@@ -15,6 +15,11 @@ pub(super) struct WorkspaceData {
 }
 
 impl WorkspaceData {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn busy(&self) -> bool {
+        self.exporting || self.opening
+    }
+
     pub(super) fn report(&self, cx: &App) -> Value {
         json!({"exporting":self.exporting,"opening":self.opening,
             "done":matches!(self.status,Some(Ok(_))),"failed":matches!(self.status,Some(Err(_))),

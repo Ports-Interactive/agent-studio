@@ -240,6 +240,8 @@ impl Studio {
             "studio-sign-in" => self.sign_in_event(data, w, cx),
             #[cfg(not(target_family = "wasm"))]
             "studio-cli-update" => self.cli_updates_event(data, w, cx),
+            #[cfg(not(target_family = "wasm"))]
+            "studio-app-update" => self.app_updates_event(data, cx),
             "studio-show-window" => {
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(host) = &self.ws().native {

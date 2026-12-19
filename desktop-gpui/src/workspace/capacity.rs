@@ -99,7 +99,7 @@ impl Workspace {
     }
     // The host list includes replies served here for other computers. The
     // local map adds starts which are still waiting for their durable save.
-    fn pc_waiting(&self, running: &[String], cx: &App) -> Waiting {
+    pub(super) fn pc_waiting(&self, running: &[String], cx: &App) -> Waiting {
         let mut chats = running.iter().map(String::as_str).collect::<HashSet<_>>();
         let now = millis();
         for (run, task) in &self.running {

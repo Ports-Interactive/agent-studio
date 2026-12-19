@@ -5,6 +5,17 @@ use serde::Deserialize;
 
 mod view;
 
+impl Inventories {
+    pub(in crate::workspace) fn updating(&self) -> bool {
+        self.updates.busy
+            || self.updates.current.as_ref().is_some_and(Reading::checking)
+            || self
+                .installs
+                .values()
+                .any(|install| install.error.is_none())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Updates {
     current: Option<Reading>,

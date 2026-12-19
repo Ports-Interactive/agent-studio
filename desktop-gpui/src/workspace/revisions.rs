@@ -49,6 +49,14 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn changing(&self, cx: &App) -> bool {
+        self.busy.is_some()
+            || self.waiting.is_some()
+            || self.pending.is_some()
+            || self.view.read(cx).visible()
+    }
+
     pub(super) fn new(
         w: &mut Window,
         cx: &mut Context<Studio>,

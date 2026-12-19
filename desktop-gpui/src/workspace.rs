@@ -14,6 +14,7 @@ use studio_domain::{
 mod accounting;
 mod accounts;
 mod administration;
+mod app_updates;
 mod balancing;
 mod capacity;
 mod commands;
@@ -162,6 +163,7 @@ pub(super) struct Workspace {
     environment: String,
     link: relay::Link,
     prefs: settings::Preferences,
+    updates: app_updates::Updates,
     sidebar_focus: FocusHandle,
     ready: bool,
     error: Option<String>,
@@ -246,6 +248,7 @@ impl Workspace {
             environment: String::new(),
             link: Default::default(),
             prefs: Default::default(),
+            updates: Default::default(),
             sidebar_focus: cx.focus_handle(),
             ready: false,
             error: None,

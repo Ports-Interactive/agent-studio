@@ -389,6 +389,8 @@ impl Studio {
                 Self::show_install,
             ))
         });
+        #[cfg(not(target_family = "wasm"))]
+        let sidebox = sidebox.children(self.update_in_sidebar(cx));
         sidebox
             .children(crate::capacity::meters(&ws.capacity.view, w, cx))
             .child(foot)

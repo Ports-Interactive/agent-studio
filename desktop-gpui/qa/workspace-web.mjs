@@ -420,7 +420,7 @@ export async function exerciseViewer(desktop) {
       }
       if (process.argv.includes('--compaction')) {
         const { compaction } = await import('./compaction.mjs');
-        await compaction({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,
+        await compaction({ relay, name, page, state, until, press:button, saved:desktop.saved, shot:screen,
           raw:text=>page.keyboard.insertText(text), typeDraft:type,
           send:async prompt=>{ await type(prompt); await button('submit'); } });
         assert.deepEqual(errors, []);
@@ -559,7 +559,7 @@ export async function exerciseViewer(desktop) {
         continue;
       }
       if (desktop.sample) {
-        const { reports } = await import('./reports.mjs');
+        const { reports } = await import(desktop.sample.receipts ? './receipts.mjs' : './reports.mjs');
         await reports({sample:desktop.sample, until, press:button, state, shot:screen, page, name});
         assert.deepEqual(errors, []);
         continue;

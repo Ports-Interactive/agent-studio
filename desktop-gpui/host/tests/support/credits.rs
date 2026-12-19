@@ -18,6 +18,10 @@ fn target() -> Option<(PathBuf, String)> {
     Some((stage, id))
 }
 
+pub(super) fn unavailable() -> bool {
+    target().is_some_and(|(stage, _)| stage.with_extension("refuse").is_file())
+}
+
 pub(super) fn limits() -> Option<Value> {
     let (stage, _) = target()?;
     let spent = stage.with_extension("redeemed").is_file();
@@ -29,7 +33,9 @@ pub(super) fn limits() -> Option<Value> {
         .ok()?
         .parse()
         .ok()?;
-    let (used, week, five_reset, week_reset) = if spent {
+    let (used, week, five_reset, week_reset) = if stage.with_extension("exhausted").is_file() {
+        (100, 24, anchor + 2520, anchor + 3 * 86_400)
+    } else if spent {
         (20, 5, anchor + 18_000, anchor + 604_800)
     } else {
         (
@@ -70,6 +76,22 @@ pub(super) fn change_login() -> bool {
     true
 }
 
+// Send both a foreign thread on the same turn and an old turn on the
+// correct thread after the genuine reading. Neither can contribute tokens
+// to what the host attributes to this parent response.
+pub(super) fn unrelated(thread: &str, turn: &str) {
+    assert!(target().is_some());
+    let foreign = uuid::Uuid::new_v4().to_string();
+    for (root, current, n) in [
+        (foreign.as_str(), turn, 9000),
+        (thread, foreign.as_str(), 10000),
+    ] {
+        let counts = json!({"inputTokens":n,"outputTokens":n,"totalTokens":n*2});
+        super::super::send(json!({"method":"thread/tokenUsage/updated","params":{
+            "threadId":root,"turnId":current,"tokenUsage":{"total":counts,"last":counts,"modelContextWindow":999999}
+        }}));
+    }
+}
 pub(super) fn thread_usage(thread: &str) -> Option<Value> {
     target()?;
     Some(json!({"threadUsage":{"threadId":thread,

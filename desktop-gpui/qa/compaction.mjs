@@ -52,6 +52,62 @@ function controls(driver) {
   return { ...form, choose, size, open };
 }
 
+// An independent, synthetic replica ages one real CLI turn. No local or
+// global clock changes. Exercise expiration without pressing any controls.
+async function promptCache(driver, chat, shot) {
+  const { page, relay, until, name, saved } = driver;
+  const peer = testDevice(relay);
+  await poll(
+    async () => (await peer.call('v1/state/manifest')).chats[chat.id],
+    'Publish the Claude fixture',
+  );
+  const replica = saved().chats.find((saved) => saved.id === chat.id);
+  assert.equal(replica.messages.length, 2);
+  const reply = replica.messages[1];
+  assert.equal(reply.settings.provider, 'claude');
+  assert.equal(reply.status, 'complete');
+  const expires = Date.now() + 12_000;
+  reply.usage.cache = { at: new Date(expires - 300_000).toISOString(), ttl: 300 };
+  reply.usage.revision++;
+  const { revision } = await peer.call('v1/state/revision');
+  const response = await peer.call('v1/state/patch', { revision, upsert: [replica] });
+  assert(!response.conflict);
+  const current = await until(
+    (s) =>
+      s.compaction.cache === expires &&
+      s.controls['prompt-cache'] &&
+      s.compaction.cacheLabel?.startsWith('Prompt cache until '),
+    'Clock from the latest Claude request',
+  );
+  const text = current.compaction.cacheLabel;
+  const clock = new Date(expires);
+  const [, hours, minutes, suffix] = text.match(/(\d{1,2}):(\d{2})\s*([ap]m)?/i) ?? [];
+  const hour = suffix ? (Number(hours) % 12) + (/pm/i.test(suffix) ? 12 : 0) : Number(hours);
+  assert.equal(hour, clock.getHours(), text);
+  assert.equal(Number(minutes), clock.getMinutes(), text);
+  await controls(driver).show('prompt-cache', true);
+  if (page) {
+    const node = page.getByText(text, { exact: true }).first();
+    await node.waitFor();
+    assert.equal(
+      await node.getAttribute('aria-description'),
+      'Kept 5 minutes from the latest request',
+    );
+  }
+  await shot('cache-active');
+  await until(
+    (s) =>
+      s.panel &&
+      s.compaction.cache === expires &&
+      s.compaction.cacheLabel === 'Prompt cache expired',
+    'Refresh the visible clock without editor input',
+  );
+  assert(Date.now() >= expires);
+  if (page) await page.getByText('Prompt cache expired', { exact: true }).first().waitFor();
+  await shot('cache-expired');
+  console.log(name, 'passed live Claude prompt cache clock and automatic expiry');
+}
+
 export async function compaction(driver) {
   const { until, press, shot, send, state, typeDraft, saved, profile, page, name } = driver;
   const { visit, select, newChat, change, tap, choose, size, open } = controls(driver);
@@ -120,6 +176,7 @@ export async function compaction(driver) {
     const draft = 'Unsent ' + provider;
     await typeDraft(draft);
     await open(true);
+    if (provider === 'claude') await promptCache(driver, first, snapshot);
     await choose('chat', override);
     await snapshot(provider);
     await tap('compact-now', true);

@@ -149,7 +149,11 @@ if (process.argv.includes('--composition') || process.argv.includes('--goals')) 
   writeFileSync(join(profile, '.fixture-catalog'), '1', { flag: 'wx' });
 }
 let sample;
-if(process.argv.includes('--reports')) {
+if(process.argv.includes('--receipts')) {
+  assert(!fixture, 'Requires a new QA profile');
+  const {addReceipts}=await import('./receipts.mjs');
+  sample=addReceipts(profile);
+} else if(process.argv.includes('--reports')) {
   assert(!fixture,'Requires a new QA profile');
   const {addReports}=await import('./reports.mjs');
   sample=addReports(profile);
@@ -593,7 +597,7 @@ async function paired() {
     }
     if (process.argv.includes('--compaction') && !process.argv.includes('--web-only')) {
       const { compaction } = await import('./compaction.mjs');
-      await compaction({ name: 'desktop', press, saved, input, shot, profile, send,
+      await compaction({ relay, name: 'desktop', press, saved, input, shot, profile, send,
         typeDraft: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state, raw: text => desktop.type(handle,text,10),
         until: async (...args) => { await until(...args); return frame.state; } });
@@ -667,7 +671,7 @@ async function paired() {
       }});
     }
     if(sample) {
-      const {reports}=await import('./reports.mjs');
+      const {reports}=await import(sample.receipts ? './receipts.mjs' : './reports.mjs');
       await reports({sample,until,press,state:()=>frame.state,click,input,shot});
       if (process.argv.includes('--native-only')) return;
     }
@@ -1493,6 +1497,10 @@ try {
     await content();
   } else if (process.argv.includes('--plans')) {
     await plans();
+  } else if (process.argv.includes('--limit-switch')) {
+    assert(!fixture, 'Requires a fresh profile');
+    const { delayedLimit } = await import('./limit-switch.mjs');
+    await delayedLimit({ profile, shot, send, press, type, start, shutdown, saved, until });
   } else if (process.argv.includes('--limits')) {
     assert(!fixture, 'Requires a fresh profile');
     const { limits } = await import('./limits.mjs');
@@ -1526,7 +1534,7 @@ try {
     process.argv.includes('--large-diff') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
-    process.argv.includes('--reports') ||
+    process.argv.includes('--reports') || process.argv.includes('--receipts') ||
     process.argv.includes('--prose') ||
     process.argv.includes('--alerts') ||
     process.argv.includes('--paired-limits') ||
@@ -1741,6 +1749,7 @@ try {
         '--portability',
         '--screens',
         '--reports',
+        '--receipts',
         '--prose',
         '--alerts',
         '--paired-limits',
@@ -1759,6 +1768,7 @@ try {
         '--window',
         '--forms',
         '--limits',
+        '--limit-switch',
         '--plans',
         '--content',
         '--published-pages',

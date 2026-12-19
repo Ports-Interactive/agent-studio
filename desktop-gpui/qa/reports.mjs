@@ -7,12 +7,6 @@ import { exerciseReports } from '../src/reports/journey.mjs';
 import { scroller } from './scroll.mjs';
 
 export function addReports(profile) {
-  const file = join(profile, 'workspace.json');
-  assert(existsSync(join(profile, '.studio-qa')));
-  const index = JSON.parse(readFileSync(file));
-  assert.equal(index.version, 4);
-  assert.equal(index.chats.length, 0);
-  mkdirSync(join(profile, 'chats'), { recursive: true });
   const { workspace, chatId, replyId } = reportFixture(Date.now());
   // This is an account-wide observation and deliberately differs from
   // per-reply spend. Preserve a one-millionth-credit change and a billing reset.
@@ -38,6 +32,17 @@ export function addReports(profile) {
     sessionCostUsd: 10.000001,
     sessionCredits: 250.000025,
   });
+  stageHistory(profile,workspace);
+  return { chatId, replyId, measured: measured.id };
+}
+
+export function stageHistory(profile,workspace) {
+  const file = join(profile, 'workspace.json');
+  assert(existsSync(join(profile, '.studio-qa')));
+  const index = JSON.parse(readFileSync(file));
+  assert.equal(index.version, 4);
+  assert.equal(index.chats.length, 0);
+  mkdirSync(join(profile, 'chats'), { recursive: true });
   // Validate with the actual 1.x relay before pairing the disposable desktop.
   sharedSchema.parse(workspace);
   for (const [key, list] of Object.entries(workspace.fleet)) index.rest.fleet[key].push(...list);
@@ -48,7 +53,6 @@ export function addReports(profile) {
     index.chats.push({ id: chat.id, file, bytes: Buffer.byteLength(data) });
   }
   writeFileSync(file, JSON.stringify(index));
-  return { chatId, replyId, measured: measured.id };
 }
 
 export async function reports({ sample, until, press, state, click, input, shot, page, name }) {

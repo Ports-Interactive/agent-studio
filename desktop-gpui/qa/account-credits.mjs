@@ -85,12 +85,25 @@ export async function accountCredits(driver) {
   );
   await visible(offer);
   await shot('offer');
+  if (page) {
+    await visible('notice-' + id + '-0');
+    const note = page.getByRole('group', { name: 'Workspace notice' }).first();
+    await note.waitFor();
+    assert.equal(await note.textContent(), 'Review <script>plain text</script>');
+    assert.equal(await note.locator('script').count(), 0);
+    await visible(offer);
+  }
   await press(offer);
   await until(
     (s) => s.controls['confirm-reset'] && s.controls['cancel-reset'],
     'Explicit credit confirmation',
   );
   await shot('confirmation');
+  if (page)
+    await page
+      .getByText(/^Use one reset credit for .+\?$/)
+      .first()
+      .waitFor();
   await press('cancel-reset');
   await until(
     (s) => s.controls['refresh-usage'] && mounted(s) && !s.controls['confirm-reset'],
@@ -131,6 +144,16 @@ export async function accountCredits(driver) {
     const recorded = saved()
       .chats.find((c) => c.title === '[credit-account]')
       .messages.at(-1);
+    // The disposable CLI reports unrelated child and stale-parent totals
+    // after the real reading. Verify what the actual host and reducer saved.
+    assert.equal(recorded.usage.input, 1500);
+    assert.equal(recorded.usage.cachedInput, 250);
+    assert.equal(recorded.usage.output, 125);
+    assert.equal(recorded.usage.reasoningOutput, 75);
+    assert.equal(recorded.usage.contextWindow, 32000);
+    assert.equal(recorded.usage.sessionCredits, 3.12515);
+    assert.equal(recorded.usage.own.input, 1500);
+    assert.equal(recorded.usage.own.output, 125);
     const { before, after } = recorded.accountUsage;
     assert.deepEqual(
       before.windows.map((w) => w.usedPercent),
@@ -167,6 +190,25 @@ export async function accountCredits(driver) {
   }
   await press('close-panel');
   await until((s) => !s.panel && !s.usage.controls.notices, 'Close and clear notices');
+  if (!page || prior) {
+    await shot('quota-strip');
+    if (page)
+      for (const [label, used, part] of [
+        ['5-hour', 95, 4],
+        ['Weekly', 24, 5],
+      ]) {
+        const bar = page.getByRole('progressbar', { name: label + ' limit used' }).first();
+        await bar.waitFor();
+        const text = await bar.getAttribute('aria-valuetext');
+        assert.equal(await bar.getAttribute('aria-valuenow'), String(used), label);
+        assert(
+          text.startsWith(used + '% used') &&
+            text.includes('recommended') &&
+            text.includes('this chat ≈ ' + part + '%'),
+          text,
+        );
+      }
+  }
   if (page) await press('open-nav');
   await press('connections');
   await until((s) => s.page === 'Connections' && mounted(s), 'Owner notices on Connections');
@@ -218,6 +260,71 @@ export async function accountCredits(driver) {
   assert.deepEqual(JSON.parse(readFileSync(confirmed, 'utf8')), first);
   await visible('refresh-usage');
   await shot('redeemed');
+
+  // Failure must preserve the last available reading and the original
+  // redemption. Only this account in this synthetic profile is affected.
+  const refresh = async () => {
+    await visible('refresh-usage');
+    await press('refresh-usage');
+  };
+  async function details(tag, expectLast) {
+    await visible('limit-detail-0');
+    await shot('quota-' + tag);
+    if (!page) return;
+    const group = page.getByRole('group', { name: '5-hour usage' }).first();
+    await group.waitFor();
+    const meter = group.getByRole('meter', { name: '5-hour limit used' });
+    const text = await group.textContent();
+    const reading = await meter.getAttribute('aria-valuetext');
+    assert.equal(await meter.getAttribute('aria-valuenow'), '100');
+    assert.equal(text.includes('Budget'), false);
+    assert.equal(text.includes('Last reported'), expectLast, text);
+    assert.equal(reading.includes('last reported'), expectLast, reading);
+    if (!expectLast) assert(text.includes('Wait for reset or switch provider.'), text);
+  }
+  writeFileSync(marker + '.exhausted', '1', { flag: 'wx' });
+  await refresh();
+  await until(
+    (s) => s.usage.exhausted && !s.usage.error && !s.usage.checking,
+    'Report exhausted limit',
+  );
+  await details('exhausted', false);
+  renameSync(marker + '.exhausted', marker + '.exhausted.' + name);
+  writeFileSync(marker + '.refuse', '1', { flag: 'wx' });
+  await refresh();
+  await until(
+    (s) =>
+      !s.usage.checking &&
+      s.usage.error &&
+      s.usage.limits === 2 &&
+      s.usage.credits &&
+      s.usage.exhausted,
+    'Failed refresh keeps both measured periods and the credit reading',
+  );
+  await details('retained', true);
+  renameSync(marker + '.refuse', marker + '.refuse.' + name);
+  await refresh();
+  await until(
+    (s) =>
+      !s.usage.checking &&
+      !s.usage.error &&
+      s.usage.limits === 2 &&
+      s.usage.credits &&
+      !s.usage.exhausted,
+    'Retry replaces the failed and exhausted reading',
+  );
+  await visible('limit-detail-0');
+  await shot('quota-recovered');
+  if (page) {
+    const group = page.getByRole('group', { name: '5-hour usage' }).first();
+    await group.waitFor();
+    const text = await group.textContent();
+    assert(text.includes('Budget') && !text.includes('Last reported'), text);
+    assert.equal(await group.getByRole('meter').getAttribute('aria-valuenow'), '20');
+  }
+  for (const receipt of [consumed, confirmed])
+    assert.deepEqual(JSON.parse(readFileSync(receipt, 'utf8')), first);
+  console.log(name, 'Exhaustion, retained limits on failed refresh and recovery passed');
   await press('close-panel');
   await until(
     (s) => !s.panel && s.draft === draft && !s.usage.controls.notices,

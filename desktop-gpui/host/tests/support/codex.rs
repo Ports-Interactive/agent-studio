@@ -10,6 +10,9 @@ mod artifact_revisions;
 #[path = "credits.rs"]
 mod credits;
 
+#[path = "limit_read.rs"]
+mod limit_read;
+
 #[path = "history.rs"]
 mod history;
 
@@ -275,6 +278,7 @@ impl Server {
                 json!({"tokenUsage":{
                 "total":counts,"last":counts,"modelContextWindow":32000}}),
             );
+            credits::unrelated(&self.thread, &self.turn);
             self.finish();
         } else if latest.contains("[usage-live]") {
             let mut params = limits();
@@ -435,6 +439,11 @@ impl Server {
                 answer(credits::thread_usage(&self.thread).unwrap_or_else(|| json!({})))
             }
             "account/rateLimitResetCredit/consume" => answer(credits::consume(params)),
+            "account/rateLimits/read" if credits::unavailable() => {
+                send(
+                    json!({"id":rpc,"error":{"code":-32603,"message":"Synthetic quota unavailable."}}),
+                );
+            }
             "account/rateLimits/read" => {
                 if super::metadata::enabled() {
                     record(
@@ -445,7 +454,7 @@ impl Server {
                         }),
                     );
                 }
-                answer(limits());
+                answer(limit_read::read().unwrap_or_else(limits));
             }
             "account/login/start" => {
                 let login = id();

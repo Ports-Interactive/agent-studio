@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 
 // Test-only clock shift. The hidden profile has exited. Prove that
 // every file is an expected fixture inside this profile before touching it.
-function advanceReset(profile, limited, plain) {
+export function advanceReset(profile, limited, plain, at = Date.now() - 2000) {
   assert(existsSync(join(profile, '.studio-qa')));
   const index = JSON.parse(readFileSync(join(profile, 'workspace.json')));
   assert.equal(index.version, 4);
@@ -21,7 +21,7 @@ function advanceReset(profile, limited, plain) {
     }
     assert(limited.includes(chat.id));
     assert(chat.messages[1].autoContinue.at);
-    chat.messages[1].autoContinue.at = new Date(Date.now() - 2000).toISOString();
+    chat.messages[1].autoContinue.at = new Date(at).toISOString();
     const data = Buffer.from(JSON.stringify(chat));
     entry.bytes = data.length;
     changes.push([path, data]);

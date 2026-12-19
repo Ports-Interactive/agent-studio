@@ -28,6 +28,23 @@ fn origin(receipt: &Value) -> [Value; 3] {
     ["runId", "mode", "serverName"].map(|k| receipt[k].clone())
 }
 
+// Ignore malformed updates before comparing revision numbers. An invalid
+// relay event cannot evict the last readable draft or close a later one.
+fn draft_question(q: &Value) -> bool {
+    q["question"].is_string()
+        && q.get("header").is_none_or(Value::is_string)
+        && q.get("multiSelect").is_none_or(Value::is_boolean)
+        && q.get("isSecret").is_none_or(|v| v == false)
+        && q.get("options").is_none_or(|options| {
+            options.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    item["label"].as_str().is_some_and(|s| !s.is_empty())
+                        && item.get("description").is_none_or(Value::is_string)
+                })
+            })
+        })
+}
+
 impl Book {
     pub(super) fn writing(&self, m: &Message) -> impl Iterator<Item = String> {
         m.run_id
@@ -71,11 +88,14 @@ impl Book {
         let Some(rev) = draft["revision"].as_u64().filter(|v| *v > 0) else {
             return;
         };
+        if draft.get("closed").is_some_and(|v| !v.is_boolean()) {
+            return;
+        }
         let Some(questions) = draft["questions"].as_array_mut() else {
             return;
         };
         for (i, q) in questions.iter_mut().enumerate() {
-            if !q.is_object() {
+            if !draft_question(q) {
                 return;
             }
             q["id"] = json!(format!("q{}", i + 1));
@@ -602,6 +622,39 @@ impl Studio {
 mod tests {
     use super::Book;
     use serde_json::json;
+
+    #[test]
+    fn malformed_drafts_cannot_poison_a_visible_question() {
+        let mut forms = Book::default();
+        let mut partial = json!({"id":"call","revision":1,
+            "questions":[{"header":"Places","question":"Which","options":[],"multiSelect":false}]});
+        forms.accept_draft("run", partial.clone());
+        for (key, value) in [
+            ("question", json!(null)),
+            ("options", json!([{"label":""}])),
+            ("options", json!([{"label":"Blue","description":[]} ])),
+            ("header", json!(false)),
+            ("multiSelect", json!(1)),
+            ("isSecret", json!(true)),
+        ] {
+            let mut malformed = partial.clone();
+            malformed["revision"] = json!(20);
+            malformed["questions"][0][key] = value;
+            forms.accept_draft("run", malformed);
+            assert_eq!(forms.drafts["run"][0]["revision"], 1);
+        }
+        let mut malformed = partial.clone();
+        malformed["closed"] = json!("false");
+        malformed["revision"] = json!(10);
+        forms.accept_draft("run", malformed);
+        partial["revision"] = json!(2);
+        partial["questions"][0]["question"] = json!("Which city?");
+        forms.accept_draft("run", partial);
+        assert_eq!(
+            forms.drafts["run"][0]["questions"][0]["question"],
+            "Which city?"
+        );
+    }
 
     #[test]
     fn question_drafts_are_ephemeral_ordered_and_run_scoped() {

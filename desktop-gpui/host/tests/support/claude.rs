@@ -1,4 +1,6 @@
 //! A standalone stream-json and sign-in fixture. Every action stays on stdin/stdout.
+mod question;
+
 use super::{record, send};
 use crate::id;
 use serde_json::{json, Value};
@@ -54,6 +56,7 @@ struct Session {
     waiting: bool,
     workflow: Option<String>,
     approval: Option<String>,
+    question: Option<String>,
 }
 
 impl Session {
@@ -77,6 +80,7 @@ impl Session {
             waiting: false,
             workflow: None,
             approval: None,
+            question: None,
         }
     }
 
@@ -156,6 +160,9 @@ impl Session {
     }
 
     fn decision(&mut self, value: &Value) {
+        if self.answer(value) {
+            return;
+        }
         let reply = &value["response"];
         if self.approval.is_none() || self.approval.as_deref() != reply["request_id"].as_str() {
             return;
@@ -261,6 +268,9 @@ impl Session {
             return;
         }
         self.waiting = false;
+        if text.contains("[writing-question]") {
+            return self.write_questions(text.contains("[withdraw]"));
+        }
         if self.mode == "plan" && text.contains("[approval]") {
             return self.request_approval();
         }

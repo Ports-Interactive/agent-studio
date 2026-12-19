@@ -489,7 +489,9 @@ impl Interview {
                 .child(title("Your input is needed", 14., p.txt)),
         );
         if writing {
-            let text = label("Writing…", 12., p.muted);
+            let text = label("Writing…", 12., p.muted).when_some(self.probe.as_ref(), |d, mark| {
+                d.child(mark(format!("writing-question-{}", self.state.revision)))
+            });
             headline = if self.motion {
                 headline.child(text.with_animation(
                     "writing-pulse",
@@ -593,6 +595,7 @@ impl Interview {
                     let mut choice = command(("option", i), opt.label.clone(), ButtonKind::Quiet)
                         .when_some(self.probe.as_ref(), |d, mark| {
                             d.child(mark(format!("answer-{i}")))
+                                .when(checked, |d| d.child(mark(format!("checked-answer-{i}"))))
                         })
                         .w_full()
                         .items_start()

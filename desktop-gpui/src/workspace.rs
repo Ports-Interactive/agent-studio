@@ -36,6 +36,7 @@ mod relay;
 mod repositories;
 mod settings;
 mod sidebar;
+mod sources;
 mod usage;
 #[cfg(not(target_family = "wasm"))]
 mod window;
@@ -184,6 +185,7 @@ pub(super) struct Workspace {
     media: media::Media,
     work: work::Work,
     repos: repositories::Bridge,
+    sources: Option<sources::Sources>,
     uploads: HashMap<String, usize>,
     nav_index: sidebar::Index,
     nav: sidebar::Navigator,
@@ -254,6 +256,7 @@ impl Workspace {
             expanded: HashSet::new(),
             attachments: HashMap::new(),
             media: Default::default(),
+            sources: None,
             repos: repositories::Bridge::new(w, cx, inspect.clone()),
             work: work::Work::new(w, cx, inspect.clone()),
             uploads: HashMap::new(),

@@ -196,6 +196,10 @@ impl Workspace {
             self.renewing(settings),
         )
     }
+    pub(in crate::workspace) fn selected_context_window(&self) -> Option<u64> {
+        self.context_reading(self.reading(self.settings()).as_ref())
+            .capacity
+    }
     fn context_reading(&self, snap: Option<&UsageSnapshot>) -> ContextReading {
         quota::measured_context(
             self.selected(),

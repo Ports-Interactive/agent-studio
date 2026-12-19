@@ -9,7 +9,7 @@ pub(super) fn catalog(
     cx: &mut Context<Studio>,
     done: impl FnOnce(&mut Studio, Reply, &mut Window, &mut Context<Studio>) + 'static,
 ) {
-    app.request("read_context", request, w, cx, done);
+    app.catalog_context(request, w, cx, done);
 }
 
 pub(super) fn open(
@@ -21,6 +21,7 @@ pub(super) fn open(
     match name {
         "model" => s.show_panel(Panel::Models, w, cx),
         "reasoning" => s.show_panel(Panel::Effort, w, cx),
+        "context" => s.open_context(w, cx),
         "instructions" => s.show_panel(Panel::Configure, w, cx),
         "usage" => s.show_panel(Panel::Usage, w, cx),
         "connections" => s.visit(Page::Connections, w, cx),

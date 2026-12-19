@@ -141,6 +141,9 @@ impl Contexts {
     pub fn badge(&self) -> Option<Badge> {
         badge(self.warnings())
     }
+    pub(crate) fn selection(&self) -> &Selection {
+        &self.state.selection
+    }
     pub fn peek(&self) -> Option<&Arc<Snapshot>> {
         self.state.peek()
     }

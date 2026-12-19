@@ -12,6 +12,7 @@ export async function exerciseContexts({
   shot,
   mobile = false,
   clipboard,
+  verifyShare,
 }) {
   const wait = (test, reason) => until((s) => s.contexts && test(s.contexts, s.controls), reason);
   const settled = (test, reason) =>
@@ -154,9 +155,14 @@ export async function exerciseContexts({
   await keyboard('enter');
   await settled((r) => r.changed, 'Select sharing source');
   await click('save');
-  await wait((r) => r.shared && r.error && r.attempts === 1 && !r.saving, 'Injected rollback');
-  await click('save');
-  await wait((r) => !r.visible && r.attempts === 2, 'Retry sharing');
+  if (verifyShare) {
+    await wait((r) => !r.visible && !r.saving && r.attempts === 1, 'Apply account sharing');
+    await verifyShare();
+  } else {
+    await wait((r) => r.shared && r.error && r.attempts === 1 && !r.saving, 'Injected rollback');
+    await click('save');
+    await wait((r) => !r.visible && r.attempts === 2, 'Retry sharing');
+  }
   await open();
   await tab(1, 'Native prompt');
   await keyboard('right');

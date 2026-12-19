@@ -7433,6 +7433,7 @@ dependencies = [
  "studio-platform",
  "studio-relay",
  "studio-repositories",
+ "studio-revisions",
  "studio-screens",
  "studio-surfaces",
  "studio-usage",
@@ -7529,6 +7530,17 @@ dependencies = [
  "serde",
  "serde_json",
  "studio-domain",
+ "time",
+]
+
+[[package]]
+name = "studio-revisions"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "studio-domain",
+ "studio-usage",
  "time",
 ]
 

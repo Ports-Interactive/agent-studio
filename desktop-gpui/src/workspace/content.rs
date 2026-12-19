@@ -99,6 +99,7 @@ impl Studio {
                 && !self.drawer
                 && ws.media.preview.is_none()
                 && !ws.time_overlay()
+                && !ws.inspecting_context(cx)
                 && !ws.repos.view.read(cx).overlay_visible()
                 && !ws.library_overlay()
                 && ws.content.grid.borrow().visible.contains(&key)

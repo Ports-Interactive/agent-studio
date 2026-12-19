@@ -298,6 +298,13 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--contexts')) {
+        const { productContexts }=await import('./contexts.mjs');
+        await productContexts({out,press:button,shot:screen,saved:desktop.saved,
+          state,page,until,type:text=>page.keyboard.insertText(text)});
+        assert.deepEqual(errors,[]);
+        continue;
+      }
       if (process.argv.includes('--composition')) {
         const { viewerComposer } = await import('../src/composition/journey.mjs');
         await viewerComposer({ desktop, name, page, button, until, state, screen, type });

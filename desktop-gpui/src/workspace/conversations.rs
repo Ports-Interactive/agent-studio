@@ -588,7 +588,9 @@ impl Studio {
         if matches!(update, Update::SkillsChanged)
             && let Some(task) = self.ws().running.get(id)
         {
-            self.account_info(task.connection.clone(), w, cx);
+            let account = task.connection.clone();
+            self.sources_changed(w, cx);
+            self.account_info(account, w, cx);
         }
         cx.notify();
     }

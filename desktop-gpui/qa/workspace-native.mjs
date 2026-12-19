@@ -44,6 +44,12 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+let selectedCli = cli;
+if (process.argv.includes('--contexts')) {
+  assert(!fixture, 'Requires a fresh test profile');
+  const { stageContexts } = await import('../src/contexts/qa/fixture.mjs');
+  selectedCli = stageContexts(out);
+}
 if (process.argv.includes('--composition')) {
   assert(!fixture, 'Requires a new QA profile');
   writeFileSync(join(profile, '.fixture-catalog'), '1', { flag: 'wx' });
@@ -92,7 +98,7 @@ const desktop = hiddenDesktop({
   LOCALAPPDATA: join(profile, 'local'),
   APPDATA: join(profile, 'roaming'),
   STUDIO_GPUI_PROFILE: profile,
-  STUDIO_GPUI_TEST_CLI_DIR: cli,
+  STUDIO_GPUI_TEST_CLI_DIR: selectedCli,
   STUDIO_GPUI_PROBE: '1',
   STUDIO_PREVIEW_LOG: panic,
 });
@@ -403,6 +409,19 @@ async function paired() {
       const {seedHistory,history}=await import('./history.mjs');
       await seedHistory({press,until,send,saved});
       await history({press,until,shot,state:()=>frame.state,saved});
+    }
+    if (process.argv.includes('--contexts')) {
+      await send('[context]');
+      await until(s=>s.outcome==='complete' && !s.saving && !s.running,'Record native prompt');
+      if (!process.argv.includes('--web-only')) {
+        const { productContexts }=await import('./contexts.mjs');
+        await productContexts({
+          out, press, shot, saved, input, state:()=>frame.state,
+          until:async (...args)=>{ await until(...args); return frame.state; },
+          type:text=>desktop.type(handle,text,18),
+        });
+        if (process.argv.includes('--native-only')) return;
+      }
     }
     if (process.argv.includes('--composition') && !process.argv.includes('--web-only')) {
       const { nativeComposer } = await import('../src/composition/journey.mjs');
@@ -894,6 +913,7 @@ try {
     await attachments();
   } else if (
     process.argv.includes('--composition') ||
+    process.argv.includes('--contexts') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
@@ -1057,6 +1077,7 @@ try {
       [
         '--start',
         '--composition',
+        '--contexts',
         '--history',
         '--screens',
         '--reports',

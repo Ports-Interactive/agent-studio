@@ -142,6 +142,17 @@ impl Studio {
                 "Separate profile"
             };
             details = details.child(label(profile, 12., p.muted));
+            if ws.provider(id).is_some_and(|p| p != Provider::Gemini) {
+                let target = id.to_owned();
+                details = details.child(self.line_button(
+                    "shared-context".into(),
+                    "Shared context",
+                    "layers",
+                    false,
+                    _cx,
+                    move |s, w, cx| s.open_sharing(&target, w, cx),
+                ));
+            }
             let others = ws
                 .store
                 .meta

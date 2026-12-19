@@ -156,6 +156,9 @@ impl Studio {
         if !self.ws().ready || self.ws().library_overlay() {
             return;
         }
+        if self.ws().inspecting_context(cx) {
+            return;
+        }
         if self.ws().repos.view.read(cx).overlay_visible() {
             if k.key == "escape" {
                 self.ws().repos.view.update(cx, |r, cx| r.dismiss(cx));
@@ -426,6 +429,9 @@ impl Studio {
         bar.child(fill_space())
             .children(conversion)
             .children(self.flow_close(cx))
+            .when(!ws.connection().is_empty(), |d| {
+                d.child(self.context_button(cx))
+            })
             .when(!compact && ws.selected().is_some(), |d| {
                 d.child(
                     self.symbol("go-first", "First message", "arrow-up", cx, |s, _, _| {
@@ -463,6 +469,7 @@ impl Studio {
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         self.sync_repository(cx);
+        self.sync_context(w, cx);
         self.maintain_images(w, cx);
         self.setup_composer(w, cx);
         let visible = w.fully_visible_bounds();
@@ -627,6 +634,14 @@ impl Studio {
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
+            if let Some(src) = self
+                .ws()
+                .sources
+                .as_ref()
+                .filter(|s| s.view.read(cx).open())
+            {
+                root = root.child(div().absolute().inset_0().occlude().child(src.view.clone()));
+            }
             if self.ws().time_overlay()
                 && let Some(r) = &self.ws().reports
             {
@@ -746,6 +761,11 @@ impl Studio {
         }));
         let report = report.map(|mut report| {
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));
+            report["contexts"] = ws
+                .sources
+                .as_ref()
+                .map(|v| v.report(cx))
+                .unwrap_or_default();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
             report
         });

@@ -3,6 +3,10 @@ use super::*;
 impl Studio {
     pub(super) fn clear_viewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.stop_scroll();
+        if let Some(src) = &self.ws().sources {
+            src.view.update(cx, |v, cx| v.close(w, cx));
+        }
+        self.ws().repos.view.update(cx, |r, cx| r.clear(cx));
         self.ws_mut().clear_alerts();
         crate::prose::clear(cx);
         self.leave_appearance(cx);

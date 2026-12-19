@@ -12,6 +12,54 @@ const savedText = (m) =>
     .map((b) => b.text)
     .join('');
 
+async function choices({ press, until, key, shot, type }) {
+  const at = await until(
+    (s) => s.models > 1 && Number.isInteger(s.composition.modelIndex),
+    'Read the fixture model catalog',
+  );
+  const first = at.composition.modelIndex;
+  assert(first < at.models - 1, 'The first catalog page is active');
+  await press('plan-mode');
+  await until((s) => s.controls['mode-build'] && s.controls['mode-plan'], 'Choose a mode');
+  await shot('compose-mode');
+  await press('mode-plan');
+  await until((s) => s.plan && !s.controls['mode-plan'], 'Choose Plan');
+  await key('enter');
+  await until((s) => s.controls['mode-build'], 'Reopen Mode from the keyboard');
+  await key('home');
+  await key('enter');
+  await until((s) => !s.plan && !s.controls['mode-build'], 'Restore Build');
+  await press('model');
+  await until(
+    (s) => s.controls['model-item-0'] && s.controls['model-item-' + (s.models - 1)],
+    'Choose a model',
+  );
+  await shot('compose-model');
+  await key('end');
+  await key('enter');
+  await until(
+    (s) =>
+      s.composition.modelIndex === s.models - 1 &&
+      !s.controls['model-item-0'] &&
+      !s.controls['fast-mode'],
+    'Choose the second catalog page',
+  );
+  await press('composer-text');
+  await type('/model');
+  await until((s) => s.composition.picker, 'Load /model');
+  await key('enter');
+  await until(
+    (s) => !s.draft && !s.composition.picker && s.controls['model-item-' + first],
+    'Slash command opens the model list',
+  );
+  await press('model-item-' + first);
+  await until(
+    (s) =>
+      s.controls['fast-mode'] && !s.controls['model-item-0'] && s.composition.modelIndex === first,
+    'Restore original model and Fast',
+  );
+}
+
 async function slider({ press, until, key, shot }) {
   await press('effort');
   const scale = await until((s) => s.panel && s.controls['effort-track'], 'Reasoning choices');
@@ -242,6 +290,8 @@ export async function nativeImageDraft({ until, state, press, type, input, shot 
     'Separate scratch',
   );
   await press('plan-mode');
+  await until((s) => s.controls['mode-plan'], 'Open Mode');
+  await press('mode-plan');
   await until((s) => s.plan, 'Select Plan for the second scratch');
   await press('composer-text');
   await type('Unsaved note');
@@ -286,6 +336,7 @@ export async function nativeComposer({ until, press, type, raw, state, input, sh
     return state();
   };
   const key = async (k) => input(k);
+  await choices({ until: check, press, key, shot, type });
   await slider({ until: check, press, key, shot });
   await templates({
     until: check,
@@ -305,7 +356,9 @@ export async function nativeComposer({ until, press, type, raw, state, input, sh
 }
 export async function viewerComposer({ desktop, name, page, button, until, state, screen, type }) {
   const key = async (k) =>
-    page.keyboard.press({ end: 'End', right: 'ArrowRight', escape: 'Escape', enter: 'Enter' }[k]);
+    page.keyboard.press(
+      { home: 'Home', end: 'End', right: 'ArrowRight', escape: 'Escape', enter: 'Enter' }[k],
+    );
   const raw = async (text) => page.keyboard.insertText(text);
   const open = async () => {
     if ((await state()).controls.expand) await button('expand');
@@ -338,6 +391,7 @@ export async function viewerComposer({ desktop, name, page, button, until, state
     'Blank phone chat',
   );
   await row();
+  await choices({ until, press: button, key, shot: screen, type: raw });
   await slider({ until, press: button, key, shot: screen });
   await row();
   const prefix = 'Plan from ' + name;

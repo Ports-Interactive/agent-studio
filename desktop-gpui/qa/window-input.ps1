@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][int]$Parent,
   [Parameter(Mandatory)][int]$Application,
   [Parameter(Mandatory)][long]$Window,
-  [Parameter(Mandatory)][ValidateSet('hover','wheel','fullscreen','reload','zoomin','zoomout','zoomreset','right','left','end','home','ctrlend','ctrlhome','escape','enter','ctrlenter','space','down','up','tab','backtab','new','search','backspace','comma','selectall','altup','altdown','menu','drag','dragx','dragxhold','release','shiftleft','shiftright')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('hover','wheel','fullscreen','reload','zoomin','zoomout','zoomreset','right','left','end','home','ctrlend','ctrlhome','escape','enter','ctrlenter','space','down','up','tab','backtab','new','search','backspace','comma','selectall','altup','altdown','menu','drag','draghold','dragx','dragxhold','release','shiftleft','shiftright')][string]$Action,
   [int]$X=0,[int]$Y=0,[int]$Delta=0
 )
 $ErrorActionPreference='Stop'
@@ -49,11 +49,12 @@ public static class FixtureInput {
         uint id=GetWindowThreadProcessId(window,out pid);
         StringBuilder title=new StringBuilder(128);
         if(!found||id==0||pid!=application||!IsWindowVisible(window)||GetWindowText(window,title,128)==0||title.ToString()!="[GPUI workspace]") throw new Exception("Not a GPUI test window.");
-        if(key==-1||key==-3||key==-4||key==-5){
+        if(key==-1||key==-3||key==-4||key==-5||key==-6){
           SetThreadDpiAwarenessContext((IntPtr)(-4));
           Point pt=new Point{x=x,y=y};
           if(!ScreenToClient(window,ref pt))throw new Exception("No drag target.");
-          int dx=key==-1?0:delta,dy=key==-1?delta:0;
+          bool vertical=key==-1||key==-6;
+          int dx=vertical?0:delta,dy=vertical?delta:0;
           int start=(pt.x&65535)|(pt.y<<16);
           if(key==-5){Send(window,0x202,0,start);return;}
           Send(window,0x200,0,start);
@@ -63,7 +64,7 @@ public static class FixtureInput {
             Thread.Sleep(20);
             Send(window,0x200,1,((pt.x+dx*i/12)&65535)|((pt.y+dy*i/12)<<16));
           }
-          if(key==-4)return;
+          if(key==-4||key==-6)return;
           Thread.Sleep(40);
           Send(window,0x202,0,((pt.x+dx)&65535)|((pt.y+dy)<<16));
           return;
@@ -108,5 +109,5 @@ public static class FixtureInput {
   }
 }
 '@
-$keys=@{hover=-2;wheel=0;fullscreen=122;reload=82;zoomin=187;zoomout=189;zoomreset=48;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;ctrlenter=13;space=32;down=40;up=38;tab=9;backtab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1;dragx=-3;dragxhold=-4;release=-5;shiftleft=37;shiftright=39}
+$keys=@{hover=-2;wheel=0;fullscreen=122;reload=82;zoomin=187;zoomout=189;zoomreset=48;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;ctrlenter=13;space=32;down=40;up=38;tab=9;backtab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1;draghold=-6;dragx=-3;dragxhold=-4;release=-5;shiftleft=37;shiftright=39}
 [FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','zoomin','zoomout','zoomreset','new','search','comma','selectall','ctrlend','ctrlhome','ctrlenter'),$Action -in @('altup','altdown'),$Action -in @('menu','backtab','shiftleft','shiftright'))

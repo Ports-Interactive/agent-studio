@@ -3,73 +3,27 @@
 //! settings, image payload, page source, tool arguments or paths are restored.
 use super::*;
 use crate::state::Exchange;
-use serde::Deserialize;
 #[cfg(not(target_family = "wasm"))]
 use std::io::BufReader;
 use std::path::PathBuf;
+use studio_portability::{Conversation, Role};
 
-#[derive(Deserialize)]
-struct FileRoot {
-    title: Option<String>,
-    messages: Option<Vec<Message>>,
-    #[serde(default)]
-    conversations: Vec<SavedChat>,
-}
-#[derive(Deserialize)]
-struct SavedChat {
-    title: String,
-    messages: Vec<Message>,
-}
-#[derive(Deserialize)]
-struct Message {
-    role: String,
-    #[serde(default)]
-    blocks: Vec<Block>,
-    #[serde(rename = "modelName")]
-    model: Option<String>,
-    #[serde(rename = "durationMs")]
-    duration: Option<f32>,
-}
-#[derive(Deserialize)]
-struct Block {
-    #[serde(rename = "type")]
-    kind: String,
-    text: Option<String>,
-}
 struct Projection {
     title: String,
     rows: Vec<Exchange>,
 }
-impl SavedChat {
-    fn into_preview(self) -> Option<Projection> {
+impl Projection {
+    fn from_doc(doc: Conversation) -> Option<Projection> {
         let mut pending = vec![];
         let mut rows = vec![];
-        for msg in self.messages {
-            let mut texts = vec![];
-            let mut activities = 0;
-            let mut notes = 0;
-            for block in msg.blocks {
-                match block.kind.as_str() {
-                    "markdown" => {
-                        if let Some(t) = block.text {
-                            texts.push(t);
-                        }
-                    }
-                    "activity" => activities += 1,
-                    "reasoning" => notes += 1,
-                    _ => {}
-                }
-            }
-            let body = texts.join("\n\n");
-            if msg.role == "user" {
+        for msg in doc.messages {
+            let body = msg.text;
+            if msg.role == Role::User {
                 pending.push(if body.is_empty() {
                     "[Attachment]".to_string()
                 } else {
                     body
                 });
-                continue;
-            }
-            if msg.role != "assistant" {
                 continue;
             }
             let model = msg.model.unwrap_or_else(|| "Assistant".into());
@@ -89,15 +43,15 @@ impl SavedChat {
                     },
                     page: false,
                     steps: [
-                        format!("{} Markdown blocks", texts.len()),
-                        format!("{activities} activity entries"),
-                        format!("{notes} reasoning blocks"),
+                        format!("{} Markdown blocks", msg.markdown),
+                        format!("{} activity entries", msg.activities),
+                        format!("{} reasoning blocks", msg.reasoning),
                     ],
                 },
                 code,
             );
             record.recorded = Some(model.into());
-            record.elapsed = msg.duration.unwrap_or_default() / 1000.;
+            record.elapsed = msg.duration_ms.unwrap_or_default() / 1000.;
             rows.push(record);
         }
         if !pending.is_empty() {
@@ -114,24 +68,15 @@ impl SavedChat {
             rows.push(record);
         }
         (!rows.is_empty()).then_some(Projection {
-            title: self.title,
+            title: doc.title,
             rows,
         })
     }
 }
 fn parse(reader: impl std::io::Read) -> Result<Vec<Projection>, String> {
-    let mut root: FileRoot = serde_json::from_reader(reader)
-        .map_err(|_| "Expected an Agent Studio conversation or JSON export".to_string())?;
-    if let Some(messages) = root.messages {
-        root.conversations.push(SavedChat {
-            title: root.title.unwrap_or_else(|| "Transcript".into()),
-            messages,
-        });
-    }
-    let views: Vec<_> = root
-        .conversations
+    let views: Vec<_> = studio_portability::parse_text(reader)?
         .into_iter()
-        .filter_map(SavedChat::into_preview)
+        .filter_map(Projection::from_doc)
         .collect();
     if views.is_empty() {
         Err("No messages in this file".into())

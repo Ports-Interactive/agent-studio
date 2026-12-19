@@ -212,12 +212,12 @@ export const tokenUsageSchema = z.object({
   contextInput: tokenCount,
   contextWindow: tokenCount,
   // The window Claude Code counts the context against, lower than its model's since 2.1.334,
-  // and the context it compacts at by itself (src-tauri/src/protocol/compact_window.rs).
+  // and the context it compacts at by itself (src-tauri/core/src/protocol/compact_window.rs).
   compactWindow: tokenCount,
   compactAt: tokenCount,
   // Claude: when the reply's latest request of its own began, on its computer's clock, and how
   // long the provider keeps the conversation's prompt cache from then, in seconds
-  // (src-tauri/src/protocol/prompt_cache.rs).
+  // (src-tauri/core/src/protocol/prompt_cache.rs).
   cache: z
     .object({
       at: z.string(),
@@ -226,7 +226,7 @@ export const tokenUsageSchema = z.object({
     .optional(),
   costUsd: z.number().nonnegative().nullable().optional(),
   // Claude: the session's running total that the reply's cost was counted from, where it was known
-  // (src-tauri/src/protocol.rs, src/lib/claude-costs.ts).
+  // (src-tauri/core/src/protocol.rs, src/lib/claude-costs.ts).
   costFrom: z.number().nonnegative().nullable().optional(),
   scope: z.enum(['session', 'reply']).optional(),
   sessionCredits: z
@@ -244,7 +244,7 @@ export const tokenUsageSchema = z.object({
     .nullable()
     .optional(),
   // Codex: what the reply itself used, where the counts above are its thread's running totals
-  // and `sessionCredits` the thread's credits so far (src-tauri/src/providers/codex_usage.rs).
+  // and `sessionCredits` the thread's credits so far (src-tauri/core/src/providers/codex_usage.rs).
   own: z
     .object({
       input: tokenCount,

@@ -290,7 +290,7 @@ function action(tool: ToolActivity): keyof typeof phrases {
   if (tool.category === 'search') return tool.name === 'Open web page' ? 'browse' : 'search';
   if (tool.category === 'agent') return 'agent';
   if (tool.operation === 'sendMessage') return 'message';
-  // A message another chat on this computer sent the reply (src-tauri/src/reservations.rs).
+  // A message another chat on this computer sent the reply (src-tauri/core/src/reservations.rs).
   if (tool.operation === 'receivedMessage') return 'received';
   if (tool.operation === 'listAgents') return 'directory';
   if (isRest(tool)) return 'rest';
@@ -655,7 +655,7 @@ const namedForms: Record<string, Forms> = {
   'List files': ['Listing', 'Listed', 'Listing of'],
   EnterPlanMode: ['Entering plan mode', 'Entered plan mode', 'Plan mode'],
   ExitPlanMode: ['Presenting the plan', 'Presented the plan', 'Plan'],
-  // Reserving this computer for a measurement (src-tauri/src/reservations.rs).
+  // Reserving this computer for a measurement (src-tauri/core/src/reservations.rs).
   'Check the computer': ['Checking the computer', 'Checked the computer', 'Computer check'],
   'Reserve the computer': [
     'Reserving the computer',
@@ -677,7 +677,7 @@ const namedForms: Record<string, Forms> = {
     "Stopped a chat's programs",
     "Stop of a chat's programs",
   ],
-  // Agent Studio's own workflows (src-tauri/src/providers/workflow_calls.rs).
+  // Agent Studio's own workflows (src-tauri/core/src/providers/workflow_calls.rs).
   'List workflows': ['Listing workflows', 'Listed workflows', 'Workflow list'],
   'Read a workflow': ['Reading a workflow', 'Read a workflow', 'Workflow read'],
   'Save a workflow': ['Saving the workflow', 'Saved the workflow', 'Workflow save'],

@@ -1,5 +1,5 @@
 // What this computer's CPU, memory and GPU are doing and how much of it is Agent Studio's, as the
-// desktop app reads it (src-tauri/src/resources.rs), for the tracker at the foot of the sidebar and
+// desktop app reads it (src-tauri/core/src/resources.rs), for the tracker at the foot of the sidebar and
 // its details (requested 2026-12-16: "add a small CPU, memory and GPU tracker on the side menu,
 // also separate between what comes from Agent Studio (and it's agents, commands, etc) and
 // everything else, by clicking on it you can get full details").

@@ -125,7 +125,7 @@ the app's data folder instead, so development and native QA follow the whole pat
 - Shut down when chats finish: `src/lib/shutdown-watch.ts` holds its rules (`unfinishedChats`,
   `watchStep`), `src/lib/shutdown-watch.svelte.ts` looks at the work left every two seconds while
   it waits and every second while it counts down, and `ShutdownCountdown.svelte` is the countdown.
-  `src-tauri/src/shutdown.rs` keeps the watch and the request that holds the computer awake,
+  `src-tauri/core/src/shutdown.rs` keeps the watch and the request that holds the computer awake,
   reports the chats of the replies in the run registry (`shutdown_watch`), and turns the computer
   off (`shut_down_computer`) after `release_for_shutdown` in `src-tauri/src/lib.rs`, which leaves
   replies alone. The countdown's desktop alert is the `shutdown` notification kind.
@@ -158,9 +158,9 @@ tray icon first. Native QA identifiers such as `com.vinicius.agentstudio.tray-qa
 - Shut down when chats finish: `src/lib/shutdown-watch.test.ts` (what holds the watch, the
   five hours a usage limit's reset may be away, its states and the time left), the power button's
   test in `tests/usage-limits.spec.ts` (a reset five hours and five minutes away lets the countdown
-  begin, one under five hours away holds the watch), `src-tauri/src/shutdown.rs` tests (running chats counted once, shutdown.exe's
+  begin, one under five hours away holds the watch), `src-tauri/core/src/shutdown.rs` tests (running chats counted once, shutdown.exe's
   exit codes, the reported shapes, the thread that keeps the computer awake) and the `shutdown`
-  notice in `src-tauri/src/notifications.rs`. `tests/shutdown-watch.spec.ts` follows the button
+  notice in `src-tauri/core/src/notifications.rs`. `tests/shutdown-watch.spec.ts` follows the button
   through a running reply, the countdown, Cancel, a reply that begins during the countdown, Shut
   down now, a reload, a refused shutdown and a server host. `scripts/shutdown-native-smoke.mjs`
   drives a debug build of `scripts/native-shutdown.tauri.json` (CDP 19893) through the same path

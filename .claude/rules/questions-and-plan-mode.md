@@ -1,9 +1,9 @@
 ---
 paths:
-  - "src-tauri/src/providers/questions.rs"
-  - "src-tauri/src/providers/questions/**"
-  - "src-tauri/src/providers/elicitation*.rs"
-  - "src-tauri/src/protocol/proposed_plan.rs"
+  - "src-tauri/core/src/providers/questions.rs"
+  - "src-tauri/core/src/providers/questions/**"
+  - "src-tauri/core/src/providers/elicitation*.rs"
+  - "src-tauri/core/src/protocol/proposed_plan.rs"
   - "src/lib/{questions,question-drafts,elicitations,plan-implementation,proposed-plans}.ts"
   - "src/lib/components/{QuestionForm,ElicitationForm,PlanApproval,PlanModePicker,ProposedPlan,ImplementPlan}.svelte"
   - "docs/PLAN-MODE.md"

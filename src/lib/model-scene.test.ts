@@ -7,7 +7,7 @@ import { describeModelFault, isLighting, lightings, unlitMaterial } from './mode
  * meshopt or Basis decoder: each of those loads its own decoder over the network. A model
  * compressed with one used to reach the reader as a box reading only "This model could not
  * be opened", which names nothing the sender or the reader can act on. The sender is now
- * refused when the file is offered (`undecodable_extension` in src-tauri/src/tool_output.rs);
+ * refused when the file is offered (`undecodable_extension` in src-tauri/core/src/tool_output.rs);
  * this covers a file that arrived before that check, or one whose compression it does not
  * list, so the failure still says what is wrong. The messages are three.js r186's own.
  */

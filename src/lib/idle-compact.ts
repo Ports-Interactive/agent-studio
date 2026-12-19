@@ -5,7 +5,7 @@ import { jsonEqual } from './json-equal';
 /**
  * Compacting an idle Claude chat before its prompt cache expires (requested 2026-12-06). Claude
  * keeps a conversation cached for an hour from its latest request, on a subscription within its
- * plan's usage (src-tauri/src/protocol/prompt_cache.rs). A message sent after that writes the
+ * plan's usage (src-tauri/core/src/protocol/prompt_cache.rs). A message sent after that writes the
  * whole context again at twice the price of input, where reading it costs a tenth, so a large chat
  * left over an hour costs its next message many times what it would have cost before. Compacting
  * shortly before the cache lapses reads it once and leaves a summary that costs little to write

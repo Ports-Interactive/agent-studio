@@ -13,7 +13,7 @@ import { mergeActivityBlocks } from './activity.ts';
  * reads with the chat it shows, as it reads the rest of the work: on 2026-12-09 two such pages,
  * their pictures inline, were 20 of the 49 MB the Viewer held, which made iOS close it as it
  * started. The desktop window holds its chats light without it, since its app restores only the
- * calls and diffs from its files (src-tauri/src/light.rs).
+ * calls and diffs from its files (src-tauri/core/src/light.rs).
  */
 const heavy = (block: ContentBlock) => block.type !== 'markdown';
 const text = (blocks: ContentBlock[]) =>

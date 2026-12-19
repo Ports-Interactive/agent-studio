@@ -3,7 +3,7 @@ import { toolElapsed } from './activity';
 import { formatBytes } from './tool-output';
 
 /**
- * Reservations of this computer for performance measurements (src-tauri/src/reservations.rs):
+ * Reservations of this computer for performance measurements (src-tauri/core/src/reservations.rs):
  * a chat that measures holds the computer, other chats' commands wait until it releases it, and
  * reservations take turns. First in line, a reservation waits for a lull (`lull`) before it
  * holds other chats' new work (`draining`). The same broker keeps chats' builds waiting for a
@@ -904,7 +904,7 @@ const list = <T extends z.ZodType>(item: T) => z.array(item).catch([]);
 
 /**
  * A reservation that ended, as this computer's history keeps it (app data
- * `reservations/history.jsonl`, src-tauri/src/reservations.rs). Records written before a field
+ * `reservations/history.jsonl`, src-tauri/core/src/reservations.rs). Records written before a field
  * existed read without it.
  */
 export const pcRecordSchema = z.object({
@@ -1068,7 +1068,7 @@ export function pcOwner(owner: PcProgram['owner'], title: (id: string) => string
   return owner === 'wsl' ? 'WSL' : 'Yours';
 }
 
-/** What became of a program stopped for a measurement (src-tauri/src/reservations/programs.rs). */
+/** What became of a program stopped for a measurement (src-tauri/core/src/reservations/programs.rs). */
 export const pcOutcomes: Record<string, string> = {
   closed: 'closed',
   ended: 'ended',

@@ -4774,10 +4774,10 @@
               ? 'One saved chat could not be read.'
               : `${start.lost} saved chats could not be read.`;
         estimateLimitUseSoon();
-        // What chats deleted while this computer was away held here goes (src-tauri/src/leases.rs).
+        // What chats deleted while this computer was away held here goes (src-tauri/core/src/leases.rs).
         // Chats moved to History as the app starts are not closed, and keep theirs.
         void pruneLeases(workspace.conversations.map((c) => c.id)).catch(() => {});
-        // So do worktrees no chat works in any more (src-tauri/src/worktrees/chats.rs).
+        // So do worktrees no chat works in any more (src-tauri/core/src/worktrees/chats.rs).
         void pruneWorktrees(
           workspace.conversations.flatMap((c) => (c.location?.path ? [{ ...c.location }] : [])),
         ).catch(() => {});
@@ -9270,7 +9270,7 @@
   // A message that takes over a reply waiting for background work (`takeOver`) joins the
   // conversation only once the host confirms that reply handed over its process; until then it
   // stays queued, and a refusal leaves it there. A reply this computer ran on through a reload of
-  // the window (`resume`) is followed again from its start (src-tauri/src/reply_feed.rs).
+  // the window (`resume`) is followed again from its start (src-tauri/core/src/reply_feed.rs).
   async function startReply(
     conversation: Conversation,
     options: {

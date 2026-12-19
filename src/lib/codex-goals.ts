@@ -4,7 +4,7 @@ import type { Conversation, Message } from './domain.ts';
 /**
  * A Codex chat's goal, an objective Codex pursues by itself a turn at a time until it is achieved,
  * paused, stalled or out of budget, as Codex reported it last in a reply (requested 2026-12-16,
- * among the gaps between Codex's support and Claude's; `src-tauri/src/providers/codex_goals.rs`).
+ * among the gaps between Codex's support and Claude's; `src-tauri/core/src/providers/codex_goals.rs`).
  * The reply keeps the latest, by revision; the chat's goal is its latest reply's.
  */
 export const goalSnapshotSchema = z.object({

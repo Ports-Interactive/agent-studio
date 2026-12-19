@@ -46,7 +46,7 @@ export type Installation = {
   distribution?: string;
   /**
    * This desktop app runs as a server: a service on an always-on computer, such as the VPS that
-   * hosts the relay, with no one at its window (`src-tauri/src/server.rs`).
+   * hosts the relay, with no one at its window (`src-tauri/core/src/server.rs`).
    */
   server?: boolean;
 };

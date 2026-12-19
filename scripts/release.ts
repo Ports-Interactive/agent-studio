@@ -49,13 +49,17 @@ const versionFiles: VersionFile[] = [
     ],
   },
   { path: 'src-tauri/tauri.conf.json', patterns: [/^(  "version": ")[^"]+(")/m] },
+  // The window's crate and the core (src-tauri/core) share the workspace's version.
   {
     path: 'src-tauri/Cargo.toml',
-    patterns: [/^(\[package\]\r?\n(?:.*\r?\n)*?version = ")[^"]+(")/m],
+    patterns: [/^(\[workspace\.package\]\r?\n(?:.*\r?\n)*?version = ")[^"]+(")/m],
   },
   {
     path: 'src-tauri/Cargo.lock',
-    patterns: [/(\[\[package\]\]\r?\nname = "agent-studio"\r?\nversion = ")[^"]+(")/],
+    patterns: [
+      /(\[\[package\]\]\r?\nname = "agent-studio"\r?\nversion = ")[^"]+(")/,
+      /(\[\[package\]\]\r?\nname = "agent-studio-core"\r?\nversion = ")[^"]+(")/,
+    ],
   },
 ];
 

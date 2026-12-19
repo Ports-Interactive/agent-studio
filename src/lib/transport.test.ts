@@ -104,7 +104,7 @@ const later = () => vi.setSystemTime(Date.now() + 61_000);
 /**
  * The checkpoint the host holds after a save: the value it was sent whole, or that value with
  * the conversations `order` names, each as sent in `upsert` or else as the checkpoint before
- * held it (src-tauri/src/sync_state.rs).
+ * held it (src-tauri/core/src/sync_state.rs).
  */
 function writtenCheckpoint(
   before: unknown,
@@ -446,27 +446,33 @@ it("sends a job's question at once and its other events shortly after they arriv
   await transport.pollRelay();
   for (let i = 0; i < 20 && !channel; i++) await vi.advanceTimersByTimeAsync(0);
   const sent = (kind: string) => updates.some((u) => u.events.some((e: any) => e.kind === kind));
-  channel!.onmessage({ kind: 'text', text: 'Checking the files' });
+  // The app sends events in numbered messages (src-tauri/src/reply_feed.rs).
+  channel!.onmessage({ events: [{ kind: 'text', text: 'Checking the files' }], seq: 1 });
   await vi.advanceTimersByTimeAsync(0);
   expect(sent('text')).toBe(false);
   await vi.advanceTimersByTimeAsync(700);
   expect(sent('text')).toBe(true);
   channel!.onmessage({
-    kind: 'question',
-    question: {
-      id: crypto.randomUUID(),
-      revision: 1,
-      status: 'pending',
-      questions: [
-        {
-          id: 'scope',
-          header: 'Scope',
-          question: 'Which folder?',
-          options: [{ label: 'src', description: '' }],
-          multiSelect: false,
+    events: [
+      {
+        kind: 'question',
+        question: {
+          id: crypto.randomUUID(),
+          revision: 1,
+          status: 'pending',
+          questions: [
+            {
+              id: 'scope',
+              header: 'Scope',
+              question: 'Which folder?',
+              options: [{ label: 'src', description: '' }],
+              multiSelect: false,
+            },
+          ],
         },
-      ],
-    },
+      },
+    ],
+    seq: 2,
   });
   // Sent without waiting for any timer, which a hidden window runs about once a minute.
   await vi.advanceTimersByTimeAsync(0);
@@ -478,7 +484,7 @@ it("sends a job's question at once and its other events shortly after they arriv
 });
 
 // A reply another device asked for runs on here while this window reloads
-// (src-tauri/src/reply_feed.rs). `held` is how the relay answers for its request now.
+// (src-tauri/core/src/reply_feed.rs). `held` is how the relay answers for its request now.
 async function reloadedHost(
   held: (job: Record<string, unknown>) => unknown,
   followReply?: (runId: string) => void,
@@ -494,6 +500,7 @@ async function reloadedHost(
   const followed: string[] = [];
   const heartbeats: string[][] = [];
   let channel: { onmessage: (event: unknown) => void } | undefined;
+  let emitted = 0;
   let finish = (_: unknown) => {};
   const original = native.invoke.getMockImplementation()!;
   native.invoke.mockImplementation(async (command, args) => {
@@ -523,7 +530,7 @@ async function reloadedHost(
     id,
     followed,
     heartbeats,
-    emit: (event: unknown) => channel?.onmessage(event),
+    emit: (event: unknown) => channel?.onmessage({ events: [event], seq: ++emitted }),
     finish: (end: unknown) => finish(end),
   };
 }

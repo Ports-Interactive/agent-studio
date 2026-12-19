@@ -54,7 +54,7 @@ export function mergeAutoContinue(
 export const syntheticModel = '<synthetic>';
 
 // The first words of Claude Code's lines about a limit it reached, as in
-// src-tauri/src/protocol/usage_limit.rs. Its warnings and notices are not here.
+// src-tauri/core/src/protocol/usage_limit.rs. Its warnings and notices are not here.
 const claudeLines = [
   "You've hit your",
   "You've reached your",

@@ -295,7 +295,7 @@ async function host(
             localStorage.setItem('fixture-sync', JSON.stringify(w.studioCheckpoint(before, args)));
             return;
           }
-          // This computer's own workflow store (src-tauri/src/workflow_files.rs).
+          // This computer's own workflow store (src-tauri/core/src/workflow_files.rs).
           if (command.startsWith('workflow_file_')) {
             const files: Record<string, string> = JSON.parse(
               localStorage.getItem('fixture-workflow-files') ?? '{}',
@@ -481,7 +481,10 @@ async function host(
             localStorage.setItem('fixture-run-connection', args.connectionId ?? '');
             let index = 0;
             const emit = (message: unknown) =>
-              callbacks.get(args.onEvent.id)?.({ message, index: index++ });
+              callbacks.get(args.onEvent.id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             emit({ kind: 'activity', text: `Running on ${identity.name}` });
             emit({
               kind: 'progress',

@@ -64,7 +64,7 @@ const workspaceOf = (chats: Conversation[]): Workspace => ({
   conversations: chats,
 });
 
-/** This computer's app, as far as it keeps the workspace file (src-tauri/src/parts.rs). */
+/** This computer's app, as far as it keeps the workspace file (src-tauri/core/src/parts.rs). */
 function app(file?: Workspace, { parts = true } = {}) {
   const text = (c: Conversation) => JSON.stringify(c);
   const state = {

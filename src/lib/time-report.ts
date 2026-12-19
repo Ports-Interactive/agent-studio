@@ -13,7 +13,7 @@ import type { TimeSpent } from './time-spent.ts';
 /**
  * Where the time of a reply, or of a whole chat, went (requested 2026-11-24, to learn what to
  * change so that later chats take less of it): the shares its computer measured while it ran
- * (`timeSpent`, src-tauri/src/protocol/time_spent.rs), the same as a timeline, what each step of
+ * (`timeSpent`, src-tauri/core/src/protocol/time_spent.rs), the same as a timeline, what each step of
  * the reply's plan and each stretch between its notes took and was made of, its sub-agents, and
  * from the calls the reply recorded, those that ran longest, the kinds of command they were, and
  * those the model took longest to write. Derived in the window from saved data, never saved.
@@ -173,7 +173,7 @@ export type ReplyTime = { id: string; label: string; ms: number; makeup: Makeup 
 
 /**
  * A measurement a reply made with the computer reserved, from its release's record: whether it
- * ran beside other heavy work, and what that was (src-tauri/src/reservations.rs).
+ * ran beside other heavy work, and what that was (src-tauri/core/src/reservations.rs).
  */
 export type TimedMeasurement = { reply: number; clean: boolean; beside?: string };
 

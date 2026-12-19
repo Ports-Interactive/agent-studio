@@ -2,7 +2,7 @@
 paths:
   - "src/lib/{models,model-marks,reroutes,keep-focus}.ts"
   - "src/lib/components/{ChoicePicker,ChoiceSlider,ColorPicker,ModelIcon,ModelMark,ReasoningLevel,AccountMark,ToolbarActions,PlanModePicker,SegmentedChoice}.svelte"
-  - "src-tauri/src/models.rs"
+  - "src-tauri/core/src/models.rs"
 ---
 
 # The chat toolbar, pickers and model marks

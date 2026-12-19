@@ -63,7 +63,7 @@ Claude Code and Codex update themselves only from their interactive terminals. A
 runs them headless, so a CLI used only through Agent Studio kept the version it was installed
 with, and with it the models it offers: Claude Code 2.1.278 runs Opus 5 for `opus`, 2.1.281 runs
 Opus 5.5, and Codex 0.153.4 stayed installed while 0.157.1 was out. The desktop app therefore
-keeps both current itself (`src-tauri/src/cli_updates.rs`).
+keeps both current itself (`src-tauri/core/src/cli_updates.rs`).
 
 Antigravity CLI (`agy`) does update itself headless: at most once every 15 minutes per profile, a
 run starts a background updater. On Windows that updater starts another agy without hiding its
@@ -117,7 +117,7 @@ the other two. An agy inside WSL keeps its own updater, which opens no window th
   native session. Parked WSL processes keep their version until they are released.
 - **Installing in WSL.** A WSL computer's card in Connections offers **Install** for a missing
   Claude Code or Codex, since a chat in that distribution's folders runs with its own Linux CLI.
-  Only that click installs (`install_cli` in `src-tauri/src/cli_updates.rs`): the fixed
+  Only that click installs (`install_cli` in `src-tauri/core/src/cli_updates.rs`): the fixed
   `wsl-install.sh` downloads the provider's own installer whole, then runs it non-interactively
   for the distribution's default user, as their documentation says to (`claude.ai/install.sh`,
   which verifies the build against its manifest; Codex's standalone `install.sh`, which checks

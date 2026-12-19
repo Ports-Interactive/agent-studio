@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * A sign-in the desktop host runs without a terminal: the selected profile's CLI waits hidden
- * while its sign-in page is open in the browser (`src-tauri/src/sign_in.rs`). One opened from
+ * while its sign-in page is open in the browser (`src-tauri/core/src/sign_in.rs`). One opened from
  * another device, for a computer such as a server no one sits at, travels through the relay's
  * job for it: the page and code to that device, a pasted code back, in memory only. Pages and
  * codes are never saved or synced.

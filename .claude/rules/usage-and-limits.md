@@ -2,8 +2,8 @@
 paths:
   - "src/lib/{usage,usage-cache,usage-limits,live-usage,pace,shown-limits,auto-continue,limit-resets}.ts"
   - "src/lib/components/{UsagePanel,AccountUsage,QuotaBars,PaceIndicator,CreditUsage,LimitMark}.svelte"
-  - "src-tauri/src/{usage,live_usage}.rs"
-  - "src-tauri/src/protocol/usage_limit.rs"
+  - "src-tauri/core/src/{usage,live_usage}.rs"
+  - "src-tauri/core/src/protocol/usage_limit.rs"
   - "docs/USAGE.md"
 ---
 

@@ -1,6 +1,6 @@
 // Opt-in check, in a real build, of the desktop window holding its chats light (docs/PERFORMANCE.md,
 // 2026-12-07): the app reads every conversation without the work of its replies
-// (src-tauri/src/light.rs), the window saves them so, and each file keeps its work; a chat that is
+// (src-tauri/core/src/light.rs), the window saves them so, and each file keeps its work; a chat that is
 // opened reads its own back. It reports what the page and the app's process hold.
 //
 //   npm run build

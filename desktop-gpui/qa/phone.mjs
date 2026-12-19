@@ -6,15 +6,14 @@ export const phone = {
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
 };
-export const launch = (engine) =>
-  engine.launch(
-    engine === chromium
-      ? {
-          args: [
-            '--force-device-scale-factor=2',
-            '--enable-unsafe-swiftshader',
-            '--use-angle=swiftshader',
-          ],
-        }
-      : {},
-  );
+export const phoneOptions = (engine) =>
+  engine === chromium
+    ? {
+        args: [
+          '--force-device-scale-factor=2',
+          '--enable-unsafe-swiftshader',
+          '--use-angle=swiftshader',
+        ],
+      }
+    : {};
+export const launch = (engine) => engine.launch(phoneOptions(engine));

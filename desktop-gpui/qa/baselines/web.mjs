@@ -1,0 +1,182 @@
+// The two ordinary production PWAs get independent loopback sessions on
+// identical relays. No application QA hooks, mocks or saved browser data.
+import assert from 'node:assert/strict';
+import { join, basename } from 'node:path';
+import fs from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
+import { chromium, webkit } from 'playwright';
+import { publicFiles, servePublic } from '../../../relay/web.ts';
+import { fixture, pwaFixture, testDevice } from '../../relay-client/tests/fixture.mjs';
+import { phone, phoneOptions } from '../phone.mjs';
+import { measure, meter } from './sample.mjs';
+import { choose, navigation, onDocument, swipe, type } from './presentation.mjs';
+import { workload } from './workload.mjs';
+import { fresh, root } from './isolation.mjs';
+
+const switches = process.argv.slice(2);
+const out = fresh('web-pair-');
+const sample = workload({ long: switches.includes('--long') });
+const built = publicFiles(join(root, 'build'));
+assert(built.has('/service-worker.js'), 'Run npm run build first');
+// The tiny paging fixture deliberately returns one chat at a time.
+// Use the real relay/server.ts chatsAnswerBudget for matched production UI.
+const answer = 32_000_000;
+const svelteFixture = () => fixture({ answer, serve: (req, res) => servePublic(req, res, built) });
+console.log('Screens', out);
+console.log('Corpus', basename(sample.folder), sample.size, sample.target.messages.length);
+
+const controller = await meter();
+const records = [];
+async function journey(engine, gpui) {
+  const id = engine.name() + '-' + (gpui ? 'gpui' : 'svelte');
+  const relay = await (gpui ? pwaFixture({ answer }) : svelteFixture());
+  const server = await engine.launchServer({ ...phoneOptions(engine), host: '127.0.0.1' });
+  const browser = await engine.connect(server.wsEndpoint());
+  const record = { id, bytes: sample.size, messages: sample.target.messages.length };
+  const { fleet, conversations, pins } = sample.workspace;
+  const device = testDevice(relay, sample.installation.id);
+  const context = await browser.newContext(phone);
+  const page = await context.newPage();
+  page.setDefaultTimeout(180000);
+  await page.addInitScript(onDocument, measure);
+  const cdp = engine === chromium ? await context.newCDPSession(page) : null;
+  const errors = [];
+  const shot = async (name) => {
+    await page.evaluate(() => document.fonts.ready);
+    await pause(600);
+    return page.screenshot({ path: join(out, id + '-' + name + '.png'), scale: 'css' });
+  };
+  const role = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  const tap = async (element) => {
+    await element.first().waitFor();
+    const b = await element.first().boundingBox();
+    assert(b && b.width > 0 && b.height > 0, 'Expected reachable control');
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const input = (name) =>
+    gpui
+      ? page.getByRole('textbox', { name, exact: true })
+      : page.getByLabel(name, { exact: true });
+  const edit = async (name, text) => {
+    if (name === 'Message' && gpui && (await role('Write a message').count()))
+      await tap(role('Write a message'));
+    await input(name).focus();
+    if (!gpui) {
+      assert(await input(name).evaluate((el) => el === document.activeElement));
+      if (text) await page.keyboard.insertText(text);
+      return;
+    }
+    await page.waitForFunction(
+      (n) =>
+        document.activeElement?.getAttribute('aria-label') === n &&
+        ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName),
+      name,
+    );
+    if (text) await page.keyboard.insertText(text);
+  };
+  const open = async (chat, label) => {
+    await tap(role('Open conversations'));
+    const row = gpui
+      ? role(new RegExp('^' + chat.title + '(,|$)'))
+      : page.locator('.conversation-item', { hasText: chat.title });
+    await row.first().waitFor();
+    if (label === 'open') {
+      const tab = page.getByRole('tab', { name: /^Active/ }).first();
+      await tab.waitFor();
+      await page.waitForFunction(
+        (n) =>
+          Array.from(document.querySelectorAll('[role=tab][aria-selected=true]')).some(
+            (el) =>
+              el.getAttribute('aria-description') === n + ' conversations' ||
+              el.textContent.trim().replace(/\s+/g, '') === 'Active' + n,
+          ),
+        conversations.length,
+        { timeout: 15000 },
+      );
+      await shot('sidebar');
+    }
+    record[label + 'Ms'] = await choose(page, gpui, chat, () => tap(row));
+    if (gpui) await role('Write a message').or(input('Message')).first().waitFor();
+    else await input('Message').waitFor();
+  };
+  const draft = async (expected) => {
+    await edit('Message');
+    await page.waitForFunction((text) => document.activeElement.value === text, expected);
+  };
+  page.on('pageerror', (e) => errors.push(e.message.replaceAll(relay.key, '[isolated]')));
+  let signedIn = false;
+  try {
+    await device.call(
+      'v1/state',
+      { revision: 0, workspace: { fleet, conversations, pins } },
+      'PUT',
+    );
+    await page.goto(relay.origin);
+    await input('Workspace key').waitFor();
+    assert(!(await page.evaluate(() => window.studioFrame)), 'No QA probe');
+    record.login = await navigation(page, 'login');
+    await shot('login');
+    await edit('Workspace key', relay.key);
+    await role('Sign in').first().waitFor();
+    await page.waitForFunction(
+      () => !document.querySelector('[aria-label="Sign in"][aria-disabled="true"]'),
+    );
+    await tap(role('Sign in'));
+    await role('Open conversations').waitFor();
+    signedIn = true;
+    await input('Message').waitFor();
+    await shot('welcome');
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+    await page.reload();
+    await input('Message').waitFor();
+    console.log(id, 'authenticated and restored');
+    record.warm = await navigation(page, 'warm');
+    await open(sample.target, 'open');
+    await shot('chat');
+    if (measure) {
+      await pause(1800);
+      record.idle = await controller.observe(server.process().pid);
+      assert(record.idle.live > 1, 'Include the renderer processes');
+      if (cdp) record.v8 = await cdp.send('Runtime.getHeapUsage');
+    }
+    await edit('Message');
+    record.keys = await type(page, 'sample');
+    await draft('sample');
+    await shot('typing');
+    await open(sample.second, 'second');
+    await draft('');
+    await open(sample.target, 'return');
+    await draft('sample');
+    if (cdp) record.swipe = await swipe(page, cdp, shot);
+    assert.deepEqual(errors, []);
+    console.log(id, 'switched and restored');
+    records.push(record);
+    if (measure) fs.writeFileSync(join(out, 'browsers.json'), JSON.stringify({ records }, null, 2));
+  } catch (error) {
+    if (signedIn) await shot('failure').catch(() => {});
+    if (errors.length) console.error(errors);
+    throw Error(id + ' ' + error.stack.replaceAll(relay.key, '[isolated]'));
+  } finally {
+    await browser.close();
+    await server.close();
+    await relay.close();
+  }
+}
+
+try {
+  for (const engine of [chromium, webkit]) {
+    if (
+      (switches.includes('--chromium') && engine !== chromium) ||
+      (switches.includes('--webkit') && engine !== webkit)
+    )
+      continue;
+    for (const gpui of switches.includes('--reverse') ? [true, false] : [false, true]) {
+      if ((switches.includes('--gpui') && !gpui) || (switches.includes('--svelte') && gpui))
+        continue;
+      await journey(engine, gpui);
+    }
+  }
+} finally {
+  await controller?.close();
+}
+console.log('Passed', out);

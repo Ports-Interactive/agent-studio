@@ -164,8 +164,6 @@ Object.assign(config.app.windows[0], {
   title,
   width: 1200,
   height: 760,
-  additionalBrowserArgs:
-    '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --no-first-run',
 });
 fs.writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
 const actual = JSON.parse(

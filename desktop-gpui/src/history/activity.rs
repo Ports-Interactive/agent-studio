@@ -810,7 +810,7 @@ impl View<'_, '_> {
         if let Some(edit) = edit(self.message, call) {
             for (i, file) in list(edit, "files").iter().enumerate() {
                 let heading = list(edit, "files").len() > 1 || field(call, "path").is_empty();
-                rows = rows.child(self.patch(file, &format!("call:{id}:{i}"), heading));
+                rows = rows.child(self.patch(file, id, i, heading));
             }
             any = true;
         }

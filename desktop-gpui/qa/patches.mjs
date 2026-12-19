@@ -76,6 +76,53 @@ export async function patches(driver) {
   await shot('large-diff-end');
   await key('Home');
   await until((s) => has(s, 'DiffFirst') && !has(s, 'DiffLast'), 'Home returns to the first line');
+  if (page) {
+    // Only substitute the OS clipboard. The real selection must span thousands
+    // of offscreen lines in both directions, without headers or line numbers.
+    await page.evaluate(() => {
+      window.patchCopies = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => window.patchCopies.push(text) },
+      });
+    });
+    const lines = patch.hunks[0].lines;
+    const complete = lines.join('\n');
+    const interior = lines.slice(64, -64).join('\n');
+    const point = async (side) => {
+      const current = await state();
+      const [x, y, , h] = current.controls[ids(current, 'DiffPage')[0]];
+      const [, top, , view] = current.reader.bounds;
+      const low = Math.max(y + 35, top + 2);
+      const high = Math.min(y + h - 12, top + view - 2);
+      assert(high > low);
+      return [x + (side ? 170 : 99), (low + high) / 2];
+    };
+    for (const reverse of [false, true]) {
+      const start = await point(reverse);
+      await page.mouse.move(...start);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(start[0] + (reverse ? -15 : 15), start[1], {steps:3});
+        await key(reverse ? 'Home' : 'End');
+        await until(
+          (s) => has(s, reverse ? 'DiffFirst' : 'DiffLast'),
+          'Drag across skipped lines',
+        );
+        await page.mouse.move(...(await point(!reverse)), {steps:3});
+      } finally {
+        await page.mouse.up();
+      }
+      await pause(120);
+      await key('Control+c');
+      await page.waitForFunction((n) => window.patchCopies.length > n, Number(reverse));
+      const copy = await page.evaluate(() => window.patchCopies.at(-1));
+      assert(copy.includes(interior), 'Preserve all interior lines of the patch');
+      assert(complete.includes(copy), 'Copy only consecutive code with its original line breaks');
+      if (!reverse) await shot('large-diff-selected');
+      await key('Escape');
+    }
+  }
   await open('File');
   await until((s) => !has(s, 'DiffPage'), 'Closing the file releases the page');
   await open('ChatScope');

@@ -1,6 +1,8 @@
 //! Compose only the edits recorded in the reply. Reported paths are labels,
 //! never filesystem inputs. Large coordinates stay sparse even on wasm32.
 mod combine;
+mod index;
+pub(super) use index::{Block as IndexBlock, Indexed};
 
 use regex::Regex;
 use serde_json::Value;
@@ -66,7 +68,7 @@ pub(super) struct File {
     pub previous_path: Option<String>,
     pub kind: Kind,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
-    pub hunks: Option<Vec<Hunk>>,
+    pub hunks: Option<Indexed>,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     pub added: Option<u64>,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]

@@ -269,7 +269,7 @@ pub(super) fn chain(patches: &[Patch<'_>]) -> Option<File> {
             }
             file.added = Some(hunks.iter().map(|h| h.new_lines).sum());
             file.removed = Some(hunks.iter().map(|h| h.old_lines).sum());
-            file.hunks = Some(hunks);
+            file.hunks = Some(super::Indexed::new(kind, hunks));
         }
     }
     Some(file)

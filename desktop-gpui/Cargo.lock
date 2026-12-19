@@ -7456,6 +7456,7 @@ dependencies = [
  "unicode-properties",
  "unicode-script",
  "unicode-segmentation",
+ "unicode-width",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

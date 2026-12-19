@@ -1,8 +1,9 @@
 //! Compute exact response and whole-chat diffs off the render pass, retaining
 //! counts when panels close. Lists and open hunks are independent per scope.
+mod diff;
 use super::{
     View,
-    changes::{self, Changes, File, Hunk, Kind, Summary},
+    changes::{self, Changes, File, Hunk, Indexed, Kind, Summary},
     field,
     state::{Flag, Readers, Scope},
     tool_icon,
@@ -256,6 +257,11 @@ impl View<'_, '_> {
                 button(title, title)
                     .role(Role::Tab)
                     .aria_selected(target == all)
+                    .relative()
+                    .children(
+                        self.history
+                            .mark(&self.scope, if target { "ChatScope" } else { "ReplyScope" }),
+                    )
                     .when(target == all, |d| {
                         d.track_focus(&handle)
                             .bg(rgb(p.fill))
@@ -277,10 +283,27 @@ impl View<'_, '_> {
         }
         tabs
     }
-    fn file_list(&mut self, summary: &Summary, all: bool, memory: bool, base: Option<&str>) -> Div {
+    fn file_list(
+        &mut self,
+        summary: &Summary,
+        all: bool,
+        memory: bool,
+        base: Option<&str>,
+    ) -> Stateful<Div> {
         let key = Flag::List(memory, all);
         let expanded = self.opened(&key);
-        let mut rows = body().gap(zoom_px(5.));
+        let mut rows = body()
+            .id(SharedString::from(
+                self.scope.id(&format!("changes:{memory}")),
+            ))
+            .role(Role::TabPanel)
+            .aria_label(if all {
+                "All chat changes"
+            } else {
+                "This response"
+            })
+            .tab_index(0)
+            .gap(zoom_px(5.));
         let n = summary.files.len();
         if n == 0 {
             let text = if summary.recorded {
@@ -355,7 +378,7 @@ impl View<'_, '_> {
             .child(show_hint(head, Some(file.path.clone())));
         if open {
             let diff = match &file.hunks {
-                Some(hunks) if !hunks.is_empty() => self.hunks(&identity, file.kind, hunks),
+                Some(hunks) if !hunks.is_empty() => self.hunks(&identity, &file.path, hunks),
                 _ => note(file.unavailable.unwrap_or(if file.kind == Kind::Renamed {
                     "File renamed without recorded text changes."
                 } else {
@@ -367,7 +390,7 @@ impl View<'_, '_> {
         }
         view
     }
-    pub(super) fn patch(&mut self, file: &Value, id: &str, heading: bool) -> Div {
+    pub(super) fn patch(&mut self, file: &Value, id: &str, index: usize, heading: bool) -> Div {
         let mut view = body().gap(zoom_px(5.));
         let Some(kind) = Kind::parse(field(file, "kind")) else {
             return note(changes::UNAVAILABLE);
@@ -382,18 +405,9 @@ impl View<'_, '_> {
                     .child(small(kind.label())),
             );
         }
-        if let Some(hunks) = file["hunks"].as_array().filter(|h| !h.is_empty()) {
-            let Ok(hunks) = hunks
-                .iter()
-                .map(Hunk::deserialize)
-                .collect::<Result<Vec<_>, _>>()
-            else {
-                return view.child(note(changes::UNAVAILABLE));
-            };
-            if hunks.iter().any(|h| !valid(h)) {
-                return view.child(note(changes::UNAVAILABLE));
-            }
-            view.child(self.hunks(id, kind, &hunks))
+        if file["hunks"].as_array().is_some_and(|h| !h.is_empty()) {
+            let panel = self.raw_patch(id, index, kind, field(file, "path"));
+            view.child(panel)
         } else {
             view.child(note(match kind {
                 Kind::Renamed => "File renamed without recorded text changes.",
@@ -402,138 +416,8 @@ impl View<'_, '_> {
             }))
         }
     }
-    fn hunks(&mut self, id: &str, kind: Kind, hunks: &[Hunk]) -> Div {
-        let p = palette();
-        let mut lines = col()
-            .min_w_full()
-            .w_auto()
-            .flex_none()
-            .whitespace_nowrap()
-            .font_family(code_font())
-            .font_features(code_features())
-            .text_size(code_px(11.5))
-            .line_height(code_px(11.5 * 1.7))
-            .text_color(rgb(token("code-text")));
-        for (i, hunk) in hunks.iter().enumerate() {
-            if kind != Kind::Added {
-                lines = lines.child(
-                    div()
-                        .bg(rgba(token_rgba("diff-hunk-bg")))
-                        .text_color(rgb(token("diff-hunk-text")))
-                        .px(zoom_px(10.))
-                        .py(zoom_px(3.))
-                        .flex_none()
-                        .child(format!(
-                            "@@ −{},{} +{},{} @@",
-                            hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
-                        )),
-                );
-            }
-            let mut old = hunk.old_start;
-            let mut new = hunk.new_start;
-            let mut old_numbers = String::new();
-            let mut new_numbers = String::new();
-            let mut source = String::new();
-            let mut spans = Vec::new();
-            let mut bands = Vec::new();
-            for (n, text) in hunk.lines.iter().enumerate() {
-                if n > 0 {
-                    old_numbers.push('\n');
-                    new_numbers.push('\n');
-                    source.push('\n');
-                }
-                let sign = text.as_bytes().first().copied().unwrap_or_default();
-                if matches!(sign, b'-' | b' ') {
-                    old_numbers.push_str(&old.to_string());
-                    old = old.saturating_add(1);
-                }
-                if matches!(sign, b'+' | b' ') {
-                    new_numbers.push_str(&new.to_string());
-                    new = new.saturating_add(1);
-                }
-                let start = source.len();
-                source.push_str(text);
-                if sign == b'+' || sign == b'-' {
-                    let add = sign == b'+';
-                    spans.push((
-                        start..source.len(),
-                        HighlightStyle {
-                            color: Some(
-                                rgb(token(if add {
-                                    "diff-add-text"
-                                } else {
-                                    "diff-remove-text"
-                                }))
-                                .into(),
-                            ),
-                            ..Default::default()
-                        },
-                    ));
-                    if let Some((_, end, positive)) = bands.last_mut()
-                        && *end == n
-                        && *positive == add
-                    {
-                        *end = n + 1;
-                    } else {
-                        bands.push((n, n + 1, add));
-                    }
-                }
-            }
-            let mut content = row()
-                .relative()
-                .items_start()
-                .min_w_full()
-                .w_auto()
-                .flex_none();
-            for (top, end, add) in bands {
-                content = content.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(code_px(11.5 * 1.7 * top as f32))
-                        .h(code_px(11.5 * 1.7 * (end - top) as f32))
-                        .bg(rgba(token_rgba(if add {
-                            "diff-add-bg"
-                        } else {
-                            "diff-remove-bg"
-                        }))),
-                );
-            }
-            let gutter = |value: String| {
-                div()
-                    .flex_none()
-                    .min_w(code_px(36.))
-                    .text_right()
-                    .text_color(rgb(p.dim))
-                    .px(zoom_px(8.))
-                    .child(value)
-            };
-            lines = lines.child(
-                content
-                    .child(gutter(old_numbers))
-                    .child(gutter(new_numbers))
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(zoom_px(8.))
-                            .child(SelectableText::new(("hunk", i), source).highlights(spans)),
-                    ),
-            );
-        }
-        scroll(
-            SharedString::from(self.scope.id(&format!("diff:{id}"))),
-            "Recorded changes",
-            lines,
-            Some(zoom_px(420.)),
-            self.w,
-            self.cx,
-        )
-        .bg(rgb(token("code-bg")))
-        .border_t_1()
-        .border_color(rgb(p.line))
-    }
 }
+
 fn counts(added: u64, removed: u64) -> Div {
     row()
         .gap(zoom_px(5.))

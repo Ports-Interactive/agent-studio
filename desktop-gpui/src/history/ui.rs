@@ -126,9 +126,19 @@ pub(super) fn scroll(
 ) -> Div {
     let state = w.use_keyed_state(id.clone(), cx, |_, _| ScrollHandle::default());
     let scroll = state.read(cx).clone();
+    scroll_area(id, label, content, height, scroll, Role::Group)
+}
+pub(super) fn scroll_area(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    content: Div,
+    height: Option<Pixels>,
+    scroll: ScrollHandle,
+    role: Role,
+) -> Div {
     let mut area = div()
         .id(id)
-        .role(Role::Group)
+        .role(role)
         .aria_label(label)
         .tab_index(0)
         .w_full()

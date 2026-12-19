@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { testDevice } from '../../../relay-client/tests/fixture.mjs';
+import { eventually } from '../../../relay-client/tests/leases.mjs';
 
 const label = (name) => 'Message on an older relay from ' + name;
 const target = (saved, name) =>
@@ -170,6 +171,8 @@ export async function viewerVersions({
     30000,
   );
   assert(drafts(relay) > prior);
+  const restore = process.argv.includes('--draft-store');
+  if (restore) relay.snapshotDrafts();
   await press('submit');
   await until(
     (s) =>
@@ -193,6 +196,48 @@ export async function viewerVersions({
   assert.equal(row.messages[2].images[0].hash, hash);
   assert.deepEqual((await call('v1/images/missing', { hashes: [hash] })).missing, []);
   await shot('upgraded-images');
+  if (restore) {
+    const key = 'chat:' + chat.id;
+    const read = async () =>
+      (await call('v1/drafts/read', { since: 0 })).drafts.find((d) => d.key === key);
+    const receipt = await eventually(async () => {
+      const draft = await read();
+      return draft?.cleared && draft;
+    }, 'Receive the sent draft clear');
+    assert.equal(receipt.text, undefined);
+    for (const scenario of ['backup', 'empty']) {
+      const start = drafts(relay);
+      await relay.resetDrafts(scenario);
+      await eventually(async () => {
+        const draft = await read();
+        return draft?.cleared && draft.updatedAt === receipt.updatedAt;
+      }, 'Restore the acknowledged clear after a draft store ' + scenario);
+      // Either writer can restore the old store. Let both devices observe
+      // the receipt and then prove that ordinary polls stop writing.
+      const idle = async () => {
+        const current = calls(relay, 'GET /v1/state/revision');
+        await eventually(
+          () => calls(relay, 'GET /v1/state/revision') >= current + 5,
+          'Receive later relay polls on the reopened store',
+        );
+      };
+      await idle();
+      const after = drafts(relay);
+      assert(after > start);
+      await desktop.until(
+        (s) => !s.draft && !s.saving && s.outcome === 'complete',
+        'Keep desktop clear',
+      );
+      await until((s) => !s.draft && !s.failedSave && s.messages === 4, 'Keep phone clear');
+      await idle();
+      assert.equal(drafts(relay), after, 'Acknowledged clears must stop publishing');
+      assert.deepEqual(await read(), receipt);
+      assert.equal(await stored(page, chat.id, text), false);
+      assert.equal((await state()).draft, 0);
+      assert.equal(target(desktop.saved, name).messages.length, 4);
+    }
+    console.log(name, 'passed draft backup rollback, replacement, clear and idle polls');
+  }
   console.log(
     name,
     'passed draft reload, image retention and remote execution after in-place upgrade',

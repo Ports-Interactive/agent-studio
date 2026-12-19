@@ -11,7 +11,7 @@ verify-installed = []
 [workspace]
 members = ["domain"]
 default-members = [".", "domain"]
-exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts", "updates", "screens", "repositories", "capacity", "revisions", "portability"]
+exclude = ["service", "host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts", "updates", "screens", "repositories", "capacity", "revisions", "portability"]
 
 # Keep selected prefixes and suffixes intact. See vendor/gpui_platform_web/PATCHES.md.
 [patch.crates-io]
@@ -56,6 +56,7 @@ web-sys = { version = "0.3", features = [
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 studio-host = { path = "host" }
+studio-service = { path = "service" }
 studio-platform = { path = "platform" }
 open = "5"
 tokio = { version = "1", features = ["rt", "time", "net"] }

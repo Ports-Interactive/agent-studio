@@ -1057,7 +1057,11 @@ static DESKTOP_ALLOCATOR: studio_host::memory::Patient = studio_host::memory::Pa
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
-    if studio_host::run_helper() || studio_platform::run_helper() {
+    if studio_host::run_helper() {
+        return;
+    }
+    // SAFETY: no threads exist on this path until the service or GPUI starts.
+    if unsafe { studio_service::run_if_requested() } || studio_platform::run_helper() {
         return;
     }
     if profile_dir().is_some_and(studio_platform::activate_existing) {

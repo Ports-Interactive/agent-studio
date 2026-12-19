@@ -104,6 +104,9 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
     if crate::installed::active() && !crate::installed::allows(&command) {
         return Err("Unavailable in an installed CLI test".into());
     }
+    if command == "share_claude_files" {
+        return Err("Use Allow on the selected computer.".into());
+    }
     let isolated = profile::cli_directory().is_some();
     if crate::server::active() && crate::server::interactive(&command) {
         return Err("Unavailable on an unattended computer.".into());
@@ -139,7 +142,6 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
                 | "relay_request"
                 | "upload_chat_images"
                 | "site_icon"
-                | "share_claude_files"
                 | "run_in_console"
         )
     {
@@ -179,6 +181,8 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an isolated CLI test".into());
     }
     match command.as_str() {
+        #[cfg(windows)]
+        crate::sharing::COMMAND => crate::sharing::dispatch(app, args).await.map(Payload::Json),
         crate::terminal::COMMAND => crate::terminal::dispatch(&app, args).map(Payload::Json),
         crate::history::COMMAND => crate::history::dispatch(app, args).await.map(Payload::Json),
         crate::export::DIRECTORY => crate::export::directory(app).await.map(Payload::Json),

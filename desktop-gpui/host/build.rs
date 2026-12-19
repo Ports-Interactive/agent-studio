@@ -227,6 +227,8 @@ fn replace_once(text: &mut String, from: &str, to: &str) {
     *text = text.replace(from, to);
 }
 
+#[path = "sharing_build.rs"]
+mod sharing;
 #[path = "terminal_build.rs"]
 mod terminal;
 
@@ -363,6 +365,9 @@ fn mirror(from: &Path, to: &Path) {
                 text = without_commands(&text, &syn::parse_file(&text).unwrap());
             }
             terminal::mirror(&file, &mut text);
+            if file.ends_with("src/linking.rs") {
+                sharing::mirror(&mut text);
+            }
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {

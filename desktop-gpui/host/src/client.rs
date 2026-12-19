@@ -215,6 +215,34 @@ impl Client {
         }
     }
 
+    /// Only a user on the owning desktop can authorize Windows file links.
+    /// The service never prompts and the synthetic fixture only runs a dry check.
+    #[cfg(windows)]
+    pub fn allow_shared_files(
+        &self,
+        connection: &str,
+        account: &str,
+        provider: &str,
+    ) -> Result<(), String> {
+        if self.0.mode == profile::Mode::Installed || crate::server::active() {
+            return Err("Sharing is unavailable here.".into());
+        }
+        let port = self.port();
+        let value =
+            serde_json::json!({"connection":connection,"account":account,"provider":provider});
+        match Self::enqueue(
+            &port.0.requests,
+            &port.0.incoming,
+            crate::sharing::COMMAND,
+            Arguments::Value(value),
+        )
+        .recv()
+        {
+            Ok(Reply::Done(result)) => result.map(|_| ()),
+            _ => Err(CLOSED.into()),
+        }
+    }
+
     pub fn device_history_available(&self) -> bool {
         self.0.mode != profile::Mode::Installed && !crate::server::active()
     }
@@ -511,7 +539,10 @@ impl Port {
 
     fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
         if updates::private(command)
-            || matches!(command, crate::history::COMMAND | crate::terminal::COMMAND)
+            || matches!(
+                command,
+                crate::history::COMMAND | crate::terminal::COMMAND | "native_allow_context_links"
+            )
         {
             let (send, receive) = mpsc::channel();
             let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));

@@ -27,6 +27,8 @@ mod receipts;
 mod recovered;
 mod runtime;
 mod services;
+#[cfg(windows)]
+mod sharing;
 mod terminal;
 mod wire;
 
@@ -163,6 +165,10 @@ pub fn run_helper() -> bool {
         // the intended directory, before any profile, CLI or window opens.
         let ok = args.next().is_none() && profile::startup_probe().is_ok();
         std::process::exit(if ok { 0 } else { 1 });
+    }
+    #[cfg(windows)]
+    if mode == sharing::ARG {
+        std::process::exit(if sharing::enter(args).is_ok() { 0 } else { 2 });
     }
     if mode == reservations::codex_gate::GATE_ARG {
         std::process::exit(reservations::codex_gate::gate_main());

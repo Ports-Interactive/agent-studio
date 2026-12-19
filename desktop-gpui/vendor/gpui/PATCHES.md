@@ -153,6 +153,10 @@ The only local source changes should be the patches recorded below.
   Native platforms retain their original asynchronous dispatch. The
   regression in `qa/accessibility.mjs` checks editing the previous
   search field, synchronous focus and navigation, and returning to it.
+  AccessKit click requests use synthetic mouse events for hit testing. Once
+  those events complete, restore keyboard modality so the newly focused
+  control shows its ring. `qa/artifact-layout.mjs` compares all four painted
+  edges on keyboard traversal and verifies a touch has no keyboard ring.
 * `src/platform.rs` adds a WebAssembly-only `private_value` flag to the
   text input configuration. Ordinary editors default to false. The GPUI
   Base password and private-field builders opt in, including on reveal.

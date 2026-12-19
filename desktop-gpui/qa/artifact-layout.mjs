@@ -12,6 +12,7 @@ import { createRelay } from '../../relay/server.ts';
 import { installation, largeWorkspace } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
+import { keyboardRing } from './artifact-ring.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const reference = resolve(process.env.STUDIO_TEST_REFERENCE || join(root, 'build'));
@@ -192,6 +193,7 @@ async function capture(browser, gpui, width, height, reduce) {
       await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     };
     if (gpui) {
+      await keyboardRing(page, controls.close, 'Close on touch', false);
       await expect(surface).toHaveCSS('border-bottom-left-radius', '11px');
       await turn('Open in side panel');
       await expect(surface).toHaveCSS('border-bottom-left-radius', '0px');
@@ -269,12 +271,17 @@ async function capture(browser, gpui, width, height, reduce) {
     await expect(opened).toBeVisible();
     await expect(controls.close).toBeFocused();
     if (gpui) {
+      await keyboardRing(page, controls.close, 'Close on entry');
+      await page.screenshot({ path: join(out, tag + '-keyboard.png'), scale: 'css' });
       await page.keyboard.press('Tab');
       await expect(controls.preview).toBeFocused();
+      await keyboardRing(page, controls.preview, 'Preview');
       await page.keyboard.press('End');
       await expect(controls.source).toBeFocused();
+      await keyboardRing(page, controls.source, 'Source');
       await page.keyboard.press('Shift+Tab');
       await expect(controls.close).toBeFocused();
+      await keyboardRing(page, controls.close, 'Close after reverse Tab');
     } else {
       await controls.preview.press('End');
       await expect(controls.source).toBeFocused();
@@ -282,6 +289,7 @@ async function capture(browser, gpui, width, height, reduce) {
     await page.keyboard.press('Escape');
     await expect(opened).toHaveCount(0);
     await expect(card).toBeFocused();
+    if (gpui) await keyboardRing(page, card, 'Card on return');
     assert.deepEqual(errors, []);
     return rects;
   } catch (error) {

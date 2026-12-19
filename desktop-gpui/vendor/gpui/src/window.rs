@@ -8206,6 +8206,13 @@ impl Window {
                     });
                     self.dispatch_event(mouse_down, cx);
                     self.dispatch_event(mouse_up, cx);
+                    // A semantic activation (for example Enter on the web
+                    // accessibility node) has no physical pointer. Keep mouse
+                    // hit testing above, then reveal the new keyboard focus.
+                    if self.last_input_modality != InputModality::Keyboard {
+                        self.last_input_modality = InputModality::Keyboard;
+                        self.refresh();
+                    }
                 }
             }
             accesskit::Action::Focus => {

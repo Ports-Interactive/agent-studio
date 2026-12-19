@@ -2,6 +2,8 @@
 // native process are different evidence from a copied "running" row.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { testDevice } from '../relay-client/tests/fixture.mjs';
 import { phone } from './phone.mjs';
@@ -110,6 +112,140 @@ export async function detached({ relay, press, send, until, shot, saved }) {
   await shot('orphan-recovered');
   console.log(
     'Windows passed immediate Stop, timed recovery, retained checkpoint, relay publication and independent live process',
+  );
+}
+
+export async function interruptions({
+  relay,
+  profile,
+  send,
+  type,
+  press,
+  until,
+  saved,
+  shot,
+  interrupt,
+  start,
+  pair,
+  shutdown,
+}) {
+  const { call } = testDevice(relay);
+  const interrupted = 'This response was interrupted when the app closed.';
+  const draft = 'Keep the next question';
+  await send('[hold] Keep the earlier progress');
+  await until(
+    (s) => s.running === 1 && s.messages === 2 && !s.saving,
+    'A real fixture process is working',
+  );
+  const original = saved().chats[0];
+  const id = original.id,
+    run = original.messages[1].runId;
+  const remote = async () => (await call('v1/state/chats', { ids: [id] })).chats[0];
+  const local = () => saved().chats.find((c) => c.id === id);
+  const write = async (change) =>
+    poll(async () => {
+      const { revision } = await call('v1/state/revision');
+      const c = await remote();
+      assert.equal(c.messages[1].runId, run);
+      change(c);
+      try {
+        await call('v1/state/patch', { revision, upsert: [c] });
+        return true;
+      } catch (error) {
+        if (error.message.endsWith('(409)')) return false;
+        throw error;
+      }
+    }, 'Publish the late observer checkpoint');
+  await poll(
+    async () => (await remote())?.messages[1]?.blocks?.some((b) => b.text === 'Waiting for input'),
+    'Publish a running reply',
+  );
+  await press('composer-text');
+  await type(draft);
+  const drafts = join(profile, 'drafts.json');
+  await poll(
+    () =>
+      existsSync(drafts) &&
+      JSON.parse(readFileSync(drafts, 'utf8')).drafts.some(
+        (d) => d.key === 'chat:' + id && d.text === draft,
+      ),
+    'Save independent draft',
+  );
+  await shot('interruption-live');
+  await interrupt();
+  assert.equal(local().messages[1].status, 'running');
+  const extra = 'The last checkpoint came from a second device.';
+  await write((c) => {
+    c.messages[1].blocks.push({ type: 'markdown', text: extra });
+  });
+  const failure = (text, m) => {
+    assert.equal(m.runId, run);
+    assert.equal(m.status, 'cancelled', text);
+    assert.equal(m.error, interrupted, text);
+    assert.equal(m.blocks.filter((b) => b.text === extra).length, 1, text);
+    assert(
+      m.blocks.some((b) => b.text === 'Waiting for input'),
+      text,
+    );
+    assert.equal(m.resting, undefined);
+    assert.equal(m.backgroundWait, undefined);
+  };
+  const reopen = async () => {
+    await start();
+    await until(
+      (s) => !s.saving && !s.running && local()?.messages[1].error === interrupted,
+      'Interrupt the inactive local process',
+    );
+    await pair(relay);
+    await until(
+      (s) => s.relay === 'Connected' && s.sync.synced && !s.saving && !s.sync.left && !s.sync.error,
+      'Reconcile after restart',
+    );
+    await poll(
+      () => local().messages[1].blocks.some((b) => b.text === extra),
+      'Preserve the newer remote text',
+    );
+    failure('After first post-restart sync', local().messages[1]);
+    await poll(
+      async () => (await remote()).messages[1].error === interrupted,
+      'Return corrected state to the relay',
+    );
+    failure('Remote after restart', (await remote()).messages[1]);
+    await press('History');
+    await press('open-' + id);
+    await until(
+      (s) =>
+        s.messages === 2 && s.draft === draft.length && s.outcome === 'cancelled' && !s.running,
+      'Restore the archived reply and draft',
+    );
+  };
+  await reopen();
+  await shot('interruption-restart');
+  const stale = (c) => {
+    delete c.messages[1].error;
+    c.messages[1].status = 'running';
+    c.messages[1].backgroundWait = 1;
+    c.messages[1].blocks = c.messages[1].blocks.filter((b) => b.text !== extra);
+  };
+  await write(stale);
+  await poll(
+    async () => (await remote()).messages[1].error === interrupted,
+    'Reconcile a late stale copy without reviving the reply',
+  );
+  failure('Stale remote after restart', (await remote()).messages[1]);
+  failure('Stale remote on disk', local().messages[1]);
+  assert.equal(
+    relay.counts.get('GET /v1/jobs/' + run) ?? 0,
+    2,
+    'Confirm job absence once per incoming running checkpoint, without grace-period reprocessing',
+  );
+  await shutdown();
+  await write(stale);
+  await reopen();
+  assert.equal(saved().chats.length, 1);
+  await shot('interruption-again');
+  console.log(
+    'Windows passed hard exit, retained draft, newer checkpoint, stale observation and repeat restart',
   );
 }
 

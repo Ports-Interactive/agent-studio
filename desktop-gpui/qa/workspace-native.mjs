@@ -633,6 +633,20 @@ async function paired() {
       await prepareVersions({ relay, press, send, attachments, until });
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--interruptions')) {
+      assert(!fixture && dir === join(out, 'workspace'), 'Requires a new disposable profile');
+      const { interruptions } = await import('./unclaimed.mjs');
+      const interrupt = async () => {
+        assert(pid && frame.state.pid === pid && !(await closed()));
+        assert.equal(realpathSync(exe), join(out, 'studio-gpui.exe'));
+        // This PID belongs to the copy launched on our private desktop by start().
+        process.kill(pid);
+        await waitClosed();
+      };
+      await interruptions({ relay, profile, send, type, press, until, saved, shot,
+        interrupt, start, pair: pairDesktop, shutdown });
+      return;
+    }
     if (process.argv.includes('--unclaimed') && !process.argv.includes('--web-only')) {
       const { detached } = await import('./unclaimed.mjs');
       await detached({ relay, press, send, until, shot, saved });
@@ -1235,6 +1249,7 @@ try {
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
     process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
+    process.argv.includes('--interruptions') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--legacy-images') ||
     process.argv.includes('--chat-collisions') ||
@@ -1430,6 +1445,7 @@ try {
         '--model-snapshot',
         '--own-turns',
         '--unclaimed',
+        '--interruptions',
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',

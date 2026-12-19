@@ -261,7 +261,9 @@ impl View<'_, '_> {
                             .bg(rgb(p.fill))
                             .text_color(rgb(p.txt))
                     })
-                    .when(target != all, |d| d.tab_stop(false).text_color(rgb(p.muted)))
+                    .when(target != all, |d| {
+                        d.tab_stop(false).text_color(rgb(p.muted))
+                    })
                     .text_size(ui_px(11.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(title)

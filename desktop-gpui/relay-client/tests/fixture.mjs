@@ -37,7 +37,7 @@ async function close(server) {
 
 // The GPUI static server can serve the WASM files through the same origin as the API. Forward
 // Host and Origin unchanged so that browser-session pairing keeps all the real origin checks.
-export async function fixture({ serve, answer = 1, initiallyOffline = false, webServer } = {}) {
+export async function fixture({ serve, answer = 1, initiallyOffline = false, webServer, publicObserver } = {}) {
   mkdirSync(scratch, { recursive: true });
   const directory = mkdtempSync(join(scratch, 'isolated-'));
   let active = directory;
@@ -67,7 +67,20 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
-    if (!req.url.startsWith('/v1/') && serve) return serve(req, res);
+    if (!req.url.startsWith('/v1/') && serve) {
+      if (publicObserver && req.method === 'GET') {
+        const path = req.url.split('?', 1)[0];
+        const writeHead = res.writeHead;
+        res.writeHead = function (status, headers, ...rest) {
+          if (status === 200) {
+            const size = Number(headers?.['Content-Length']);
+            res.once('finish', () => publicObserver(path, size));
+          }
+          return writeHead.call(this, status, headers, ...rest);
+        };
+      }
+      return serve(req, res);
+    }
     const route = req.method + ' ' + req.url.split('?')[0];
     counts.set(route, (counts.get(route) ?? 0) + 1);
     let dropPage = false;

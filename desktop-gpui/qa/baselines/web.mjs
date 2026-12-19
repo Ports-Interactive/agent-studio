@@ -21,7 +21,25 @@ assert(built.has('/service-worker.js'), 'Run npm run build first');
 // The tiny paging fixture deliberately returns one chat at a time.
 // Use the real relay/server.ts chatsAnswerBudget for matched production UI.
 const answer = 32_000_000;
-const svelteFixture = () => fixture({ answer, serve: (req, res) => servePublic(req, res, built) });
+const svelteFixture = (options) =>
+  fixture({ ...options, serve: (req, res) => servePublic(req, res, built) });
+
+// Browser Resource Timing does not include all service worker fetches.
+// Count the complete public responses at the origin too, including install.
+// The observer never receives API data, request headers or session cookies.
+function network() {
+  const total = { responses: 0, bytes: 0, mainWasm: 0, withoutLength: 0 };
+  return {
+    total,
+    publicObserver(file, size) {
+      assert(!file.startsWith('/v1/'));
+      total.responses++;
+      if (measure && Number.isSafeInteger(size) && size >= 0) total.bytes += size;
+      else if (!Number.isSafeInteger(size) || size < 0) total.withoutLength++;
+      if (/^\/studio_bg(?:[.-][a-f0-9]+)?\.wasm$/.test(file)) total.mainWasm++;
+    },
+  };
+}
 console.log('Screens', out);
 console.log('Corpus', basename(sample.folder), sample.size, sample.target.messages.length);
 
@@ -29,7 +47,9 @@ const controller = await meter();
 const records = [];
 async function journey(engine, gpui) {
   const id = engine.name() + '-' + (gpui ? 'gpui' : 'svelte');
-  const relay = await (gpui ? pwaFixture({ answer }) : svelteFixture());
+  const wire = network();
+  const options = { answer, publicObserver: wire.publicObserver };
+  const relay = await (gpui ? pwaFixture(options) : svelteFixture(options));
   const server = await engine.launchServer({ ...phoneOptions(engine), host: '127.0.0.1' });
   const browser = await engine.connect(server.wsEndpoint());
   const record = { id, bytes: sample.size, messages: sample.target.messages.length };
@@ -127,6 +147,9 @@ async function journey(engine, gpui) {
     await input('Message').waitFor();
     await shot('welcome');
     await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+    assert(wire.total.responses > 0 && (gpui ? wire.total.mainWasm > 0 : !wire.total.mainWasm));
+    assert.equal(wire.total.withoutLength, 0, 'All static responses must have a known size');
+    if (measure) record.installed = { ...wire.total };
     await page.reload();
     await input('Message').waitFor();
     console.log(id, 'authenticated and restored');
@@ -150,6 +173,7 @@ async function journey(engine, gpui) {
     if (cdp) record.swipe = await swipe(page, cdp, shot);
     assert.deepEqual(errors, []);
     console.log(id, 'switched and restored');
+    if (measure) record.total = { ...wire.total };
     records.push(record);
     if (measure) fs.writeFileSync(join(out, 'browsers.json'), JSON.stringify({ records }, null, 2));
   } catch (error) {

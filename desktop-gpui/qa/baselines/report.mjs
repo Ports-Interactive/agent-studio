@@ -89,6 +89,9 @@ for (const messages of [34, 1994]) {
             }
           : {
               firstReadyMs: fresh.login.readyMs,
+              installStaticMiB: fresh.installed.withoutLength ? null : mib(fresh.installed.bytes),
+              allStaticMiB: fresh.total.withoutLength ? null : mib(fresh.total.bytes),
+              wasmResponses: fresh.total.mainWasm,
               nextReadyMs: fresh.warm.readyMs,
               nextChatMs: fresh.openMs,
               otherChatMs: fresh.secondMs,

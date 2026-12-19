@@ -25,18 +25,22 @@ export function onDocument(instrument) {
         });
     };
     requestAnimationFrame(boot);
-    // Measure input dispatch to the next two frame callbacks. The tests
-    // separately check the typed value, rendered chat and saved draft.
-    addEventListener(
-      'input',
-      () => {
-        if (!data.typing) return;
-        const begin = performance.now();
-        subsequent((at) => data.keys.push(at - begin));
-      },
-      { capture: true, passive: true },
-    );
   }
+  // Assert the same input count during calibration. The timed series also
+  // measures input dispatch to the next two frame callbacks.
+  addEventListener(
+    'input',
+    () => {
+      if (!data.typing) return;
+      if (!instrument) {
+        data.keys.push(true);
+        return;
+      }
+      const begin = performance.now();
+      subsequent((at) => data.keys.push(at - begin));
+    },
+    { capture: true, passive: true },
+  );
   data.row = (gpui, uuid, number) => {
     data.done = false;
     addEventListener(
@@ -114,16 +118,13 @@ export async function type(page, text) {
     await page.keyboard.insertText(ch);
     await pause(48);
   }
-  if (measure)
-    await page.waitForFunction((n) => window.pairedJourney.keys.length >= n, text.length);
+  await page.waitForFunction((n) => window.pairedJourney.keys.length >= n, text.length);
   const samples = await page.evaluate(() => {
     window.pairedJourney.typing = false;
     return window.pairedJourney.keys;
   });
-  if (measure) {
-    assert.equal(samples.length, text.length, 'Expected one input per character');
-    return samples;
-  }
+  assert.equal(samples.length, text.length, 'Expected one input per character');
+  if (measure) return samples;
 }
 
 // Chromium offers real mobile touch dispatch. Playwright mobile WebKit has

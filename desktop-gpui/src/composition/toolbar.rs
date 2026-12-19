@@ -858,7 +858,15 @@ impl Studio {
                     cx.notify();
                 }))
             });
-        let meter = self.usage_strip(width, phone, resting, keyboard, cx);
+        // On a new chat the transcript is still empty. Use that room for
+        // stacked meter values when all rows will fit, keeping a compact
+        // strip while reading or using a narrow, scrollable editor.
+        let detailed = short
+            && ws.selected().is_none()
+            && px(width) >= ui_px(340.)
+            && w.fully_visible_bounds().size.height
+                >= Self::bar_height(w) + Self::chat_bar_height(w) + control_px(152.);
+        let meter = self.usage_strip(width, phone, resting, keyboard && !detailed, cx);
         area = if resting && !keyboard {
             // There is no gap between the resting editor and its meter.
             // Keep the six-pixel separation above this pair for notices.
@@ -870,7 +878,10 @@ impl Studio {
             .w_full()
             .flex_none()
             .when(!keyboard, |d| d.pt(zoom_px(if phone { 8. } else { 10. })))
-            .when(!phone && !short, |d| d.pb(zoom_px(14.)))
+            // A scroll viewport clips the three-pixel focus glow even
+            // before any content overflows. Keep it inside the scroll area.
+            .when(short, |d| d.pt(zoom_px(5.)))
+            .when(!phone && (!short || detailed), |d| d.pb(zoom_px(14.)))
             .when_some(ws.inspect.as_ref(), |d, probe| {
                 d.relative().child(probe.bounds("composer-area".into()))
             })
@@ -884,6 +895,14 @@ impl Studio {
                 scroll.scroll_to_bottom();
             }
             return div()
+                .when_some(ws.inspect.clone(), |d, probe| {
+                    // An absolute child scrolls with the content. The
+                    // handle records the stationary clipping viewport.
+                    let viewport = scroll.clone();
+                    d.on_children_prepainted(move |_, _, _| {
+                        probe.record("editor-scroll".into(), viewport.bounds());
+                    })
+                })
                 .id("keyboard-composer")
                 .w_full()
                 .min_h_0()
@@ -892,14 +911,14 @@ impl Studio {
                     let visible = w.fully_visible_bounds().size.height;
                     let header = Self::bar_height(w) + Self::chat_bar_height(w);
                     let reading = zoom_px(if ws.selected().is_some() { 48. } else { 0. });
-                    d.max_h((visible - header - reading).max(zoom_px(60.)))
+                    // Leave the send row entirely above the compact usage
+                    // meter when scrolled to the end, even at 300% zoom.
+                    let actions = action_size(phone) + zoom_px(33.);
+                    d.max_h((visible - header - reading).max(actions))
                 })
                 .flex_none()
                 .overflow_y_scroll()
                 .track_scroll(scroll)
-                .when_some(ws.inspect.as_ref(), |d, p| {
-                    d.relative().child(p.bounds("editor-scroll".into()))
-                })
                 .child(editor)
                 .into_any_element();
         }

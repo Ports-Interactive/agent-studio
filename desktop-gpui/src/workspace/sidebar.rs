@@ -531,6 +531,15 @@ impl Studio {
         } else {
             control_px(32.)
         };
+        // Compact resource meters, reservations and power share the row
+        // with three desktop shortcuts. Keep their full-height hit areas
+        // and focus rings even at minimum width with larger interface text.
+        let slot = if cfg!(target_family = "wasm") {
+            control_px(34.).max(hit)
+        } else {
+            let count = 3. + ws.capacity.view.read(cx).sidebar_tool_count() as f32;
+            ((available - zoom_px(3.) * (count - 1.)) / count).max(px(1.))
+        };
         let foot = row()
             .h(control_px(if small {
                 40.
@@ -546,7 +555,7 @@ impl Studio {
             .border_color(rgb(p.line))
             .gap(gap)
             .flex_none()
-            .children(crate::capacity::footer(&ws.capacity.view, w, cx))
+            .children(crate::capacity::footer(&ws.capacity.view, slot, w, cx))
             .child(
                 self.symbol(
                     "account-usage",
@@ -555,7 +564,8 @@ impl Studio {
                     cx,
                     |s, w, cx| s.show_panel(Panel::Usage, w, cx),
                 )
-                .size(hit),
+                .size(hit)
+                .max_w(slot),
             )
             .child(
                 self.symbol("connections", "Connections", "plug", cx, |s, w, cx| {
@@ -569,7 +579,8 @@ impl Studio {
                         cx,
                     )
                 })
-                .size(hit),
+                .size(hit)
+                .max_w(slot),
             )
             .child(
                 self.symbol("settings", "Settings", "settings", cx, |s, w, cx| {
@@ -583,14 +594,16 @@ impl Studio {
                         cx,
                     )
                 })
-                .size(hit),
+                .size(hit)
+                .max_w(slot),
             );
-        let foot = foot.children(crate::capacity::shutdown(&ws.capacity.view, cx));
+        let foot = foot.children(crate::capacity::shutdown(&ws.capacity.view, slot, cx));
         #[cfg(target_family = "wasm")]
         let foot = foot.when(!browser::standalone(), |d| {
             d.child(
                 self.symbol("install", "Install app", "download", cx, Self::show_install)
-                    .size(hit),
+                    .size(hit)
+                    .max_w(slot),
             )
         });
         #[cfg(not(target_family = "wasm"))]
@@ -609,7 +622,9 @@ impl Studio {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(scroll)
-                .child(sidebox.min_h(control_px(198.)))
+                // After the stacked controls, leave room for a computer,
+                // a project and its first chat without a second scroll.
+                .child(sidebox.min_h(control_px(252.)))
                 .child(col().px(padding).children(updates).children(meters));
             col()
                 .relative()

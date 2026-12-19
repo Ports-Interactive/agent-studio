@@ -134,7 +134,19 @@ pub fn meters(view: &Entity<Capacity>, w: &Window, cx: &App) -> Option<Stateful<
     tracker(view, true, w, cx)
 }
 
-pub fn footer(view: &Entity<Capacity>, w: &Window, cx: &App) -> Option<Div> {
+impl Capacity {
+    /// Resource meters can sit above the footer or occupy a button in it.
+    /// Compute the slots from the chosen style, independent of sample arrival.
+    pub(crate) fn sidebar_tool_count(&self) -> usize {
+        usize::from(self.available())
+            + usize::from(self.desktop())
+            + usize::from(
+                self.desktop() && matches!(self.state.style(), Style::Compact | Style::Button),
+            )
+    }
+}
+
+pub fn footer(view: &Entity<Capacity>, width: Pixels, w: &Window, cx: &App) -> Option<Div> {
     let s = view.read(cx);
     if !s.available() {
         return None;
@@ -156,6 +168,7 @@ pub fn footer(view: &Entity<Capacity>, w: &Window, cx: &App) -> Option<Div> {
         s.motion && !cx.reduce_motion(),
     );
     let b = button("pc-reservations", info.title.clone(), info.title.clone())
+        .max_w(width)
         .child(gauge)
         .when(info.busy, |d| {
             d.bg(rgba(token_rgba(if info.measuring {
@@ -168,13 +181,13 @@ pub fn footer(view: &Entity<Capacity>, w: &Window, cx: &App) -> Option<Div> {
         row()
             .min_w_0()
             .gap(zoom_px(3.))
-            .children(tracker(view, false, w, cx))
+            .children(tracker(view, false, w, cx).map(|d| d.max_w(width)))
             .child(usable(b, "reservations", view, cx, |s, w, cx| {
                 s.show(Page::Reservations, w, cx)
             })),
     )
 }
-pub fn shutdown(view: &Entity<Capacity>, cx: &App) -> Option<Stateful<Div>> {
+pub fn shutdown(view: &Entity<Capacity>, width: Pixels, cx: &App) -> Option<Stateful<Div>> {
     let s = view.read(cx);
     if !s.desktop() {
         return None;
@@ -185,6 +198,7 @@ pub fn shutdown(view: &Entity<Capacity>, cx: &App) -> Option<Stateful<Div>> {
         "Shut down when chats finish",
         s.state.watch().title(),
     )
+    .max_w(width)
     .aria_toggled(if active {
         Toggled::True
     } else {

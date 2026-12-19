@@ -123,6 +123,23 @@ function inside(s, ids, box = [0, 0, s.width, s.height]) {
   }
 }
 
+function desktopFooter(s) {
+  const row = ['pc-resources', 'pc-reservations', 'account-usage', 'connections', 'settings', 'pc-power'];
+  assert(s.pc.local && s.pc.power && s.pc.style === 'compact', 'All six desktop actions present');
+  inside(s, row);
+  if (s.drawer) inside(s, row, s.controls['phone-nav']);
+  const y = s.controls.settings[1] + s.controls.settings[3] / 2;
+  let end = 0;
+  for (const id of row) {
+    const [x, top, width, height] = s.controls[id];
+    assert(
+      x >= end - 1 && width >= 23 * s.appearance.zoom && top < y && y < top + height,
+      id + ' overlaps or is too small at ' + s.controls[id],
+    );
+    end = x + width;
+  }
+}
+
 async function desktopZoom({ press, input, until, raw, saved, resize }, screen, first) {
   const menu = async () => {
     await press('open-nav');
@@ -131,11 +148,18 @@ async function desktopZoom({ press, input, until, raw, saved, resize }, screen, 
       'Conversations on a zoomed desktop',
     );
     inside(open, ['close-nav', 'nav-search', 'settings', 'connections'], open.controls['phone-nav']);
+    desktopFooter(open);
     return open;
   };
   const closed = async () =>
     until((s) => !s.drawer && s.navigation.drawer.progress === 0, 'Zoomed drawer closed');
   inside(first, ['open-nav', 'Minimize', 'Maximize', 'Close']);
+  const zoom = first.appearance.zoom;
+  assert(first.controls['usage-strip'][3] >= zoom * 38, 'Value labels on the empty conversation');
+  assert(
+    first.controls['composer-text'][1] - first.controls['editor-scroll'][1] >= zoom * 9,
+    'The focus glow stays inside the editor viewport',
+  );
   await menu();
   await screen('zoom-300-nav');
   input('escape');
@@ -166,6 +190,7 @@ async function desktopZoom({ press, input, until, raw, saved, resize }, screen, 
       'Synthetic reply in a zoomed conversation',
     );
     inside(reply, ['composer-text', 'submit', 'usage-strip'], reply.controls['chat-card']);
+    assert(reply.controls['usage-strip'][3] < zoom * 26, 'Compact meter while reading');
     return reply;
   };
   await ask('Zoomed desktop', false);
@@ -202,6 +227,8 @@ async function desktopZoom({ press, input, until, raw, saved, resize }, screen, 
     input('wheel', left + 12, drawer.controls['nav-search'][1] + 12, -1200);
     await until((s) => visible(s, chat, panel(s)), 'Scroll the list into view over the pinned footer');
   }
+  const shown = await until((s) => visible(s, chat, s.controls['nav-rail']), 'An unclipped conversation row');
+  inside(shown, [chat], shown.controls['nav-rail']);
   await screen('zoom-300-minimum-nav');
   await press(chat);
   await closed();
@@ -628,6 +655,37 @@ export async function appearanceProduct(driver) {
       input('zoomreset');
       await look((a) => a.zoom === 1, 'Ctrl+0 restores 100%');
     }
+    // Stress independent interface scale, window zoom and minimum size.
+    await driver.resize(690, 530);
+    desktopFooter(await until((s) => s.controls['pc-resources'], 'Narrow desktop controls'));
+    await screen('minimum-footer');
+    await driver.resize(1200, 760);
+    await visit('Settings');
+    await tap('look-Interface-1');
+    await dialog('number');
+    await replace('20');
+    await enter();
+    await look((a) => a.sizes[0] === 20, 'Maximum interface size');
+    await visit('Chats');
+    for (const level of [1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
+      input('zoomin');
+      await look((a) => a.zoom === level, 'Large interface zoom ' + level);
+    }
+    await driver.resize(690, 530);
+    await press('open-nav');
+    const full = await until(
+      (s) => s.drawer && s.navigation.drawer.progress === 1 && s.controls['pc-resources'],
+      'Large interface drawer',
+    );
+    desktopFooter(full);
+    await screen('zoom-300-large-footer');
+    await press('settings');
+    await until((s) => !s.drawer && s.page === 'Settings', 'Activate the compact footer');
+    input('zoomreset');
+    await look((a) => a.zoom === 1, 'Reset the large interface zoom');
+    await driver.resize(1200, 760);
+    await set('Text-0', (a) => a.sizes[0] === 13);
+    await visit('Chats');
     await persisted(
       (s, d) => !s && d.mode === 'dark',
       'Do not store the default zoom as an override',

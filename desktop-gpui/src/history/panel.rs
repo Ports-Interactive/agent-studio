@@ -7,11 +7,12 @@ use super::{
     groups::{Calls, Outcome},
     ui::*,
 };
-use crate::{appearance::*, prose};
+use crate::{appearance::*, prose, scroll::SeenEnd};
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::{base::Scrollbar, component::tooltip::Tooltip, prelude::FluentBuilder as _, *};
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc};
 use studio_domain::{Chat, Status};
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
@@ -24,35 +25,40 @@ struct Reading {
     following: bool,
     at: Pixels,
     end: Pixels,
-    seen: Option<(Pixels, Instant)>,
+    seen: SeenEnd,
+    requested: bool,
     moved: bool,
 }
 impl Reading {
+    fn gesture(&mut self, down: bool, now: Instant) {
+        self.moved = true;
+        self.requested = true;
+        if down {
+            self.seen.down(f32::from(self.end), now);
+            if self.end - self.at < px(NEAR_END) {
+                self.following = true;
+            }
+        } else {
+            self.following = false;
+            self.seen.up();
+        }
+    }
+
     fn note(&mut self, at: Pixels, end: Pixels, now: Instant) -> Option<Pixels> {
         let at = at.max(px(0.)).min(end);
-        if self.end != end && self.placed {
-            if self.seen.is_none_or(|(_, when)| {
-                now.saturating_duration_since(when) > Duration::from_secs(1)
-            }) {
-                self.seen = Some((self.end, now));
-            }
-            self.end = end;
-        }
         // A shorter view can clamp a prior offset. It says nothing about
-        // where the reader intends to be.
+        // where the reader intends to be. A positive scrollbar drag, on
+        // the other hand, is also a request to continue reading.
         let delta = at - self.at.min(end);
         if self.placed && self.moved && delta != px(0.) {
-            self.following = if delta < px(0.) {
-                false
-            } else {
-                at > end - px(NEAR_END)
-                    || self.seen.is_some_and(|(old, when)| {
-                        old > px(0.)
-                            && at > old - px(NEAR_END)
-                            && now.saturating_duration_since(when) < Duration::from_secs(1)
-                    })
-            };
+            if !self.requested {
+                self.gesture(delta > px(0.), now);
+            }
+            self.following = delta > px(0.)
+                && (at > end - px(NEAR_END) || self.seen.reached(f32::from(at), now));
         }
+        self.requested = false;
+        self.seen.note(f32::from(end), now);
         self.moved = false;
         self.at = if self.following { end } else { at };
         self.end = end;
@@ -66,6 +72,8 @@ pub(super) struct Position {
     placed: bool,
     back: Option<FocusHandle>,
     close: Option<FocusHandle>,
+    area: Option<FocusHandle>,
+    trap: Option<FocusHandle>,
     scroll: ScrollHandle,
     reading: Rc<RefCell<Reading>>,
 }
@@ -77,26 +85,44 @@ impl Position {
     pub fn toggled(&mut self) {
         let mut r = self.reading.borrow_mut();
         r.following = false;
-        r.seen = None;
+        r.seen.toggled(Instant::now());
     }
-    fn next(&mut self, live: bool, w: &mut Window, cx: &mut App) {
+    fn next(&mut self, live: bool, compact: bool, w: &mut Window, cx: &mut App) {
         if !self.placed {
             self.reading.borrow_mut().following = live;
             self.placed = true;
         }
-        let close = self.close.get_or_insert_with(|| cx.focus_handle());
-        if self.requested {
+        let close = self
+            .close
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.area
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        if compact {
+            self.trap.get_or_insert_with(|| cx.focus_handle());
+        } else {
+            self.trap = None;
+        }
+        let showing_drawer = self.trap.as_ref().is_some_and(|f| !f.is_rendered(w));
+        if self.requested || showing_drawer {
             self.requested = false;
-            if self.back.is_none() {
+            if self.back.is_none()
+                || showing_drawer && self.back.as_ref().is_some_and(|f| !f.is_rendered(w))
+            {
                 self.back = w.focused(cx);
             }
             let target = close.clone();
-            w.on_next_frame(move |w, cx| target.focus(w, cx));
+            w.on_next_frame(move |w, cx| {
+                if target.is_rendered(w) {
+                    target.focus(w, cx);
+                }
+            });
         }
     }
 }
 fn restore(back: &Option<FocusHandle>, w: &mut Window, cx: &mut App) {
-    if let Some(handle) = back {
+    if let Some(handle) = back
+        && handle.is_rendered(w)
+    {
         handle.focus(w, cx);
     }
 }
@@ -122,7 +148,7 @@ impl History {
             return None;
         };
         let tools = agent.tools();
-        self.position(&scope).next(agent.live, w, cx);
+        self.position(&scope).next(agent.live, style.compact, w, cx);
         let position = self.position(&scope).clone();
         let mut context = View {
             history: self,
@@ -222,11 +248,15 @@ impl View<'_, '_> {
         let back = position.back.clone();
         let close = button("close-agent", "Close sub-agent")
             .children(self.history.mark(&self.scope, "CloseAgent"))
-            .when_some(position.close.as_ref(), |d, focus| d.track_focus(focus))
-            .size(control_px(if self.style.compact { 40. } else { 32. }))
+            .when_some(position.close.as_ref(), |d, focus| {
+                d.track_focus(focus).when(focus.is_focused(self.w), |d| {
+                    d.children(self.history.mark(&self.scope, "AgentCloseFocus"))
+                })
+            })
+            .size(crate::controls::button_height())
             .flex_none()
             .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
-            .child(icon("x", 19., p.muted))
+            .child(crate::controls::press_icon("x", 19., p.muted))
             .on_click(self.cx.listener(move |state, _, w, cx| {
                 cx.stop_propagation();
                 state.close_panel(&chat, cx);
@@ -331,19 +361,21 @@ impl View<'_, '_> {
             })
             .id("agent-scroll")
             .role(Role::Group)
-            .aria_label(title)
+            .aria_label(title.clone())
             .tab_index(0)
+            .when_some(position.area.as_ref(), |d, focus| {
+                d.track_focus(focus).when(focus.is_focused(self.w), |d| {
+                    d.children(self.history.mark(&self.scope, "AgentScrollFocus"))
+                })
+            })
+            .focus_visible(crate::controls::focus_ring)
             .track_scroll(&scroll)
             .overflow_y_scroll()
             .on_scroll(move |event, _, _| {
                 let delta = event.delta.pixel_delta(zoom_px(21.)).y;
                 let mut r = move_read.borrow_mut();
-                r.moved = true;
-                if delta > px(0.) {
-                    r.following = false;
-                    r.seen = None;
-                } else if delta < px(0.) && r.end - r.at < px(NEAR_END) {
-                    r.following = true;
+                if delta != px(0.) && r.end > px(0.) {
+                    r.gesture(delta < px(0.), Instant::now());
                 }
             })
             .on_key_down(move |event, w, cx| {
@@ -362,7 +394,7 @@ impl View<'_, '_> {
                 }
                 .clamp(px(0.), end);
                 let mut r = keys.reading.borrow_mut();
-                r.moved = true;
+                r.gesture(target >= top, Instant::now());
                 r.following = target >= end;
                 scroll.set_offset(point(px(0.), -target));
                 w.request_animation_frame();
@@ -375,11 +407,12 @@ impl View<'_, '_> {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(rgb(p.overlay))
+            .bg(rgb(if self.style.compact { p.overlay } else { p.nav }))
             .text_color(rgb(p.txt))
             .font_family(interface_font())
-            .border_l_1()
-            .border_color(rgb(p.strong))
+            .when(self.style.compact, |d| {
+                d.border_l_1().border_color(rgb(p.strong))
+            })
             .child(header)
             .child(
                 div()
@@ -393,6 +426,13 @@ impl View<'_, '_> {
                     .child(Scrollbar::vertical(&scroll)),
             )
             .id(SharedString::from(self.scope.id("panel")))
+            .role(if self.style.compact {
+                Role::Dialog
+            } else {
+                Role::Group
+            })
+            .aria_label(title)
+            .tab_group()
             .on_mouse_move(move |e, _, _| {
                 if e.pressed_button.is_some() {
                     pointer.borrow_mut().moved = true;
@@ -405,13 +445,41 @@ impl View<'_, '_> {
                     restore(&back, w, cx);
                 }
             }));
-        div().size_full().min_w_0().min_h_0().child(frame)
+        let layer = div().size_full().min_w_0().min_h_0();
+        if let Some(trap) = &position.trap {
+            let frame = frame.when(trap.contains_focused(self.w, self.cx), |d| {
+                d.children(self.history.mark(&self.scope, "AgentFocus"))
+            });
+            layer.child(frame.focus_trap(SharedString::from(self.scope.id("panel")), trap))
+        } else {
+            layer.child(frame)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, Position, Reading, px};
+    use super::{Instant, Position, Reading, px};
+    use std::time::Duration;
+
+    #[test]
+    fn a_recent_end_survives_growth_only_after_requesting_down() {
+        let now = Instant::now();
+        let mut view = Reading::default();
+        view.note(px(120.), px(400.), now);
+        view.note(px(120.), px(440.), now + Duration::from_millis(500));
+        view.gesture(true, now + Duration::from_millis(720));
+        assert_eq!(
+            view.note(px(400.), px(620.), now + Duration::from_millis(760)),
+            None
+        );
+        assert!(!view.following);
+        view.gesture(true, now + Duration::from_millis(780));
+        assert_eq!(
+            view.note(px(440.), px(620.), now + Duration::from_millis(810)),
+            Some(px(620.))
+        );
+    }
 
     #[test]
     fn live_follows_but_expansion_and_scrolling_hold_the_reading_position() {

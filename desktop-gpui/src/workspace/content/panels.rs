@@ -104,7 +104,7 @@ impl Studio {
         };
         Dock::for_window(width, side, zoom())
     }
-    pub(super) fn room_for_document(&self, width: f32) -> f32 {
+    pub(in crate::workspace) fn room_for_document(&self, width: f32) -> f32 {
         self.dock(width).map_or(0., |v| v.maximum * zoom())
     }
     pub(in crate::workspace) fn layout_documents(&mut self, width: f32, agents: bool) -> f32 {

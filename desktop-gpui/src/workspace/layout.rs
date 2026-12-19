@@ -199,6 +199,15 @@ impl Studio {
         {
             return;
         }
+        if self.ws().agent_open(cx)
+            && self.ws().panel.is_none()
+            && !self.ws().time_overlay()
+            && self.room_for_document(w.fully_visible_bounds().size.width.into()) == 0.
+        {
+            // Let the drawer consume its own Escape, scrolling and Tab.
+            // Commands for the occluded conversation must not run here.
+            return;
+        }
         if self.compaction_key(k, w, cx) || self.nav_menu_key(k, w, cx) {
             return;
         }
@@ -552,9 +561,7 @@ impl Studio {
                 Page::Chats if ws.screen_open() => {
                     frame = frame.child(self.document_panel(true, cx))
                 }
-                Page::Chats if agent_panel.is_some() && width_doc == 0. => {
-                    frame = frame.children(agent_panel.take());
-                }
+
                 Page::Chats if ws.workflow_mode() => {
                     frame = frame.child(self.flow_page(available, w, cx))
                 }
@@ -612,6 +619,27 @@ impl Studio {
                     }),
             );
             root = root.child(middle);
+            if let Some(drawer) = agent_panel.take() {
+                let body = div()
+                    .w_full()
+                    .max_w(zoom_px(620.))
+                    .h_full()
+                    .occlude()
+                    .relative()
+                    .when_some(self.ws().inspect.as_ref(), |d, p| {
+                        d.child(p.bounds("agent-drawer".into()))
+                    })
+                    .child(drawer);
+                root = root.child(
+                    row()
+                        .absolute()
+                        .inset_0()
+                        .justify_end()
+                        .occlude()
+                        .bg(rgba(token_rgba("backdrop")))
+                        .child(body),
+                );
+            }
             root = root.children(self.document_over_chat(cx));
             if self.drawer {
                 root = root

@@ -10,14 +10,14 @@ const DISCLOSURE: Duration = Duration::from_millis(300);
 const END_SLOP: f32 = 2.;
 
 #[derive(Default)]
-pub(super) struct SeenEnd {
+pub(crate) struct SeenEnd {
     ranges: VecDeque<(Instant, f32)>,
     down: Option<Instant>,
     toggled: Option<Instant>,
 }
 
 impl SeenEnd {
-    pub(super) fn note(&mut self, max: f32, now: Instant) {
+    pub(crate) fn note(&mut self, max: f32, now: Instant) {
         if self
             .toggled
             .is_some_and(|then| now.saturating_duration_since(then) < DISCLOSURE)
@@ -41,11 +41,11 @@ impl SeenEnd {
             self.ranges.pop_front();
         }
     }
-    pub(super) fn down(&mut self, max: f32, now: Instant) {
+    pub(crate) fn down(&mut self, max: f32, now: Instant) {
         self.note(max, now);
         self.down = Some(now);
     }
-    pub(super) fn up(&mut self) {
+    pub(crate) fn up(&mut self) {
         self.down = None;
     }
     pub(super) fn moved(&mut self, delta: f32) {
@@ -53,11 +53,11 @@ impl SeenEnd {
             *range += delta;
         }
     }
-    pub(super) fn toggled(&mut self, now: Instant) {
+    pub(crate) fn toggled(&mut self, now: Instant) {
         self.ranges.clear();
         self.toggled = Some(now);
     }
-    pub(super) fn reached(&self, top: f32, now: Instant) -> bool {
+    pub(crate) fn reached(&self, top: f32, now: Instant) -> bool {
         let Some(asked) = self
             .down
             .filter(|when| now.saturating_duration_since(*when) <= CARRY)

@@ -8,6 +8,7 @@ mod reader;
 mod seen;
 pub(crate) use bar::Bar;
 pub(crate) use reader::Reader;
+pub(crate) use seen::SeenEnd;
 
 #[derive(Default)]
 pub(super) struct Glide {

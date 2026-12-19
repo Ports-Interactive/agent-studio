@@ -441,3 +441,148 @@ async fn a_redirected_windows_operation_requires_the_originating_wsl_connection(
     });
     assert!(mismatched.is_err());
 }
+
+struct BorrowingProfile {
+    directory: Directory,
+    fleet: Value,
+    state: crate::live_usage::LiveUsage,
+}
+
+impl BorrowingProfile {
+    fn new() -> Self {
+        let mut fleet = fleet();
+        fleet["connections"][0]["terminalLogin"] = json!(false);
+        for i in [0, 2] {
+            fleet["connections"][i]["id"] = json!(uuid::Uuid::new_v4().to_string());
+        }
+        Self {
+            directory: Directory::default(),
+            fleet,
+            state: Default::default(),
+        }
+    }
+
+    fn update(&mut self, index: usize, field: &str, value: Value) {
+        let mut edited = self.fleet.clone();
+        edited["connections"][index][field] = value;
+        self.directory.publish(&self.fleet, &edited);
+        self.fleet = edited;
+    }
+
+    fn profile(&self) -> profiles::Profile {
+        let profile = |n: usize| {
+            let id = self.fleet["connections"][n]["id"].as_str().unwrap();
+            profiles::Profile {
+                id: id.to_owned(),
+                provider: "codex".into(),
+                isolated: true,
+                permit: self.directory.permit(&self.fleet, &self.fleet, id).unwrap(),
+                ..Default::default()
+            }
+        };
+        let mut guest = profile(2);
+        let owner = profile(0);
+        guest.lender = managed_lender(
+            &self.fleet,
+            &guest.id,
+            &guest.permit,
+            Some(&owner.id),
+            |_| Ok(owner.clone()),
+        )
+        .unwrap();
+        guest
+    }
+
+    fn observe(
+        &self,
+        profile: &profiles::Profile,
+        event: &str,
+    ) -> Option<crate::live_usage::Update> {
+        let value = match event {
+            "in" => {
+                json!({"method":"account/updated","params":{"authMode":"chatgptAuthTokens","planType":"pro"}})
+            }
+            "out" => json!({"method":"account/updated","params":{"authMode":null,"planType":null}}),
+            "limits" => {
+                json!({"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":22,"windowDurationMins":300}}}})
+            }
+            _ => unreachable!(),
+        };
+        self.state
+            .observe(profile, "codex", &value, crate::usage::now())
+    }
+}
+
+impl Drop for BorrowingProfile {
+    fn drop(&mut self) {
+        self.directory.retain(|_| false);
+    }
+}
+
+#[test]
+fn wsl_live_meter_replacement_preserves_the_first_reading_in_both_orders() {
+    for limits_first in [true, false] {
+        let mut app = BorrowingProfile::new();
+        let first = app.profile();
+        crate::lending::fixture::lend(first.lender.as_ref().unwrap(), "old");
+        assert!(app.observe(&first, "in").is_none());
+        let old = app.observe(&first, "limits").unwrap();
+        app.update(0, "terminalLogin", json!(true));
+        app.update(0, "terminalLogin", json!(false));
+        assert!(app.state.snapshots().is_empty());
+        let current = app.profile();
+        crate::lending::fixture::lend(current.lender.as_ref().unwrap(), "new");
+        for event in if limits_first {
+            ["limits", "in"]
+        } else {
+            ["in", "limits"]
+        } {
+            let observed = app.observe(&current, event);
+            if event == "limits" {
+                let fresh = observed.unwrap();
+                assert_ne!(fresh.epoch, old.epoch);
+                assert_eq!(fresh.revision, 1);
+            } else {
+                assert!(
+                    observed.is_none(),
+                    "the new borrower inherited a different login's sign-in"
+                );
+            }
+            for stale in ["in", "out", "limits"] {
+                assert!(app.observe(&first, stale).is_none());
+            }
+        }
+        assert!(app.observe(&current, "in").is_none());
+        let snapshot = app.state.snapshots().pop().unwrap();
+        assert_eq!(snapshot.account_changed, 0);
+        assert_eq!(snapshot.snapshot.windows[0].used_percent, Some(22.));
+    }
+}
+
+#[test]
+fn wsl_live_meter_discards_retired_processes_but_keeps_usage_across_context_changes() {
+    for index in [0, 2] {
+        let mut app = BorrowingProfile::new();
+        let first = app.profile();
+        crate::lending::fixture::lend(first.lender.as_ref().unwrap(), "first");
+        assert!(app.observe(&first, "in").is_none());
+        let old = app.observe(&first, "limits").unwrap();
+        app.update(index, "sharedContext", json!("computer"));
+        let current = app.profile();
+        for event in ["in", "out", "limits"] {
+            assert!(
+                app.observe(&first, event).is_none(),
+                "accepted a retired process's {event} after a context change at index {index}"
+            );
+        }
+        assert!(app.observe(&current, "in").is_none());
+        let snapshot = app.state.snapshots().pop().unwrap();
+        assert_eq!(snapshot.epoch, old.epoch);
+        assert_eq!(snapshot.revision, old.revision);
+        assert_eq!(snapshot.snapshot.windows[0].used_percent, Some(22.));
+        // A genuinely changed loan under the same binding must still clear it.
+        crate::lending::fixture::lend(current.lender.as_ref().unwrap(), "second");
+        let changed = app.observe(&current, "in").unwrap();
+        assert!(changed.account_changed > 0 && changed.snapshot.windows.is_empty());
+    }
+}

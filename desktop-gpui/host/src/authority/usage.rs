@@ -1,10 +1,60 @@
 //! A login can outlive an individual CLI. The nonce is local to this
 //! process and identifies the same stream of usage updates until the login
 //! owner changes. It is independent of names, tools and context settings.
+use super::{profiles::Profile, Scope};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc,
+    Arc, Mutex,
 };
+
+impl Scope {
+    // Changing shared context retains the login's existing readings. The
+    // retired process may no longer change them, even from its last callback.
+    pub(crate) fn may_report(profile: &Profile) -> bool {
+        profile.permit.current()
+            && profile.permit.login().current()
+            && [profile.lender.as_deref(), profile.shared_source.as_deref()]
+                .into_iter()
+                .flatten()
+                .all(Self::may_report)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct BorrowedLogins(Mutex<HashMap<String, Borrowed>>);
+
+struct Borrowed {
+    login: UsageLogin,
+    account: Option<String>,
+}
+
+impl BorrowedLogins {
+    // A fresh assignment of an existing connection id has no preceding
+    // sign-in. Its first login announcement may arrive *after* its limits.
+    // Under an unchanged assignment a sign-out or changed loan is real.
+    pub(crate) fn own_sign_in(&self, profile: &Profile, account: Option<String>) -> bool {
+        let Ok(mut seen) = self.0.lock() else {
+            return false;
+        };
+        if !Scope::may_report(profile) {
+            return true;
+        }
+        let login = profile.permit.login();
+        let own = account.is_some()
+            && seen.get(&profile.id).is_none_or(|last| {
+                last.login.epoch("") != login.epoch("") || last.account == account
+            });
+        seen.insert(
+            profile.id.clone(),
+            Borrowed {
+                login: login.clone(),
+                account,
+            },
+        );
+        own
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UsageLogin(Option<Arc<Login>>);

@@ -21,7 +21,7 @@ static DIRECTORY: OnceLock<Directory> = OnceLock::new();
 mod lender;
 mod usage;
 pub(crate) use lender::{managed_lender, Loan};
-pub(crate) use usage::UsageLogin;
+pub(crate) use usage::{BorrowedLogins, UsageLogin};
 
 #[derive(Clone, Default)]
 pub(crate) struct Permit {

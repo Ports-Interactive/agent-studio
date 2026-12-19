@@ -263,6 +263,19 @@ fn pending_mcp(text: &mut String) {
 fn live_usage(text: &mut String) {
     checked(
         text,
+        "    borrowed: Mutex<HashMap<String, Option<String>>>,",
+        "    borrowed: crate::authority::BorrowedLogins,",
+    );
+    checked(
+        text,
+        r#"        self.borrowed.lock().is_ok_and(|mut borrowed| {
+            let last = borrowed.insert(profile.id.clone(), account.clone());
+            account.is_some() && last.is_none_or(|last| last == account)
+        })"#,
+        "        self.borrowed.own_sign_in(profile, account)",
+    );
+    checked(
+        text,
         r#"pub struct Update {"#,
         r#"pub struct Update {
     #[serde(skip)]
@@ -282,28 +295,29 @@ fn live_usage(text: &mut String) {
         text,
         r#"    fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
         r#"    pub(crate) fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {
-        let login = profile.permit.login();
-        if !login.current() {return None;}"#,
+        if !crate::authority::Scope::may_report(profile) {return None;}"#,
     );
     checked(
         text,
         r#"        self.update(&profile.id, provider, value, at)"#,
-        r#"        self.for_login(login, &profile.id, provider, value, at)"#,
+        r#"        self.for_profile(profile, provider, value, at)"#,
     );
     checked(
         text,
         r#"    fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
         r#"    #[cfg(test)]
     fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {
-        self.for_login(&Default::default(), connection, provider, value, at)
+        self.for_profile(&Profile { id:connection.into(), ..Default::default() }, provider, value, at)
     }
-    fn for_login(&self, login:&crate::authority::UsageLogin, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {"#,
+    fn for_profile(&self, profile:&Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {
+        let connection=profile.id.as_str();
+        let login=profile.permit.login();"#,
     );
     checked(
         text,
         r#"        let mut updates = self.updates.lock().ok()?;"#,
         r#"        let mut updates = self.updates.lock().ok()?;
-        if !login.current() {return None;}
+        if !crate::authority::Scope::may_report(profile) {return None;}
         if updates.get(connection).is_some_and(|old| !old.login.current()) {
             updates.remove(connection);
         }"#,
@@ -316,8 +330,11 @@ fn live_usage(text: &mut String) {
     );
     checked(
         text,
-        r#"            let _ = app.emit("studio-account-update", update);"#,
-        r#"            if update.login.current() {
+        r#"            app.state::<crate::usage::UsageState>()
+                .invalidate(&profile.id);
+            let _ = app.emit("studio-account-update", update);"#,
+        r#"            if update.login.current() && crate::authority::Scope::may_report(&profile) {
+                app.state::<crate::usage::UsageState>().invalidate(&profile.id);
                 let _ = app.emit("studio-account-update", update);
             }"#,
     );

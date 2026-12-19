@@ -112,6 +112,11 @@ fn parts<'a>(name: &'a str, provider: &str) -> (Option<&'static str>, Option<&'a
     (line, version)
 }
 
+/// The composer uses a CPU glyph instead of a print for an unknown family.
+pub fn has_model_print(name: &str, provider: &str) -> bool {
+    parts(name, provider).0.is_some()
+}
+
 fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
     // DirectWrite can choose the green emoji even with a text variation selector.
     if mark.starts_with('✳') {

@@ -1280,6 +1280,7 @@ try {
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--relay-lifecycle') ||
+    process.argv.includes('--remote-controls') ||
     process.argv.includes('--relay-jobs') ||
     process.argv.includes('--relay-versions') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
@@ -1485,6 +1486,7 @@ try {
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',
+        '--remote-controls',
         '--relay-jobs',
         '--relay-versions',
         '--viewer-handoff',

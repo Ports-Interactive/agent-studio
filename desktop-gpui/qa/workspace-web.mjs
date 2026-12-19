@@ -353,6 +353,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--remote-controls')) {
+        const { remoteControls } = await import('../src/administration/qa/remote-controls.mjs');
+        await remoteControls({ relay, name, desktop, press: button, shot: screen, state, page, until });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (replyJourney) {
         await replyJourney({
           name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,

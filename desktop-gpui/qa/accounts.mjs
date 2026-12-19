@@ -19,7 +19,7 @@ function connections(saved) {
   return { first, second: ids.find((c) => c !== first), claude };
 }
 
-function list({ state, page, input, press, until }) {
+export function list({ state, page, input, press, until }) {
   const scroll = scroller({ state, page, input }, 'connections-scroll');
   return async (key) => {
     const start = Date.now();

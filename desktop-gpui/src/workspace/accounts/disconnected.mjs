@@ -2,7 +2,8 @@
 // default. A disconnected draft must never follow an account label.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import { join } from 'node:path';
 
 export async function exercise(driver, choose) {
@@ -12,6 +13,24 @@ export async function exercise(driver, choose) {
   const [first, second] = initial.connections.filter(
     (row) => initial.accounts.find((account) => account.id === row.accountId)?.provider === 'codex',
   );
+  const preference = (name) =>
+    join(
+      profile,
+      'prefs-' +
+        createHash('sha256')
+          .update('local\0agent-studio.' + name)
+          .digest('hex') +
+        '.json',
+    );
+  const stored = (name) =>
+    existsSync(preference(name))
+      ? JSON.parse(JSON.parse(readFileSync(preference(name), 'utf8')))
+      : {};
+  const slots = () => stored('shown-limits');
+  const meters = () =>
+    Object.values(stored('usage-readings').readings ?? {})
+      .filter((r) => r.windows.length)
+      .map((r) => r.connectionId);
   const draftPath = join(profile, 'drafts.json');
   const rows = () =>
     existsSync(draftPath) ? JSON.parse(readFileSync(draftPath, 'utf8')).drafts : [];
@@ -58,9 +77,66 @@ export async function exercise(driver, choose) {
       assert.deepEqual(get(row.text)?.scratch, row.scratch);
     }
   };
+  await until(
+    (s) =>
+      s.usage.available &&
+      s.usage.limits &&
+      s.usage.cache &&
+      slots()[first.id] &&
+      slots()[second.id] &&
+      meters().includes(first.id) &&
+      meters().includes(second.id),
+    'Save the readings for both accounts',
+  );
+  const remove = async () => {
+    await choose('manage-' + second.id);
+    await press('disconnect-' + second.id);
+    await until((s) => !s.saving && s.controls['remove-connection'], 'Confirm disconnect');
+  };
   await press('connections');
-  await choose('manage-' + second.id);
-  await press('disconnect-' + second.id);
+  await remove();
+  const failure = join(profile, '..', 'cli', 'fail-save_workspace_patch');
+  assert(existsSync(join(profile, '..', 'cli', '.studio-recovery')));
+  writeFileSync(failure, '', { flag: 'wx' });
+  await press('remove-connection');
+  const failed = await until(
+    (s) => s.failedSave && !s.error && !s.accounts.saving && s.accounts.error && s.panel,
+    'Report the injected disconnect failure inside the account dialog',
+  );
+  assert(!existsSync(failure));
+  assert.equal(failed.accounts.count, 4);
+  assert.equal(failed.balance.selected, second.id);
+  assert(failed.usage.available && failed.usage.limits > 0);
+  assert.equal(remembered(), second.id);
+  assert(meters().includes(first.id) && meters().includes(second.id));
+  assert(slots()[first.id] && slots()[second.id]);
+  unchanged();
+  // Only the injected write above may leave a visible save failure, and
+  // only until that specific operation's Retry action has completed.
+  const retryTransition = async (predicate, what) => {
+    const end = Date.now() + 10000;
+    do {
+      const current = await until((s) => !s.error && (s.failedSave || predicate(s)), what);
+      assert.equal(current.accounts.count, 4);
+      assert.equal(current.balance.selected, second.id);
+      if (predicate(current)) return;
+      assert(current.failedSave);
+      await pause(24);
+    } while (Date.now() < end);
+    assert.fail(what);
+  };
+  await press('close-panel');
+  await retryTransition(
+    (s) => s.failedSave && !s.panel && s.controls['save-again'],
+    'Expose Retry for the failed disconnect',
+  );
+  await press('save-again');
+  await retryTransition((s) => !s.saving && !s.failedSave, 'Save the original connection on Retry');
+  assert.equal(remembered(), second.id);
+  assert.equal(saved().meta.fleet.connections.filter((c) => c.id === second.id).length, 1);
+  assert(state().usage.available && state().usage.limits > 0);
+  unchanged();
+  await remove();
   await press('remove-connection');
   await until(
     (s) => !s.panel && !s.saving && !s.accounts.saving && s.accounts.count === 3,
@@ -72,6 +148,14 @@ export async function exercise(driver, choose) {
     'The unsent draft moved to a different account',
   );
   assert.equal(state().draft, active.text.length);
+  assert.equal(state().usage.available, false, 'The removed login still has live readings');
+  assert.equal(state().usage.limits, 0);
+  await until(
+    (s) => s.usage.cache && !meters().includes(second.id) && !slots()[second.id],
+    'Remove only the disconnected usage cache',
+  );
+  assert(meters().includes(first.id));
+  assert(slots()[first.id]);
   assert.notEqual(
     remembered(),
     second.id,
@@ -120,6 +204,9 @@ export async function exercise(driver, choose) {
   // Introduce the same account label on another synthetic computer before
   // reopening. Place it first so a name-only lookup would pick it.
   assert(existsSync(join(profile, '.studio-qa')));
+  const previous = slots();
+  previous[second.id] = { provider: 'codex', limits: ['weekly'] };
+  writeFileSync(preference('shown-limits'), JSON.stringify(JSON.stringify(previous)));
   const index = join(profile, 'workspace.json');
   const data = JSON.parse(readFileSync(index, 'utf8'));
   const computerId = randomUUID();
@@ -143,6 +230,10 @@ export async function exercise(driver, choose) {
   await until(
     (s) => s.draft === recent.text.length && s.balance.selected === first.id,
     'Restore the newest connected draft',
+  );
+  await until(
+    (s) => s.usage.cache && !slots()[second.id] && slots()[first.id],
+    'Forget a stale disconnected meter on restore',
   );
   await restore(active);
   await restore(before);

@@ -121,12 +121,14 @@ impl Studio {
                 let ws = s.ws_mut();
                 let known = ws.known();
                 ws.usage.readings.restore_missing(cached);
-                ws.usage.readings.retain_connections(&known);
+                let dropped = ws.usage.readings.retain_connections(&known);
                 #[cfg(not(target_family = "wasm"))]
                 ws.local_workflow_usage();
                 if !ws.usage.dirty {
                     ws.usage.shown = previous;
                 }
+                let dropped_slots = ws.usage.shown.retain_connections(&known);
+                ws.usage.dirty |= dropped || dropped_slots;
                 ws.usage.cache = Some(store);
                 ws.balance.changed();
                 ws.report_changes(&[], cx);
@@ -147,7 +149,12 @@ impl Studio {
         #[cfg(not(target_family = "wasm"))]
         ws.usage.updates.retain(|id, _| accounts.contains_key(id));
         ws.balance.changed();
-        if ws.usage.readings.retain_connections(&accounts) {
+        let readings = ws.usage.readings.retain_connections(&accounts);
+        let slots = ws.usage.shown.retain_connections(&accounts);
+        if readings {
+            ws.report_changes(&[], cx);
+        }
+        if readings || slots {
             self.persist_usage(cx);
         }
     }

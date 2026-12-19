@@ -220,3 +220,28 @@ fn slot_layout_remembers_empty_readings_and_prunes_removed_connections() {
     let cached = ShownLimits::from_cache(&shown.cache());
     assert_eq!(cached.expected(Provider::Codex, "another"), Some(vec![]));
 }
+
+#[test]
+fn disconnect_drops_only_stale_limit_slots_without_waiting_for_another_sample() {
+    let mut shown = ShownLimits::from_cache(
+        r#"{
+            "removed":{"provider":"codex","limits":["weekly"]},
+            "kept":{"provider":"codex","limits":[]},
+            "replaced":{"provider":"claude","limits":["weekly"]}
+        }"#,
+    );
+    assert_eq!(
+        shown.expected(Provider::Codex, "new"),
+        Some(vec![LimitSlot::Weekly])
+    );
+    let known = std::collections::HashMap::from([
+        ("kept".into(), Provider::Codex),
+        ("replaced".into(), Provider::Gemini),
+    ]);
+    assert!(shown.retain_connections(&known));
+    assert!(!shown.retain_connections(&known));
+    let encoded: Value = serde_json::from_str(&shown.cache()).unwrap();
+    assert_eq!(encoded, json!({"kept":{"provider":"codex","limits":[]}}));
+    assert_eq!(shown.expected(Provider::Codex, "new"), Some(vec![]));
+    assert_eq!(shown.expected(Provider::Claude, "new"), None);
+}

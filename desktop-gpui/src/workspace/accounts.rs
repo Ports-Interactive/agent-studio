@@ -392,6 +392,8 @@ impl Studio {
                 return;
             }
             s.ws_mut().forget_connection(&c.id);
+            // A failed save rolls back with the account's readings intact.
+            s.prune_usage(cx);
             s.ws().workflow_catalog(cx);
             if s.ws().selected().is_none() && s.ws().connection() == c.id {
                 // An unsent draft is pinned to its original login. Even a

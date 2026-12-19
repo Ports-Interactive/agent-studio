@@ -26,6 +26,11 @@ export function stage(profile) {
       !existsSync(join(profile, '.studio-installed-clis')),
   );
   assert(!existsSync(file(profile)));
+  if (process.argv.includes('--disconnected-drafts')) {
+    const cli = join(profile, '..', 'cli');
+    assert.equal(realpathSync(cli), cli);
+    writeFileSync(join(cli, '.studio-recovery'), '', { flag: 'wx' });
+  }
   const target = home(profile);
   mkdirSync(target);
   for (const folder of ['.codex', '.claude', '.gemini']) mkdirSync(join(target, folder));

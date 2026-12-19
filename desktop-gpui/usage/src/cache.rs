@@ -251,6 +251,13 @@ impl ShownLimits {
     pub fn cache(&self) -> String {
         serde_json::to_string(&self.0).expect("serializable limit slots")
     }
+    /// Forget the removed login immediately, even if no account polls again.
+    pub fn retain_connections(&mut self, known: &HashMap<String, Provider>) -> bool {
+        let before = self.0.len();
+        self.0
+            .retain(|id, entry| known.get(id) == Some(&entry.provider));
+        self.0.len() != before
+    }
     pub fn expected(&self, provider: Provider, connection: &str) -> Option<Vec<LimitSlot>> {
         if let Some(existing) = self.0.get(connection) {
             return (existing.provider == provider).then(|| existing.limits.clone());

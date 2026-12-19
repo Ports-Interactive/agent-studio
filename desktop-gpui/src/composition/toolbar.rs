@@ -480,13 +480,41 @@ impl Studio {
         );
         let key = ws.key();
         let mut area = col().w(px(width)).gap(zoom_px(6.)).min_h_0();
-        if let Some(e) = ws.reason(ws.connection()) {
+        let setup = || {
+            row()
+                .relative()
+                .flex_none()
+                .gap(zoom_px(9.))
+                .px(zoom_px(12.))
+                .min_h(control_px(36.))
+                .when(phone, |d| d.mx(zoom_px(2.)))
+                .mb(zoom_px(4.))
+                .rounded(radius(10.))
+                .border_1()
+                .border_color(rgba(token_rgba("warning-border")))
+                .bg(rgba(token_rgba("warning-soft")))
+        };
+        if let Some(name) = ws.offline_computer() {
             area = area.child(
-                row()
-                    .gap(zoom_px(8.))
-                    .px(zoom_px(5.))
+                setup()
+                    .py(zoom_px(8.))
+                    .when_some(ws.inspect.as_ref(), |d, probe| {
+                        d.child(probe.bounds("offline-computer".into()))
+                    })
+                    .child(icon("laptop", 15., p.orange))
+                    .child(
+                        label(format!("{name} is offline."), 12., p.sub)
+                            .id("computer-unavailable")
+                            .role(Role::Status)
+                            .flex_1()
+                            .min_w_0(),
+                    ),
+            );
+        } else if let Some(e) = ws.reason(ws.connection()) {
+            area = area.child(
+                setup()
                     .child(icon("triangle-alert", 14., p.orange))
-                    .child(label(e, 12., p.sub).flex_1().min_w_0())
+                    .child(label(e, 12., p.sub).py(zoom_px(8.)).flex_1().min_w_0())
                     .child(
                         self.composer_button("fix", "Open Connections", cx, |s, w, cx| {
                             s.visit(Page::Connections, w, cx)

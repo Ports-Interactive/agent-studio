@@ -3,6 +3,11 @@
 use super::*;
 
 impl Workspace {
+    pub(in crate::workspace) fn offline_computer(&self) -> Option<&str> {
+        location::offline_name(&self.store.meta.fleet, self.computer_id(), |id| {
+            self.environment_online(id)
+        })
+    }
     pub(super) fn location_enabled(&self) -> bool {
         self.ready
             && self.selected().is_none()

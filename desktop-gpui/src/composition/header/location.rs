@@ -22,6 +22,44 @@ pub(super) fn view(environment: &Environment) -> &str {
 pub(super) fn computer_id<'a>(fleet: &'a Fleet, location: &'a Location) -> &'a str {
     target(fleet, location).map_or(&location.computer_id, view)
 }
+/// Same presentation IDs as the computer picker. Avoid constructing the
+/// picker and every computer's environment list on each composer redraw.
+pub(super) fn offline_name<'a>(
+    fleet: &'a Fleet,
+    current: &str,
+    online: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    if current.is_empty() {
+        return None;
+    }
+    let mut native = false;
+    let mut distributions = false;
+    for e in &fleet.environments {
+        if view(e) == current {
+            if online(&e.id) {
+                return None;
+            }
+            if e.computer_id != current {
+                return fleet
+                    .computers
+                    .iter()
+                    .any(|c| c.id == e.computer_id)
+                    .then_some(&e.name);
+            }
+            native = true;
+        } else if e.computer_id == current {
+            distributions = true;
+        }
+    }
+    if !native && distributions {
+        return None;
+    }
+    fleet
+        .computers
+        .iter()
+        .find(|c| c.id == current)
+        .map(|c| c.name.as_str())
+}
 pub(super) fn computers(fleet: &Fleet) -> Vec<Computer<'_>> {
     let mut result = Vec::new();
     for computer in &fleet.computers {
@@ -159,4 +197,44 @@ pub(super) fn remember(recent: &mut Vec<Location>, location: &Location) {
     let selected = key(location);
     recent.retain(|old| key(old) != selected);
     recent.insert(0, location.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fleet, computers, offline_name};
+    use serde_json::json;
+
+    #[test]
+    fn offline_matches_the_selected_computer_including_distributions() {
+        let mut fleet: Fleet = serde_json::from_value(json!({
+            "computers":[{"id":"pc","name":"Desktop"},{"id":"mac","name":"Laptop"},{"id":"bare","name":"Other"}],
+            "environments":[
+                {"id":"win","computerId":"pc","platform":"windows","name":"Windows"},
+                {"id":"old","computerId":"pc","platform":"linux","name":"Linux"},
+                {"id":"dist","computerId":"pc","platform":"wsl","discoveredOn":"win","name":"Ubuntu"},
+                {"id":"apple","computerId":"mac","platform":"macos","name":"macOS"}
+            ],
+            "accounts":[],"connections":[]
+        })).unwrap();
+        assert_eq!(
+            offline_name(&fleet, "pc", |id| id == "apple"),
+            Some("Desktop")
+        );
+        assert_eq!(offline_name(&fleet, "pc", |id| id == "old"), None);
+        assert_eq!(offline_name(&fleet, "dist", |_| false), Some("Ubuntu"));
+        for _ in 0..2 {
+            for live in ["win", "old", "dist", "apple", ""] {
+                for current in ["pc", "mac", "dist", "bare", "", "removed"] {
+                    let expected = computers(&fleet)
+                        .into_iter()
+                        .find(|c| c.id == current && !c.environments.iter().any(|e| e.id == live))
+                        .map(|c| c.name);
+                    assert_eq!(offline_name(&fleet, current, |id| id == live), expected);
+                }
+            }
+            fleet
+                .environments
+                .retain(|e| e.id != "win" && e.id != "old");
+        }
+    }
 }

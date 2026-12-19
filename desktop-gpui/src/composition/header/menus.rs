@@ -350,18 +350,22 @@ impl Menus {
         let offline = self.refresh(app, cx);
         let p = palette();
         let width = room / f32::from(zoom_px(1.));
-        let gap = if width < 360. { 3. } else { 6. };
-        let badge =
-            offline && width >= 50. * f32::from(ui_px(1.)) / zoom() + 3. * 31. + 4. * gap + 2.;
-        let left = (width
-            - 4. * gap
-            - 2.
-            - if badge {
-                f32::from(ui_px(50.)) / zoom()
-            } else {
-                0.
+        // Keep the selected computer, its state and the folder legible
+        // together. The action menu stays fixed beside the touch scroller.
+        let scroll = phone && offline;
+        let gap = if scroll || width < 360. { 3. } else { 6. };
+        // Three triggers and two one-pixel separators leave four gaps.
+        // The optional badge adds a fifth gap. Reserve its actual text in
+        // the selected face so the row never ellipsizes the state itself.
+        let available = width - 4. * gap - 2. / zoom();
+        let badge = offline
+            .then(|| {
+                let text =
+                    crate::controls::text_width_at_weight("Offline", 10., FontWeight::SEMIBOLD, w);
+                (text + 1.) / zoom() + 14.
             })
-        .max(1.);
+            .filter(|size| scroll || available >= size + gap + 3. * 31.);
+        let left = (available - badge.map_or(0., |size| size + gap)).max(1.);
         let labels = self.all().map(|list| {
             let label = list.picker.read(cx).selected().map_or_else(
                 || placeholder(list.field, list.current.borrow().is_empty()),
@@ -374,7 +378,11 @@ impl Menus {
         let extra = if phone { 70. } else { 60. };
         let desired =
             labels.map(|label| (label / zoom() + extra).min(f32::from(ui_px(237.)) / zoom()));
-        let widths = fit(left, desired);
+        let widths = if scroll {
+            labels.map(|label| (label / zoom() + 66.).min(f32::from(ui_px(150.)) / zoom()))
+        } else {
+            fit(left, desired)
+        };
         let mut row = row().min_w_0().max_w(px(room)).gap(zoom_px(gap));
         for (i, (list, width)) in self.all().into_iter().zip(widths).enumerate() {
             let size = size(
@@ -416,19 +424,60 @@ impl Menus {
                 })
                 .child(list.picker.clone());
             row = row.child(trigger);
-            if i == 0 && badge {
+            if i == 0
+                && let Some(size) = badge
+            {
                 row = row.child(
                     label("Offline", 10., p.orange)
-                        .min_w_0()
+                        .relative()
+                        .flex_none()
+                        .w(zoom_px(size))
+                        .text_center()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
                         .rounded_full()
-                        .px(zoom_px(6.))
+                        .line_height(ui_px(18.))
+                        .px(zoom_px(7.))
                         .bg(rgba(token_rgba("warning-soft")))
-                        .truncate(),
+                        .when_some(app.ws().inspect.as_ref(), |d, probe| {
+                            d.child(probe.bounds("offline-badge".into()))
+                        }),
                 );
             }
         }
-        row
+        if !scroll {
+            return row;
+        }
+        // Preserve the mask outside the moving child and leave the
+        // picker popovers anchored to their own scrolled triggers.
+        let mask = |right: bool| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(zoom_px(10.))
+                .when(right, |d| d.right_0())
+                .when(!right, |d| d.left_0())
+                .bg(linear_gradient(
+                    if right { 270. } else { 90. },
+                    linear_color_stop(rgb(p.bg), 0.),
+                    linear_color_stop(rgb(p.bg).alpha(0.), 1.),
+                ))
+        };
+        div()
+            .relative()
+            // A second header gap precedes the fill-space element.
+            .w(px((room - f32::from(zoom_px(8.))).max(1.)))
+            .flex_none()
+            .child(
+                row.id("offline-locations")
+                    .role(Role::Group)
+                    .aria_label("Computer, folder and agent")
+                    .w_full()
+                    .overflow_x_scroll(),
+            )
+            .child(mask(false))
+            .child(mask(true))
     }
 }
 fn fit(mut room: f32, desired: [f32; 3]) -> [f32; 3] {

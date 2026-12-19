@@ -27,8 +27,11 @@ pub(crate) struct Envelope {
     pub action: Action,
 }
 
+type Confirmation = Sender<std::result::Result<(), String>>;
+
 pub(crate) enum Action {
     User(Box<Command>),
+    Confirm(Confirmation),
     RetryRestore,
     Failed(Error),
     Poll,
@@ -465,6 +468,7 @@ impl Actor {
             ready_to_claim: false,
             running: self.running.clone(),
             waiting: 0,
+            confirmations: Vec::new(),
             dirty: None,
             drafts: None,
             draft_timer: false,
@@ -519,6 +523,7 @@ struct Session {
     replica: Replica,
     running: Running,
     waiting: u64,
+    confirmations: Vec<Confirmation>,
     dirty: Option<u64>,
     drafts: Option<u64>,
     draft_timer: bool,
@@ -550,6 +555,9 @@ fn chat(value: Arc<Value>) -> Result<Arc<Chat>> {
 
 impl Session {
     fn problem(&mut self, err: Error) {
+        for done in self.confirmations.drain(..) {
+            let _ = done.try_send(Err(err.to_string()));
+        }
         if self.failure.replace(err) == Some(err) {
             return;
         }
@@ -673,6 +681,31 @@ impl Session {
             Action::User(command) => *command,
             Action::RetryRestore => return Ok(()),
             Action::Failed(err) => return Err(err),
+            Action::Confirm(done) => {
+                if done.is_closed() {
+                    return Ok(());
+                }
+                // Keep accepting normal commands between revision conflicts.
+                // A pending streamed row may not be due until the next tick.
+                match self.poll(local, sequence).await {
+                    Err(err) => {
+                        let _ = done.try_send(Err(err.to_string()));
+                        return Err(err);
+                    }
+                    Ok(true) => self.gate.post(Action::Confirm(done)),
+                    Ok(false) if self.replica.pending() => {
+                        self.gate.after(75, Action::Confirm(done));
+                    }
+                    Ok(false) if self.waiting != 0 => {
+                        self.confirmations.retain(|previous| !previous.is_closed());
+                        self.confirmations.push(done);
+                    }
+                    Ok(false) => {
+                        let _ = done.try_send(Ok(()));
+                    }
+                }
+                return Ok(());
+            }
             Action::SaveDrafts => {
                 self.draft_timer = false;
                 Command::Flush
@@ -745,6 +778,9 @@ impl Session {
                 if self.waiting != 0 && id == self.waiting {
                     self.waiting = 0;
                     self.persist(local, sequence).await?;
+                    for done in self.confirmations.drain(..) {
+                        self.gate.post(Action::Confirm(done));
+                    }
                     #[cfg(not(target_family = "wasm"))]
                     self.dispatch_incoming();
                 }

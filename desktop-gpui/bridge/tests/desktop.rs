@@ -163,6 +163,14 @@ mod platform {
                     },
                     "cancel" => C::Cancel(message["id"].as_str().unwrap().into()),
                     "flush" => C::Flush,
+                    "confirm" => {
+                        let result = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap()
+                            .block_on(controller.flush_confirmed());
+                        print(json!({"kind":"confirmed","ok":result.is_ok()}));
+                        continue;
+                    }
                     _ => panic!("unknown test instruction"),
                 };
                 if controller.send(command).is_err() {

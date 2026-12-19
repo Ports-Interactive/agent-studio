@@ -268,4 +268,24 @@ impl Bridge {
     pub fn send(&self, command: Command) -> Result<(), String> {
         self.0.send(command)
     }
+
+    /// Complete a relay exchange after all previously queued edits, including
+    /// deferred streaming changes. The desktop must keep processing Changes
+    /// and SavedLocal while awaiting this. Cancelling the future stops retries.
+    pub async fn flush_confirmed(&self) -> Result<(), String> {
+        let generation = self.0.generation.load(Ordering::Acquire);
+        let (done, reply) = async_channel::bounded(1);
+        self.0
+            .send
+            .try_send(crate::Envelope {
+                generation,
+                action: crate::Action::Confirm(done),
+            })
+            .map_err(|_| "The workspace service has stopped.".to_owned())?;
+        let answer = reply.recv().await;
+        if self.0.generation.load(Ordering::Acquire) != generation {
+            return Err("The workspace changed while syncing.".to_owned());
+        }
+        answer.map_err(|_| "The workspace is disconnected.".to_owned())?
+    }
 }

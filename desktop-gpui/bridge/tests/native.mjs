@@ -11,6 +11,10 @@ try {
   peer = await desktop(server, process.argv[2]);
   const user = testDevice(server);
   const { environment, connection, seed } = peer;
+  const confirm = async () => {
+    peer.send({ op: 'confirm' });
+    return (await peer.wait('confirmed')).ok;
+  };
   await until(async () => (await user.call('v1/state/manifest')).chats[seed], 'desktop seed');
   const { meta } = await user.call('v1/state/meta');
   assert.equal(meta.fleet.connections[0].id, connection);
@@ -34,6 +38,8 @@ try {
     messages: [],
   };
   await write([incoming]);
+  assert.equal(await confirm(), true);
+  assert.equal((await peer.read(incoming.id)).baseline.title, incoming.title);
   const delta = await peer.wait('changes', (e) => e.upsert.includes(incoming.id));
   assert.ok(delta.changesId > 0);
   await until(async () => {
@@ -47,6 +53,8 @@ try {
 
   const draft = 'chat:' + incoming.id;
   peer.send({ op: 'draft', key: draft, text: 'One\nTwo' });
+  assert.equal(await confirm(), true);
+  assert.equal((await user.call('v1/drafts/read', { since: 0 })).drafts[0].text, 'One\nTwo');
   peer.send({ op: 'flush' });
   const receipt = await peer.wait('changes', (e) => e.drafts.some((d) => d.key === draft));
   assert.equal(receipt.drafts[0].shared, receipt.drafts[0].updatedAt);
@@ -146,13 +154,16 @@ try {
     return files.saved === null && files.baseline === null;
   }, 'durable removal');
   server.offline = true;
+  assert.equal(await confirm(), false);
   peer.send({ op: 'flush' });
   await peer.wait('phase', (e) => e.value === 'Reconnecting');
   server.offline = false;
+  assert.equal(await confirm(), true);
   peer.send({ op: 'flush' });
   await peer.wait('phase', (e) => e.value === 'Connected');
   peer.send({ op: 'logout' });
   await peer.wait('phase', (e) => e.value === 'Disconnected');
+  assert.equal(await confirm(), false);
   server.counts.clear();
   peer.pair();
   await peer.wait('ready');

@@ -11,6 +11,7 @@ pub(super) struct WindowLink {
     pub(super) hwnd: Option<isize>,
     updates: mpsc::Sender<(bool, Option<String>)>,
     pub(super) hidden: bool,
+    pub(super) probe: recovery::Probe,
     shows: u64,
     reloads: u64,
     reloading: bool,
@@ -30,6 +31,7 @@ impl WindowLink {
             Options::default()
         };
         let shell = Shell::start(path, options)?;
+        client.monitor_window();
         let rx = shell.events();
         let tx = events.clone();
         native::worker("window-events", move || {
@@ -42,17 +44,24 @@ impl WindowLink {
         let client = client.clone();
         let tx = events.clone();
         let (updates, changes) = mpsc::channel::<(bool, Option<String>)>();
+        let probe = recovery::Probe::default();
+        let worker_probe = probe.clone();
         native::worker("window-status", move || {
             let mut failing = false;
             while let Ok(next) = changes.recv() {
                 let (visible, chat) = changes.try_iter().last().unwrap_or(next);
+                client.report_memory(visible);
+                worker_probe.begin();
                 let reply = native::call(
                     &client,
                     "native_window",
                     json!({"visible":visible,"chat":chat}),
                 );
+                if worker_probe.answered() {
+                    let _ = tx.try_send(Signal::Answered);
+                }
                 if let Err(error) = reply {
-                    if !failing {
+                    if !failing && client.connected() {
                         let _ = tx.try_send(Signal::Platform(Event::Failure(error)));
                     }
                     failing = true;
@@ -66,10 +75,20 @@ impl WindowLink {
             hwnd: None,
             updates,
             hidden: false,
+            probe,
             shows: 0,
             reloads: 0,
             reloading: false,
         })
+    }
+    pub(super) fn heartbeat(
+        &self,
+        visible: bool,
+        id: Option<&str>,
+        detail: studio_platform::PageHealth,
+    ) {
+        self.shell.heartbeat_with(visible, id, detail);
+        let _ = self.updates.send((visible, id.map(str::to_owned)));
     }
     pub(super) fn report(&self) -> Value {
         json!({"attached":self.hwnd.is_some(),"restored":self.shows,"reloads":self.reloads,"activeChat":self.shell.open_chat().is_some(),"tray":self.shell.window_behavior().close_to_tray})
@@ -143,7 +162,7 @@ impl Studio {
                     .await;
                 if !matches!(
                     weak.update_in(app, |s, w, cx| {
-                        s.window_heartbeat(w);
+                        s.health_tick(w, cx);
                         s.refresh_ready(w, cx);
                         !s.ws().sync.closed
                     }),
@@ -167,8 +186,14 @@ impl Studio {
             let id = (ws.page == Page::Chats)
                 .then(|| ws.selected().map(|c| c.id.as_str()))
                 .flatten();
-            link.shell.heartbeat(visible, id);
-            let _ = link.updates.send((visible, id.map(str::to_string)));
+            link.heartbeat(
+                visible,
+                id,
+                studio_platform::PageHealth {
+                    focused: w.is_window_active(),
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -209,7 +234,10 @@ impl Studio {
 
     fn reload_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
-        if ws.sync.closing || ws.native.as_ref().is_none_or(|host| host.window.reloading) {
+        if ws.sync.closing
+            || ws.recovery.disconnected()
+            || ws.native.as_ref().is_none_or(|host| host.window.reloading)
+        {
             return;
         }
         ws.native.as_mut().expect("open").window.reloading = true;

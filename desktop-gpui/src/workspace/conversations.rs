@@ -399,6 +399,9 @@ impl Studio {
     ) {
         let id = run.chat.id.clone();
         let run_id = run.run_id.clone();
+        if self.ws().running.contains_key(&run_id) {
+            return;
+        }
         self.ws_mut().track_limit(&id);
         if !run.options.idle {
             if !self.ws().store.meta.list("snoozes").is_empty() {
@@ -433,7 +436,7 @@ impl Studio {
         self.ws().advertise();
         self.read_alerts(false, w, cx);
         self.observe_alerts(w, cx);
-        self.after_save(
+        self.before_turn(
             w,
             cx,
             Box::new(move |s, result, w, cx| {
@@ -492,6 +495,8 @@ impl Studio {
         #[cfg(not(target_family = "wasm"))]
         let result = if ws.running[&id].remote {
             ws.remote_run(run)
+        } else if ws.recovery.disconnected() {
+            Err(recovery::CLOSED.into())
         } else {
             ws.native
                 .as_ref()

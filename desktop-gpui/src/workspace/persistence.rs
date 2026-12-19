@@ -1,4 +1,18 @@
 use super::*;
+mod turn;
+
+impl Workspace {
+    pub(super) fn close_failed(&mut self) {
+        self.sync.closing = false;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.updates.cancel_exit();
+            if let Some(host) = &self.native {
+                host.window.shell.cancel_quit();
+            }
+        }
+    }
+}
 
 impl Studio {
     pub(super) fn flush_on_leave(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -70,6 +84,11 @@ impl Studio {
         callback: Callback,
     ) {
         let ws = self.ws_mut();
+        #[cfg(not(target_family = "wasm"))]
+        if ws.recovery.disconnected() {
+            callback(self, Err(recovery::CLOSED.into()), w, cx);
+            return;
+        }
         if let Some(e) = ws.sync.fault.clone() {
             callback(self, Err(e), w, cx);
             return;
@@ -94,6 +113,8 @@ impl Studio {
         }
         ws.sync.saving = None;
         #[cfg(not(target_family = "wasm"))]
+        ws.recovery.save_done();
+        #[cfg(not(target_family = "wasm"))]
         if result.is_ok()
             && let Err(e) = ws.saved_patch(rev)
         {
@@ -117,7 +138,7 @@ impl Studio {
             }
             Err(e) => {
                 ws.sync.fault = Some(e.clone());
-                ws.sync.closing = false;
+                ws.close_failed();
             }
         }
         let mut pending = std::mem::take(&mut ws.sync.wait);
@@ -125,6 +146,12 @@ impl Studio {
             .extract_if(.., |(r, _)| *r <= rev || result.is_err())
             .collect();
         ws.sync.wait = pending;
+        #[cfg(not(target_family = "wasm"))]
+        let result = if ws.recovery.disconnected() {
+            Err(recovery::CLOSED.to_owned())
+        } else {
+            result
+        };
         for (_, callback) in waiting {
             callback(self, result.clone().map(|_| Value::Null), w, cx);
         }
@@ -133,7 +160,7 @@ impl Studio {
     }
     pub(super) fn flush(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
-        if self.ws().sync.closed {
+        if self.ws().sync.closed || self.ws().recovery.disconnected() {
             return;
         }
         if !self.ws().ready {
@@ -147,6 +174,8 @@ impl Studio {
             let rev = patch.revision;
             ws.hydrated.writing(&patch);
             ws.sync.saving = Some(rev);
+            #[cfg(not(target_family = "wasm"))]
+            ws.recovery.saving();
             if ws.flows.is_some() || ws.reports.is_some() {
                 ws.sync.committed = Some(patch.clone());
             }
@@ -182,11 +211,15 @@ impl Studio {
             #[cfg(target_family = "wasm")]
             let result = ws.publish_drafts();
             match result {
-                Ok(true) => ws.sync.drafting = Some(rev),
+                Ok(true) => {
+                    ws.sync.drafting = Some(rev);
+                    #[cfg(not(target_family = "wasm"))]
+                    ws.recovery.drafting();
+                }
                 Ok(false) => ws.sync.drafted = rev,
                 Err(e) => {
                     ws.sync.draft_fault = Some(e);
-                    ws.sync.closing = false;
+                    ws.close_failed();
                 }
             }
         }
@@ -208,7 +241,7 @@ impl Studio {
             };
             let _ = ws.workflow_action(studio_workflow::WorkflowAction::Shutdown);
             if let Err(e) = host.close() {
-                ws.sync.closing = false;
+                ws.close_failed();
                 ws.sync.fault = Some(e);
             } else {
                 ws.sync.closed = true;
@@ -234,6 +267,9 @@ impl Studio {
             return false;
         }
         self.capture_draft(cx);
+        if self.ws().recovery.disconnected() {
+            return self.may_close_disconnected(cx);
+        }
         if self
             .ws()
             .native
@@ -246,6 +282,7 @@ impl Studio {
         self.update_on_quit(cx);
         self.ws_mut().sync.closing = true;
         self.retry_save(w, cx);
+        self.guard_draft_close(w, cx);
         false
     }
     pub(super) fn hydrate(&mut self, id: String, cx: &mut Context<Self>) {

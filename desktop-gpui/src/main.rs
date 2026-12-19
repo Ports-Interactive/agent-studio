@@ -445,7 +445,7 @@ impl Studio {
             }
             Act::Close => w.remove_window(),
             Act::Min => w.minimize_window(),
-            Act::Max => w.zoom_window(),
+            Act::Max => toggle_zoom(w),
             Act::OpenFile => self.open_file(None, cx),
             Act::New => self.add(
                 Chat::new("New conversation", self.chat().model, vec![]),
@@ -1010,6 +1010,28 @@ impl Render for Studio {
     }
 }
 
+/// GPUI's Windows zoom() always maximizes a visible window. Pointer
+/// events handled by Windows already toggle the caption area, but direct
+/// GPUI button activation (including keyboard input) needs a restore path.
+fn toggle_zoom(w: &Window) {
+    #[cfg(windows)]
+    if w.is_maximized() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_NORMAL, ShowWindowAsync};
+        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = HasWindowHandle::window_handle(w)
+            && let RawWindowHandle::Win32(frame) = handle.as_raw()
+        {
+            // SAFETY: this is our own live GPUI window. No pointers are
+            // retained or passed to another thread.
+            unsafe {
+                ShowWindowAsync(frame.hwnd.get() as _, SW_NORMAL);
+            }
+            return;
+        }
+    }
+    w.zoom_window();
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn profile_dir() -> Option<&'static std::path::Path> {
     use std::{path::PathBuf, sync::OnceLock};
@@ -1022,6 +1044,11 @@ fn profile_dir() -> Option<&'static std::path::Path> {
     })
     .as_deref()
 }
+
+// Reuse 1.x's system allocator and its Windows commit-pressure retry.
+#[cfg(windows)]
+#[global_allocator]
+static DESKTOP_ALLOCATOR: studio_host::memory::Patient = studio_host::memory::Patient;
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
@@ -1053,7 +1080,11 @@ fn main() {
                 }
             })
             .detach();
-            let mut dims = size(px(1440.), px(910.));
+            let mut dims = if workspace::demo() {
+                size(px(1440.), px(910.))
+            } else {
+                size(px(1380.), px(900.))
+            };
             if let Some(display) = cx.primary_display() {
                 let area = display.bounds().size;
                 dims.width = dims.width.min(area.width * 0.93);

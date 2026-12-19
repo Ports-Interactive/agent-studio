@@ -16,6 +16,7 @@ pub(super) struct Desktop {
     current: Option<Reading>,
     error: Option<String>,
     revision: u64,
+    generation: u64,
     package: u64,
     busy: bool,
     reading: bool,
@@ -52,6 +53,19 @@ impl Action {
 impl Desktop {
     pub(super) fn version(&self) -> Option<&str> {
         self.current.as_ref().map(|r| r.current_version.as_str())
+    }
+    pub(super) fn cancel_exit(&mut self) {
+        self.exit = None;
+    }
+    pub(super) fn retire(&mut self) {
+        // Never install a package or accept a late callback from the host
+        // generation that owned an old update intent.
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            generation: self.generation.wrapping_add(1),
+            package: self.package.wrapping_add(1),
+            ..Self::default()
+        };
     }
     fn ready(&self) -> bool {
         self.current
@@ -198,6 +212,7 @@ impl Studio {
         }
         let app = &mut ws.updates.app;
         let revision = app.revision;
+        let generation = app.generation;
         let reading = matches!(action, Action::Status);
         if reading {
             app.reading = true;
@@ -208,6 +223,9 @@ impl Studio {
         let (method, args) = action.wire();
         let done: Callback = Box::new(move |s, result, w, cx| {
             let app = &mut s.ws_mut().updates.app;
+            if app.generation != generation {
+                return;
+            }
             if reading {
                 app.reading = false;
             } else {
@@ -311,8 +329,7 @@ impl Studio {
 
     fn cancel_update(&mut self, error: String, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
-        ws.sync.closing = false;
-        ws.updates.app.exit = None;
+        ws.close_failed();
         ws.updates.app.error = Some(error.clone());
         self.warn(error, cx);
     }

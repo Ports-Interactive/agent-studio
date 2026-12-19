@@ -14,6 +14,14 @@ pub(super) struct Updates {
 }
 
 impl Updates {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn cancel_exit(&mut self) {
+        self.app.cancel_exit();
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn retire(&mut self) {
+        self.app.retire();
+    }
     fn version(&self) -> &str {
         #[cfg(not(target_family = "wasm"))]
         if let Some(current) = self.app.version() {

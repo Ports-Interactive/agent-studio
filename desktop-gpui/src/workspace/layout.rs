@@ -380,22 +380,38 @@ impl Studio {
         }
         for (id, area, glyph) in [
             ("Minimize", WindowControlArea::Min, "minus"),
-            ("Maximize", WindowControlArea::Max, "square"),
+            (
+                "Maximize",
+                WindowControlArea::Max,
+                if w.is_maximized() { "copy" } else { "square" },
+            ),
             ("Close", WindowControlArea::Close, "x"),
         ] {
             bar = bar.child(
-                self.action_base(id, id, cx, move |_s, w, _cx| match id {
-                    "Minimize" => w.minimize_window(),
-                    "Maximize" => w.zoom_window(),
-                    _ =>
-                    {
-                        #[cfg(not(target_family = "wasm"))]
-                        if _s.close_workspace(w, _cx) {
-                            w.remove_window();
+                self.action_base(
+                    id,
+                    if glyph == "copy" {
+                        "Restore window".to_string()
+                    } else {
+                        format!("{id} window")
+                    },
+                    cx,
+                    move |_s, w, _cx| match id {
+                        "Minimize" => w.minimize_window(),
+                        "Maximize" => crate::toggle_zoom(w),
+                        _ =>
+                        {
+                            #[cfg(not(target_family = "wasm"))]
+                            if _s.close_workspace(w, _cx) {
+                                w.remove_window();
+                            }
                         }
-                    }
-                })
+                    },
+                )
                 .window_control_area(area)
+                .tooltip(move |w, cx| {
+                    Tooltip::new(if glyph == "copy" { "Restore" } else { id }).build(w, cx)
+                })
                 .h_full()
                 .w(zoom_px(46.))
                 .rounded_none()
@@ -409,12 +425,15 @@ impl Studio {
                 })
                 .child(icon(
                     glyph,
-                    if id == "Maximize" { 13. } else { 16. },
+                    match id {
+                        "Maximize" => 14.,
+                        "Close" => 17.,
+                        _ => 16.,
+                    },
                     p.muted,
                 )),
             );
         }
-        let _ = w;
         bar
     }
     fn notice(&self, text: &str, retry: bool, cx: &Context<Self>) -> Div {
@@ -505,7 +524,16 @@ impl Studio {
             .overflow_hidden();
         #[cfg(windows)]
         {
-            root = root.capture_any_mouse_down(cx.listener(|s, _, _, _| s.reclaim_keyboard()));
+            root = root.capture_any_mouse_down(cx.listener(|s, _, _, _| {
+                s.ws().recovery.input();
+                s.reclaim_keyboard();
+            }));
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            root = root
+                .capture_key_down(cx.listener(|s, _: &KeyDownEvent, _, _| s.ws().recovery.input()))
+                .on_scroll(cx.listener(|s, _: &ScrollEvent, _, _| s.ws().recovery.input()));
         }
         let agents = self.ws().agent_open(cx);
         let mut width_doc = self.layout_documents(width, agents);
@@ -549,7 +577,13 @@ impl Studio {
             let mut frame = card(col().flex_1().h_full());
             let mut companion = None;
             let ws = self.ws();
-            if let Some(e) = ws.sync.fault.as_ref().or(ws.sync.draft_fault.as_ref()) {
+            #[cfg(not(target_family = "wasm"))]
+            let recovery = self.recovery_notice(cx);
+            #[cfg(target_family = "wasm")]
+            let recovery = None::<Div>;
+            if let Some(incident) = recovery {
+                frame = frame.child(incident);
+            } else if let Some(e) = ws.sync.fault.as_ref().or(ws.sync.draft_fault.as_ref()) {
                 frame = frame.child(self.notice(e, true, cx));
             } else if let Some(e) = ws.workflow_view().and_then(|v| v.read(cx).save_error()) {
                 frame = frame.child(self.notice(e, true, cx));
@@ -707,6 +741,8 @@ impl Studio {
             }
             root = root
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                    #[cfg(not(target_family = "wasm"))]
+                    s.ws().recovery.input();
                     if s.drag == 3 {
                         if e.pressed_button.is_none() {
                             s.end_split(false, cx)
@@ -753,7 +789,16 @@ impl Studio {
                             .w_full()
                             .gap(zoom_px(12.))
                             .child(mark(24., p.accent))
-                            .child(label(message, 14., p.sub)),
+                            .child(label(message, 14., p.sub))
+                            .when(self.ws().error.is_some(), |d| {
+                                d.child(self.pill(
+                                    "startup-retry",
+                                    "Retry",
+                                    false,
+                                    cx,
+                                    Self::retry_start,
+                                ))
+                            }),
                     ),
                 );
             }
@@ -828,6 +873,7 @@ impl Studio {
             #[cfg(not(target_family = "wasm"))]
             {
                 report["appUpdate"] = ws.app_updates_report(cx);
+                report["recovery"]=self.recovery_report();
             }
             report["accounts"]=json!({"saving":ws.accounts.saving,"color":ws.accounts.color,"linking":ws.accounts.link.is_some(),"error":ws.accounts.error.is_some(),"count":ws.store.meta.fleet.connections.len(),"colors":ws.store.meta.list("accountColors").len()});
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));

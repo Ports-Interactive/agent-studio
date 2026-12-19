@@ -315,12 +315,28 @@ impl Native {
             for item in start.missed {
                 emit(&tx, Signal::App("studio-peer-reply".into(), item));
             }
-            for (name, value) in start.incoming {
-                if tx.try_send(Signal::App(name, value)).is_err() {
-                    return;
-                }
+            Self::forward(tx, start.incoming);
+        })
+    }
+    fn forward(tx: Sender<Signal>, incoming: mpsc::Receiver<(String, Value)>) {
+        for (name, value) in incoming {
+            if tx.try_send(Signal::App(name, value)).is_err() {
+                return;
             }
-            emit(&tx, Signal::Disconnected);
+        }
+        emit(&tx, Signal::Disconnected);
+    }
+    pub(super) fn reconnect(&self, environment: String) -> Result<(), String> {
+        let client = self.client.clone();
+        let tx = self.events.clone();
+        worker("host-recovery", move || {
+            match client.reconnect(&environment) {
+                Ok(events) => {
+                    emit(&tx, Signal::Reconnected(Ok(())));
+                    Self::forward(tx, events);
+                }
+                Err(e) => emit(&tx, Signal::Reconnected(Err(e))),
+            }
         })
     }
     fn open(events: Sender<Signal>) -> Result<Startup, String> {
@@ -358,6 +374,18 @@ impl Native {
             }
             None => Client::start(path)?,
         };
+        let opened = Self::initialize(events, path, client.clone());
+        if opened.is_err() {
+            // Retry must not race the old profile writer on its way out.
+            client.shutdown();
+        }
+        opened
+    }
+    fn initialize(
+        events: Sender<Signal>,
+        path: &std::path::Path,
+        client: Client,
+    ) -> Result<Startup, String> {
         let incoming = client.events();
         let installation = call(&client, "get_installation", json!({}))?;
         let (mut store, warning) = read_workspace(&client)?;
@@ -460,7 +488,9 @@ impl Native {
         })
     }
     pub fn run(&self, run_id: String, prepared: Option<Run>) -> Result<(), String> {
-        let client = self.client.clone();
+        // Preparing an oversized conversation can outlive a failed host.
+        // Binding now prevents that call reaching a replacement child.
+        let client = self.client.port();
         let events = self.events.clone();
         worker("reply", move || {
             let result = (|| {

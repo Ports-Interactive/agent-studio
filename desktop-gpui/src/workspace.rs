@@ -44,6 +44,8 @@ mod probe;
 mod prose;
 mod providers;
 mod queue;
+#[cfg(not(target_family = "wasm"))]
+mod recovery;
 mod relay;
 mod repositories;
 mod revisions;
@@ -101,6 +103,10 @@ enum Signal {
     Closed,
     #[cfg(not(target_family = "wasm"))]
     Disconnected,
+    #[cfg(not(target_family = "wasm"))]
+    Reconnected(Result<(), String>),
+    #[cfg(not(target_family = "wasm"))]
+    Answered,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
@@ -160,6 +166,8 @@ pub(super) struct Workspace {
     drafts: Drafts,
     #[cfg(not(target_family = "wasm"))]
     native: Option<native::Native>,
+    #[cfg(not(target_family = "wasm"))]
+    recovery: recovery::Recovery,
     environment: String,
     link: relay::Link,
     prefs: settings::Preferences,
@@ -245,6 +253,8 @@ impl Workspace {
             drafts: Drafts::default(),
             #[cfg(not(target_family = "wasm"))]
             native: None,
+            #[cfg(not(target_family = "wasm"))]
+            recovery: Default::default(),
             environment: String::new(),
             link: Default::default(),
             prefs: Default::default(),
@@ -439,6 +449,7 @@ impl Studio {
         let (send, receive) = async_channel::unbounded();
         #[cfg(not(target_family = "wasm"))]
         {
+            self.ws_mut().recovery.startup = Some(send.clone());
             if let Err(e) = native::Native::start(send) {
                 self.ws_mut().error = Some(e);
             }
@@ -486,6 +497,7 @@ impl Studio {
                         warning,
                     } = *opened;
                     let ws = self.ws_mut();
+                    ws.recovery.startup = None;
                     ws.native = Some(native);
                     ws.store = store;
                     ws.assign_colors();
@@ -557,6 +569,13 @@ impl Studio {
             Signal::Saved(revision, result) => self.saved(revision, result, w, cx),
             Signal::DraftsSaved(rev, result) => {
                 #[cfg(not(target_family = "wasm"))]
+                {
+                    if self.ws().sync.drafting != Some(rev) {
+                        return;
+                    }
+                    self.ws_mut().recovery.draft_done();
+                }
+                #[cfg(not(target_family = "wasm"))]
                 if result.is_ok()
                     && let Err(e) = self
                         .ws_mut()
@@ -573,7 +592,7 @@ impl Studio {
                     }
                     Err(e) => {
                         state.draft_fault = Some(e);
-                        state.closing = false;
+                        self.ws_mut().close_failed();
                     }
                 }
                 self.flush(w, cx);
@@ -609,11 +628,11 @@ impl Studio {
                 w.remove_window();
             }
             #[cfg(not(target_family = "wasm"))]
-            Signal::Disconnected => {
-                if !self.ws().sync.closing {
-                    self.ws_mut().error = Some("The Agent Studio host closed.".into());
-                }
-            }
+            Signal::Disconnected => self.host_lost(w, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Reconnected(result) => self.host_restored(result, w, cx),
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Answered => self.ws_mut().recovery.answered(),
         }
         cx.notify();
     }

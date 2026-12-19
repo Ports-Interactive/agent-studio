@@ -272,7 +272,7 @@ impl Studio {
                             }
                             if s.ws().sync.closing {
                                 if let Some(error) = view.read(cx).save_error() {
-                                    s.ws_mut().sync.closing = false;
+                                    s.ws_mut().close_failed();
                                     s.warn(error.to_string(), cx);
                                 } else {
                                     s.flush(w, cx)

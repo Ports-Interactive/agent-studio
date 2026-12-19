@@ -20,6 +20,12 @@ impl Studio {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        // A call id belongs to one in-flight request, across both transports.
+        // Never replace an outstanding callback or issue a second side effect.
+        if self.ws().calls.contains_key(&id) {
+            done(self, Err("This request is already running.".into()), w, cx);
+            return;
+        }
         #[cfg(not(target_family = "wasm"))]
         let here = args["connectionId"]
             .as_str()
@@ -32,7 +38,9 @@ impl Studio {
             .unwrap_or(true);
         let ws = self.ws_mut();
         #[cfg(not(target_family = "wasm"))]
-        let result = if here {
+        let result = if here && ws.recovery.disconnected() {
+            Err(recovery::CLOSED.to_owned())
+        } else if here {
             ws.native
                 .as_ref()
                 .ok_or_else(|| "Host unavailable.".to_string())

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { preferences } from './preferences.mjs';
 
 export async function capacity({ profile, state, press, input, until, type, shot }) {
   assert(existsSync(join(profile, '.studio-qa')));
@@ -63,7 +64,12 @@ export async function capacity({ profile, state, press, input, until, type, shot
   await close();
   await press('settings');
   await until((s) => s.page === 'Settings', 'Open Settings');
-  end();
+  // Settings can extend past the reservation field, including release
+  // history. Scroll the actual gutter to the field instead of to the end.
+  const { show } = preferences({
+    press, input, until: async (...args) => { await until(...args); return state(); },
+  });
+  await show('pc-settings');
   await wait((_, s) => visible(s, 'settings', 42), 'Find hold duration');
   await hit('settings');
   input('down');

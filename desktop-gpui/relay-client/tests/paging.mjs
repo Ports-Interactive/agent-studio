@@ -207,6 +207,29 @@ export async function pagingRace({ page, server, call, login, chat, open }) {
     assert.equal(meta.codexInstructions, 'Final guidance');
     assert.equal(meta.claudeInstructions, 'Independent guidance');
     assert.equal(await call(page, 'pending'), false);
+    // Also edit a real answered chat. The shared run ID must not turn
+    // two independent renames into a silent last-write-wins update.
+    const answered = { ...chat('Answered'), titleStatus: 'generated' };
+    answered.messages[0].runId = randomUUID();
+    await persist(page, answered);
+    await call(page, 'poll');
+    assert.equal(await login(peer), 'ready');
+    const tabCount = await call(page, 'count');
+    const localName = 'First deliberate rename';
+    const otherName = 'Other deliberate rename';
+    await put(page, { ...answered, title: localName });
+    await persist(peer, { ...answered, title: otherName });
+    await call(page, 'save');
+    assert.equal(await call(page, 'title', answered.id), otherName);
+    const recovered = await call(page, 'find_title', localName + ' (conflict copy)');
+    assert(recovered && recovered !== answered.id);
+    assert.equal(await call(page, 'count'), tabCount + 1);
+    await call(page, 'poll');
+    assert.equal(await login(peer), 'ready');
+    assert.equal(await call(peer, 'title', recovered), localName + ' (conflict copy)');
+    const restored = await host.call('v1/state/chats', { ids: [recovered], full: [recovered] });
+    assert.equal(restored.chats[0].messages[0].runId, answered.messages[0].runId);
+    assert.equal(restored.chats[0].messages[0].status, 'complete');
     assert.equal(full(), prior);
   } finally {
     await peer.close();

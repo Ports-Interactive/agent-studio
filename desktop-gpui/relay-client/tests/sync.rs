@@ -343,6 +343,78 @@ async fn genuine_conflicts_get_safe_copies_while_two_steps_of_a_run_merge() {
 }
 
 #[tokio::test]
+async fn a_shared_run_keeps_explicit_renames_and_the_latest_reply() {
+    let server = Fixture::start();
+    let (host, mut a) = device(&server).await;
+    let (viewer, mut b) = device(&server).await;
+    let mut base = chat("Suggested");
+    let key = base["id"].as_str().unwrap().to_owned();
+    base["titleStatus"] = "generated".into();
+    base["titleSource"] = json!({"provider":"codex","model":"example"});
+    let response = id();
+    let run = id();
+    base["messages"].as_array_mut().unwrap().push(json!({
+        "id":response,"role":"assistant","status":"running","runId":run,
+        "createdAt":"2026-10-10T10:00:01.000Z","blocks":[{"type":"markdown","text":"First"}],
+    }));
+    a.put_chat(base.clone()).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    let renamed = |mut chat: Value, title: &str| {
+        chat["title"] = title.into();
+        chat["titleStatus"] = "generated".into();
+        chat.as_object_mut().unwrap().remove("titleSource");
+        chat
+    };
+    // One user rename alongside an update to the running reply. Both
+    // versions have titleStatus=generated, but only one is a user edit.
+    b.put_chat(renamed(base.clone(), "Chosen name")).unwrap();
+    settle(&mut b, &viewer).await;
+    let mut updated = base.clone();
+    updated["messages"][1]["blocks"][0]["text"] = "First paragraph".into();
+    a.put_chat(updated).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    let shared = a.chat(&key).unwrap();
+    assert_eq!(shared["title"], "Chosen name");
+    assert!(shared.get("titleSource").is_none());
+    assert_eq!(
+        shared["messages"][1]["blocks"][0]["text"],
+        "First paragraph"
+    );
+    assert_eq!(a.chats().count(), 1);
+    assert_eq!(b.chat(&key), Some(shared));
+
+    // Both authors rename the same chat, and only the host sees the
+    // latest stream event. The original continues. The copy cannot run.
+    let mut local = renamed(shared.clone(), "Desk");
+    local["messages"][1]["blocks"][0]["text"] = "First paragraph with detail".into();
+    let remote = renamed(shared.clone(), "Phone");
+    b.put_chat(remote).unwrap();
+    settle(&mut b, &viewer).await;
+    a.put_chat(local).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    assert_eq!(a.chats().count(), 2);
+    assert_eq!(b.chats().count(), 2);
+    for replica in [&a, &b] {
+        let original = replica.chat(&key).unwrap();
+        assert_eq!(original["title"], "Phone");
+        assert_eq!(original["messages"][1]["status"], "running");
+        assert_eq!(
+            original["messages"][1]["blocks"][0]["text"],
+            "First paragraph with detail"
+        );
+        let copy = replica.chats().find(|row| row["id"] != key).unwrap();
+        assert_eq!(copy["title"], "Desk (conflict copy)");
+        assert_eq!(copy["messages"][1]["status"], "cancelled");
+        assert_eq!(copy["messages"][1]["runId"], run);
+        assert_eq!(copy["messages"][1]["id"], response);
+        assert_eq!(a.chat(copy["id"].as_str().unwrap()), Some(copy));
+    }
+}
+
+#[tokio::test]
 async fn disconnected_drafts_converge_and_a_lost_write_receipt_does_not_duplicate_text() {
     let mut server = Fixture::start();
     let (a, mut first) = device(&server).await;

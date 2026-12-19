@@ -191,6 +191,21 @@ fn archived(v: &Value) -> bool {
     v["archived"] == true
 }
 
+fn title_from(chat: &mut Value, source: &Value) {
+    for key in ["title", "titleStatus", "titleSource"] {
+        copy_field(chat, source, key);
+    }
+}
+
+/// Both manual names and model-produced titles use "generated". Only a
+/// provider writes titleSource. A known ancestor distinguishes a rename
+/// from an unchanged name alongside a reply checkpoint.
+fn renamed(chat: &Value, base: &Value) -> bool {
+    chat["title"] != base["title"]
+        && chat["titleStatus"] == "generated"
+        && chat["titleSource"].is_null()
+}
+
 fn same_run(
     a: &Value,
     b: &Value,
@@ -279,9 +294,7 @@ fn same_run(
         copy_field(&mut chat, archive, "archived");
         copy_field(&mut chat, settings, "settings");
         if a["titleStatus"] != "generated" && b["titleStatus"] == "generated" {
-            for k in ["title", "titleStatus", "titleSource"] {
-                copy_field(&mut chat, b, k);
-            }
+            title_from(&mut chat, b);
         }
         if b["updatedAt"].as_str() > a["updatedAt"].as_str() {
             copy_field(&mut chat, b, "updatedAt");
@@ -498,7 +511,21 @@ pub(crate) fn choose(
             };
         }
         (Some(a), Some(b)) => {
-            if let Some(shared) = same_run(a, b, before, dead, false) {
+            if let Some(mut shared) = same_run(a, b, before, dead, false) {
+                if let Some(base) = before
+                    && a["title"] != b["title"]
+                    && renamed(b, base)
+                {
+                    // Keep the original run intact. When both names were
+                    // chosen deliberately, retain the local branch as a
+                    // non-running copy with the merged history.
+                    let other = renamed(a, base).then(|| copy(&shared));
+                    title_from(Arc::make_mut(&mut shared), b);
+                    return Choice {
+                        original: Some(settle(shared)),
+                        copy: other,
+                    };
+                }
                 return one(Some(shared));
             }
         }
@@ -545,6 +572,37 @@ mod tests {
         let v = result.original.unwrap();
         assert_eq!(v["messages"][0]["blocks"][0]["text"], "Different answer");
         assert_eq!(v["settings"]["model"], "next");
+    }
+    #[test]
+    fn model_titles_and_reply_progress_survive_a_single_rename_without_copies() {
+        let base = change(chat("First"), |v| v["titleStatus"] = "pending".into());
+        let generated = change(base.clone(), |v| {
+            v["title"] = "Suggestion".into();
+            v["titleStatus"] = "generated".into();
+            v["titleSource"] = json!({"provider":"codex","model":"example"});
+        });
+        for manual in [true, false] {
+            let edited = change(base.clone(), |v| {
+                if manual {
+                    v["title"] = "My name".into();
+                    v["titleStatus"] = "generated".into();
+                }
+                v["messages"][0]["status"] = "complete".into();
+                v["messages"][0]["blocks"][0]["text"] = "Final reply".into();
+            });
+            for (a, b) in [(&edited, &generated), (&generated, &edited)] {
+                let merged = merge(Some(base.clone()), Some(a.clone()), Some(b.clone()));
+                assert!(merged.copy.is_none());
+                let answer = merged.original.unwrap();
+                assert_eq!(
+                    answer["title"],
+                    if manual { "My name" } else { "Suggestion" }
+                );
+                assert_eq!(answer.get("titleSource").is_none(), manual);
+                assert_eq!(answer["messages"][0]["status"], "complete");
+                assert_eq!(answer["messages"][0]["blocks"][0]["text"], "Final reply");
+            }
+        }
     }
     #[test]
     fn deletion_beats_background_only() {

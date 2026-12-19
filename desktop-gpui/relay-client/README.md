@@ -136,6 +136,8 @@ Native checks cover multi-device jobs, cancellation, incremental transfer, confl
 
 `tests/paging.mjs` holds a page request while a second tab saves an unrelated draft. It checks that a three-page workspace needs exactly three page reads, that a real removal survives the same timing, and that a stale writer keeps newly cached edits. Each tab keeps pointers to locally pending rows while it edits, so its own previous offline save is a common ancestor. The test also covers two actual title edits producing a conflict copy, cancellation of an unpublished chat with a pending draft, saved removals and independent metadata changes.
 
+GPUI preserves deliberate renames when a chat has a shared run ID. In 1.x, a model title and a chosen title both carry `titleStatus: "generated"`. Only the former has `titleSource`. When the ancestor is known, one deliberate rename stays with the merged reply. Two different deliberate names retain the relay name on the active chat and the local name in a settled conflict copy. The native sync test checks an advancing live reply and the browser test checks two tabs editing a completed reply.
+
 ## Private workspace administration
 
 `Relay::administer` takes a typed `administration::Request`. Use `Read` on the current verified session. An administrator receives `Answer::List`. A member or an older relay without the endpoint yields `Answer::Hidden`. A temporary failure suspends writes until the next successful role check. Dropping the verified session invalidates a pending response.

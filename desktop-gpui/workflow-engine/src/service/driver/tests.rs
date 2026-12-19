@@ -2,6 +2,7 @@ use super::*;
 use studio_domain::{Account, Block, Connection, Environment};
 use studio_relay::ConnectionStatus;
 mod mission;
+mod reviews;
 
 const NOW: u64 = 1_800_000_000_000;
 

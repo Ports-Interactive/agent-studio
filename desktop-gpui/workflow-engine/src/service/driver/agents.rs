@@ -79,26 +79,49 @@ impl Driver {
         if limited {
             step.resume = Some(true);
         }
-        let mut title = &chat.title;
-        if let Some(agent) = self
+        self.request(
+            index,
+            "switchAccount",
+            json!({"conversationId":chat.id,"connectionId":id}),
+            StepOp::Switch { connection: id },
+        );
+        true
+    }
+
+    /// Both hosts publish the saved chat before answering the request. Announce
+    /// only that switch, never a failed save or a stale reply from an older edit.
+    pub(super) fn switched(
+        &mut self,
+        host: &Host<'_>,
+        index: usize,
+        connection: String,
+    ) -> Result<(), String> {
+        let chat = self.run.activations[index]
+            .conversation_id
+            .as_deref()
+            .and_then(|id| host.chat(id))
+            .filter(|c| c.settings.connection_id.as_ref() == Some(&connection))
+            .ok_or("The chat’s account changed before the step could continue.")?;
+        let title = if let Some(agent) = self
             .run
             .agents
             .iter_mut()
             .find(|a| a.conversation_id == chat.id)
         {
-            agent.connection_id = Some(id.clone());
+            agent.connection_id = Some(connection.clone());
             agent.revision += 1;
-            title = &agent.title;
-        }
-        let message = format!("{title} continues on {}", host.account_name(&id));
+            agent.title.as_str()
+        } else {
+            self.label(index)
+        };
+        let message = format!("{title} continues on {}", host.account_name(&connection));
         self.event("account", message, Some(index));
-        self.request(
-            index,
-            "switchAccount",
-            json!({"conversationId":chat.id,"connectionId":id}),
-            StepOp::Switch,
-        );
-        true
+        // The pending activation already spent its attempt. Readiness checks and
+        // account changes leave the step's configured retry count untouched.
+        let step = self.update(index);
+        step.status = "queued".into();
+        step.wait_for = Some("ready".into());
+        Ok(())
     }
 
     pub(super) fn settle_agent(&mut self, id: &str, status: &str, wait: Option<String>) {

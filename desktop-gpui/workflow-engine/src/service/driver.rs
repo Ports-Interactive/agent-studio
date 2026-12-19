@@ -34,7 +34,9 @@ enum StepOp {
         wait: bool,
         steering: Option<String>,
     },
-    Switch,
+    Switch {
+        connection: String,
+    },
     StartJob {
         environment: String,
     },
@@ -317,10 +319,9 @@ impl Driver {
                     self.settle_agent(&id, "running", None);
                 }
             }
-            StepOp::Switch => {
+            StepOp::Switch { connection } => {
                 result?;
-                let activation = self.update(index);
-                activation.status = "queued".into();
+                self.switched(host, index, connection)?;
             }
             StepOp::Child => {
                 let id = self.run.activations[index]

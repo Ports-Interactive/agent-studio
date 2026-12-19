@@ -3,12 +3,6 @@
 use super::*;
 
 impl Workspace {
-    fn chat_limits(&self) -> &[quota::LimitUse] {
-        self.reports
-            .as_ref()
-            .map_or(&[], |r| r.estimates.chat(&self.active))
-    }
-
     pub(super) fn chat_share(&self, window: &LimitWindow) -> f64 {
         let Some(used) = window.used_percent else {
             return 0.;
@@ -23,7 +17,17 @@ impl Workspace {
             settings.provider,
             None,
         );
-        quota::window_share(self.chat_limits(), &owner.key, window)
+        let Some(ledger) = self
+            .reports
+            .as_ref()
+            .and_then(|r| r.estimates.by_chat.get(&self.active))
+        else {
+            return 0.;
+        };
+        self.usage
+            .shares
+            .borrow_mut()
+            .for_window(ledger, owner.key, window)
             .min(used)
             .max(0.)
     }

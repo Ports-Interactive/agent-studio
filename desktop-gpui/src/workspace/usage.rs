@@ -11,7 +11,9 @@ mod cache;
 mod changes;
 pub(super) mod continuation;
 mod credit;
+mod measurement;
 mod ownership;
+mod shares;
 mod spend;
 mod view;
 
@@ -22,6 +24,8 @@ pub(super) struct Usage {
     plans: continuation::Plans,
     pub(super) shown: ShownLimits,
     ownership: ownership::Ownership,
+    shares: std::cell::RefCell<shares::Shares>,
+    context: std::cell::RefCell<measurement::Measurements>,
     pending: HashMap<String, Poll>,
     errors: HashMap<String, (String, String)>,
     cache: Option<device_prefs::Store>,
@@ -75,6 +79,7 @@ impl Workspace {
         let windows = self.limits_for(settings, snap.as_ref());
         json!({"checking":self.checking(settings),"error":self.usage_error(settings).is_some(),
             "limits":windows.iter().filter(|w|w.used_percent.is_some()).count(),
+            "exhausted":windows.iter().any(|w|w.used_percent.is_some_and(|p|p>=100.)),
             "kept":snap.as_ref().is_some_and(|v|v.kept),
             "controls":self.control_probe(snap.as_ref()),
             "chatSpend":self.spend().and_then(Result::ok),

@@ -3,6 +3,9 @@ use quota::{
     ContextReading, PaceGuide, PaceState, PaceTone, QuotaPace, compact_tokens, percentage,
 };
 
+mod gauge;
+use gauge::Gauge;
+
 const BAR_HEIGHT: f32 = 4.;
 
 fn ink(tone: PaceTone) -> u32 {
@@ -102,7 +105,7 @@ fn density(width: f32, count: usize, resting: bool) -> Density {
     }
 }
 fn context_text(context: &ContextReading, layout: Density) -> String {
-    match (context.reported, context.capacity) {
+    match (context.reported, context.capacity.filter(|&n| n > 0)) {
         (Some(n), Some(total)) if layout == Density::Stacked => {
             format!("{}/{}", compact_tokens(n), compact_tokens(total))
         }
@@ -199,16 +202,9 @@ impl Workspace {
         )
     }
     pub(in crate::workspace) fn selected_context_window(&self) -> Option<u64> {
-        self.context_reading(self.reading(self.settings()).as_ref())
+        self.measured(self.reading(self.settings()).as_ref())
+            .0
             .capacity
-    }
-    fn context_reading(&self, snap: Option<&UsageSnapshot>) -> ContextReading {
-        quota::measured_context(
-            self.selected(),
-            self.settings(),
-            self.model().unwrap_or(&Value::Null),
-            snap,
-        )
     }
 }
 
@@ -240,31 +236,39 @@ impl Studio {
         let settings = ws.settings();
         let reading = ws.reading(settings);
         let snap = reading.as_ref();
-        let context = ws.context_reading(snap);
-        let health = quota::context_pace(ws.selected(), settings, &context);
+        let (context, health) = ws.measured(snap);
         let limits = ws.limits_for(settings, snap);
         let layout = density(
             width / f32::from(ui_px(1.)),
             limits.len() + 1,
             resting || keyboard,
         );
-        let mut items = vec![Meter::context(&context, health.tone, layout)];
+        let mut items = vec![Gauge::context(&context, &health, layout)];
         let now = millis();
         for window in limits {
-            items.push(Meter::limit(
+            let stale = ws.usage_error(settings).is_some()
+                || snap.is_some_and(|s| s.kept)
+                || quota::is_stale(snap, &window, now, ws.renewing(settings));
+            items.push(Gauge::limit(
                 &window,
                 &ws.pace(settings, &window, snap, now),
                 layout,
+                now,
+                stale,
+                ws.chat_share(&window),
             ));
         }
+        // Preserve the single, generously sized hit target at all zoom levels.
+        // Its name also serves readers which flatten progress bars in buttons.
         let name = items
             .iter()
-            .map(|m| format!("{} {}", m.name, m.value))
+            .map(Gauge::summary)
             .collect::<Vec<_>>()
             .join(", ");
         self.action("usage-strip", name, cx, |s, w, cx| {
             s.show_panel(Panel::Usage, w, cx)
         })
+        .aria_expanded(ws.panel == Some(Panel::Usage))
         .w_full()
         .gap(zoom_px(if phone {
             8.
@@ -292,7 +296,13 @@ impl Studio {
                 .py(zoom_px(4.))
                 .when(phone, |d| d.mb(zoom_px(10.)))
         })
-        .children(items.into_iter().map(|m| m.draw(layout)))
+        .children(items.into_iter().enumerate().map(|(index, m)| {
+            m.draw(
+                format!("usage-strip-{index}").into(),
+                layout,
+                Role::ProgressIndicator,
+            )
+        }))
     }
 
     pub(in crate::workspace) fn usage_row(
@@ -350,8 +360,9 @@ impl Studio {
                     d.child(spinning(self.motion, p.muted).size(control_px(12.)))
                 })
                 .child(
-                    label(state, 11.5, p.muted)
+                    label(state.clone(), 11.5, p.muted)
                         .id(SharedString::from(format!("usage-state-{id}")))
+                        .aria_label(state)
                         .role(Role::Status),
                 ),
         );
@@ -361,36 +372,14 @@ impl Studio {
             for (index, win) in windows.into_iter().enumerate() {
                 let pace =
                     quota::quota_pace(&win, snap, now, error.is_some(), ws.renewing(&settings));
-                let meter = Meter::limit(&win, &pace, Density::Strip);
-                let description = if win.used_percent.is_some() {
-                    let rule = if pace.guide.is_some() {
-                        format!(", {}", quota::recommendation(&pace, now))
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "{}{}{}",
-                        meter.value,
-                        rule,
-                        if stale { ", last reported" } else { "" }
+                let bar = Gauge::limit(&win, &pace, Density::Strip, now, stale, 0.)
+                    .draw(
+                        format!("usage-limit-{id}-{index}").into(),
+                        Density::Strip,
+                        Role::ProgressIndicator,
                     )
-                } else {
-                    "Checking usage".to_owned()
-                };
-                let bar = meter
-                    .draw(Density::Strip)
                     .w_full()
-                    .flex_none()
-                    .id(SharedString::from(format!("usage-limit-{id}-{index}")))
-                    .role(Role::ProgressIndicator)
-                    .aria_min_numeric_value(0.)
-                    .aria_max_numeric_value(100.)
-                    .when_some(win.used_percent, |d, v| {
-                        d.aria_numeric_value(v.clamp(0., 100.))
-                    })
-                    .aria_label(format!("{} limit used", win.label))
-                    .aria_value(description)
-                    .aria_description(format!("{} {}", pace.detail, pace.advice));
+                    .flex_none();
                 let mut cell = col().min_w_0().gap(zoom_px(5.)).child(bar);
                 if win.used_percent.is_some() {
                     let mut meta = row()
@@ -643,47 +632,8 @@ impl Studio {
         let now = millis();
         let reading = ws.reading(settings);
         let snap = reading.as_ref();
-        let health = ws.context_reading(snap);
-        let pace = quota::context_pace(ws.selected(), settings, &health);
-        let mut summary = col()
-            .w_full()
-            .gap(zoom_px(8.))
-            .child(
-                row()
-                    .w_full()
-                    .child(title("Context", 13., p.txt))
-                    .child(fill_space())
-                    .child(label(context_text(&health, Density::Strip), 12., p.sub)),
-            )
-            .child(track(health.percent, ink(pace.tone), None, 6.));
-        if health.reported.is_none() {
-            summary = summary.child(label(health.unavailable_reason, 12., p.muted));
-        } else {
-            let mut status = pace.label.into();
-            if let Some(n) = pace.remaining_tokens {
-                status = format!(
-                    "{} · {} tokens {}",
-                    pace.label,
-                    compact_tokens(n),
-                    if health.compact_at.is_some() {
-                        "until compaction"
-                    } else {
-                        "left"
-                    }
-                );
-            }
-            summary = summary.child(label(status, 12., ink(pace.tone)));
-            if let Some(tokens) = pace.growth_per_reply {
-                let mut text = format!(
-                    "{} tokens per reply",
-                    compact_tokens(tokens.round().max(0.) as u64)
-                );
-                if let Some(n) = pace.replies_to_warning {
-                    text.push_str(&format!(" · ~{n} replies left"));
-                }
-                summary = summary.child(label(text, 12., p.muted));
-            }
-        }
+        let (health, pace) = ws.measured(snap);
+        let summary = gauge::context_summary(ws, &health, &pace);
         let mut panel = col()
             .w_full()
             .gap(zoom_px(14.))
@@ -705,22 +655,24 @@ impl Studio {
             );
         }
         if let Some(e) = ws.usage_error(settings) {
-            info = info.child(label(e.to_owned(), 12., p.orange));
+            info = info.child(
+                label(e.to_owned(), 12., p.orange)
+                    .id("usage-warning")
+                    .role(Role::Status)
+                    .aria_label(e.to_owned()),
+            );
         } else if ws.checking(settings) {
             info = info.child(label("Checking…", 12., p.muted));
         }
-        for win in ws.limits_for(settings, snap) {
+        let failed = ws.usage_error(settings).is_some();
+        let mut stale = failed || snap.is_some_and(|s| s.kept);
+        for (index, win) in ws.limits_for(settings, snap).into_iter().enumerate() {
             let pace = ws.pace(settings, &win, snap, now);
             let share = ws.chat_share(&win);
-            let mut description = win.used_percent.map_or_else(
-                || "Checking usage".into(),
-                |used| format!("{} used", percentage(used)),
-            );
-            if share > 0. {
-                description.push_str(&format!(". This chat {}.", quota::share_label(share)));
-            }
-            let old = snap.is_some_and(|s| s.kept)
+            let old = failed
+                || snap.is_some_and(|s| s.kept)
                 || quota::is_stale(snap, &win, now, ws.renewing(settings));
+            stale |= old;
             let mut card = col()
                 .w_full()
                 .gap(zoom_px(7.))
@@ -729,41 +681,27 @@ impl Studio {
                 .bg(rgb(p.layer))
                 .rounded(radius(9.))
                 .child(
-                    Meter::limit(&win, &pace, Density::Strip)
-                        .draw(Density::Strip)
+                    Gauge::limit(&win, &pace, Density::Strip, now, old, share)
+                        .draw(
+                            format!("panel-limit-{index}").into(),
+                            Density::Strip,
+                            Role::Meter,
+                        )
                         .w_full()
-                        .flex_none()
-                        .relative()
-                        .when(share > 0., |d| {
-                            d.child(
-                                spend::share_pattern()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left(relative(fraction(
-                                        win.used_percent.unwrap_or_default() - share,
-                                    )))
-                                    .w(relative(fraction(share)))
-                                    .min_w(zoom_px(2.))
-                                    .h(zoom_px(4.))
-                                    .rounded_full(),
-                            )
-                        })
-                        .id(SharedString::from(format!("panel-limit-{}", win.id)))
-                        .role(Role::ProgressIndicator)
-                        .aria_label(format!("{} limit used", win.label))
-                        .aria_min_numeric_value(0.)
-                        .aria_max_numeric_value(100.)
-                        .when_some(win.used_percent, |d, v| {
-                            d.aria_numeric_value(v.clamp(0., 100.))
-                        })
-                        .aria_value(description)
-                        .aria_description(format!("{} {}", pace.detail, pace.advice)),
+                        .flex_none(),
                 )
                 .child(
                     row()
                         .flex_wrap()
                         .gap(zoom_px(6.))
-                        .when(old, |d| d.child(label("Last reported", 11., p.orange)))
+                        .when(old && snap.is_some(), |d| {
+                            d.child(
+                                label("Last reported", 11., p.orange)
+                                    .id("last-reported")
+                                    .role(Role::Label)
+                                    .aria_label("Last reported"),
+                            )
+                        })
                         .child(label(quota::reset_label(&win.resets_at, now), 12., p.sub)),
                 );
             if share > 0. {
@@ -792,19 +730,40 @@ impl Studio {
                         .child(title(pace.label, 12., ink(pace.tone)))
                         .child(label(quota::recommendation(&pace, now), 12., p.muted)),
                 );
-                if let Some(allowance) = pace.allowance {
-                    card = card.child(label(
-                        format!("{} per {} left", percentage(allowance), pace.allowance_unit),
-                        12.,
-                        p.sub,
-                    ));
+                if pace.state == PaceState::Exhausted {
+                    card = card.child(
+                        label(pace.advice, 12., ink(pace.tone))
+                            .id("limit-advice")
+                            .role(Role::Label)
+                            .aria_label(pace.advice),
+                    );
+                } else if let Some(allowance) = pace.allowance {
+                    let budget =
+                        format!("Budget {}/{}", percentage(allowance), pace.allowance_unit);
+                    card = card.child(
+                        label(budget.clone(), 12., p.sub)
+                            .id("limit-budget")
+                            .role(Role::Label)
+                            .aria_label(budget),
+                    );
                 }
             }
+            let id = SharedString::from(format!("limit-detail-{index}"));
+            let card = card
+                .id(id.clone())
+                .role(Role::Group)
+                .aria_label(format!("{} usage", win.label))
+                .when_some(ws.inspect.as_ref(), |d, probe| d.child(probe.bounds(id)));
             info = info.child(card);
         }
         info = info.children(ws.spend_card());
         if let Some(credits) = quota::credit_reading(settings.provider, snap) {
-            info = info.child(pair("Credits", credits.value));
+            let label = if stale && snap.is_some() {
+                "Credits · Last reported"
+            } else {
+                "Credits"
+            };
+            info = info.child(pair(label, credits.value));
             for line in credits.rows {
                 info = info.child(pair(line.label, line.value));
             }
@@ -828,12 +787,15 @@ impl Studio {
         )
     }
 }
-fn pair(key: &'static str, value: String) -> Div {
+fn pair(key: &'static str, value: String) -> Stateful<Div> {
     let p = palette();
     row()
         .w_full()
         .gap(zoom_px(10.))
         .flex_wrap()
+        .id(key)
+        .role(Role::Label)
+        .aria_label(format!("{key} {value}"))
         .child(label(key, 12., p.muted))
         .child(fill_space())
         .child(title(value, 12., p.sub))

@@ -53,6 +53,9 @@ pub(super) struct Controls {
     owner: Option<String>,
     fields: Vec<Editor>,
     saving: Option<Field>,
+    // One deadline per visible detail panel. Dropping the task on navigation
+    // also cancels the timer, even when the chat's cache lasts an hour.
+    cache_wake: Option<(u64, gpui_kit::Task<()>)>,
     error: Option<(Field, &'static str)>,
     #[cfg(not(target_family = "wasm"))]
     watcher: Option<gpui_kit::Task<()>>,
@@ -112,6 +115,21 @@ impl Controls {
 }
 
 impl Workspace {
+    fn prompt_cache(&self) -> Option<sizes::Cache> {
+        let chat = self.selected()?;
+        sizes::cache(chat, self.own_turns(&chat.id))
+    }
+    fn cache_label(&self, expires: u64, now: u64) -> String {
+        if expires <= now {
+            "Prompt cache expired".to_owned()
+        } else {
+            format!(
+                "Prompt cache until {}",
+                self.calendar.time(&domain::iso(expires))
+            )
+        }
+    }
+
     fn compact_editor(&self, field: Field, cx: &App) -> Option<&Editor> {
         self.compaction.get(field).filter(|e| {
             field.visible(self)
@@ -124,7 +142,40 @@ impl Workspace {
 }
 
 impl Studio {
+    fn watch_cache_expiry(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        let cache = if ws.ready && ws.panel == Some(Panel::Usage) {
+            ws.prompt_cache()
+                .map(|c| c.expires())
+                .filter(|&at| at > millis())
+        } else {
+            None
+        };
+        if ws.compaction.cache_wake.as_ref().map(|(at, _)| *at) == cache {
+            return;
+        }
+        self.ws_mut().compaction.cache_wake = cache.map(|expires| {
+            let timer = cx.spawn_in(w, async move |weak, app| {
+                loop {
+                    let remaining = expires.saturating_sub(millis());
+                    if remaining == 0 {
+                        break;
+                    }
+                    // Browser timers take a signed 32-bit millisecond delay.
+                    // Long or changed clocks rearm against the actual wall time.
+                    let delay = remaining.min(i32::MAX as u64);
+                    app.background_executor()
+                        .timer(std::time::Duration::from_millis(delay))
+                        .await;
+                }
+                let _ = weak.update_in(app, |_, _, cx| cx.notify());
+            });
+            (expires, timer)
+        });
+    }
+
     pub(super) fn sync_compaction(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.watch_cache_expiry(w, cx);
         #[cfg(not(target_family = "wasm"))]
         self.watch_idle_compaction(w, cx);
         let ws = self.ws();

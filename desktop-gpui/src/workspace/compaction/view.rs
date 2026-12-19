@@ -180,26 +180,24 @@ impl Studio {
         if let Some(chat) = ws.selected() {
             let now = millis();
             if let Some(cache) = sizes::cache(chat, ws.own_turns(&chat.id)) {
-                let expires = cache.expires();
-                let text = if expires <= now {
-                    "Prompt cache expired".to_owned()
-                } else {
-                    format!(
-                        "Prompt cache until {}",
-                        ws.calendar.time(&domain::iso(expires))
-                    )
-                };
+                let text = ws.cache_label(cache.expires(), now);
                 let duration = if cache.ttl >= 3600 {
-                    "an hour".into()
+                    "an hour".to_owned()
                 } else {
-                    format!("{} minutes", cache.ttl.div_ceil(60))
+                    format!("{} minutes", (cache.ttl + 30) / 60)
                 };
-                card = card.child(label(text, 12., p.muted).id("prompt-cache").tooltip(
-                    move |w, cx| {
-                        Tooltip::new(format!("Kept {duration} from the latest request"))
-                            .build(w, cx)
-                    },
-                ));
+                let tip = format!("Kept {duration} from the latest request");
+                card = card.child(
+                    label(text.clone(), 12., p.muted)
+                        .id("prompt-cache")
+                        .role(Role::Label)
+                        .aria_label(text)
+                        .aria_description(tip.clone())
+                        .when_some(ws.inspect.as_ref(), |d, probe| {
+                            d.child(probe.bounds("prompt-cache".into()))
+                        })
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                );
             }
             #[cfg(not(target_family = "wasm"))]
             if let Some(plan) = ws.idle_plan(chat, cx).filter(|p| p.until > now) {
@@ -220,9 +218,7 @@ impl Studio {
         if !ws.ready {
             return Value::Null;
         }
-        let cache = ws
-            .selected()
-            .and_then(|c| sizes::cache(c, ws.own_turns(&c.id)));
+        let cache = ws.prompt_cache().map(|v| v.expires());
         json!({
             "claude":sizes::default_size(&ws.store.meta,Provider::Claude),
             "codex":sizes::default_size(&ws.store.meta,Provider::Codex),
@@ -230,7 +226,8 @@ impl Studio {
             "custom":ws.compaction.fields.iter().find(|e|e.custom).map(|e|e.field.id()),
             "valid":ws.compaction.fields.iter().any(|e|e.custom && e.amount(cx).is_some()),
             "busy":ws.compaction.saving.is_some(),"error":ws.compaction.error.is_some(),
-            "manual":self.can_compact(cx),"cache":cache.map(|v|v.expires()),
+            "manual":self.can_compact(cx),"cache":cache,
+            "cacheLabel":cache.filter(|_|ws.panel==Some(Panel::Usage)).map(|at|ws.cache_label(at,millis())),
         })
     }
 }

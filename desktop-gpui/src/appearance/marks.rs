@@ -189,6 +189,24 @@ fn ink(color: u32) -> u32 {
         .rgb()
 }
 
+const PRINT_TINT: u32 = 31;
+
+// A sidebar fallback has the same account backing as a print. Account
+// colors may be much lighter than the surrounding nav, so use the same
+// inverse type as the account chip, measured against the composited fill.
+fn account_ink(account: u32, tint: u32, inverse: u32) -> u32 {
+    use colors::{BLACK, Color, WHITE};
+    let mixed = Color::from_rgb(account).mix(Color::from_rgb(tint), f64::from(PRINT_TINT) / 255.);
+    let fill = Color::from_rgb(mixed.rgb());
+    if fill.contrast(Color::from_rgb(inverse)) >= 4.5 {
+        inverse
+    } else if fill.contrast(WHITE) >= 4.5 {
+        WHITE.rgb()
+    } else {
+        BLACK.rgb()
+    }
+}
+
 /// 20 for a chip, 28 for a tile, 52 for the welcome mark.
 pub fn provider_mark(provider: &str, account: Option<&str>, size: f32) -> Div {
     let (mark, tint) = identity(provider);
@@ -249,7 +267,13 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
         .filter(|id| !matches!(*id, "gemini" | "gpt"))
         .map(|id| token(&format!("model-{id}")))
         .unwrap_or(provider_color);
-    let color = ink(tint);
+    let backing = account
+        .filter(|_| shape == MarkShape::Sidebar)
+        .map(account_color);
+    let color = match (line, backing) {
+        (None, Some(fill)) => account_ink(fill, tint, token("text-inverse")),
+        _ => ink(tint),
+    };
     let tile = matches!(shape, MarkShape::Tile | MarkShape::PhoneTile);
     let side = match shape {
         MarkShape::Sidebar => zoom_px(18. - 2. * (4. / 3. + 1.)),
@@ -283,7 +307,7 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
         .relative()
         .flex_none()
         .rounded(r)
-        .bg(rgba((tint << 8) | 31))
+        .bg(rgba((tint << 8) | PRINT_TINT))
         .overflow_hidden()
         .when(tile, |d| d.flex_col())
         .when(shape == MarkShape::Pill, |d| {
@@ -323,15 +347,13 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
         .flex_none()
         .size(zoom_px(18.))
         .rounded(radius(5.4))
-        .when_some(account, |d, name| d.bg(rgb(account_color(name))))
+        .when_some(backing, |d, fill| d.bg(rgb(fill)))
         .child(
             center()
                 .flex_none()
                 .size(side + zoom_px(2.))
                 .rounded(r + zoom_px(1.))
-                // Match the outline around the print. The translucent glyph
-                // still sees the account backing, even for an unknown model.
-                .when(account.is_some(), |d| {
+                .when(backing.is_some(), |d| {
                     d.border(zoom_px(1.)).border_color(rgb(palette().nav))
                 })
                 .child(body),
@@ -340,7 +362,27 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
 
 #[cfg(test)]
 mod tests {
-    use super::{GEMINI, PRINTS, parts};
+    use super::{GEMINI, PRINT_TINT, PRINTS, account_ink, colors::Color, parts};
+
+    #[test]
+    fn sidebar_fallback_contrasts_with_account_through_provider_tint() {
+        // Synthetic light, dark, green and mid-tone account colors. A
+        // readable inverse survives, including on a user-adjusted theme.
+        for account in [0x7adf94, 0x171729, 0xfefefe, 0x797779] {
+            for tint in [0x000000, 0xffffff, 0xb1d5c2, 0xe49345] {
+                let fill = Color::from_rgb(account)
+                    .mix(Color::from_rgb(tint), f64::from(PRINT_TINT) / 255.);
+                let fill = Color::from_rgb(fill.rgb());
+                for inverse in [0x131313, 0xf4f4f4, 0xb1d5c2] {
+                    let ink = account_ink(account, tint, inverse);
+                    assert!(fill.contrast(Color::from_rgb(ink)) >= 4.5);
+                    if fill.contrast(Color::from_rgb(inverse)) >= 4.5 {
+                        assert_eq!(ink, inverse);
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn each_model_print_is_bundled_once() {
         assert_eq!(PRINTS.len(), 17);

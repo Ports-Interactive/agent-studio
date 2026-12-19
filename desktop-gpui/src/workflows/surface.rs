@@ -475,7 +475,21 @@ impl Surface {
     }
     fn tapped(&mut self, at: Point<Pixels>, w: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(w, cx);
-        let p = self.view.to_graph(self.point(at));
+        let point = self.point(at);
+        if let Some((map, area)) = self.map(w)
+            && area.covers(point)
+        {
+            // Touch taps bypass mouse-down. The minimap is above the
+            // underlying cards and its first tap must not open a task.
+            self.view.offset = self.area() * 0.5 - map.to_graph(point) * self.view.zoom;
+            self.panned = true;
+            self.tween = None;
+            self.menu = None;
+            self.link = None;
+            cx.notify();
+            return;
+        }
+        let p = self.view.to_graph(point);
         self.pointer = p;
         if let Some(out) = self.link.take() {
             self.finish_link(out, at, w, cx);
@@ -496,11 +510,16 @@ impl Surface {
         if let Some((map, r)) = self.map(w)
             && r.covers(here)
         {
-            self.view.zoom_at(
-                self.view.to_screen(map.to_graph(here)),
-                (delta.y / 420.).exp(),
-                unit(),
-            );
+            if e.source == ScrollSource::Touch {
+                // A dragged finger moves the viewport over the small graph.
+                self.view.offset = self.view.offset - delta * (self.view.zoom / map.zoom);
+            } else {
+                self.view.zoom_at(
+                    self.view.to_screen(map.to_graph(here)),
+                    (delta.y / 420.).exp(),
+                    unit(),
+                );
+            }
         } else if e.source == ScrollSource::Touch || e.modifiers.shift {
             self.view.offset = self.view.offset + delta;
         } else {

@@ -143,7 +143,11 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
     const { tools } = await import('./workflow-tools.mjs');
     return tools({ relay, out, until, press, send, saved, shot, device, conn: connection });
   }
-  return runMission({ until, press, send, saved, shot, device, connection, out });
+  await runMission({ until, press, send, saved, shot, device, connection, out });
+  if (process.argv.includes('--overview')) {
+    const { overview } = await import('./workflow-overview.mjs');
+    await overview({ until, press, shot, device, relay, out });
+  }
 }
 
 async function runMission({ until, press, send, saved, shot, device, connection, out, restart }) {

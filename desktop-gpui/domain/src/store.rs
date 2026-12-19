@@ -7,6 +7,18 @@ use std::{
     sync::Arc,
 };
 
+/// A fully validated conversation. Preparing a long import or fork may scan
+/// all of its message ids. Keep that scan on a worker, while the store retains
+/// authority over whether the id is still free when the result arrives.
+#[derive(Debug)]
+pub struct PreparedChat(Chat);
+impl std::ops::Deref for PreparedChat {
+    type Target = Chat;
+    fn deref(&self) -> &Chat {
+        &self.0
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Store {
     pub meta: Arc<Meta>,
@@ -216,7 +228,17 @@ impl Store {
         })
     }
     pub fn load(&mut self, chat: Chat, kept: Vec<String>) -> Result<(), String> {
+        self.load_prepared(Self::prepare_insert(chat)?, kept)
+    }
+    pub fn prepare_insert(chat: Chat) -> Result<PreparedChat, String> {
         chat.validate()?;
+        Ok(PreparedChat(chat))
+    }
+    fn load_prepared(
+        &mut self,
+        PreparedChat(chat): PreparedChat,
+        kept: Vec<String>,
+    ) -> Result<(), String> {
         if self.chats.contains_key(&chat.id) {
             return Err("Duplicate conversation.".into());
         }
@@ -562,8 +584,11 @@ impl Store {
     }
 
     pub fn insert(&mut self, chat: Chat) -> Result<(), String> {
+        self.insert_prepared(Self::prepare_insert(chat)?)
+    }
+    pub fn insert_prepared(&mut self, chat: PreparedChat) -> Result<(), String> {
         let id = chat.id.clone();
-        self.load(chat, Vec::new())?;
+        self.load_prepared(chat, Vec::new())?;
         self.revision += 1;
         self.local = self.revision;
         self.dirty.insert(id, self.revision);
@@ -896,6 +921,25 @@ impl Fleet {
 #[cfg(test)]
 mod replace_tests {
     use super::*;
+
+    #[test]
+    fn prepared_insert_rechecks_duplicate_ids_before_touching_order() {
+        let mut store = Store::default();
+        let mut chat = Chat::new(Settings::default(), None, 1);
+        let id = chat.id.clone();
+        let first = Store::prepare_insert(chat.clone()).unwrap();
+        let second = Store::prepare_insert(chat.clone()).unwrap();
+        assert_eq!(first.id, id);
+        store.insert_prepared(first).unwrap();
+        assert_eq!(store.revision(), 1);
+        assert!(store.insert_prepared(second).is_err());
+        assert_eq!(store.revision(), 1);
+        let patch = store.outgoing().unwrap();
+        assert_eq!(patch.order, vec![id]);
+        assert_eq!(patch.upsert.len(), 1);
+        chat.id.clear();
+        assert!(Store::prepare_insert(chat).is_err());
+    }
 
     #[test]
     fn compare_and_swap_keeps_history_snapshots_and_rollback_local() {

@@ -32,4 +32,20 @@ The `qa/recovery.mjs` journey needs a fresh paired relay, the QA profile’s fou
 
 Run `node desktop-gpui/qa/workspace-native.mjs --sync-recovery --overlap` to hold one desktop or mobile metadata request while the user saves an older account edit. The test requires both an explicit conflict and the unrelated remote instructions in the backup and the recovered workspace. Run without `--overlap` for the offline case.
 
+## Session, job and relay compatibility journeys
+
+Build the Windows and browser release candidates with the same source. Run these separately from the repository root. Each creates its own temporary 1.x server and QA profiles. The desktop fixture uses a memory-only pairing key. Phone-sized Chromium and WebKit use real HttpOnly browser sessions. The execution host runs the project’s synthetic Codex protocol fixture.
+
+```powershell
+node desktop-gpui/qa/workspace-native.mjs --relay-lifecycle
+node desktop-gpui/qa/workspace-native.mjs --relay-jobs
+node desktop-gpui/qa/workspace-native.mjs --relay-versions
+```
+
+- `--relay-lifecycle` replaces the backing server at the same URL with a different instance, attempts a different private workspace, disconnects midway through a poll and reconnects. The browser changes workspace, observes key rotation in two tabs, checks disabled-member rejection, restores after a server restart and signs out offline. Each engine restarts the loopback process on the same data directory and verifies no new pairing POST. A single uninterrupted process would otherwise rate-limit the combined pairing attempts with HTTP 429.
+- `--relay-jobs` distinguishes a rejected submission from a lost response after acceptance. It stops a held run twice, first with a rejected request, then with a lost response after cancellation. The test counts every operation and checks the original run on both clients.
+- `--relay-versions` uses the same origin and authenticated binding through an image and draft storage upgrade. The fixture removes the capability flags and returns HTTP 404 on those routes while simulating an older server. A photo stays local while text syncs. An unpublished draft survives a reload. An image refused before the upgrade sends afterward with its original bytes.
+
+These cases do not use the installed application, Windows Credential Manager, provider accounts, production infrastructure or a physical phone.
+
 Use `qa/reference.mjs` with the unmodified Svelte production build to capture the same management screens in a separate Chromium context. Pass `reference(build, out)` absolute paths to the local build and a fresh evidence directory. Both the application resources and pairing endpoint must be served from the disposable loopback origin.

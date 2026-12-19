@@ -45,6 +45,8 @@ Use the v1 `routed` payloads and camelCase job names from `src/lib/transport.ts`
 
 Use `Run` with the domain run and its original UUID. The bridge publishes the chat and image references before remote submission. A lost response triggers status reads by id without resubmission. On the execution host `Follow` names the imported chat and run to follow. Feed every `RunEvent` to the shared typed reducer. Resolve `Finished` with complete, cancelled or error, save and publish the changed host chat. The host retains history beyond the relay's live event window. `Cancel(id)` targets the matching operation.
 
+After a failed cancellation POST the bridge reads that exact job again. A terminal state or an accepted cancellation settles through the normal job events. An active job without a cancellation emits `CancelFailed { id, error }`. Enable Stop again only while that run still belongs to its current chat. A new cancellation requires an explicit action. Temporary status read failures retry without posting another request.
+
 ## Workspace sync and recovery
 
 Listen for `BridgeEvent::SyncStatus` alongside `Connection`. Its `synced_at` is the last completed sync in Unix milliseconds. The event repeats when the revision, remaining conversations, held images, error or fleet collision changes. Idle checks do not invalidate the UI. Keep status in the current binding. Reset it on sign-out or a new Ready.

@@ -142,6 +142,10 @@ Run `cargo test --manifest-path desktop-gpui/relay-client/Cargo.toml --locked --
 
 ## Sync status and settings recovery
 
+Every successful revision, manifest or chat page must match the active relay instance and any returned workspace ID. A mismatch retires all clones and clears the matching browser cache before the next login. A fresh installation behind the same address does not inherit the old workspace. A concurrently established session has its own generation.
+
+`Relay::stores_images()` follows the latest verified revision, including upgrades and downgrades in one connection. A relay without image storage receives no image writes. Previously uploaded hashes are rechecked on upgrade. Drafts stay in device storage while the server lacks draft exchange.
+
 `Replica::remaining()` counts local conversation writes and remote conversations waiting for the next page. `image_hold()` identifies conversations and queued messages waiting on a missing image and distinguishes a relay without image support. A missing image does not prevent syncing unrelated work.
 
 Only an incompatible three-way merge of the fleet sets `fleet_conflict()`. A competing write to the manifest, an expired session, an offline network, an image hold and a stale IndexedDB transaction do not qualify. A recovery caller checks `matches_fleet()` against the local snapshot, creates a durable backup, then calls `recovery_fleet()`. This call authenticates the same workspace, checks the relay instance, reads metadata, and falls back to a legacy state read only if the metadata endpoint is absent. It returns the fleet without modifying the replica. Republish the accepted fleet through the ordinary save path. A newer edit on either side will trigger another review if needed.

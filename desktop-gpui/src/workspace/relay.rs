@@ -560,6 +560,12 @@ impl Studio {
                 #[cfg(target_family = "wasm")]
                 let charts = upsert.clone();
                 let previous = meta.as_ref().map(|_| ws.store.meta.clone());
+                let pages = ws
+                    .content
+                    .page_chats()
+                    .filter(|id| meta.is_some() || upsert.iter().any(|c| &c.id == *id))
+                    .cloned()
+                    .collect::<Vec<_>>();
                 ws.store.receive(
                     meta.as_ref(),
                     upsert,
@@ -568,6 +574,9 @@ impl Studio {
                     !cfg!(target_family = "wasm"),
                 )?;
                 receipt.applied(&ws.store);
+                for id in pages {
+                    ws.refresh_pages(&id);
+                }
                 for check in checks {
                     if ws
                         .store

@@ -96,6 +96,7 @@ impl Cursor {
                 connection: source.connection.clone(),
                 data,
                 page: None,
+                edition: None,
                 location: None,
                 media,
             }),

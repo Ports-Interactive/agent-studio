@@ -386,6 +386,7 @@ impl Studio {
                 connection,
                 data,
                 page: None,
+                edition: None,
                 location: Some(location),
                 media: None,
             }),

@@ -657,17 +657,19 @@ impl Studio {
             RunEvent::Question { draft, .. } => draft.clone(),
             _ => None,
         };
+        let page = self.ws().page_report(id, &event);
+        if (steering
+            || matches!(&event, RunEvent::Question{question,..} if question["status"]=="answered"))
+            && let Some(chat) = self.ws().store.owner(id).map(str::to_owned)
+        {
+            self.allow_pages(&chat);
+        }
         let update = self.ws_mut().store.apply(id, event);
+        if let Some(report) = page {
+            self.reported_page(report, w, cx);
+        }
         if update == Update::Ignored {
             return;
-        }
-        if let Update::ShowArtifact {
-            id: page,
-            live,
-            published,
-        } = &update
-        {
-            self.reported_page(id, page, *live, *published, w, cx);
         }
         if steering && update.persisted() {
             self.reconcile_steering(w, cx);
@@ -768,7 +770,7 @@ impl Studio {
         self.observe_alerts(w, cx);
         self.finish_releases(&owner, w, cx);
         if status == Status::Complete {
-            self.delivered_page(&owner, w, cx);
+            self.delivered_page(&owner, run_id, w, cx);
         }
         self.reconcile_interviews(w, cx);
         if self.ws().active == owner {

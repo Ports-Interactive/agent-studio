@@ -1,4 +1,3 @@
-use super::cards::page_key;
 use super::*;
 
 impl Viewers {
@@ -38,6 +37,9 @@ impl Viewers {
             if let Some(engine) = &self.engine {
                 engine.close(key);
             }
+            if slot.doc.as_ref().is_some_and(|d| d.is_page()) {
+                slot.places.clear();
+            }
             slot.doc = None;
             slot.loaded = false;
             slot.bounds = None;
@@ -65,7 +67,14 @@ impl Viewers {
                 .unwrap_or(*selected);
             Some(json!({"index":first+current,"total":total,"comparison":group.compare}))
         });
+        let shown = self.modal.as_ref().or_else(|| self.panes.get(active));
         json!({
+            "document":shown.map(|p|p.doc.title.as_str()),
+            "revision":shown.and_then(|p|p.doc.edition.as_ref()).map(artifacts::Edition::revision),
+            "behind":shown.and_then(|p|p.behind.as_ref()).map(|p|p.doc.title.as_str()),
+            "automatic":shown.is_some_and(|p|p.automatic),
+            "bytes":shown.and_then(|p|p.doc.page.as_ref()).map(|page|page.source.len()),
+            "externalIntents":self.external_intents,
             "position":position,
             "docked":self.panes.contains_key(active),"modal":self.modal.is_some(),"cover":self.cover,
             "source":self.modal.as_ref().or_else(||self.panes.get(active)).is_some_and(|p|p.source),
@@ -81,7 +90,12 @@ impl Studio {
         let views = &mut self.ws_mut().content;
         views.pending.clear();
         if let Some(old) = views.modal.take() {
-            views.leave(&old.doc.key);
+            views.reveal(old);
+        }
+        for (chat, pane) in &mut views.panes {
+            if chat != id {
+                pane.cover_now = false;
+            }
         }
         if let Some(engine) = &views.engine {
             engine.retain_chat(id);
@@ -106,9 +120,10 @@ impl Studio {
         }
     }
     pub(in crate::workspace) fn allow_pages(&mut self, id: &str) {
-        self.ws_mut().content.dismissed.remove(id);
+        self.ws_mut().content.opens.wrote(id);
     }
-    fn suppress_reopening(&mut self, chat: &str) {
+    fn suppress_reopening(&mut self, key: &Key) {
+        let chat = &key.chat;
         if let Some(id) = self
             .ws()
             .store
@@ -121,18 +136,11 @@ impl Studio {
             })
             .map(|m| m.id.clone())
         {
-            self.ws_mut().content.dismissed.insert(chat.into(), id);
+            self.ws_mut().content.opens.put_away(key, &id);
         }
     }
     pub(super) fn restart_document(&self, key: &Key) {
-        let views = &self.ws().content;
-        if let Some(engine) = &views.engine {
-            if let Some(slot) = views.grid.borrow_mut().slots.get_mut(key) {
-                slot.error = None;
-                slot.loaded = false;
-            }
-            engine.reload(key);
-        }
+        self.ws().content.restart(key);
     }
     pub(in crate::workspace) fn close_artifact_panel(
         &mut self,
@@ -152,30 +160,15 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let views = &mut self.ws_mut().content;
-        let closed = if views.modal.as_ref().is_some_and(|m| m.doc.key == *key) {
-            views.modal.take()
-        } else if views
-            .panes
-            .get(&key.chat)
-            .is_some_and(|p| p.doc.key == *key)
-        {
-            views.panes.remove(&key.chat)
-        } else {
-            None
-        };
-        if let Some(closed) = closed {
-            views.leave(key);
+        if let Some(closed) = views.take_open(key) {
             let screen = matches!(closed.doc.data, Content::Screen { .. });
+            let page = closed.doc.is_page();
+            views.reveal(closed);
             if screen && let Some(view) = self.ws().shelf_view() {
                 view.update(cx, |v, cx| v.set_current(None, cx))
             }
-            if dismiss
-                && matches!(
-                    closed.doc.data,
-                    Content::Artifact { .. } | Content::Published { .. }
-                )
-            {
-                self.suppress_reopening(&key.chat);
+            if dismiss && page {
+                self.suppress_reopening(key);
             }
             if (screen || self.ws().active == key.chat) && self.ws().page == Page::Chats {
                 self.focus(w, cx);
@@ -225,6 +218,7 @@ impl Studio {
             return;
         };
         pane.automatic = false;
+        views.opens.reopen(key);
         let prior = if modal {
             views.modal.replace(pane)
         } else {
@@ -232,7 +226,7 @@ impl Studio {
         };
         if let Some(old) = prior {
             views.leave(&old.doc.key);
-            self.suppress_reopening(&key.chat);
+            self.suppress_reopening(&old.doc.key);
         }
         self.overlay_focus.focus(w, cx);
         cx.notify();
@@ -343,13 +337,13 @@ impl Studio {
             }
         }
         self.ws_mut().content.pending.remove(&doc.key.chat);
-        if let Content::Published { url, .. } = &doc.data {
-            if !studio_surfaces::published(url) {
-                self.warn("Invalid artifact link.", cx);
+        if let Content::Published { account, url } = &doc.data {
+            if !cfg!(windows) || account.is_empty() {
+                self.open_artifact_link(url, cx);
                 return;
             }
-            if !cfg!(windows) {
-                cx.open_url(url);
+            if !studio_surfaces::published(url) {
+                self.warn("Invalid artifact link.", cx);
                 return;
             }
         }
@@ -358,10 +352,29 @@ impl Studio {
             self.close_agent(&chat, cx);
         }
         let views = &mut self.ws_mut().content;
+        if doc.is_page() {
+            views.opens.reopen(&doc.key);
+            if !modal
+                && let Some(open) = views.panes.get_mut(&chat).filter(|p| p.doc.key == doc.key)
+            {
+                open.automatic = false;
+                self.overlay_focus.focus(w, cx);
+                cx.notify();
+                return;
+            }
+        }
         if modal && views.panes.get(&chat).is_some_and(|p| p.doc.key == doc.key) {
             self.set_presentation(&doc.key, true, w, cx);
             return;
         }
+        if modal
+            && doc.is_page()
+            && let Some(old) = views.panes.remove(&chat)
+        {
+            views.leave(&old.doc.key);
+            self.suppress_reopening(&old.doc.key);
+        }
+        let views = &mut self.ws_mut().content;
         let pane = Pane::new(doc.clone(), false);
         let prior = if modal {
             views.modal.replace(pane)
@@ -372,118 +385,10 @@ impl Studio {
             && old.doc.key != doc.key
         {
             views.leave(&old.doc.key);
-            self.suppress_reopening(&chat);
+            self.suppress_reopening(&old.doc.key);
         }
         self.overlay_focus.focus(w, cx);
         cx.notify();
-    }
-    fn auto_page(
-        &mut self,
-        doc: Rc<Document>,
-        message: &str,
-        live: bool,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !cfg!(windows) && matches!(doc.data, Content::Published { .. }) {
-            return;
-        }
-        let chat = doc.key.chat.clone();
-        let ws = self.ws();
-        if ws.work.history.read(cx).is_open(&chat)
-            || ws
-                .content
-                .dismissed
-                .get(&chat)
-                .is_some_and(|id| id == message)
-        {
-            return;
-        }
-        let can_cover = cfg!(not(target_family = "wasm"))
-            && chat == ws.active
-            && ws.page == Page::Chats
-            && !self.drawer
-            && ws.panel.is_none()
-            && ws.media.preview.is_none()
-            && ws.content.modal.is_none()
-            && self.chat().scroll.is_following_tail()
-            && self.compose.read(cx).value().is_empty()
-            && ws.attachments.get(&ws.key()).is_none_or(|v| v.is_empty())
-            && self.room_for_document(f32::from(w.fully_visible_bounds().size.width)) == 0.;
-        let views = &mut self.ws_mut().content;
-        if let Some(display) = views
-            .modal
-            .as_mut()
-            .filter(|p| p.doc.key == doc.key)
-            .or_else(|| views.panes.get_mut(&chat).filter(|p| p.doc.key == doc.key))
-        {
-            let reload = !live && matches!(doc.data, Content::Published { .. });
-            display.doc = doc.clone();
-            if reload {
-                self.restart_document(&doc.key);
-            }
-        } else {
-            let mut pane = Pane::new(doc, true);
-            pane.cover_now = can_cover;
-            if let Some(old) = views.panes.insert(chat, pane) {
-                views.leave(&old.doc.key);
-            }
-        }
-        cx.notify();
-    }
-    pub(in crate::workspace) fn reported_page(
-        &mut self,
-        run: &str,
-        id: &str,
-        live: bool,
-        published: bool,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ws = self.ws();
-        let Some(chat) = ws.store.owner(run).and_then(|id| ws.store.get(id)) else {
-            return;
-        };
-        let Some(message) = chat.running() else {
-            return;
-        };
-        let field = if published {
-            "publishedArtifacts"
-        } else {
-            "artifacts"
-        };
-        if let Some(record) = message.list(field).iter().find(|r| r["id"] == id)
-            && let Some(doc) = ws.page_record(chat, message, record, published)
-        {
-            let message = message.id.clone();
-            self.auto_page(doc, &message, live, w, cx);
-        }
-    }
-    pub(in crate::workspace) fn delivered_page(
-        &mut self,
-        owner: &str,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(message) = self
-            .ws()
-            .store
-            .get(owner)
-            .and_then(|chat| chat.messages.last())
-        else {
-            return;
-        };
-        if !message.list("artifacts").is_empty()
-            || !message.list("publishedArtifacts").is_empty()
-            || !message.get("structuredOutput").is_null()
-        {
-            return;
-        }
-        if let Some((tag, page)) = parts::delivered(message) {
-            let doc = Document::page(owner, page_key(message, &tag), page);
-            let message = message.id.clone();
-            self.auto_page(doc, &message, false, w, cx);
-        }
     }
 }
 

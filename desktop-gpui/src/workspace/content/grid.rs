@@ -77,6 +77,14 @@ impl Grid {
                 .doc
                 .as_ref()
                 .is_some_and(|old| old.data.same_card(&doc.data));
+        // Restore scroll only when remounting the same document. A replacement
+        // page can have matching element indices with entirely different text.
+        if changed
+            && slot.doc.is_some()
+            && matches!(doc.data, Content::Artifact { .. } | Content::Visual { .. })
+        {
+            slot.places.clear();
+        }
         // Update request routing even if the web document is still current.
         slot.doc = Some(doc.clone());
         if changed {

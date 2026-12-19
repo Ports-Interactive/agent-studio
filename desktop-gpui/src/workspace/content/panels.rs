@@ -396,7 +396,7 @@ impl Studio {
                 "Open in browser",
                 "arrow-up-right",
                 cx,
-                move |_, _, cx| cx.open_url(&url),
+                move |s, _, cx| s.open_artifact_link(&url, cx),
             ));
         }
         if !pane.source {

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use studio_surfaces::{Action, Content, Event, Key, Operation, Request, Surfaces};
 
 mod actions;
+mod artifacts;
 mod cards;
 mod files;
 mod grid;
@@ -26,6 +27,7 @@ struct Document {
     connection: String,
     data: Content,
     page: Option<Artifact>,
+    edition: Option<artifacts::Edition>,
     media: Option<files::Media>,
     location: Option<domain::Location>,
 }
@@ -37,6 +39,7 @@ impl Document {
             connection: String::new(),
             data: Content::artifact(page.source.clone()),
             page: Some(page),
+            edition: None,
             media: None,
             location: None,
         })
@@ -49,6 +52,7 @@ struct Pane {
     source: bool,
     automatic: bool,
     cover_now: bool,
+    behind: Option<Box<Pane>>,
     files: Option<files::Cursor>,
     scroll: ScrollHandle,
 }
@@ -59,6 +63,7 @@ impl Pane {
             source: false,
             automatic,
             cover_now: false,
+            behind: None,
             files: None,
             scroll: ScrollHandle::new(),
         }
@@ -77,7 +82,9 @@ pub(super) struct Viewers {
     panes: HashMap<String, Pane>,
     modal: Option<Pane>,
     pending: HashMap<String, String>,
-    dismissed: HashMap<String, String>,
+    opens: artifacts::Opens,
+    launched: HashSet<String>,
+    external_intents: usize,
     cover: bool,
     width: Option<f32>,
     before: Option<f32>,
@@ -105,7 +112,7 @@ impl Viewers {
         self.previews.borrow_mut().forget(id);
         if removed {
             self.panes.remove(id);
-            self.dismissed.remove(id);
+            self.opens.forget(id);
             self.pending.remove(id);
             if self.modal.as_ref().is_some_and(|p| p.doc.key.chat == id) {
                 self.modal = None;
@@ -419,12 +426,7 @@ impl Studio {
                 }
             }
             Event::Close { key } => self.close_document(&key, true, w, cx),
-            Event::External { key, url } => {
-                if self.ws().active == key.chat {
-                    cx.open_url(&url);
-                }
-                self.close_document(&key, true, w, cx);
-            }
+            Event::External { key, url } => self.activated_page_link(&key, &url, cx),
             Event::Failure {
                 key: Some(key),
                 message,

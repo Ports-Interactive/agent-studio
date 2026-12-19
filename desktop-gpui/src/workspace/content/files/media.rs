@@ -69,6 +69,7 @@ impl Media {
             connection: source.connection.clone(),
             data: Content::card(&source.environment, group)?,
             page: None,
+            edition: None,
             location: None,
             media: Some(self),
         }))

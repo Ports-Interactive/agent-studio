@@ -118,6 +118,7 @@ impl Workspace {
         if let Some(p) = self.store.hydrate_tracked(chat)? {
             self.hydrated.ready.insert(id.to_owned(), p);
         }
+        self.refresh_pages(id);
         Ok(())
     }
     fn releasing(&self) -> bool {

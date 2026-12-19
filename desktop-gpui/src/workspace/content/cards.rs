@@ -13,36 +13,7 @@ pub(super) fn page_key(message: &Message, tag: &str) -> String {
     format!("{}:{tag}", message.id)
 }
 
-impl Workspace {
-    pub(super) fn page_record(
-        &self,
-        chat: &Conversation,
-        m: &Message,
-        record: &Value,
-        published: bool,
-    ) -> Option<Rc<Document>> {
-        let id = record["id"].as_str()?;
-        if !published {
-            return Some(Document::page(
-                &chat.id,
-                page_key(m, &format!("artifact:{id}")),
-                parts::from_record(record)?,
-            ));
-        }
-        let connection = owner(chat, m);
-        let account = &self.store.meta.fleet.connection(connection)?.account_id;
-        let url = record["url"].as_str()?;
-        Some(Rc::new(Document {
-            key: Key::new(&chat.id, format!("published:{account}:{id}")),
-            data: Content::published(account, url),
-            title: record["title"].as_str().unwrap_or("Claude artifact").into(),
-            connection: connection.to_owned(),
-            page: None,
-            location: None,
-            media: None,
-        }))
-    }
-}
+use super::artifacts::Card;
 
 impl Studio {
     pub(in crate::workspace) fn message_parts(
@@ -83,40 +54,45 @@ impl Studio {
                         self.ws().console(chat),
                     )
                 }
-                Part::Fence(index, page) => self.page_card(
-                    Document::page(&chat.id, page_key(m, &format!("{tag}:{index}")), page),
-                    cx,
-                ),
+                Part::Fence(index, page) => {
+                    let language = page.language.clone();
+                    let doc =
+                        Document::page(&chat.id, page_key(m, &format!("{tag}:{index}")), page);
+                    self.page_card(
+                        Card::Inline(doc.clone()),
+                        doc.title.clone(),
+                        Some(&language),
+                        None,
+                        cx,
+                    )
+                }
                 Part::Record(field, i) => {
                     let record = &m.list(field)[i];
                     let id = record["id"].as_str().unwrap_or_default();
                     let name = record["title"].as_str().unwrap_or_default().to_owned();
                     let connection = owner(chat, m).to_owned();
                     match field {
-                        "artifacts" | "publishedArtifacts" => match self.ws().page_record(
-                            chat,
-                            m,
-                            record,
-                            field == "publishedArtifacts",
-                        ) {
-                            Some(doc) => self.page_card(doc, cx),
-                            None => label("Page unavailable.", 12., p.muted),
-                        },
+                        "artifacts" | "publishedArtifacts" => {
+                            match Card::saved(self.ws(), chat, m, field, record) {
+                                Some(card) => self.page_card(
+                                    card,
+                                    name,
+                                    (field == "artifacts")
+                                        .then(|| record["language"].as_str())
+                                        .flatten(),
+                                    (field == "publishedArtifacts")
+                                        .then(|| record["url"].as_str())
+                                        .flatten(),
+                                    cx,
+                                ),
+                                None => label("Page unavailable.", 12., p.muted),
+                            }
+                        }
                         "visualizations" => {
-                            let Some(source) = record["source"].as_str().filter(|s| !s.is_empty())
-                            else {
+                            let Some(doc) = self.ws().visual(chat, m, record) else {
                                 continue;
                             };
-                            let key = Key::new(&chat.id, page_key(m, &format!("visual:{id}")));
-                            let doc = Rc::new(Document {
-                                key: key.clone(),
-                                title: name.clone(),
-                                connection,
-                                data: Content::visual(source),
-                                page: None,
-                                location: None,
-                                media: None,
-                            });
+                            let key = doc.key.clone();
                             let height = self
                                 .ws()
                                 .content
@@ -217,90 +193,92 @@ impl Studio {
                 .child(icon("chevron-right", 14., p.dim)),
         )
     }
-    fn page_card(&self, doc: Rc<Document>, cx: &Context<Self>) -> Div {
+    fn page_card(
+        &self,
+        card: Card,
+        name: String,
+        language: Option<&str>,
+        link: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = palette();
-        let id = &doc.key.id;
-        let mut row = row()
+        let id = card.control_id();
+        let mut surface = row()
             .w_full()
             .min_w_0()
-            .h(control_px(42.))
+            .min_h(control_px(42.))
             .gap(zoom_px(3.))
             .border_1()
             .border_color(rgb(p.line))
             .rounded(radius(9.))
             .bg(rgb(p.sheet))
             .pr(zoom_px(4.));
-        if let Some(page) = &doc.page
+        if let Card::Inline(doc) = &card
+            && let Some(page) = &doc.page
             && !page.complete
         {
-            return row
+            let lines = page.source.split('\n').count();
+            let unit = if lines == 1 { "line" } else { "lines" };
+            return surface
                 .pl(zoom_px(10.))
                 .gap(zoom_px(9.))
                 .child(spinning(self.motion, p.muted))
-                .child(
-                    title(doc.title.clone(), 12.5, p.txt)
-                        .truncate()
-                        .min_w_0()
-                        .flex_1(),
-                )
-                .child(label(
-                    format!("{} lines", page.source.lines().count()),
-                    11.,
-                    p.muted,
-                ));
+                .child(title(name, 12.5, p.txt).truncate().min_w_0().flex_1())
+                .child(label(format!("Writing · {lines} {unit}"), 11., p.muted));
         }
-        let open = doc.clone();
-        row = row.child(
+        let published = link.is_some();
+        let hint = if let Some(language) = language {
+            format!("Open {}", language.to_ascii_uppercase())
+        } else if cfg!(windows) {
+            "claude.ai".into()
+        } else {
+            "Open on claude.ai".into()
+        };
+        let open = card.clone();
+        surface = surface.child(
             self.action(
                 format!("open-page-{id}"),
-                doc.title.clone(),
+                format!("{name} {hint}"),
                 cx,
-                move |s, w, cx| {
-                    s.show_document(open.clone(), true, w, cx);
-                },
+                move |s, w, cx| open.open(s, !published, w, cx),
             )
-            .h_full()
+            .min_h(control_px(40.))
             .flex_1()
             .min_w_0()
             .gap(zoom_px(9.))
             .px(zoom_px(10.))
             .child(icon(
-                if doc.page.is_some() {
-                    "file-code"
-                } else {
-                    "globe"
-                },
+                if published { "app-window" } else { "file-code" },
                 16.,
                 p.muted,
             ))
-            .child(title(doc.title.clone(), 12.5, p.txt).min_w_0().truncate()),
+            .child(
+                title(name.clone(), 12.5, p.txt)
+                    .min_w_0()
+                    .truncate()
+                    .flex_1(),
+            )
+            .child(label(hint, 11., p.muted)),
         );
-        if let Content::Published { url, .. } = &doc.data {
-            let url = url.clone();
-            row = row.child(self.symbol(
-                format!("browser-{id}"),
-                "Open in browser",
-                "arrow-up-right",
-                cx,
-                move |_, _, cx| {
-                    if studio_surfaces::published(&url) {
-                        cx.open_url(&url);
-                    }
-                },
-            ));
-            if !cfg!(windows) {
-                return row;
+        if let Some(url) = link {
+            if cfg!(windows) {
+                let url = url.to_owned();
+                surface = surface.child(self.symbol(
+                    format!("browser-{id}"),
+                    "Open in browser",
+                    "arrow-up-right",
+                    cx,
+                    move |s, _, cx| s.open_artifact_link(&url, cx),
+                ));
             }
+            return surface;
         }
-        let open = doc.clone();
-        row.child(self.symbol(
+        surface.child(self.symbol(
             format!("dock-page-{id}"),
             "Open in side panel",
             "panel-right",
             cx,
-            move |s, w, cx| {
-                s.show_document(open.clone(), false, w, cx);
-            },
+            move |s, w, cx| card.open(s, false, w, cx),
         ))
     }
 }

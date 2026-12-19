@@ -181,3 +181,21 @@ and the offline text preview reopen the archive. Duplicate, incomplete or
 syntactically invalid sections fail. The archive keeps the public 1.x
 `workflowStore.docs` and `workflowStore.events` fields. Reopening transcripts
 does not install or execute the included workflows.
+
+Saved screen values can reach the same depth. The native helper reads
+each key as validated JSON text. It applies the original identity, key,
+locking and atomic-write checks before replacing a value. A save of
+`null` removes only its own key. The public screen API, MCP reads, 1.x
+relay jobs and files retain their ordinary JSON objects. An internal
+text field crosses the helper pipe only where a recursive JSON visitor
+could overflow. The relay client refuses that private field as an input
+from a peer. A read returns an actual object to the sandboxed screen.
+
+`--operators` writes, reloads and clears a 512-level branch inside a run.
+`node qa/workspace-native.mjs --screens` exercises the screen sandbox
+itself, including the relay envelope near the recursive parser boundary
+and an untouched sibling key. The host pages journey checks the file and
+its malformed-write recovery. In unit tests the round trip uses the same
+typed serializer as storage. Passing a deep activation through an extra
+recursive `json!(run)` fixture instead hit `recursion limit exceeded`
+in the test before it could verify the actual save.

@@ -37,6 +37,8 @@ function manual(name, steps, paths) {
   return parsed;
 }
 
+const encodedBranch = '['.repeat(512) + '{"city":"Salvador"}' + ']'.repeat(512);
+
 function operations(child, screenId, conn) {
   const screen = { screenId, environmentId: conn.environmentId };
   return manual(
@@ -64,6 +66,18 @@ function operations(child, screenId, conn) {
         { ...screen, op: 'save', key: 'destination', json: true, value: '{{command.output}}' },
       ],
       ['load', 'screenData', { ...screen, op: 'load', key: 'destination' }],
+      [
+        'write_tree',
+        'screenData',
+        { ...screen, op: 'save', key: 'tree', json: true, value: encodedBranch },
+      ],
+      ['read_tree', 'screenData', { ...screen, op: 'load', key: 'tree' }],
+      [
+        'clear_tree',
+        'screenData',
+        { ...screen, op: 'save', key: 'tree', json: true, value: 'null' },
+      ],
+      ['after_clear', 'screenData', { ...screen, op: 'load', key: 'tree' }],
       ['count', 'screenAction', { ...screen, action: 'count' }],
       [
         'nested',
@@ -106,7 +120,11 @@ function operations(child, screenId, conn) {
       ['start', 'command'],
       ['command', 'write'],
       ['write', 'load'],
-      ['load', 'count'],
+      ['load', 'write_tree'],
+      ['write_tree', 'read_tree'],
+      ['read_tree', 'clear_tree'],
+      ['clear_tree', 'after_clear'],
+      ['after_clear', 'count'],
       ['count', 'nested'],
       ['nested', 'join'],
       ['start', 'names'],
@@ -237,6 +255,13 @@ export async function operators({ relay, until, press, saved, shot, device, conn
   );
   for (const key of ['command', 'write', 'load'])
     assert.deepEqual(output(key).json, { city: 'Paris' });
+  for (const key of ['write_tree', 'read_tree']) {
+    assert.equal(JSON.stringify(output(key).json), encodedBranch);
+    assert.equal(JSON.stringify(JSON.parse(output(key).text)), encodedBranch);
+  }
+  assert.equal(output('clear_tree').json, null);
+  assert.equal(output('after_clear').text, '');
+  assert.equal(output('after_clear').json, undefined);
   assert.equal(output('count').json.count, 3);
   assert.equal(output('nested').text, 'Visited Paris (3)');
   assert.equal(result.children.length, 1);

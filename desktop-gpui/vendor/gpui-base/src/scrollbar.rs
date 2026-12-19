@@ -1843,6 +1843,10 @@ impl Element for Scrollbar {
                                         // click on the thumb bar, set the drag position
                                         let pos = event.position - thumb_bounds.origin;
 
+                                        // A thumb owns the pointer until release or loss.
+                                        // GPUI also reports a lost capture on deactivation.
+                                        #[cfg(feature = "gpui-pre")]
+                                        window.capture_pointer(bar_hitbox.id);
                                         scroll_handle.start_drag();
                                         state.set(state.get().with_drag_pos(axis, pos));
                                         // Active styling can change the inset or minimum length.
@@ -1944,12 +1948,31 @@ impl Element for Scrollbar {
                         }
                     });
 
+                    // A cancelled pointer should release the current thumb
+                    // without jumping to the platform's exit coordinates.
+                    #[cfg(feature = "gpui-pre")]
+                    window.on_mouse_event({
+                        let state = scrollbar_state.clone();
+                        let scroll_handle = self.scroll_handle.clone();
+
+                        move |event: &gpui::MouseExitEvent, phase, _, cx| {
+                            if phase.capture()
+                                && event.pressed_button.is_none()
+                                && state.get().dragged_axis == Some(axis)
+                            {
+                                scroll_handle.end_drag();
+                                state.set(state.get().with_unset_drag_pos(Instant::now()));
+                                cx.notify(view_id);
+                            }
+                        }
+                    });
+
                     window.on_mouse_event({
                         let state = scrollbar_state.clone();
                         let scroll_handle = self.scroll_handle.clone();
 
                         move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase.bubble()
+                            if phase.capture()
                                 && event.button == MouseButton::Left
                                 && state.get().dragged_axis == Some(axis)
                             {

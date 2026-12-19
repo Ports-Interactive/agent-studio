@@ -23,11 +23,19 @@ path = "../../qa/tooltip.rs"
 name = "pointer-cancel"
 path = "../../qa/pointer-cancel.rs"
 
+[[test]]
+name = "scrollbar-cancel"
+path = "../../qa/scrollbar-cancel.rs"
+
 [dependencies]
 gpui = { path = "../../vendor/gpui", default-features = false, features = ["test-support"] }
+gpui-base = { path = "../../vendor/gpui-base" }
+
+[patch.crates-io]
+gpui = { path = "../../vendor/gpui" }
 `);
 
-execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip", "--test", "pointer-cancel"], {
+execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip", "--test", "pointer-cancel", "--test", "scrollbar-cancel"], {
   stdio: "inherit",
   windowsHide: true,
 });

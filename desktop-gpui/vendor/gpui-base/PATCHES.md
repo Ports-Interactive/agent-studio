@@ -34,6 +34,16 @@ and paired `--drawer`, `--administration` and `--reading` journeys.
 
 Studio sets these values in `src/prose/mod.rs` using the 1.x chat scale and zoom. `node qa/typography.mjs` records the same Opus turn before and after migration at three widths in Chromium and WebKit. The paired `--prose` and `--reading` journeys cover code actions, selection and reading position.
 
+## Cancelled scrollbar grabs
+
+On the gpui-pre target, `src/scrollbar.rs` captures the pointer while
+a thumb is held. An exit with no held button ends the drag once at its
+last position, including when the window deactivates. A normal release
+runs in capture so a control underneath it cannot swallow the release.
+This keeps a later, unrelated drag from moving the original document.
+`node qa/tooltip.mjs` from `desktop-gpui` runs the isolated GPUI and
+GPUI Base dispatch regressions.
+
 ## Virtual rows
 
 The window selection logic retires an endpoint when its renderer is unmounted. This drops a range dragged or extended past the edge of a virtual chat. A single Markdown view already supports virtual blocks. A GPUI list of separate text and Markdown views additionally needs ordering between rows and access to text for skipped rows.

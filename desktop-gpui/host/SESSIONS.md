@@ -12,6 +12,10 @@ A foreground reply keeps its input and output until settlement. Afterward its pr
 
 No on-disk session schema changes are required for process retirement. A fresh process can still resume a valid, unchanged conversation through the original provider-specific session code.
 
+## Sign-in and extension jobs
+
+A sign-in ticket or MCP authorization awaiting the browser keeps the same grant as its profile. Invalidating its connection makes that ticket ineligible immediately and schedules only its own child for shutdown. Transient changes to another account cannot dismiss a valid sign-in. The fixture runs both waiting protocols together with a non-routable test URL. The test withdraws the two permissions separately, verifies process closure and rejects codes and callbacks against obsolete tickets.
+
 ## Checks
 
 Run `node host/verify.mjs` from `desktop-gpui`. The isolation suite exercises concurrent account replacement, stale launch snapshots, process reattachment, late returns, profile dependencies, terminal permission changes and two commands saved in succession. Its staged Codex CLI logs process IDs and input closure only inside the disposable fixture. It verifies a reconnect retains the native thread, the unaffected account keeps its process and an active turn can still be steered after the change. This is synthetic verification. It does not establish live provider or physical device behavior.

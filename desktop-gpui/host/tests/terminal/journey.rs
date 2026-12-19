@@ -135,6 +135,7 @@ pub(super) fn journey() {
         );
     }
     parked(&host, &root, &workspace, &codex, &owner, &managed);
+    retire_tickets(&host, &root, &workspace, &codex, &owner, &claude);
     // The CLI fixture records launches only in this profile's selected fake home.
     let launches = crate::profile::records(&home, "armed");
     for cli in ["codex", "claude", "agy"] {
@@ -324,5 +325,118 @@ fn parked(
     );
     complete(feed);
     wait(&external, &pid);
+    fs::remove_file(root.join(".fixture-retirements")).unwrap();
+}
+
+fn retire_tickets(
+    host: &Client,
+    root: &Path,
+    workspace: &Value,
+    codex: &str,
+    owner: &str,
+    claude: &str,
+) {
+    // Both actions stop at a synthetic URL. No attempted network navigation.
+    let claude_owner = workspace["fleet"]["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == claude)
+        .unwrap()["accountId"]
+        .as_str()
+        .unwrap();
+    let claude_permission = TerminalPermissions {
+        account_changes: true,
+        extension_changes: false,
+    };
+    let codex_permission = TerminalPermissions {
+        account_changes: false,
+        extension_changes: true,
+    };
+    host.set_terminal_permissions(claude, claude_owner, "claude", Some(claude_permission))
+        .unwrap();
+    host.set_terminal_permissions(codex, owner, "codex", Some(codex_permission))
+        .unwrap();
+    let notifications = host.events();
+    let waiting = call(
+        host,
+        "sign_in",
+        json!({"provider":"claude","connectionId":claude,"remote":true}),
+    );
+    assert_eq!(broadcast(&notifications, "studio-sign-in"), waiting);
+    assert_eq!(waiting["phase"], "waiting");
+    fs::write(root.join(".fixture-retirements"), "1").unwrap();
+    let oauth = call(
+        host,
+        "manage_mcp",
+        json!({"provider":"codex","connectionId":codex,
+        "action":{"kind":"authenticate","name":"docs"}}),
+    );
+    assert_eq!(oauth["status"], "pending");
+    let operation = oauth["operationId"].as_str().unwrap();
+    let external = root.join(HOME).join(".codex");
+    let login = crate::profile::records(&external, "mcpServer/oauth/login")
+        .pop()
+        .unwrap();
+    host.set_terminal_permissions(codex, owner, "codex", Some(TerminalPermissions::default()))
+        .unwrap();
+    host.set_terminal_permissions(codex, owner, "codex", Some(codex_permission))
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !crate::profile::records(&external, "test/eof")
+        .iter()
+        .any(|row| row["pid"] == login["pid"])
+    {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "orphaned OAuth process"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let result = error(
+        host,
+        "manage_mcp",
+        json!({"provider":"codex","connectionId":codex,"action":{"kind":"poll","operationId":operation}}),
+    );
+    assert!(
+        result.contains("ended") || result.contains("another selection"),
+        "{result}"
+    );
+    let callback = error(
+        host,
+        "manage_mcp",
+        json!({"provider":"codex","connectionId":codex,
+         "action":{"kind":"callback","operationId":operation,"callbackUrl":"https://example.invalid/callback"}}),
+    );
+    assert!(
+        callback.contains("ended") || callback.contains("another selection"),
+        "{callback}"
+    );
+    assert_eq!(call(host, "sign_ins", json!({})), json!([waiting]));
+    host.set_terminal_permissions(claude, claude_owner, "claude", None)
+        .unwrap();
+    host.set_terminal_permissions(claude, claude_owner, "claude", Some(claude_permission))
+        .unwrap();
+    let ending = broadcast(&notifications, "studio-sign-in");
+    assert_eq!(ending["phase"], "cancelled");
+    assert_eq!(ending["id"], waiting["id"]);
+    assert_eq!(call(host, "sign_ins", json!({})), json!([]));
+    assert!(error(
+        host,
+        "sign_in_code",
+        json!({"id":waiting["id"],"code":"test#test-state"})
+    )
+    .contains("ended"));
+    for (connection, account, provider) in
+        [(claude, claude_owner, "claude"), (codex, owner, "codex")]
+    {
+        host.set_terminal_permissions(
+            connection,
+            account,
+            provider,
+            Some(TerminalPermissions::default()),
+        )
+        .unwrap();
+    }
     fs::remove_file(root.join(".fixture-retirements")).unwrap();
 }

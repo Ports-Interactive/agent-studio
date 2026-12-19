@@ -229,6 +229,11 @@ pub(super) async fn retire(app: AppHandle, mut stop: oneshot::Receiver<()>) {
         tokio::select! {
             _=&mut stop=>break,
             _=dir.changed.notified()=>{
+                app.state::<crate::sign_in::SignIns>().cancel_revoked();
+                if app.state::<crate::mcp::Management>().has_work(){
+                    let other=app.clone();
+                    ending.spawn(async move{other.state::<crate::mcp::Management>().sweep(&other,false).await;});
+                }
                 for process in app.state::<pool::Pool>().take_revoked(){
                     process.adopt_turns(None);
                     ending.spawn(process.finish());

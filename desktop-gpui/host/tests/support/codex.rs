@@ -421,6 +421,14 @@ impl Server {
                     {"root":root,"path":"routes","match_type":"directory"}
                 ]}))
             }
+            "mcpServerStatus/list" if retirements() => answer(
+                json!({"data":[{"name":"docs","authStatus":"notLoggedIn"}],"nextCursor":null}),
+            ),
+            "mcpServer/oauth/login" if retirements() => {
+                assert_eq!(params["name"], "docs");
+                record("CODEX_HOME", json!({"method":method}));
+                answer(json!({"authorizationUrl":"https://example.invalid/authorize"}))
+            }
             "config/mcpServer/reload" if super::terminal_login() => {
                 record("CODEX_HOME", json!({"method":method}));
                 answer(json!({}))
@@ -823,6 +831,14 @@ impl Server {
     }
 }
 
+fn retirements() -> bool {
+    super::home()
+        .parent()
+        .unwrap()
+        .join(".fixture-retirements")
+        .is_file()
+}
+
 pub fn run() {
     let mut server = Server {
         thread: id(),
@@ -839,12 +855,7 @@ pub fn run() {
     for line in io::stdin().lock().lines() {
         server.respond(serde_json::from_str(&line.unwrap()).unwrap());
     }
-    if super::home()
-        .parent()
-        .unwrap()
-        .join(".fixture-retirements")
-        .is_file()
-    {
+    if retirements() {
         record("CODEX_HOME", json!({"method":"test/eof"}));
     }
 }

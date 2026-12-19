@@ -69,12 +69,23 @@ pub(crate) fn authorize(root:&Path,snapshot:&Value,id:&str)->Result<crate::autho
             r#"    pub fn command(&self) -> Command {
         if crate::authority::check().is_err(){return Command::new("");}"#,
         );
+    } else if file.ends_with("src/sign_in.rs") {
+        pending_sign_ins(text);
+    } else if file.ends_with("src/mcp.rs") {
+        pending_mcp(text);
     } else if file.ends_with("src/pool.rs") {
         pool(text);
     }
 }
 
 fn pool(text: &mut String) {
+    replace_once(
+        text,
+        "    pub fn alive(&mut self) -> bool {",
+        r#"
+    pub(crate) fn account_active(&self)->bool{self.authority.current()}
+    pub fn alive(&mut self) -> bool {"#,
+    );
     replace_once(
         text,
         "pub struct Process {",
@@ -112,4 +123,110 @@ fn pool(text: &mut String) {
     }
     /// Drop processes that exited on their own,"#,
     );
+}
+
+fn pending_sign_ins(text: &mut String) {
+    replace_once(
+        text,
+        "struct Entry {",
+        "struct Entry { authority: crate::authority::Scope,",
+    );
+    replace_once(
+        text,
+        "        let mut replaced = vec![];",
+        r#"
+        let authority=crate::authority::Scope::capture();
+        if !authority.current(){cancel.cancel();return vec![];}
+        let mut replaced = vec![];"#,
+    );
+    checked(
+        text,
+        "            Entry {\n                view: View {",
+        "            Entry {\n                authority,\n                view: View {",
+    );
+    replace_once(
+        text,
+        "        self.gone(&replaced).await;",
+        r#"        self.gone(&replaced).await;
+        if cancel.is_cancelled() || crate::authority::check().is_err(){
+            self.entries.lock().unwrap().remove(&id);
+            return Err(CANCELLED.into());
+        }"#,
+    );
+    checked(text,"        if cancel.is_cancelled() {\n            flow.kill(&start.exe).await;",
+        "        if cancel.is_cancelled() || crate::authority::check().is_err(){\n            flow.kill(&start.exe).await;");
+    let available = ".filter(|entry| entry.view.url.is_some())";
+    assert_eq!(
+        text.matches(available).count(),
+        2,
+        "Review sign-in retention"
+    );
+    *text = text.replace(
+        available,
+        ".filter(|entry| entry.authority.current() && entry.view.url.is_some())",
+    );
+    replace_once(
+        text,
+        "            let mut input = input.lock().await;",
+        r#"
+            let mut input = input.lock().await;
+            if !self.entries.lock().unwrap().get(id).is_some_and(|entry|entry.authority.current()){
+                return Err(ENDED.into());
+            }"#,
+    );
+    replace_once(
+        text,
+        "    /// The sign-ins this app owns,",
+        r#"
+    /// End just the ticket associated with a removed connection or permission.
+    pub(crate) fn cancel_revoked(&self){
+        for entry in self.entries.lock().unwrap().values(){
+            if !entry.authority.current(){entry.cancel.cancel();}
+        }
+    }
+    /// The sign-ins this app owns,"#,
+    );
+}
+
+fn pending_mcp(text: &mut String) {
+    replace_once(
+        text,
+        "struct Operation {",
+        "struct Operation { authority: crate::authority::Scope,",
+    );
+    replace_once(
+        text,
+        "        let mut registry = state.0.lock().await;",
+        r#"
+        let mut registry = state.0.lock().await;
+        crate::authority::check()?;"#,
+    );
+    checked(text,"            Operation {\n                scope,",
+        "            Operation {\n                authority: crate::authority::Scope::capture(),\n                scope,");
+    replace_once(
+        text,
+        "            if operation.scope != scope {",
+        "            if !operation.authority.current() || operation.scope != scope {",
+    );
+    replace_once(
+        text,
+        "            if pending.process.is_none() {",
+        r#"
+            if !operation.authority.current(){return Err("This MCP sign-in ended. Start again.".into())}
+            if pending.process.is_none() {"#,
+    );
+    replace_once(
+        text,
+        "            let mut pending = if all {",
+        r#"
+            let revoked=!operation.authority.current();
+            let mut pending = if all || revoked {"#,
+    );
+    replace_once(
+        text,
+        "            if all || pending.process.is_none() {",
+        "            if all || revoked || pending.process.is_none() {",
+    );
+    replace_once(text,"            if bound.as_deref() != Some(process.session_id.as_str())",
+        "            if !process.account_active() || bound.as_deref() != Some(process.session_id.as_str())");
 }

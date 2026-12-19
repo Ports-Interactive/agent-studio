@@ -77,7 +77,15 @@ fn current(fleet: &domain::Fleet, chat: &Conversation, edition: &Edition) -> Opt
     let title = item["title"].as_str()?.into();
     let (data, page) = match edition.field {
         PUBLISHED => (Content::published(account, item["url"].as_str()?), None),
-        VISUAL => (Content::visual(item["source"].as_str()?), None),
+        VISUAL => {
+            let page = Artifact {
+                title: item["title"].as_str()?.into(),
+                language: "html".into(),
+                source: item["source"].as_str()?.into(),
+                complete: true,
+            };
+            (Content::visual(page.source.clone()), Some(page))
+        }
         _ => {
             let page = parts::from_record(item)?;
             (Content::artifact(page.source.clone()), Some(page))
@@ -375,6 +383,7 @@ impl Viewers {
                     if restart {
                         reload.push(doc.key.clone());
                     }
+                    pane.code.retire();
                     pane.doc = doc;
                 }
             }
@@ -451,6 +460,14 @@ impl Viewers {
 }
 
 impl Document {
+    pub(super) fn same_reader(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self
+                .edition
+                .as_ref()
+                .zip(other.edition.as_ref())
+                .is_some_and(|(a, b)| a.field == b.field && a.id == b.id && a.reply == b.reply)
+    }
     pub(super) fn is_page(&self) -> bool {
         matches!(
             self.data,

@@ -119,15 +119,79 @@ pub(super) fn colors() -> Colors {
 fn styles(code: &str, language: &str, inks: Colors) -> Styles {
     ranges(code, language)
         .into_iter()
-        .map(|(range, tint)| {
-            let style = HighlightStyle {
-                color: Some(rgb(inks[tint as usize]).into()),
-                font_style: (tint == Tint::Comment).then_some(FontStyle::Italic),
-                ..Default::default()
-            };
-            (range, style)
-        })
+        .map(|(r, t)| (r, styled(t, &inks)))
         .collect()
+}
+
+fn styled(tint: Tint, inks: &Colors) -> HighlightStyle {
+    HighlightStyle {
+        color: Some(rgb(inks[tint as usize]).into()),
+        font_style: (tint == Tint::Comment).then_some(FontStyle::Italic),
+        ..Default::default()
+    }
+}
+
+/// Retain compact color roles across frames. A row may begin inside a tag,
+/// comment, string, script or style block opened many rows earlier.
+pub(crate) struct SourceSyntax(Ranges);
+
+impl SourceSyntax {
+    pub(crate) fn new(source: &str, language: &str) -> Self {
+        let tokens = ranges(source, language);
+        debug_assert!(
+            tokens
+                .windows(2)
+                .all(|pair| pair[0].0.end <= pair[1].0.start)
+        );
+        Self(tokens)
+    }
+    pub(crate) fn visible(&self, line: Range<usize>) -> Styles {
+        self.painted(line, colors())
+    }
+    fn painted(&self, line: Range<usize>, inks: Colors) -> Styles {
+        let first = self.0.partition_point(|(token, _)| token.end <= line.start);
+        self.0[first..]
+            .iter()
+            .take_while(|(token, _)| token.start < line.end)
+            .filter_map(|(token, tint)| {
+                let start = token.start.max(line.start) - line.start;
+                let end = token.end.min(line.end) - line.start;
+                (start < end).then(|| (start..end, styled(*tint, &inks)))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::{SourceSyntax, styles};
+
+    #[test]
+    fn html_and_svg_rows_keep_multiline_context_and_follow_ink_changes() {
+        for language in ["html", "svg"] {
+            let source = "<svg>\n<!-- ça\nretires here -->\n<text id=\"Lima\n✈\">shape</text>\n<style>\nbody { color: red }\n</style>\n<script>\n/* comment\nend */ const value = 31;\n</script>\n</svg>";
+            let syntax = SourceSyntax::new(source, language);
+            for inks in [[1, 2, 3, 4, 5, 6, 7], [10, 20, 30, 40, 50, 60, 70]] {
+                let all = styles(source, language, inks);
+                assert!(!all.is_empty());
+                let mut start = 0;
+                for line in source.split('\n') {
+                    let end = start + line.len();
+                    let expected = all
+                        .iter()
+                        .filter_map(|(r, ink)| {
+                            let a = r.start.max(start);
+                            let b = r.end.min(end);
+                            (a < b).then(|| (a - start..b - start, *ink))
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(syntax.painted(start..end, inks), expected);
+                    assert!(syntax.painted(start..start, inks).is_empty());
+                    start = end + 1;
+                }
+            }
+        }
+    }
 }
 /// Source views can use the same color roles without parsing Markdown.
 pub fn highlight(code: &str, language: &str) -> Vec<(Range<usize>, HighlightStyle)> {

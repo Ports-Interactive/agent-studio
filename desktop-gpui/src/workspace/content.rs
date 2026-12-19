@@ -18,6 +18,8 @@ mod panels;
 mod receipt;
 mod revisions;
 mod shelf;
+mod source;
+mod viewer;
 pub(super) use revisions::HiddenArtifact;
 
 #[derive(PartialEq)]
@@ -54,7 +56,7 @@ struct Pane {
     cover_now: bool,
     behind: Option<Box<Pane>>,
     files: Option<files::Cursor>,
-    scroll: ScrollHandle,
+    code: source::Source,
 }
 impl Pane {
     fn new(doc: Rc<Document>, automatic: bool) -> Self {
@@ -65,7 +67,7 @@ impl Pane {
             cover_now: false,
             behind: None,
             files: None,
-            scroll: ScrollHandle::new(),
+            code: source::Source::default(),
         }
     }
 }
@@ -74,6 +76,10 @@ impl Pane {
 pub(super) struct Viewers {
     shelf: shelf::Shelf,
     copy: Option<receipt::Receipt>,
+    download: Option<viewer::Download>,
+    navigation: Option<viewer::Navigation>,
+    viewport: f32,
+    docked_width: f32,
     engine: Option<Rc<Surfaces>>,
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,
@@ -284,6 +290,7 @@ impl Studio {
         if native::installed_verification().is_some() {
             return;
         }
+        self.ws_mut().content.navigation = Some(viewer::Navigation::new(cx));
         #[cfg(windows)]
         let engine = self
             .ws()

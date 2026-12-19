@@ -112,6 +112,8 @@ impl Studio {
         let separate =
             ws.page == Page::Chats && !ws.screen_open() && ws.comparison_grid().is_none();
         let views = &mut ws.content;
+        views.viewport = width;
+        views.docked_width = 0.;
         views.cover = false;
         views.max_width = dock.map_or(0., |d| d.maximum);
         if !separate {
@@ -127,7 +129,11 @@ impl Studio {
             }
             pane.cover_now = false;
         }
-        dock.map_or(0., |d| d.width(views.preferred_width(agents)) * zoom())
+        let value = dock.map_or(0., |d| d.width(views.preferred_width(agents)) * zoom());
+        if !agents {
+            views.docked_width = value;
+        }
+        value
     }
     pub(in crate::workspace) fn resize_document(&mut self, x: f32, cx: &mut Context<Self>) {
         let views = &mut self.ws_mut().content;
@@ -252,7 +258,11 @@ impl Studio {
                 cx.notify();
             }))
     }
-    pub(in crate::workspace) fn document_over_chat(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(in crate::workspace) fn document_over_chat(
+        &self,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let ws = self.ws();
         let views = &ws.content;
         if ws.page != Page::Chats || ws.screen_open() {
@@ -262,7 +272,7 @@ impl Studio {
         if !modal && !views.cover {
             return None;
         }
-        let panel = self.document_panel(modal, cx);
+        let panel = self.document_panel(modal, w, cx);
         let p = palette();
         let files = views
             .modal
@@ -274,7 +284,15 @@ impl Studio {
             .or_else(|| views.panes.get(&ws.active))
             .map(|p| p.doc.title.clone())
             .unwrap_or_default();
-        let inset = if files || cfg!(target_family = "wasm") || views.cover {
+        let reader = views
+            .modal
+            .as_ref()
+            .or_else(|| views.panes.get(&ws.active))
+            .is_some_and(|pane| pane.doc.is_page());
+        let small = px(views.viewport) <= zoom_px(600.);
+        let inset = if reader && modal {
+            zoom_px(if small { 6. } else { 16. })
+        } else if files || cfg!(target_family = "wasm") || views.cover {
             px(0.)
         } else {
             zoom_px(16.)
@@ -284,22 +302,55 @@ impl Studio {
             .inset_0()
             .size_full()
             .p(inset)
+            .when(reader && modal, |d| d.items_center().justify_center())
+            .when(reader && !modal, |d| d.items_end())
             .when(!files, |layer| layer.bg(rgba(token_rgba("backdrop"))))
             .occlude()
             .child(
                 col()
                     .size_full()
                     .overflow_hidden()
-                    .rounded(inset)
-                    .when(!files, |content| content.bg(rgb(p.bg)))
+                    .when(!reader, |d| d.rounded(inset))
+                    .when(reader && modal, |d| {
+                        d.max_w(zoom_px(1100.))
+                            .when(!small, |d| d.max_h(zoom_px(850.)))
+                            .rounded(radius(if small { 12. } else { 16. }))
+                            .bg(rgb(p.overlay))
+                            .border_1()
+                            .border_color(rgba(token_rgba("border-strong")))
+                            .shadow(modal_shadows())
+                    })
+                    .when(reader && !modal, |d| {
+                        d.max_w(zoom_px(620.))
+                            .border_l_1()
+                            .border_color(rgb(p.line))
+                    })
+                    .when(!files && !reader, |content| content.bg(rgb(p.bg)))
                     .id("document-overlay")
                     .role(Role::Dialog)
                     .aria_label(label)
-                    .child(panel),
+                    .child(panel)
+                    .map(|card| {
+                        if reader && self.motion {
+                            card.with_animation(
+                                "artifact-open",
+                                Animation::new(Duration::from_millis(180)),
+                                |v, t| v.opacity(t * t * (3. - 2. * t)),
+                            )
+                            .into_any_element()
+                        } else {
+                            card.into_any_element()
+                        }
+                    }),
             );
         Some(layer)
     }
-    pub(in crate::workspace) fn document_panel(&self, modal: bool, cx: &Context<Self>) -> Div {
+    pub(in crate::workspace) fn document_panel(
+        &self,
+        modal: bool,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let ws = self.ws();
         let views = &ws.content;
         let pane = if modal {
@@ -308,6 +359,9 @@ impl Studio {
             views.panes.get(&ws.active)
         };
         let Some(pane) = pane else { return div() };
+        if pane.doc.is_page() {
+            return self.artifact_panel(pane, modal, w, cx);
+        }
         let doc = &pane.doc;
         let p = palette();
         let key = doc.key.clone();
@@ -342,62 +396,9 @@ impl Studio {
             .pr(zoom_px(7.))
             .border_b_1()
             .border_color(rgb(p.line))
-            .child(views.document_heading(doc, name));
+            .child(title(name, 13., p.txt).flex_1().min_w_0().truncate());
         if matches!(doc.data, Content::Screen { .. }) {
             bar = self.screen_bar(bar, doc, cx);
-        }
-        if let Some(page) = &doc.page {
-            let show = pane.source;
-            let owner = Rc::downgrade(doc);
-            let export = page.clone();
-            bar = bar
-                .child(self.symbol(
-                    "document-source",
-                    if show { "Preview" } else { "Source" },
-                    if show { "eye" } else { "code" },
-                    cx,
-                    move |s, _, _| {
-                        let ws = s.ws_mut();
-                        let target = if modal {
-                            ws.content.modal.as_mut()
-                        } else {
-                            ws.content.panes.get_mut(&ws.active)
-                        };
-                        if let Some(pane) = target {
-                            pane.source = !show;
-                        }
-                    },
-                ))
-                .child(self.symbol(
-                    "document-copy",
-                    "Copy source",
-                    "copy",
-                    cx,
-                    move |s, _, cx| {
-                        if let Some(doc) = owner.upgrade() {
-                            s.copy_document(&doc, cx);
-                        }
-                    },
-                ))
-                .child(self.symbol(
-                    "document-download",
-                    "Download",
-                    "download",
-                    cx,
-                    move |s, w, cx| s.save_page(export.clone(), w, cx),
-                ));
-        }
-        if let Content::Published { url, .. } = &doc.data
-            && studio_surfaces::published(url)
-        {
-            let url = url.clone();
-            bar = bar.child(self.symbol(
-                "document-browser",
-                "Open in browser",
-                "arrow-up-right",
-                cx,
-                move |s, _, cx| s.open_artifact_link(&url, cx),
-            ));
         }
         if !pane.source {
             let reload = key.clone();
@@ -409,19 +410,6 @@ impl Studio {
                 move |s, _, _| s.restart_document(&reload),
             ));
         }
-        if matches!(
-            doc.data,
-            Content::Artifact { .. } | Content::Published { .. }
-        ) {
-            let switch = key.clone();
-            bar = bar.child(self.symbol(
-                "document-mode",
-                if modal { "Dock" } else { "Expand" },
-                if modal { "panel-right" } else { "maximize-2" },
-                cx,
-                move |s, w, cx| s.set_presentation(&switch, !modal, w, cx),
-            ));
-        }
         let mut panel = col()
             .size_full()
             .min_w_0()
@@ -431,73 +419,10 @@ impl Studio {
                     s.close_document(&key, true, w, cx)
                 }),
             ));
-        if pane.source
-            && let Some(page) = &doc.page
-        {
-            // A fence in the source must never terminate the outer block.
-            let length = page
-                .source
-                .split(|c| c != '\x60')
-                .map(str::len)
-                .max()
-                .unwrap_or(0)
-                .max(2)
-                + 1;
-            let fence = "\x60".repeat(length);
-            let source = format!("{fence}{}\n{}\n{fence}", page.language, page.source);
-            return panel.child(
-                col()
-                    .id("page-source")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .p(zoom_px(14.))
-                    .overflow_y_scroll()
-                    .track_scroll(&pane.scroll)
-                    .child(
-                        messages::markdown(
-                            format!("source-{}", doc.key.id),
-                            source,
-                            false,
-                            self.chat_size,
-                            false,
-                        )
-                        .flex_none(),
-                    ),
-            );
-        }
         if modal || views.modal.is_none() {
             panel = panel.child(self.viewport(doc.clone(), true, cx));
         }
         panel
-    }
-
-    #[cfg(target_family = "wasm")]
-    fn save_page(&mut self, page: Artifact, _: &mut Window, cx: &mut Context<Self>) {
-        use wasm_bindgen::prelude::*;
-        #[wasm_bindgen]
-        extern "C" {
-            #[wasm_bindgen(js_namespace=studioHost,catch)]
-            fn download_text(name: &str, text: &str, mime: &str) -> Result<(), JsValue>;
-        }
-        let kind = if page.language == "svg" {
-            "image/svg+xml"
-        } else {
-            "text/html"
-        };
-        if download_text(&page.filename(), &page.source, kind).is_err() {
-            self.warn("The browser could not download this page.", cx);
-        }
-    }
-    #[cfg(not(target_family = "wasm"))]
-    fn save_page(&mut self, page: Artifact, w: &mut Window, cx: &mut Context<Self>) {
-        let args =
-            json!({"source":&*page.source,"filename":page.filename(),"language":page.language});
-        self.request("save_artifact", args, w, cx, |s, result, _, cx| {
-            if let Err(e) = result {
-                s.warn(e, cx);
-            }
-        });
     }
 }
 

@@ -60,6 +60,39 @@ fn page(id: &str, n: u64) -> Rc<Document> {
 }
 
 #[test]
+fn revision_hides_and_on_failure_restores_a_source_tab_and_its_waiting_visual() {
+    let mut viewers = Viewers::default();
+    let mut modal = Pane::new(page("notes", 2), false);
+    modal.source = true;
+    let visual = view(
+        message(
+            "turn",
+            super::VISUAL,
+            json!({"id":"chart","title":"Chart","source":"<b>Data</b>","revision":1}),
+        ),
+        super::VISUAL,
+    );
+    viewers.modal = Some(modal);
+    viewers
+        .panes
+        .insert("chat".into(), Pane::new(visual.clone(), false));
+    let hidden = viewers.hide_for_revision("chat");
+    assert!(viewers.modal.is_none());
+    assert!(viewers.panes.is_empty());
+    viewers.restore_for_revision("chat", true, hidden);
+    assert!(viewers.modal.as_ref().unwrap().source);
+    assert!(Rc::ptr_eq(&viewers.panes["chat"].doc, &visual));
+    let hidden = viewers.hide_for_revision("chat");
+    let replacement = page("different", 1);
+    viewers
+        .panes
+        .insert("chat".into(), Pane::new(replacement.clone(), false));
+    viewers.restore_for_revision("chat", false, hidden);
+    assert!(viewers.modal.is_none());
+    assert!(Rc::ptr_eq(&viewers.panes["chat"].doc, &replacement));
+}
+
+#[test]
 fn held_pages_are_ignored_until_a_new_revision_and_suppression_follows_one_key() {
     let mut ledger = Opens::default();
     let counter = Key::new("chat", "counter");

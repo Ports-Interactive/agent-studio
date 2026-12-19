@@ -716,7 +716,7 @@ impl Studio {
             frame = frame.children(self.flow_notice(cx));
             match ws.page {
                 Page::Chats if ws.screen_open() => {
-                    frame = frame.child(self.document_panel(true, cx))
+                    frame = frame.child(self.document_panel(true, w, cx))
                 }
 
                 Page::Chats if ws.workflow_mode() => {
@@ -764,7 +764,7 @@ impl Studio {
                         let divider = self.document_divider(width_doc, agents, w, cx);
                         let panel = agent_panel
                             .take()
-                            .unwrap_or_else(|| self.document_panel(false, cx));
+                            .unwrap_or_else(|| self.document_panel(false, w, cx));
                         let dock = card(col().w(px(width_doc)).h_full().flex_none())
                             .opacity(ws.entrances.dock.alpha)
                             .when_some(ws.inspect.as_ref(), |d, p| {
@@ -815,7 +815,7 @@ impl Studio {
                         .child(body),
                 );
             }
-            let document = self.document_over_chat(cx);
+            let document = self.document_over_chat(w, cx);
             let drawer = self.drawer_layer(document.is_some(), w, cx);
             root = root.children(document).children(drawer);
             root = root
@@ -1006,7 +1006,7 @@ impl Studio {
             "draft":self.compose.read(cx).value().len(),"queue":ws.store.queue(&ws.active).count(),
             "composition":self.composition_probe(cx),
             "attachments":ws.attachments.get(&ws.key()).map_or(0,Vec::len),"uploads":ws.uploads.get(&ws.key()).copied().unwrap_or_default(),
-            "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active),
+            "preview":ws.media.preview.is_some(),"pictures":ws.media.count(),"viewer":ws.content.report(&ws.active,w,cx),
             "usage":ws.usage_probe(),
             "alerts":{"pending":ws.alerts.pending,"unseen":ws.alerts.tracker.unread().keys().collect::<Vec<_>>()},
             "models":if ws.ready{ws.store.models.get(ws.connection()).map_or(0,Vec::len)}else{0},"session":self.session,

@@ -10,6 +10,7 @@ mod syntax;
 
 pub use console::{Console, Shell};
 pub use icons::{clear, inspect, install, site_icons};
+pub(crate) use syntax::SourceSyntax;
 pub use syntax::highlight;
 
 use crate::appearance::*;

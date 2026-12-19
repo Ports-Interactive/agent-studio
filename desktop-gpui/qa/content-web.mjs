@@ -63,9 +63,10 @@ export async function content({ page, state, screen, until, button, type }) {
   assert.equal(result.suggestedFilename(), 'Atlas.html');
   const original = readFileSync(await result.path(), 'utf8');
   assert.match(original, /<title>Atlas<\/title>/);
+  await expect(page.getByRole('status', { name: 'Download started.' })).toBeVisible();
   await button('document-source');
   await until(
-    (s) => s.viewer.source && !s.viewer.visible,
+    (s) => s.viewer.source && s.viewer.sourceView?.rows && !s.viewer.visible,
     'Show source without mounted preview on top',
   );
   await screen('page-code');
@@ -95,9 +96,12 @@ export async function content({ page, state, screen, until, button, type }) {
       assert.deepEqual(current['document-copy'], baseline, 'Feedback must leave Copy in place');
       assert(rect && rect.width > 0 && rect.height > 0);
       assert(
-        rect.x + rect.width <= current['document-source'][0] + 1,
-        'The document title and its status stay clear of all toolbar buttons',
+        rect.x + rect.width <= current['document-mode'][0] + 1,
+        'The document title and its status stay clear of all header buttons',
       );
+      for (const action of ['preview','source','reload','copy','download'])
+        assert(rect.y + rect.height <= current['document-' + action][1] + 1,
+          'The title and its status stay clear of the entire action row: ' + action);
     };
     await button('document-copy');
     await expect(feedback('Could not copy source.')).toBeVisible();
@@ -125,7 +129,7 @@ export async function content({ page, state, screen, until, button, type }) {
   } finally {
     await page.evaluate(() => { delete navigator.clipboard; });
   }
-  await button('document-source');
+  await button('document-preview');
   await loaded();
   await expect(inner().locator('#sample')).toHaveText('Brasil');
   await button('document-mode');
@@ -145,6 +149,11 @@ export async function content({ page, state, screen, until, button, type }) {
   await expect(inner().locator('p')).toHaveText('Lime');
   await screen('visual-inline');
   await matching(/^visual-expand-/);
+  await loaded();
+  await expect(inner().locator('p')).toHaveText('Lime');
+  await button('document-source');
+  await until(s => s.viewer.source && s.viewer.sourceView?.rows && !s.viewer.visible, 'Open literal visualization source');
+  await button('document-preview');
   await loaded();
   await expect(inner().locator('p')).toHaveText('Lime');
   await button('document-close');

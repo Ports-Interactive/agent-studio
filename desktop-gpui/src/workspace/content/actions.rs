@@ -46,7 +46,7 @@ impl Viewers {
             slot.error = None;
         }
     }
-    pub(in crate::workspace) fn report(&self, active: &str) -> Value {
+    pub(in crate::workspace) fn report(&self, active: &str, w: &Window, cx: &App) -> Value {
         let position = self.modal.as_ref().and_then(|pane| {
             let Content::Files {
                 group,
@@ -74,6 +74,8 @@ impl Viewers {
             "behind":shown.and_then(|p|p.behind.as_ref()).map(|p|p.doc.title.as_str()),
             "automatic":shown.is_some_and(|p|p.automatic),
             "bytes":shown.and_then(|p|p.doc.page.as_ref()).map(|page|page.source.len()),
+            "sourceView":shown.filter(|pane|pane.source).and_then(|pane|pane.code.report(w,cx)),
+            "downloaded":shown.and_then(|pane|self.download_status(&pane.doc)).map(|(_,ok)|ok),
             "externalIntents":self.external_intents,
             "position":position,
             "docked":self.panes.contains_key(active),"modal":self.modal.is_some(),"cover":self.cover,
@@ -170,7 +172,16 @@ impl Studio {
             if dismiss && page {
                 self.suppress_reopening(key);
             }
-            if (screen || self.ws().active == key.chat) && self.ws().page == Page::Chats {
+            if (screen || self.ws().active == key.chat)
+                && self.ws().page == Page::Chats
+                && (!page
+                    || !self
+                        .ws_mut()
+                        .content
+                        .navigation
+                        .as_mut()
+                        .is_some_and(|nav| nav.restore(&key.chat, w, cx)))
+            {
                 self.focus(w, cx);
             }
             cx.notify();
@@ -190,10 +201,14 @@ impl Studio {
             .modal
             .as_ref()
             .or_else(|| {
-                views
-                    .panes
-                    .get(&self.ws().active)
-                    .filter(|p| !p.automatic || views.cover)
+                views.panes.get(&self.ws().active).filter(|p| {
+                    !p.automatic
+                        || views.cover
+                        || views
+                            .navigation
+                            .as_ref()
+                            .is_some_and(|nav| nav.inside(w, cx))
+                })
             })
             .map(|p| p.doc.key.clone())
         else {
@@ -210,6 +225,16 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let views = &mut self.ws_mut().content;
+        let shown = if modal {
+            views.panes.get(&key.chat)
+        } else {
+            views.modal.as_ref()
+        };
+        // A later revision may have changed the active card between
+        // pointer down and activation. Never move a different document.
+        if shown.is_none_or(|pane| pane.doc.key != *key) {
+            return;
+        }
         let Some(mut pane) = (if modal {
             views.panes.remove(&key.chat)
         } else {
@@ -228,7 +253,7 @@ impl Studio {
             views.leave(&old.doc.key);
             self.suppress_reopening(&old.doc.key);
         }
-        self.overlay_focus.focus(w, cx);
+        self.focus_document(w, cx);
         cx.notify();
     }
     pub(super) fn read_screen(
@@ -358,7 +383,7 @@ impl Studio {
                 && let Some(open) = views.panes.get_mut(&chat).filter(|p| p.doc.key == doc.key)
             {
                 open.automatic = false;
-                self.overlay_focus.focus(w, cx);
+                self.focus_document(w, cx);
                 cx.notify();
                 return;
             }
@@ -387,7 +412,7 @@ impl Studio {
             views.leave(&old.doc.key);
             self.suppress_reopening(&old.doc.key);
         }
-        self.overlay_focus.focus(w, cx);
+        self.focus_document(w, cx);
         cx.notify();
     }
 }

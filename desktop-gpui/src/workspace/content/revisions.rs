@@ -9,10 +9,7 @@ pub(in crate::workspace) struct HiddenArtifact {
 }
 
 fn artifact(p: &Pane) -> bool {
-    matches!(
-        p.doc.data,
-        Content::Artifact { .. } | Content::Published { .. }
-    )
+    p.doc.is_page()
 }
 
 impl Viewers {

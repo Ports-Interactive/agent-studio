@@ -554,7 +554,7 @@ async function paired() {
     if (process.argv.includes('--artifact-revisions') && !process.argv.includes('--web-only')) {
       const { artifactRevisions } = await import('./artifact-revisions.mjs');
       await artifactRevisions({
-        name: 'desktop', profile, shot, press, send, saved, type, embeddedClick,
+        name: 'desktop', profile, shot, press, send, saved, type, input, embeddedClick,
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },
         focused: async () => (await desktop.focused(handle))[0]?.window === handle,
@@ -805,7 +805,7 @@ async function paired() {
     await pairDesktop(relay);
     if (process.argv.includes('--published-pages') && !process.argv.includes('--web-only')) {
       const { relayArtifacts } = await import('./artifact-relay.mjs');
-      await relayArtifacts({ name:'desktop', relay, profile, press, shot,
+      await relayArtifacts({ name:'desktop', relay, profile, press, shot, input,
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },
       });
@@ -1078,9 +1078,9 @@ async function content() {
   }
   assert(after > 58 && after < before - 10, 'Preview did not respond to pointer input');
   await press('document-source');
-  await until((s) => s.viewer.source && !s.viewer.visible, 'Show isolated source');
+  await until((s) => s.viewer.source && s.viewer.sourceView?.rows && !s.viewer.visible, 'Show isolated source');
   await shot('artifact-source');
-  await press('document-source');
+  await press('document-preview');
   await loaded();
   await pause(150);
   assert.equal(await placeWidth('artifact-resumed'), after);

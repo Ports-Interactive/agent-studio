@@ -77,10 +77,13 @@ impl Grid {
                 .doc
                 .as_ref()
                 .is_some_and(|old| old.data.same_card(&doc.data));
-        // Restore scroll only when remounting the same document. A replacement
-        // page can have matching element indices with entirely different text.
+        // Revisions of the same authored artifact inherit its reading place.
+        // Never share positions with an unrelated document reusing a slot.
         if changed
-            && slot.doc.is_some()
+            && slot
+                .doc
+                .as_ref()
+                .is_some_and(|before| !before.same_reader(&doc))
             && matches!(doc.data, Content::Artifact { .. } | Content::Visual { .. })
         {
             slot.places.clear();
@@ -232,6 +235,18 @@ impl Studio {
         let ws = self.ws();
         let views = &ws.content;
         let grid = views.grid.clone();
+        let radius = if panel
+            && doc.is_page()
+            && views
+                .modal
+                .as_ref()
+                .is_some_and(|pane| pane.doc.key == doc.key)
+            && views.download_status(&doc).is_none()
+        {
+            f32::from(views.inner_radius()).round() as i32
+        } else {
+            0
+        };
         let frame = center()
             .w_full()
             .flex_1()
@@ -297,7 +312,9 @@ impl Studio {
                                 .content_mask()
                                 .bounds
                                 .intersect(&window.fully_visible_bounds());
-                            let frame = region(bounds).clipped_to(region(mask));
+                            let frame = region(bounds)
+                                .clipped_to(region(mask))
+                                .rounded_bottom(radius);
                             grid.borrow_mut().place(&engine, doc, frame);
                         },
                     )

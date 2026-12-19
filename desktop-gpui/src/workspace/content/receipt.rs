@@ -10,34 +10,55 @@ pub(super) struct Receipt {
 }
 
 impl Viewers {
-    pub(super) fn document_heading(&self, doc: &Rc<Document>, name: String) -> Div {
-        let p = palette();
-        let result = self.copy.as_ref().and_then(|r| {
+    fn copied(&self, doc: &Rc<Document>) -> Option<bool> {
+        self.copy.as_ref().and_then(|r| {
             let current = r.document.upgrade()?;
             Rc::ptr_eq(&current, doc).then_some(r.result).flatten()
-        });
+        })
+    }
+    pub(super) fn artifact_heading(&self, doc: &Rc<Document>, byline: Div) -> Div {
+        let p = palette();
+        let top = if let Some(ok) = self.copied(doc) {
+            let note = if ok {
+                "Copied"
+            } else {
+                "Could not copy source."
+            };
+            div()
+                .id("document-copy-result")
+                .role(Role::Status)
+                .aria_label(note)
+                .text_size(ui_px(11.))
+                .line_height(ui_px(15.))
+                .text_color(rgb(if ok { p.sub } else { p.alert }))
+                .min_w_0()
+                .overflow_hidden()
+                .truncate()
+                .child(note)
+                .into_any_element()
+        } else {
+            byline.into_any_element()
+        };
         col()
             .flex_1()
             .min_w_0()
-            .justify_center()
             .overflow_hidden()
-            .child(title(name, 13., p.txt).line_height(ui_px(17.)).truncate())
-            .when_some(result, |d, copied| {
-                let (note, tint) = if copied {
-                    ("Copied", p.sub)
-                } else {
-                    ("Could not copy source.", p.alert)
-                };
-                d.child(
-                    label(note, 11., tint)
-                        .id("document-copy-result")
-                        .role(Role::Status)
-                        .aria_label(note)
-                        .line_height(ui_px(15.))
-                        .min_w_0()
-                        .truncate(),
-                )
-            })
+            .justify_center()
+            .gap(zoom_px(2.))
+            .child(top)
+            .child(
+                div()
+                    .id("artifact-title")
+                    .max_h(ui_px(60.))
+                    .overflow_y_scroll()
+                    .min_w_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(ui_px(16.))
+                    .text_color(rgb(p.txt))
+                    .line_height(ui_px(20.))
+                    .whitespace_normal()
+                    .child(StyledText::new(doc.title.clone()).with_tracking(ui_px(-0.176))),
+            )
     }
 
     fn pending_copy(&mut self, ticket: &Rc<()>) -> Option<&mut Receipt> {

@@ -331,6 +331,8 @@ fn bind_mode(root: &Path, mode: Mode) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) mod recovery;
+
 pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {
     if root.as_os_str().is_empty() {
         return Err(WRONG.into());
@@ -366,6 +368,49 @@ pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {
         ensure_dir(&root.join(directory))?;
     }
     Ok(root)
+}
+
+/// The writer owns host.lock until it exits. Hold a second lease in the
+/// desktop across a worker outage so a different launch cannot change this
+/// workspace before the editor reconnects and flushes its pending patch.
+pub(super) fn window_lease(root: &Path) -> Result<File, String> {
+    let file = root.join("tmp").join("window.lock");
+    if file.try_exists().map_err(|_| CANNOT_OPEN)? && !plain(&file, false) {
+        return Err(WRONG.into());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Other windows can test the lock. None can unlink an active lease.
+        options.share_mode(3);
+    }
+    let lock = options.open(file).map_err(|_| CANNOT_OPEN)?;
+    lock.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => BUSY,
+        _ => CANNOT_OPEN,
+    })?;
+    Ok(lock)
+}
+
+pub(super) fn reopen(root: &Path, mode: Mode) -> Result<(), String> {
+    let expected = match mode {
+        Mode::Private => NATIVE,
+        Mode::Fixtures => QA,
+        Mode::Installed => INSTALLED,
+    };
+    if !plain(root, true)
+        || !plain(&root.join(MARKER), false)
+        || !plain(&root.join(expected), false)
+        || !plain(&root.join("installation.json"), false)
+        || !plain(&root.join("tmp"), true)
+        || !plain(&root.join("tmp/window.lock"), false)
+        || prepare(root)? != root
+    {
+        return Err(WRONG.into());
+    }
+    validate_top_level(root)
 }
 
 /// Explicit, non-secret variables needed by the OS and session. Do not copy the parent's

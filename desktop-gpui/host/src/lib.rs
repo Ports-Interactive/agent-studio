@@ -26,7 +26,7 @@ mod runtime;
 mod services;
 mod wire;
 
-pub use client::{Client, Reply};
+pub use client::{Client, Port, Reply};
 pub use export::WorkspaceExport;
 pub use profile::desktop_profile;
 // The GPUI window can serve the constant sandbox bootstrap directly. Never inject a

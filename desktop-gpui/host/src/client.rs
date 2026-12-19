@@ -1,4 +1,4 @@
-//! GPUI-side interface. Only start and shutdown wait, and both belong on a worker.
+//! GPUI-side interface. Startup, reconnect and shutdown belong on a worker.
 //! Sending moves the arguments into a channel. Separate threads encode requests and
 //! decode responses so a long tool output never blocks the window or another run.
 pub(crate) mod updates;
@@ -11,16 +11,17 @@ use std::{
     collections::HashMap,
     env,
     io::{BufReader, BufWriter},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         mpsc::{self, Receiver, Sender},
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
     },
     thread,
+    time::{Duration, Instant},
 };
 
-const CLOSED: &str = "The native host stopped. Reopen this profile to continue.";
+const CLOSED: &str = "The native host stopped. Reconnect to continue.";
 const FAILED: &str = "Could not start the native host.";
 
 #[derive(Debug)]
@@ -35,15 +36,21 @@ pub enum Reply {
 struct Incoming {
     closed: bool,
     next: u64,
-    calls: HashMap<u64, Sender<Reply>>,
+    calls: HashMap<u64, Outstanding>,
     subscribers: Vec<Sender<(String, Value)>>,
+}
+
+struct Outstanding {
+    reply: Sender<Reply>,
+    command: String,
+    started: Instant,
 }
 
 impl Incoming {
     fn close(&mut self) {
         self.closed = true;
         for (_, caller) in self.calls.drain() {
-            let _ = caller.send(Reply::Done(Err(CLOSED.into())));
+            let _ = caller.reply.send(Reply::Done(Err(CLOSED.into())));
         }
         self.subscribers.clear();
     }
@@ -52,12 +59,12 @@ impl Incoming {
         match frame {
             Frame::Event { id, event } => {
                 if let Some(target) = self.calls.get(&id) {
-                    let _ = target.send(Reply::Event(event));
+                    let _ = target.reply.send(Reply::Event(event));
                 }
             }
             Frame::Done { id, result } => {
                 if let Some(target) = self.calls.remove(&id) {
-                    let _ = target.send(Reply::Done(result));
+                    let _ = target.reply.send(Reply::Done(result));
                 }
             }
             Frame::Broadcast { name, value } => {
@@ -92,8 +99,22 @@ struct Connection {
 
 type Outgoing = Arc<Mutex<Option<Sender<Request<Arguments>>>>>;
 
+struct Session {
+    active: RwLock<Arc<Connection>>,
+    root: PathBuf,
+    mode: profile::Mode,
+    cli: Option<PathBuf>,
+    // Serialized on a worker. Never lock this for a normal request.
+    lease: Mutex<Option<std::fs::File>>,
+}
+
 #[derive(Clone)]
-pub struct Client(Arc<Connection>);
+pub struct Client(Arc<Session>);
+
+/// A task preparing a request off-thread can bind it to the current helper.
+/// If the helper dies, this port stays closed even after a manual reconnect.
+#[derive(Clone)]
+pub struct Port(Arc<Connection>);
 
 impl Client {
     /// Open a dedicated profile. An eligible installed desktop also starts the
@@ -117,8 +138,32 @@ impl Client {
 
     fn spawn(root: &Path, mode: profile::Mode, cli: Option<&Path>) -> Result<Self, String> {
         let root = profile::prepare(root)?;
+        let lease = profile::window_lease(&root)?;
+        let cli = cli
+            .map(|dir| {
+                if dir.as_os_str().is_empty() {
+                    return Err("No CLI fixture directory");
+                }
+                std::path::absolute(dir).map_err(|_| "Cannot locate the CLI fixtures")
+            })
+            .transpose()?;
+        let active = RwLock::new(Self::connect(&root, mode, cli.as_deref())?);
+        Ok(Self(Arc::new(Session {
+            active,
+            root,
+            mode,
+            cli,
+            lease: Mutex::new(Some(lease)),
+        })))
+    }
+
+    fn connect(
+        root: &Path,
+        mode: profile::Mode,
+        cli: Option<&Path>,
+    ) -> Result<Arc<Connection>, String> {
         let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
-        profile::configure(&mut command, &root, mode, cli)?;
+        profile::configure(&mut command, root, mode, cli)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -140,7 +185,7 @@ impl Client {
         let incoming = Shared::default();
         let (tx, rx) = mpsc::channel::<Request<Arguments>>();
         let requests = Arc::new(Mutex::new(Some(tx)));
-        let updates = updates::start(&root, mode, &requests, &incoming);
+        let updates = updates::start(root, mode, &requests, &incoming);
         let updater = updates.clone();
         let writer_state = incoming.clone();
         thread::Builder::new()
@@ -196,34 +241,29 @@ impl Client {
                 let _ = child.wait();
             })
             .map_err(|_| FAILED)?;
-        Ok(Client(Arc::new(Connection {
+        Ok(Arc::new(Connection {
             requests,
             incoming,
             reader: Mutex::new(Some(reader)),
             updates,
             pid,
-        })))
+        }))
+    }
+
+    pub fn port(&self) -> Port {
+        Port(self.0.active.read().unwrap().clone())
     }
 
     /// One receiver per call. Drop a receiver to detach from a stream. Only an explicit
     /// cancel_run stops that reply, so a reconstructed window can follow it again.
     pub fn request(&self, command: &str, args: Value) -> Receiver<Reply> {
-        self.submit(command, Arguments::Value(args))
+        self.port().request(command, args)
     }
 
     /// Submit an already serialized JSON body, for example an incremental workspace
     /// patch assembled from cached message bytes. Validation happens on the writer.
     pub fn request_json(&self, command: &str, json: Vec<u8>) -> Receiver<Reply> {
-        self.submit(command, Arguments::Serialized(json))
-    }
-
-    fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
-        if updates::private(command) {
-            let (send, receive) = mpsc::channel();
-            let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));
-            return receive;
-        }
-        Self::enqueue(&self.0.requests, &self.0.incoming, command, args)
+        self.port().submit(command, Arguments::Serialized(json))
     }
 
     fn enqueue(
@@ -238,7 +278,14 @@ impl Client {
         if let Some(outbound) = requests.as_ref().filter(|_| !incoming.closed) {
             incoming.next += 1;
             let id = incoming.next;
-            incoming.calls.insert(id, send);
+            incoming.calls.insert(
+                id,
+                Outstanding {
+                    reply: send,
+                    command: command.to_owned(),
+                    started: Instant::now(),
+                },
+            );
             if outbound
                 .send(Request {
                     id,
@@ -258,6 +305,87 @@ impl Client {
     /// An independent subscription to app-level events, including sign-ins, background
     /// work, peer replies, reservations, workflow calls and notification clicks.
     pub fn events(&self) -> Receiver<(String, Value)> {
+        self.port().events()
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.port().0.pid
+    }
+
+    pub fn connected(&self) -> bool {
+        !self.port().0.incoming.lock().unwrap().closed
+    }
+
+    /// Worker-side snapshot for a single diagnostic incident. Never include
+    /// call ids, arguments, results, profile paths or raw CLI output.
+    pub fn pending_calls(&self) -> Vec<(String, Duration)> {
+        let port = self.port();
+        let incoming = port.0.incoming.lock().unwrap();
+        incoming
+            .calls
+            .values()
+            .map(|wait| (wait.command.clone(), wait.started.elapsed()))
+            .collect()
+    }
+
+    /// Replace a failed transport only by explicit request. The original
+    /// session owns the profile lease throughout. All old receivers have
+    /// already failed, and no turn, tool, invocation or save is replayed.
+    /// Subscribers must consume the returned fresh event stream.
+    pub fn reconnect(
+        &self,
+        expected_installation: &str,
+    ) -> Result<Receiver<(String, Value)>, String> {
+        let lease = self.0.lease.lock().unwrap();
+        if lease.is_none() {
+            return Err(CLOSED.into());
+        }
+        if self.connected() {
+            return Err("The native host is still connected.".into());
+        }
+        self.port().stop();
+        profile::reopen(&self.0.root, self.0.mode)?;
+        let next = Port(Self::connect(
+            &self.0.root,
+            self.0.mode,
+            self.0.cli.as_deref(),
+        )?);
+        let events = next.events();
+        if let Err(error) = next.restore(expected_installation) {
+            next.stop();
+            return Err(error);
+        }
+        *self.0.active.write().unwrap() = next.0;
+        Ok(events)
+    }
+
+    /// Wait for submitted saves, owned replies, screen jobs, MCP sessions and parked
+    /// CLIs to finish their shutdown protocol before reusing the profile.
+    pub fn shutdown(&self) {
+        let mut lease = self.0.lease.lock().unwrap();
+        if lease.is_some() {
+            self.port().stop();
+            lease.take();
+        }
+    }
+}
+
+impl Port {
+    pub fn request(&self, command: &str, args: Value) -> Receiver<Reply> {
+        self.submit(command, Arguments::Value(args))
+    }
+
+    fn submit(&self, command: &str, args: Arguments) -> Receiver<Reply> {
+        if updates::private(command) {
+            let (send, receive) = mpsc::channel();
+            let _ = send.send(Reply::Done(Err("Unrecognized native command".into())));
+            return receive;
+        }
+        Client::enqueue(&self.0.requests, &self.0.incoming, command, args)
+    }
+
+    /// Subscribe to broadcasts from this specific generation of the host.
+    pub fn events(&self) -> Receiver<(String, Value)> {
         let (send, receive) = mpsc::channel();
         let mut incoming = self.0.incoming.lock().unwrap();
         if !incoming.closed {
@@ -266,17 +394,23 @@ impl Client {
         receive
     }
 
-    pub fn process_id(&self) -> u32 {
-        self.0.pid
+    fn restore(&self, expected: &str) -> Result<(), String> {
+        let call = |command, args| match self.request(command, args).recv() {
+            Ok(Reply::Done(result)) => result,
+            _ => Err(CLOSED.into()),
+        };
+        let record = call("get_installation", serde_json::json!({}))?;
+        if expected.is_empty() || record["id"].as_str() != Some(expected) {
+            return Err("This profile belongs to another installation.".into());
+        }
+        // Rebuild the host's saved fleet and file index. Do not replace the
+        // editor's current copy or import a checkpoint over unsaved changes.
+        call("open_workspace", serde_json::json!({}))?;
+        call("native_reload", serde_json::json!({"preserveFeeds":true}))?;
+        Ok(())
     }
 
-    pub fn connected(&self) -> bool {
-        !self.0.incoming.lock().unwrap().closed
-    }
-
-    /// Wait for submitted saves, owned replies, screen jobs, MCP sessions and parked
-    /// CLIs to finish their shutdown protocol before reusing the profile.
-    pub fn shutdown(&self) {
+    fn stop(&self) {
         self.0.updates.stop();
         self.0.requests.lock().unwrap().take();
         let mut reader = self.0.reader.lock().unwrap();

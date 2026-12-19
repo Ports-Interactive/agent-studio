@@ -12,6 +12,14 @@ The compatibility boundary is narrow. Calls obtain shared service state from the
 
 When a caller already holds the serialized request, pass its UTF-8 bytes through Client::request_json(command, bytes). The writer validates it before sending. Raw workspace patches, staged chats, checkpoints and relay requests pass as JSON bytes to the same 1.x body handlers, without building and copying a second conversation tree. The four chat readers likewise return raw JSON through the pipe. Both client methods return the same replies. Multiline JSON and escaped control characters are preserved. Older byte-array arguments still work.
 
+## Recovery
+
+A separate lease in the desktop keeps the profile exclusive even if the child exits. Every unfinished call receives an error and the old event streams disconnect. A worker may explicitly call `client.reconnect(installation_id)` after that signal. It validates the original profile mode and installation, reopens the local file index, and returns a fresh event stream. Existing client clones share the new endpoint after success. Keep the editor, dirty revisions and draft text in the controller. Commit the current pending patch once the old save callbacks have resolved. Never resubmit a turn or a tool invocation to compensate for a missing acknowledgement.
+
+Use `client.port()` before preparing a turn off-thread, or when a subscription must accompany its matching request. The port stays bound to one process. Once that process stops, even a delayed call on the port fails. `pending_calls()` supplies method names and elapsed times for local watchdog diagnostics without exposing arguments.
+
+`node host/verify.mjs` includes a disposable recovery journey. It verifies a caught panic and its diagnostic, a stalled request beside a responsive call, loss of a save acknowledgement after the write, alternate writer exclusion, rejection of missing and mismatched identities, a failed retry, lost completion after one synthetic CLI turn and a final clean reopen. Fault markers require an explicit fixture directory and the separate .studio-recovery marker at initialization.
+
 ## Window integration
 
 Call desktop_profile() once on the startup worker before opening device preferences. An absolute STUDIO_GPUI_PROFILE always wins, including in QA. Windows defaults to the unredirected LocalAppData Known Folder under AgentStudio2/profile. Other systems use XDG_DATA_HOME or HOME/.local/share with the same suffix. This resolver refuses a populated foreign profile. The Windows storage probe runs before reading the marker and again before writing.

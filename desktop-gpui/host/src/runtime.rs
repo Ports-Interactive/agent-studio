@@ -69,6 +69,20 @@ pub(crate) fn inventory_program() -> Result<PathBuf, String> {
 }
 
 async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
+    let fixture = profile::recovery::fixture(&request.command);
+    if let Some(fault) = &fixture {
+        fault.before().await?;
+    }
+    let result = invoke_inner(app, request).await;
+    if let Some(fault) = fixture {
+        if result.is_ok() {
+            fault.after();
+        }
+    }
+    result
+}
+
+async fn invoke_inner(app: AppHandle, request: Request) -> Result<Payload, String> {
     if matches!(
         request.command.as_str(),
         "discover_wsl" | "inspect_environment_clis" | "install_cli"

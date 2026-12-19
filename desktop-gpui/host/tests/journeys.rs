@@ -17,6 +17,8 @@ mod gemini;
 mod inventory;
 #[path = "pages/journey.rs"]
 mod pages;
+#[path = "recovery/journey.rs"]
+mod recovery;
 #[path = "repository/journey.rs"]
 mod repository;
 #[path = "revisions/journey.rs"]
@@ -65,6 +67,10 @@ fn main() {
         }
         Some("--check-history") => {
             revisions::journey();
+            return;
+        }
+        Some("--check-recovery") => {
+            recovery::journey();
             return;
         }
         Some("--terminal-fixture") => {
@@ -149,6 +155,7 @@ fn main() {
 
     support::stage(&cli);
     update_settings::journey();
+    recovery::journey();
     revisions::journey();
     #[cfg(windows)]
     inventory::journey();

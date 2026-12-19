@@ -67,7 +67,7 @@ alerts/src/delivery.rs desktop_notification_settings set_desktop_notifications d
 src/workspace/app_updates/desktop.rs app_update_status check_app_update set_app_update_channel install_app_update
 src/workspace/providers/updates.rs cli_update_status set_cli_auto_update check_cli_updates
 src/workspace/providers/refresh.rs install_cli discover_wsl inspect_environment_clis detect_environment_login
-src/workspace/content/panels.rs save_artifact
+src/workspace/content/viewer.rs save_artifact
 src/workspace/prose.rs site_icon
 src/workspace/native.rs app_session get_installation load_drafts save_drafts run_agent follow_run
 src/composition/header/browser.rs list_folders

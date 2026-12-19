@@ -2939,7 +2939,7 @@ Each row names the [feature ledger](FEATURE-PARITY.md) entry and a production ca
 | `cli_updates::set_cli_auto_update` | H12 | [`src/workspace/providers/updates.rs`](src/workspace/providers/updates.rs) |
 | `cli_updates::check_cli_updates` | H12 | [`src/workspace/providers/updates.rs`](src/workspace/providers/updates.rs) |
 | `cli_updates::install_cli` | B01 | [`src/workspace/providers/refresh.rs`](src/workspace/providers/refresh.rs) |
-| `artifacts::save_artifact` | D14 | [`src/workspace/content/panels.rs`](src/workspace/content/panels.rs) |
+| `artifacts::save_artifact` | D14 | [`src/workspace/content/viewer.rs`](src/workspace/content/viewer.rs) |
 | `claude_pages::claude_page` | D15 | [`src/workspace/content/actions.rs`](src/workspace/content/actions.rs) · A published page belongs to its account and document. |
 | `claude_pages::close_claude_pages` | D15 | [`src/workspace/content/grid.rs`](src/workspace/content/grid.rs) · The surface manager retires each closed document. |
 | `site_icons::site_icon` | D03 | [`src/workspace/prose.rs`](src/workspace/prose.rs) |

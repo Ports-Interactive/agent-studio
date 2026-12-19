@@ -110,6 +110,10 @@ node qa/workspace-native.mjs --viewer-drafts
 node qa/workspace-native.mjs --remote-controls
 node qa/workspace-native.mjs --paired-content
 node qa/workspace-native.mjs --gemini-acp
+node qa/workspace-native.mjs --monitors
+node qa/workspace-native.mjs --chat-collisions --renames
+node qa/workspace-native.mjs --viewer-handoff --cross-tab
+node qa/workspace-native.mjs --drawer
 ```
 
 See [questions, plans and approvals](INTERVIEW.md), [workflow checks](WORKFLOWS.md) and [the parity ledger](FEATURE-PARITY.md) for additional journeys.

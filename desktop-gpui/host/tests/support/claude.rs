@@ -1,4 +1,5 @@
 //! A standalone stream-json and sign-in fixture. Every action stays on stdin/stdout.
+mod background;
 mod question;
 
 use super::{record, send};
@@ -241,6 +242,10 @@ impl Session {
                 json!({"method":"workflow-complete","task":task,"process":process::id()}),
             );
             self.finish("Received the pending report.");
+            return;
+        }
+        if text.contains("[watch-review]") {
+            self.clone().watch_review();
             return;
         }
         if text.contains("[parked-mail]") {

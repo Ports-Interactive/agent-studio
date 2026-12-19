@@ -5,6 +5,7 @@ import { goals } from './goals.mjs';
 import { gemini } from './gemini.mjs';
 import { requests } from './requests.mjs';
 import { snapshot } from './model-snapshot.mjs';
+import { monitors } from './monitors.mjs';
 import { ownTurns } from './own-turns.mjs';
 const drivers = new Map([
   ['--answers', answers],
@@ -13,6 +14,7 @@ const drivers = new Map([
   ['--goals', goals],
   ['--gemini-acp', gemini],
   ['--own-turns', ownTurns],
+  ['--monitors', monitors],
   ['--model-snapshot', snapshot],
 ]);
 export const replyJourney = drivers.get(process.argv.find((arg) => drivers.has(arg)));

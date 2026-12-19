@@ -592,7 +592,7 @@ impl Interview {
                     .unwrap_or(0);
                 for (i, opt) in item.options.iter().enumerate() {
                     let checked = selected.contains(&opt.label);
-                    let mut choice = command(("option", i), opt.label.clone(), ButtonKind::Quiet)
+                    let mut choice = controls::button_base(("option", i), opt.label.clone())
                         .when_some(self.probe.as_ref(), |d, mark| {
                             d.child(mark(format!("answer-{i}")))
                                 .when(checked, |d| d.child(mark(format!("checked-answer-{i}"))))
@@ -624,7 +624,12 @@ impl Interview {
                         } else {
                             "input-bg"
                         })))
-                        .hover(|d| d.border_color(rgba(token_rgba("border-hover"))))
+                        .hover(|d| {
+                            d.bg(rgba(palette().hover))
+                                .text_color(rgb(palette().txt))
+                                .border_color(rgba(token_rgba("border-hover")))
+                        })
+                        .active(|d| d.bg(rgba(palette().active)))
                         .child(indicator(item.multi_select, checked).mt(ui_px(2.)))
                         .child(
                             col()

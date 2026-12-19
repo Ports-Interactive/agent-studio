@@ -646,7 +646,7 @@ export async function exerciseViewer(desktop) {
       }
       if (process.argv.includes('--paired-limits')) {
         const { viewerLimits } = await import('./limits.mjs');
-        await viewerLimits({ desktop, page, button, until, screen, ready, name });
+        await viewerLimits({ desktop, page, button, until, screen, ready, type, name });
         assert.deepEqual(errors, []);
         continue;
       }

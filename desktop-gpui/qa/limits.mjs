@@ -31,6 +31,23 @@ export function advanceReset(profile, limited, plain, at = Date.now() - 2000) {
   writeFileSync(join(profile, 'workspace.json'), JSON.stringify(index));
 }
 
+// The final text layout and collapse of work history can move the prior
+// user row after a completed turn has been saved. Wait for the button to
+// stay in place across successive geometry samples before pressing it.
+async function rewind(until, press, id) {
+  const key = 'rewind-' + id;
+  let previous;
+  let steady = 0;
+  await until((s) => {
+    const bounds = s.controls[key];
+    const next = bounds && JSON.stringify(bounds);
+    steady = next && next === previous ? steady + 1 : 0;
+    previous = next;
+    return steady >= 3;
+  }, 'Locate stationary Rewind here');
+  await press(key);
+}
+
 export async function seedPairedLimits({ profile, send, press, until, saved, shutdown, start }) {
   const ids = [];
   for (const browser of ['chromium', 'webkit']) {
@@ -221,9 +238,66 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
   console.log(
     'Planned limit, cancellation, held reminder, manual and automatic continuation, two restarts, draft preservation passed',
   );
+
+  // The native executor must consume the previous plan when it accepts
+  // any continuation. Rewind can expose that same limited reply again.
+  await press('nav-add');
+  await until((s) => !s.messages && !s.draft, 'Separate message after a limit');
+  const [replace, stopped] = await limit('Replace');
+  const previous = get(replace).messages[1];
+  const text = 'Widen the map instead';
+  await send(text);
+  await until(
+    (s) => !s.running && !s.saving && s.messages === 4 && s.outcome === 'complete',
+    'Complete the replacement message',
+  );
+  const [, consumed, sent] = get(replace).messages;
+  assert.equal(consumed.autoContinue.off, true, 'A user message cancels the pending limit retry');
+  assert.deepEqual(
+    consumed,
+    {
+      ...previous,
+      autoContinue: { ...previous.autoContinue, off: true, changedAt: sent.createdAt },
+    },
+    'Only the plan changes on the prior reply',
+  );
+  for (const prior of [active, held]) {
+    const [, stopped, next] = get(prior).messages;
+    assert.equal(stopped.autoContinue.off, true, 'A limit action consumes the plan too');
+    assert.equal(stopped.autoContinue.changedAt, next.createdAt);
+  }
+  await rewind(until, press, sent.id);
+  const idle = (s) =>
+    !s.running &&
+    !s.saving &&
+    !s.busyHistory &&
+    !s.revision.dialog &&
+    s.rewound &&
+    s.messages === 2 &&
+    s.draft === text.length &&
+    !s.controls['cancel-auto-' + stopped];
+  await until(idle, 'Rewind to the original stopped reply without rearming it');
+  assert.deepEqual(get(replace).messages[1], consumed);
+  await shot('limit-rewind');
+  await shutdown();
+  advanceReset(profile, [active, held, off, dismiss, replace], plain);
+  await start();
+  await press('History');
+  await press('open-' + replace);
+  await until(idle, 'Reload after the expired deadline without sending the draft');
+  const final = get(replace);
+  assert.equal(final.messages[1].id, stopped);
+  assert.equal(final.messages[1].autoContinue.off, true);
+  assert.deepEqual(final.rewind.removed[0], sent);
+  assert.deepEqual(
+    [get(active), get(held), final].map((c) => c.messages.length),
+    [4, 4, 2],
+  );
+  await shot('limit-rewind-restored');
+  console.log('User and system continuations stayed consumed through rewind and another restart');
 }
 
-export async function viewerLimits({ desktop, page, button, until, screen, name }) {
+export async function viewerLimits({ desktop, page, button, until, screen, name, type }) {
   const before = new Set(desktop.saved().chats.map((c) => c.id));
   await desktop.press('nav-add');
   await desktop.until((s) => !s.messages && !s.draft, 'Create chat for ' + name);
@@ -357,4 +431,58 @@ export async function viewerLimits({ desktop, page, button, until, screen, name 
     name,
     'combined reset and snooze, cancellation, history and explicit deletion passed',
   );
+
+  // A fresh limited reply, consumed on the phone. This writes the old
+  // reply and the new turn together. Then re-expose the same reply twice.
+  await button('Active');
+  await desktop.press('nav-add');
+  await desktop.until((s) => !s.messages && !s.draft, 'Start a fresh limit for ' + name);
+  const label = 'Mobile ' + name + ' [limit]';
+  await desktop.send(label);
+  await desktop.until(
+    (s) =>
+      !s.running &&
+      !s.saving &&
+      s.outcome === 'error' &&
+      Object.keys(s.controls).some((k) => k.startsWith('cancel-auto-')),
+    'Arm a new limit on desktop',
+  );
+  const original = desktop.saved().chats.find((c) => c.messages[0].blocks[0].text === label);
+  const get = () => desktop.saved().chats.find((c) => c.id === original.id);
+  const previous = original.messages[1];
+  const pending = 'cancel-auto-' + previous.id;
+  assert(previous.autoContinue.at && !previous.autoContinue.off);
+  await button('open-' + original.id);
+  await until(
+    (s) => !s.drawer && s.controls[pending] && !s.draft && s.outcome === 'error',
+    'Open the new limited reply on the phone',
+  );
+  const next = 'Keep the valley';
+  await type(next);
+  await button('submit');
+  const idle = (s) => !s.busyHistory && !s.revision.dialog && !s.running && !s.saving;
+  const complete = (s) => idle(s) && s.messages === 4 && s.outcome === 'complete';
+  await until(complete, 'Phone receives the completed replacement');
+  await desktop.until(complete, 'Desktop stores the replacement with the prior plan consumed');
+  const [, consumed, sent] = get().messages;
+  assert.equal(sent.blocks[0].text, next);
+  assert.deepEqual(consumed, {
+    ...previous,
+    autoContinue: { ...previous.autoContinue, off: true, changedAt: sent.createdAt },
+  });
+  await rewind(until, button, sent.id);
+  const rewound = (s) => idle(s) && s.messages === 2 && s.rewound && !s.controls[pending];
+  await until(
+    (s) => rewound(s) && s.draft === next.length && s.controls['undo-rewind'],
+    'Rewind to a limit without rearming the plan on the phone',
+  );
+  await desktop.until(rewound, 'Rewind cannot rearm the plan on the executor');
+  assert.deepEqual(get().messages[1], consumed);
+  await screen('limited-rewound');
+  await button('undo-rewind');
+  await until((s) => complete(s) && !s.draft && !s.rewound, 'Undo the phone rewind');
+  await desktop.until((s) => complete(s) && !s.rewound, 'Restore the four messages on desktop');
+  assert.deepEqual(get().messages[1], consumed);
+  assert.equal(get().messages[2].id, sent.id);
+  console.log(name, 'manual replacement, consumed plan and rewind persisted in both directions');
 }

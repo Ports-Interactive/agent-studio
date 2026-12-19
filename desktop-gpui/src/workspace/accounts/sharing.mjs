@@ -73,6 +73,7 @@ function verify(root, provider, id) {
 export async function exercise(driver) {
   const { press, shot, saved, until, profile: root } = driver;
   const choose = list(driver);
+  const bound = await boundClaude(driver);
   await press('connections');
   await until((s) => s.page === 'Connections' && !s.inventory.checking, 'Check managed profiles');
   for (const provider of ['codex', 'claude']) {
@@ -98,4 +99,141 @@ export async function exercise(driver) {
     assert(!existsSync(local));
     console.log(provider, 'folder links and Windows dry-run declined');
   }
+  await freshTransition(driver, bound);
+}
+
+async function boundClaude(driver) {
+  const { saved, press, until, send, profile: root } = driver;
+  const { id } = selected(saved().meta.fleet, 'claude');
+  await press('location-2');
+  await press('agent-' + id);
+  await until((s) => s.provider === 'claude' && !s.panel && s.models, 'Choose managed Claude');
+  await send('Check private session continuity');
+  await until(
+    (s) => s.outcome === 'complete' && !s.saving && !s.running,
+    'Bind a local Claude session',
+  );
+  const chat = saved().chats[0];
+  assert.equal(chat.settings.connectionId, id);
+  assert.match(chat.id, /^[a-f0-9-]{36}$/);
+  const path = join(root, 'native-sessions', chat.id + '.json');
+  assert.equal(realpathSync(path), path);
+  const record = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(record.version, 2);
+  assert.equal(record.received, true);
+  assert.match(record.id, /^[a-f0-9-]{36}$/);
+  const projects = join(source(root, 'claude'), 'projects');
+  assert.equal(realpathSync(projects), projects);
+  const directory = join(projects, 'fixture-owned');
+  mkdirSync(directory);
+  const privateFile = join(
+    profile(root, 'claude', id),
+    'projects',
+    'fixture-owned',
+    record.id + '.jsonl',
+  );
+  const file = join(directory, record.id + '.jsonl');
+  const text =
+    JSON.stringify({
+      sessionId: record.id,
+      type: 'assistant',
+      message: { content: 'synthetic bound conversation' },
+    }) + '\n';
+  writeFileSync(file, text + '{', { flag: 'wx' });
+  assert.equal(realpathSync(privateFile), file);
+  return { privateFile, file, text };
+}
+
+async function freshTransition(driver, bound) {
+  const { saved, press, shot, input, until, profile: root } = driver;
+  const choose = list(driver);
+  const current = (provider) => selected(saved().meta.fleet, provider);
+  const open = async (provider, keys) => {
+    const state = await until(
+      (s) => !s.inventory.checking && !s.contexts?.visible,
+      'Wait for managed account',
+    );
+    if (state.panel) {
+      await press('close-panel');
+      await until((s) => !s.panel && !s.inventory.checking, 'Close the previous account');
+    }
+    await choose('manage-' + current(provider).id);
+    await press('shared-context');
+    await until(
+      (s) => s.contexts?.shared && !s.contexts.saving,
+      'Open context source for ' + provider,
+    );
+    await press('context-source-0');
+    for (const key of keys) await input(key);
+    await input('enter');
+    await until((s) => s.contexts.changed, 'Choose shared context source for ' + provider);
+    await press('context-save');
+  };
+  const committed = async (provider, choice) => {
+    await until(
+      (s) =>
+        !s.contexts.visible &&
+        !s.saving &&
+        !s.inventory.checking &&
+        (current(provider).sharedContextConnectionId ||
+          current(provider).sharedContext ||
+          'computer') === choice,
+      'Save managed ' + provider + ' context',
+    );
+  };
+  await open('claude', ['down']);
+  await until(
+    (s) => s.contexts.error && !s.contexts.saving && s.contexts.visible,
+    'Block the incomplete transcript',
+  );
+  await shot('links-incomplete');
+  assert.equal(current('claude').sharedContext, undefined);
+  assert.equal(realpathSync(bound.privateFile), bound.file);
+  assert.equal(readFileSync(bound.file, 'utf8'), bound.text + '{');
+  writeFileSync(bound.file, bound.text);
+  await press('context-save');
+  await committed('claude', 'none');
+  await until(
+    () => existsSync(bound.privateFile) && realpathSync(bound.privateFile) === bound.privateFile,
+    'Restore only the bound session',
+  );
+  assert.equal(readFileSync(bound.privateFile, 'utf8'), bound.text);
+  assert.equal(readFileSync(bound.file, 'utf8'), bound.text);
+  writeFileSync(bound.privateFile, bound.text + bound.text);
+  await open('claude', ['up']);
+  await until(
+    (s) => s.contexts.error && !s.contexts.saving && s.contexts.visible,
+    'Keep a newer private transcript',
+  );
+  assert.equal(current('claude').sharedContext, 'none');
+  assert.equal(readFileSync(bound.privateFile, 'utf8'), bound.text + bound.text);
+  assert.equal(readFileSync(bound.file, 'utf8'), bound.text);
+  await shot('links-different');
+  await input('escape');
+  await until((s) => !s.contexts.visible, 'Return to managed profiles');
+  const account = saved().meta.fleet.accounts.find((a) => a.name === 'Codex QA').id;
+  const connection = saved().meta.fleet.connections.find((c) => c.accountId === account);
+  await open('codex', ['down', 'down']);
+  await committed('codex', connection.id);
+  const linked = join(profile(root, 'codex', current('codex').id), 'skills');
+  await until(
+    () => !existsSync(linked) || !lstatSync(linked).isSymbolicLink(),
+    'Remove only authorized account links',
+  );
+  await open('codex', ['up']);
+  await committed('codex', 'none');
+  if ((await driver.state()).panel) {
+    await press('close-panel');
+    await until((s) => !s.panel, 'Close account settings');
+  }
+  await choose('exit-connections');
+  await until((s) => s.page === 'Chats' && !s.panel && !s.saving, 'Return to the local chat');
+  assert.equal(
+    readFileSync(join(source(root, 'codex'), 'skills', 'fixture.txt'), 'utf8'),
+    'Shared skills only',
+  );
+  assert.equal(readFileSync(bound.file, 'utf8'), bound.text);
+  console.log(
+    'Verified managed session restore, rejected incomplete and stale copies, selected and removed an account source',
+  );
 }

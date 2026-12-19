@@ -618,7 +618,7 @@ async function paired() {
     }
     if (fileLinks) {
       await fileLinks.exercise({
-        press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
+        press, shot, saved, send, input, profile, start, shutdown, state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; },
       });
       return;

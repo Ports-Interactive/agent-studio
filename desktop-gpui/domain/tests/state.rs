@@ -282,6 +282,104 @@ fn send(s: &mut Store, id: &str) -> Run {
         .unwrap()
 }
 #[test]
+fn rejected_events_do_not_detach_a_saved_reply_or_open_an_untrusted_page() {
+    let (mut store, chat, _) = fixture();
+    let run = send(&mut store, &chat).run_id;
+    let page = new_id();
+    let record = |revision, url: &str| {
+        json!({"kind":"publishedartifact","open":true,"live":true,
+            "publishedArtifact":{"revision":revision,"id":page,"title":"Page","url":url}})
+    };
+    let good = record(1, &format!("https://claude.ai/code/artifact/{page}"));
+    assert_eq!(
+        store.apply(&run, Event::from_wire(good.clone()).unwrap()),
+        Update::ShowArtifact {
+            id: page.clone(),
+            live: true,
+            published: true
+        }
+    );
+    let initial = store.snapshot(&chat).unwrap();
+    let revision = store.revision();
+    store.saved(revision);
+    for malformed in [
+        record(2, "https://example.org/code/artifact/untrusted"),
+        json!({"kind":"artifact","open":true,"artifact":{"id":"page","revision":2,"language":"svg","title":"Page","source":"\0"}}),
+        json!({"kind":"question","question":{"id":new_id(),"revision":1,"status":"pending","questions":[]}}),
+        json!({"kind":"tool","tool":{"id":"a","revision":1,"category":"tool","name":"Read","status":"complete","output":{"lines":3,"bytes":-2}}}),
+        json!({"kind":"usage","revision":1,"cachedInput":"untrusted"}),
+        json!({"kind":"untrusted"}),
+        json!({"kind":"text","text":{"untrusted":"value"}}),
+    ] {
+        let error = Event::from_wire(malformed).unwrap_err();
+        assert!(
+            !error.contains("untrusted"),
+            "Do not echo raw data on failure."
+        );
+    }
+    let other = new_id();
+    for receipt in [
+        json!({"kind":"timespent","timeSpent":{"version":1,"revision":1,"runId":other,"spent":{"tool":1}}}),
+        json!({"kind":"accountusage","accountUsage":{"version":1,"revision":2,"runId":other,"before":null,"after":null}}),
+        json!({"kind":"steering","steering":{"id":new_id(),"runId":other,"sequence":1,"text":"Wait"}}),
+        json!({"kind":"elicitation","elicitation":{"id":new_id(),"runId":other,"revision":1,"mode":"form","status":"pending","serverName":"Test"}}),
+        json!({"kind":"sentfiles","sentFiles":{"id":"group","runId":other,"revision":1,"toolId":"call","files":[{"index":0,"name":"Test","mediaType":"image/png","bytes":2}]}}),
+    ] {
+        assert_eq!(
+            store.apply(&run, Event::from_wire(receipt).unwrap()),
+            Update::Ignored
+        );
+        assert!(Arc::ptr_eq(&initial, &store.snapshot(&chat).unwrap()));
+    }
+    assert!(!store.unsaved());
+    assert_eq!(store.revision(), revision);
+    assert_eq!(
+        store.apply(&run, Event::from_wire(good.clone()).unwrap()),
+        Update::Ignored
+    );
+    assert_eq!(
+        store
+            .get(&chat)
+            .unwrap()
+            .running()
+            .unwrap()
+            .list("publishedArtifacts"),
+        [good["publishedArtifact"].clone()]
+    );
+    assert_eq!(
+        store.apply(
+            &run,
+            Event::from_wire(json!({"kind":"text","text":"Still live"})).unwrap()
+        ),
+        Update::Changed
+    );
+}
+
+#[test]
+fn private_tool_and_form_data_never_leave_the_live_transport() {
+    let (mut store, chat, _) = fixture();
+    let run = send(&mut store, &chat).run_id;
+    let call = json!({"kind":"tool","tool":{"category":"tool","id":"action","status":"complete",
+        "revision":1,"name":"Read","output":{"lines":3,"bytes":420,"raw":"not-for-saving"},"extra":"not-for-saving"}});
+    let receipt = json!({"kind":"elicitation","elicitation":{"id":new_id(),"runId":run,"status":"accepted",
+        "revision":2,"serverName":"Server","mode":"form","values":{"x":"not-for-saving"}}});
+    for event in [call, receipt] {
+        assert_eq!(
+            store.apply(&run, Event::from_wire(event).unwrap()),
+            Update::Changed
+        );
+    }
+    let saved = serde_json::to_string(&store.export().unwrap()).unwrap();
+    assert!(!saved.contains("not-for-saving"));
+    let message = store.get(&chat).unwrap().running().unwrap();
+    assert_eq!(
+        message.blocks[0].tool().unwrap()["output"],
+        json!({"lines":3,"bytes":420})
+    );
+    assert_eq!(message.list("elicitations")[0]["status"], "accepted");
+}
+
+#[test]
 fn writing_a_question_does_not_detach_an_in_flight_snapshot() {
     let (mut s, _, id) = fixture();
     let run = send(&mut s, &id).run_id;

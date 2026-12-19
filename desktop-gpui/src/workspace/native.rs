@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::mpsc, thread};
 #[cfg(test)]
 use studio_domain::Fleet;
-use studio_domain::{Drafts, Patch, PatchWriter, Run, decode, millis};
+use studio_domain::{Drafts, Event as RunEvent, Patch, PatchWriter, Run, millis};
 use studio_host::{Client, Reply};
 pub(super) use studio_service::storage::call;
 use studio_service::storage::{CLOSED, install, read_workspace, recover, save, saved_chat};
@@ -279,7 +279,7 @@ impl Native {
                 for reply in channel {
                     match reply {
                         Reply::Event(value) => {
-                            let event = decode(value);
+                            let event = RunEvent::from_wire(value);
                             if events.try_send(Signal::Run(run_id.clone(), event)).is_err() {
                                 return Err(CLOSED.into());
                             }

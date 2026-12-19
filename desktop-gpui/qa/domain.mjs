@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { largeWorkspace } from '../../tests/large-workspace.ts';
 import { applyRunEvent } from '../../src/lib/activity.ts';
 import { historyFor, restoreWorkspace, messageSchema } from '../../src/lib/domain.ts';
+import { checkShapes } from './event-shapes.mjs';
+import { admission, replayCases } from './event-validation.mjs';
 
+await checkShapes();
+const { probe, compare } = await admission();
 const runId = id(),
   at = '2026-12-18T06:35:32.765Z',
   requestId = id(),
@@ -180,7 +184,20 @@ for (const space of orderSpaces) {
     if(i%29===0) ids.unshift('new-'+i);
   }
 }
-const jobs = [{ message, events }, {moves,order}, ...workspaces.map((workspace) => ({ workspace }))];
+const replay = replayCases(events);
+const currentReply = structuredClone(response);
+const replayStates = replay.map((event) => {
+  applyRunEvent(currentReply, event);
+  messageSchema.parse(currentReply);
+  return structuredClone(currentReply);
+});
+const jobs = [
+  { message, events },
+  { probe },
+  { message: response, events: replay, mixed: true },
+  { moves, order },
+  ...workspaces.map((workspace) => ({ workspace })),
+];
 const child = spawn(
   'cargo',
   ['run', '--locked', '--release', '--quiet', '-p', 'studio-domain', '--example', 'compare'],
@@ -197,7 +214,7 @@ for (const job of jobs)
   if (!child.stdin.write(JSON.stringify(job) + '\n')) await once(child.stdin, 'drain');
 child.stdin.end();
 assert.equal((await exited)[0], 0);
-const [updates, sidebar, ...restored] = Buffer.concat(chunks)
+const [updates, admissionResults, replayResults, sidebar, ...restored] = Buffer.concat(chunks)
   .toString('utf8')
   .trim()
   .split('\n')
@@ -216,6 +233,12 @@ for (let i = 0; i < expected.length; i++) {
     );
 }
 console.log('30 event kinds, ' + events.length + ' successive states matched');
+compare(admissionResults);
+assert.equal(replayResults.length, replayStates.length);
+for (const [i, event] of replay.entries()) {
+  assert.deepEqual(replayResults[i], replayStates[i], 'Replayed event ' + i + ' ' + event.kind);
+}
+console.log(replay.length + ' additional states matched after replay and malformed input');
 assert.equal(restored.length, workspaces.length);
 for (const [i, workspace] of workspaces.entries()) {
   const normalized = restoreWorkspace(workspace, { followsRuns: true });

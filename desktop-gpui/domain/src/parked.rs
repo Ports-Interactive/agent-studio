@@ -177,8 +177,11 @@ impl Store {
         let LaterWork {
             conversation_id: id,
             run_id: run,
-            outcome,
+            mut outcome,
         } = record;
+        if !outcome.normalize() {
+            return Ok(Update::Ignored);
+        }
         if self.is_light(&id) {
             return Err("Loading saved work.".into());
         }

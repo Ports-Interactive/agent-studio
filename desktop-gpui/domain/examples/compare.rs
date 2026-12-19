@@ -1,10 +1,18 @@
 //! JSON-lines bridge for qa/domain.mjs. No fixture or test branch in the app.
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
-use studio_domain::{Activity, Message, Store, decode, history};
+use studio_domain::{Activity, Event, Message, Store, decode, history};
 fn main() {
     for row in io::stdin().lock().lines() {
         let mut request: Value = serde_json::from_str(&row.unwrap()).unwrap();
+        if let Some(probe) = request["probe"].as_array_mut() {
+            let decisions = probe
+                .iter_mut()
+                .map(|item| Event::from_wire(item.take()).is_ok())
+                .collect::<Vec<_>>();
+            println!("{}", json!(decisions));
+            continue;
+        }
         if let Some(moves) = request["moves"].as_array() {
             let mut store = Store::default();
             if request["order"].is_object() {
@@ -41,8 +49,15 @@ fn main() {
             let mut message: Message = decode(request["message"].take()).unwrap();
             let mut activity = Activity::from_message(&message);
             let mut updates = Vec::new();
+            let mixed = request["mixed"] == true;
             for item in request["events"].as_array_mut().unwrap() {
-                activity.apply(&mut message, decode(item.take()).unwrap());
+                match Event::from_wire(item.take()) {
+                    Ok(event) => {
+                        activity.apply(&mut message, event);
+                    }
+                    Err(_) if mixed => {}
+                    Err(e) => panic!("Invalid reference event: {e}"),
+                }
                 updates.push(json!(message));
             }
             println!("{}", json!(updates));

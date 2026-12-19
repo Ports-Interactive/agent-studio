@@ -19,6 +19,12 @@ The 1.x product at `57c0ac4` defines the behavior. `src/lib/domain.ts` and its i
 
 GPUI is the primary renderer on both targets. Keep and improve the preview's list state, virtual measurement, immediate input handling, window resources and rendering helpers. The catalog and example graph are demonstrations only. No production command reaches them on failure or when providers are missing. An explicitly opened transcript is inert, independent of active jobs and credentials.
 
+### Provider event admission
+
+All three external event paths (the native CLI bridge, relay observation and the host service) call `Event::from_wire` before buffering or applying a new event. The domain crate validates the portable records in place. Shape tables live under `domain/src/events/wire/`. After changing the corresponding 1.x schema, regenerate them with `node qa/event-shapes.mjs --write` in this directory and review the changes. Custom rules including hunk lengths, question identifiers, file types and transient fields are explicit in `wire.rs`. The application has no runtime schema generator or TypeScript dependency. Validation of a new event does not project previously saved chats onto a narrower schema.
+
+`node qa/domain.mjs` checks the generated shapes against the source, compares mutated payloads with the 1.x parsers and compares the resulting message after each replay step. Keep valid and malformed examples in `qa/event-validation.mjs`. A matching replay does not establish that a live provider emits the entire tested grammar.
+
 ### Turn flow
 
 1. Take a consistent snapshot of the selected computer, environment, connection, folder, model and next-turn settings. Verify the exact connection. Refuse stale selection, unavailable models and offline routes without clearing input or restoring a History chat.

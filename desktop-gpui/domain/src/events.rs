@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+mod wire;
+
 // A local show_artifact record is itself a request to open. Only the
 // publishing tool has writes which should not bring a page forward.
 fn open_record() -> bool {
@@ -177,22 +179,55 @@ pub struct Activity {
 }
 const FILE_KEYS: [&str; 3] = ["sentFiles", "extraSentFiles", "laterSentFiles"];
 
+// Sections have different compatibility histories. A host numbers image,
+// model and all other known output indices independently within a call.
+enum FileKind {
+    Image,
+    Model,
+    Document,
+    Audio,
+}
+
+impl FileKind {
+    fn index_space(&self) -> u8 {
+        match self {
+            Self::Image => 0,
+            Self::Model => 1,
+            Self::Document | Self::Audio => 2,
+        }
+    }
+}
+
+fn file_kind(media: &str) -> Option<FileKind> {
+    Some(match media {
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" => FileKind::Image,
+        "model/gltf-binary" | "model/gltf+json" | "model/obj" | "model/stl" | "model/fbx" => {
+            FileKind::Model
+        }
+        "text/csv"
+        | "text/tab-separated-values"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        | "application/vnd.ms-excel.sheet.macroEnabled.12"
+        | "text/markdown"
+        | "video/mp4"
+        | "video/webm"
+        | "video/quicktime" => FileKind::Document,
+        "audio/mpeg" | "audio/mp4" | "audio/aac" | "audio/wav" | "audio/flac" | "audio/ogg"
+        | "audio/webm" => FileKind::Audio,
+        _ => return None,
+    })
+}
+
 pub fn file_group_key(files: &Value) -> &'static str {
     let mut kind = 0;
     for file in files.as_array().into_iter().flatten() {
-        kind = kind.max(match file["mediaType"].as_str().unwrap_or_default() {
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "model/gltf-binary"
-            | "model/gltf+json" | "model/obj" | "model/stl" | "model/fbx" => 0,
-            "text/csv"
-            | "text/tab-separated-values"
-            | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-excel.sheet.macroEnabled.12"
-            | "text/markdown"
-            | "video/mp4"
-            | "video/webm"
-            | "video/quicktime" => 1,
-            _ => 2,
-        });
+        kind = kind.max(
+            match file_kind(file["mediaType"].as_str().unwrap_or_default()) {
+                Some(FileKind::Image | FileKind::Model) => 0,
+                Some(FileKind::Document) => 1,
+                Some(FileKind::Audio) | None => 2,
+            },
+        );
     }
     FILE_KEYS[kind]
 }
@@ -228,7 +263,11 @@ fn merge(message: &mut Message, key: &str, value: Value) -> bool {
         return false;
     };
     if let Some(item) = items.iter_mut().find(|item| item["id"] == id) {
-        if revision(&value) <= revision(item) {
+        if revision(&value) <= revision(item)
+            || (key == "proposedPlans" && item["complete"] == true)
+            || (key == "elicitations"
+                && (item["status"] != "pending" || item["runId"] != value["runId"]))
+        {
             return false;
         }
         *item = value;
@@ -351,6 +390,24 @@ impl Activity {
                 };
             }
             Takeover => return Update::Takeover,
+            // Reject a receipt for another reply before making the saved
+            // message or its chat writable, including while replaying.
+            TimeSpent {
+                time_spent: ref receipt,
+            }
+            | SentFiles {
+                sent_files: ref receipt,
+            }
+            | Elicitation {
+                elicitation: ref receipt,
+            }
+            | AccountUsage {
+                account_usage: ref receipt,
+            }
+            | Steering {
+                steering: ref receipt,
+                ..
+            } if receipt["runId"].as_str() != Some(self.run.as_str()) => return Update::Ignored,
             _ => edit(),
         };
         match event {
@@ -452,7 +509,7 @@ impl Activity {
                 text,
                 truncated,
             } => {
-                if text.is_empty() || id.is_empty() || id.chars().any(char::is_control) {
+                if text.is_empty() || id.is_empty() || id.bytes().any(|b| b.is_ascii_control()) {
                     return Update::Ignored;
                 }
                 let i = if let Some(&i) = self.reasoning.get(&id) {
@@ -599,18 +656,31 @@ impl Activity {
                 Update::Changed
             }
             Compaction { mut compaction } => {
+                if !compaction.is_object() || revision(&compaction).is_none() {
+                    return Update::Ignored;
+                }
+                let place = compaction["after"].as_u64();
                 let previous = m
                     .list("compactions")
                     .iter()
-                    .find(|x| x["id"] == compaction["id"]);
-                if !compaction.is_object() {
-                    return Update::Ignored;
-                }
-                if compaction["after"].is_null() {
-                    compaction["after"] = previous
-                        .and_then(|p| p.get("after"))
-                        .cloned()
-                        .unwrap_or(json!(self.work));
+                    .position(|x| x["id"] == compaction["id"]);
+                if let Some(index) = previous {
+                    let old = &m.list("compactions")[index];
+                    let first = old["after"].as_u64();
+                    if revision(&compaction) <= revision(old) {
+                        // An older snapshot may have seen more calls before
+                        // the marker. Keep its place without regressing status.
+                        if place > first {
+                            m.extra["compactions"][index]["after"] = compaction["after"].take();
+                            return Update::Changed;
+                        }
+                        return Update::Ignored;
+                    }
+                    if let Some(after) = place.max(first) {
+                        compaction["after"] = json!(after);
+                    }
+                } else if place.is_none() {
+                    compaction["after"] = json!(self.work);
                 }
                 let clear = compaction["status"] == "complete"
                     && revision(m.get("usage")).unwrap_or(0)
@@ -671,7 +741,7 @@ impl Activity {
             let mut rest = json!({"revision":start+1});
             if tool["status"] == "running" && tool["until"].as_u64().is_some() {
                 rest = json!({"revision":start,"until":tool["until"]});
-                if tool["detail"].is_string() {
+                if tool["detail"].as_str().is_some_and(|s| !s.is_empty()) {
                     rest["upNext"] = tool["detail"].clone();
                 }
             }
@@ -743,7 +813,25 @@ impl Activity {
             }
         }
         if let Some(all) = rows(m, "steeringPlaces") {
-            all.push(place);
+            if let Some(existing) = all.iter_mut().find(|v| v["id"] == place["id"]) {
+                existing["after"] = json!(
+                    self.work
+                        .max(existing["after"].as_u64().unwrap_or_default())
+                );
+                if let Some(at) = place["at"].as_str()
+                    && existing["at"]
+                        .as_str()
+                        .is_none_or(|t| t.is_empty() || at < t)
+                {
+                    existing["at"] = place["at"].take();
+                }
+                if !place["images"].is_null() && existing["images"].is_null() {
+                    existing["images"] = place["images"].take();
+                }
+            } else {
+                all.push(place);
+            }
+            all.sort_unstable_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
         }
         Update::Changed
     }

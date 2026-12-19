@@ -872,7 +872,7 @@ impl Studio {
                 }
             }
             Event::RunEvent { run_id, event } => {
-                self.signal(Signal::Run(run_id, decode(event)), w, cx)
+                self.signal(Signal::Run(run_id, RunEvent::from_wire(event)), w, cx)
             }
             Event::Finished { run_id, result } => {
                 self.signal(Signal::Finished(run_id, result), w, cx)

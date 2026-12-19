@@ -187,7 +187,7 @@ impl Controller {
     }
 
     pub fn reply(&mut self, id: &str, value: Value) -> ResultOf<()> {
-        let Ok(event) = decode::<Event>(value) else {
+        let Ok(event) = Event::from_wire(value) else {
             eprintln!("The host sent an unsupported reply event.");
             return Ok(());
         };

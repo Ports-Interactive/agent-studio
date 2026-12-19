@@ -12,19 +12,41 @@ export function scroller({ state, page, input }, key, horizontal = false) {
           const target = document.elementFromPoint(x, y);
           const step = Math.sign(dy) * Math.min(Math.abs(dy), span * 0.7);
           const origin = (horizontal ? x : y) + step / 2;
-          const move = (type, offset) =>
-            target.dispatchEvent(
-              new PointerEvent(type, {
-                bubbles: true,
-                cancelable: true,
-                pointerId: 91,
-                pointerType: 'touch',
-                isPrimary: true,
-                clientX: horizontal ? origin - offset : x,
-                clientY: horizontal ? y : origin - offset,
-                buttons: type === 'pointerup' ? 0 : 1,
-              }),
-            );
+          // Chromium otherwise divides offsetX/Y by the device scale.
+          // GPUI uses these offsets, so on a retina viewport an unbound
+          // synthetic swipe can scroll a completely different control.
+          const move = (type, offset) => {
+            const pointer = new PointerEvent(type, {
+              view: window,
+              bubbles: true,
+              cancelable: true,
+              pointerId: 91,
+              pointerType: 'touch',
+              isPrimary: true,
+              clientX: horizontal ? origin - offset : x,
+              clientY: horizontal ? y : origin - offset,
+              buttons: type === 'pointerup' ? 0 : 1,
+            });
+            if (type === 'pointerdown' && target instanceof HTMLCanvasElement) {
+              const box = target.getBoundingClientRect();
+              let hit;
+              target.addEventListener(
+                'pointerdown',
+                (event) => {
+                  hit = [event.offsetX, event.offsetY];
+                },
+                { capture: true, once: true },
+              );
+              target.dispatchEvent(pointer);
+              if (
+                !hit ||
+                Math.abs(hit[0] + box.x - pointer.clientX) > 1 ||
+                Math.abs(hit[1] + box.y - pointer.clientY) > 1
+              ) {
+                throw Error('Synthetic swipe missed its GPUI canvas coordinates');
+              }
+            } else target.dispatchEvent(pointer);
+          };
           move('pointerdown', 0);
           for (let i = 1; i <= 16; i++) {
             await new Promise(requestAnimationFrame);

@@ -120,7 +120,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       return res.writeHead(503).end('{}');
     let posted;
     let loseReply = false;
-    if (runs && route === 'POST /v1/jobs') {
+    if ((runs || fault === 'lose-login') && route === 'POST /v1/jobs') {
       // Instrument only explicitly opted-in synthetic job tests. Keep run
       // identifiers so background discovery cannot consume a failure intended
       // for Run, without retaining any request or response content.
@@ -128,7 +128,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       for await (const chunk of req) chunks.push(chunk);
       posted = Buffer.concat(chunks);
       const { method, id } = JSON.parse(posted);
-      if (method === 'run') {
+      if (method === 'signIn' && fault === 'lose-login') {
+        fault = '';
+        loseReply = true;
+      }
+      if (runs && method === 'run') {
         runs.push(id);
         if (fault === 'reject-run') {
           fault = '';
@@ -251,6 +255,25 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     loopback +
     ':' +
     (gateway.listening ? gateway.address().port : await listen(gateway));
+  function pause(web, route, skip = 0) {
+    if (pauseMeta) throw new Error('A test request is already held');
+    const { promise, resolve } = Promise.withResolvers();
+    const held = {
+      web,
+      route,
+      skip,
+      dropPage: false,
+      status: undefined,
+      pending: false,
+      resume: promise,
+      release() {
+        if (pauseMeta === held) pauseMeta = undefined;
+        resolve();
+      },
+    };
+    pauseMeta = held;
+    return held;
+  }
   return {
     origin,
     key,
@@ -273,23 +296,15 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     pauseMetadata(web, endpoint = 'meta', skip = 0) {
       if (!['meta', 'revision', 'chats', 'patch'].includes(endpoint))
         throw new Error('Unexpected probe route');
-      if (pauseMeta) throw new Error('A metadata poll is already held');
-      const { promise, resolve } = Promise.withResolvers();
-      const held = {
-        web,
-        route: (['chats', 'patch'].includes(endpoint) ? 'POST ' : 'GET ') + '/v1/state/' + endpoint,
-        skip,
-        dropPage: false,
-        status: undefined,
-        pending: false,
-        resume: promise,
-        release() {
-          if (pauseMeta === held) pauseMeta = undefined;
-          resolve();
-        },
-      };
-      pauseMeta = held;
-      return held;
+      const method = ['chats', 'patch'].includes(endpoint) ? 'POST' : 'GET';
+      return pause(web, method + ' /v1/state/' + endpoint, skip);
+    },
+    pauseLogin(web, method, id) {
+      if (method === 'submit') return pause(web, 'POST /v1/jobs');
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Expected a test job id');
+      if (method === 'read') return pause(web, 'GET /v1/jobs/' + id);
+      if (method === 'cancel') return pause(web, 'POST /v1/jobs/' + id + '/cancel');
+      throw Error('Unexpected login request');
     },
     async restart() {
       await close(backend);
@@ -400,6 +415,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       )
         relay.fault = line;
       if (line === 'lose-workflow' || line === 'fail-workflow') relay.fault = line;
+      if (['lose-login', 'reject-cancel', 'lose-cancel'].includes(line)) relay.fault = line;
       if (['no-administration', 'administration-unavailable', 'normal'].includes(line))
         relay.fault = line;
       if (line === 'reset') relay.counts.clear();

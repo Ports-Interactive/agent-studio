@@ -37,6 +37,8 @@ async fn open(input: Option<&str>) -> studio_relay::Result<Option<(studio_relay:
 
 Keep `relay.on_session_end(move || { /* clear visible state and return to sign-in */ })?` alive on web. Explicit sign-out calls `relay.disconnect().await`. Remove the replica, composer, dialogs, host list, commands and drafts from memory immediately, even if the server is unavailable. Likewise on any `error.session_ended()` or once `!relay.is_connected()`. `error.transient()` on a read means retain the session and reconnect. Never automatically replay a submitted job, including one with an ambiguous response.
 
+Remote sign-in tickets stay in memory on the submitting connection. An explicit disconnect retires that connection and waits for login submissions and cancellations already on the wire. It rechecks each unresolved job against its original id, source, target, provider and account before requesting cancellation. It leaves ordinary jobs and other sessions alone. `Error::StopSignIn` means the user should check the executing computer. Local sign-out still proceeds. A newer browser session supersedes all cleanup requests from an older tab. Closing a window with `retire()` preserves the pairing.
+
 On web, use `relay.read_preference(key).await` for per-workspace device data, for example cached usage readings. It returns `Result<Option<String>>`. Use `relay.write_preference(key, Some(&text)).await` to replace one entry, and `None` to delete it. Both check the session inside an IndexedDB transaction. A workspace switch or sign-out removes all these local entries. The checkpoint's cursor skips their bodies, and preference writes never change its revision. Device-wide appearance settings belong outside this database.
 
 ## Synchronization

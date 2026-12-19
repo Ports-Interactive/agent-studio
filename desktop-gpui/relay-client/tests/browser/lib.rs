@@ -205,6 +205,14 @@ impl Viewer {
             .map_err(error)?;
         Ok(())
     }
+    pub async fn start_login(&self, id: &str, target: &str, connection: &str) -> Test<()> {
+        let args = json!({"connectionId":connection,"provider":"claude"});
+        self.relay
+            .submit(id, target, "signIn", &args)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
     pub async fn reply(&self, run: &str) -> Test<String> {
         let job = self.relay.job(run).await.map_err(error)?;
         Ok(job

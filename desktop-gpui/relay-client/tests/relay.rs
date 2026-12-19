@@ -337,6 +337,124 @@ async fn two_devices_route_one_remote_turn_and_cancel_only_the_target_job() {
 }
 
 #[tokio::test]
+async fn disconnect_stops_only_remote_sign_ins_opened_by_this_session() {
+    let mut server = Fixture::start();
+    let (environment, first, second) = (id(), id(), id());
+    let (origin, key) = (&server.origin, &server.key);
+    let pair = |actor: String| async move { Relay::pair(origin, &actor, key, None).await.unwrap() };
+    let host = pair(environment.clone()).await;
+    let one = pair(id()).await;
+    let two = pair(id()).await;
+    host.heartbeat(&json!({"features":["signIn"]}))
+        .await
+        .unwrap();
+    let login = |connection: &str| json!({"connectionId":connection,"provider":"claude"});
+    let (own, queued, pending, ended, stopped, ordinary) = (id(), id(), id(), id(), id(), id());
+    one.submit(&own, &environment, "signIn", &login(&first))
+        .await
+        .unwrap();
+    two.submit(&pending, &environment, "signIn", &login(&second))
+        .await
+        .unwrap();
+    one.submit(&ended, &environment, "signIn", &login(&id()))
+        .await
+        .unwrap();
+    one.submit(&stopped, &environment, "signIn", &login(&id()))
+        .await
+        .unwrap();
+    let request = json!({"connectionId":first,"request":{"runId":ordinary,"agent":{"connectionId":first},"messages":[]}});
+    one.submit(&ordinary, &environment, "run", &request)
+        .await
+        .unwrap();
+    let jobs = host.claim().await.unwrap();
+    assert_eq!(jobs.len(), 5);
+    let mut finished = jobs.into_iter().find(|j| j.id == ended).unwrap();
+    finished.status = JobStatus::Complete;
+    host.update(&finished).await.unwrap();
+    assert!(one.job(&ended).await.unwrap().status.terminal());
+    assert!(one.cancel(&stopped).await.unwrap().cancel);
+    one.submit(&queued, &environment, "signIn", &login(&id()))
+        .await
+        .unwrap();
+    // The first client can see the other session's ticket. Even a rejected
+    // attempt to use that id must never give it ownership.
+    assert!(!one.job(&pending).await.unwrap().cancel);
+    assert_eq!(
+        one.submit(&pending, &environment, "signIn", &login(&second))
+            .await
+            .err(),
+        Some(Error::Conflict)
+    );
+    server.command("reset");
+    // Bridge::send(Disconnect) retires all handles before the actor runs.
+    one.retire();
+    one.disconnect().await.unwrap();
+    assert!(host.job(&own).await.unwrap().cancel);
+    assert_eq!(
+        host.job(&queued).await.unwrap().status,
+        JobStatus::Cancelled
+    );
+    assert!(!two.job(&pending).await.unwrap().cancel);
+    assert!(!host.job(&ordinary).await.unwrap().cancel);
+    assert!(one.job(&own).await.is_err());
+    let counts = server.command("counts");
+    for id in [&own, &queued] {
+        assert_eq!(counts[format!("POST /v1/jobs/{id}/cancel")], 1);
+    }
+    for id in [&pending, &ordinary, &ended, &stopped] {
+        assert!(counts[format!("POST /v1/jobs/{id}/cancel")].is_null());
+    }
+    two.disconnect().await.unwrap();
+    assert!(host.job(&pending).await.unwrap().cancel);
+    assert!(!host.job(&ordinary).await.unwrap().cancel);
+}
+
+#[tokio::test]
+async fn logout_resolves_an_interrupted_submit_and_ambiguous_cancel_without_replay() {
+    let mut server = Fixture::start();
+    let (environment, connection) = (id(), id());
+    let host = Relay::pair(&server.origin, &environment, &server.key, None)
+        .await
+        .unwrap();
+    host.heartbeat(&json!({"features":["signIn"]}))
+        .await
+        .unwrap();
+    let args = json!({"connectionId":connection,"provider":"codex"});
+    for fault in ["lose-cancel", "reject-cancel"] {
+        let actor = Relay::pair(&server.origin, &id(), &server.key, None)
+            .await
+            .unwrap();
+        let ticket = id();
+        server.command("reset");
+        server.command("lose-login");
+        assert_eq!(
+            actor
+                .submit(&ticket, &environment, "signIn", &args)
+                .await
+                .err(),
+            Some(Error::Http(503))
+        );
+        assert!(!host.job(&ticket).await.unwrap().cancel);
+        // A queued cancellation is terminal and its source read removes
+        // it. Claim first so the host can inspect the cancellation bit.
+        assert_eq!(host.claim().await.unwrap().first().unwrap().id, ticket);
+        server.command(fault);
+        let closed = actor.disconnect().await;
+        if fault == "lose-cancel" {
+            closed.unwrap();
+            assert!(host.job(&ticket).await.unwrap().cancel);
+        } else {
+            assert_eq!(closed, Err(Error::StopSignIn));
+            assert!(!host.job(&ticket).await.unwrap().cancel);
+        }
+        assert!(!actor.is_connected());
+        let counts = server.command("counts");
+        assert_eq!(counts["POST /v1/jobs"], 1);
+        assert_eq!(counts[format!("POST /v1/jobs/{ticket}/cancel")], 1);
+    }
+}
+
+#[tokio::test]
 async fn images_are_content_addressed_and_validated_at_both_ends() {
     let mut server = Fixture::start();
     let reader = Relay::pair(&server.origin, &id(), &server.key, None)

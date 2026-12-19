@@ -15,6 +15,14 @@ use web_sys::{
 const EPOCH: &str = "studio-gpui.session";
 const DEVICE: &str = "studio-gpui.device";
 pub(crate) const SIGNED_OUT: &str = "signed-out";
+const SIGNING_OUT: &str = "signing-out.";
+
+pub(super) struct Logout(String);
+impl Logout {
+    pub(super) fn current(&self) -> Result<bool> {
+        Ok(epoch()?.as_deref() == Some(&self.0))
+    }
+}
 
 fn window() -> Result<Window> {
     web_sys::window().ok_or(Error::Storage)
@@ -68,7 +76,11 @@ impl Http {
     async fn session(environment: &str, key: Option<&str>) -> Result<Self> {
         verify_id(environment)?;
         let previous = epoch()?;
-        if key.is_none() && previous.as_deref() == Some(SIGNED_OUT) {
+        if key.is_none()
+            && previous
+                .as_deref()
+                .is_some_and(|s| s == SIGNED_OUT || s.starts_with(SIGNING_OUT))
+        {
             return Err(Error::SignedOut);
         }
         let (method, body) = match key {
@@ -139,12 +151,21 @@ impl Http {
         Ok(())
     }
 
-    pub(super) async fn disconnect(&self) -> Result<()> {
+    pub(super) fn begin_logout(&self) -> Result<Option<Logout>> {
         if !self.current() {
+            return Ok(None);
+        }
+        // Lock every tab out immediately, including offline. A unique marker
+        // guards cleanup if a different session opens while a login is closing.
+        let logout = Logout(format!("{SIGNING_OUT}{}", Uuid::new_v4()));
+        set_epoch(&logout.0)?;
+        Ok(Some(logout))
+    }
+
+    pub(super) async fn disconnect(&self, logout: Logout) -> Result<()> {
+        if !logout.current()? {
             return Ok(());
         }
-        // Lock every tab out immediately, including offline. A stale DELETE carries the old
-        // workspace id and the server refuses it if another workspace has taken its place.
         set_epoch(SIGNED_OUT)?;
         let request = fetch(
             "DELETE",

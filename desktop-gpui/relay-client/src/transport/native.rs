@@ -48,6 +48,13 @@ pub(super) enum Http {
     },
 }
 
+pub(super) struct Logout;
+impl Logout {
+    pub(super) fn current(&self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
 impl Http {
     pub(super) async fn pair(origin: &str, environment: &str, key: &str) -> Result<Self> {
         let client = Client::builder()
@@ -70,7 +77,10 @@ impl Http {
     pub(super) async fn accept(&self, _: &Binding) -> Result<()> {
         Ok(())
     }
-    pub(super) async fn disconnect(&self) -> Result<()> {
+    pub(super) fn begin_logout(&self) -> Result<Option<Logout>> {
+        Ok(Some(Logout))
+    }
+    pub(super) async fn disconnect(&self, _: Logout) -> Result<()> {
         match self {
             Self::Service(link) => link.disconnect().await,
             Self::Direct { .. } => Ok(()),

@@ -8,6 +8,8 @@ use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
 
+mod logins;
+
 #[cfg(target_family = "wasm")]
 pub(crate) mod browser;
 #[cfg(target_family = "wasm")]
@@ -40,6 +42,7 @@ pub enum Error {
     InvalidResponse,
     Network,
     Stalled,
+    StopSignIn,
     Conflict,
     MissingImages,
     Integrity,
@@ -79,6 +82,9 @@ impl fmt::Display for Error {
             Self::InvalidResponse => "The relay sent an invalid response.",
             Self::Network => "Could not connect to the relay.",
             Self::Stalled => "The relay stopped responding.",
+            Self::StopSignIn => {
+                "Could not confirm cancellation. Check sign-in on the other computer."
+            }
             Self::Conflict => "The workspace changed. Sync before trying again.",
             Self::MissingImages => "Waiting for images from another computer.",
             Self::Integrity => "The file does not match its image reference.",
@@ -208,6 +214,8 @@ struct Connection {
     binding: Binding,
     environment: String,
     active: AtomicBool,
+    disconnecting: AtomicBool,
+    sign_ins: Mutex<logins::SignIns>,
     image_store: AtomicBool,
     initial: Revision,
     workflow_changes: Mutex<WorkflowChanges>,
@@ -266,6 +274,8 @@ impl Relay {
             binding,
             environment: environment.into(),
             active: AtomicBool::new(true),
+            disconnecting: AtomicBool::new(false),
+            sign_ins: Mutex::default(),
             image_store: AtomicBool::new(initial.images == 1),
             workflow_changes: Mutex::new(WorkflowChanges {
                 revision: initial.workflows,
@@ -330,10 +340,19 @@ impl Relay {
         self.invalidate();
     }
 
-    /// Invalidates all clones before waiting for the server.
+    /// Invalidates all clones before waiting for the server. Explicit logout
+    /// cancels this generation's remote sign-ins and leaves ordinary jobs alone.
     pub async fn disconnect(&self) -> Result<()> {
         self.invalidate();
-        self.0.client.disconnect().await
+        if self.0.disconnecting.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let Some(logout) = self.0.client.begin_logout()? else {
+            return Ok(());
+        };
+        let cancelled = self.close_logins(&logout).await;
+        self.0.client.disconnect(logout).await?;
+        cancelled
     }
 
     pub(crate) async fn request(&self, method: &str, path: &str, body: Body) -> Result<Response> {

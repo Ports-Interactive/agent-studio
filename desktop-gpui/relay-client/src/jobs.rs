@@ -390,36 +390,53 @@ impl Relay {
             method: &'a str,
             args: &'a Value,
         }
-        let job: Job = self
-            .post(
-                "v1/jobs",
-                &Submit {
-                    source: self.environment(),
-                    target,
-                    id,
-                    method,
-                    args,
-                },
-            )
-            .await?;
-        if job.source != self.environment() || job.target != target || job.method != method {
-            return Err(Error::InvalidResponse);
+        let submit = async {
+            let job: Job = self
+                .post(
+                    "v1/jobs",
+                    &Submit {
+                        source: self.environment(),
+                        target,
+                        id,
+                        method,
+                        args,
+                    },
+                )
+                .await?;
+            if job.source != self.environment() || job.target != target || job.method != method {
+                return Err(Error::InvalidResponse);
+            }
+            job.checked(id)
+        };
+        if method == "signIn" {
+            self.submit_login(id, target, args, submit).await
+        } else {
+            submit.await
         }
-        job.checked(id)
     }
 
     pub async fn job(&self, id: &str) -> Result<Job> {
         verify_id(id)?;
-        self.get::<Job>(&format!("v1/jobs/{id}")).await?.checked(id)
+        let response = self.get::<Job>(&format!("v1/jobs/{id}")).await;
+        if matches!(response, Err(Error::Http(404))) {
+            self.missing_login(id);
+        }
+        let job = response?.checked(id)?;
+        self.observed_login(&job);
+        Ok(job)
     }
 
     pub async fn cancel(&self, id: &str) -> Result<Job> {
         verify_id(id)?;
-        self.request("POST", &format!("v1/jobs/{id}/cancel"), Body::Empty)
+        let _write = self.cancelling_login(id)?;
+        let job = self
+            .request("POST", &format!("v1/jobs/{id}/cancel"), Body::Empty)
             .await?
             .checked()?
             .json::<Job>()?
-            .checked(id)
+            .checked(id)?;
+        self.observed_login(&job);
+        Ok(job)
     }
 
     /// Claims are destructive reads. Never call twice to recover a lost response.

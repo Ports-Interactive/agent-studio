@@ -11,6 +11,7 @@ import { fixture, testDevice } from './fixture.mjs';
 import { handoffCase, oldSource } from './handoff.mjs';
 import { photoCase } from './photos.mjs';
 import { pagingRace } from './paging.mjs';
+import { signIns } from './sign-ins.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const out = join(cwd, 'target', 'browser-check');
@@ -236,6 +237,9 @@ async function journey(engine) {
     assert.equal(server.counts.get('POST /v1/jobs'), 1);
 
     // A new workspace must not see the previous one's chats or revive an old tab.
+    await host.call('v1/heartbeat', status);
+    const oldLogin = randomUUID();
+    await call(a, 'start_login', oldLogin, host.environment, connection);
     const privateUser = await host.call('v1/workspace-admin/workspaces', {
       name: 'Isolated member',
       role: 'member',
@@ -250,6 +254,12 @@ async function journey(engine) {
     await assert.rejects(call(a, 'save'), /SignedOut/);
     await assert.rejects(call(a, 'get_pref', ':index'), /SignedOut/);
     await assert.rejects(call(b, 'set_pref', ':index', 'stale'), /SignedOut/);
+    // Retiring an old tab may not cancel jobs or revoke the newer session.
+    await call(a, 'disconnect');
+    assert.equal(server.counts.has('POST /v1/jobs/' + oldLogin + '/cancel'), false);
+    assert.equal((await host.call('v1/jobs/' + oldLogin)).cancel, false);
+    assert.equal(await call(c, 'connected'), true);
+    await host.call('v1/jobs/' + oldLogin + '/cancel', {});
     assert.deepEqual(await keys(c), [':session']);
     await call(c, 'edit', 'scratch:' + first.id, 'member only');
     await call(c, 'set_pref', 'test', 'member only');
@@ -291,7 +301,7 @@ async function journey(engine) {
     assert.equal(await login(c, server.key), 'ready');
     await call(c, 'poll');
     assert.equal(await call(c, 'count'), 4);
-    await call(c, 'disconnect');
+    await signIns({ server, page: c, sibling: a, login, call, keys, host, status, connection });
     assert.equal(await login(c), 'SignedOut');
     assert.deepEqual(await keys(c), []);
     await ctx.close();

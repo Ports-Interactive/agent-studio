@@ -151,6 +151,9 @@ export async function reports({
       assert(Date.now() < end, 'Reveal ' + key);
       const shift = rect ? rect[1] + rect[3] / 2 - top - span / 2 : -span / 2;
       await (panel ? scrollPanel : scrollChat)(shift);
+      // Native state() is the last frame sampled by the private desktop.
+      // A wheel command alone does not refresh its measured geometry.
+      if (!page) await until((s) => !s.error && !s.failedSave, 'Measure after scrolling ' + key);
     }
   }
   async function chat(fixture) {

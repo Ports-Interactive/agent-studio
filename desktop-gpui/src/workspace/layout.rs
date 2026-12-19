@@ -513,30 +513,32 @@ impl Studio {
                     .child(self.navigation(side, w, cx))
                     .child(self.sidebar_divider(cx));
             }
-            let mut middle = col()
-                .flex_1()
-                .h_full()
-                .min_w_0()
-                .child(self.app_bar(compact, w, cx));
+            let mut middle = col().flex_1().h_full().min_w_0().child(
+                self.app_bar(compact, w, cx)
+                    .when_some(self.ws().inspect.as_ref(), |d, p| {
+                        d.relative().child(p.bounds("window-title".into()))
+                    }),
+            );
             let inset = if compact { 0. } else { f32::from(zoom_px(12.)) };
             let available = width - side - if side > 0. { 4. } else { inset } - inset;
             let high = height - inset - f32::from(zoom_px(if compact { 48. } else { 44. }));
-            let mut frame = col()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .bg(rgb(p.bg))
-                .overflow_hidden()
-                .relative()
-                .when(!compact, |d| {
-                    d.mr(px(inset))
-                        .mb(px(inset))
-                        .when(side == 0., |d| d.ml(px(inset)))
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .rounded(radius(12.))
-                        .shadow_md()
-                });
+            // Chat and its docked viewer are siblings. The unpainted grip
+            // belongs to the gap on the window surface, outside both cards.
+            let card = |d: Div| {
+                d.min_h_0()
+                    .min_w_0()
+                    .bg(rgb(p.bg))
+                    .overflow_hidden()
+                    .relative()
+                    .when(!compact, |d| {
+                        d.border_1()
+                            .border_color(rgb(p.line))
+                            .rounded(radius(12.))
+                            .shadow_md()
+                    })
+            };
+            let mut frame = card(col().flex_1().h_full());
+            let mut companion = None;
             let ws = self.ws();
             if let Some(e) = ws.sync.fault.as_ref().or(ws.sync.draft_fault.as_ref()) {
                 frame = frame.child(self.notice(e, true, cx));
@@ -560,14 +562,12 @@ impl Studio {
                     frame = frame.children(self.comparison_columns(w, cx));
                 }
                 Page::Chats => {
-                    frame = self.file_target(frame, cx);
-                    let space = available
-                        - width_doc
-                        - if width_doc > 0. {
-                            f32::from(zoom_px(6.))
-                        } else {
-                            0.
-                        };
+                    frame = self
+                        .file_target(frame, cx)
+                        .when_some(ws.inspect.as_ref(), |d, p| {
+                            d.child(p.bounds("chat-card".into()))
+                        });
+                    let space = available - width_doc - if width_doc > 0. { inset } else { 0. };
                     let narrow = compact || space < f32::from(control_px(580.));
                     let chat = col()
                         .flex_1()
@@ -578,18 +578,19 @@ impl Studio {
                         .child(self.chat_header(space, w, cx))
                         .child(self.feed(space, narrow, cx))
                         .child(self.editor(space, narrow, w, cx));
-                    frame = frame.child(row().flex_1().min_h_0().w_full().child(chat).when(
-                        width_doc > 0.,
-                        |d| {
-                            d.child(self.document_divider(width_doc, cx)).child(
-                                col().w(px(width_doc)).h_full().flex_none().child(
-                                    agent_panel
-                                        .take()
-                                        .unwrap_or_else(|| self.document_panel(false, cx)),
-                                ),
-                            )
-                        },
-                    ));
+                    frame = frame.child(chat);
+                    if width_doc > 0. {
+                        let divider = self.document_divider(width_doc, agents, w, cx);
+                        let panel = agent_panel
+                            .take()
+                            .unwrap_or_else(|| self.document_panel(false, cx));
+                        let dock = card(col().w(px(width_doc)).h_full().flex_none())
+                            .when_some(ws.inspect.as_ref(), |d, p| {
+                                d.child(p.bounds("docked-panel".into()))
+                            })
+                            .child(panel);
+                        companion = Some((divider, dock));
+                    }
                 }
                 Page::Settings => {
                     frame = frame.child(self.appearance_panel(available - 2., high - 2., cx))
@@ -597,7 +598,19 @@ impl Studio {
                 Page::Cost => frame = frame.child(self.cost_view(cx)),
                 Page::Connections => frame = frame.child(self.accounts(available, w, cx)),
             }
-            middle = middle.child(frame);
+            middle = middle.child(
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .mr(px(inset))
+                    .mb(px(inset))
+                    .when(side == 0., |d| d.ml(px(inset)))
+                    .child(frame)
+                    .when_some(companion, |d, (divider, panel)| {
+                        d.child(divider).child(panel)
+                    }),
+            );
             root = root.child(middle);
             root = root.children(self.document_over_chat(cx));
             if self.drawer {

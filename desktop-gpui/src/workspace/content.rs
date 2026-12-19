@@ -74,6 +74,9 @@ pub(super) struct Viewers {
     width: Option<f32>,
     before: Option<f32>,
     touched: bool,
+    agent_width: Option<f32>,
+    agent_touched: bool,
+    resizing_agent: bool,
     resizing: Option<FocusHandle>,
     max_width: f32,
     resize_start: f32,
@@ -251,7 +254,7 @@ impl Studio {
         };
         #[cfg(windows)]
         engine.set_local_environment(Some(self.ws().environment.clone()));
-        self.ws_mut().content.resizing = Some(cx.focus_handle());
+        self.ws_mut().content.resizing = Some(cx.focus_handle().tab_stop(true));
         self.load_document_width(cx);
         let events = engine.events();
         let owner = Rc::downgrade(&engine);

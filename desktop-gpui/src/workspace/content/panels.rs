@@ -1,35 +1,94 @@
 use super::*;
 
 const WIDTH: &str = "artifact-panel-width";
-fn minimum() -> f32 {
-    f32::from(control_px(308.))
+const AGENT_WIDTH: &str = "subagent-panel-width";
+const MINIMUM: f32 = 360.;
+const RESERVE: f32 = 420.;
+const GUTTER: f32 = 12.;
+
+#[derive(Clone, Copy)]
+struct Dock {
+    maximum: f32,
+    default: f32,
+}
+
+impl Dock {
+    /// Apply the same unzoomed geometry as docks() and PanelResize. The
+    /// sidebar grip uses four window pixels and the other gaps follow zoom.
+    fn for_window(viewport: f32, sidebar: f32, zoom: f32) -> Option<Self> {
+        let room = if sidebar > 0. {
+            (viewport - sidebar - 4.) / zoom - 12.
+        } else {
+            viewport / zoom - 24.
+        };
+        if viewport / zoom < 1100. || room < 780. {
+            return None;
+        }
+        let share = room - GUTTER;
+        Some(Self {
+            maximum: (share - RESERVE).floor().max(MINIMUM),
+            default: (share * 0.42).round().min(620.),
+        })
+    }
+
+    fn width(&self, preferred: Option<f32>) -> f32 {
+        preferred
+            .unwrap_or(self.default)
+            .clamp(MINIMUM, self.maximum)
+    }
+}
+
+impl Viewers {
+    fn preferred_width(&self, agent: bool) -> Option<f32> {
+        if agent { self.agent_width } else { self.width }
+    }
+    fn choose_width(&mut self, agent: bool, value: Option<f32>) {
+        if agent {
+            self.agent_touched = true;
+            self.agent_width = value;
+        } else {
+            self.touched = true;
+            self.width = value;
+        }
+    }
+    fn restore_width(&mut self, agent: bool, width: f32) {
+        // A pointer or keyboard choice always wins over a late disk read.
+        if agent {
+            if !self.agent_touched {
+                self.agent_width = Some(width);
+            }
+        } else if !self.touched {
+            self.width = Some(width);
+        }
+    }
 }
 
 impl Studio {
     pub(super) fn load_document_width(&self, cx: &mut Context<Self>) {
-        let read = device_prefs::Store::device().read(WIDTH);
-        cx.spawn(async move |weak, app| {
-            if let Ok(Some(value)) = read.await
-                && let Some(width) = value.as_f64().filter(|n| n.is_finite() && *n > 0.)
-            {
-                let _ = weak.update(app, |s, cx| {
-                    if !s.ws().content.touched {
-                        s.ws_mut().content.width = Some(width as f32);
+        for (agent, key) in [(false, WIDTH), (true, AGENT_WIDTH)] {
+            let read = device_prefs::Store::device().read(key);
+            cx.spawn(async move |weak, app| {
+                if let Ok(Some(value)) = read.await
+                    && let Some(width) = value.as_f64().filter(|n| n.is_finite() && *n > 0.)
+                {
+                    let _ = weak.update(app, |s, cx| {
+                        s.ws_mut().content.restore_width(agent, width as f32);
                         cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
+                    });
+                }
+            })
+            .detach();
+        }
     }
-    fn persist_document_width(&self, cx: &mut Context<Self>) {
+    fn persist_document_width(&self, agent: bool, cx: &mut Context<Self>) {
+        let key = if agent { AGENT_WIDTH } else { WIDTH };
         let prefs = device_prefs::Store::device();
-        let width = self.ws().content.width;
+        let width = self.ws().content.preferred_width(agent);
         cx.spawn(async move |weak, app| {
             let r = if let Some(width) = width {
-                prefs.write(WIDTH, json!(width.round())).await
+                prefs.write(key, json!(width.round())).await
             } else {
-                prefs.remove(WIDTH).await
+                prefs.remove(key).await
             };
             if let Err(e) = r {
                 let _ = weak.update(app, |s, cx| s.warn(e, cx));
@@ -37,52 +96,49 @@ impl Studio {
         })
         .detach();
     }
-    pub(super) fn room_for_document(&self, width: f32) -> f32 {
-        let side = if self.collapsed || cfg!(target_family = "wasm") && width < 700. {
+    fn dock(&self, width: f32) -> Option<Dock> {
+        let side = if self.collapsed {
             0.
         } else {
             self.preferred_sidebar(width)
         };
-        let room = width - side - f32::from(zoom_px(32.)) - f32::from(control_px(440.));
-        if room < minimum() { 0. } else { room }
+        Dock::for_window(width, side, zoom())
+    }
+    pub(super) fn room_for_document(&self, width: f32) -> f32 {
+        self.dock(width).map_or(0., |v| v.maximum * zoom())
     }
     pub(in crate::workspace) fn layout_documents(&mut self, width: f32, agents: bool) -> f32 {
-        let room = if self.ws().workflow_mode() {
-            0.
-        } else {
-            self.room_for_document(width)
-        };
+        let dock = (!self.ws().workflow_mode())
+            .then(|| self.dock(width))
+            .flatten();
         let ws = self.ws_mut();
+        let separate =
+            ws.page == Page::Chats && !ws.screen_open() && ws.comparison_grid().is_none();
         let views = &mut ws.content;
         views.cover = false;
-        views.max_width = room;
-        if ws.page != Page::Chats {
+        views.max_width = dock.map_or(0., |d| d.maximum);
+        if !separate {
             return 0.;
         }
-        if agents {
-            if room == 0. {
-                return 0.;
-            }
-        } else {
+        if !agents {
             let Some(pane) = views.panes.get_mut(&ws.active) else {
                 return 0.;
             };
-            if room == 0. {
+            if dock.is_none() {
                 views.cover = !pane.automatic || pane.cover_now;
                 return 0.;
             }
             pane.cover_now = false;
         }
-        (views
-            .width
-            .map(|w| w * zoom())
-            .unwrap_or_else(|| (room * 0.58 + minimum() * 0.38).round()))
-        .clamp(minimum(), room)
+        dock.map_or(0., |d| d.width(views.preferred_width(agents)) * zoom())
     }
     pub(in crate::workspace) fn resize_document(&mut self, x: f32, cx: &mut Context<Self>) {
         let views = &mut self.ws_mut().content;
-        let width = views.resize_start + views.resize_origin - x;
-        views.width = Some(width.clamp(minimum(), views.max_width.max(minimum())) / zoom());
+        let width = ((views.resize_start + views.resize_origin - x) / zoom()).round();
+        views.choose_width(
+            views.resizing_agent,
+            Some(width.clamp(MINIMUM, views.max_width.max(MINIMUM))),
+        );
         cx.notify();
     }
     pub(in crate::workspace) fn end_document_resize(
@@ -95,35 +151,62 @@ impl Studio {
         }
         self.drag = 0;
         let views = &mut self.ws_mut().content;
+        let agent = views.resizing_agent;
         if cancel {
-            views.width = views.before;
+            views.choose_width(agent, views.before);
         } else {
-            self.persist_document_width(cx);
+            self.persist_document_width(agent, cx);
         }
         cx.notify();
     }
     pub(in crate::workspace) fn document_divider(
         &self,
         width: f32,
+        agent: bool,
+        w: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let p = palette();
+        let views = &self.ws().content;
+        let focused =
+            w.last_input_was_keyboard() && views.resizing.as_ref().is_some_and(|f| f.is_focused(w));
+        let current = width / zoom();
         center()
             .id("resize-document")
-            .w(zoom_px(6.))
+            .w(zoom_px(GUTTER))
             .h_full()
             .flex_none()
             .cursor_col_resize()
-            .aria_label("Resize panel")
+            .role(gpui_kit::Role::Splitter)
+            .aria_label(if agent {
+                "Resize sub-agent panel"
+            } else {
+                "Resize artifact panel"
+            })
+            .aria_orientation(gpui_kit::Orientation::Vertical)
+            .aria_value(format!("{} pixels", current.round()))
+            .aria_numeric_value(current.into())
+            .aria_min_numeric_value(MINIMUM.into())
+            .aria_max_numeric_value(views.max_width.into())
+            .aria_numeric_value_step(10.)
             .when_some(self.ws().inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds("resize-document".into()))
             })
-            .when_some(self.ws().content.resizing.as_ref(), |d, focus| {
-                d.track_focus(focus).tab_stop(true)
+            .when_some(views.resizing.as_ref(), |d, focus| {
+                d.track_focus(focus).tab_stop(true).tab_index(0)
             })
-            .focus_visible(move |d| d.bg(rgb(p.accent)))
-            .hover(move |d| d.bg(rgba(p.hover)))
-            .child(div().w(px(1.)).h_full().bg(rgb(p.line)))
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .w(zoom_px(2.))
+                        .h_full()
+                        .flex_none()
+                        .relative()
+                        .bg(rgb(palette().accent_text))
+                        .when_some(self.ws().inspect.as_ref(), |d, p| {
+                            d.child(p.bounds("resize-document-focus".into()))
+                        }),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
@@ -131,13 +214,14 @@ impl Studio {
                         f.focus(w, cx);
                     }
                     let views = &mut s.ws_mut().content;
-                    views.touched = true;
-                    views.before = views.width;
+                    views.resizing_agent = agent;
+                    views.before = views.preferred_width(agent);
                     if e.click_count >= 2 {
-                        views.width = None;
+                        views.choose_width(agent, None);
                         s.drag = 0;
-                        s.persist_document_width(cx);
+                        s.persist_document_width(agent, cx);
                     } else {
+                        views.choose_width(agent, views.before);
                         views.resize_origin = e.position.x.into();
                         views.resize_start = width;
                         s.drag = 2;
@@ -146,24 +230,26 @@ impl Studio {
                 }),
             )
             .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                if s.drag == 2 {
+                    return;
+                }
                 let step = if e.keystroke.modifiers.shift {
                     50.
                 } else {
                     10.
                 };
                 let views = &mut s.ws_mut().content;
-                let max = views.max_width.max(minimum());
+                let max = views.max_width.max(MINIMUM);
                 let next = match e.keystroke.key.as_str() {
-                    "left" => Some(width + step),
-                    "right" => Some(width - step),
-                    "home" => Some(minimum()),
+                    "left" => Some(current + step),
+                    "right" => Some(current - step),
+                    "home" => Some(MINIMUM),
                     "end" => Some(max),
                     "enter" => None,
                     _ => return,
                 };
-                views.touched = true;
-                views.width = next.map(|v| v.clamp(minimum(), max) / zoom());
-                s.persist_document_width(cx);
+                views.choose_width(agent, next.map(|v| v.round().clamp(MINIMUM, max)));
+                s.persist_document_width(agent, cx);
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -400,5 +486,40 @@ impl Studio {
                 s.warn(e, cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Dock, Viewers};
+    #[test]
+    fn panel_and_window_thresholds_follow_card_gutters() {
+        assert!(Dock::for_window(1099., 0., 1.).is_none());
+        assert!(Dock::for_window(1100., 305., 1.).is_none());
+        let dock = Dock::for_window(1100., 304., 1.).unwrap();
+        assert_eq!(dock.width(None), 360.);
+        assert_eq!(dock.width(Some(620.)), 360.);
+        let wide = Dock::for_window(1800., 236., 1.).unwrap();
+        assert_eq!(wide.width(None), 620.);
+        assert_eq!(wide.width(Some(300.)), 360.);
+        assert_eq!(wide.width(Some(2000.)), 1116.);
+        let typical = Dock::for_window(1215., 232., 1.).unwrap();
+        assert_eq!(typical.width(None), 401.);
+        let zoomed = Dock::for_window(1822.5, 350., 1.5).unwrap();
+        assert_eq!(zoomed.width(None), typical.width(None));
+        assert_eq!(zoomed.maximum, typical.maximum);
+    }
+    #[test]
+    fn separate_device_widths_keep_late_reads_out_of_an_active_drag() {
+        let mut views = Viewers::default();
+        views.restore_width(false, 420.);
+        views.choose_width(true, Some(535.));
+        views.restore_width(true, 390.);
+        assert_eq!(views.preferred_width(false), Some(420.));
+        assert_eq!(views.preferred_width(true), Some(535.));
+        views.choose_width(false, None);
+        views.restore_width(false, 606.);
+        assert_eq!(views.preferred_width(false), None);
+        assert_eq!(views.preferred_width(true), Some(535.));
     }
 }

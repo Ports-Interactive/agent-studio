@@ -19,8 +19,11 @@ The last line prints a fresh `tauri-build-…` directory. Use only the final dir
 ```powershell
 $reference = Read-Host 'Reference directory name'
 node qa/baselines/native.mjs $reference --exercise
+node qa/baselines/web.mjs --rest
 node qa/baselines/web.mjs --long
 ```
+
+The `--rest` check observes WebGL or WebGPU calls and animation scheduling on a stationary signed-in transcript. It requires the page to stop requesting and drawing frames for a sequence of compositor callbacks. All journeys check for a single delivery of the main WebAssembly program, including the first install. The drawing probe runs only in unmeasured checks. A quiet canvas alone does not establish low process CPU.
 
 Confirm the journeys pass. Keep the printed `native-pair-…` directory name for the staged executable. The native input check captures only a window whose process ID, HWND and private desktop match this test. The browser runs use a separate instance, login, cache and loopback relay per client. Rerun preparation when either build changes.
 
@@ -39,6 +42,8 @@ node qa/baselines/series.mjs $reference $prepared --measure
 ```
 
 The three rounds alternate execution order and exercise each size in each client. Never add `--measure` outside the reservation. Without the flag the driver exercises functionality only. Shorter diagnostic runs may use `--rounds=1`. Each launch gets a new profile followed by an in-place warm restart. A fresh profile does not clear operating system file caches.
+
+For a separate longer Chromium investigation under a reservation use `node qa/baselines/web.mjs --chromium --measure --idle-detail`. This waits until the main idle sample is over, then compares three additional four-second windows with pauses. Each interval records CPU for processes that existed at both ends, counting newcomers and exits separately, and main-frame counters from Chromium. Task and script times can overlap. See `browsers.json` in the resulting directory. Do not mix these diagnostic runs with the standard matched series.
 
 ## Review
 

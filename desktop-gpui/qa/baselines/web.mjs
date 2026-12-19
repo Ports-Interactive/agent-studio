@@ -8,6 +8,8 @@ import { chromium, webkit } from 'playwright';
 import { publicFiles, servePublic } from '../../../relay/web.ts';
 import { fixture, pwaFixture, testDevice } from '../../relay-client/tests/fixture.mjs';
 import { phone, phoneOptions } from '../phone.mjs';
+import { idleDetail } from './idle.mjs';
+import { watchPaint } from './watch-paint.mjs';
 import { measure, meter } from './sample.mjs';
 import { choose, navigation, onDocument, swipe, type } from './presentation.mjs';
 import { workload } from './workload.mjs';
@@ -58,9 +60,19 @@ async function journey(engine, gpui) {
   const context = await browser.newContext(phone);
   const page = await context.newPage();
   page.setDefaultTimeout(180000);
+  const testRest = !measure && gpui && switches.includes('--rest');
+  if (testRest) await page.addInitScript(watchPaint);
   await page.addInitScript(onDocument, measure);
   const cdp = engine === chromium ? await context.newCDPSession(page) : null;
   const errors = [];
+  // A WebKit reload during a same-origin sync poll can surface a cancelled
+  // revision as a page error. Restart between requests on both clients.
+  const pending = new Set();
+  page.on('request', (r) => {
+    if (r.url().startsWith(relay.origin + '/v1/')) pending.add(r);
+  });
+  for (const event of ['requestfinished', 'requestfailed'])
+    page.on(event, (r) => pending.delete(r));
   const shot = async (name) => {
     await page.evaluate(() => document.fonts.ready);
     await pause(600);
@@ -148,19 +160,39 @@ async function journey(engine, gpui) {
     await shot('welcome');
     await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
     assert(wire.total.responses > 0 && (gpui ? wire.total.mainWasm > 0 : !wire.total.mainWasm));
+    assert.equal(wire.total.mainWasm, gpui ? 1 : 0, id + ' static program delivery');
     assert.equal(wire.total.withoutLength, 0, 'All static responses must have a known size');
     if (measure) record.installed = { ...wire.total };
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (pending.size === 0) {
+        await pause(80);
+        if (!pending.size) break;
+      } else await pause(50);
+    }
+    assert.equal(pending.size, 0, 'Finish active sync before reloading');
     await page.reload();
     await input('Message').waitFor();
     console.log(id, 'authenticated and restored');
     record.warm = await navigation(page, 'warm');
     await open(sample.target, 'open');
     await shot('chat');
+    if (testRest) {
+      await pause(1800);
+      const rest = await page.evaluate(() => window.waitForRest());
+      assert(rest.backend.length, 'Observe the application graphics calls');
+      // A single poll can wake the compositor, a continuous redraw cannot
+      // yield several consecutive frames without callbacks or drawing.
+      assert(rest.flags.includes('0000'), 'Uninterrupted drawing in a quiet chat ' + rest.flags);
+      console.log(id, 'drawing settled', rest.backend.join(', '));
+    }
     if (measure) {
       await pause(1800);
       record.idle = await controller.observe(server.process().pid);
       assert(record.idle.live > 1, 'Include the renderer processes');
       if (cdp) record.v8 = await cdp.send('Runtime.getHeapUsage');
+      if (cdp && switches.includes('--idle-detail')) {
+        record.detail = await idleDetail({ browser, cdp, controller, pid: server.process().pid });
+      }
     }
     await edit('Message');
     record.keys = await type(page, 'sample');

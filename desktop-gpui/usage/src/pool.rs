@@ -131,6 +131,12 @@ pub struct PoolHold {
     limits: Vec<PoolLimit>,
 }
 impl PoolHold {
+    /// The last published group, including any previous round retained
+    /// while one or more accounts are still being refreshed.
+    pub fn limits(&self) -> &[PoolLimit] {
+        &self.limits
+    }
+
     pub fn update(
         &mut self,
         provider: Provider,

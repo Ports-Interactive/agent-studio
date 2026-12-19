@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL('../target/', import.meta.url));
 const keyBytes = Buffer.alloc(65, 0);
 keyBytes[0] = 4;
 
-export async function localRelay() {
+export async function localRelay({ realtime = false } = {}) {
   mkdirSync(root, { recursive: true });
   const directory = mkdtempSync(join(root, 'isolated-push-'));
   const token = randomBytes(32).toString('hex');
@@ -28,11 +28,13 @@ export async function localRelay() {
     endpoints = new Map(),
     failOnce = new Set(),
     gone = new Set();
-  let time = Date.now();
+  let time = realtime ? 0 : Date.now();
+  const clock = () => (realtime ? Date.now() : 0) + time;
+  const views = [];
   const relay = createRelay({
     directory,
     token,
-    now: () => time,
+    now: clock,
     pushSender: async (subscription, text, delivery) => {
       const phone = endpoints.get(subscription.endpoint);
       if (!phone || delivery.urgency !== 'high' || delivery.vapidDetails?.subject !== origin) {
@@ -45,10 +47,31 @@ export async function localRelay() {
       sent.push({ phone, notice: JSON.parse(text) });
     },
   });
+  if (realtime) {
+    // Observe only the synthetic foreground lease. Never capture pairing
+    // requests, cookies, provider data or general request bodies.
+    relay.on('request', (request, response) => {
+      if (request.method !== 'POST' || request.url !== '/v1/notification-view') return;
+      const parts = [];
+      request.on('data', (chunk) => parts.push(Buffer.from(chunk)));
+      response.on('finish', () => {
+        if (response.statusCode !== 200) return;
+        try {
+          const { viewId, revision, conversationId } = JSON.parse(
+            Buffer.concat(parts).toString('utf8'),
+          );
+          views.push({ viewId, revision, conversationId });
+        } catch {
+          rejected.push('Invalid synthetic foreground lease');
+        }
+      });
+    });
+  }
   relay.listen(0, address);
   await once(relay, 'listening');
   const port = relay.address().port;
-  const host = testDevice({ origin: 'http://' + address + ':' + port, key: token });
+  const endpoint = 'http://' + address + ':' + port;
+  const host = testDevice({ origin: endpoint, key: token });
   const device = (name) => {
     const endpoint = 'https://fixture.push.apple.com/never-send/' + randomUUID();
     endpoints.set(endpoint, name);
@@ -66,7 +89,7 @@ export async function localRelay() {
     const state = await host.call('v1/state/patch', { revision, upsert: chats, remove });
     revision = state.revision;
   };
-  const date = () => new Date(time).toISOString();
+  const date = () => new Date(clock()).toISOString();
   const chat = (id, title, runId = randomUUID()) => ({
     id,
     title,
@@ -207,6 +230,7 @@ export async function localRelay() {
     });
   };
   return {
+    ...(realtime ? { origin: endpoint, key: token, views } : {}),
     sent,
     gone,
     failOnce,

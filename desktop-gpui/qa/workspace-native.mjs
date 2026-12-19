@@ -534,6 +534,12 @@ async function pairDesktop(relay) {
   await until((s) => s.page === 'Chats', 'Return from pairing');
 }
 async function paired() {
+  if (process.argv.includes('--alerts') && process.argv.includes('--coordination')) {
+    assert(!fixture && dir === join(out, 'workspace'), 'Requires a new disposable profile');
+    const { coordination } = await import('./alert-coordination.mjs');
+    await coordination({ out, pair: pairDesktop, press, until, shot });
+    return;
+  }
   const { pwaFixture } = await import('../relay-client/tests/fixture.mjs');
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const groups = process.argv.includes('--sidebar-groups');

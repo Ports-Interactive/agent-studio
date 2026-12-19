@@ -502,6 +502,9 @@ export function testDevice(relay, environment = randomUUID(), key = relay.key) {
       method,
       redirect: 'error',
       headers: {
+        // Test drivers may park for the full duration of a provider or restart.
+        // Do not reuse their idle sockets at the relay's keep-alive boundary.
+        connection: 'close',
         authorization: 'Bearer ' + key,
         'content-type': 'application/json',
         'x-environment-id': environment,
